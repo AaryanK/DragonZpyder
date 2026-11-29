@@ -281,20 +281,21 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None, qual
         async with db_factory() as db:
             info,data=await get(db,owner=owner,file_id=parsed)
         scope="UTF-8 text"
-        kind=info["filename"].rsplit(".",1)[-1].lower()
-        if kind in ("pdf","docx","xlsx","pptx"):
+        from .file_skills import file_profile
+        profile=file_profile(info["filename"])
+        if profile["bounded_inspection"] or profile["unit"] in {"manual","media"}:
             # Never parse arbitrary user documents in the API process.
             # Selected binary attachments are imported into the isolated VM.
-            return json.dumps({"file":info,"status":"requires_isolated_computer"})
+            return json.dumps({"file":info,"status":"requires_isolated_computer","processing":profile})
         else:
             try:
                 decoded=data.decode("utf-8-sig")
                 if "\x00" in decoded:
                     raise UnicodeError()
             except UnicodeError:
-                return json.dumps({"file":info,"status":"binary_parser_unavailable"})
+                return json.dumps({"file":info,"status":"requires_format_identification","processing":profile})
         chunk=decoded[offset:offset+CHUNK_CHARS]
-        return json.dumps({"file":info,"scope":scope,"offset":offset,"text":chunk,
+        return json.dumps({"file":info,"scope":scope,"processing":profile,"offset":offset,"text":chunk,
                            "next_offset":offset+len(chunk) if offset+len(chunk)<len(decoded) else None},ensure_ascii=False)
 
     @tool
