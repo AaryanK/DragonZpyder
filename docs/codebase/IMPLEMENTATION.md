@@ -71,9 +71,11 @@ No benchmark results or active model assignments are invented.
 ## P2 decision transport
 
 The private Decisions adapter accepts a fixed routing descriptor rather than
-user text, uses a dedicated hard-capped provider key, and records an origin
-correlated usage event. Shadow decisions remain advisory and are excluded
-from parent-budget work. Live configuration and calibration are outstanding.
+user text, reuses OPENROUTER_API_KEY under the existing production key ceiling
+and staging restrictions, and records an origin-correlated usage event and trace.
+Shadow decisions remain advisory and are excluded from parent-budget work.
+Enable DRAGONZPYDER_DECISION_SHADOW_ENABLED=1 after validation; the key must
+have an approved non-resetting limit. Live compatibility and calibration are outstanding.
 
 ## P2 structured native authoring
 

@@ -21,7 +21,7 @@ truth of source data.
 Automatic ordinary tool binding is request-scoped and lazy; media and computer
 operations retain their independent admission controls. Approved authoring model
 routing and progressive read-only skill instructions reuse the core harness.
-System One has a private metered descriptor-only transport; its dedicated key and live acceptance remain outstanding. Reviewed benchmark profiles may rank approved candidates after independent evaluation; the local classifier is an offline prototype.
+System One has a private metered descriptor-only transport using OPENROUTER_API_KEY under existing production/staging caps; enable DRAGONZPYDER_DECISION_SHADOW_ENABLED=1 after validation. Live acceptance remains outstanding. Reviewed benchmark profiles may rank approved candidates after independent evaluation; the local classifier is an offline prototype.
 Durable and voice grants remain explicit.
 
 ## Native renderer reliability

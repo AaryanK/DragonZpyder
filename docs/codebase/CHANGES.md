@@ -1,5 +1,16 @@
 # Codebase change records
 
+## 2026-11-29 — P2 Jev shared OpenRouter credential
+
+- `api/agent_platform/decision_routing.py`: Reuse OPENROUTER_API_KEY and the existing production non-resetting key ceiling; preserve staging paid-test restrictions, pacing, runtime admission and origin-correlated ledger/trace accounting. Normalize native Decisions token fields without fabricating cost.
+- `api/main.py`: Pass existing provider pacer to the private Decisions adapter.
+- `api/tests/test_decision_routing.py`: Test shared key, production/staging ceilings, denial before paid dispatch and usage normalization.
+- `docs/codebase/FILE_INDEX.md`: Update navigation.
+- `docs/codebase/IMPLEMENTATION.md`: Document shared credential and remaining qualification.
+- `api/agent_platform/README.md`: Record shared provider configuration.
+- `api/agent_platform/CODE_MAP.md`: Record shared credential path.
+
+
 ## 2026-11-29 — P2 structural quality receipts and evidence integrity
 
 - `api/agent_platform/artifact_formats.py`: Inspect trusted native renderer output for actual structural metrics and explicit quality requirements; keep visual and semantic verification separate.

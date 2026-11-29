@@ -544,7 +544,7 @@ async def inference(prefix: str, request: Request):
         if caller_identity(request)!="agent-runtime":
             return denied(403,"Agent runtime authentication required")
         from agent_platform.decision_routing import decision_gateway
-        return await decision_gateway(request,ledger=ledger,runtime=runtime)
+        return await decision_gateway(request,ledger=ledger,runtime=runtime,pacer=agent_pacer)
     if path.startswith("/internal/agent/v1/media/"):
         if (caller_identity(request)!="agent-runtime" or
                 os.getenv("DRAGONZPYDER_AGENT_MEDIA_ENABLED")!="1"):

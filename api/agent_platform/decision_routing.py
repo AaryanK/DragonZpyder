@@ -220,17 +220,20 @@ async def gateway_shadow_decision(http, *, objective, durable=False, has_attachm
         approved_models=frozenset({model}),eligible_routes=frozenset({"direct","lookup","agentic"}),timeout_seconds=14)
 
 
-async def decision_gateway(request, *, ledger, runtime):
+async def decision_gateway(request, *, ledger, runtime, pacer):
     """Private, metered, hard-capped descriptor-only Decisions adapter."""
     import os
     import time
     from uuid import uuid4
     from fastapi.responses import JSONResponse
-    from .key_budget import verify_key_budget, MAX_STAGING_TOTAL_USD
-    from .inference_telemetry import read_correlation
+    from .key_budget import verify_key_budget, parent_key_ceiling, MAX_STAGING_TOTAL_USD
+    from .inference_telemetry import read_correlation, span_correlation
+    from observability import inference_span, span_trace_id
+    import asyncio
     def denied(code):
         return JSONResponse({"error":"Decision unavailable"},status_code=code)
     if (request.method!="POST" or os.getenv("DRAGONZPYDER_DECISION_SHADOW_ENABLED")!="1"
+            or os.getenv("DRAGONZPYDER_AGENT_TOOL_CALLS_ENABLED")!="1"
             or not ledger.available or request.headers.get("x-dragonzpyder-parent-job-id")):
         return denied(403)
     if not request.headers.get("content-length","").isdigit() or int(request.headers["content-length"])>512:
@@ -244,7 +247,7 @@ async def decision_gateway(request, *, ledger, runtime):
             return denied(400)
     except (ValueError,TypeError):
         return denied(400)
-    key=os.getenv("DRAGONZPYDER_DECISION_OPENROUTER_API_KEY","")
+    key=os.getenv("OPENROUTER_API_KEY","")
     model=os.getenv("DRAGONZPYDER_DECISION_MODEL_ID","typesafe/jev-1.14")
     approved=frozenset(x.strip() for x in os.getenv("DRAGONZPYDER_DECISION_ALLOWED_MODELS","typesafe/jev-1.14").split(",") if x.strip())
     if model not in approved or not key:
@@ -258,28 +261,55 @@ async def decision_gateway(request, *, ledger, runtime):
     rid=str(uuid4())
     payload=None
     data=None
+    trace_id=rid.replace("-","")
     status="error"
     failure="decision_unconfirmed"
     try:
-        budget=await verify_key_budget(request.app.state.http,key,max_total=MAX_STAGING_TOTAL_USD)
-        if not budget.get("approved"):
+        # Use the same credential and non-resetting key ceiling as existing
+        # production image inference; preserve stricter staging test policy.
+        environment=os.getenv("RAILWAY_ENVIRONMENT_NAME")
+        test_cap=os.getenv("DRAGONZPYDER_AGENT_PAID_TEST_MAX_KEY_LIMIT_USD")
+        if test_cap and test_cap!="0.50":
             return denied(503)
-        payload=decision_request(model=model,approved_models=approved,sanitized_objective=body["descriptor"])
-        response=await request.app.state.http.post("https://openrouter.ai/api/alpha/decisions",
-            json=payload,headers={"Authorization":"Bearer "+key},timeout=6,follow_redirects=False)
-        if response.status_code==200 and len(response.content)<=32000:
-            data=response.json()
-            if isinstance(data,dict):
-                status="ok"
-                failure=None
+        if environment=="staging" and os.getenv("DRAGONZPYDER_STAGING_PAID_TEST_CAP_USD")!="0.50":
+            return denied(503)
+        ceiling=MAX_STAGING_TOTAL_USD if test_cap else parent_key_ceiling()
+        async with asyncio.timeout(10):
+            budget=await verify_key_budget(request.app.state.http,key,max_total=ceiling)
+            if not budget.get("approved"):
+                return denied(503)
+            if environment!="production":
+                if os.getenv("DRAGONZPYDER_SHARED_AGENT_HOURLY_QUOTA")=="1":
+                    limit=max(1,min(1000,int(os.getenv("DRAGONZPYDER_RUNTIME_CALLS_PER_HOUR","120"))))
+                    admitted=await ledger.charge_agent_hour(limit)
+                else:
+                    admitted=await runtime.charge()
+                if not admitted:
+                    return denied(429)
+            payload=decision_request(model=model,approved_models=approved,sanitized_objective=body["descriptor"])
+            with inference_span(request,"agent-decision",model,rid) as span:
+                trace_id=span_trace_id(span) or trace_id
+                span_correlation(span,correlation)
+                async with pacer.slot():
+                    response=await request.app.state.http.post("https://openrouter.ai/api/alpha/decisions",
+                        json=payload,headers={"Authorization":"Bearer "+key,
+                            "HTTP-Referer":"https://dragonzpyder.xyz","X-Title":"DragonZpyder Runtime",
+                            "X-DragonZpyder-Request-Id":rid},timeout=6,follow_redirects=False)
+                if response.status_code==429:
+                    await pacer.cooldown(response.headers.get("retry-after"))
+                if response.status_code==200 and len(response.content)<=32000:
+                    data=response.json()
+                    if isinstance(data,dict):
+                        status="ok"
+                        failure=None
     except Exception:
         pass
     finally:
         try:
-            saved=await ledger.record(request_id=rid,app_id="agent-decision",trace_id=rid.replace("-",""),
+            saved=await ledger.record(request_id=rid,app_id="agent-decision",trace_id=trace_id,
                 requested_model=model,served_model=data.get("model") if isinstance(data,dict) else None,
                 generation_id=data.get("id") if isinstance(data,dict) else None,status=status,
-                duration_ms=int((time.monotonic()-started)*1000),response=data,
+                duration_ms=int((time.monotonic()-started)*1000),response=decision_usage_for_ledger(data),
                 request_payload=payload,failure_code=failure,**correlation)
         except Exception:
             saved=False
@@ -289,6 +319,24 @@ async def decision_gateway(request, *, ledger, runtime):
         return denied(503)
     return JSONResponse(data,headers={"x-dragonzpyder-audit":"persisted",
         "x-dragonzpyder-request-id":rid})
+
+
+def decision_usage_for_ledger(data):
+    """Map Decisions API usage fields to the existing chat usage ledger.
+
+    Missing costs/tokens remain unknown, never zero. Keep the original
+    provider usage fields alongside the normalized aliases.
+    """
+    if not isinstance(data,dict) or not isinstance(data.get("usage"),dict):
+        return data
+    usage=dict(data["usage"])
+    for native,legacy in (("input_tokens","prompt_tokens"),("output_tokens","completion_tokens")):
+        if native in usage:
+            usage[legacy]=usage[native]
+    a,b=usage.get("input_tokens"),usage.get("output_tokens")
+    if type(a) is int and type(b) is int and a>=0 and b>=0:
+        usage["total_tokens"]=a+b
+    return {**data,"usage":usage}
 
 
 class LocalDecisionModel:
