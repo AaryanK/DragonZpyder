@@ -13,6 +13,11 @@ from typing import Any
 
 GRAPH_SUPERSTEPS = 128
 STRESS_GRAPH_SUPERSTEPS = 384
+# Production has up to 48 metered model calls; a call and its middleware
+# transitions can consume roughly ten graph supersteps. This is an overhead
+# budget, not a model-call, provider-spend, tool or wall-clock allowance.
+PRODUCTION_GRAPH_SUPERSTEPS = 768
+PRODUCTION_MODEL_TURNS = 48
 RECOVERY_TIMEOUT_SECONDS = 10
 _STRESS_FLAGS = (
     "DRAGONZPYDER_AGENT_HARNESS_V2",
@@ -29,11 +34,15 @@ class ExecutionLimits:
     deadline_seconds: int
 
 
+def graph_superstep_limit(*, default=GRAPH_SUPERSTEPS) -> int:
+    return PRODUCTION_GRAPH_SUPERSTEPS if os.getenv("RAILWAY_ENVIRONMENT_NAME")=="production" else default
+
+
 def execution_limits(*, parent_job: bool = False) -> ExecutionLimits:
     stress = all(os.getenv(flag) == "1" for flag in _STRESS_FLAGS)
     if stress:
         return ExecutionLimits(STRESS_GRAPH_SUPERSTEPS, 110 if parent_job else 220)
-    return ExecutionLimits(GRAPH_SUPERSTEPS, 90)
+    return ExecutionLimits(graph_superstep_limit(), 90)
 
 
 def exact_turn_state(values: Any, *, turn_id: str, prompt: str,

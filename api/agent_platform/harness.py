@@ -13,6 +13,7 @@ from deepagents.backends import StateBackend
 from deepagents.middleware import FilesystemMiddleware
 from langchain.agents.middleware import TodoListMiddleware, ModelCallLimitMiddleware, ToolCallLimitMiddleware
 from .progress_guard import stop_repeating_agent, stop_repeating_specialist, bounded_finalization
+from .execution_contract import PRODUCTION_MODEL_TURNS
 from .scientific_oracles import check_quadratic_gradient_step, check_trilinear_interpolation
 
 VIRTUAL_TOOLS = ("ls", "read_file", "write_file", "edit_file", "glob", "grep")
@@ -340,7 +341,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
     if artifact_tools:
         if os.getenv("DRAGONZPYDER_AGENT_ARTIFACTS_ENABLED") != "1":
             raise ValueError("Artifact tools disabled")
-        prompt += "\nBound artifact tools operate on selected attachments and authenticated user-owned output storage; only claim delivery from a successful artifact receipt. For straightforward XLSX use create_spreadsheet_artifact with numeric JSON cells and explicit formulas. Do not allocate a VM for a document already supported by native artifact tools. Correct schema errors once, not by repeating the same call. Publish independent requested deliverables as soon as ready, before unrelated computer work. Use create_document_artifact for PDF/DOCX/PPTX, create_spreadsheet_artifact for XLSX and create_text_artifact for CSV/JSON/source files. Successful eval or virtual writes are not publication receipts. Preserve and report delivered files even when another capability fails."
+        prompt += "\nBound artifact tools operate on selected attachments and authenticated user-owned output storage; only claim delivery from a successful artifact receipt. For straightforward XLSX use create_spreadsheet_artifact with numeric JSON cells and explicit formulas. Do not allocate a VM for a document already supported by native artifact tools. Correct schema errors once, not by repeating the same call. Publish independent requested deliverables as soon as ready, before unrelated computer work. Batch independent artifact tool calls when safe; a single brief plan is sufficient, avoid a separate todo update after each file. If a native renderer rejects a filename twice, continue with other files or an authorized alternative. Do not repeat a published filename unless the user requires a revision. Use create_document_artifact for PDF/DOCX/PPTX, create_spreadsheet_artifact for XLSX and create_text_artifact for CSV/JSON/source files. Successful eval or virtual writes are not publication receipts. Preserve and report delivered files even when another capability fails."
     if not native_computer_tools:
         prompt += "\nNo real shell or Python environment is bound for this run. QuickJS eval is JavaScript only, not Python or a shell. Do not claim it executed Python or published a downloadable file."
     stress_mode = all(os.getenv(key) == "1" for key in (
@@ -456,9 +457,9 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             # This is *per agent*; global/account cost ceilings remain a
             # separate responsibility of the metered gateway.
             ModelCallLimitMiddleware(
-                run_limit=48 if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else (24 if stress_mode else 16), exit_behavior="error"
+                run_limit=PRODUCTION_MODEL_TURNS if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else (24 if stress_mode else 16), exit_behavior="error"
             ),
-            bounded_finalization(48 if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else (24 if stress_mode else 16)),
+            bounded_finalization(PRODUCTION_MODEL_TURNS if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else (24 if stress_mode else 16)),
             *([ToolCallLimitMiddleware(tool_name="memory_search",run_limit=3,exit_behavior="continue")] if memory_tools else []),
             ToolCallLimitMiddleware(tool_name="task", run_limit=12 if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else (4 if stress_mode else 3), exit_behavior="error"),
             *([

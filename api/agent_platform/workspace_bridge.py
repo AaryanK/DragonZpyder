@@ -18,6 +18,7 @@ from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from .personal_bridge import _authorized, execution_receipt_report
+from .execution_contract import graph_superstep_limit
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -146,7 +147,7 @@ async def run_workspace(
         "thread_id": workspace_thread(
             payload.user_id, payload.workspace_id, payload.conversation_id,
         ),
-    }, "recursion_limit": WORKSPACE_RECURSION_LIMIT}
+    }, "recursion_limit": graph_superstep_limit(default=WORKSPACE_RECURSION_LIMIT)}
     # A server-generated message ID survives persistence and distinguishes
     # repeated identical prompts from older turns. No pre-read is needed.
     turn_id = str(uuid4())

@@ -376,11 +376,12 @@ async def operly_personal_run(
     except (ValueError, RuntimeError, asyncio.TimeoutError) as error:
         # No model query or credentials are included in HTTP error payload.
         raise HTTPException(503, "Authorized Personal MCP tools unavailable") from error
+    from .execution_contract import graph_superstep_limit
     config = {
         "configurable": {
             "thread_id": personal_thread(payload.user_id, payload.conversation_id),
         },
-        "recursion_limit": 48,
+        "recursion_limit": graph_superstep_limit(default=48),
     }
     # Record the prior checkpoint BEFORE invoking paid inference. Recovery may
     # only claim a paused current request if the durable state advances.
