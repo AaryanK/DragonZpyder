@@ -649,7 +649,17 @@ async def wake(payload:WorkflowWake,request:Request):
     if len(token)<40 or not hmac.compare_digest(bearer,"Bearer "+token):
         raise HTTPException(403,"Dedicated workflow worker required")
     require_gate()
-    return await execute_phase(payload.goal_id,request.app.state)
+    result=await execute_phase(payload.goal_id,request.app.state)
+    if result.get("state") in ("completed","blocked","uncertain","cancelled"):
+        try:
+            from .first_party_chat import publish_workflow_push
+            async with _conversation_db() as db:
+                row=await db.fetchrow("SELECT owner_id,state FROM dz_native_workflows WHERE goal_id=$1",payload.goal_id)
+            if row and row["state"]==result["state"]:
+                await publish_workflow_push(row["owner_id"],"workflow:"+str(payload.goal_id)+":"+row["state"])
+        except Exception:
+            pass
+    return result
 
 def exact_phase_answer(answer,expected):
     """Allow only a single complete formatting wrapper, never extra prose or substring matches."""
