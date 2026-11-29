@@ -916,8 +916,11 @@ async def execute_phase(goal_id,app_state):
                 # An explicit gateway rejection is not an ambiguous external
                 # effect. Preserve the existing checkpoint, never replay it.
                 from .personal_bridge import inference_failure_code
-                if inference_failure_code(exc)=="INFERENCE_LIMIT_REACHED":
+                failure_code=inference_failure_code(exc)
+                if failure_code=="INFERENCE_LIMIT_REACHED":
                     return await stop("inference_limit_reached")
+                if failure_code=="INFERENCE_PROVIDER_UNAVAILABLE":
+                    return await stop("inference_provider_unavailable","uncertain")
                 return await stop("phase_outcome_unconfirmed","uncertain")
         finally:
             if origin_token is not None:

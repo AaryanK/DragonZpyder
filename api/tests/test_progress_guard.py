@@ -461,3 +461,41 @@ def test_callback_command_preserves_write_todos_receipt():
         content="updated", name="write_todos", tool_call_id="todo", status="success")]}), run_id="todo")
     result = trace.snapshot(status="completed")
     assert result["tool_returned"] == 1 and result["tool_unknown"] == 0
+
+
+def test_explicit_compute_contract_does_not_credit_quickjs():
+    from langchain_core.messages import HumanMessage, AIMessage, ToolMessage
+    from agent_platform.runtime import summarize_agent_result
+    from agent_platform.execution_contract import explicit_execution_requirements
+    turn=[HumanMessage(content="Execute Python to calculate the sum"),
+          ToolMessage(name="eval",tool_call_id="eval",content="42",status="success"),
+          AIMessage(content="Python executed.")]
+    report=summarize_agent_result({"messages":turn})
+    assert report["status"]=="incomplete"
+    assert report["termination_reason"]=="execution_requirements_unmet"
+    assert report["execution_methods"]["missing"]==["python_execution"]
+    assert explicit_execution_requirements("Explain how to execute Python")=={}
+
+
+def test_web_error_envelope_and_duplicate_source_projection():
+    import json
+    from agent_platform.tool_outcomes import tool_outcome
+    from agent_platform.progress_guard import compact_research_messages
+    from agent_platform.execution_contract import research_receipt
+    from agent_platform.run_telemetry import RunTelemetry
+    error=ToolMessage(name="web_search",tool_call_id="bad",content='{"error":"Search unavailable"}',status="success")
+    assert tool_outcome(error)=="failed"
+    payload=json.dumps({"ok":True,"url":"https://example.org/page","text":"word "*500,
+                        "source_sha256":"a"*64})
+    first=ToolMessage(name="web_fetch",tool_call_id="first",content=payload,status="success")
+    second=ToolMessage(name="web_fetch",tool_call_id="second",content=payload,status="success")
+    compacted=compact_research_messages([first,second])
+    assert compacted[0].content==payload
+    assert len(compacted[1].content)<len(payload)
+    assert second.content==payload and compacted[1].tool_call_id=="second"
+    assert research_receipt(first)==(set(),{"https://example.org/page"})
+    trace=RunTelemetry()
+    trace.on_tool_start({"name":"web_fetch"},"",run_id="first")
+    trace.on_tool_end(first,run_id="first")
+    assert trace.research_evidence()["direct_sources"]==1
+    assert trace.research_evidence()["semantic_claims_verified"] is False

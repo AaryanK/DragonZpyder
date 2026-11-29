@@ -151,6 +151,18 @@ class ComputerAdmission:
             if result!=self.run_id:
                 raise RuntimeError("Durable computer allocation evidence missing")
 
+    async def release_undispatched(self):
+        """Release only this run's reserved row when transport was never invoked.
+
+        No provider receipt is inferred for an allocation that may have been
+        dispatched. Existing active and uncertain rows are never released here.
+        """
+        async with self.db_factory() as db:
+            await db.execute("""UPDATE dz_computer_allocations
+                SET state='destroyed',updated_at=now()
+                WHERE run_id=$1 AND owner_id=$2 AND state='reserved'
+                  AND sandbox_id IS NULL""", self.run_id,self.scope.principal_id)
+
     async def finish(self, *, attempted, confirmed, sandbox_id):
         if not attempted:
             return

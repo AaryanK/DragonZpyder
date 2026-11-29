@@ -43,6 +43,26 @@ missing requirements. Missing outputs prevent completed status. This is not
 general intent recognition or semantic content verification. Callback telemetry
 recognizes actual ToolMessage receipts in native LangGraph Command updates.
 
+## Evidence and context projection
+
+Explicit real execution-method requests require matching observed tools rather
+than text or QuickJS substitution. Research counts actual snippet and direct
+read evidence from root or callback observations without exporting source URLs;
+it does not verify semantic claims. First-party explicit web retrieval without
+source evidence remains incomplete. Identical large web tool responses can be
+compacted in the inference-only view, retaining the first full copy and the
+original persisted checkpoint. Native workflow provider failures retain the
+uncertain phase fence and are not automatically replayed.
+
+## Cross-capability recovery
+
+Adaptive routing can retry a transient model failure once using an existing
+approved alternate client within the original graph and deadline. The standard
+same-model retry is not stacked with adaptive recovery. A computer reservation
+whose response is lost before remote dispatch can be released by owner and run;
+uncertain dispatched allocations retain their hold. First-party usage evidence
+reports the observed gateway subtotal and missing costs, not a settled total.
+
 ## Inference failure recovery
 
 The supervisor middleware may retry a classified transient provider invocation

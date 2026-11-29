@@ -885,7 +885,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     attachment_ids=payload.attachment_ids,mcp_connection_ids=payload.mcp_connection_ids,
                     allow_computer=payload.allow_computer,http=request.app.state.http,origin_budget=origin_budget)
             selected_model,routing,route_middleware=routed_model(payload.message,
-                model_factory=model_client,has_tools=bool(tools or computer_run or media_run or payload.allow_durable),
+                model_factory=model_client,has_tools=bool(tools or artifact_tools or computer_run or media_run or payload.allow_durable),
                 has_attachments=bool(payload.attachment_ids),durable=payload.allow_durable,
                 parent_job_id=str(origin_budget[0]) if origin_budget else None)
             memory_tools=[]
@@ -1013,9 +1013,35 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                             ". Any published files are listed separately.")
         if emit is not None:
             emit({"type":"reset"})
+    research = run_telemetry.research_evidence()
+    methods = report.get("execution_methods", {})
+    if ("web_retrieval" in methods.get("expected",[]) and research["unique_sources"]==0
+            and not any(report.get("research_evidence",{}).get(k,0) for k in ("snippet_sources","direct_sources"))
+            and report["status"]=="completed"):
+        report["status"]="incomplete"
+        report["termination_reason"]="research_evidence_missing"
+        report["answer"]="No usable source evidence was observed for the requested web retrieval. The requested research is not verified."
+        if emit is not None:
+            emit({"type":"reset"})
+    usage_evidence = None
+    try:
+        from usage_ledger import ledger
+        from .inference_telemetry import origin_key
+        async with asyncio.timeout(3):
+            observed = await ledger.observations(origin_key=origin_key(user,artifact_run), limit=500)
+        if observed is not None:
+            usage_evidence = {key:observed.get(key) for key in (
+                "recorded_calls","missing_cost","missing_token_usage","truncated",
+                "provider_cost_usd","source")}
+            usage_evidence["settled_total"] = False
+    except Exception:
+        pass
     return {
         "artifacts": generated,
         "artifact_delivery": delivery,
+        "provider_usage_evidence": usage_evidence,
+        "execution_methods": methods,
+        "research_evidence": research,
         "workflow":workflow,
         "computer_cleanup_confirmed": computer_run.cleanup_confirmed if computer_run else None,
         "computer_failure_code": computer_run.failure_code if computer_run else None,
