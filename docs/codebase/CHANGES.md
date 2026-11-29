@@ -1,4 +1,9 @@
 # Codebase change records
+## 2026-11-29 — Multilingual harness acceptance
+
+- `web/frontend/src/admin.jsx`: Add 1,600 localized execution fixtures across eight capability families and fifteen language/input profiles, including native scripts, romanized Nepali/Hindi/Punjabi, code-switching and noisy English. Add language/category filters, distribution and export labels. Use canonical authenticated execution, existing workflow receipts, randomized upload inspection, named exact UTF-8 downloads, real model telemetry and structural document checks. Research requires request-scoped direct-source hashes from the separate acceptance repair; missing evidence fails. First 120 multilingual cases cover all 120 language-family combinations; 240 cover both greeting and complex routing per language. No automatic language-quality claim, no expanded execution permissions, no paid test dispatched. Corpus generation checked for 7,600 unique IDs, 1,600 multilingual rows, complete first-120 coverage, no unresolved placeholders or fixture metadata leakage into API payloads.
+
+
 
 ## 2026-11-29 — Acceptance evidence and authoring contract repair
 
