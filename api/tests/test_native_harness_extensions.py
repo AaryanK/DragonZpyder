@@ -619,3 +619,16 @@ def test_periodic_sandbox_maintenance_bounded_and_worker_authorized(monkeypatch)
         with pytest.raises(ValueError):
             nw.SandboxMaintenanceInput(sandbox_id="untrusted")
     asyncio.run(scenario())
+
+
+def test_requested_direct_source_requires_matching_read_hash():
+    from hashlib import sha256
+    from agent_platform.run_telemetry import RunTelemetry
+    telemetry=RunTelemetry()
+    url="https://docs.python.org/3/library/json.html"
+    digest=sha256(url.encode())
+    prompt="Read "+url+" using web_fetch."
+    telemetry._snippet_sources.add(digest.digest())
+    assert telemetry.requested_source_evidence(prompt)=={digest.hexdigest():False}
+    telemetry._direct_sources.add(digest.digest())
+    assert telemetry.requested_source_evidence(prompt)=={digest.hexdigest():True}
