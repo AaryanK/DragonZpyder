@@ -170,16 +170,23 @@ async def provider_request(request: Request, path: str, *, app_id: str, runtime,
         provider_key=voice_key()
         if not await speech_budget_ready(request.app.state.http):
             return error_response(503,"Voice admission or accounting unavailable")
+    elif agent_media:
+        from agent_platform.media_policy import media_provider_key
+        kind={"/images":"image","/audio/speech":"speech","/audio/transcriptions":"transcribe","/chat/completions":"vision"}[path]
+        provider_key,shared_audio=media_provider_key(kind)
+        if not ledger.available or len(provider_key)<20:
+            return error_response(503,"Agent media credential or accounting unavailable")
+        if shared_audio:
+            from agent_platform.openrouter_voice import speech_budget_ready
+            if not await speech_budget_ready(request.app.state.http):
+                return error_response(503,"Production audio admission unavailable")
+        else:
+            from agent_platform.key_budget import verify_key_budget
+            cap=await verify_key_budget(request.app.state.http,provider_key)
+            if cap.get("approved") is not True:
+                return error_response(503,"Agent media budget unavailable")
     else:
-        provider_key=(os.getenv("DRAGONZPYDER_AGENT_MEDIA_OPENROUTER_API_KEY","")
-                      if agent_media else _provider_key(path))
-    if agent_media:
-        # A separate non-resetting provider cap is required for the initial
-        # multimodal rollout. Ordinary inference credentials are never used.
-        from agent_platform.key_budget import verify_key_budget
-        cap=await verify_key_budget(request.app.state.http,provider_key)
-        if cap.get("approved") is not True or not ledger.available:
-            return error_response(503,"Agent media budget or accounting unavailable")
+        provider_key=_provider_key(path)
     if not provider_key:
         return error_response(503, "Image test provider is not configured" if
                               path in ("/images", "/images/models") else
