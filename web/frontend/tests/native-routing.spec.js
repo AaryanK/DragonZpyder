@@ -439,3 +439,40 @@ test("refresh recovers accepted execution metadata without resubmission",async({
   await expect(page.getByRole("button",{name:"Check request status",exact:true})).toBeVisible();
   expect(sends).toBe(0);
 });
+
+
+test("structured document edits create an immutable linked revision",async({page})=>{
+  const id="00000000-0000-4000-8000-000000000093",revision="00000000-0000-4000-8000-000000000094";
+  const files=[{id,filename:"report.docx",direction:"generated",size:1234,editable_source:true}];
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"synthetic-native-csrf",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{artifacts_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Test User"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/files",r=>r.fulfill({json:{files,next_offset:null}}));
+  await page.route("**/dz/v2/personal/files/"+id+"/editor",r=>r.fulfill({json:{kind:"docx",specification:{title:"Original title",paragraphs:["Original paragraph"]}}}));
+  let edits=0;
+  await page.route("**/dz/v2/personal/files/"+id+"/revisions",r=>{
+    edits++;
+    const body=r.request().postDataJSON();
+    expect(body.specification.title).toBe("New title");
+    expect(body.specification.paragraphs).toEqual(["Original paragraph"]);
+    expect(r.request().headers()["x-dz-csrf"]).toBe("synthetic-native-csrf");
+    const item={id:revision,filename:body.filename,direction:"upload",size:1300,editable_source:true,parent_artifact_id:id,integrity_verified:true};
+    files.push(item);
+    return r.fulfill({json:item});
+  });
+  await page.goto("/app");
+  await page.locator(".sidebar").getByRole("button",{name:"Library"}).click();
+  const dialog=page.getByRole("dialog",{name:"DragonZpyder file library"});
+  await dialog.getByRole("button",{name:"Preview",exact:true}).click();
+  await dialog.getByRole("button",{name:"Edit document",exact:true}).click();
+  await dialog.getByLabel("Title",{exact:true}).fill("New title");
+  await dialog.getByRole("button",{name:"Save edited document"}).click();
+  await expect(dialog.getByText(/Saved a separate copy/)).toBeVisible();
+  await expect(dialog.getByText("Revision of report.docx",{exact:true})).toBeVisible();
+  await expect(dialog.getByRole("link",{name:"Download report.docx",exact:true})).toHaveCount(1);
+  expect(edits).toBe(1);
+});
