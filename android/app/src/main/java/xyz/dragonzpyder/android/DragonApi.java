@@ -160,7 +160,7 @@ final class DragonApi {
         try{
             c.setInstanceFollowRedirects(false);c.setConnectTimeout(15000);c.setReadTimeout(90000);
             c.setRequestMethod("POST");c.setDoOutput(true);c.setFixedLengthStreamingMode(bytes.length);
-            c.setRequestProperty("Content-Type",mime!=null&&mime.matches("[A-Za-z0-9!#    interface Delta^_.+-]{1,80}/[A-Za-z0-9!#    interface Delta^_.+-]{1,80}")?mime:"application/octet-stream");
+            c.setRequestProperty("Content-Type",mime!=null&&mime.matches("[A-Za-z0-9!#^_.+-]{1,80}/[A-Za-z0-9!#^_.+-]{1,80}")?mime:"application/octet-stream");
             c.setRequestProperty("Cookie",cookies.header());c.setRequestProperty("Origin",ORIGIN.toString());c.setRequestProperty("X-DZ-CSRF",csrf(ORIGIN));
             try(OutputStream out=c.getOutputStream()){out.write(bytes);}
             int status=c.getResponseCode();if(status!=200){if(status==401)clear();throw new ApiError(status,"File upload failed ("+status+").");}
@@ -370,6 +370,7 @@ final class DragonApi {
                     if("phase".equals(type))progress.accept(type,event.optString("message"));
                     else if("reset".equals(type))progress.accept(type,"");
                     else if("delta".equals(type))progress.accept(type,event.optString("text"));
+                    else if("tool_status".equals(type)||"artifact_status".equals(type)||"plan_status".equals(type))progress.accept(type,event.toString());
                     else if("error".equals(type))throw new ApiError(event.optInt("status",503),event.optString("message","Agent execution unconfirmed"));
                     else if("done".equals(type)){
                         JSONObject result=event.optJSONObject("response");
