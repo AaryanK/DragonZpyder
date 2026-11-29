@@ -99,10 +99,15 @@ def build_agent(model, checkpointer, *, parent_job_id: str | None = None, routin
     for role in ("analyst", "verifier", "researcher", "builder"):
         configured = os.getenv("DRAGONZPYDER_AGENT_" + role.upper() + "_MODEL_ID", "").strip()
         if configured:
-            models[role] = (
-                model_client(model_override=configured, parent_job_id=parent_job_id)
-                if parent_job_id is not None else model_client(model_override=configured)
-            )
+            from .inference_telemetry import role_context
+            role_token=role_context.set(role)
+            try:
+                models[role] = (
+                    model_client(model_override=configured, parent_job_id=parent_job_id)
+                    if parent_job_id is not None else model_client(model_override=configured)
+                )
+            finally:
+                role_context.reset(role_token)
     return build_frontier_agent(model, checkpointer, specialist_models=models,
         **capabilities, **({"routing_middleware":routing_middleware} if routing_middleware else {}))
 
@@ -149,6 +154,10 @@ def model_client(*, model_override: str | None = None,
                     raise ValueError("Noncanonical job ID")
             except (ValueError,TypeError,AttributeError):
                 raise RuntimeError("Invalid parent budget job ID") from None
+        from .inference_telemetry import model_headers
+        headers=model_headers()
+        if parent_job_id is not None:
+            headers["X-DragonZpyder-Parent-Job-Id"]=parent_job_id
         return ChatOpenAI(
             base_url=base,
             api_key=token,
@@ -162,10 +171,7 @@ def model_client(*, model_override: str | None = None,
             disable_streaming=True,
             streaming=False,
             timeout=60,
-            default_headers=(
-                {"X-DragonZpyder-Parent-Job-Id":parent_job_id}
-                if parent_job_id is not None else None
-            ),
+            default_headers=headers or None,
         )
     if parent_job_id is not None:
         raise RuntimeError("Paid parent job cannot use direct OpenRouter inference")
