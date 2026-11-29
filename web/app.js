@@ -11,19 +11,7 @@ const composer = $("composer");
 const composerWrap = document.querySelector(".composer-wrap");
 const messageInput = $("message-input");
 const sendButton = $("send-button");
-const computerConsent = $("native-computer-consent");
-const mediaConsent=$("native-media-consent"),durableConsent=$("native-durable-consent");
-function syncToolMenu(){
-  const menu=$("dz-tools-menu");if(!menu)return;
-  const items=[computerConsent,mediaConsent,durableConsent].filter(x=>x&&!x.closest("label").hidden);
-  menu.hidden=!state.firstParty||!state.session||state.archiveSelected||!items.length;
-  const n=items.filter(x=>x.checked).length;
-  $("dz-tools-label").textContent=n?"Tools · "+n:"Tools";
-  if(menu.hidden)menu.open=false;
-}
-function clearCapabilityConsent(){for(const item of [computerConsent,mediaConsent,durableConsent])if(item)item.checked=false;const menu=$("dz-tools-menu");if(menu)menu.open=false;syncToolMenu();}
-const statusDot = $("status-dot");
-const statusText = $("status-text");
+function clearCapabilityConsent(){clearWorkspaceConsent();const menu=$("dz-tools-menu");if(menu)menu.open=false;}
 const approvalCount = $("approval-count");
 const approvalsDrawer = $("approvals-drawer");
 const approvalList = $("approval-list");
@@ -124,14 +112,6 @@ async function bootstrapAuth() {
     renderHarnessTests();
     window.dragonzpyderNativeMode = state.firstParty;
     window.dispatchEvent(new CustomEvent("dragonzpyder:runtime-mode", { detail: { firstParty: state.firstParty } }));
-    if (state.firstParty) {
-      // Mesh remains legacy-only; voice is independently capability-gated
-      // by the authenticated first-party session below.
-      const mesh = $("mesh-switch");
-      if (mesh) mesh.hidden = true;
-      const voice = $("companion-open");
-      if (voice) voice.hidden = state.nativeCapabilities.voice_agent_enabled!==true && state.nativeCapabilities.modular_voice_enabled!==true && state.nativeCapabilities.openrouter_voice_enabled!==true;
-    }
     await ensurePersonalSession();
     renderHarnessTests();
     hideAuth();
@@ -240,14 +220,8 @@ function clearConversationSelection() {
 
 function setArchiveMode(active) {
   patchWorkspace({archiveSelected:active});
-  messageInput.disabled = active || state.sending;
-  const unavailable = state.firstParty && state.session?.nativeChatEnabled === false;
-  sendButton.disabled = active || state.sending || unavailable;
-  for (const chip of document.querySelectorAll(".prompt-chip")) chip.disabled = unavailable;
-  messageInput.placeholder = active ? "Archived history · start a new chat to continue" : (messageInput.dataset.originalPlaceholder || "Message DragonZpyder");
   syncComposerAction();
 }
-messageInput.dataset.originalPlaceholder = messageInput.placeholder;
 
 function renderConversations(){
   publishConversationList({items:state.conversations,selected:state.conversationId,archived:state.archiveSelected,status:state.historyState,query:($("conversation-search")?.value||"").trim().toLocaleLowerCase(),open:openConversation});
@@ -554,9 +528,9 @@ async function submitViaClientAdapter(message,requestId,{files=[],allowComputer=
 async function sendMessage(message, { companion = false, fromComposer = false, voiceTurn=null } = {}) {
   if (state.archiveSelected) { showToast("Start a new chat to continue.", 4000); return; }
   const selectedFiles=state.firstParty&&fromComposer?[...state.agentFiles]:[];
-  const allowComputer=Boolean(state.firstParty&&fromComposer&&computerConsent?.checked);
-  const allowMedia=Boolean(state.firstParty&&fromComposer&&mediaConsent?.checked);
-  const allowDurable=Boolean(state.firstParty&&fromComposer&&durableConsent?.checked);
+  const allowComputer=Boolean(state.firstParty&&fromComposer&&state.consent.computer&&state.nativeCapabilities.computer_enabled===true);
+  const allowMedia=Boolean(state.firstParty&&fromComposer&&state.consent.media&&state.nativeCapabilities.media_enabled===true);
+  const allowDurable=Boolean(state.firstParty&&fromComposer&&state.consent.durable&&state.nativeCapabilities.durable_workflows_enabled===true);
   const clean = String(message || "").trim() || (selectedFiles.length?"Inspect the attached files.":"");
   if (!clean || state.sending) { if (companion) throw Error("Personal agent is busy"); return; }
   if (!state.session) { showAuth(); if (companion) throw Error("Sign in first"); return; }
@@ -567,16 +541,14 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
   }
   patchWorkspace({sending:true});
   renderAgentFiles();
-  sendButton.disabled = true;
   // The accepted prompt now lives in the conversation, not in the editor.
   // Clear synchronously before awaiting the agent, and preserve unrelated drafts
   // when the request came from a suggestion or voice rather than the composer.
   if (fromComposer) {
-    messageInput.value = "";
+    setWorkspaceDraft("");
     autoSizeInput();
     if (window.matchMedia("(max-width: 820px)").matches) messageInput.blur();
   }
-  messageInput.disabled = true;
   appendMessage("user", clean+(selectedFiles.length?"\nAttached: "+selectedFiles.map(x=>x.name).join(", "):""));
   const pending = appendMessage("assistant", "", { pending: true });
   const requestId = crypto.randomUUID();
@@ -624,7 +596,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
     // The draft is recoverable on an ordinary failure, but never restore an
     // uncertain-delivery request where pressing Send could duplicate an action.
     if (fromComposer && !(error instanceof ApiError && error.code === "execution_outcome_uncertain")) {
-      messageInput.value = clean;
+      setWorkspaceDraft(clean);
       autoSizeInput();
     }
     if (error instanceof ApiError && error.code === "execution_outcome_uncertain") {
@@ -643,8 +615,6 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
     patchWorkspace({sending:false});
     renderAgentFiles();
     syncHarnessRequestControls();
-    sendButton.disabled = false;
-    messageInput.disabled = false;
     autoSizeInput();
     // Focusing the textarea reopens the mobile keyboard over the response.
     if (!companion && !window.matchMedia("(max-width: 820px)").matches) messageInput.focus();
@@ -938,16 +908,11 @@ function syncHarnessRequestControls() {
   const check = $("native-harness-request-status"), cancel = $("native-harness-cancel");
   if(check) check.disabled = !ledger;
   if(cancel) cancel.disabled = !ledger || !state.sending;
-  const stop=$("dz-stop-request");if(stop){stop.hidden=!ledger||!state.sending;stop.disabled=!ledger||!state.sending;}
 }
 function renderHarnessTests() {
   const panel = $("native-harness-tests"), list = $("native-harness-catalog");
   if (!panel || !list) return;
   panel.hidden = true; // Engineering presets belong in /tests.
-  for (const [control,key] of [[computerConsent,"computer_enabled"],[mediaConsent,"media_enabled"],[durableConsent,"durable_workflows_enabled"]]) {
-    if(control) { const available = state.nativeCapabilities[key] === true; control.closest("label").hidden = !available; if(!available) control.checked=false; }
-  }
-  syncToolMenu();
   list.replaceChildren();
   for (const [label,key,prompt,consent] of harnessTests) {
     const available = state.nativeCapabilities[key] === true;
@@ -955,8 +920,8 @@ function renderHarnessTests() {
     button.type="button"; button.textContent=label; button.disabled=!available;
     button.addEventListener("click",()=>{
       if(!state.session || state.sending || state.archiveSelected || state.nativeCapabilities[key]!==true) return;
-      if(messageInput.value.trim() && !window.confirm("Replace your current draft with this test?")) return;
-      messageInput.value=prompt; clearCapabilityConsent();
+      if(state.draft.trim() && !window.confirm("Replace your current draft with this test?")) return;
+      setWorkspaceDraft(prompt); clearCapabilityConsent();
       // Consent is deliberately never checked automatically by a preset.
       if(consent) showToast("Review and explicitly select the "+consent+" permission before sending.");
       autoSizeInput(); messageInput.focus();
@@ -992,21 +957,11 @@ async function inspectHarnessRequest(cancel=false){
 $("native-harness-request-status")?.addEventListener("click",()=>inspectHarnessRequest());
 $("native-harness-cancel")?.addEventListener("click",()=>{if(state.sending)inspectHarnessRequest(true);});
 
-function syncComposerAction() {
-  // The single trailing action is Live voice while the composer is empty,
-  // and Send when text or attachments are ready.
-  const pending = Boolean(messageInput.value.trim()) ||
-    Boolean(window.dragonzpyderMesh?.hasAttachments?.()) || state.agentFiles.length>0;
-  const voice = $("companion-open");
-  const available = Boolean(state.session) && (!state.firstParty || state.session.voiceEnabled === true);
-  syncToolMenu();
-  voice.hidden = !available || state.archiveSelected;
-  voice.disabled = !available || state.archiveSelected || state.sending || Boolean(window.dragonzpyderMesh?.isBusy?.());
-  sendButton.hidden = state.archiveSelected || !pending || (state.sending&&state.firstParty&&state.nativeCapabilities.request_ledger_enabled===true);
-  sendButton.disabled = state.archiveSelected || state.sending || (state.firstParty && state.session?.nativeChatEnabled === false);
+function syncComposerAction(){
+  const meshBusy=Boolean(window.dragonzpyderMesh?.isBusy?.()),meshAttachments=Boolean(window.dragonzpyderMesh?.hasAttachments?.());
+  if(state.meshBusy!==meshBusy||state.meshAttachments!==meshAttachments)patchWorkspace({meshBusy,meshAttachments});
 }
 $("dz-stop-request")?.addEventListener("click",()=>{if(state.sending)void inspectHarnessRequest(true);});
-for(const item of [computerConsent,mediaConsent,durableConsent])item?.addEventListener("change",syncToolMenu);
 window.dragonzpyderComposerSync = syncComposerAction;
 // UI visibility is advisory; native API independently verifies owner, CSRF,
 // provider allowance and feature gate. Keyboard shortcuts use the same check.
@@ -1026,8 +981,8 @@ $("retry-session").addEventListener("click", () => window.location.reload());
 
 composer.addEventListener("submit", (event) => {
   event.preventDefault();
-  if(window.dragonzpyderMesh?.isActive())window.dragonzpyderMesh.submit(messageInput.value);
-  else sendMessage(messageInput.value, { fromComposer: true });
+  if(window.dragonzpyderMesh?.isActive())window.dragonzpyderMesh.submit(state.draft);
+  else sendMessage(state.draft, { fromComposer: true });
 });
 messageInput.addEventListener("input", autoSizeInput);
 messageInput.addEventListener("keydown", (event) => {
@@ -1041,7 +996,7 @@ for (const chip of document.querySelectorAll(".prompt-chip")) {
   chip.addEventListener("click", () => {
     const prompt = chip.dataset.prompt || chip.textContent.trim();
     if (window.dragonzpyderMesh?.isActive()) {
-      messageInput.value = prompt; autoSizeInput(); messageInput.focus();
+      setWorkspaceDraft(prompt); autoSizeInput(); messageInput.focus();
     } else sendMessage(prompt);
   });
 }
