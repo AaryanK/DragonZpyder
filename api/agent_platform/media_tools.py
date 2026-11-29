@@ -44,6 +44,7 @@ class MediaRun:
         self.operations=configured_operations()
         self.lock=asyncio.Lock()
         self.blocked=False
+        self.denied_kinds=set()
 
     async def selected(self,file_id):
         fid=UUID(file_id)
@@ -68,6 +69,8 @@ class MediaRun:
         async with self.lock:
             if self.blocked:
                 raise RuntimeError("Prior media outcome unconfirmed")
+            if kind in self.denied_kinds:
+                raise PermissionError("Media admission already denied for this modality")
             await self.authorize()
             # Durable call allowance, not invented USD. The separate provider
             # key has an upstream non-resetting cap verified by the gateway.
@@ -79,6 +82,7 @@ class MediaRun:
                         count(*) FILTER (WHERE kind=$3 AND created_at>=date_trunc('day',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS daily_calls
                         FROM dz_agent_media_attempts WHERE owner_id=$1""",self.owner,self.run_id,kind)
                     if counts["run_calls"]>=4 or counts["daily_calls"]>=12:
+                        self.denied_kinds.update(self.operations if counts["run_calls"]>=4 else [kind])
                         raise PermissionError("Media call allowance exhausted for "+kind)
                     inserted=await db.fetchval("""INSERT INTO dz_agent_media_attempts
                         (owner_id,run_id,operation_id,kind,request_sha256,state)
