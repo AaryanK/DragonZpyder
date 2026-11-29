@@ -1196,6 +1196,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         if emit is not None:
             emit({"type":"reset"})
     research = run_telemetry.research_evidence()
+    research["requested_direct_source_hashes"] = run_telemetry.requested_source_evidence(payload.message)
     methods = report.get("execution_methods", {})
     if ("web_retrieval" in methods.get("expected",[]) and research["unique_sources"]==0
             and not any(report.get("research_evidence",{}).get(k,0) for k in ("snippet_sources","direct_sources"))
