@@ -1,5 +1,11 @@
 # Codebase change records
 
+## 2026-11-29 — P0 bounded sandbox capacity backpressure
+
+- `api/agent_platform/computer_run.py`: Wait at most 30 seconds (within the existing run deadline) on definitive pre-allocation capacity rejection with jittered retries of the existing atomic reservation, one stale-reconciliation attempt and fresh authority checks. Outstanding-only exposure can recover; cumulative spend ceilings, duplicate IDs and ambiguous allocation/tool outcomes are not replayed. No new queue or provider limit change.
+- `api/tests/test_native_harness_extensions.py`: Add offline regressions for capacity release, deadline, cumulative exposure rejection, duplicate reservation protection and revoked authority while waiting. Source candidate; CI and live load validation pending.
+- `docs/codebase/IMPLEMENTATION.md`, `docs/codebase/FILE_INDEX.md`, `api/agent_platform/CODE_MAP.md`, `apps/sandbox_runner/README.md`: Document the bounded in-request wait, retained single-runner restriction and remaining durable dispatch work.
+
 ## 2026-11-29 — Live multi-artifact partial-delivery follow-up
 
 - `api/agent_platform/execution_contract.py`: Separate production graph superstep overhead from the existing 48 model-call ceiling.
