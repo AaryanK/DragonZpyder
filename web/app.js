@@ -1,4 +1,4 @@
-import { mountExecutionProgress as executionProgress } from "./frontend/src/PersonalTemplate.jsx";
+import { mountExecutionProgress as executionProgress, publishConversationList } from "./frontend/src/PersonalTemplate.jsx";
 import { renderMarkdown } from "./frontend/src/markdown.js";
 const state = {
   session: null,
@@ -473,53 +473,8 @@ function setArchiveMode(active) {
 }
 messageInput.dataset.originalPlaceholder = messageInput.placeholder;
 
-function renderConversations() {
-  conversationList.replaceChildren();
-  if (!state.conversations.length) {
-    const empty = document.createElement("div");
-    empty.className = "conversation-empty";
-    empty.textContent = state.historyState === "unavailable" ? "Conversation history is unavailable while the runtime is offline." : state.historyState === "error" ? "Could not load conversations. Try refreshing." : state.historyState === "loading" ? "Loading conversations…" : "No conversations yet";
-    empty.style.cursor = "default";
-    conversationList.appendChild(empty);
-    return;
-  }
-  const search = ($("conversation-search")?.value || "").trim().toLocaleLowerCase();
-  const filtered = state.conversations.filter(item =>
-    (item.title || "Conversation").toLocaleLowerCase().includes(search));
-  if (!filtered.length) {
-    const empty = document.createElement("p");
-    empty.className = "conversation-empty";
-    empty.textContent = "No matching conversations";
-    conversationList.append(empty);
-    return;
-  }
-  const now = new Date();
-  const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  let previousGroup = "";
-  for (const item of filtered) {
-    // Date grouping uses server timestamps when present. No inferred activity.
-    const stamp = item.updated_at || item.created_at || null;
-    const epoch = typeof stamp === "string" || typeof stamp === "number" ? new Date(stamp).getTime() : NaN;
-    const daysAgo = Number.isFinite(epoch) ? Math.floor((dayStart - epoch) / 86400000) : null;
-    const group = daysAgo === null ? "Conversations"
-      : daysAgo <= 0 ? "Today"
-      : daysAgo === 1 ? "Yesterday"
-      : daysAgo < 7 ? "Previous 7 days" : "Earlier";
-    if (group !== previousGroup) {
-      const heading = document.createElement("div");
-      heading.className = "dz-conversation-group";
-      heading.textContent = group;
-      conversationList.appendChild(heading);
-      previousGroup = group;
-    }
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = `conversation-button${item.id === state.conversationId && Boolean(item.archived) === state.archiveSelected ? " active" : ""}`;
-    button.textContent = (item.archived ? "Archive · " : "") + (item.title || "Conversation");
-    button.title = button.textContent;
-    button.addEventListener("click", () => openConversation(item.id, { archived: Boolean(item.archived) }));
-    conversationList.appendChild(button);
-  }
+function renderConversations(){
+  publishConversationList({items:state.conversations,selected:state.conversationId,archived:state.archiveSelected,status:state.historyState,query:($("conversation-search")?.value||"").trim().toLocaleLowerCase(),open:openConversation});
 }
 
 async function loadConversations({ restoreLatest = false } = {}) {
