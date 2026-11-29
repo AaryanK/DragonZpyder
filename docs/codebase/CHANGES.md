@@ -1,5 +1,10 @@
 # Codebase change records
 
+## 2026-11-29 — Production agent inference admission
+
+- `api/main.py`: Remove hourly inference-call admission for authenticated internal agent protocol in Railway production. Retain concurrency, provider pacing, parent/objective monetary reservations, existing provider ceilings, authorization and staging/non-agent quotas. No new flags. Production verification pending.
+- `docs/codebase/IMPLEMENTATION.md`: Document production admission boundary.
+
 ## 2026-11-29 — Web harness test surface
 
 - `web/frontend/src/PersonalTemplate.jsx`: Add a native capability test disclosure, refresh, request status and cancellation controls.
