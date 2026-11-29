@@ -7,3 +7,6 @@ local.properties
 app/src/main/res/drawable-nodpi/brand_icon.png
 
 app/src/main/res/drawable-nodpi/brand_icon.xml
+
+app/src/main/res/drawable/brand_launcher.xml
+app/src/main/res/drawable/brand_launcher_foreground.xml
