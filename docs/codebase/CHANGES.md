@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-11-29 — P2 skill schema import repair
+
+- `api/agent_platform/decision_routing.py`: Resolve Literal at module scope so LangChain can build the skill schema in chat and workflow graphs.
+
 ## 2026-11-29 — P2 private decision transport
 
 - `api/agent_platform/decision_routing.py`: Add bounded descriptor-only shadow decision transport and private gateway with dedicated non-resetting provider key cap, trusted correlation, persistent metering and abstention.

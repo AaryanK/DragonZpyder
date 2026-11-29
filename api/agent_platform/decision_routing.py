@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import math
-from typing import Any, Mapping
+from typing import Any, Mapping, Literal
 
 ROUTES = {
     "direct": "Self-contained conversational response; no external data, files or action required.",
@@ -112,7 +112,6 @@ _AUTHORING_SKILLS = {
 def authoring_skill_tool():
     """Progressive disclosure of fixed reviewed procedures, without tool grants."""
     from langchain_core.tools import tool, ToolException
-    from typing import Literal
     @tool
     def load_authoring_skill(skill: Literal["document","spreadsheet","presentation","visualization","verification","software"]) -> str:
         """Load concise reviewed instructions for one authoring or verification skill."""
