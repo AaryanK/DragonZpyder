@@ -212,7 +212,7 @@ export function PersonalTemplate() {
         <div id="dz-runtime-notice" role="status" className="dz-runtime-notice" hidden>Chat is currently unavailable. You are signed in; you can edit your draft, but sending is disabled.</div>
         <span id="dictation-feedback" className="dictation-feedback" role="status" aria-live="polite" hidden></span>
         <form className="composer unified-composer" id="composer" aria-label="Chat message composer">
-          <div id="mesh-attachments" className="mesh-attachments" hidden></div>
+          <NativeAttachmentChips/><div id="mesh-attachments" className="mesh-attachments" hidden></div>
           <details id="native-harness-tests" hidden><summary>Harness capabilities &amp; tests</summary><p>Availability is advertised by the API, not proof of execution. Select a test to prepare a draft; review it and press Send yourself.</p><button type="button" id="native-harness-refresh">Refresh capabilities</button><div id="native-harness-catalog" aria-live="polite"></div><p id="native-harness-result" role="status"></p><button type="button" id="native-harness-request-status" disabled>Check last request</button><button type="button" id="native-harness-cancel" disabled>Cancel running request</button></details>
           <textarea id="message-input" rows="2" maxLength="12000" placeholder="Message DragonZpyder…" aria-label="Message DragonZpyder"></textarea>
           <div className="composer-toolbar">
@@ -406,4 +406,18 @@ function NativeTranscript(){
     {data.notice&&<p role="status">{data.notice}</p>}
     {!!data.files.length&&<section className="dz-conversation-outputs"><h3>Files from this conversation</h3><ArtifactLinks files={data.files}/></section>}
   </section>;
+}
+
+
+const initialAttachments={files:[],busy:false,remove:null};
+let attachmentSnapshot=initialAttachments;
+const attachmentListeners=new Set();
+const subscribeAttachments=fn=>{attachmentListeners.add(fn);return()=>attachmentListeners.delete(fn);};
+export function publishAttachments({files,busy,remove}){
+  attachmentSnapshot={files:[...files],busy:Boolean(busy),remove};
+  attachmentListeners.forEach(fn=>fn());
+}
+function NativeAttachmentChips(){
+  const data=React.useSyncExternalStore(subscribeAttachments,()=>attachmentSnapshot,()=>initialAttachments);
+  return <div id="native-attachments" className="mesh-attachments" hidden={!data.files.length}>{data.files.map((file,i)=><span key={i} className="mesh-file-chip"><span>{file.name}</span><button type="button" disabled={data.busy} aria-label={"Remove "+file.name} onClick={()=>data.remove?.(file)}>×</button></span>)}</div>;
 }
