@@ -1,5 +1,12 @@
 # Codebase change records
 
+## 2026-11-29 — Universal client contract foundation
+
+- `api/agent_platform/first_party_chat.py`: Version the existing non-authority-bearing Personal status response; retain all existing rollout gates and endpoints.
+- `web/app.js`: Accept legacy unversioned or version 1 capability signals, restrict them to boolean enablement fields, and fail closed for unsupported versions or malformed responses. Native text login remains independent; server authorization is unchanged.
+- `api/tests/test_first_party_chat.py`: Assert version and disabled-by-default capability signals. CI and live verification pending.
+- `docs/codebase/IMPLEMENTATION.md`, `web/frontend/src/README.md`: Document shared version negotiation and remaining client parity work.
+
 ## 2026-11-28 — P0 durable workspace and accounting integrity
 
 - `api/agent_platform/native_workflows.py`: Capture the authorized virtual workspace from the scheduling tool's injected graph state; store a bounded canonical snapshot using existing encrypted artifact storage with independent byte readback and immutable plan digest. Restore workspace into distinct phase threads; transfer snapshots of dependencies; fail closed on missing, conflicting or unverified required reads/outputs. Direct API callers cannot supply a workspace snapshot. Snapshots are owner-scoped generated JSON artifacts under separate run identities, not final deliverables. Existing plan digests remain compatible when optional fields are absent. No extra scheduler or flags.

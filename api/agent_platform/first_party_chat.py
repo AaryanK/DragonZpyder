@@ -143,7 +143,8 @@ async def status():
                and os.getenv("DRAGONZPYDER_AGENTS_ENABLED") == "1")
     from .modular_voice import enabled as modular_voice_enabled
     from .openrouter_voice import enabled as openrouter_voice_enabled
-    return {"native_chat_enabled": enabled,
+    return {"client_contract_version": 1,
+            "native_chat_enabled": enabled,
             "modular_voice_enabled": enabled and modular_voice_enabled(),
             "openrouter_voice_enabled": enabled and openrouter_voice_enabled(),
             "artifacts_enabled": enabled and os.getenv("DRAGONZPYDER_AGENT_ARTIFACTS_ENABLED") == "1" and bool(os.getenv("DRAGONZPYDER_ARTIFACT_KEY_B64")),

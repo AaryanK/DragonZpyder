@@ -21,7 +21,10 @@ from main import app
 def test_native_chat_is_disabled_by_default(monkeypatch):
     monkeypatch.delenv("DRAGONZPYDER_FIRST_PARTY_CHAT_ENABLED", raising=False)
     with TestClient(app) as client:
-        assert client.get("/v2/personal/status").json()["web_cutover_enabled"] is False
+        status = client.get("/v2/personal/status").json()
+        assert status["client_contract_version"] == 1
+        assert status["web_cutover_enabled"] is False
+        assert all(type(value) is bool and value is False for key, value in status.items() if key.endswith("_enabled"))
         assert client.get("/v2/personal/conversations").status_code == 404
         assert client.post("/v2/personal/chat", json={"message": "hello"}).status_code == 404
 
