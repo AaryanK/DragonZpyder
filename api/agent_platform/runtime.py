@@ -439,8 +439,10 @@ class AgentRuntime:
             reason = controlled_termination_reason(exc)
             if reason is None:
                 from .personal_bridge import inference_failure_code
-                if inference_failure_code(exc) == "INFERENCE_OUTPUT_LIMIT_REACHED":
-                    reason = "inference_output_limit_reached"
+                reason = {
+                    "INFERENCE_OUTPUT_LIMIT_REACHED": "inference_output_limit_reached",
+                    "INFERENCE_PROVIDER_UNAVAILABLE": "inference_provider_unavailable",
+                }.get(inference_failure_code(exc))
             if isinstance(exc, TimeoutError):
                 reason = "execution_deadline"
             if not recover_partial_on_failure or not reason:
