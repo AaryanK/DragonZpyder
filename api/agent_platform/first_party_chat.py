@@ -730,12 +730,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             if await _owner(request,changing=True) != user:
                 raise PermissionError("Computer authority revoked")
         try:
-            policy = ComputerAdmissionPolicy(
-                os.environ["DRAGONZPYDER_COMPUTER_MAX_SESSION_USD"],
-                os.environ["DRAGONZPYDER_COMPUTER_OWNER_DAILY_USD"],
-                os.environ["DRAGONZPYDER_COMPUTER_GLOBAL_DAILY_USD"],
-                owner_active=4 if os.getenv("RAILWAY_ENVIRONMENT_NAME")=="production" else 1,
-                global_active=8 if os.getenv("RAILWAY_ENVIRONMENT_NAME")=="production" else 4)
+            policy = ComputerAdmissionPolicy.from_environment()
             computer_run=admitted_run(db_factory=_conversation_db,owner=user,
                 run_id=payload.request_id,policy=policy,
                 transport=ScopedComputerTransport.from_environment(),authorize=authorize_computer,
