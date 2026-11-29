@@ -13,10 +13,21 @@ from pathlib import PurePosixPath
 from time import monotonic
 from typing import Any
 import logging
+import random
 
 log = logging.getLogger(__name__)
 
 from .computer import AllocationCleanupConfirmed, AllocationCleanupUnconfirmed, ComputerScope, ScopedComputerTransport
+
+
+# Wait only for explicitly rejected reservations, never for a provider
+# operation whose outcome is unknown. Leave time for bootstrap and execution.
+_ADMISSION_WAIT_SECONDS = 30
+_ADMISSION_EXECUTION_HEADROOM_SECONDS = 30
+_ADMISSION_RETRY_INITIAL_SECONDS = 0.5
+_ADMISSION_RETRY_MAX_SECONDS = 3.0
+_CONCURRENCY_DENIALS = frozenset({"owner_concurrency_exhausted", "global_concurrency_exhausted"})
+_EXPOSURE_DENIALS = frozenset({"owner_spend_reservation_exhausted", "global_spend_reservation_exhausted"})
 
 
 class ComputerAdmissionDenied(PermissionError):
@@ -84,6 +95,63 @@ class ComputerRun:
             raise TimeoutError("Computer run deadline reached")
         return remaining
 
+    async def _reserve_with_backpressure(self):
+        """Retry only definitive pre-dispatch capacity denials within the grant.
+
+        Each reserve attempt uses the existing atomic PostgreSQL admission
+        transaction. No VM is created until one attempt succeeds. Daily
+        cumulative spend denials are not waitable; outstanding exposure can
+        become available when another allocation is verifiably destroyed.
+        This bounded in-request wait is not a durable Hatchet queue.
+        """
+        self._reservation_attempted = True
+        wait_until = monotonic() + max(0, min(
+            _ADMISSION_WAIT_SECONDS,
+            self._time_left() - _ADMISSION_EXECUTION_HEADROOM_SECONDS,
+        ))
+        delay = _ADMISSION_RETRY_INITIAL_SECONDS
+        reconciled = False
+        waiting = False
+        outstanding_only = getattr(getattr(self._admission, "policy", None), "outstanding_only", False)
+        while True:
+            try:
+                await asyncio.wait_for(self._admission.reserve(), timeout=self._time_left())
+                if waiting:
+                    log.info("DZ_COMPUTER_CAPACITY_ACQUIRED")
+                return
+            except ComputerAdmissionDenied as denied:
+                if denied.code == "duplicate_allocation":
+                    self._reservation_attempted = False
+                    raise
+                if denied.code not in _CONCURRENCY_DENIALS | _EXPOSURE_DENIALS:
+                    raise
+                if not reconciled and hasattr(self._admission, "reconcile_known_stale"):
+                    reconciled = True
+                    try:
+                        await asyncio.wait_for(
+                            self._admission.reconcile_known_stale(self._transport),
+                            timeout=min(3, self._time_left()),
+                        )
+                    except TimeoutError:
+                        log.warning("DZ_COMPUTER_RECONCILIATION_DEFERRED")
+                    else:
+                        continue
+                transient = denied.code in _CONCURRENCY_DENIALS or (
+                    outstanding_only and denied.code in _EXPOSURE_DENIALS
+                )
+                remaining = min(wait_until - monotonic(), self._time_left())
+                if not transient or remaining <= 0:
+                    raise
+                if not waiting:
+                    log.info("DZ_COMPUTER_CAPACITY_WAIT reason=%s", denied.code)
+                    waiting = True
+                await asyncio.sleep(min(remaining, random.uniform(delay / 2, delay)))
+                if monotonic() >= wait_until:
+                    raise
+                if self._authorize is not None:
+                    await asyncio.wait_for(self._authorize(), timeout=self._time_left())
+                delay = min(delay * 2, _ADMISSION_RETRY_MAX_SECONDS)
+
     async def execute(self, tool_id: str, args: dict) -> dict:
         async with self._lock:
             if self._closed or self._blocked or self._remaining <= 0:
@@ -97,22 +165,11 @@ class ComputerRun:
                     await asyncio.wait_for(self._authorize(),timeout=self._time_left())
                 if self._sandbox_id is None:
                     if self._admission is not None:
-                        self._reservation_attempted = True
-                        try:
-                            await asyncio.wait_for(self._admission.reserve(),timeout=self._time_left())
-                        except ComputerAdmissionDenied as denied:
-                            if denied.code == "duplicate_allocation":
-                                self._reservation_attempted = False
-                            if denied.code not in {'owner_concurrency_exhausted','global_concurrency_exhausted','owner_spend_reservation_exhausted','global_spend_reservation_exhausted'} or not hasattr(self._admission,'reconcile_known_stale'):
-                                raise
-                            # Cleanup does not release today's financial hold. Avoid
-                            # turning a known admission denial into a 30s timeout.
-                            try:
-                                await asyncio.wait_for(self._admission.reconcile_known_stale(self._transport),timeout=min(3,self._time_left()))
-                            except TimeoutError:
-                                log.warning("DZ_COMPUTER_RECONCILIATION_DEFERRED")
-                                raise denied
-                            await asyncio.wait_for(self._admission.reserve(),timeout=self._time_left())
+                        await self._reserve_with_backpressure()
+                    # Waiting for capacity must not carry stale authorization
+                    # into a paid provider allocation.
+                    if self._authorize is not None:
+                        await asyncio.wait_for(self._authorize(), timeout=self._time_left())
                     remaining = self._time_left()
                     self._allocation_attempted = True
                     allocated = await asyncio.wait_for(
