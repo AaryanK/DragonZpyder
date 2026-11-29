@@ -1,5 +1,24 @@
 # Codebase change records
 
+## 2026-11-29 — Production acceptance evidence remediation
+
+- `web/frontend/src/admin.jsx`: Accept the exact randomized read token in prose; require dedicated binary parser receipts, direct URL retrieval evidence, requested document structures and correlated supervisor model receipts; assess Jev recommendation against known label.
+- `api/agent_platform/execution_contract.py`: Recognize coordinated create-and-deliver requests and bounded inline filenames; verify explicit table, slide and chart requirements against structural receipts.
+- `api/agent_platform/first_party_chat.py`: Reject unverified requested structure and direct-source evidence; bind explicit source URLs and expose selected model and Jev shadow diagnostics.
+- `api/agent_platform/run_telemetry.py`: Compare hashed direct-source identifiers to explicit requested source URLs without exporting source text.
+- `api/agent_platform/web_research.py`: Allow explicit user-granted HTTPS source URLs through existing scoped reader and network controls.
+- `api/agent_platform/decision_routing.py`: Explain sanitized task descriptors to Jev; report proposed route, probability and margin without lowering confidence thresholds or applying recommendations.
+- `api/agent_platform/file_skills.py`: Integrate PR #225 bounded format-aware parsers and English PDF OCR; handle XLSX files lacking optional dimensions.
+- `api/agent_platform/artifacts.py`: Format-specific attachment guidance.
+- `api/agent_platform/computer_artifacts.py`: Scope-verified native attachment inspection, source-bound PDF previews/OCR and visual review.
+- `api/agent_platform/harness.py`: Bind reviewed file skills and parser tools, explicitly prohibit invented artifact links, pass trusted source grants.
+- `api/agent_platform/computer_run.py`: Increase bounded pre-dispatch wait from 30 to 60 seconds, retaining deadline headroom and no uncertain replay.
+- `apps/sandbox_runner/server.mjs`: Install local English OCR dependency without changing shared runner coordination.
+- `api/tests/test_shared_artifacts.py`: Port deterministic extraction and OCR validation regressions.
+- `api/tests/test_native_harness_extensions.py`: Regress coordinated output parsing, structural failure, model selection and direct source grants.
+
+Live evidence: four occupied owner slots included two uncertain allocations, one with unknown VM ID; reconciliation was not confirmed. Do not release these holds without authoritative evidence. No production model settings, provider ceilings or permission changes. No claim of full semantic or visual artifact quality, active Jev routing, or production acceptance.
+
 ## 2026-11-29 — Acceptance lab V2
 
 - `web/frontend/src/admin.jsx`: Extend the existing authenticated acceptance lab with independent upload fixtures, native artifact checks, automatic capability selection, model routing and Jev shadow receipts, and recovered ledger verification.
