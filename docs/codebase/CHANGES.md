@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-11-29 — Production admission cleanup
+
+- `api/provider_gateway.py`: Skip process-local hourly count for authenticated agent media and voice operations in production; retain validation, concurrency and provider accounting.
+- `api/agent_platform/openrouter_voice.py`: Replace production shared speech hourly count with accounting readiness; retain voice session bounds.
+- `api/agent_platform/first_party_chat.py`: Remove production daily request count admission; retain staging quota and owner-scoped request ledger.
+- `api/agent_platform/harness.py`: Default on existing bounded QuickJS and reviewed programmatic MCP reads in production; relax fixed run ceilings while preserving loop guards, deadlines and bounded execution. Production model/specialist/search/delegation/eval caps remain finite. No additional CI workflow. Tests and live deployment pending.
+- `docs/codebase/IMPLEMENTATION.md`: Record production admission behavior and remaining dependencies.
+
 ## 2026-11-29 — Production agent inference admission
 
 - `api/main.py`: Remove hourly inference-call admission for authenticated internal agent protocol in Railway production. Retain concurrency, provider pacing, parent/objective monetary reservations, existing provider ceilings, authorization and staging/non-agent quotas. No new flags. Production verification pending.

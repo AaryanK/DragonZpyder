@@ -195,7 +195,7 @@ async def provider_request(request: Request, path: str, *, app_id: str, runtime,
         payload = None
         is_stream = False
         if op == "generation":
-            if not await runtime.charge():
+            if not ((voice_audio or agent_media) and os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production") and not await runtime.charge():
                 return error_response(429, "Inference rate limit reached")
             if request.headers.get("content-type", "").split(";", 1)[0].lower().strip() != "application/json":
                 return error_response(415, "JSON request required")
