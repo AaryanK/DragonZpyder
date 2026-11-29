@@ -855,13 +855,14 @@ function startWorkflowWatch(){
     if(busy||document.visibilityState!=="visible")return;
     busy=true;
     try{
-      const data=await api("/dz/v2/personal/workflows",{csrf:false});
-      if(state.session!==session||!Array.isArray(data.workflows))return;
-      const next=new Map(data.workflows.filter(x=>typeof x.goal_id==="string").map(x=>[x.goal_id,x.state]));
-      if(baseline)for(const item of data.workflows){
+      const [workflows,goals]=await Promise.allSettled([api("/dz/v2/personal/workflows",{csrf:false}),api("/dz/v2/personal/goals",{csrf:false})]);
+      if(state.session!==session)return;
+      const items=[...(Array.isArray(workflows.value?.workflows)?workflows.value.workflows:[]),...(Array.isArray(goals.value?.goals)?goals.value.goals:[])];
+      const next=new Map(baseline||[]);for(const item of items)if(typeof item.goal_id==="string")next.set(item.goal_id,item.state);
+      if(baseline)for(const item of items){
         const previous=baseline.get(item.goal_id);
         if(previous&&previous!==item.state&&["completed","blocked","uncertain","cancelled"].includes(item.state)){
-          showToast("Workflow "+String(item.state)+": "+String(item.objective||"Scheduled work").slice(0,100),6000);
+          showToast("Workflow "+String(item.state)+": "+String(item.objective||item.conversation_title||"Scheduled work").slice(0,100),6000);
           window.dispatchEvent(new CustomEvent("dragonzpyder:workflow-change",{detail:{goalId:item.goal_id,state:item.state}}));
         }
       }
