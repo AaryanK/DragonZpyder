@@ -846,6 +846,33 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     await computer_run.close()
             finally:
                 await db.execute("SELECT pg_advisory_unlock(hashtextextended($1, 0))", lock_key)
+    # For a dispatched scheduling request, only persisted owner-scoped state can
+    # establish whether a goal was scheduled. Never echo model assertions in lieu
+    # of a receipt. Ordinary chat and workflow inspections remain unchanged.
+    if payload.allow_durable and "schedule_workflow" in (
+            report.get("successful_tools",[])+report.get("failed_tool_names",[])):
+        from .native_workflows import objective_id,workflow_status
+        try:
+            workflow=await workflow_status(user,objective_id(user,payload.request_id))
+        except HTTPException as exc:
+            if exc.status_code!=404:
+                state="unconfirmed"
+            else:
+                state="not_scheduled"
+            workflow={"state":state}
+        except Exception:
+            workflow={"state":"unconfirmed"}
+        state=workflow["state"]
+        if state in ("active","inflight","completed"):
+            report["answer"]="Workflow "+("completed" if state=="completed" else "scheduled")+". Goal ID: "+workflow["goal_id"]+". Persisted state: "+state+"."
+        else:
+            report["status"]="incomplete"
+            report["termination_reason"]="workflow_not_scheduled" if state=="not_scheduled" else "workflow_outcome_unconfirmed"
+            report["answer"]="No workflow was scheduled." if state=="not_scheduled" else "Workflow scheduling or completion is not confirmed. Inspect the persisted state before retrying."
+        if emit is not None:
+            emit({"type":"reset"})
+    else:
+        workflow=None
     generated = []
     if artifact_tools:
         async with _conversation_db() as db:
@@ -853,6 +880,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             generated = [artifacts.metadata(row) for row in files]
     return {
         "artifacts": generated,
+        "workflow":workflow,
         "computer_cleanup_confirmed": computer_run.cleanup_confirmed if computer_run else None,
         "computer_failure_code": computer_run.failure_code if computer_run else None,
         "computer_bootstrap_exit_code": computer_run.bootstrap_exit_code if computer_run else None,
