@@ -38,18 +38,22 @@ function HomePage() {
 function CompatibilityAdapters({ page }) {
   useEffect(() => {
     applyUiPreferences(readUiPreferences());
-    // Account authentication is owned by React. Remaining chat, approvals,
-    // voice and Mesh adapters initialise after the workspace mounts.
+    // Start the request service only for the mounted React workspace. Voice
+    // and direct-model compatibility adapters retain their existing contracts.
+    let disposed=false,stop=null;
     const initialise = async () => {
       if (page === "app") {
-        await import("../../app.js");
+        const {startWorkspaceController}=await import("./workspace-controller.js");
+        if(disposed)return;
+        stop=startWorkspaceController();
         await import("../../companion.js");
         await import("../../dictation.js");
         await import("../../mesh.js");
         await import("../../mesh-picker.js");
       }
     };
-    initialise().catch(error => console.error("DragonZpyder initialisation failed", error));
+    initialise().catch(error => {if(!disposed)console.error("DragonZpyder initialisation failed",error);});
+    return()=>{disposed=true;stop?.();};
   }, [page]);
   return null;
 }
