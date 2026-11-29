@@ -77,3 +77,8 @@ Expand historic and recent HTTP analytics to selected public services in both Dr
 `AccountTemplate.jsx` and `web/account.js` present one DragonZpyder identity flow for both account entry URLs. The chat and marketing visual changes were reverted to the PR base; visual changes are limited to the account interface. Legacy active runtime compatibility is separate from credential collection.
 
 The auth-only layout uses `AccountTemplate.jsx` and `web/account.css`; password reveal is React-owned, Google signup availability remains controlled by the identity endpoint.
+
+
+### Harness test surface
+
+PersonalTemplate and app.js expose advertised native capabilities and fixed test drafts, refresh status, check last request and request cancellation. The user explicitly sends drafts and grants existing per-request consent; no synthetic tools, alternate runtime or flag changes. Browser tests and live acceptance pending.
