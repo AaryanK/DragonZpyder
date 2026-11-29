@@ -107,6 +107,7 @@ Reviewed entries are source-inspected summaries; indexed entries are navigation 
 - [computer.py](computer.py): Signed scoped v2 runner transport with nonce-bound response verification and legacy compatibility.
 - [computer_acceptance.py](computer_acceptance.py): Verify isolated computation via exact file bytes, storage readback and cleanup; scripted transport tests are not live VM proof.
 - [computer_admission.py](computer_admission.py): Transactional per-owner/global VM exposure holds and unresolved cleanup fences.
+- [file_skills.py](file_skills.py): Reviewed format-specific procedures, bounded isolated inspection, PDF page previews and local OCR; source identity checked.
 - [computer_artifacts.py](computer_artifacts.py): Import selected authorized files, publish verified VM exports and inspect same-run rendered images through authorized media.
 - [computer_run.py](computer_run.py): Lazy scoped VM allocation, bounded pre-dispatch capacity wait, per-call authority, deadlines, serialization and cleanup receipts.
 - [decision_routing.py](decision_routing.py): Typed decision validation, descriptor-only private metered shadow transport using the shared OpenRouter key and calibration foundation; live qualification required.
