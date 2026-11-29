@@ -1,5 +1,22 @@
 # Codebase change records
 
+## 2026-11-29 — P2 automatic capabilities, decision interface and authoring guidance
+
+- `api/agent_platform/first_party_chat.py`: Bind optional isolated compute and media for explicitly automatic first-party requests; no VM or media call until use. Preserve durable request fingerprints, live authority, provider budgets and old client behavior. Voice and scheduled authority remain separate.
+- `web/app.js`: Request automatic ordinary tools on ledger-backed streaming turns; hide redundant manual computer/media controls. Scheduling keeps its separate explicit grant.
+- `api/agent_platform/adaptive_routing.py`: Prefer an approved configured builder for recognized explicit artifact tasks; preserve attachment and durable rules.
+- `api/agent_platform/harness.py`: Expose progressive read-only authoring instructions and canonical-data/quality guidance through the existing tool surface.
+- `api/agent_platform/decision_routing.py`: Extend existing typed System One policy with injected metered transport shadow interface, labeled calibration summary and reviewed skill instructions. No live decision transport or automatic control is enabled.
+- `api/tests/test_decision_routing.py`: Cover shadow interface, calibration and fixed skill content.
+- `api/tests/test_first_party_request_ledger.py`: Bind automatic selection to request fingerprint.
+- `api/tests/test_native_harness_extensions.py`: Test approved authoring route and conservative fallback.
+- `docs/codebase/FILE_INDEX.md`: Update descriptions.
+- `docs/codebase/IMPLEMENTATION.md`: Describe phase boundaries.
+- `api/agent_platform/README.md`: Record new capability and decision contracts.
+
+No production rollout or live Jev/model comparison is established by this slice.
+
+
 ## 2026-11-29 — Live multi-artifact partial-delivery follow-up
 
 - `api/agent_platform/execution_contract.py`: Separate production graph superstep overhead from the existing 48 model-call ceiling.

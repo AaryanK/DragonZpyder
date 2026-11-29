@@ -96,3 +96,66 @@ def recommend_route(response: Mapping[str, Any] | None, *,
         return RouteRecommendation(choice, "decision_candidate", confidence)
     except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
         return fallback
+
+
+# Reviewed procedural knowledge; selection never adds execution authority.
+_AUTHORING_SKILLS = {
+    "document": "Plan audience, purpose, sections and evidence. Use native headings and real tables, not Markdown pipes embedded in paragraphs. Avoid duplicated titles, invented sources or dates. For complex layout, use installed python-docx/ReportLab or another available authoring library inside the authorized VM; inspect generated pages and revise if needed. Match requested depth and preserve uncertainty.",
+    "spreadsheet": "Use one canonical dataset, actual numeric cells, local formulas, explicit number formats, readable columns and a clear header. Check totals and formula dependencies against independently computed expected values. Recalculate in an available isolated spreadsheet engine when possible. Do not confuse stored formula syntax with correct results.",
+    "presentation": "Use widescreen unless requested otherwise. Give each slide a distinct purpose, concise evidence, visual hierarchy and charts where useful. Use native slide objects and maintain typography, margins and consistency. Render every slide in the authorized isolated computer if a renderer is available; inspect for overflow, clipping and unreadable type.",
+    "visualization": "Select the chart based on the question and actual data. Use the authorized computer for real Python plotting when requested. Verify axis units, scales, legend, labels and the actual output image; publish it separately. Never substitute QuickJS or a textual description for required Python execution.",
+    "verification": "Check required files, integrity, native structure, numerical claims, cross-file consistency and rendered appearance separately. Use deterministic assertions for numerical correctness. Report unverified quality dimensions and missing outputs. Repair bounded defects without replaying uncertain external actions.",
+    "software": "Implement runnable, maintainable code, clear usage instructions, inputs and validation. Use actual authorized execution and tests where requested. Report exact execution evidence rather than inferring success from generated source.",
+}
+
+
+def authoring_skill_tool():
+    """Progressive disclosure of fixed reviewed procedures, without tool grants."""
+    from langchain_core.tools import tool, ToolException
+    from typing import Literal
+    @tool
+    def load_authoring_skill(skill: Literal["document","spreadsheet","presentation","visualization","verification","software"]) -> str:
+        """Load concise reviewed instructions for one authoring or verification skill."""
+        if skill not in _AUTHORING_SKILLS:
+            raise ToolException("Unknown authoring skill")
+        return _AUTHORING_SKILLS[skill]
+    load_authoring_skill.handle_tool_error=True
+    return load_authoring_skill
+
+
+async def shadow_decision(*, transport, sanitized_objective, model, approved_models,
+                          eligible_routes, timeout_seconds=3):
+    """Run one typed decision through an injected trusted metered transport.
+
+    This interface never grants capabilities or performs network access itself.
+    Transport must enforce privacy, authorization, budget and receipt policy.
+    The returned decision is advisory; the caller retains the existing route.
+    """
+    import asyncio
+    try:
+        request=decision_request(model=model,approved_models=approved_models,
+                                 sanitized_objective=sanitized_objective)
+        async with asyncio.timeout(timeout_seconds):
+            response=await transport(request)
+        return recommend_route(response,eligible_routes=eligible_routes)
+    except (ValueError, TypeError, RuntimeError, TimeoutError, OSError):
+        return RouteRecommendation("agentic","decision_unavailable")
+
+
+def calibration_summary(cases):
+    """Evaluate labeled held-out decisions; abstention is not correct execution.
+
+    cases: iterable of (RouteRecommendation, expected_route). No user text,
+    tool arguments or self-reported completion signals are retained.
+    """
+    total=accepted=correct=0
+    for recommendation,expected in cases:
+        if expected not in ROUTES:
+            raise ValueError("Unknown reference label")
+        total+=1
+        if recommendation.reason=="decision_candidate":
+            accepted+=1
+            correct+=int(recommendation.route==expected)
+    return {"cases":total,"accepted":accepted,"correct":correct,
+            "coverage":accepted/total if total else None,
+            "accepted_accuracy":correct/accepted if accepted else None}

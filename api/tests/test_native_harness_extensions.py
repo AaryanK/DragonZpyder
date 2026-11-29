@@ -404,3 +404,13 @@ def test_undispatched_reservation_reconciles_after_reserve_timeout():
         assert await computer.close()
         assert admission.released
     asyncio.run(run())
+
+
+def test_authoring_route_uses_only_approved_candidate():
+    from agent_platform.adaptive_routing import choose_route
+    kw=dict(objective="Create a downloadable PDF",default_model="standard",
+            cheap_model="fast",reasoning_model="reasoning",
+            approved_models=frozenset({"standard","fast","reasoning","builder"}))
+    assert choose_route(**kw,builder_model="builder").model=="builder"
+    assert choose_route(**kw,builder_model="unknown").model!="unknown"
+    assert choose_route(**kw,builder_model="builder",has_attachments=True).model=="reasoning"

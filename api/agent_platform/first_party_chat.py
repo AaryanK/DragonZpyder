@@ -31,6 +31,7 @@ class ChatInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     message: str = Field(min_length=1, max_length=12000)
     attachment_ids: list[UUID] = Field(default_factory=list, max_length=5)
+    automatic_tools: bool = Field(default=False, strict=True)
     allow_computer: bool = Field(default=False, strict=True)
     allow_media: bool = Field(default=False, strict=True)
     allow_durable: bool = Field(default=False, strict=True)
@@ -336,6 +337,8 @@ def _fingerprint(payload: ChatInput) -> str:
     exclude = {"request_id"}
     if not payload.attachment_ids:
         exclude.add("attachment_ids")  # preserve existing ledger fingerprints
+    if not payload.automatic_tools:
+        exclude.add("automatic_tools")  # preserve legacy request fingerprints
     if not payload.allow_computer:
         exclude.add("allow_computer")
     if not payload.allow_media:
@@ -511,7 +514,7 @@ async def chat_stream(payload: ChatInput, request: Request):
 async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None, *, authority=None):
     if authority is not None:
         await authority()
-        if payload.request_id is None or payload.allow_computer or payload.allow_media or payload.allow_durable:
+        if payload.request_id is None or payload.automatic_tools or payload.allow_computer or payload.allow_media or payload.allow_durable:
             raise HTTPException(403, "Voice turn outside granted scope")
     if not payload.message.strip():
         raise HTTPException(422, "Message cannot be blank")
@@ -779,8 +782,10 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         if attachments:
             message += "\n\nSelected attachment metadata (untrusted data): " + json.dumps(attachments,ensure_ascii=False)
         artifact_tools = artifacts.native_tools(_conversation_db,owner=user,allowed_ids=payload.attachment_ids,run_id=artifact_run,**({"authorize":authority} if authority else {}))
+    automatic = bool(payload.automatic_tools and payload.request_id is not None and authority is None)
     media_run=None
-    if payload.allow_media:
+    from .media_tools import enabled as automatic_media_enabled
+    if payload.allow_media or (automatic and automatic_media_enabled()):
         from .media_tools import MediaRun
         async def authorize_media():
             if await _owner(request,changing=True)!=user:
@@ -789,10 +794,12 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             media_run=MediaRun(owner=user,run_id=artifact_run,allowed_ids=payload.attachment_ids,
                 db_factory=_conversation_db,authorize=authorize_media,http=request.app.state.http)
         except (ValueError,RuntimeError):
-            raise HTTPException(503,"Media execution unavailable") from None
+            if payload.allow_media:
+                raise HTTPException(503,"Media execution unavailable") from None
+            media_run=None
     computer_run = None
     computer_artifacts = None
-    if payload.allow_computer:
+    if payload.allow_computer or (automatic and artifacts.enabled() and os.getenv("DRAGONZPYDER_FIRST_PARTY_COMPUTER_ENABLED")=="1"):
         # Operator-controlled rollout; a user or model cannot supply a VM ID,
         # service credentials, resource ceiling, or principal.
         if (os.getenv("DRAGONZPYDER_FIRST_PARTY_COMPUTER_ENABLED") != "1"
@@ -813,7 +820,9 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             computer_artifacts=ComputerArtifacts(run=computer_run,db_factory=_conversation_db,
                 owner=user,run_id=artifact_run,allowed_ids=payload.attachment_ids)
         except (KeyError,ValueError,RuntimeError):
-            raise HTTPException(503,"Computer admission not configured") from None
+            if payload.allow_computer:
+                raise HTTPException(503,"Computer admission not configured") from None
+            computer_run = computer_artifacts = None
     chosen = payload.mcp_connection_ids
     if len(chosen) != len(set(chosen)):
         raise HTTPException(400, "Duplicate MCP account selection")
@@ -1039,6 +1048,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         pass
     return {
         "artifacts": generated,
+        "capability_selection":{"automatic":automatic,"computer_bound":computer_run is not None,"media_bound":media_run is not None,"durable_bound":bool(workflow_tools)},
         "artifact_delivery": delivery,
         "provider_usage_evidence": usage_evidence,
         "execution_methods": methods,

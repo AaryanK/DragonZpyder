@@ -10,6 +10,8 @@ import os
 import re
 from dataclasses import dataclass
 
+from .execution_contract import explicit_artifact_requirements
+
 _COMPLEX = re.compile(r"\b(?:implement|debug|investigate|analy[sz]e|compare|research|verify|design|prove|derive|refactor|simulate|optimi[sz]e|benchmark|workflow|multiple|complex|report)\b",re.I)
 _SIMPLE = re.compile(r"^(?:hi|hello|hey|thanks|thank you|good (?:morning|evening)|what is your name)[.!? ]*$",re.I)
 
@@ -24,9 +26,14 @@ class Route:
 def choose_route(*, objective: str, default_model: str, cheap_model: str | None,
                  reasoning_model: str | None, approved_models: frozenset[str],
                  has_tools: bool = False, has_attachments: bool = False,
-                 durable: bool = False, tool_failures: int = 0) -> Route:
+                 durable: bool = False, tool_failures: int = 0,
+                 builder_model: str | None = None) -> Route:
     if default_model not in approved_models:
         raise ValueError("Default model is not approved")
+    # Prefer a reviewed authoring candidate for explicit artifact objectives.
+    # Attachment-sensitive and persistent work still follows conservative policy.
+    if not has_attachments and not durable and tool_failures < 2 and explicit_artifact_requirements(objective) and builder_model in approved_models:
+        return Route("authoring",builder_model,"explicit_artifact_requirements")
     # Never route multimodal inputs directly to a text-only cheap model.
     # Specialist media tools separately enforce reviewed modality declarations.
     if has_attachments or durable or tool_failures >= 2 or len(objective)>1600 or _COMPLEX.search(objective):
@@ -51,6 +58,7 @@ def select_model(objective: str, *, has_tools=False, has_attachments=False,
     return choose_route(objective=objective,default_model=default,
         cheap_model=os.getenv("DRAGONZPYDER_AGENT_FAST_MODEL_ID"),
         reasoning_model=os.getenv("DRAGONZPYDER_AGENT_REASONING_MODEL_ID"),
+        builder_model=os.getenv("DRAGONZPYDER_AGENT_BUILDER_MODEL_ID"),
         approved_models=approved,has_tools=has_tools,has_attachments=has_attachments,
         durable=durable,tool_failures=tool_failures)
 

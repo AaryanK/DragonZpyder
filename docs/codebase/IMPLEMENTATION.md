@@ -43,6 +43,18 @@ missing requirements. Missing outputs prevent completed status. This is not
 general intent recognition or semantic content verification. Callback telemetry
 recognizes actual ToolMessage receipts in native LangGraph Command updates.
 
+## P2 autonomous capability and authoring foundation
+
+A ledger-backed first-party automatic-tools request can bind available lazy
+computer and media tools without composer checkboxes. Each action retains the
+existing session, scope, budget and admission checks; durable scheduling and
+voice retain distinct grants. Existing clients may still opt in explicitly.
+An approved builder candidate can be selected for explicit artifact requests.
+The existing System One module supports typed shadow decisions with an injected
+metered transport and labeled calibration. No live decision endpoint or
+self-training is implied. Reviewed skill instructions are read-only procedural
+knowledge, not authority.
+
 ## Live multi-artifact execution
 
 A production authenticated acceptance on the merged recovery path generated

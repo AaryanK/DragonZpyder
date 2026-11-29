@@ -71,3 +71,23 @@ def test_probability_distribution_must_be_complete_and_consistent():
 def test_missing_fallback_is_configuration_error():
     with pytest.raises(ValueError):
         recommend_route(answer(), eligible_routes=frozenset({"lookup"}))
+
+
+def test_shadow_decision_uses_one_injected_transport_and_calibration():
+    import asyncio
+    from agent_platform.decision_routing import shadow_decision, calibration_summary
+    calls=[]
+    async def transport(payload):
+        calls.append(payload)
+        return answer("lookup")
+    rec=asyncio.run(shadow_decision(transport=transport,sanitized_objective="List workflows",
+        model="approved",approved_models=frozenset({"approved"}),eligible_routes=ALLOWED))
+    assert rec.route=="lookup" and len(calls)==1
+    assert calibration_summary([(rec,"lookup")])=={"cases":1,"accepted":1,"correct":1,"coverage":1.0,"accepted_accuracy":1.0}
+
+
+def test_authoring_skill_only_returns_reviewed_instructions():
+    from agent_platform.decision_routing import authoring_skill_tool
+    skill=authoring_skill_tool()
+    assert "real tables" in skill.invoke({"skill":"document"})
+    assert "independently computed" in skill.invoke({"skill":"spreadsheet"})

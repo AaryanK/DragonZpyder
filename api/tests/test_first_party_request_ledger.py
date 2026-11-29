@@ -101,3 +101,12 @@ def test_computer_opt_in_binds_durable_request_fingerprint():
     consent=ChatInput(message="compute",request_id=rid,allow_computer=True)
     assert _fingerprint(legacy)!=_fingerprint(consent)
     assert _fingerprint(legacy)==_fingerprint(ChatInput(message="compute",request_id=rid,allow_computer=False))
+
+
+def test_automatic_capability_selection_is_bound_to_request_identity():
+    from agent_platform.first_party_chat import ChatInput,_fingerprint
+    rid=uuid4()
+    legacy=ChatInput(message="Generate a chart",request_id=rid)
+    auto=ChatInput(message="Generate a chart",request_id=rid,automatic_tools=True)
+    assert _fingerprint(legacy)!=_fingerprint(auto)
+    assert not legacy.automatic_tools and auto.automatic_tools

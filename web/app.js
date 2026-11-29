@@ -858,6 +858,7 @@ async function submitViaClientAdapter(message,requestId,{files=[],allowComputer=
   if(state.firstParty){
     if(state.selectedMcpConnections.length)body.mcp_connection_ids=[...state.selectedMcpConnections];
     if(state.nativeCapabilities.request_ledger_enabled)body.request_id=requestId;
+    if(body.request_id&&state.nativeCapabilities.agent_stream_enabled)body.automatic_tools=true;
     if(files.length)body.attachment_ids=await uploadAgentFiles(files);
     if(allowComputer){
       if(!state.nativeCapabilities.computer_enabled||!body.request_id||!state.nativeCapabilities.agent_stream_enabled)
@@ -1356,7 +1357,7 @@ function renderHarnessTests() {
   if (!panel || !list) return;
   panel.hidden = true; // Engineering presets belong in /tests.
   for (const [control,key] of [[computerConsent,"computer_enabled"],[mediaConsent,"media_enabled"],[durableConsent,"durable_workflows_enabled"]]) {
-    if(control) { const available = state.nativeCapabilities[key] === true; control.closest("label").hidden = !available; if(!available) control.checked=false; }
+    if(control) { const automatic = state.nativeCapabilities.request_ledger_enabled && state.nativeCapabilities.agent_stream_enabled && key!=="durable_workflows_enabled"; const available = state.nativeCapabilities[key] === true && !automatic; control.closest("label").hidden = !available; if(!available) control.checked=false; }
   }
   syncToolMenu();
   list.replaceChildren();

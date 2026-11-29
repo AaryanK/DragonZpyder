@@ -8,6 +8,14 @@ authorization, approvals and workspace-specific capabilities.**
 
 The original integration slice below was staging-only. Later first-party chat, voice, identity, MCP and goal paths exist in source; verify current deployment and gates rather than inferring rollout from these historical notes.
 
+## P2 autonomous authoring foundation
+
+Automatic ordinary tool binding is request-scoped and lazy; media and computer
+operations retain their independent admission controls. Approved authoring model
+routing and progressive read-only skill instructions reuse the core harness.
+System One shadow transport remains an injected interface, not a live Jev call.
+Durable and voice grants remain explicit.
+
 ## Native renderer reliability
 
 PDF embeds a Unicode font where installed, rejects missing glyphs and accepts
