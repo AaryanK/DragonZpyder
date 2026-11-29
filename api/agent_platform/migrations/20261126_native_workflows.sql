@@ -14,3 +14,6 @@ CREATE TABLE IF NOT EXISTS dz_native_workflow_phases (
  created_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(goal_id,sequence),UNIQUE(goal_id,phase_id)
 );
 CREATE INDEX IF NOT EXISTS dz_native_workflows_owner ON dz_native_workflows(owner_id,updated_at DESC);
+ALTER TABLE dz_native_workflows ADD COLUMN IF NOT EXISTS capacity_wait_since timestamptz;
+ALTER TABLE dz_native_workflows ADD COLUMN IF NOT EXISTS capacity_retry_at timestamptz;
+CREATE INDEX IF NOT EXISTS dz_native_workflows_capacity_wait ON dz_native_workflows(capacity_retry_at) WHERE state='active' AND blocked_reason='sandbox_capacity_wait';

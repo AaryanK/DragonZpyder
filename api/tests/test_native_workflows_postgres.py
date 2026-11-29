@@ -256,3 +256,40 @@ def test_media_graph_selected_image_and_generation_real_postgres(monkeypatch):
                 await db.execute("DELETE FROM dz_agent_media_attempts WHERE owner_id=$1",owner)
                 await db.execute("DELETE FROM dz_agent_artifacts WHERE owner_id=$1",owner)
     asyncio.run(run())
+
+def test_capacity_waiter_claim_is_bounded_durable_and_exclusive():
+    from contextlib import asynccontextmanager
+    from pathlib import Path
+    from uuid import uuid4
+    from agent_platform.native_workflows import claim_capacity_waiters
+    dsn=os.environ.get("DRAGONZPYDER_BUDGET_TEST_DSN")
+    if not dsn:pytest.skip("PostgreSQL integration DSN required")
+    schema="dz_wait_"+uuid4().hex
+    @asynccontextmanager
+    async def db_factory():
+        db=await asyncpg.connect(dsn,server_settings={"search_path":schema})
+        try:yield db
+        finally:await db.close()
+    async def exercise():
+        admin=await asyncpg.connect(dsn)
+        try:
+            await admin.execute(f'CREATE SCHEMA "{schema}"')
+            async with db_factory() as db:
+                await db.execute((Path(__file__).resolve().parents[1]/"agent_platform/migrations/20261126_native_workflows.sql").read_text())
+                ids=[uuid4() for _ in range(11)]
+                for i,gid in enumerate(ids):
+                    await db.execute("""INSERT INTO dz_native_workflows
+                        (goal_id,owner_id,session_hash,request_id,conversation_id,plan,plan_sha256,ceiling_usd,state,
+                        blocked_reason,capacity_wait_since,capacity_retry_at,cancel_requested)
+                        VALUES($1,'owner-test','test-reference',$2,$3,'{}'::jsonb,$4,0.50,'active',
+                        'sandbox_capacity_wait',now()-interval '1 minute',now()-interval '1 second',$5)""",
+                        gid,uuid4(),uuid4(),"0"*64,i==10)
+            first,second=await asyncio.gather(claim_capacity_waiters(db_factory),claim_capacity_waiters(db_factory))
+            assert len(first)<=8 and len(second)<=8
+            assert set(first).isdisjoint(second)
+            assert set(first+second)=={str(x) for x in ids[:10]}
+            assert await claim_capacity_waiters(db_factory)==[]
+        finally:
+            await admin.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+            await admin.close()
+    asyncio.run(exercise())

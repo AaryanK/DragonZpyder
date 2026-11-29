@@ -67,7 +67,7 @@ class ComputerRun:
     A failed allocation can leave an orphan until provider TTL; no cleanup
     claim is made without a signed destroy receipt.
     """
-    def __init__(self, transport: ScopedComputerTransport, grant: ComputerRunGrant, *, admission=None, authorize=None):
+    def __init__(self, transport: ScopedComputerTransport, grant: ComputerRunGrant, *, admission=None, authorize=None, pre_reserved=False):
         self._transport = transport
         self._admission = admission
         self._authorize = authorize
@@ -76,7 +76,10 @@ class ComputerRun:
         self._remaining = grant.max_calls
         self._lock = asyncio.Lock()
         self._sandbox_id: str | None = None
-        self._reservation_attempted = False
+        if pre_reserved and admission is None:
+            raise ValueError("Pre-reserved run requires trusted admission")
+        self._reservation_attempted = bool(pre_reserved)
+        self._pre_reserved = bool(pre_reserved)
         self._allocation_attempted = False
         self._allocation_cleanup_confirmed = False
         self._blocked = False
@@ -167,12 +170,14 @@ class ComputerRun:
                 if self._authorize is not None:
                     await asyncio.wait_for(self._authorize(),timeout=self._time_left())
                 if self._sandbox_id is None:
-                    if self._admission is not None:
+                    if self._admission is not None and not self._pre_reserved:
                         await self._reserve_with_backpressure()
                     # Waiting for capacity must not carry stale authorization
                     # into a paid provider allocation.
                     if self._authorize is not None:
                         await asyncio.wait_for(self._authorize(), timeout=self._time_left())
+                    if self._admission is not None and hasattr(self._admission,"mark_dispatched"):
+                        await asyncio.wait_for(self._admission.mark_dispatched(),timeout=self._time_left())
                     remaining = self._time_left()
                     self._allocation_attempted = True
                     allocated = await asyncio.wait_for(

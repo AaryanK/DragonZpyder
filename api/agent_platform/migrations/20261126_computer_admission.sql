@@ -15,3 +15,5 @@ CREATE INDEX IF NOT EXISTS dz_computer_allocations_owner_day
   ON dz_computer_allocations(owner_id,quota_day);
 CREATE INDEX IF NOT EXISTS dz_computer_allocations_active
   ON dz_computer_allocations(state) WHERE state IN ('reserved','active','uncertain');
+-- NULL means a legacy/unknown dispatch outcome; only explicit FALSE is safely reclaimable.
+ALTER TABLE dz_computer_allocations ADD COLUMN IF NOT EXISTS dispatch_started boolean;
