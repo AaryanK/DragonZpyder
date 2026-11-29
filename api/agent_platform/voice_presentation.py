@@ -35,3 +35,42 @@ def speech_phrases(answer: str, max_chars: int = 180):
 async def speech_input(answer: str):
     for phrase in speech_phrases(answer):
         yield phrase
+
+
+def permits_provisional_speech(transcript: str) -> bool:
+    """Conservative initial fast path for direct social conversation only.
+
+    Tool-bearing, factual, and ambiguous requests wait for the canonical
+    receipt. This is a latency optimization, never an authority decision.
+    """
+    normalized=" ".join(re.sub(r"[^\w\s]", " ", transcript.lower()).split())
+    return normalized in {
+        "hi","hello","hey","how are you","what s up","whats up",
+        "who are you","what can you do","tell me about yourself",
+        "what all can you do","good morning","good evening",
+    }
+
+
+class PhraseBuffer:
+    """Keep incomplete words and sentences until a natural boundary."""
+    def __init__(self):
+        self.pending=""
+    def push(self, delta):
+        self.pending+=delta
+        out=[]
+        while self.pending:
+            stop=re.search(r"[.!?](?=\s|$)",self.pending)
+            if stop:
+                end=stop.end()
+            elif len(self.pending)>180 and " " in self.pending[:181]:
+                end=self.pending[:181].rfind(" ")+1
+            else:
+                break
+            value=self.pending[:end]
+            self.pending=self.pending[end:]
+            out.append(value)
+        return out
+    def finish(self):
+        value=self.pending
+        self.pending=""
+        return value
