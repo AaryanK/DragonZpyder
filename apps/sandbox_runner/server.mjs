@@ -4,7 +4,7 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Sandbox } from "railway";
-import { SCOPED_TOOLS, parseCreate, verifyScope, parseToolArguments, bootstrapFailure } from "./scope.mjs";
+import { SCOPED_TOOLS, parseCreate, parseScope, verifyScope, parseToolArguments, bootstrapFailure } from "./scope.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const TOOL_HELPER = await fs.readFile(path.join(here, "computer_tool.py"));
@@ -329,6 +329,24 @@ async function scopedBox(runtimeId, scope, allowExpired = false) {
   return {box, meta};
 }
 
+// Recovery is control-plane-only. Never guess an owner from an inventory ID.
+// No match is NOT proof that a lost allocation never existed.
+async function findScopedAllocation(rawScope) {
+  const scope=parseScope(rawScope);
+  const boxes=await Sandbox.list();
+  if (!Array.isArray(boxes)) throw Object.assign(new Error("Sandbox inventory unavailable"),{statusCode:503});
+  const found=[];
+  for (const item of boxes.slice(0,100)) {
+    const id=String(item?.id||"");
+    if (!SESSION_RE.test(id)) continue;
+    try {
+      const {box}=await scopedBox(id,scope,true);
+      found.push({id:cleanId(id),state:String(box.status||"UNKNOWN")});
+    } catch {}
+  }
+  return {matches:found,inventory_truncated:boxes.length>100};
+}
+
 async function statusSession(runtimeId, scope) {
   const {box, meta} = await scopedBox(runtimeId, scope, true);
   const rawStatus = String(box.status || "UNKNOWN");
@@ -459,6 +477,7 @@ const server = http.createServer(async (req, res) => {
     res.dzNonce = String(req.headers["x-operly-nonce"]).trim();
     const payload = parseJson(raw);
     if (pathname === "/v2/computer/sessions" && req.method === "POST") return sendJson(res, 201, await createSession(payload));
+    if (pathname === "/v2/computer/reconcile" && req.method === "POST") return sendJson(res,200,await findScopedAllocation(payload.scope));
     const statusMatch = pathname.match(/^\/v2\/computer\/sessions\/([^/]+)\/status$/);
     if (statusMatch && req.method === "POST") return sendJson(res, 200, await statusSession(statusMatch[1], payload.scope));
     const destroyMatch = pathname.match(/^\/v2\/computer\/sessions\/([^/]+)\/destroy$/);
