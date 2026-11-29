@@ -573,6 +573,13 @@ def make_personal_mcp_wake_task(hatchet):
         execution_timeout=timedelta(minutes=3),
     )
     async def wake(input: PersonalWakeInput, ctx) -> dict:
-        return await perform_personal_wake(input)
+        result=await perform_personal_wake(input)
+        if result.get("state") in ("completed","blocked","uncertain","cancelled"):
+            try:
+                from .first_party_chat import publish_workflow_push
+                await publish_workflow_push(input.user_id,"goal:"+input.goal_id+":"+result["state"])
+            except Exception:
+                pass
+        return result
 
     return wake
