@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-11-29 — P0 shared runner coordination
+
+- `apps/sandbox_runner/coordination.mjs`: PostgreSQL-backed nonce uniqueness and persistent scoped operation claims with token-fenced completion; exact-scope destruction receipts. Unknown execution is not reclaimed for more execution. Only destruction may take over stale claims. Dedicated least-privilege coordination database required. No production connection or replica changes in this PR.
+- `apps/sandbox_runner/server.mjs`: Apply shared nonce and lifecycle coordination when configured; fail closed on configured database outage; expose coordination mode in health. Authenticate and verify original VM scope before claims. Preserve single-process mode for current single replica.
+- `apps/sandbox_runner/server_ready.mjs`: Preserve actual signed confirmed cleanup or known allocation ID on readiness failure.
+- `apps/sandbox_runner/package.json`, `apps/sandbox_runner/package-lock.json`: Pin postgres client and include syntax check.
+- `apps/sandbox_runner/scope.test.mjs`, `.github/workflows/scoped-sandbox-runner.yml`: Exercise independent database clients, replay across restart, exclusion, scope isolation, ambiguous operation and stale-token rejection using disposable PostgreSQL. CI and live qualification pending.
+- `docs/codebase/FILE_INDEX.md`, `docs/codebase/IMPLEMENTATION.md`, `apps/sandbox_runner/README.md`, `CODEBASE.md`: Document new coordination mode and remaining limitations.
+
 ## 2026-11-29 — P0 stale sandbox recovery
 
 - `api/agent_platform/computer_admission.py`: Atomic stale allocation claim across concurrent reconcilers using PostgreSQL SKIP LOCKED, one row per invocation, original trusted scope reconstruction, and timestamp-fenced destruction receipt. Old reserved/active rows become uncertain rather than free capacity; unknown IDs are resolved only by the owner-scoped inventory path. Global pressure may reclaim stale known IDs. Failed or ambiguous destruction retains its hold; retry after cooldown. No additional provider privilege or scheduler.
