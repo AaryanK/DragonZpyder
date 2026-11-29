@@ -83,15 +83,19 @@ class ComputerAdmission:
         # beyond its execution/cleanup window. Claim old reserved/active rows
         # left by a crash as uncertain, not destroyed. SKIP LOCKED plus the
         # updated_at claim prevents overlapping reconcilers and throttles
-        # repeated failed attempts without holding a DB lock across provider I/O.
+        # repeated failed attempts (two minutes once uncertain) without holding
+        # a DB lock across provider I/O. Claim one so cancellation cannot strand
+        # a batch of rows whose provider call never started.
         async with self.db_factory() as db:
             rows = await db.fetch("""WITH candidates AS (
                 SELECT run_id FROM dz_computer_allocations
                 WHERE state IN ('reserved','active','uncertain')
-                  AND updated_at < now()-interval '30 minutes'
+                  AND created_at < now()-interval '30 minutes'
+                  AND ((state='uncertain' AND updated_at < now()-interval '2 minutes')
+                    OR (state IN ('reserved','active') AND updated_at < now()-interval '30 minutes'))
                   AND ($1::text IS NULL OR owner_id=$1)
                   AND ($1::text IS NOT NULL OR sandbox_id IS NOT NULL)
-                ORDER BY updated_at,run_id LIMIT 4 FOR UPDATE SKIP LOCKED
+                ORDER BY updated_at,run_id LIMIT 1 FOR UPDATE SKIP LOCKED
             )
             UPDATE dz_computer_allocations AS a
             SET state='uncertain',updated_at=clock_timestamp()
