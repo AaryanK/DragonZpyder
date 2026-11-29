@@ -330,3 +330,12 @@ def test_failed_search_cannot_finalize_as_current_fact():
     assert "cannot verify" in result["messages"][0].content
     messages[0] = HumanMessage(content="Return raw search results for latest Gemini.")
     assert failed_research_finalization(messages) is None
+
+
+def test_noisy_entity_spelling_is_normalized_for_search_only():
+    from agent_platform.web_research import normalized_search_spelling, research_variants
+    original = r"ba\en and m0di meeting"
+    assert normalized_search_spelling(original) == "balen and modi meeting"
+    assert normalized_search_spelling("ba|en ra m0di") == "balen ra modi"
+    assert normalized_search_spelling("Gemini 2.0 in 2026") == "Gemini 2.0 in 2026"
+    assert research_variants(original)[0] == original
