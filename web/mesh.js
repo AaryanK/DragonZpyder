@@ -1,4 +1,4 @@
-import {workspaceState,setWorkspaceDraft} from "./frontend/src/runtime.jsx";
+import {workspaceState,setWorkspaceDraft,patchWorkspace} from "./frontend/src/runtime.jsx";
 import {setTranscriptMesh} from "./frontend/src/PersonalTemplate.jsx";
 import { renderMarkdown } from "./frontend/src/markdown.js";
 import { formatImageWait, formatImageDuration } from "./image-progress.mjs";
@@ -65,7 +65,7 @@ async function streamMeshChat(body,onChunk){
 }
 
 function append(role,text,kind=""){
- empty.hidden=true;empty.style.setProperty("display","none","important");chat.classList.add("active");
+ patchWorkspace({welcomeVisible:false});chat.classList.add("active");
  const article=document.createElement("article");article.className="message "+(role==="user"?"user":"assistant");
  const avatar=document.createElement("div");avatar.className="message-avatar";avatar.textContent=role==="user"?"You":"DZ";
  const body=document.createElement("div");body.className="message-body";
@@ -264,7 +264,7 @@ async function loadModels(){
 }
 function clear(){
  payloadHistory=[];assets=[];upload.value="";preview.hidden=true;preview.replaceChildren();
- chat.replaceChildren();chat.classList.remove("active");empty.hidden=false;empty.style.removeProperty("display");
+ chat.replaceChildren();chat.classList.remove("active");patchWorkspace({welcomeVisible:true});
  setWorkspaceDraft("");note("");
  window.dragonzpyderComposerSync?.();
 }
