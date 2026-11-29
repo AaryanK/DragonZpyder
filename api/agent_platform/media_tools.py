@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 from uuid import UUID,uuid5
 import httpx
 
+from fastapi import HTTPException
 from . import artifacts
 from .media_policy import (configured_operations,image_mime,audio_matches,decode_inline,
                            bounded_text,AUDIO_FORMATS,MAX_INPUT_BYTES,MAX_OUTPUT_BYTES)
@@ -23,6 +24,10 @@ def enabled():
     return (os.getenv("DRAGONZPYDER_AGENT_MEDIA_ENABLED")=="1"
             and os.getenv("DRAGONZPYDER_AGENT_USE_GATEWAY")=="1"
             and artifacts.enabled() and bool(configured_operations()))
+
+
+class ToolExceptionUnavailable(PermissionError):
+    pass
 
 
 class MediaRun:
@@ -72,6 +77,17 @@ class MediaRun:
             if kind in self.denied_kinds:
                 raise PermissionError("Media admission already denied for this modality")
             await self.authorize()
+            if kind in ("image","speech"):
+                # A read-only preflight avoids buying an output that cannot be stored.
+                # Final publication still checks quota atomically; concurrent writes
+                # may use remaining space in the meantime.
+                async with self.db_factory() as db:
+                    try:
+                        await artifacts.require_capacity(db,owner=self.owner,size=MAX_OUTPUT_BYTES)
+                    except HTTPException as exc:
+                        if exc.status_code!=429: raise
+                        self.denied_kinds.add(kind)
+                        raise ToolExceptionUnavailable("Artifact storage quota reached before media dispatch") from None
             # Durable call allowance, not invented USD. The separate provider
             # key has an upstream non-resetting cap verified by the gateway.
             async with self.db_factory() as db:
@@ -186,9 +202,12 @@ def media_tools(run):
             ext={"image/png":"png","image/jpeg":"jpg","image/webp":"webp"}[mime]
             try:
                 return await run.publish(oid,raw,"generated-image."+ext,mime,receipt)
-            except Exception:
+            except Exception as exc:
                 run.blocked=True
-                raise
+                return {"status":"error","failure_code":"media_publication_failed","provider_returned":True,
+                        "publication_confirmed":False,"receipt":receipt,"objective_verified":False}
+        except ToolExceptionUnavailable:
+            raise ToolException("Artifact storage quota reached; media not dispatched. Free storage before retrying.") from None
         except PermissionError:
             raise ToolException("Image admission denied; no new generation authorized.") from None
         except Exception:
