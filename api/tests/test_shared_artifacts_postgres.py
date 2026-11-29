@@ -359,3 +359,88 @@ def test_production_compute_releases_destroyed_reservations_but_counts_uncertain
             async with db_factory() as db:
                 await db.execute("DELETE FROM dz_computer_allocations WHERE owner_id=$1",owner)
     asyncio.run(exercise())
+
+
+def test_computer_reconciliation_claims_stale_global_rows_and_preserves_unknown():
+    """Real PostgreSQL claim concurrency; provider destruction is simulated."""
+    from contextlib import asynccontextmanager
+    from agent_platform.computer import ComputerScope
+    from agent_platform.computer_admission import ComputerAdmission, ComputerAdmissionPolicy
+    dsn=os.environ.get("DRAGONZPYDER_BUDGET_TEST_DSN")
+    if not dsn:
+        pytest.skip("PostgreSQL integration DSN required")
+    schema="dz_cleanup_"+uuid4().hex
+
+    @asynccontextmanager
+    async def db_factory():
+        db=await asyncpg.connect(dsn,server_settings={"search_path":schema})
+        try:
+            yield db
+        finally:
+            await db.close()
+
+    class VM:
+        def __init__(self):
+            self.calls=[]
+            self.inventories=[]
+        async def destroy_authorized(self, sandbox_id, *, scope):
+            self.calls.append((sandbox_id,scope.principal_id,scope.client_session_id))
+            await asyncio.sleep(0.01)
+            return {"destroyed":sandbox_id!="unconfirmed-vm"}
+        async def find_allocation(self, *, scope):
+            self.inventories.append(scope.client_session_id)
+            if scope.client_session_id==str(unknown_local):
+                return {"matches":[{"id":"recovered-vm"}],"inventory_truncated":False}
+            return {"matches":[],"inventory_truncated":False}
+
+    stale,unconfirmed,fresh,unknown_local,unknown_foreign=[uuid4() for _ in range(5)]
+    policy=ComputerAdmissionPolicy("0.10","0.40","0.80",owner_active=4,global_active=8)
+    def admission(owner):
+        rid=uuid4()
+        return ComputerAdmission(db_factory,scope=ComputerScope("personal",owner,str(rid)),
+                                 run_id=rid,policy=policy)
+
+    async def exercise():
+        admin=await asyncpg.connect(dsn)
+        try:
+            await admin.execute(f'CREATE SCHEMA "{schema}"')
+            async with db_factory() as db:
+                await db.execute((Path(__file__).resolve().parents[1]/"agent_platform/migrations/20261126_computer_admission.sql").read_text())
+                for rid,owner,state,vm,age in (
+                    (stale,"other-owner","active","old-vm",60),
+                    (unconfirmed,"another-owner","uncertain","unconfirmed-vm",50),
+                    (fresh,"other-owner","active","fresh-vm",1),
+                    (unknown_local,"current-owner","reserved",None,45),
+                    (unknown_foreign,"other-owner","reserved",None,40),
+                ):
+                    await db.execute("""INSERT INTO dz_computer_allocations
+                        (run_id,owner_id,client_session_id,held_usd,state,sandbox_id,created_at,updated_at)
+                        VALUES($1,$2,$3,0.10,$4,$5,now()-make_interval(mins=>$6),now()-make_interval(mins=>$6))""",
+                        rid,owner,str(rid),state,vm,age)
+            transport=VM()
+            await asyncio.gather(admission("current-owner").reconcile_global_stale(transport),
+                                 admission("third-owner").reconcile_global_stale(transport))
+            assert sorted(transport.calls)==sorted([
+                ("old-vm","other-owner",str(stale)),
+                ("unconfirmed-vm","another-owner",str(unconfirmed)),
+            ])
+            assert not transport.inventories
+            # An immediate third reconciler cannot claim the throttled row.
+            await admission("current-owner").reconcile_global_stale(transport)
+            assert len(transport.calls)==2
+            # Only the original trusted owner-scoped path may inventory-scan.
+            await admission("current-owner").reconcile_known_stale(transport)
+            assert transport.inventories==[str(unknown_local)]
+            assert transport.calls[-1]==("recovered-vm","current-owner",str(unknown_local))
+            async with db_factory() as db:
+                rows=await db.fetch("SELECT run_id,state,sandbox_id FROM dz_computer_allocations")
+            states={row["run_id"]:(row["state"],row["sandbox_id"]) for row in rows}
+            assert states=={
+                stale:("destroyed","old-vm"),unconfirmed:("uncertain","unconfirmed-vm"),
+                fresh:("active","fresh-vm"),unknown_local:("destroyed","recovered-vm"),
+                unknown_foreign:("reserved",None),
+            }
+        finally:
+            await admin.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+            await admin.close()
+    asyncio.run(exercise())

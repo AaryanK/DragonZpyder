@@ -47,3 +47,11 @@ The signed VM test returned 503 at network hardening (launcher exit 73; cleanup 
 ## 2026-11-27 — copied interpreter template
 
 The signed probe against deployed ab7ec4c failed with launcher exit 73 despite root-owned venv permission normalization; VM destruction confirmed. Build the venv using copied interpreter binaries instead of symlinks. Fail closed if the template still uses a symlink, and distinguish unprivileged directory traversal failures (81–84). This is a targeted repair hypothesis, not a proven root cause; actual VM qualification remains required.
+
+## P0 capacity backpressure — 2026-11-29
+
+The API-side `ComputerRun` uses the existing database admission transaction with a bounded jittered wait on explicit transient capacity rejection, checks authority again before allocation, and does not replay ambiguous provider requests. No runner protocol or provider quota changes. This is not a persistent wait queue: a process restart can interrupt it. The runner still requires one replica until shared replay protection and session fencing are deployed and qualified. CI and production load validation pending.
+
+## P0 stale allocation recovery — 2026-11-29
+
+The API admission ledger can claim one stale allocation atomically; global pressure only considers known VM IDs, while owner-scoped maintenance can recover exact inventory matches. Original scope is reconstructed from trusted ledger data; unconfirmed or missing destruction keeps the hold. Recovery is pressure-driven and bounded, not a periodic durable Hatchet job. Runner replica count and protocol remain unchanged. PostgreSQL regression added; CI and live recovery validation pending.
