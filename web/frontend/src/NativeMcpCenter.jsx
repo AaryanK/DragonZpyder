@@ -46,14 +46,24 @@ function broadcast(ids) {
 function NativeFileLibrary(){
   const [files,setFiles]=useState([]),[query,setQuery]=useState(""),[filter,setFilter]=useState("all"),[loading,setLoading]=useState(true),[error,setError]=useState("");
   const request=useRef(null);
+  const [truncated,setTruncated]=useState(false);
   const refresh=useCallback(async()=>{
     request.current?.abort();const c=new AbortController();request.current=c;setLoading(true);setError("");
     try{
-      const res=await fetch("/dz/v2/personal/files",{credentials:"same-origin",redirect:"error",cache:"no-store",signal:c.signal,headers:{Accept:"application/json"}});
+      const collected=new Map();let offset=0;
+      setTruncated(false);
+      for(;;){
+      const res=await fetch("/dz/v2/personal/files"+(offset?"?offset="+offset:""),{credentials:"same-origin",redirect:"error",cache:"no-store",signal:c.signal,headers:{Accept:"application/json"}});
       if(!res.ok)throw Error("Files are unavailable right now. Try refreshing.");
       const data=await res.json();
       if(!Array.isArray(data.files))throw Error("The file list could not be read.");
-      if(!c.signal.aborted)setFiles(data.files.filter(f=>typeof f.id==="string"&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(f.id)&&typeof f.filename==="string"&&["generated","upload"].includes(f.direction)));
+      for(const f of data.files.filter(f=>typeof f.id==="string"&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(f.id)&&typeof f.filename==="string"&&["generated","upload"].includes(f.direction)))collected.set(f.id,f);
+      if(data.next_offset==null)break;
+      if(!Number.isInteger(data.next_offset)||data.next_offset<=offset)throw Error("Invalid file pagination.");
+      if(data.next_offset>10000){setTruncated(true);break;}
+      offset=data.next_offset;
+      }
+      if(!c.signal.aborted)setFiles([...collected.values()]);
     }catch(e){if(!c.signal.aborted){setFiles([]);setError(e.message);}}
     finally{if(!c.signal.aborted)setLoading(false);}
   },[]);
@@ -66,7 +76,7 @@ function NativeFileLibrary(){
   const size=n=>!Number.isSafeInteger(n)||n<0?"Size unavailable":n<1024?n+" B":n<1048576?(n/1024).toFixed(1)+" KB":(n/1048576).toFixed(1)+" MB";
   return <div className="dz-center-stack"><div className="dz-center-intro"><h2>Library</h2><p>Files you've uploaded and work DragonZpyder has produced.</p></div>
     <div className="dz-center-search"><UiIcon name="search"/><input type="search" aria-label="Search files" placeholder="Search files" value={query} onChange={e=>setQuery(e.target.value)}/></div>
-    <div className="dz-library-toolbar"><div className="dz-library-filters" role="group" aria-label="File type">{[["all","All files"],["generated","Generated"],["upload","Uploaded"]].map(([value,title])=><button type="button" key={value} aria-pressed={filter===value} onClick={()=>setFilter(value)}>{title}</button>)}</div><label className="dz-library-sort">Sort <select aria-label="Sort files" value={sort} onChange={e=>setSort(e.target.value)}><option value="newest">Newest first</option><option value="name">Name A–Z</option><option value="reverse">Name Z–A</option><option value="size">Largest first</option></select></label><button type="button" className="dz-center-small-button" disabled={loading} onClick={()=>void refresh()}>Refresh files</button></div><p role="status">{!loading&&!error?`${shown.length} of ${files.length} files`:""}</p>
+    <div className="dz-library-toolbar"><div className="dz-library-filters" role="group" aria-label="File type">{[["all","All files"],["generated","Generated"],["upload","Uploaded"]].map(([value,title])=><button type="button" key={value} aria-pressed={filter===value} onClick={()=>setFilter(value)}>{title}</button>)}</div><label className="dz-library-sort">Sort <select aria-label="Sort files" value={sort} onChange={e=>setSort(e.target.value)}><option value="newest">Newest first</option><option value="name">Name A–Z</option><option value="reverse">Name Z–A</option><option value="size">Largest first</option></select></label><button type="button" className="dz-center-small-button" disabled={loading} onClick={()=>void refresh()}>Refresh files</button></div><p role="status">{!loading&&!error?`${shown.length} of ${files.length} files${truncated?" (listing limit reached)":""}`:""}</p>
     {loading&&<p role="status">Loading files…</p>}{error&&<p className="dz-center-error" role="alert">{error}</p>}
     {!loading&&!error&&!shown.length&&<div className="dz-center-empty"><strong>{files.length?"No matching files":"Your library is empty"}</strong><p>{files.length?"Try another search or filter.":"Generated files and uploads will appear here."}</p></div>}
     {!!shown.length&&<div className="dz-center-list">{shown.slice(currentPage*pageSize,(currentPage+1)*pageSize).map(f=><article className="dz-center-row" key={f.id}><span className="dz-center-provider"><UiIcon name="file"/></span><div className="dz-center-row-body"><strong>{f.filename}</strong><small>{f.direction==="generated"?"Generated":"Uploaded"} · {size(f.size)}</small></div><a className="dz-center-small-button" aria-label={"Download "+f.filename} href={"/dz/v2/personal/files/"+encodeURIComponent(f.id)} download={f.filename}>Download</a></article>)}</div>}
