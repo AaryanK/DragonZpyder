@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-11-29 — Balanced acceptance batches
+
+- `web/frontend/src/admin.jsx`: Interleave the 12 test families before taking the selected batch, preserve single-category ordering and display planned category counts before dispatch. No paid requests executed as part of this change.
+
 ## 2026-11-29 — Production admission cleanup
 
 - `api/provider_gateway.py`: Skip process-local hourly count for authenticated agent media and voice operations in production; retain validation, concurrency and provider accounting.
