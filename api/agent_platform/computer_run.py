@@ -86,7 +86,7 @@ class ComputerRun:
         async with self._lock:
             if self._closed or self._blocked or self._remaining <= 0:
                 if self.failure_code:
-                    raise ComputerAdmissionDenied(self.failure_code)
+                    raise RuntimeError("Computer run stopped: "+self.failure_code)
                 raise RuntimeError("Computer run stopped or budget exhausted")
             self._time_left()
             self._remaining -= 1
@@ -168,6 +168,8 @@ def computer_tools(run: ComputerRun) -> list:
         except AllocationCleanupConfirmed:
             raise ToolException("Sandbox bootstrap failed; VM destruction confirmed. No code executed.") from None
         except Exception:
+            if run.failure_code:
+                raise ToolException("Computer run blocked: "+run.failure_code+". Do not retry native computer tools for this request.") from None
             raise ToolException("Computer operation unavailable or unconfirmed; do not replay blindly") from None
         # Preserve useful stdout/stderr for repair while bounding model context.
         if not isinstance(output, dict):
