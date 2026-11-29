@@ -147,14 +147,8 @@ class RunTelemetry(BaseCallbackHandler):
         self._finish(run_id,outcome)
 
     def research_evidence(self, *, requested_prompt=None):
-        import re
-        from .web_research import safe_source_url
-        targets=set()
-        if isinstance(requested_prompt,str) and re.match(r"^\s*(?:please\s+)?(?:retrieve|read|fetch|open|visit)\b",requested_prompt,re.I):
-            for value in re.findall(r"https?://[^\s<>\x60\"']+",requested_prompt[:16000])[:20]:
-                url=value.rstrip(".,;:!?)]}")
-                if safe_source_url(url):
-                    targets.add(sha256(url.encode()).digest())
+        from .web_research import explicit_source_urls
+        targets={sha256(url.encode()).digest() for url in explicit_source_urls(requested_prompt)}
         with self._lock:
             result={"snippet_sources":len(self._snippet_sources),
                     "direct_sources":len(self._direct_sources),
