@@ -209,6 +209,17 @@ class ScopedComputerTransport(ComputerTransport):
                 or not isinstance(scope, ComputerScope)):
             raise ValueError("Invalid scoped computer session")
 
+    async def find_allocation(self, *, scope: ComputerScope) -> dict:
+        if not isinstance(scope,ComputerScope):
+            raise ValueError("Trusted scope required")
+        result=await self._call("POST","/v2/computer/reconcile",{"scope":scope.wire()},timeout=30)
+        matches=result.get("matches")
+        if not isinstance(matches,list) or len(matches)>100:
+            raise RuntimeError("Invalid allocation inventory receipt")
+        if any(not isinstance(row,dict) or not isinstance(row.get("id"),str) or not _SAFE_ID.fullmatch(row["id"]) for row in matches):
+            raise RuntimeError("Invalid allocation identity")
+        return result
+
     async def status(self, sandbox_id: str, *, scope: ComputerScope) -> dict:
         self._session(sandbox_id, scope)
         return await self._call("POST", f"/v2/computer/sessions/{sandbox_id}/status",
