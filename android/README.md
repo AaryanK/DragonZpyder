@@ -31,3 +31,5 @@ Release signing uses `DZ_ANDROID_KEYSTORE`, `DZ_ANDROID_STORE_PASSWORD`, `DZ_AND
 The brand preparation command generates `R.drawable.brand_icon` as a vector from the shared `web/frontend/src/dz-mark.svg`; Android build and device verification are still required for changes.
 
 V3 native parity foundation: Library and Activity use native Compose inventory views, backed by existing authenticated API records. Restored chat includes generated file receipts. Core palette matches web; voice remains separately available while drafting where supported. Native workflow detail and cancellation still use the existing host dialogs. Full device verification and APK build pending.
+
+The Android build reported an unresolved Java download method in Kotlin. The follow-up corrects malformed MIME validation and explicitly exposes the authenticated digest-verifying download method to Kotlin. Rebuild required; do not treat this as a qualified APK yet.

@@ -53,7 +53,7 @@ internal class AgentFileRepository(private val resolver:ContentResolver,private 
     @Throws(Exception::class)
     fun save(uri:Uri,file:JSONObject){
         if(!validReceipt(file))throw IOException("Invalid file receipt")
-        val data=api.downloadFile(file.getString("id"),file.getString("sha256"))
+        val data=api.downloadVerifiedArtifact(file.getString("id"),file.getString("sha256"))
         resolver.openOutputStream(uri,"w")?.use{it.write(data)}?:throw IOException("Cannot open destination")
     }
 }

@@ -651,3 +651,8 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `web/frontend/tests/native-routing.spec.js`: verifies React-owned selection, availability filtering and reset. CI pending.
 
 - `android/app/src/main/java/xyz/dragonzpyder/android/NativeChatView.kt`: stacks Library filter controls to avoid overflow at large fonts. Device verification pending.
+
+## 2026-11-29 — Android compile repair candidate
+
+- `android/app/src/main/java/xyz/dragonzpyder/android/DragonApi.java`: corrects malformed MIME validation pattern and makes the verified artifact download Java method explicit for Kotlin interop; retains authentication, bounded downloads and digest verification. Prior Android CI failed resolving downloadFile; fresh build required to confirm the repair.
+- `android/app/src/main/java/xyz/dragonzpyder/android/AgentFileRepository.kt`: calls the explicit verified artifact method before opening the user-selected file destination. No change to permissions or storage. CI pending.
