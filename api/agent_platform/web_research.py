@@ -253,6 +253,12 @@ _MONTHS = frozenset("january february march april may june july august september
 _FRESH = re.compile(r"\b(latest|recent|current|today|breaking|this week|this month|past \d+ days)\b", re.I)
 
 
+def normalized_search_spelling(query: str) -> str:
+    """Generate a spelling candidate, never mutate the user's original text."""
+    query = re.sub(r"(?<=[^\W\d_])[\\|](?=[^\W\d_])", "l", query)
+    return re.sub(r"(?<=[^\W\d_])0(?=[^\W\d_]|$)", "o", query)
+
+
 def query_terms(value: str) -> set[str]:
     return {token for token in re.findall(r"[^\W_]+", value.casefold())
             if len(token) >= 2 and token not in _QUERY_NOISE and
@@ -261,7 +267,7 @@ def query_terms(value: str) -> set[str]:
 
 def rank_sources(query: str, results: list[dict]) -> tuple[list[dict], list[dict]]:
     """Conservative lexical screening, not a factual or semantic verifier."""
-    terms = query_terms(query)
+    terms = query_terms(normalized_search_spelling(query))
     accepted, rejected = [], []
     for item in results:
         title = query_terms(str(item.get("title", "")))
@@ -283,10 +289,11 @@ def rank_sources(query: str, results: list[dict]) -> tuple[list[dict], list[dict
 
 def research_variants(query: str) -> list[str]:
     # Preserve original meaning and any explicit historical period.
-    tokens = query.split()
+    corrected = normalized_search_spelling(query)
+    tokens = corrected.split()
     focused = " ".join(t for t in tokens if t.casefold() not in
                        {"what", "is", "are", "the", "search", "web", "find", "about", "latest", "recent", "current", "breaking", "news"} )
-    return list(dict.fromkeys(q for q in (query, focused) if 3 <= len(q) <= 240))
+    return list(dict.fromkeys(q for q in (query, corrected, focused) if 3 <= len(q) <= 240))
 
 
 async def research_sources(query: str, *, provider: str, limit: int) -> dict:
@@ -301,12 +308,12 @@ async def research_sources(query: str, *, provider: str, limit: int) -> dict:
     variants = research_variants(query)
     attempts, rejected, selected = [], [], {}
     fresh = bool(_FRESH.search(query))
-    candidates = [(primary, query, False)]
+    candidates = [(primary, variants[1] if normalized_search_spelling(query) != query else query, False)]
     if fresh and primary in {"searxng", "brave"}:
         candidates.append((primary, variants[-1], True))
     candidates.extend((p, query, fresh) for p in providers[1:])
     if len(variants) > 1:
-        candidates.append((primary, variants[-1], False))
+        candidates.append((primary, variants[-1] if variants[-1] != candidates[0][1] else query, False))
     last = {}
     for p, q, news in candidates[:3]:
         try:
