@@ -307,7 +307,7 @@ class NativeChatView(context: Context, private val dark: Boolean, private val ac
             if(file!=null)OutlinedCard(Modifier.fillMaxWidth()){
                 Row(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=3.dp),verticalAlignment=Alignment.CenterVertically){
                     val ext=file.optString("filename").substringAfterLast('.').uppercase().take(5)
-                    Surface(color=chip,shape=RoundedCornerShape(7.dp)){Box(Modifier.size(38.dp),contentAlignment=Alignment.Center){Text(ext,fontSize=10.sp,fontWeight=FontWeight.Bold,color=accent)}};Spacer(Modifier.width(8.dp))
+                    Surface(color=tokens.chip,shape=RoundedCornerShape(7.dp)){Box(Modifier.size(38.dp),contentAlignment=Alignment.Center){Text(ext,fontSize=10.sp,fontWeight=FontWeight.Bold,color=accent)}};Spacer(Modifier.width(8.dp))
                     Column(Modifier.weight(1f)){
                         Text(file.optString("filename","Generated file"),fontWeight=FontWeight.Medium,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
                         Text("${maxOf(1,(file.optInt("size")+1023)/1024)} KB · Generated file",fontSize=12.sp,color=muted)
@@ -360,7 +360,7 @@ class NativeChatView(context: Context, private val dark: Boolean, private val ac
             Column(Modifier.padding(horizontal=9.dp,vertical=6.dp)) {
                 BasicTextField(value=draft,onValueChange={draft=it},modifier=Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=5.dp).semantics { contentDescription="Message input"; testTag="message_input" },minLines=1,maxLines=5,textStyle=TextStyle(color=ink,fontSize=16.sp,lineHeight=23.sp),cursorBrush=SolidColor(accent),decorationBox={inner->Box{if(draft.isEmpty())Text("Message DragonZpyder…",color=muted,fontSize=14.sp,lineHeight=23.sp);inner()}})
                 if(draft.length>(if(modeLabel=="AI Mesh") 5000 else 12000)) Text("Message exceeds this mode’s input limit. Shorten it before sending.",color=MaterialTheme.colorScheme.error,fontSize=12.sp,modifier=Modifier.padding(horizontal=8.dp))
-                if(attachmentLabel.isNotBlank()) Surface(color=chip,shape=RoundedCornerShape(8.dp)){Row(Modifier.padding(start=8.dp),verticalAlignment=Alignment.CenterVertically){NavigationGlyph("attach",muted,18.dp);Text(attachmentLabel,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f).padding(horizontal=6.dp));IconButton(onClick=actions::removeAttachment,enabled=!busy,modifier=Modifier.size(48.dp).semantics{contentDescription="Remove attachment"}){NavigationGlyph("close",muted,18.dp)}}}
+                if(attachmentLabel.isNotBlank()) Surface(color=tokens.chip,shape=RoundedCornerShape(8.dp)){Row(Modifier.padding(start=8.dp),verticalAlignment=Alignment.CenterVertically){NavigationGlyph("attach",muted,18.dp);Text(attachmentLabel,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f).padding(horizontal=6.dp));IconButton(onClick=actions::removeAttachment,enabled=!busy,modifier=Modifier.size(48.dp).semantics{contentDescription="Remove attachment"}){NavigationGlyph("close",muted,18.dp)}}}
                 BoxWithConstraints(Modifier.fillMaxWidth()){
                 val compact=maxWidth<300.dp||LocalDensity.current.fontScale>=1.5f
                 Column {
