@@ -404,3 +404,123 @@ def test_undispatched_reservation_reconciles_after_reserve_timeout():
         assert await computer.close()
         assert admission.released
     asyncio.run(run())
+
+
+def test_computer_capacity_waits_then_allocates_once(monkeypatch):
+    from agent_platform import computer_run as module
+    from agent_platform.computer import ComputerScope
+    monkeypatch.setattr(module, "_ADMISSION_RETRY_INITIAL_SECONDS", 0.001)
+    monkeypatch.setattr(module, "_ADMISSION_RETRY_MAX_SECONDS", 0.002)
+
+    class Admission:
+        attempts = 0
+        reconciliations = 0
+        async def reserve(self):
+            self.attempts += 1
+            if self.attempts < 4:
+                raise module.ComputerAdmissionDenied("global_concurrency_exhausted")
+        async def reconcile_known_stale(self, transport):
+            self.reconciliations += 1
+        async def allocated(self, sandbox_id):
+            assert sandbox_id == "sandbox-test"
+        async def finish(self, **kwargs):
+            assert kwargs["confirmed"]
+
+    class Transport:
+        creates = 0
+        async def create(self, **kwargs):
+            self.creates += 1
+            assert admission.attempts == 4
+            return {"id": "sandbox-test"}
+        async def execute_authorized(self, **kwargs):
+            return {"ok": True}
+        async def destroy_authorized(self, *args, **kwargs):
+            return {"destroyed": True}
+
+    admission = Admission()
+    async def scenario():
+        transport = Transport()
+        run = module.ComputerRun(transport, module.ComputerRunGrant(
+            ComputerScope("personal", "owner", "session-123")), admission=admission)
+        assert await run.execute("python.exec", {}) == {"ok": True}
+        assert transport.creates == 1
+        assert admission.reconciliations == 1
+        assert await run.close()
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("code,outstanding,expected_attempts", [
+    ("global_concurrency_exhausted", True, 2),
+    ("owner_spend_reservation_exhausted", False, 2),
+    ("duplicate_allocation", True, 1),
+])
+def test_computer_capacity_deadline_or_nonretryable_denial(monkeypatch, code, outstanding, expected_attempts):
+    from types import SimpleNamespace
+    from agent_platform import computer_run as module
+    from agent_platform.computer import ComputerScope
+    monkeypatch.setattr(module, "_ADMISSION_WAIT_SECONDS", 0)
+
+    class Admission:
+        policy = SimpleNamespace(outstanding_only=outstanding)
+        attempts = 0
+        releases = 0
+        async def reserve(self):
+            self.attempts += 1
+            raise module.ComputerAdmissionDenied(code)
+        async def reconcile_known_stale(self, transport):
+            pass
+        async def release_undispatched(self):
+            self.releases += 1
+
+    class Transport:
+        async def create(self, **kwargs):
+            raise AssertionError("No VM should be created on denial")
+
+    async def scenario():
+        admission = Admission()
+        run = module.ComputerRun(Transport(), module.ComputerRunGrant(
+            ComputerScope("personal", "owner", "session-123")), admission=admission)
+        with pytest.raises(module.ComputerAdmissionDenied) as exc:
+            await run.execute("python.exec", {})
+        assert exc.value.code == code
+        assert admission.attempts == expected_attempts
+        assert await run.close()
+        assert admission.releases == (0 if code == "duplicate_allocation" else 1)
+    asyncio.run(scenario())
+
+
+def test_computer_capacity_wait_rechecks_revoked_authority(monkeypatch):
+    from agent_platform import computer_run as module
+    from agent_platform.computer import ComputerScope
+    monkeypatch.setattr(module, "_ADMISSION_RETRY_INITIAL_SECONDS", 0.001)
+
+    class Admission:
+        attempts = 0
+        released = False
+        async def reserve(self):
+            self.attempts += 1
+            raise module.ComputerAdmissionDenied("owner_concurrency_exhausted")
+        async def release_undispatched(self):
+            self.released = True
+
+    class Transport:
+        async def create(self, **kwargs):
+            raise AssertionError("Revoked authority must not allocate")
+
+    async def scenario():
+        admission = Admission()
+        checks = 0
+        async def authorize():
+            nonlocal checks
+            checks += 1
+            if checks > 1:
+                raise PermissionError("revoked")
+        run = module.ComputerRun(Transport(), module.ComputerRunGrant(
+            ComputerScope("personal", "owner", "session-123")), admission=admission,
+            authorize=authorize)
+        with pytest.raises(PermissionError, match="revoked"):
+            await run.execute("python.exec", {})
+        assert admission.attempts == 1
+        assert await run.close()
+        assert admission.released
+    asyncio.run(scenario())
