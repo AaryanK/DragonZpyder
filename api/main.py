@@ -156,6 +156,8 @@ async def lifespan(app: FastAPI):
             await prepare_production_schema()
             from agent_platform.first_party_chat import prepare_execution_progress
             await prepare_execution_progress()
+            from agent_platform.computer_admission import prepare_sandbox_capacity_schema
+            await prepare_sandbox_capacity_schema()
             voice_cleanup = asyncio.create_task(cleanup_expired_voice(client))
             modular_cleanup = asyncio.create_task(cleanup_expired_modular())
             try:

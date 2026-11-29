@@ -153,3 +153,5 @@ Native personal memory: `memory.py` provides exact, explicitly entered PostgreSQ
 `computer_admission.py` owns PostgreSQL admission plus atomic, timestamp-fenced stale allocation reconciliation; `computer_run.py` selects global or owner recovery on definitive admission pressure. Provider cleanup requires original scope and a confirmed receipt; no release on ambiguous outcomes. Live qualification pending.
 
 The existing native workflow worker registers periodic sandbox maintenance; `computer_admission.py` provides bounded original-scope cleanup and configured provider headroom. No new queue or scheduler. Live qualification pending.
+
+Explicit durable computer phases reserve before inference and persist capacity-wait markers for Hatchet maintenance re-dispatch. The admission ledger marks provider dispatch before creation; old never-dispatched reservations are reclaimed without assuming unknown outcomes. See implementation flow and migration guides.

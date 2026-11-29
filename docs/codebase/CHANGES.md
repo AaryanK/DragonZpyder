@@ -1,4 +1,16 @@
 # Codebase change records
+## 2026-11-29 — Durable sandbox capacity waiting and predispatch fencing
+
+- `api/agent_platform/computer_admission.py`: Persist provider dispatch fence; release only explicitly never-dispatched old reservations; prepare additive columns on existing tables under bounded startup transaction. Unknown historical rows retain holds.
+- `api/agent_platform/computer_run.py`: Accept trusted pre-reserved run, persist dispatch fence before remote creation, avoid duplicate reservation, release unused pre-reservation on close.
+- `api/agent_platform/native_workflows.py`: Atomically claim authorized computer phase plus reservation before inference; record capacity wait on definitive transient denial; Hatchet maintenance leases and schedules due workflow wakes; bound continuous waiting to 30 minutes and recheck authority before each phase. No replay of uncertain execution.
+- `api/agent_platform/migrations/20261126_computer_admission.sql`: Add nullable dispatch_started marker; legacy NULL is not evidence of non-dispatch.
+- `api/agent_platform/migrations/20261126_native_workflows.sql`: Add capacity wait and retry timestamps/index.
+- `api/main.py`: Invoke bounded additive sandbox schema preparation during startup.
+- `api/tests/test_native_harness_extensions.py`: Test pre-reservation and provider fence ordering.
+- `api/tests/test_shared_artifacts_postgres.py`: Test stale never-dispatched release while preserving known/unknown dispatch holds.
+- `api/tests/test_native_workflows_postgres.py`: Test exclusive bounded retry leases on disposable PostgreSQL.
+
 ## 2026-11-29 — Format-specific procedures and scanned PDF processing
 
 - `api/agent_platform/file_skills.py`: Add read/transform/generate/verify procedures; fixed digest-bound PDF page rasterization and bounded English OCR.
