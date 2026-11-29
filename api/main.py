@@ -614,6 +614,41 @@ async def inference(prefix: str, request: Request):
             return denied(405, "Method not allowed")
         return JSONResponse(admin_runtime_config(request), headers={"cache-control": "no-store"})
 
+    if path == "/internal/admin/sandbox-settlement":
+        if not admin_authorized(request):
+            return denied(401,"Admin service authentication required")
+        if request.method!="POST":
+            return denied(405,"POST required")
+        # Only a trusted operator with independent per-VM billing evidence
+        # can submit a settlement. Never expose this as an agent capability.
+        try:
+            from uuid import UUID
+            from decimal import Decimal
+            from agent_platform.first_party_chat import _conversation_db
+            raw=await request.body()
+            if len(raw)>1024:
+                return denied(413,"Settlement request too large")
+            item=json.loads(raw)
+            if not isinstance(item,dict) or set(item)!={"run_id","actual_usd","billing_ref"}:
+                return denied(400,"Invalid settlement receipt")
+            run_id=UUID(item["run_id"])
+            cost=item["actual_usd"]
+            ref=item["billing_ref"]
+            if not isinstance(cost,str) or not re.fullmatch(r"[0-9]{1,7}(?:\.[0-9]{1,10})?",cost):
+                return denied(400,"Invalid settled amount")
+            if not isinstance(ref,str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{6,120}",ref):
+                return denied(400,"Invalid billing reference")
+            async with _conversation_db() as db:
+                result=await db.fetchval("SELECT dz_settle_destroyed_computer_allocation($1,$2,$3)",run_id,Decimal(cost),ref)
+            if result not in ("settled","already_settled"):
+                return denied(409,"Allocation or billing receipt not eligible for settlement")
+            log.info("DZ_COMPUTER_OPERATOR_SETTLEMENT state=%s",result)
+            return JSONResponse({"state":result,"run_id":str(run_id)},headers={"cache-control":"no-store"})
+        except (ValueError,TypeError,KeyError):
+            return denied(400,"Invalid settlement receipt")
+        except Exception:
+            return denied(503,"Settlement store unavailable; verify migration and receipt before retry")
+    
     if path == "/internal/admin/activity":
         if not admin_authorized(request):
             return denied(401, "Admin service authentication required")
