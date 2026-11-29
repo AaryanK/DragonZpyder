@@ -609,3 +609,26 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `api/tests/test_native_harness_extensions.py`: Check typed workflow plan validation.
 
 - `.github/workflows/scoped-sandbox-runner.yml`: Provision the production application interpreter path in CI, so the mandatory two-interpreter offline probe tests both interpreters rather than failing because the test fixture is absent.
+
+
+## 2026-11-29 — Launch readiness follow-up P0/P1
+
+- `api/agent_platform/artifacts.py`: Raise production file-count limit to 1000, preserve 100 MiB owner bytes and 10 MiB file size, expose usage and typed quota rejections.
+- `api/agent_platform/artifact_http.py`: Owner-scoped pagination and capacity reporting.
+- `api/agent_platform/first_party_chat.py`: Persisted workflow acknowledgment and explicit incomplete response for blocked computer runs.
+- `api/agent_platform/media_tools.py`: Read-only storage preflight and distinct provider rejection, provider return, and publication failure.
+- `api/agent_platform/native_workflows.py`: Required acceptance fields at model tool boundary; preserve stored plan compatibility.
+- `api/agent_platform/key_budget.py`: One read-only transient retry; distinguish invalid provider credential, throttling and HTTP failure.
+- `api/provider_gateway.py`: Return trusted pre-dispatch media rejection code and record it.
+- `api/staging_app.py`: Allow new fixed budget diagnostics.
+- `apps/sandbox_runner/server.mjs`: Signed scoped inventory lookup using Railway SDK; never infer destruction from absence.
+- `api/agent_platform/computer.py`: Verify scoped inventory response.
+- `api/agent_platform/computer_admission.py`: Recover an exact matching stale unknown VM ID before confirmed destruction; keep monetary holds.
+- `api/agent_platform/adaptive_routing.py`: Avoid escalation on known admission failures.
+- `api/agent_platform/harness.py`: Trim supervisor instructions while preserving safety and receipt requirements.
+- `api/agent_platform/runtime.py`: Classify failed artifact/media/schedule delivery as incomplete despite model prose.
+- `api/agent_platform/run_telemetry.py`: Expose fixed incomplete reason codes.
+- `api/main.py`: Admin read-only image credential/hard-cap check.
+- `web/frontend/src/admin.jsx`: Explicit owner-selected generated-file cleanup, exact workflow fixture arguments, terminal known scheduling failure, image admission panel.
+- `api/tests/test_native_harness_extensions.py`: Regression tests for required phase schema, false completion and read-only credential checks.
+- `api/tests/test_shared_artifacts.py`: Production storage policy regression.
