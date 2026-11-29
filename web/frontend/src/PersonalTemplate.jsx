@@ -164,6 +164,7 @@ export function PersonalTemplate() {
   const state=useWorkspaceState();
   const [avatarFailed,setAvatarFailed]=React.useState(false);
   React.useEffect(()=>setAvatarFailed(false),[state.profile]);
+  React.useEffect(()=>{if(!state.profileMenuOpen)return;const close=e=>{if(e.type==="keydown"){if(e.key==="Escape"){patchWorkspace({profileMenuOpen:false});document.getElementById("profile-button")?.focus();}}else if(!document.getElementById("profile-menu")?.contains(e.target)&&!document.getElementById("profile-button")?.contains(e.target))patchWorkspace({profileMenuOpen:false});};document.addEventListener("keydown",close);document.addEventListener("click",close);return()=>{document.removeEventListener("keydown",close);document.removeEventListener("click",close);};},[state.profileMenuOpen]);
   React.useEffect(()=>{if(state.authError)document.getElementById("retry-session")?.focus();},[state.authError]);
   const avatar=state.profile?.avatarAvailable===true&&!avatarFailed;
   const busy=state.sending||state.meshBusy;
@@ -179,12 +180,12 @@ export function PersonalTemplate() {
     <>
 
   <div className="app-shell" id="app-shell">
-    <aside className="sidebar" id="sidebar">
+    <aside className={"sidebar"+(state.sidebarOpen?" open":"")} id="sidebar">
       <div className="sidebar-head">
         <a className="brand" href="/" aria-label="DragonZpyder home"><img src="/brand-icon.png" alt=""/><span>DragonZpyder</span></a>
-        <button className="icon-btn mobile-only" id="close-sidebar" aria-label="Close sidebar"><UiIcon name="close"/></button>
+        <button className="icon-btn mobile-only" id="close-sidebar" onClick={()=>patchWorkspace({sidebarOpen:false})} aria-label="Close sidebar"><UiIcon name="close"/></button>
       </div>
-      <button className="new-chat" id="new-chat"><UiIcon name="edit"/> New chat</button>
+      <button className="new-chat" id="new-chat" onClick={()=>state.newChat?.()}><UiIcon name="edit"/> New chat</button>
       <div className="sidebar-search-wrap"><UiIcon name="search"/><input type="search" id="conversation-search" value={state.conversationQuery||""} onChange={e=>patchWorkspace({conversationQuery:e.target.value})} placeholder="Search chats" aria-label="Find conversations" autoComplete="off"/></div>
       <div className="sidebar-navigation" aria-label="Navigation">
         <button type="button" className="nav-link dz-center-nav-link" onClick={() => window.dispatchEvent(new CustomEvent("dragonzpyder:center-open", { detail: { page: "connections" } }))}><span className="nav-glyph"><UiIcon name="plug"/></span> Connections &amp; tools</button>
@@ -197,15 +198,15 @@ export function PersonalTemplate() {
       <div className="sidebar-spacer"></div>
       <WorkspaceHub />
       <button className="side-action dz-mobile-commands" type="button" onClick={() => { document.getElementById("close-sidebar")?.click(); window.dispatchEvent(new Event("dragonzpyder:command-open")); }}><span className="dz-footer-icon"><UiIcon name="search"/></span><span>Commands</span></button>
-      <button className="side-action" id="approvals-button"><span className="dz-footer-icon"><UiIcon name="shield"/></span><span>Approvals</span><span className="badge-count" id="approval-count" hidden>0</span></button>
+      <button className="side-action" id="approvals-button" onClick={()=>state.openApprovals?.()}><span className="dz-footer-icon"><UiIcon name="shield"/></span><span>Approvals</span><span className="badge-count" id="approval-count" hidden={!state.approvals.length}>{state.approvals.length}</span></button>
       <a className="side-action" href="/account"><span className="dz-footer-icon"><UiIcon name="user"/></span><span>Settings</span></a>
     </aside>
     <section className="workspace">
       <header className="workspace-head">
-        <button className="icon-btn mobile-only" id="open-sidebar" aria-label="Open sidebar"><UiIcon name="menu"/></button>
+        <button className="icon-btn mobile-only" id="open-sidebar" onClick={()=>patchWorkspace({sidebarOpen:true})} aria-label="Open sidebar"><UiIcon name="menu"/></button>
         <SidebarToggle />
         <div className="workspace-heading"><div className="workspace-breadcrumb"><strong>Personal</strong></div><div className="runtime-status"><span id="status-dot" data-state={state.runtime.mode||undefined} className={"status-dot "+(state.runtime.mode||"")}></span><span id="status-text">{state.runtime.text}</span></div></div>
-        <div className="head-actions"><button type="button" className="dz-command-trigger" id="dz-command-trigger" title="Search commands · Ctrl/⌘ K" aria-label="Open command palette" onClick={() => window.dispatchEvent(new Event("dragonzpyder:command-open"))}><UiIcon name="search"/></button><button className="theme-toggle" id="workspace-theme-toggle" type="button" aria-label="Switch to dark appearance" title="Toggle appearance"><span id="workspace-theme-icon" aria-hidden="true"><UiIcon name="moon" className="dz-theme-moon"/><UiIcon name="sun" className="dz-theme-sun"/></span></button> <button className="ghost-btn" id="approvals-top">Approvals</button><button type="button" className="dz-mobile-new" aria-label="New conversation" onClick={() => document.getElementById("new-chat")?.click()}><UiIcon name="edit"/></button><button className="profile-btn" id="profile-button" aria-label="Account menu" aria-expanded="false"><span id="profile-initial" aria-hidden="true" hidden={avatar}>{state.session?initials:<UiIcon name="user"/>}</span><img id="profile-avatar" alt="" src={avatar?"/dz/identity/v1/avatar":undefined} hidden={!avatar} onError={()=>setAvatarFailed(true)} referrerPolicy="no-referrer"/></button></div>
+        <div className="head-actions"><button type="button" className="dz-command-trigger" id="dz-command-trigger" title="Search commands · Ctrl/⌘ K" aria-label="Open command palette" onClick={() => window.dispatchEvent(new Event("dragonzpyder:command-open"))}><UiIcon name="search"/></button><button className="theme-toggle" id="workspace-theme-toggle" type="button" aria-label="Switch to dark appearance" title="Toggle appearance"><span id="workspace-theme-icon" aria-hidden="true"><UiIcon name="moon" className="dz-theme-moon"/><UiIcon name="sun" className="dz-theme-sun"/></span></button> <button className="ghost-btn" id="approvals-top" onClick={()=>state.openApprovals?.()}>Approvals</button><button type="button" className="dz-mobile-new" aria-label="New conversation" onClick={() => document.getElementById("new-chat")?.click()}><UiIcon name="edit"/></button><button className="profile-btn" id="profile-button" onClick={()=>patchWorkspace({profileMenuOpen:!state.profileMenuOpen})} aria-label="Account menu" aria-expanded={Boolean(state.profileMenuOpen)}><span id="profile-initial" aria-hidden="true" hidden={avatar}>{state.session?initials:<UiIcon name="user"/>}</span><img id="profile-avatar" alt="" src={avatar?"/dz/identity/v1/avatar":undefined} hidden={!avatar} onError={()=>setAvatarFailed(true)} referrerPolicy="no-referrer"/></button></div>
       </header>
       <main className="chat-main" id="chat-main">
         <section className="empty-state" id="empty-state">
@@ -215,9 +216,9 @@ export function PersonalTemplate() {
           <p>Ask a question or give DragonZpyder a task.</p>
           <div className="welcome-section-title">Start anywhere</div>
           <div className="prompt-grid">
-            <button className="prompt-chip" disabled={unavailable||busy} data-prompt="Help me think through a new idea."><UiIcon name="idea"/>Explore an idea</button>
-            <button className="prompt-chip" disabled={unavailable||busy} data-prompt="Help me plan a project from scratch."><UiIcon name="plan"/>Plan a project</button>
-            <button className="prompt-chip" disabled={unavailable||busy} data-prompt="Help me turn my notes into a clear draft."><UiIcon name="edit"/>Write something</button>
+            <button className="prompt-chip" onClick={e=>state.prompt?.(e.currentTarget.dataset.prompt||"")} disabled={unavailable||busy} data-prompt="Help me think through a new idea."><UiIcon name="idea"/>Explore an idea</button>
+            <button className="prompt-chip" onClick={e=>state.prompt?.(e.currentTarget.dataset.prompt||"")} disabled={unavailable||busy} data-prompt="Help me plan a project from scratch."><UiIcon name="plan"/>Plan a project</button>
+            <button className="prompt-chip" onClick={e=>state.prompt?.(e.currentTarget.dataset.prompt||"")} disabled={unavailable||busy} data-prompt="Help me turn my notes into a clear draft."><UiIcon name="edit"/>Write something</button>
           </div>
         </section>
         <NativeTranscript/><section className="messages" id="mesh-messages" aria-live="polite" hidden></section>
@@ -226,10 +227,10 @@ export function PersonalTemplate() {
       <footer className="composer-wrap">
         <div id="dz-runtime-notice" role="status" className="dz-runtime-notice" hidden={state.session?.nativeChatEnabled!==false}>Chat is currently unavailable. You are signed in; you can edit your draft, but sending is disabled.</div>
         <span id="dictation-feedback" className="dictation-feedback" role="status" aria-live="polite" hidden></span>
-        <form className="composer unified-composer" id="composer" aria-label="Chat message composer">
+        <form className="composer unified-composer" id="composer" aria-label="Chat message composer" onSubmit={e=>{e.preventDefault();state.submitDraft?.();}}>
           <NativeAttachmentChips/><div id="mesh-attachments" className="mesh-attachments" hidden></div>
           <details id="native-harness-tests" hidden><summary>Harness capabilities &amp; tests</summary><p>Availability is advertised by the API, not proof of execution. Select a test to prepare a draft; review it and press Send yourself.</p><button type="button" id="native-harness-refresh">Refresh capabilities</button><div id="native-harness-catalog" aria-live="polite"></div><p id="native-harness-result" role="status"></p><button type="button" id="native-harness-request-status" disabled>Check last request</button><button type="button" id="native-harness-cancel" disabled>Cancel running request</button></details>
-          <textarea id="message-input" rows="2" maxLength="12000" value={state.draft} onChange={e=>setWorkspaceDraft(e.target.value)} disabled={state.archiveSelected||busy} placeholder={state.archiveSelected?"Archived history · start a new chat to continue":"Message DragonZpyder…"} aria-label="Message DragonZpyder"></textarea>
+          <textarea id="message-input" rows="2" maxLength="12000" value={state.draft} onChange={e=>setWorkspaceDraft(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();state.submitDraft?.();}}} disabled={state.archiveSelected||busy} placeholder={state.archiveSelected?"Archived history · start a new chat to continue":"Message DragonZpyder…"} aria-label="Message DragonZpyder"></textarea>
           <div className="composer-toolbar">
             <div className="composer-left">
               <QuickAddMenu camera={<CameraAttachment />} />
@@ -251,7 +252,7 @@ export function PersonalTemplate() {
                 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"></rect><path d="M5 10a7 7 0 0 0 14 0M12 17v5m-4 0h8"></path></svg>
               </button>
               <button className="companion-launch composer-voice" id="companion-open" type="button" hidden={!voiceAvailable} disabled={!voiceAvailable||busy} aria-haspopup="dialog" aria-controls="companion-panel" aria-expanded="false" aria-label="Start live AI voice conversation" title="Start a realtime two-way voice conversation"><span className="live-voice-bars" aria-hidden="true"><i></i><i></i><i></i></span><span>Live voice</span></button>
-              <button className="send-button" id="dz-stop-request" type="button" aria-label="Stop running request" title="Stop running request" hidden={!ledger||!state.sending} disabled={!ledger||!state.sending}><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg></button><button className="send-button" id="send-button" type="submit" aria-label="Send message" hidden={state.archiveSelected||!pending||(state.sending&&ledger)} disabled={state.archiveSelected||busy||unavailable}><UiIcon name="send"/></button>
+              <button className="send-button" id="dz-stop-request" type="button" aria-label="Stop running request" title="Stop running request" onClick={()=>state.stopRequest?.()} hidden={!ledger||!state.sending} disabled={!ledger||!state.sending}><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg></button><button className="send-button" id="send-button" type="submit" aria-label="Send message" hidden={state.archiveSelected||!pending||(state.sending&&ledger)} disabled={state.archiveSelected||busy||unavailable}><UiIcon name="send"/></button>
             </div>
           </div>
         </form>
@@ -266,9 +267,9 @@ export function PersonalTemplate() {
   <section className="companion-panel dz-voice-orb-panel" id="companion-panel" role="dialog" aria-modal="true" aria-label="Live companion" hidden>
     <VoiceOrb />
   </section>
-  <div className="modal-backdrop" id="auth-modal" hidden={!state.authError}><section className="modal auth-card dz-session-error" role="dialog" aria-modal="true" aria-labelledby="auth-title"><img className="dz-session-mark" src="/brand-icon.png" alt="DragonZpyder"/><h2 id="auth-title">Unable to connect</h2><p className="form-error" id="login-error" role="alert" hidden={!state.authError}>{state.authError}</p><button type="button" id="retry-session" className="primary-btn">Try again</button><a id="dragonzpyder-central-signin-modal" href="/login">Go to sign in</a></section></div>
-  <div className="drawer-backdrop" id="approvals-drawer" hidden><aside className="drawer" role="dialog" aria-modal="true" aria-labelledby="approvals-title"><div className="drawer-head"><div><div className="eyebrow">Human boundary</div><h2 id="approvals-title">Pending approvals</h2></div><button className="icon-btn" id="close-approvals" aria-label="Close approvals">×</button></div><p className="modal-copy">Review the exact action and content before allowing DragonZpyder to execute it.</p><div id="approval-list" className="approval-list"></div></aside></div>
-  <div className="menu" id="profile-menu" hidden><div className="menu-title" id="session-label">{state.profile?.displayName||"Personal session"}</div><button type="button" onClick={() => document.getElementById("workspace-theme-toggle")?.click()}>Appearance</button><a className="menu-account-link" href="/account">Settings</a><button id="logout-button">Sign out</button></div>
+  <div className="modal-backdrop" id="auth-modal" hidden={!state.authError}><section className="modal auth-card dz-session-error" role="dialog" aria-modal="true" aria-labelledby="auth-title"><img className="dz-session-mark" src="/brand-icon.png" alt="DragonZpyder"/><h2 id="auth-title">Unable to connect</h2><p className="form-error" id="login-error" role="alert" hidden={!state.authError}>{state.authError}</p><button type="button" id="retry-session" className="primary-btn" onClick={()=>window.location.reload()}>Try again</button><a id="dragonzpyder-central-signin-modal" href="/login">Go to sign in</a></section></div>
+  <ApprovalDrawer/>
+  <div className="menu" id="profile-menu" hidden={!state.profileMenuOpen}><div className="menu-title" id="session-label">{state.profile?.displayName||"Personal session"}</div><button type="button" onClick={() => document.getElementById("workspace-theme-toggle")?.click()}>Appearance</button><a className="menu-account-link" href="/account">Settings</a><button id="logout-button" onClick={()=>state.logout?.()}>Sign out</button></div>
   <div className="toast" id="toast" role="status" hidden={!state.toast}>{state.toast}</div>
   
     </>
@@ -420,4 +421,12 @@ function NativeAttachmentChips(){
   const state=useWorkspaceState();
   const data={files:state.firstParty?state.agentFiles:[],busy:state.sending,remove:state.removeAttachment};
   return <div id="native-attachments" className="mesh-attachments" hidden={!data.files.length}>{data.files.map((file,i)=><span key={i} className="mesh-file-chip"><span>{file.name}</span><button type="button" disabled={data.busy} aria-label={"Remove "+file.name} onClick={()=>data.remove?.(file)}>×</button></span>)}</div>;
+}
+
+
+function ApprovalDrawer(){
+  const s=useWorkspaceState(),ref=React.useRef(null);
+  useModalFocus(ref,s.approvalOpen);
+  const stringify=v=>{if(typeof v==="string")return v;try{return JSON.stringify(v,null,2);}catch{return String(v);}};
+  return <div className="drawer-backdrop" id="approvals-drawer" hidden={!s.approvalOpen} onClick={e=>{if(e.target===e.currentTarget)patchWorkspace({approvalOpen:false});}}><aside ref={ref} className="drawer" role="dialog" aria-modal="true" aria-labelledby="approvals-title"><div className="drawer-head"><div><div className="eyebrow">Human boundary</div><h2 id="approvals-title">Pending approvals</h2></div><button type="button" className="icon-btn" id="close-approvals" aria-label="Close approvals" onClick={()=>patchWorkspace({approvalOpen:false})}>×</button></div><p className="modal-copy">Review the exact action and content before allowing DragonZpyder to execute it.</p><div id="approval-list" className="approval-list">{!s.approvals.length?<div className="empty-approvals">No Personal actions are waiting for approval.</div>:s.approvals.map(a=><article className="approval-card" key={a.id}><div className="approval-top"><div className="approval-capability">{a.capability_id||"Personal action"}</div><div className="approval-state">{a.status||"pending"}</div></div><div className="argument-list">{Object.entries(a.arguments&&typeof a.arguments==="object"?a.arguments:{}).map(([k,v])=><div className="argument-row" key={k}><span>{k}</span><code>{stringify(v)}</code></div>)}{!Object.keys(a.arguments||{}).length&&<div className="message-meta">No arguments were supplied.</div>}</div><div className="approval-meta">{a.arguments_hash&&<span>Review hash: {a.arguments_hash}</span>}{a.expires_at&&<span>Expires: {new Date(a.expires_at).toLocaleString()}</span>}<span>Approval: {a.id}</span></div><div className="approval-actions"><button type="button" className="approve-btn" disabled={Boolean(s.approvalBusy)} onClick={()=>s.approve?.(a)}>Approve exact action</button><button type="button" className="reject-btn" disabled={Boolean(s.approvalBusy)} onClick={()=>s.reject?.(a)}>Reject</button></div></article>)}</div></aside></div>;
 }
