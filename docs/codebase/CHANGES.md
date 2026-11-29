@@ -1,5 +1,15 @@
 # Codebase change records
 
+## 2026-11-29 — P0 inference resilience and incremental artifact delivery
+
+- `api/agent_platform/personal_bridge.py`: Recognize typed OpenAI-compatible provider timeout variants while preserving quota and protocol rejection classification; no exception text is exposed.
+- `api/agent_platform/first_party_chat.py`: Recover provider unavailability using the exact current-turn checkpoint and expose an incomplete receipt; include bound artifact tools in adaptive routing capability selection. No replay or authority changes.
+- `api/agent_platform/harness.py`: One bounded model-only retry for transient provider unavailability on metered gateway runs; no quota retry, external action replay, or independent runtime. Instruct immediate incremental native artifact publication and distinguish QuickJS from real computer execution. Existing cancellation and gateway budgets remain authoritative.
+- `api/agent_platform/runtime.py`: Include provider unavailability in optional core checkpoint recovery; preserve incomplete semantics.
+- `api/tests/test_first_party_agent_stream.py`: Regression fixture for OpenAI SDK timeout with current-turn checkpoint evidence and no whole-turn replay.
+
+Verification: source patch and regression fixture; CI and production acceptance pending. Full independent deliverable contracts, model fallback and durable workflow reconciliation remain separate work.
+
 ## 2026-11-29 — V3 live execution and Library lifecycle
 
 - `api/agent_platform/first_party_chat.py`: Project bounded tool dispatch/result events from the exact current human turn, without arguments or tool contents; observe authenticated owner/run-scoped ready artifacts through readback and reconcile late outputs before the terminal stream event. The observer is best-effort and is cancelled at task completion. A returned tool is not evidence of objective success; stream events are not yet durably replayable.

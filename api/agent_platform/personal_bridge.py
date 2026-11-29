@@ -98,7 +98,7 @@ def inference_failure_code(error: Exception) -> str | None:
         if current is None or id(current) in seen:
             break
         seen.add(id(current))
-        if type(current).__module__.startswith("openai"):
+        if type(current).__module__.startswith(("openai", "langchain_openai")):
             status = getattr(current, "status_code", None)
             if status == 429:
                 return "INFERENCE_LIMIT_REACHED"
@@ -115,7 +115,7 @@ def inference_failure_code(error: Exception) -> str | None:
                             return "INFERENCE_TOOL_SELECTION_REJECTED"
             if status in (502, 503, 504):
                 return "INFERENCE_PROVIDER_UNAVAILABLE"
-            if type(current).__name__ in ("APIConnectionError", "APITimeoutError"):
+            if type(current).__name__ in ("APIConnectionError", "APITimeoutError", "OpenAITimeoutError"):
                 return "INFERENCE_PROVIDER_UNAVAILABLE"
         current = current.__cause__ or current.__context__
     return None

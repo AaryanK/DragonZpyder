@@ -54,7 +54,7 @@ def test_cancel_inflight_stops_local_agent_without_claiming_rollback():
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("failure", ["recursion", "timeout", "output_limit", "unknown", "none"])
+@pytest.mark.parametrize("failure", ["recursion", "timeout", "provider_timeout", "output_limit", "unknown", "none"])
 def test_native_checkpoint_recovery_never_replays_or_credits_old_turn(failure):
     from types import SimpleNamespace
     from langchain_core.messages import HumanMessage, AIMessage, ToolMessage
@@ -82,6 +82,10 @@ def test_native_checkpoint_recovery_never_replays_or_credits_old_turn(failure):
                 raise GraphRecursionError("bounded")
             if failure == "timeout":
                 raise TimeoutError("bounded")
+            if failure == "provider_timeout":
+                import httpx
+                from openai import APITimeoutError
+                raise APITimeoutError(request=httpx.Request("POST", "https://example.invalid"))
             if failure == "output_limit":
                 class GatewayFailure(Exception):
                     __module__ = "openai._exceptions"
@@ -109,7 +113,8 @@ def test_native_checkpoint_recovery_never_replays_or_credits_old_turn(failure):
         assert report["status"] == ("completed" if failure == "none" else "incomplete")
         if failure != "none":
             assert report["termination_reason"] == {"recursion":"graph_recursion_limit",
-                "timeout":"execution_deadline", "output_limit":"inference_output_limit_reached"}[failure]
+                "timeout":"execution_deadline", "provider_timeout":"inference_provider_unavailable",
+                "output_limit":"inference_output_limit_reached"}[failure]
     assert agent.calls == 1
 
 
@@ -149,3 +154,32 @@ def test_live_tool_events_are_current_turn_only_and_do_not_expose_payloads():
         ("create_document_artifact","dispatched"),("create_document_artifact","failed")]
     assert events[-1]["elapsed_ms"] >= 0
     assert "private" not in str(events) and "old_tool" not in str(events)
+
+
+def test_transient_model_retry_is_bounded_and_never_retries_quota():
+    import httpx
+    from openai import APITimeoutError, RateLimitError
+    from agent_platform.harness import transient_inference_recovery
+
+    request = httpx.Request("POST", "https://example.invalid")
+    timeout = APITimeoutError(request=request)
+    quota = RateLimitError("quota", response=httpx.Response(429, request=request), body=None)
+
+    async def run():
+        recovery = transient_inference_recovery()
+        handler = AsyncMock(side_effect=[timeout, "model result"])
+        assert await recovery.awrap_model_call(object(), handler) == "model result"
+        assert handler.await_count == 2
+
+        # The same graph has spent its one retry; another failure propagates.
+        handler = AsyncMock(side_effect=timeout)
+        with pytest.raises(APITimeoutError):
+            await recovery.awrap_model_call(object(), handler)
+        assert handler.await_count == 1
+
+        handler = AsyncMock(side_effect=quota)
+        with pytest.raises(RateLimitError):
+            await transient_inference_recovery().awrap_model_call(object(), handler)
+        assert handler.await_count == 1
+
+    asyncio.run(run())

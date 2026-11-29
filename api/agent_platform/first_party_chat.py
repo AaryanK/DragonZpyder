@@ -735,6 +735,7 @@ async def _run_checkpointed_turn(agent, prompt, config, db, user, request_id, em
                 "INFERENCE_LIMIT_REACHED": "inference_limit_reached",
                 "INFERENCE_OUTPUT_LIMIT_REACHED": "inference_output_limit_reached",
                 "INFERENCE_TOOL_SELECTION_REJECTED": "inference_tool_selection_rejected",
+                "INFERENCE_PROVIDER_UNAVAILABLE": "inference_provider_unavailable",
             }.get(inference_failure_code(error))
         if reason is None:
             raise HTTPException(503, "DragonZpyder agent execution unavailable; outcome unconfirmed") from None
@@ -884,7 +885,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     attachment_ids=payload.attachment_ids,mcp_connection_ids=payload.mcp_connection_ids,
                     allow_computer=payload.allow_computer,http=request.app.state.http,origin_budget=origin_budget)
             selected_model,routing,route_middleware=routed_model(payload.message,
-                model_factory=model_client,has_tools=bool(tools or computer_run or media_run or payload.allow_durable),
+                model_factory=model_client,has_tools=bool(tools or artifact_tools or computer_run or media_run or payload.allow_durable),
                 has_attachments=bool(payload.attachment_ids),durable=payload.allow_durable,
                 parent_job_id=str(origin_budget[0]) if origin_budget else None)
             memory_tools=[]
