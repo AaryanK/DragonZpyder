@@ -1,6 +1,5 @@
 import {ApiError,getCookie,errorDetail,requestJson} from "./frontend/src/runtime.jsx";
-import { mountExecutionProgress as executionProgress, publishConversationList } from "./frontend/src/PersonalTemplate.jsx";
-import { renderMarkdown } from "./frontend/src/markdown.js";
+import { createExecutionProgress, publishConversationList, clearTranscript, setTranscriptVisibility, setTranscriptFiles, setTranscriptNotice, addTranscriptRow } from "./frontend/src/PersonalTemplate.jsx";
 const state = {
   session: null,
   firstParty: false,
@@ -231,105 +230,20 @@ function escapeHtml(value) {
     .replaceAll("'", "&#039;");
 }
 
-function showMessages() {
-  emptyState.hidden = true;
-  emptyState.style.setProperty("display", "none", "important");
-  messages.classList.add("active");
+function showMessages(){
+  emptyState.hidden=true;emptyState.style.setProperty("display","none","important");
+  setTranscriptVisibility(true);
 }
-
-function showEmptyState() {
-  followingLatest = true;
-  if (jumpLatest) jumpLatest.hidden = true;
-  emptyState.hidden = false;
-  emptyState.style.removeProperty("display");
-  messages.classList.remove("active");
-  messages.replaceChildren();
+function showEmptyState(){
+  followingLatest=true;if(jumpLatest)jumpLatest.hidden=true;
+  emptyState.hidden=false;emptyState.style.removeProperty("display");
+  clearTranscript();
 }
-
-function renderMessageContent(element, content, role = "assistant") {
-  const source = String(content || "").replace(/\r\n?/g, "\n")
-    .replace(/^\s*(?:\*\*Operly:\*\*|\*\*Operly\*\*:|Operly:)\s*/i, "");
-  if (role === "user") {
-    element.textContent = source;
-    return;
-  }
-  renderMarkdown(element, source);
-}
-
-function messageNode(role, content, { pending = false, error = false, meta = "", approvalId = null } = {}) {
-  const wrap = document.createElement("article");
-  wrap.className = `message ${role === "user" ? "user" : "assistant"}`;
-  const avatar = document.createElement("div");
-  avatar.className = "message-avatar";
-  avatar.textContent = role === "user" ? "You" : "✳";
-  const body = document.createElement("div");
-  body.className = "message-body";
-  const label = document.createElement("div");
-  label.className = "message-role";
-  label.textContent = role === "user" ? "You" : "DragonZpyder";
-  const value = document.createElement("div");
-  value.className = `message-content${error ? " error" : ""}`;
-  if (pending) {
-    value.innerHTML = '<span class="thinking"><i></i><i></i><i></i></span>';
-  }
-  // Markdown rendering requires an element attached to the live document.
-  // The caller renders saved messages after appending their DOM nodes.
-  body.append(label, value);
-  if (role !== "user" && !pending) {
-    // The message content, not an assistant's claims, is what gets copied.
-    // Keep this action independent of any agent execution or retry semantics.
-    const actions = document.createElement("div");
-    actions.className = "dz-message-actions";
-    const copy = document.createElement("button");
-    copy.type = "button";
-    copy.className = "dz-message-copy";
-    copy.setAttribute("aria-label", "Copy assistant response");
-    copy.title = "Copy response";
-    copy.textContent = "Copy";
-    copy.addEventListener("click", async () => {
-      const content = value.innerText || value.textContent || "";
-      try {
-        await navigator.clipboard.writeText(content);
-        copy.textContent = "Copied";
-        setTimeout(() => { if (copy.isConnected) copy.textContent = "Copy"; }, 1800);
-      } catch {
-        copy.textContent = "Copy unavailable";
-        setTimeout(() => { if (copy.isConnected) copy.textContent = "Copy"; }, 1800);
-      }
-    });
-    actions.appendChild(copy);
-    body.appendChild(actions);
-  }
-  if (meta) {
-    const m = document.createElement("div");
-    m.className = "message-meta";
-    m.textContent = meta;
-    body.appendChild(m);
-  }
-  if (approvalId) {
-    const box = document.createElement("div");
-    box.className = "approval-inline";
-    box.innerHTML = `<b>Approval required</b><p>Review the exact action before DragonZpyder executes it.</p>`;
-    const button = document.createElement("button");
-    button.className = "approve-btn";
-    button.type = "button";
-    button.textContent = "Review approval";
-    button.addEventListener("click", openApprovals);
-    box.appendChild(button);
-    body.appendChild(box);
-  }
-  wrap.append(avatar, body);
-  return { wrap, value, body };
-}
-
-function appendMessage(role, content, options = {}) {
+function appendMessage(role,content,options={}){
   showMessages();
-  const node = messageNode(role, content, options);
-  messages.appendChild(node.wrap);
-  if (!options.pending) renderMessageContent(node.value, content, role);
-  if (role !== "user" && options.pending) node.wrap.classList.add("dz-running");
-  scrollToBottom(role === "user" && !options.restoring);
-  return node;
+  const row=addTranscriptRow(role,content,{...options,approval:options.approvalId?openApprovals:options.approval});
+  scrollToBottom(role==="user"&&!options.restoring);
+  return row;
 }
 
 // Stay attached to the latest turn only while the reader is near the bottom.
@@ -381,7 +295,7 @@ function clearConversationSelection() {
   state.selectionVersion++;
   state.conversationId = null;
   setArchiveMode(false);
-  for (const button of conversationList.querySelectorAll(".conversation-button")) button.classList.remove("active");
+  renderConversations();
   showEmptyState();
   if(window.dragonzpyderMesh?.isActive())window.dragonzpyderMesh.clear();
   messageInput.focus();
@@ -465,14 +379,10 @@ async function openConversation(id, { archived = false } = {}) {
   renderConversations();
   sidebar.classList.remove("open");
   showMessages();
-  messages.replaceChildren();
-  const pending = appendMessage("assistant", "", { pending: true });
+  clearTranscript({visible:true,archived});
+  const pending = archived?null:appendMessage("assistant", "", { pending: true });
   try {
     if (archived) {
-      const notice = document.createElement("p");
-      notice.className = "message-meta";
-      notice.textContent = "Read-only Operly archive. Start a new chat to use DragonZpyder.";
-      messages.replaceChildren(notice);
       let offset = 0;
       for (let page = 0; page < 1000; page++) {
         const rows = await api(`/dz/v2/personal/archive/conversations/${encodeURIComponent(id)}/messages?offset=${offset}`, { csrf: false });
@@ -481,10 +391,7 @@ async function openConversation(id, { archived = false } = {}) {
         for (const row of rows.messages) {
           if (!["user", "assistant"].includes(row.role)) continue;
           // Archived content is text only, not executable or interpreted markup.
-          const node = messageNode(row.role, "", { restoring: true });
-          node.value.textContent = row.content || "";
-          node.value.style.whiteSpace = "pre-wrap";
-          messages.appendChild(node.wrap);
+          addTranscriptRow(row.role,row.content||"",{plain:true,restoring:true});
         }
         if (rows.next_offset == null) { scrollToBottom(true); return; }
         if (rows.next_offset !== offset + 10) throw Error("Invalid archive pagination");
@@ -496,7 +403,7 @@ async function openConversation(id, { archived = false } = {}) {
       ? `/dz/v2/personal/conversations/${encodeURIComponent(id)}/messages`
       : `/api/personal-agent/conversations/${encodeURIComponent(id)}/messages`, { csrf: false });
     if (version !== state.selectionVersion || !state.session) return;
-    messages.replaceChildren();
+    clearTranscript({visible:true});
     const history = state.firstParty ? rows.messages : rows;
     for (const row of Array.isArray(history) ? history : []) {
       if (row.role !== "user" && row.role !== "assistant") continue;
@@ -504,21 +411,16 @@ async function openConversation(id, { archived = false } = {}) {
       appendMessage(row.role === "user" ? "user" : "assistant", row.content, { restoring: true });
     }
     if(state.firstParty&&Array.isArray(rows.artifacts)&&rows.artifacts.length){
-      const outputs=document.createElement("section");outputs.className="dz-conversation-outputs";
-      const heading=document.createElement("h3");heading.textContent="Files from this conversation";
-      outputs.append(heading);appendGeneratedFiles(outputs,rows.artifacts);messages.append(outputs);
+      setTranscriptFiles(rows.artifacts);
     }
     renderConversations();
     scrollToBottom(true);
   } catch (error) {
     if (version !== state.selectionVersion || !state.session) return;
     if (archived) {
-      const warning = document.createElement("p");
-      warning.textContent = "Archive could not be fully loaded.";
-      messages.appendChild(warning);
+      setTranscriptNotice("Archive could not be fully loaded.");
     } else {
-      pending.value.textContent = error.message;
-      pending.value.classList.add("error");
+      pending.update({content:error.message,error:true,pending:false});
     }
   }
 }
@@ -581,28 +483,6 @@ async function uploadAgentFiles(files){
   return ids;
 }
 
-function appendGeneratedFiles(parent,files){
-  if(!Array.isArray(files))return;
-  for(const info of files.slice(0,100)){
-    if(!info||typeof info.id!=="string"||!/^[a-f0-9-]{36}$/.test(info.id)||
-       typeof info.filename!=="string")continue;
-    const item=document.createElement("div");item.className="dz-artifact-card";
-    const kind=document.createElement("span");kind.className="dz-artifact-kind";
-    const ext=info.filename.split(".").pop().toLowerCase();
-    kind.textContent=/^[a-z0-9]{1,5}$/.test(ext)?ext.toUpperCase():"FILE";
-    const details=document.createElement("div");details.className="dz-artifact-details";
-    const name=document.createElement("strong");name.textContent=info.filename;
-    const size=document.createElement("small");
-    const bytes=Number.isSafeInteger(info.size)&&info.size>=0?info.size:null;
-    size.textContent=bytes===null?"Generated file":bytes<1024?bytes+" B":bytes<1048576?(bytes/1024).toFixed(1)+" KB":(bytes/1048576).toFixed(1)+" MB";
-    details.append(name,size);
-    const link=document.createElement("a");link.className="dz-artifact-download";
-    link.href="/dz/v2/personal/files/"+encodeURIComponent(info.id);
-    link.textContent="Download";link.setAttribute("aria-label","Download "+info.filename);link.download=info.filename;
-    item.append(kind,details,link);parent.append(item);
-  }
-}
-
 const trackedExecutionKey="dz-v3-active-request";
 function trackExecution(id){try{sessionStorage.setItem(trackedExecutionKey,id);}catch{}}
 function clearTrackedExecution(id){try{if(!id||sessionStorage.getItem(trackedExecutionKey)===id)sessionStorage.removeItem(trackedExecutionKey);}catch{}}
@@ -624,28 +504,20 @@ async function restoreTrackedExecution(){
     if(saved.conversation_id!==state.conversationId&&state.conversations.some(c=>c.id===saved.conversation_id&&!c.archived))await openConversation(saved.conversation_id);
     if(state.session!==session||state.sending)return;
     const host=appendMessage("assistant","Previous request recovered. Do not repeat an unconfirmed action.");
-    const projection=executionProgress(host.body,"",id);
+    const projection=createExecutionProgress("");
+    host.update({progress:projection,recovery:()=>checkRequestRecovery(id)});
     for(const event of Array.isArray(saved.progress_events)?saved.progress_events:[])projection.event(event);
     projection.finish(null,true);
-    addRequestRecovery(host.body,id);
   }catch(error){if(error.status===404||error.status===401)clearTrackedExecution(id);}
 }
-function addRequestRecovery(parent,id){
-  const row=document.createElement("div");row.className="dz-message-actions";
-  const check=document.createElement("button"),dismiss=document.createElement("button"),note=document.createElement("small");
-  check.type=dismiss.type="button";check.textContent="Check request status";dismiss.textContent="Dismiss notice";
-  check.addEventListener("click",async()=>{
-    const session=state.session;check.disabled=true;
-    try{
-      const saved=await api("/dz/v2/personal/requests/"+encodeURIComponent(id),{csrf:false});
-      if(state.session!==session)return;
-      note.textContent="Recorded state: "+String(saved.status||"unknown");
-      if(saved.status==="completed"&&saved.response){clearTrackedExecution(id);if(!state.sending)await openConversation(saved.conversation_id);}
-    }catch(error){note.textContent=error.status===404?"Request not found; no outcome confirmed.":"Status unavailable. Do not automatically resend.";}
-    finally{check.disabled=false;}
-  });
-  dismiss.addEventListener("click",()=>row.remove());
-  row.append(check,dismiss,note);parent.append(row);
+async function checkRequestRecovery(id){
+  const session=state.session;
+  try{
+    const saved=await api("/dz/v2/personal/requests/"+encodeURIComponent(id),{csrf:false});
+    if(state.session!==session)return "Session changed.";
+    if(saved.status==="completed"&&saved.response){clearTrackedExecution(id);if(!state.sending)await openConversation(saved.conversation_id);}
+    return "Recorded state: "+String(saved.status||"unknown");
+  }catch(error){return error.status===404?"Request not found; no outcome confirmed.":"Status unavailable. Do not automatically resend.";}
 }
 let workflowWatchTimer=null;
 function startWorkflowWatch(){
@@ -789,7 +661,8 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
   const requestId = crypto.randomUUID();
   state.lastRequestId = requestId;
   if(state.firstParty&&state.nativeCapabilities.request_ledger_enabled===true)trackExecution(requestId);
-  const progress=executionProgress(pending.body,clean,requestId);
+  const progress=createExecutionProgress(clean);
+  pending.update({progress});
   syncHarnessRequestControls();
   syncComposerAction();
 
@@ -797,121 +670,36 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
     let preview="";
     const result = voiceTurn ? await api("/dz/v2/personal/voice/"+encodeURIComponent(voiceTurn.sessionId)+"/turn",{method:"POST",body:{event_id:voiceTurn.eventId,transcript:clean}}) : await submitViaClientAdapter(clean, requestId,{files:selectedFiles,allowComputer,allowMedia,allowDurable,onEvent:event=>{
       progress.event(event);
-      if(event.type==="reset"){preview="";pending.value.textContent="";}
-      if(event.type==="delta"&&typeof event.text==="string"){preview=(preview+event.text).slice(0,16000);pending.value.textContent=preview;}
-      if(event.type==="phase"&&!preview&&typeof event.message==="string")pending.value.textContent=event.message.slice(0,300);
+      if(event.type==="reset"){preview="";pending.update({content:""});}
+      if(event.type==="delta"&&typeof event.text==="string"){preview=(preview+event.text).slice(0,16000);pending.update({content:preview});}
+      if(event.type==="phase"&&!preview&&typeof event.message==="string")pending.update({content:event.message.slice(0,300)});
     }});
     if(fromComposer){state.agentFiles=[];renderAgentFiles();clearCapabilityConsent();}
     if (result.conversation_id) state.conversationId = String(result.conversation_id);
     const blocker = result.error_code ? String(result.error_code) : "";
     const text = runtimeMessage(result);
-    renderMessageContent(pending.value, text);
     progress.finish(result);
     clearTrackedExecution(requestId);
-    pending.wrap.classList.remove("dz-running");
-    // Add message actions only after the backend has actually returned.
-    if (!pending.body.querySelector(".dz-message-actions")) {
-      const actions = document.createElement("div");
-      actions.className = "dz-message-actions";
-      const copy = document.createElement("button");
-      copy.className = "dz-message-copy";
-      copy.type = "button";
-      copy.setAttribute("aria-label", "Copy assistant response");
-      copy.textContent = "Copy";
-      copy.addEventListener("click", async () => {
-        try {
-          await navigator.clipboard.writeText(pending.value.innerText || pending.value.textContent || "");
-          copy.textContent = "Copied";
-          setTimeout(() => { if(copy.isConnected) copy.textContent = "Copy"; }, 1800);
-        } catch { copy.textContent = "Copy unavailable"; }
-      });
-      actions.append(copy);
-      pending.body.append(actions);
+    let meta="";
+    const trusted=result.dispatch==="dragonzpyder_personal_mcp"||result.dispatch==="dragonzpyder_first_party";
+    if(trusted){
+      const raw=result.dispatch==="dragonzpyder_first_party"?result.execution_receipts?.tool_names:result.capability_calls;
+      const tools=Array.isArray(raw)?raw.filter(name=>typeof name==="string"&&/^[A-Za-z_][A-Za-z0-9_-]{0,79}$/.test(name)).slice(0,20):[];
+      meta="DragonZpyder harness · "+(tools.length?"Reported tools: "+tools.join(", "):"No reported tool calls")+(result.run_id?" · Run: "+String(result.run_id).slice(0,90):"");
     }
-    // The server chooses the trusted execution engine; the model cannot
-    // declare itself a DragonZpyder harness run in the answer text.
-    if (result.dispatch === "dragonzpyder_personal_mcp"
-        || result.dispatch === "dragonzpyder_first_party") {
-      const rawTools = result.dispatch === "dragonzpyder_first_party"
-        ? result.execution_receipts?.tool_names : result.capability_calls;
-      const tools = Array.isArray(rawTools)
-        ? rawTools.filter(name => typeof name === "string"
-            && /^[A-Za-z_][A-Za-z0-9_-]{0,79}$/.test(name)).slice(0, 20)
-        : [];
-      const meta = document.createElement("div");
-      meta.className = "message-meta";
-      meta.textContent = "DragonZpyder harness · " +
-        (tools.length ? "Reported tools: " + tools.join(", ") : "No reported tool calls") +
-        (result.run_id ? " · Run: " + String(result.run_id).slice(0, 90) : "");
-      pending.body.appendChild(meta);
-      // Only show backend-issued tool receipts; assistant prose is not proof
-      // of an executed tool. Tools may complete without proving the goal.
-      const evidence = result.execution_receipts;
-      if (evidence && typeof evidence === "object") {
-        const names = Array.isArray(evidence.tool_names)
-          ? evidence.tool_names.filter(x => typeof x === "string" && /^[A-Za-z_][A-Za-z0-9_-]{0,79}$/.test(x)).slice(0, 40)
-          : [];
-        const failures = Number.isInteger(evidence.failed_tool_count)
-          && evidence.failed_tool_count >= 0 && evidence.failed_tool_count <= 100
-          ? evidence.failed_tool_count : 0;
-        // Do not label a backend tool receipt as independently verified objective completion.
-        const trace = document.createElement("details");
-        trace.className = "dz-execution-evidence";
-        const summary = document.createElement("summary");
-        summary.textContent = failures ? "Tool execution · " + failures + " failed" : "Tool execution · View receipts";
-        trace.appendChild(summary);
-        const list = document.createElement("ul");
-        for (const name of names) {
-          const li = document.createElement("li");
-          li.textContent = name;
-          list.appendChild(li);
-        }
-        if (names.length) trace.appendChild(list);
-        const note = document.createElement("p");
-        note.textContent = "Backend-reported tool activity only. The overall objective has not been independently verified.";
-        trace.appendChild(note);
-        pending.body.appendChild(trace);
-      }
-    }
-    if (blocker) {
-      pending.value.classList.add("error");
-      const meta = document.createElement("div");
-      meta.className = "message-meta";
-      meta.textContent = `Blocked: ${blocker}`;
-      pending.body.appendChild(meta);
-    }
-    if (result.approval_id) {
-      const inline = document.createElement("div");
-      inline.className = "approval-inline";
-      inline.innerHTML = "<b>Approval required</b><p>Review the exact action before allowing execution.</p>";
-      const button = document.createElement("button");
-      button.className = "approve-btn";
-      button.type = "button";
-      button.textContent = "Review approval";
-      button.addEventListener("click", openApprovals);
-      inline.appendChild(button);
-      pending.body.appendChild(inline);
-    }
+    if(blocker)meta+=(meta?" · ":"")+"Blocked: "+blocker;
+    pending.update({content:text,pending:false,error:Boolean(blocker),meta,receipts:trusted?result.execution_receipts:null,approval:result.approval_id?openApprovals:null});
     await Promise.all([loadConversations({ restoreLatest: true }), refreshApprovals()]);
     // MCP tools may request Kernel approval inside the model run. The agent's
     // visible prose is not a trustworthy approval ID; use only backend rows.
     if (state.approvals.some(row => row.approval_source === "kernel"
         && row.conversation_id === state.conversationId)) {
-      const inline = document.createElement("div");
-      inline.className = "approval-inline";
-      inline.textContent = "An Operly action needs your exact approval. ";
-      const review = document.createElement("button");
-      review.type = "button"; review.className = "approve-btn";
-      review.textContent = "Review";
-      review.addEventListener("click", openApprovals);
-      inline.appendChild(review);
-      pending.body.appendChild(inline);
+      pending.update({approval:openApprovals});
     }
     return { message: text, approval_required: Boolean(result.approval_id), blocked: Boolean(blocker), status:result.status||"unknown" };
   } catch (error) {
     progress.finish(null,error);
-    pending.wrap.classList.remove("dz-running");
-    pending.value.classList.add("error");
+    pending.update({pending:false,error:true});
     // The draft is recoverable on an ordinary failure, but never restore an
     // uncertain-delivery request where pressing Send could duplicate an action.
     if (fromComposer && !(error instanceof ApiError && error.code === "execution_outcome_uncertain")) {
@@ -921,18 +709,13 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
     if (error instanceof ApiError && error.code === "execution_outcome_uncertain") {
       if(fromComposer){state.agentFiles=[];renderAgentFiles();clearCapabilityConsent();}
       const stable = error.details?.rfc822_message_id ? ` Stable message identity: ${error.details.rfc822_message_id}.` : "";
-      pending.value.textContent = `Delivery may already have happened. Do not send again until it is reconciled.${stable}`;
-      if(state.firstParty&&state.nativeCapabilities.request_ledger_enabled===true)addRequestRecovery(pending.body,requestId);
+      pending.update({content:`Delivery may already have happened. Do not send again until it is reconciled.${stable}`,recovery:state.firstParty&&state.nativeCapabilities.request_ledger_enabled===true?()=>checkRequestRecovery(requestId):null});
     } else if (error instanceof ApiError && error.status === 401) {
-      pending.value.textContent = "Your session expired. Sign in again to continue.";
+      pending.update({content:"Your session expired. Sign in again to continue."});
       setSession(null);
       showAuth();
     } else {
-      pending.value.textContent = error.message || "DragonZpyder could not complete the request.";
-      const meta = document.createElement("div");
-      meta.className = "message-meta";
-      meta.textContent = error.retryable ? `Safe retry identity: ${requestId}` : `Request ID: ${requestId}`;
-      pending.body.appendChild(meta);
+      pending.update({content:error.message||"DragonZpyder could not complete the request.",meta:`Request ID: ${requestId}`});
     }
     if (companion) throw error;
   } finally {
