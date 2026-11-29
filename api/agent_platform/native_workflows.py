@@ -170,6 +170,13 @@ def required_artifacts_observed(messages,required):
     return set(required)<=read
 
 
+class WorkflowPlanRejected(ValueError):
+    """A known validation rejection before scheduling; no dispatch occurred."""
+    def __init__(self,code):
+        self.code=code
+        super().__init__(code)
+
+
 class WorkflowPhase(BaseModel):
     model_config=ConfigDict(extra="forbid")
     id:str=Field(pattern=r"^[a-z][a-z0-9_]{0,39}$")
@@ -213,22 +220,26 @@ def validate_plan(plan:WorkflowPlan):
         if (phase.id in seen or not phase.objective.strip() or
                 len(set(phase.depends_on))!=len(phase.depends_on) or
                 not set(phase.depends_on)<=seen):
-            raise ValueError("Invalid forward dependencies")
+            raise WorkflowPlanRejected("invalid_phase_dependencies")
         if (any(not _workspace_path(path) for path in phase.required_workspace_paths)
                 or len(set(phase.required_workspace_paths))!=len(phase.required_workspace_paths)
                 or len(set(phase.required_artifact_names))!=len(phase.required_artifact_names)
                 or len(set(phase.required_input_artifact_names))!=len(phase.required_input_artifact_names)
                 or (phase.expected_answer is not None and not phase.expected_answer.strip())):
-            raise ValueError("Invalid phase acceptance requirements")
+            raise WorkflowPlanRejected("invalid_acceptance_requirements")
         for name in [*phase.required_artifact_names,*phase.required_input_artifact_names]:
-            if filename(name)!=name:
-                raise ValueError("Invalid required artifact name")
+            try:
+                valid=filename(name)==name
+            except HTTPException:
+                valid=False
+            if not valid:
+                raise WorkflowPlanRejected("invalid_artifact_name")
         seen.add(phase.id)
     if not plan.objective.strip() or len(set(plan.attachment_ids))!=len(plan.attachment_ids):
-        raise ValueError("Invalid objective or attachment selection")
+        raise WorkflowPlanRejected("invalid_objective_or_attachment_selection")
     if (len(set(plan.mcp_connection_ids))!=len(plan.mcp_connection_ids)
             or any(not re.fullmatch(r"c[a-f0-9]{30}",x) for x in plan.mcp_connection_ids)):
-        raise ValueError("Invalid account selection")
+        raise WorkflowPlanRejected("invalid_account_selection")
     frozen=plan.model_dump(mode="json")
     if plan.acceptance_version==0:
         frozen.pop("acceptance_version")
@@ -248,7 +259,7 @@ def require_acceptance(plan):
     """New objectives need a checkable output, not just successful execution."""
     for phase in plan.phases:
         if not phase.required_artifact_names and phase.expected_answer is None:
-            raise ValueError("Each phase needs a published artifact or exact answer criterion")
+            raise WorkflowPlanRejected("missing_phase_acceptance")
 
 
 def objective_id(owner,request_id):
@@ -328,10 +339,18 @@ async def schedule(*,owner,session_hash,plan,http,origin_budget=None):
         plan=plan.model_copy(update={"origin_artifacts":manifest})
         frozen=validate_plan(plan)
         if not set(plan.phases[0].required_input_artifact_names)<={item.filename for item in manifest}:
-            raise ValueError("First phase requires missing artifact input")
+            raise WorkflowPlanRejected("missing_origin_artifact")
+        # Validate declared dependency inputs before submitting the workflow.
+        origin_names={item.filename for item in manifest}
+        outputs={}
+        for phase in plan.phases:
+            available=origin_names|{name for dependency in phase.depends_on for name in outputs[dependency]}
+            if not set(phase.required_input_artifact_names)<=available:
+                raise WorkflowPlanRejected("undeclared_dependency_artifact")
+            outputs[phase.id]=phase.required_artifact_names
         initial_workspace=await load_workspace(db,owner,plan.workspace_snapshot) if plan.workspace_snapshot else {}
         if not set(plan.phases[0].required_workspace_paths)<=set(initial_workspace):
-            raise ValueError("First phase requires missing workspace input")
+            raise WorkflowPlanRejected("missing_origin_workspace")
         async with db.transaction():
             await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1,0))","dz-durable:"+owner)
             existing=await db.fetchrow("""SELECT goal_id,plan_sha256,state FROM dz_native_workflows
@@ -467,6 +486,10 @@ async def resume(goal_id:UUID,request:Request):
 def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
                           attachment_ids,mcp_connection_ids,allow_computer,http,origin_budget=None):
     from langchain_core.tools import tool,ToolException
+    from pydantic import ValidationError
+    schedule_lock=asyncio.Lock()
+    schedule_attempts=0
+    dispatch_closed=False
 
     @tool
     async def schedule_workflow(objective:str,phases:list[WorkflowPhase],runtime:ToolRuntime,start_after_minutes:int=1)->dict:
@@ -481,33 +504,59 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
         checkable response; do not invent an expected answer to open-ended research.
         The current virtual
         workspace is snapshotted by the runtime; do not recreate missing inputs."""
-        stage="authority"
-        try:
-            require_gate()
-            await verify_authority(owner,session_hash)
-            stage="workspace_snapshot"
-            async with _conversation_db() as db:
-                await _require_conversation(db,user=owner,conversation_id=conversation_id)
-                # Include only outputs created by this authenticated origin run,
-                # never all account files or model-supplied IDs.
-                generated=await db.fetch("""SELECT id FROM dz_agent_artifacts
-                    WHERE owner_id=$1 AND run_id=$2 AND direction='generated' AND storage_state='ready'
-                    ORDER BY created_at,id LIMIT 6""",owner,request_id)
-                selected=list(dict.fromkeys([*attachment_ids,*[item["id"] for item in generated]]))
-                if len(selected)>5:
-                    raise ValueError("Origin artifact handoff exceeds bound")
-                snapshot=await save_workspace(db,owner,request_id,runtime.state.get("files",{}))
-            stage="schedule"
-            plan=WorkflowPlan(objective=objective,phases=phases,start_after_minutes=start_after_minutes,
-                conversation_id=conversation_id,request_id=request_id,attachment_ids=selected,
-                mcp_connection_ids=mcp_connection_ids,allow_computer=allow_computer,workspace_snapshot=snapshot)
-            require_acceptance(plan)
-            if origin_budget is None:
-                return await schedule(owner=owner,session_hash=session_hash,plan=plan,http=http)
-            return await schedule(owner=owner,session_hash=session_hash,plan=plan,http=http,origin_budget=origin_budget)
-        except Exception as exc:
-            log.warning("Workflow schedule unavailable stage=%s error_type=%s",stage,type(exc).__name__)
-            raise ToolException("Workflow schedule unavailable or unconfirmed; do not replay") from None
+        nonlocal schedule_attempts,dispatch_closed
+        async with schedule_lock:
+            if dispatch_closed or schedule_attempts>=2:
+                raise ToolException("Workflow dispatch closed for this request. Inspect the persisted goal; do not schedule again.")
+            schedule_attempts+=1
+            stage="authority"
+            try:
+                require_gate()
+                await verify_authority(owner,session_hash)
+                stage="workspace_snapshot"
+                async with _conversation_db() as db:
+                    await _require_conversation(db,user=owner,conversation_id=conversation_id)
+                    # Include only outputs created by this authenticated origin run,
+                    # never all account files or model-supplied IDs.
+                    generated=await db.fetch("""SELECT id FROM dz_agent_artifacts
+                        WHERE owner_id=$1 AND run_id=$2 AND direction='generated' AND storage_state='ready'
+                        ORDER BY created_at,id LIMIT 6""",owner,request_id)
+                    selected=list(dict.fromkeys([*attachment_ids,*[item["id"] for item in generated]]))
+                    if len(selected)>5:
+                        raise ValueError("Origin artifact handoff exceeds bound")
+                    snapshot=await save_workspace(db,owner,request_id,runtime.state.get("files",{}))
+                stage="plan_validation"
+                plan=WorkflowPlan(objective=objective,phases=phases,start_after_minutes=start_after_minutes,
+                    conversation_id=conversation_id,request_id=request_id,attachment_ids=selected,
+                    mcp_connection_ids=mcp_connection_ids,allow_computer=allow_computer,workspace_snapshot=snapshot)
+                require_acceptance(plan)
+                validate_plan(plan)
+                stage="schedule"
+                result=await schedule(owner=owner,session_hash=session_hash,plan=plan,http=http,origin_budget=origin_budget)
+                dispatch_closed=True
+                return result
+            except WorkflowPlanRejected as exc:
+                log.warning("Workflow plan rejected before dispatch code=%s",exc.code)
+                if schedule_attempts>=2:
+                    dispatch_closed=True
+                raise ToolException("Workflow plan rejected before dispatch: "+exc.code+". Correct the plan once only; no goal was scheduled.") from None
+            except ValidationError as exc:
+                # Do not export input values, exception context, or arbitrary locations.
+                fields={"objective","phases","id","depends_on","expected_answer","required_workspace_paths","required_artifact_names","required_input_artifact_names","start_after_minutes"}
+                invalid=sorted({part for item in exc.errors(include_input=False,include_context=False,include_url=False) for part in item.get("loc",()) if isinstance(part,str) and part in fields})
+                log.warning("Workflow plan schema rejected fields=%s",",".join(invalid))
+                if schedule_attempts>=2 or stage!="plan_validation":
+                    dispatch_closed=True
+                if stage=="plan_validation":
+                    raise ToolException("Workflow plan schema rejected before dispatch: "+(",".join(invalid) or "invalid schema")+". Correct once only.") from None
+                return {"state":"outcome_unconfirmed","objective_verified":False}
+            except Exception as exc:
+                dispatch_closed=True
+                log.warning("Workflow schedule unavailable stage=%s error_type=%s",stage,type(exc).__name__)
+                # An unclassified dispatch error cannot safely be replayed.
+                if stage=="schedule":
+                    return {"state":"outcome_unconfirmed","objective_verified":False}
+                raise ToolException("Workflow unavailable at "+stage+"; do not retry this request.") from None
 
     @tool
     async def inspect_workflow(goal_id:str)->dict:
