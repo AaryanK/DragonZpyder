@@ -76,7 +76,8 @@ def test_provider_start_checks_origin(monkeypatch):
 
 
 
-def test_google_signup_uses_explicit_verified_proof_and_never_merges_email(monkeypatch):
+@pytest.mark.parametrize("endpoint", ["signup", "complete"])
+def test_google_entry_points_register_verified_new_user(monkeypatch, endpoint):
     monkeypatch.setenv("DRAGONZPYDER_IDENTITY_HTTP_ENABLED", "1")
     monkeypatch.setenv("DRAGONZPYDER_NATIVE_GOOGLE_SIGNUP_ENABLED", "1")
     monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", "staging")
@@ -98,7 +99,7 @@ def test_google_signup_uses_explicit_verified_proof_and_never_merges_email(monke
         assert proof.verified_email == "owner@example.test"
         return "native-user-id"
     async def no_legacy_lookup(conn, proof):
-        raise AssertionError("Signup cannot link to an existing Operly account")
+        raise ProviderProofDenied("Provider is not linked to an active login")
     async def session(conn, *, authenticated_subject):
         assert authenticated_subject == "native-user-id"
         return BrowserSession("opaque-session", "opaque-csrf",
@@ -115,7 +116,7 @@ def test_google_signup_uses_explicit_verified_proof_and_never_merges_email(monke
                            headers={"Origin": ISSUER})
         assert challenge.status_code == 200
         assert challenge.json()["client_id"] == "verified-client"
-        result = c.post("/identity/v1/provider/google/signup",
+        result = c.post("/identity/v1/provider/google/" + endpoint,
                         json={"state": "s" * 48, "credential": "id-token"},
                         headers={"Origin": ISSUER})
         assert result.status_code == 200
@@ -172,3 +173,48 @@ def test_discord_browser_uses_same_origin_callback_and_isolated_cookie(monkeypat
         replay = c.get(path, follow_redirects=False)
         assert replay.status_code == 303 and replay.headers["location"].startswith("/login?")
         assert "__Host-dz_identity=" not in replay.headers["set-cookie"]
+
+
+@pytest.mark.asyncio
+async def test_unified_google_existing_subject_never_registers(monkeypatch):
+    async def existing(conn, proof):
+        return "existing-canonical-id"
+    async def forbidden(conn, proof):
+        raise AssertionError("Existing account must not register")
+    monkeypatch.setattr(p, "find_login_account", existing)
+    monkeypatch.setattr(p, "register_native_google_account", forbidden)
+    assert await p.resolve_google_account(object(), ProviderProof(
+        "google", "subject-1", "verified@example.test")) == "existing-canonical-id"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reason", ["Verified email already registered",
+                                    "Google identity already registered",
+                                    "Native account registration disabled"])
+async def test_unified_google_collision_and_disabled_registration_fail_closed(monkeypatch, reason):
+    async def missing(conn, proof):
+        raise ProviderProofDenied("Provider is not linked to an active login")
+    async def denied(conn, proof):
+        raise ProviderProofDenied(reason)
+    monkeypatch.setattr(p, "find_login_account", missing)
+    monkeypatch.setattr(p, "register_native_google_account", denied)
+    with pytest.raises(ProviderProofDenied, match=reason):
+        await p.resolve_google_account(object(), ProviderProof(
+            "google", "subject-1", "verified@example.test"))
+
+
+@pytest.mark.asyncio
+async def test_unified_google_retries_exact_provider_after_registration_race(monkeypatch):
+    calls = []
+    async def lookup(conn, proof):
+        calls.append(proof.provider_subject)
+        if len(calls) == 1:
+            raise ProviderProofDenied("Provider is not linked to an active login")
+        return "concurrently-created-id"
+    async def collision(conn, proof):
+        raise ProviderProofDenied("Google identity already registered")
+    monkeypatch.setattr(p, "find_login_account", lookup)
+    monkeypatch.setattr(p, "register_native_google_account", collision)
+    assert await p.resolve_google_account(object(), ProviderProof(
+        "google", "subject-1", "verified@example.test")) == "concurrently-created-id"
+    assert calls == ["subject-1", "subject-1"]
