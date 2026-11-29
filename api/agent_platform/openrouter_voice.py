@@ -405,6 +405,34 @@ async def turn(session_id:UUID,payload:Utterance,request:Request):
             return {**result,"transcript":transcript,"event_id":str(payload.event_id),"speech_segments":len(segments(result["message"]))}
         finally:await db.execute("SELECT pg_advisory_unlock(hashtextextended($1,0))",key)
 
+@router.post("/v2/personal/voice/sessions/{session_id}/dictate")
+async def dictate(session_id:UUID,payload:Utterance,request:Request):
+    """Transcription only, using the existing voice admission and attempt fence.
+    Never submit the resulting text to the agent without an explicit user turn."""
+    owner=await voice_owner(request,session_id)
+    await authority(owner,session_id)
+    try:raw=await asyncio.to_thread(normalize_audio,payload)
+    except ValueError:raise HTTPException(422,"Invalid audio") from None
+    async with _conversation_db() as db:
+        key="dz-openrouter-voice:"+owner+":"+str(session_id)
+        if not await db.fetchval("SELECT pg_try_advisory_lock(hashtextextended($1,0))",key):
+            raise HTTPException(409,"Voice turn already processing")
+        try:
+            await authority(owner,session_id)
+            count=await db.fetchval("SELECT count(*) FROM dz_openrouter_voice_turns WHERE owner_id=$1 AND session_id=$2",owner,session_id)
+            if count>=MAX_TURNS:raise HTTPException(429,"Voice turn allowance reached")
+            inserted=await db.fetchval("""INSERT INTO dz_openrouter_voice_turns(owner_id,session_id,event_id,request_id,audio_sha256)
+                VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING event_id""",owner,session_id,payload.event_id,uuid5(session_id,str(payload.event_id)),hashlib.sha256(raw).hexdigest())
+            if inserted is None:raise HTTPException(409,"Dictation already attempted")
+            response=await gateway(request,"/audio/transcriptions",{"model":STT,"input_audio":{"data":base64.b64encode(raw).decode("ascii"),"format":"wav"}})
+            try:transcript=json.loads(response.body)["text"].strip()
+            except (ValueError,KeyError,TypeError,AttributeError):raise HTTPException(502,"Invalid transcription") from None
+            if len(transcript)>12000:raise HTTPException(422,"Transcript exceeds bound")
+            await authority(owner,session_id)
+            return {"event_id":str(payload.event_id),"transcript":transcript,"status":"transcribed"}
+        finally:await db.execute("SELECT pg_advisory_unlock(hashtextextended($1,0))",key)
+
+
 @router.post("/v2/personal/voice/sessions/{session_id}/speech/{event_id}/{index}")
 @router.post("/v2/personal/voice/openrouter/{session_id}/speech/{event_id}/{index}",include_in_schema=False)
 async def speech(session_id:UUID,event_id:UUID,index:int,request:Request):
