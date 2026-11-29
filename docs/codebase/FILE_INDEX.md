@@ -99,6 +99,8 @@ Shared harness, runtime, capabilities, MCP, bridges, scheduling, budgets, memory
 | [`frontier_stress.py`](../../api/agent_platform/frontier_stress.py) | Navigation hint: frontier stress; source behavior not independently reviewed. | Indexed |
 | [`gateway_parent_budget.py`](../../api/agent_platform/gateway_parent_budget.py) | ParentBudgetGateway reserves a conservative ceiling before dispatch; ambiguous costs retain their hold. | Reviewed |
 | [`gateway_protocol.py`](../../api/agent_platform/gateway_protocol.py) | Validates bounded internal OpenAI-compatible tool-call request and response schemas; never executes tools. | Reviewed |
+| [`voice_presentation.py`](../../api/agent_platform/voice_presentation.py) | Speech projection, phrase buffer and conservative conversational preview eligibility. | Implemented; verification pending |
+| [`gateway_stream.py`](../../api/agent_platform/gateway_stream.py) | Assemble bounded upstream SSE, deliver provisional SDK text and withhold terminal tool calls/receipt until validated accounting. | Implemented; verification pending |
 | [`harness.py`](../../api/agent_platform/harness.py) | Deep Agents construction, specialist prompts/specifications, virtual StateBackend and call/progress limits; accepts explicitly delegated tools. Bounded supervisor inference recovery and independent publication guidance. Avoid stacked retry middleware. Inference-only duplicate research compaction. Independent batched publication. Progressive authoring guidance. Scoped visual review. Quality feedback and visual denial. | Reviewed |
 | [`jobs.py`](../../api/agent_platform/jobs.py) | Hatchet task factories and API delegation for bounded internal agent jobs and ping. | Reviewed |
 | [`key_budget.py`](../../api/agent_platform/key_budget.py) | Provider-enforced non-resetting OpenRouter per-key cap verification before paid staging tests. | Reviewed |
@@ -282,6 +284,8 @@ Backend contracts, regressions, PostgreSQL integration, and explicitly gated liv
 | [`gateway.test.mjs`](../../api/tests/gateway.test.mjs) | Test target: gateway.test; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_agent_evaluation.py`](../../api/tests/test_agent_evaluation.py) | Test target: agent evaluation; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_agent_gateway_protocol.py`](../../api/tests/test_agent_gateway_protocol.py) | Test target: agent gateway protocol; inspect assertions and fixtures for the exact contract. | Indexed |
+| [`test_voice_presentation.py`](../../api/tests/test_voice_presentation.py) | Offline speech projection, modality fingerprint, phrase buffer and context preservation regression contracts. | Implemented; verification pending |
+| [`test_gateway_stream.py`](../../api/tests/test_gateway_stream.py) | Offline fragmented-tool, usage, malformed/truncated SSE regression contracts. | Implemented; verification pending |
 | [`test_agent_platform_contract.py`](../../api/tests/test_agent_platform_contract.py) | Test target: agent platform contract; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_agent_stack_integration.py`](../../api/tests/test_agent_stack_integration.py) | Test target: agent stack integration; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_agent_web_monitor.py`](../../api/tests/test_agent_web_monitor.py) | Test target: agent web monitor; inspect assertions and fixtures for the exact contract. | Indexed |
