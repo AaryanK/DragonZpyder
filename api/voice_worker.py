@@ -62,10 +62,34 @@ async def entrypoint(ctx: JobContext):
                     json.dumps(data, ensure_ascii=False).encode(), reliable=True,
                     destination_identities=[identity], topic="dz.voice")
 
+        async def streamed_turn(event_id, transcript):
+            body={**scope,"event_id":event_id,"transcript":transcript}
+            result=None
+            acknowledged=False
+            async with http.stream("POST","/internal/agents/voice/modular/turn/stream",
+                                   json=body,timeout=145) as response:
+                response.raise_for_status()
+                async for line in response.aiter_lines():
+                    if not line.startswith("data: "):
+                        continue
+                    event=json.loads(line[6:])
+                    if event.get("type")=="progress":
+                        await notify({"type":"progress","event_id":event_id,"phase":event.get("phase")})
+                        if not acknowledged and event.get("phase")=="tool_dispatched":
+                            acknowledged=True
+                            session.say("I'm working on that.",allow_interruptions=True,add_to_chat_ctx=False)
+                    elif event.get("type")=="done":
+                        result=event["response"]
+                    elif event.get("type")=="uncertain":
+                        raise RuntimeError("Canonical turn unconfirmed")
+            if result is None:
+                raise RuntimeError("Missing canonical receipt")
+            return result
+
         async def execute(event_id, transcript):
             try:
                 await notify({"type":"working","event_id":event_id})
-                result = await call("turn", {**scope,"event_id":event_id,"transcript":transcript}, 140)
+                result = await streamed_turn(event_id, transcript)
                 await call("authorize",scope,10)
                 text = str(result.get("message",""))
                 await notify({"type":"result","event_id":event_id,"transcript":transcript,
