@@ -449,3 +449,15 @@ def test_finalization_repairs_only_typed_pre_dispatch_rejections():
         return "final"
     assert asyncio.run(bounded_finalization(7).awrap_model_call(req,final))=="final"
     assert calls==["none"]
+
+
+def test_callback_command_preserves_write_todos_receipt():
+    from langgraph.types import Command
+    from langchain_core.messages import ToolMessage
+    from agent_platform.run_telemetry import RunTelemetry
+    trace = RunTelemetry()
+    trace.on_tool_start({"name":"write_todos"}, "", run_id="todo")
+    trace.on_tool_end(Command(update={"todos":[], "messages":[ToolMessage(
+        content="updated", name="write_todos", tool_call_id="todo", status="success")]}), run_id="todo")
+    result = trace.snapshot(status="completed")
+    assert result["tool_returned"] == 1 and result["tool_unknown"] == 0

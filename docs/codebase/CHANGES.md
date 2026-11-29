@@ -1,5 +1,32 @@
 # Codebase change records
 
+## 2026-11-29 — Native PDF and XLSX reliability
+
+- `api/agent_platform/artifact_formats.py`: Embed available Unicode font, reject uncovered glyphs, accept longer bounded document blocks, validate local arithmetic and SUM dependency cycles.
+- `api/agent_platform/artifacts.py`: Distinguish unsupported glyphs from invalid specification with safe codes; advertise supported local arithmetic.
+- `api/Dockerfile`: Install DejaVu fonts for native PDF output in the API image.
+- `api/Dockerfile.staging`: Install DejaVu fonts in the agent-enabled image.
+- `api/tests/test_shared_artifacts.py`: Cover typography, longer blocks, local arithmetic, invalid expressions and circular dependencies.
+- `api/agent_platform/README.md`, `docs/codebase/IMPLEMENTATION.md`, `docs/codebase/FILE_INDEX.md`, `docs/codebase/CHANGES.md`: Document implementation and remaining limits. Complex-script shaping, semantic document verification, formula recalculation and production tests remain outstanding.
+
+## 2026-11-29 — Explicit artifact delivery and native callback receipts
+
+- `api/agent_platform/execution_contract.py`: Conservative explicit named-output and direct-format requirements; compare only verified current-run artifacts.
+- `api/agent_platform/first_party_chat.py`: Bounded owner/run-scoped readback; structured artifact_delivery evidence and incomplete status when explicit outputs are missing.
+- `api/agent_platform/run_telemetry.py`: Preserve missing-artifact termination code and actual ToolMessage receipts within native LangGraph Command updates.
+- `api/tests/test_first_party_agent_stream.py`: Cover explicit deliverable requirements.
+- `api/tests/test_progress_guard.py`: Cover native Command callback receipts.
+- `api/agent_platform/README.md`, `docs/codebase/IMPLEMENTATION.md`, `docs/codebase/FILE_INDEX.md`, `docs/codebase/CHANGES.md`: Describe the implementation and boundaries. General semantic verification and production qualification remain outstanding.
+
+## 2026-11-29 — P0 inference recovery and artifact orchestration, first slice
+
+- `api/agent_platform/personal_bridge.py`: Classify known OpenAI-compatible timeout wrappers without using untrusted exception text.
+- `api/agent_platform/first_party_chat.py`: Map exhausted provider failures to incomplete exact-turn checkpoint recovery when readback succeeds.
+- `api/agent_platform/harness.py`: One bounded supervisor inference retry, no tool replay; direct independent artifact publication and distinguish QuickJS from actual computer execution.
+- `api/agent_platform/run_telemetry.py`: Preserve inference termination codes and classify native artifact callbacks separately.
+- `api/tests/test_first_party_agent_stream.py`: Regression tests for timeout checkpoint recovery and bounded model retry; no live provider calls.
+- `api/agent_platform/README.md`, `docs/codebase/IMPLEMENTATION.md`, `docs/codebase/FILE_INDEX.md`, `docs/codebase/CHANGES.md`: Document recovery scope and affected paths. Production verification remains outstanding.
+
 ## 2026-11-29 — V3 live execution and Library lifecycle
 
 - `api/agent_platform/first_party_chat.py`: Project bounded tool dispatch/result events from the exact current human turn, without arguments or tool contents; observe authenticated owner/run-scoped ready artifacts through readback and reconcile late outputs before the terminal stream event. The observer is best-effort and is cancelled at task completion. A returned tool is not evidence of objective success; stream events are not yet durably replayable.

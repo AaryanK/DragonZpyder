@@ -54,7 +54,7 @@ def test_cancel_inflight_stops_local_agent_without_claiming_rollback():
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("failure", ["recursion", "timeout", "output_limit", "unknown", "none"])
+@pytest.mark.parametrize("failure", ["recursion", "timeout", "output_limit", "provider_timeout", "unknown", "none"])
 def test_native_checkpoint_recovery_never_replays_or_credits_old_turn(failure):
     from types import SimpleNamespace
     from langchain_core.messages import HumanMessage, AIMessage, ToolMessage
@@ -88,6 +88,10 @@ def test_native_checkpoint_recovery_never_replays_or_credits_old_turn(failure):
                     status_code = 502
                     body = {"type": "dragonzpyder_inference_error", "code": "agent_output_limit_reached"}
                 raise GatewayFailure("bounded")
+            if failure == "provider_timeout":
+                class OpenAITimeoutError(Exception):
+                    __module__ = "openai._exceptions"
+                raise OpenAITimeoutError("Request timed out.")
             if failure == "unknown":
                 raise RuntimeError("ambiguous")
             self.values["messages"].append(AIMessage(content="new answer"))
@@ -109,7 +113,8 @@ def test_native_checkpoint_recovery_never_replays_or_credits_old_turn(failure):
         assert report["status"] == ("completed" if failure == "none" else "incomplete")
         if failure != "none":
             assert report["termination_reason"] == {"recursion":"graph_recursion_limit",
-                "timeout":"execution_deadline", "output_limit":"inference_output_limit_reached"}[failure]
+                "timeout":"execution_deadline", "output_limit":"inference_output_limit_reached",
+                "provider_timeout":"inference_provider_unavailable"}[failure]
     assert agent.calls == 1
 
 
@@ -149,3 +154,65 @@ def test_live_tool_events_are_current_turn_only_and_do_not_expose_payloads():
         ("create_document_artifact","dispatched"),("create_document_artifact","failed")]
     assert events[-1]["elapsed_ms"] >= 0
     assert "private" not in str(events) and "old_tool" not in str(events)
+
+
+@pytest.mark.parametrize("failure,expected_calls", [("timeout", 2), ("rate_limit", 1), ("unrelated", 1)])
+def test_bounded_inference_recovery_does_not_replay_tools(failure, expected_calls):
+    from agent_platform.harness import bounded_inference_recovery
+
+    class OpenAITimeoutError(Exception):
+        __module__ = "openai._exceptions"
+
+    class RateLimitError(Exception):
+        __module__ = "openai._exceptions"
+        status_code = 429
+
+    error = {"timeout": OpenAITimeoutError("timeout"),
+             "rate_limit": RateLimitError("limit"),
+             "unrelated": TimeoutError("tool timeout")}[failure]
+    request = object()
+    calls = []
+
+    async def handler(value):
+        assert value is request
+        calls.append(value)
+        if len(calls) == 1:
+            raise error
+        return "recovered"
+
+    middleware = bounded_inference_recovery()
+    if failure == "timeout":
+        assert asyncio.run(middleware.awrap_model_call(request, handler)) == "recovered"
+        async def fail_again(value):
+            raise error
+        with pytest.raises(OpenAITimeoutError):
+            asyncio.run(middleware.awrap_model_call(request, fail_again))
+    else:
+        with pytest.raises(type(error)):
+            asyncio.run(middleware.awrap_model_call(request, handler))
+    assert len(calls) == expected_calls
+
+
+def test_explicit_artifact_contract_requires_verified_current_run_outputs():
+    from agent_platform.execution_contract import (
+        explicit_artifact_requirements, artifact_delivery_evidence,
+    )
+    prompt = """Create and deliver the following eight downloadable files:
+1. **NovaTech_Report.pdf** — report
+2. **NovaTech_Report.docx** — Word
+3. **NovaTech_Financials.xlsx** — workbook
+4. **NovaTech_Presentation.pptx** — slides
+5. **NovaTech_Data.csv** — dataset
+6. **NovaTech_Data.json** — JSON
+7. **NovaTech_Chart.png** — chart
+8. **NovaTech_Analysis.py** — script
+"""
+    requirements = explicit_artifact_requirements(prompt)
+    assert len(requirements) == 8
+    assert len(artifact_delivery_evidence(requirements, [])["missing"]) == 8
+    evidence = artifact_delivery_evidence(requirements, [{"filename":"NovaTech_Report.pdf"}])
+    assert len(evidence["verified"]) == 1 and len(evidence["missing"]) == 7
+    assert explicit_artifact_requirements("make like around 2000 words and into a well formatted pdf") == [{"format":"pdf"}]
+    assert explicit_artifact_requirements("Explain what a PDF is") == []
+    assert explicit_artifact_requirements("Do not create a PDF") == []
+    assert explicit_artifact_requirements("Create a report about PDF compression") == []

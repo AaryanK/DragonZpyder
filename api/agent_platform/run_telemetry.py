@@ -20,8 +20,9 @@ _NATIVE = frozenset({"ls","read_file","write_file","edit_file","glob","grep",
                      "check_quadratic_gradient_step","check_trilinear_interpolation"})
 _REASONS = frozenset({"graph_recursion_limit","model_call_limit","tool_call_limit",
                       "execution_deadline","repeated_tool_cycle","external_approval_required",
-                      "external_outcome_unconfirmed","inference_limit_reached",
-                      "no_progress","turn_limit","cancelled","workflow_not_confirmed","workflow_not_scheduled","workflow_outcome_unconfirmed","artifact_not_delivered","media_not_delivered"})
+                      "external_outcome_unconfirmed","inference_limit_reached","inference_provider_unavailable",
+                      "inference_output_limit_reached","inference_tool_selection_rejected",
+                      "no_progress","turn_limit","cancelled","workflow_not_confirmed","workflow_not_scheduled","workflow_outcome_unconfirmed","artifact_not_delivered","artifact_requirements_unmet","media_not_delivered"})
 
 
 def tool_family(name):
@@ -31,6 +32,8 @@ def tool_family(name):
         return name
     if name in {"search_tools","describe_tool","invoke_tool","operly_search","operly_execute"}:
         return name
+    if name in {"create_text_artifact","create_document_artifact","create_spreadsheet_artifact","inspect_attachment"}:
+        return "artifact_capability"
     if name.startswith(("computer_","mcp_read_","operly_")):
         return name.split("_",1)[0]+"_capability"
     if name.startswith(("goal_","graph_","native_canary_")):
@@ -116,6 +119,18 @@ class RunTelemetry(BaseCallbackHandler):
 
     def on_tool_end(self,output,*,run_id,**kwargs):
         outcome=tool_outcome(output)
+        if outcome == "unknown":
+            # Native state-mutating tools such as write_todos return Command.
+            # Accept only an actual single ToolMessage in its messages update.
+            from langgraph.types import Command
+            from langchain_core.messages import ToolMessage
+            if isinstance(output, Command) and isinstance(output.update, dict):
+                messages = output.update.get("messages", [])
+                if isinstance(messages, ToolMessage):
+                    messages = [messages]
+                if (isinstance(messages, list) and len(messages) == 1
+                        and isinstance(messages[0], ToolMessage)):
+                    outcome = tool_outcome(messages[0])
         self._finish(run_id,outcome)
 
     def on_tool_error(self,error,*,run_id,**kwargs):

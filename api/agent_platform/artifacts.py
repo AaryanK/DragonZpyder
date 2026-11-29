@@ -306,13 +306,15 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None):
         XLSX uses rows of scalar cells and optional formulas mapping (e.g. {"A3":"=SUM(A1:A2)"}); PPTX uses slides with title and bullets.
         Output is deterministic, bounded and format-checked before delivery."""
         import asyncio
-        from .artifact_formats import MIME, render_document
+        from .artifact_formats import MIME, render_document, PdfGlyphUnsupported
         if kind not in MIME or not name.lower().endswith("."+kind):
             raise ToolException("Filename must match the supported format (pdf/docx/xlsx/pptx).")
         try:
             data=await asyncio.to_thread(render_document,kind,specification)
+        except PdfGlyphUnsupported:
+            raise ToolException("ARTIFACT_PDF_UNSUPPORTED_GLYPH: Installed font cannot render some characters faithfully. Choose an authorized compatible renderer or report the limitation.") from None
         except (ValueError, TypeError, UnicodeError, OverflowError):
-            raise ToolException("Invalid or unsupported document specification. Check the tool schema; do not repeat unchanged.")
+            raise ToolException("ARTIFACT_INVALID_SPECIFICATION: Invalid or unsupported document specification. Check the tool schema; do not repeat unchanged.") from None
         await check_authority()
         fid=uuid5(run_id,hashlib.sha256(data).hexdigest()+"\x00"+name+"\x00"+MIME[kind])
         async with db_factory() as db:
@@ -332,7 +334,7 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None):
     @tool
     async def create_spreadsheet_artifact(name: str, rows: list[list[int | float | bool | str | None]], formulas: dict[str,str] | None = None) -> str:
         """Create an XLSX with sheet Data. Pass numbers as JSON numbers, not quoted strings.
-        Example: rows=[[2],[3]], formulas={"A3":"=SUM(A1:A2)"}. Use explicit formula mapping,
+        Example: rows=[[2],[3]], formulas={"A3":"=SUM(A1:A2)","B1":"=A2-A1"}. Use explicit local SUM or arithmetic formula mapping,
         not formula strings inside rows. Returns authenticated downloadable workbook metadata."""
         return await create_document_artifact.coroutine(name=name,kind="xlsx",
             specification={"rows":rows,"formulas":formulas or {}})
