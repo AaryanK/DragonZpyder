@@ -363,6 +363,17 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         if not isinstance(media_run,MediaRun):
             raise ValueError("Trusted media run required")
         native_media_tools=media_tools(media_run)
+        from langchain.agents.middleware import wrap_model_call
+        @wrap_model_call
+        async def stop_denied_media_retries(request,handler):
+            names={"image":"generate_image","speech":"generate_speech","vision":"inspect_image","transcribe":"transcribe_audio"}
+            denied={names[k] for k in media_run.denied_kinds}
+            if media_run.blocked:
+                denied.update(names.values())
+            if denied:
+                return await handler(request.override(tools=[t for t in request.tools if getattr(t,"name",None) not in denied]))
+            return await handler(request)
+        computer_failure_guard.append(stop_denied_media_retries)
         prompt += ("\nUse inspect_image or transcribe_audio on selected attachment IDs when applicable. "
                    "Use generate_image or generate_speech only when the user requests that output. "
                    "These reviewed modalities have independent gateway receipts and bounded media budgets. "
