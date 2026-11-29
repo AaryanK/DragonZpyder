@@ -95,11 +95,72 @@ class CompletionAssembler:
             "usage":self.usage}
 
 
-async def read_completion_stream(response):
+async def read_completion_stream(response, on_text=None):
     assembler = CompletionAssembler()
     async for line in response.aiter_lines():
         if line.startswith("data:"):
+            previous = len(assembler.content)
             assembler.feed(line[5:].lstrip())
+            if on_text is not None and not assembler.calls and len(assembler.content)>previous:
+                await on_text(assembler.content[previous:])
             if assembler.done:
                 break
     return assembler.response()
+
+async def sdk_events(produce):
+    """Translate live text plus an atomic validated receipt to OpenAI SSE.
+
+    Text is provisional. Only the terminal event carries validated tool calls,
+    finish reason and persisted usage. A failed receipt terminates with an error.
+    """
+    import asyncio
+    from uuid import uuid4
+    queue=asyncio.Queue(maxsize=64)
+    stream_id="chatcmpl-"+uuid4().hex
+    sent=0
+    async def on_text(text):
+        await queue.put(text)
+    task=asyncio.create_task(produce(on_text))
+    def frame(delta, finish=None, model="", usage=None):
+        value={"id":stream_id,"object":"chat.completion.chunk","created":0,
+               "model":model,"choices":[{"index":0,"delta":delta,"finish_reason":finish}]}
+        if usage is not None:
+            value["usage"]=usage
+        return "data: "+json.dumps(value,ensure_ascii=False)+"\n\n"
+    try:
+        yield frame({"role":"assistant"})
+        while not task.done() or not queue.empty():
+            try:text=await asyncio.wait_for(queue.get(),timeout=.25)
+            except asyncio.TimeoutError:continue
+            sent+=len(text)
+            yield frame({"content":text})
+        response=task.result()
+        value=json.loads(response.body)
+        if response.status_code!=200 or response.headers.get("x-dragonzpyder-audit")!="persisted":
+            yield "data: "+json.dumps({"error":{"message":"Stream receipt unavailable","code":"stream_unconfirmed"}})+"\n\n"
+            return
+        choice=value["choices"][0]
+        message=choice["message"]
+        content=message.get("content") or ""
+        if sent<len(content):
+            yield frame({"content":content[sent:]},model=value.get("model",""))
+        calls=message.get("tool_calls")
+        if calls:
+            yield frame({"tool_calls":[{"index":i,**call} for i,call in enumerate(calls)]},model=value.get("model",""))
+        yield frame({},choice["finish_reason"],value.get("model",""),value.get("usage"))
+        yield "data: [DONE]\n\n"
+    finally:
+        if not task.done():
+            # Continue accounting on disconnect; consume queued text so the
+            # producer cannot be left waiting on an abandoned HTTP connection.
+            async def drain():
+                while not task.done():
+                    try:await asyncio.wait_for(queue.get(),timeout=.25)
+                    except asyncio.TimeoutError:pass
+                try:task.result()
+                except (Exception,asyncio.CancelledError):pass
+            cleanup=asyncio.create_task(drain())
+            _stream_cleanup.add(cleanup)
+            cleanup.add_done_callback(_stream_cleanup.discard)
+
+_stream_cleanup=set()
