@@ -884,3 +884,8 @@ Add a first-page coverage overview with independent provider checks, GitHub deve
 
 
 Expand historic and recent HTTP analytics to selected public services in both DragonZpyder and Operly; fixed project/service allowlist, no arbitrary provider targets. Overview checks history separately for each. Tests cover rejection of unknown project and private service selections. Production verification pending.
+
+
+| File | Responsibility | Status |
+|---|---|---|
+| [`api/agent_platform/inference_telemetry.py`](../../api/agent_platform/inference_telemetry.py) | Server-derived request correlation, model role/phase metadata and authenticated gateway trace attributes. | Implemented; live validation pending |
