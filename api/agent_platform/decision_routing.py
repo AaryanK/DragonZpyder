@@ -159,3 +159,134 @@ def calibration_summary(cases):
     return {"cases":total,"accepted":accepted,"correct":correct,
             "coverage":accepted/total if total else None,
             "accepted_accuracy":correct/accepted if accepted else None}
+
+
+# Only reviewed fixed descriptors may cross the decision provider boundary.
+_DESCRIPTOR_VALUES = frozenset({
+    "short self-contained conversational request",
+    "explicit artifact authoring request",
+    "explicit real execution or web retrieval request",
+    "explicit scheduled objective",
+    "complex or unresolved general objective",
+    "general objective with uncertain requirements",
+})
+
+
+def routing_descriptor(objective, *, durable=False, has_attachments=False):
+    from .execution_contract import explicit_artifact_requirements, explicit_execution_requirements
+    from .adaptive_routing import _SIMPLE, _COMPLEX
+    if durable:
+        return "explicit scheduled objective"
+    if has_attachments:
+        return "complex or unresolved general objective"
+    if explicit_artifact_requirements(objective):
+        return "explicit artifact authoring request"
+    if explicit_execution_requirements(objective):
+        return "explicit real execution or web retrieval request"
+    if _SIMPLE.fullmatch(objective.strip()):
+        return "short self-contained conversational request"
+    if len(objective)>1600 or _COMPLEX.search(objective):
+        return "complex or unresolved general objective"
+    return "general objective with uncertain requirements"
+
+
+async def gateway_shadow_decision(http, *, objective, durable=False, has_attachments=False):
+    """Advisory only; no separate paid call for persistent parent-budget work."""
+    import os
+    from urllib.parse import urlsplit
+    from .inference_telemetry import model_headers
+    if durable or os.getenv("DRAGONZPYDER_DECISION_SHADOW_ENABLED")!="1":
+        return None
+    base=os.getenv("DRAGONZPYDER_AGENT_GATEWAY_BASE_URL","").rstrip("/")
+    token=os.getenv("DRAGONZPYDER_AGENT_GATEWAY_TOKEN","")
+    url=urlsplit(base)
+    if (not url.hostname or url.username or url.password or url.query or url.fragment
+            or not url.path.endswith("/internal/agent/v1")
+            or (url.scheme!="https" and not (url.scheme=="http" and url.hostname.endswith(".railway.internal")))
+            or len(token)<32):
+        return RouteRecommendation("agentic","decision_unavailable")
+    descriptor=routing_descriptor(objective,has_attachments=has_attachments)
+    model=os.getenv("DRAGONZPYDER_DECISION_MODEL_ID","typesafe/jev-1.14")
+    async def transport(payload):
+        import httpx
+        try:
+            response=await http.post(base+"/decisions",json={"descriptor":payload["state"]["objective"]},
+                headers={"Authorization":"Bearer "+token,**model_headers()},timeout=12,follow_redirects=False)
+            if response.status_code!=200 or response.headers.get("x-dragonzpyder-audit")!="persisted" or len(response.content)>32000:
+                raise RuntimeError("Decision not confirmed")
+            return response.json()
+        except httpx.HTTPError:
+            raise RuntimeError("Decision transport unavailable") from None
+    return await shadow_decision(transport=transport,sanitized_objective=descriptor,model=model,
+        approved_models=frozenset({model}),eligible_routes=frozenset({"direct","lookup","agentic"}),timeout_seconds=14)
+
+
+async def decision_gateway(request, *, ledger, runtime):
+    """Private, metered, hard-capped descriptor-only Decisions adapter."""
+    import os
+    import time
+    from uuid import uuid4
+    from fastapi.responses import JSONResponse
+    from .key_budget import verify_key_budget, MAX_STAGING_TOTAL_USD
+    from .inference_telemetry import read_correlation
+    def denied(code):
+        return JSONResponse({"error":"Decision unavailable"},status_code=code)
+    if (request.method!="POST" or os.getenv("DRAGONZPYDER_DECISION_SHADOW_ENABLED")!="1"
+            or not ledger.available or request.headers.get("x-dragonzpyder-parent-job-id")):
+        return denied(403)
+    if not request.headers.get("content-length","").isdigit() or int(request.headers["content-length"])>512:
+        return denied(413)
+    try:
+        raw=await request.body()
+        import json
+        body=json.loads(raw)
+        if (len(raw)>512 or not isinstance(body,dict) or set(body)!={"descriptor"}
+                or not isinstance(body["descriptor"],str) or body["descriptor"] not in _DESCRIPTOR_VALUES):
+            return denied(400)
+    except (ValueError,TypeError):
+        return denied(400)
+    key=os.getenv("DRAGONZPYDER_DECISION_OPENROUTER_API_KEY","")
+    model=os.getenv("DRAGONZPYDER_DECISION_MODEL_ID","typesafe/jev-1.14")
+    approved=frozenset(x.strip() for x in os.getenv("DRAGONZPYDER_DECISION_ALLOWED_MODELS","typesafe/jev-1.14").split(",") if x.strip())
+    if model not in approved or not key:
+        return denied(503)
+    correlation=read_correlation(request.headers,trusted=True,operation="decision")
+    if not correlation:
+        return denied(403)
+    if not await runtime.enter():
+        return denied(503)
+    started=time.monotonic()
+    rid=str(uuid4())
+    payload=None
+    data=None
+    status="error"
+    failure="decision_unconfirmed"
+    try:
+        budget=await verify_key_budget(request.app.state.http,key,max_total=MAX_STAGING_TOTAL_USD)
+        if not budget.get("approved"):
+            return denied(503)
+        payload=decision_request(model=model,approved_models=approved,sanitized_objective=body["descriptor"])
+        response=await request.app.state.http.post("https://openrouter.ai/api/alpha/decisions",
+            json=payload,headers={"Authorization":"Bearer "+key},timeout=6,follow_redirects=False)
+        if response.status_code==200 and len(response.content)<=32000:
+            data=response.json()
+            if isinstance(data,dict):
+                status="ok"
+                failure=None
+    except Exception:
+        pass
+    finally:
+        try:
+            saved=await ledger.record(request_id=rid,app_id="agent-decision",trace_id=rid.replace("-",""),
+                requested_model=model,served_model=data.get("model") if isinstance(data,dict) else None,
+                generation_id=data.get("id") if isinstance(data,dict) else None,status=status,
+                duration_ms=int((time.monotonic()-started)*1000),response=data,
+                request_payload=payload,failure_code=failure,**correlation)
+        except Exception:
+            saved=False
+        finally:
+            await runtime.leave()
+    if status!="ok" or not saved:
+        return denied(503)
+    return JSONResponse(data,headers={"x-dragonzpyder-audit":"persisted",
+        "x-dragonzpyder-request-id":rid})

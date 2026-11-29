@@ -50,6 +50,13 @@ authorized isolated run without publishing previews. Visual observations
 are not objective verification. Rendering coverage and automatic quality
 repair need live validation.
 
+## P2 decision transport
+
+The private Decisions adapter accepts a fixed routing descriptor rather than
+user text, uses a dedicated hard-capped provider key, and records an origin
+correlated usage event. Shadow decisions remain advisory and are excluded
+from parent-budget work. Live configuration and calibration are outstanding.
+
 ## P2 structured native authoring
 
 PDF and DOCX share bounded section/table data, PowerPoint supports native

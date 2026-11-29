@@ -91,3 +91,34 @@ def test_authoring_skill_only_returns_reviewed_instructions():
     skill=authoring_skill_tool()
     assert "real tables" in skill.invoke({"skill":"document"})
     assert "independently computed" in skill.invoke({"skill":"spreadsheet"})
+
+
+def test_descriptor_never_transmits_raw_objective():
+    from agent_platform.decision_routing import routing_descriptor,_DESCRIPTOR_VALUES
+    secret="SECRET-NOT-A-PROVIDER-INPUT"
+    descriptor=routing_descriptor("Create a PDF about "+secret)
+    assert descriptor in _DESCRIPTOR_VALUES and secret not in descriptor
+
+
+def test_gateway_shadow_uses_private_fixed_descriptor_and_metered_receipt(monkeypatch):
+    import asyncio
+    from agent_platform.decision_routing import gateway_shadow_decision
+    monkeypatch.setenv("DRAGONZPYDER_DECISION_SHADOW_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_GATEWAY_BASE_URL","https://gateway.example/internal/agent/v1")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_GATEWAY_TOKEN","x"*40)
+    class Response:
+        status_code=200
+        headers={"x-dragonzpyder-audit":"persisted"}
+        content=b"{}"
+        def json(self):return answer("direct")
+    class Http:
+        calls=[]
+        async def post(self,url,**kw):
+            self.calls.append((url,kw["json"]))
+            return Response()
+    http=Http()
+    rec=asyncio.run(gateway_shadow_decision(http,objective="Hello!"))
+    assert rec.route=="direct"
+    assert http.calls==[("https://gateway.example/internal/agent/v1/decisions",{"descriptor":"short self-contained conversational request"})]
+    assert asyncio.run(gateway_shadow_decision(http,objective="private",durable=True)) is None
+    assert len(http.calls)==1

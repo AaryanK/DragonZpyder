@@ -1,5 +1,19 @@
 # Codebase change records
 
+## 2026-11-29 — P2 private decision transport
+
+- `api/agent_platform/decision_routing.py`: Add bounded descriptor-only shadow decision transport and private gateway with dedicated non-resetting provider key cap, trusted correlation, persistent metering and abstention.
+- `api/main.py`: Route authenticated private decision protocol to its distinct bounded handler.
+- `api/agent_platform/inference_telemetry.py`: Correlate decision inference separately.
+- `api/agent_platform/first_party_chat.py`: Record advisory decision results without using them to widen authority or select execution.
+- `api/tests/test_decision_routing.py`: Check descriptor minimization, metered transport receipt and durable exclusion.
+- `docs/codebase/FILE_INDEX.md`: Update navigation.
+- `docs/codebase/IMPLEMENTATION.md`: Document rollout limits.
+- `api/agent_platform/CODE_MAP.md`: Update decision mapping.
+
+Dedicated key provisioning, live provider qualification and calibration on held-out tasks remain outstanding.
+
+
 ## 2026-11-29 — P2 same-run visual review
 
 - `api/agent_platform/computer_artifacts.py`: Scope rendered-image inspection to the current owner/run, verify exported bytes, and call the existing metered media vision path without publishing previews.

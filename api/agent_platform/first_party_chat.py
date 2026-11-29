@@ -894,6 +894,11 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     conversation_id=conversation_id,request_id=payload.request_id,
                     attachment_ids=payload.attachment_ids,mcp_connection_ids=payload.mcp_connection_ids,
                     allow_computer=payload.allow_computer,http=request.app.state.http,origin_budget=origin_budget)
+            from .decision_routing import gateway_shadow_decision
+            decision=None
+            if automatic and not origin_budget:
+                decision=await gateway_shadow_decision(request.app.state.http,objective=payload.message,
+                    durable=payload.allow_durable,has_attachments=bool(payload.attachment_ids))
             selected_model,routing,route_middleware=routed_model(payload.message,
                 model_factory=model_client,has_tools=bool(tools or artifact_tools or computer_run or media_run or payload.allow_durable),
                 has_attachments=bool(payload.attachment_ids),durable=payload.allow_durable,
@@ -1061,6 +1066,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         "message": report["answer"][:16000],
         "dispatch": "dragonzpyder_first_party",
         "model_route": routing.tier if routing else "default",
+        "decision_shadow": {"route":decision.route,"reason":decision.reason,"confidence":decision.confidence,"applied":False} if decision else None,
         "execution_telemetry":run_telemetry.snapshot(status=report["status"],termination_reason=report.get("termination_reason")),
         "status": report["status"],
         "termination_reason": report.get("termination_reason"),
