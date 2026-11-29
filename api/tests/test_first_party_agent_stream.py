@@ -149,3 +149,40 @@ def test_live_tool_events_are_current_turn_only_and_do_not_expose_payloads():
         ("create_document_artifact","dispatched"),("create_document_artifact","failed")]
     assert events[-1]["elapsed_ms"] >= 0
     assert "private" not in str(events) and "old_tool" not in str(events)
+
+
+def test_progress_projection_is_bounded_sequenced_and_excludes_text():
+    progress=native.ExecutionProgress("owner",uuid4())
+    assert progress.record({"type":"phase","message":"before acceptance"})["message"]=="before acceptance"
+    assert progress.events==[]
+    progress.active=True
+    progress.record({"type":"delta","text":"not persisted"})
+    for index in range(520):
+        progress.record({"type":"tool_status","id":str(index),"name":"test","status":"returned"})
+    assert len(progress.events)==512
+    assert [e["sequence"] for e in progress.events]==list(range(9,521))
+    assert "not persisted" not in str(progress.events)
+
+
+def test_explicit_task_plan_is_not_inherited_or_independent_verification():
+    from langchain_core.messages import HumanMessage, AIMessage, ToolMessage
+    user=HumanMessage(content="make files",id="current")
+    call=AIMessage(content="",tool_calls=[{"name":"write_todos","args":{},"id":"plan-call"}])
+    result=ToolMessage(content="private response",tool_call_id="plan-call")
+    class Agent:
+        async def astream(self,*args,**kwargs):
+            yield "values", {"messages":[user],"todos":[{"content":"old task","status":"completed"}]}
+            yield "values", {"messages":[user,call],"todos":[{"content":"old task","status":"completed"}]}
+            yield "values", {"messages":[user,call,result],"todos":[{"content":"Make report","status":"in_progress"}]}
+    events=[]
+    asyncio.run(native._stream_agent(Agent(),{"messages":[{"id":"current","content":"make files"}]}, {},events.append))
+    plans=[event for event in events if event["type"]=="plan_status"]
+    assert plans==[{"type":"plan_status","items":[{"id":"0","title":"Make report","status":"in_progress"}]}]
+    assert "old task" not in str(events) and "private response" not in str(events)
+
+
+def test_next_goal_wake_uses_recorded_schedule_only():
+    row={"state":"active","next_sequence":1,"scheduled_wakes_at":["2026-11-29T12:00:00+00:00","2026-11-29T12:02:00+00:00"]}
+    assert native._next_scheduled_wake(row)=="2026-11-29T12:02:00+00:00"
+    assert native._next_scheduled_wake({**row,"state":"inflight"}) is None
+    assert native._next_scheduled_wake({**row,"scheduled_wakes_at":None}) is None
