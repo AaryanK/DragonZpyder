@@ -1,5 +1,6 @@
 import React from "react";
 import { createPortal } from "react-dom";
+import { createRoot } from "react-dom/client";
 import { CommandPalette, QuickAddMenu, WorkspaceHub, SidebarToggle, ModeSwitchConfirm, useModalFocus } from "./WorkspaceControls.jsx";
 import { WorkspaceCenter } from "./WorkspaceCenter.jsx";
 import { VoiceOrb } from "./VoiceOrb.jsx";
@@ -259,4 +260,60 @@ export function PersonalTemplate() {
   
     </>
   );
+}
+
+
+// React owns the execution card. The existing authorized request adapter
+// supplies immutable public events; it never mutates the card DOM.
+const outputFormats=[
+  ["PDF report",/\bpdf\b/i,["pdf"]],["Word document",/\b(docx|word document)\b/i,["docx"]],
+  ["Excel workbook",/\b(xlsx|excel|spreadsheet)\b/i,["xlsx"]],["PowerPoint presentation",/\b(pptx|powerpoint)\b/i,["pptx"]],
+  ["CSV dataset",/\bcsv\b/i,["csv"]],["JSON dataset",/\bjson\b/i,["json"]],
+  ["Visualization",/\b(visualization|visualisation|png|chart image)\b/i,["png","jpg","jpeg","webp"]],
+  ["Python script",/\b(python script|\.py file)\b/i,["py"]]
+];
+const validArtifact=f=>f&&typeof f.id==="string"&&/^[a-f0-9-]{36}$/i.test(f.id)&&typeof f.filename==="string";
+const fileSize=n=>!Number.isSafeInteger(n)||n<0?"Size unavailable":n<1024?n+" B":n<1048576?(n/1024).toFixed(1)+" KB":(n/1048576).toFixed(1)+" MB";
+function ExecutionCard({store}){
+  const snapshot=React.useSyncExternalStore(store.subscribe,store.snapshot);
+  const [now,setNow]=React.useState(()=>performance.now());
+  React.useEffect(()=>{if(snapshot.finished)return;const timer=setInterval(()=>setNow(performance.now()),1000);return()=>clearInterval(timer);},[snapshot.finished]);
+  const elapsed=Math.max(0,Math.floor(((snapshot.endedAt??now)-snapshot.started)/1000));
+  const items=snapshot.requested.map(([name,,extensions])=>({name,file:snapshot.files.find(f=>f.verified&&extensions.includes(f.info.filename.split(".").pop().toLowerCase()))||snapshot.files.find(f=>extensions.includes(f.info.filename.split(".").pop().toLowerCase()))}));
+  return <section className="dz-live-execution" aria-label="Execution progress">
+    <strong>Working on your request</strong><p className="dz-execution-status" role="status">{snapshot.phase} · {Math.floor(elapsed/60)}m {String(elapsed%60).padStart(2,"0")}s elapsed</p>
+    {snapshot.model&&<small>Reported routing tier: {snapshot.model}</small>}
+    {items.length>0&&<><small>Detected file formats from your request. File integrity is not content or objective verification.</small><progress aria-label="Detected requested file formats published" max={items.length} value={items.filter(x=>x.file).length}/><div>{items.map(({name,file})=><div className="dz-execution-row" key={name}><span>{name}</span><small>{file?(file.verified?"Integrity verified":"Published; integrity not confirmed"):snapshot.finished?"Not confirmed":"Awaiting evidence"}</small></div>)}</div></>}
+    {!!snapshot.plan.length&&<div className="dz-execution-plan"><strong>Agent task plan (reported, not independently verified)</strong>{snapshot.plan.map((item,index)=><div className="dz-execution-row" key={index}><span>{item.title}</span><small>{{pending:"Pending",in_progress:"In progress",completed:"Reported complete"}[item.status]}</small></div>)}</div>}
+    {!!snapshot.steps.length&&<ol className="dz-execution-tools" aria-label="Recorded tool activity">{snapshot.steps.map(item=><li key={item.id}><span>{item.name}</span><small>{{dispatched:"Dispatched",returned:"Returned",failed:"Failed",unconfirmed:"Unconfirmed"}[item.status]}{Number.isFinite(item.elapsed_ms)?" · "+(item.elapsed_ms/1000).toFixed(1)+"s":""}</small></li>)}</ol>}
+    {snapshot.files.map(({info,verified})=><div className="dz-artifact-card" key={info.id}><span className="dz-artifact-kind">{info.filename.split(".").pop().slice(0,5).toUpperCase()}</span><div className="dz-artifact-details"><strong>{info.filename}</strong><small>{fileSize(info.size)} · {verified?"Readback checked":"Readback unconfirmed"}</small></div><a className="dz-artifact-download" href={"/dz/v2/personal/files/"+encodeURIComponent(info.id)} download={info.filename} aria-label={"Download "+info.filename}>Download</a></div>)}
+  </section>;
+}
+export function mountExecutionProgress(parent,prompt){
+  const host=document.createElement("div");parent.prepend(host);
+  const root=createRoot(host),listeners=new Set(),files=new Map(),steps=new Map();
+  let state={started:performance.now(),phase:"Waiting for execution",finished:false,requested:outputFormats.filter(([,pattern])=>pattern.test(prompt)),files:[],steps:[],plan:[],model:""},sequence=0;
+  const store={snapshot:()=>state,subscribe:fn=>{listeners.add(fn);return()=>listeners.delete(fn);}};
+  const publish=patch=>{state={...state,...patch,files:[...files.values()],steps:[...steps.values()]};listeners.forEach(fn=>fn());};
+  const file=(info,verified=false)=>{if(validArtifact(info))files.set(info.id,{info,verified:verified||files.get(info.id)?.verified===true});};
+  root.render(<ExecutionCard store={store}/>);
+  const observer=new MutationObserver(()=>{if(!host.isConnected){observer.disconnect();root.unmount();}});
+  observer.observe(parent.closest("#messages")||document.body,{childList:true,subtree:true});
+  return {
+    event(event){
+      if(state.finished||!event)return;
+      if(Number.isInteger(event.sequence)){if(event.sequence<=sequence)return;sequence=event.sequence;}
+      if(event.type==="phase"&&typeof event.message==="string")publish({phase:event.message.slice(0,180)});
+      else if(event.type==="plan_status"&&Array.isArray(event.items))publish({plan:event.items.filter(x=>x&&typeof x.title==="string"&&["pending","in_progress","completed"].includes(x.status)).slice(0,40)});
+      else if(event.type==="tool_status"&&typeof event.id==="string"&&typeof event.name==="string"&&["dispatched","returned","failed"].includes(event.status)&&(steps.has(event.id)||steps.size<200)){steps.set(event.id,event);publish({});}
+      else if(event.type==="artifact_status"&&event.status==="integrity_verified"){file(event.artifact,true);publish({});}
+      else if(event.type==="artifact_status"&&event.status==="readback_unconfirmed")publish({phase:"File readback not confirmed"});
+    },
+    finish(result,error){
+      if(state.finished)return;
+      for(const info of Array.isArray(result?.artifacts)?result.artifacts:[])file(info,info.integrity_verified===true);
+      for(const [id,step] of steps)if(step.status==="dispatched")steps.set(id,{...step,status:"unconfirmed"});
+      publish({finished:true,endedAt:performance.now(),model:typeof result?.model_route==="string"?result.model_route.slice(0,100):"",phase:error?"Execution outcome not confirmed":result?.status==="completed"?"Execution returned":result?.status==="incomplete"?"Execution incomplete":"Execution ended"});
+    }
+  };
 }
