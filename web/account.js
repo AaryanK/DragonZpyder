@@ -8,7 +8,7 @@ let migrationEnabled = false, recoveryEnabled = false, recoveryEmail = null;
 let activeRecoveryEnabled=false;
 const messageBox = $("account-message");
 function report(message,isError=false){messageBox.textContent=String(message||"");messageBox.classList.toggle("error",isError);messageBox.hidden=!message;}
-function show(next){if(!panels.includes(next))next="login";if(next==="migration"&&!migrationEnabled)next="login";if(next==="migration-recovery"&&!recoveryEnabled)next="login";if(nativeMode&&!["login","signup","profile","migration","migration-recovery",...(activeRecoveryEnabled?["forgot","reset"]:[])].includes(next))next="login";if(mode!==next){googleGeneration++;googleRenderedMode=null;nativeGoogleState=null;$("login-password").value="";}mode=next;report("");$("account-mode-prompt").textContent=next==="signup"?"Already have an account?":"New to DragonZpyder?";panels.forEach(name=>{$(name+"-panel").hidden=name!==next});$("mode-tabs").hidden=!["login","signup"].includes(next);document.querySelectorAll("[data-mode]").forEach(el=>el.classList.toggle("selected",el.dataset.mode===next));if(next==="login"||(nativeMode&&next==="signup")||next==="migration")loadGoogle().catch(()=>googleUnavailable(next));}
+function show(next){$("account-session-loading").hidden=true;if(!panels.includes(next))next="login";if(next==="migration"&&!migrationEnabled)next="login";if(next==="migration-recovery"&&!recoveryEnabled)next="login";if(nativeMode&&!["login","signup","profile","migration","migration-recovery",...(activeRecoveryEnabled?["forgot","reset"]:[])].includes(next))next="login";if(mode!==next){googleGeneration++;googleRenderedMode=null;nativeGoogleState=null;$("login-password").value="";}mode=next;report("");$("account-mode-prompt").textContent=next==="signup"?"Already have an account?":"New to DragonZpyder?";panels.forEach(name=>{$(name+"-panel").hidden=name!==next});$("mode-tabs").hidden=!["login","signup"].includes(next);document.querySelectorAll("[data-mode]").forEach(el=>el.classList.toggle("selected",el.dataset.mode===next));if(next==="login"||(nativeMode&&next==="signup")||next==="migration")loadGoogle().catch(()=>googleUnavailable(next));}
 function cookie(name){const part=document.cookie.split(";").map(v=>v.trim()).find(v=>v.startsWith(name+"="));return part?decodeURIComponent(part.slice(name.length+1)):"";}
 function csrf(){return cookie("__Host-dz_csrf");}
 async function request(path,{method="GET",body,unauth=false}={}){
@@ -153,7 +153,7 @@ async function profile(){
  fallback.textContent=parts.length?parts.slice(0,2).map(part=>Array.from(part)[0]).join("").toUpperCase():"?";
  if(nativeMode&&p.avatar_available===true){avatar.onload=()=>{avatar.hidden=false;fallback.hidden=true;};avatar.onerror=()=>{avatar.hidden=true;fallback.hidden=false;};avatar.src="/dz/identity/v1/avatar";}
  const identities=$("linked-identities");identities.replaceChildren();
- for(const identity of [{provider:p.identity_origin||"DragonZpyder"}]){const chip=document.createElement("span");chip.className="identity";chip.textContent=identity.provider+(identity.account?" · "+identity.account:"");identities.append(chip)}
+ for(const identity of [{provider:p.identity_origin||"DragonZpyder"}]){const chip=document.createElement("span");chip.className="identity";chip.textContent=(identity.provider==="operly_import"?"Imported from Operly":identity.provider)+(identity.account?" · "+identity.account:"");identities.append(chip)}
  const host=$("workspace-list");host.replaceChildren();
  const note=document.createElement("p");note.className="muted small";note.textContent="Business workspace access is managed separately.";host.append(note);
  show("profile");
@@ -189,8 +189,9 @@ async function profile(){
    if(adminReturnRequested()){window.location.replace("/admin");return;}
    await profile();return;
   }
- }catch{}
+ }catch(e){if(e.status!==401&&e.status!==403){$("account-session-loading").hidden=true;report("Unable to check your session. Refresh this page to try again.",true);return;}}
+ if(location.pathname==="/account"&&!params.has("mode")){location.replace("/login");return;}
  show(params.get("mode")||"login");
  if(adminReturnRequested())report("Sign in to access your DragonZpyder admin dashboard.");
  if(params.get("email"))$("reset-email").value=params.get("email");
-})().catch(e=>{show("login");report(e.message,true)});
+})().catch(e=>{$("account-session-loading").hidden=true;report(e.message,true)});

@@ -171,12 +171,15 @@ test("native Personal goals show server receipts without legacy execution", asyn
   await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Ada Lovelace"}}));
   await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
   await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
-  await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[{goal_id:id,state:"active",completed_wakes:2,total_wakes:5,updated_at:"2026-11-26T00:00:00Z"}]}}));
+  await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[{goal_id:id,title:"Goal deadbeef",conversation_title:"Weekly research review",state:"active",completed_wakes:2,total_wakes:5,updated_at:"2026-11-26T00:00:00Z"},{goal_id:"00000000-0000-4000-8000-000000000043",state:"uncertain",completed_wakes:0,total_wakes:1,updated_at:"2026-11-26T00:00:00Z"}]}}));
   await page.route("**/dz/v2/personal/goals/"+id,r=>r.fulfill({json:{goal_id:id,state:"active",receipts:[{sequence:1,status:"completed",tool_names:["tasks.list"],at:"2026-11-26T00:00:00Z"}]}}));
   await page.goto("/app");
   await page.locator(".sidebar").getByRole("button",{name:"Tasks & goals"}).click();
   const dialog=page.getByRole("dialog",{name:"DragonZpyder Personal goals"});
   await expect(dialog.getByText("2 of 5 scheduled wakes")).toBeVisible();
+  await expect(dialog.getByText("Scheduled goal · Weekly research review",{exact:true})).toBeVisible();
+  await expect(dialog.getByText("Result not yet verified", {exact:false})).toBeVisible();
+  await expect(dialog.getByText("Goal deadbeef",{exact:true})).toHaveCount(0);
   await dialog.getByRole("button",{name:"Details",exact:true}).click();
   await expect(dialog.getByText("tasks.list",{exact:true})).toBeVisible();
   await dialog.getByRole("button",{name:"Cancel goal",exact:true}).click();
@@ -359,8 +362,26 @@ test("Library lists authenticated files with real download destinations and filt
   await page.locator(".sidebar").getByRole("button",{name:"Library"}).click();
   const dialog=page.getByRole("dialog",{name:"DragonZpyder file library"});
   await expect(dialog.getByRole("link",{name:"Download report.pdf"})).toHaveAttribute("href","/dz/v2/personal/files/"+id);
+  await expect(dialog.getByText("2 of 2 files")).toBeVisible();
+  await dialog.getByRole("combobox",{name:"Sort files"}).selectOption("reverse");
+  await expect(dialog.locator(".dz-center-row").first()).toContainText("report.pdf");
+  await dialog.getByRole("combobox",{name:"Sort files"}).selectOption("name");
+  await expect(dialog.locator(".dz-center-row").first()).toContainText("notes.txt");
   await dialog.getByRole("button",{name:"Generated",exact:true}).click();
   await expect(dialog.getByText("notes.txt")).toHaveCount(0);
   await dialog.getByRole("searchbox",{name:"Search files"}).fill("missing");
   await expect(dialog.getByText("No matching files")).toBeVisible();
+});
+
+
+test("home preserves word boundaries and wrapping chip groups",async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  await page.goto("/");
+  await expect(page.getByRole("heading",{name:/We need to connect them/})).toBeVisible();
+  const status=page.locator(".dz-status-strip b").first();
+  await expect(status).toContainText("Personal AI Early access");
+  const chips=page.locator(".dz-model-pills");
+  await expect(chips.locator(".model-pill")).toHaveCount(4);
+  await expect(chips).toHaveCSS("flex-wrap","wrap");
+  await expect(chips).toHaveCSS("gap","8px");
 });

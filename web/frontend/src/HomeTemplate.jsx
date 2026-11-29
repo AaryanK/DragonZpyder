@@ -53,9 +53,9 @@ function EditorialHero(){
    </div>
   </section>
   <div className="dz-status-strip" aria-label="Platform offerings and status">
-    <div><b>Personal AI <small>Early access</small></b><p>A separate workspace for conversation and permitted tools.</p></div>
-    <div><b>AI Mesh <small>Planned</small></b><p>One coordination layer for compatible intelligence services.</p></div>
-    <div><b>Project IC <small>Research</small></b><p>A proposed shared usage balance, not a live wallet.</p></div>
+    <div><b>Personal AI{" "}<small>Early access</small></b><p>A separate workspace for conversation and permitted tools.</p></div>
+    <div><b>AI Mesh{" "}<small>Planned</small></b><p>One coordination layer for compatible intelligence services.</p></div>
+    <div><b>Project IC{" "}<small>Research</small></b><p>A proposed shared usage balance, not a live wallet.</p></div>
   </div>
   </>;
 }
@@ -66,7 +66,7 @@ export function HomeTemplate() {
   return (
     <>
 
-  <style>{edCSS + brandStyles}</style>
+  <style>{edCSS + brandStyles + `\n.dz-hero,.dz-stage,.dz-card{min-width:0;max-width:100%;box-sizing:border-box}.dz-stage{overflow:clip}.dz-card-top{flex-wrap:wrap}.dz-process>div,.dz-cap{min-width:0;overflow-wrap:anywhere}.dz-status-strip b{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px}.dz-status-strip b small{display:inline-block;margin:0}.dz-status-strip b small::before{content:"/ ";color:var(--muted)}.dz-model-pills{display:flex;flex-wrap:wrap;gap:8px;margin-top:auto}.dz-model-pills .model-pill{display:inline-flex;align-items:center;margin:0;white-space:normal}html{overflow-x:clip}@media(min-width:901px) and (max-width:1150px){.dz-hero{grid-template-columns:minmax(0,44fr) minmax(0,56fr)}}@media(max-width:600px){.dz-nav{gap:8px}.dz-nav-cta{min-width:0;gap:6px}.dz-brand{font-size:17px}.dz-card-top small{white-space:normal}.dz-sweep{left:auto;right:0}.dz-card-title{overflow-wrap:anywhere}}`}</style>
   <EditorialHeader />
   <main id="top">
   <EditorialHero />
@@ -76,7 +76,7 @@ export function HomeTemplate() {
     <div className="proof"><b>One flexible AI budget</b><span>AIC aims to replace unnecessary payment fragmentation.</span></div>
   </div></div>
   <section className="section" id="thesis"><div className="wrap">
-    <div className="section-head"><div className="section-id">01 / Why DragonZpyder</div><div><h2>We don't need to rebuild every breakthrough.<br/>We need to <span className="serif-em">connect them.</span></h2><p className="section-summary">No company can—or needs to—make every exceptional model, creative engine and specialised application. The industry is generating remarkable individual capabilities. But people still move manually between accounts, interfaces, files and separate bills. DragonZpyder's thesis is that connecting those capabilities can unlock more agency than leaving each one isolated.</p></div></div>
+    <div className="section-head"><div className="section-id">01 / Why DragonZpyder</div><div><h2>We don't need to rebuild every breakthrough.<br/>We need to{" "}<span className="serif-em">connect them.</span></h2><p className="section-summary">No company can—or needs to—make every exceptional model, creative engine and specialised application. The industry is generating remarkable individual capabilities. But people still move manually between accounts, interfaces, files and separate bills. DragonZpyder's thesis is that connecting those capabilities can unlock more agency than leaving each one isolated.</p></div></div>
     <div className="thesis-points">
       <article className="thesis-point"><span className="micro">01 / Choice</span><h3>Use the right intelligence.</h3><p>A reasoning system for analysis, a coding model for implementation, a creative model for video. The task should determine the tool, not the brand you happened to subscribe to.</p></article>
       <article className="thesis-point"><span className="micro">02 / Connection</span><h3>Turn isolated results into work.</h3><p>A useful outcome may span research, writing, design, media and specialised apps. Coordinate permitted systems instead of copy-pasting between disconnected products.</p></article>
@@ -84,7 +84,7 @@ export function HomeTemplate() {
     </div>
   </div></section>
   <section className="section mesh-section" id="mesh"><div className="wrap">
-    <div className="section-head"><div className="section-id">02 / AI Mesh · Planned</div><div><h2>The dots are there.<br/>We build the <span className="serif-em">connections.</span></h2><p className="section-summary">AI Mesh is the proposed independent coordination layer. It's not a claim that every AI provider has agreed to join: each connection requires a permitted API or partner arrangement, and every capability retains its own constraints.</p></div></div>
+    <div className="section-head"><div className="section-id">02 / AI Mesh · Planned</div><div><h2>The dots are there.<br/>We build the{" "}<span className="serif-em">connections.</span></h2><p className="section-summary">AI Mesh is the proposed independent coordination layer. It's not a claim that every AI provider has agreed to join: each connection requires a permitted API or partner arrangement, and every capability retains its own constraints.</p></div></div>
     <div className="mesh-table">
       <div className="mesh-row"><span className="count">01</span><h3>Find and select</h3><p>Understand which supported models and applications can handle a task, what they cost and what permissions they require.</p></div>
       <div className="mesh-row"><span className="count">02</span><h3>Delegate and combine</h3><p>With explicit bounds, one service can produce inputs for another: research into scripts, scripts into scenes, scenes into video, and audio into a finished experience.</p></div>
@@ -109,7 +109,7 @@ export function HomeTemplate() {
   <section className="section" id="ecosystem"><div className="wrap">
     <div className="section-head"><div className="section-id">04 / The platform</div><div><h2>An ecosystem, not another isolated AI island.</h2><p className="section-summary">The longer-term ambition includes independent third-party applications—storytelling, animation, education, engineering and more—not merely a grid of chat models. The current products below are the foundation, not the completed marketplace.</p></div></div>
     <div className="product-grid">
-      <article className="product-card planned"><span className="status-key">Planned / Ecosystem layer</span><h3>AI Mesh + AIC</h3><p>One experience for compatible intelligence services and participating apps, joined by transparent orchestration and a future unified spending system.</p><div style={{ marginTop: "auto" }}><span className="model-pill">Models</span><span className="model-pill">Creative engines</span><span className="model-pill">Third-party apps</span><span className="model-pill">Usage credits</span></div></article>
+      <article className="product-card planned"><span className="status-key">Planned / Ecosystem layer</span><h3>AI Mesh + AIC</h3><p>One experience for compatible intelligence services and participating apps, joined by transparent orchestration and a future unified spending system.</p><div className="dz-model-pills" aria-label="Planned AI Mesh capabilities"><span className="model-pill">Models</span>{" "}<span className="model-pill">Creative engines</span>{" "}<span className="model-pill">Third-party apps</span>{" "}<span className="model-pill">Usage credits</span></div></article>
       <a className="product-card" href="https://operly.dragonzpyder.xyz/" rel="noopener noreferrer"><span className="status-key">Separate product / Execution backbone</span><div className="dz-operly-lockup"><img src="/brand-operly.png" width="40" height="40" alt=""/><h3>Operly</h3></div><p>Governed access to tools and workflows: permissions, approvals, integrations, durable tasks, and agent execution where authority has been granted.</p><div className="card-bottom"><span>Explore Operly</span><span aria-hidden="true">↗</span></div></a>
     </div>
   </div></section>

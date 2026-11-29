@@ -11,13 +11,15 @@ export function AccountTemplate() {
   return (
     <>
       <WorkspaceCenter />
+      <style>{`@media(max-width:640px){.dz-account-resource{display:grid!important;grid-template-columns:auto minmax(0,1fr)!important;gap:12px!important}.dz-account-resource>a,.dz-account-resource-action{grid-column:2;justify-self:start;white-space:normal;text-align:left}.dz-account-resource>div{min-width:0;overflow-wrap:anywhere}}.dz-session-loading{padding:24px 0}.dz-session-loading progress{width:100%;accent-color:#f45612}`}</style>
 
 <header className="top"><a href="/" className="brand"><img alt="" src="/brand-icon.png"/>DragonZpyder</a><a className="account-back" href="/app"><UiIcon name="chat" size={18}/> Back to chat</a></header>
 <main>
 <section className="account-card" aria-label="DragonZpyder account">
 <a className="dz-auth-brand" href="/" aria-label="DragonZpyder home"><img src="/brand-icon.png" alt="" width="48" height="48"/><span>DragonZpyder</span></a>
 <div className="message" id="account-message" role="status" aria-live="polite" hidden></div>
-<section id="login-panel" className="account-panel"><h2>Sign in</h2><div id="google-provider" className="google-provider" aria-label="Google sign-in" hidden></div><div className="divider">or use your email</div><form id="login-form">
+<div id="account-session-loading" role="status" aria-live="polite" className="dz-session-loading"><p>Checking your session…</p><progress aria-label="Checking session"/></div>
+<section id="login-panel" className="account-panel" hidden><h2>Sign in</h2><div id="google-provider" className="google-provider" aria-label="Google sign-in" hidden></div><div className="divider">or use your email</div><form id="login-form">
 <label htmlFor="login-email">Email address</label><input id="login-email" type="email" required autoComplete="username"/>
 <label htmlFor="login-password">Password</label><div className="dz-password-field"><input id="login-password" type={passwordVisible?"text":"password"} required autoComplete="current-password"/><button type="button" className="dz-password-toggle" aria-controls="login-password" aria-label={passwordVisible?"Hide password":"Show password"} onClick={()=>setPasswordVisible(v=>!v)}>{passwordVisible?"Hide":"Show"}</button></div>
 <button className="submit" type="submit">Sign in</button></form><p className="links"><button type="button" data-mode="forgot" hidden>Forgot password?</button></p></section>
@@ -59,7 +61,7 @@ export function AccountTemplate() {
 <nav className="dz-account-shortcuts" aria-label="Account sections">
 <a href="#dz-profile">Profile</a><a href="#dz-appearance">Appearance</a><a href="#dz-identities">Sign-in methods</a><a href="#dz-connections">Connections</a><a href="#dz-workspaces">Workspaces</a>
 </nav>
-<section className="dz-account-group" id="dz-profile"><div className="dz-account-group-heading"><div><h3>Profile</h3><p id="profile-email" className="muted small"></p></div><span className="dz-account-symbol dz-account-avatar"><span id="account-profile-fallback">?</span><img id="account-profile-avatar" alt="" hidden referrerPolicy="no-referrer"/></span></div>
+<section className="dz-account-group" id="dz-profile"><div className="dz-account-group-heading"><div><h3>Profile</h3><p id="profile-email" className="muted small"></p></div><span className="dz-account-symbol dz-account-avatar"><span id="account-profile-fallback"><UiIcon name="user"/></span><img id="account-profile-avatar" alt="" hidden referrerPolicy="no-referrer"/></span></div>
 <form id="profile-form" className="dz-account-form"><label htmlFor="profile-name">Display name</label><input id="profile-name" required maxLength="200" autoComplete="name"/><button className="submit" type="submit">Save changes</button></form></section>
 <AppearanceSettings/>
 <section className="dz-account-group" id="dz-identities"><div className="dz-account-group-heading"><div><h3>Sign-in methods</h3></div><span className="dz-account-symbol"><UiIcon name="shield"/></span></div>
@@ -73,7 +75,7 @@ export function AccountTemplate() {
 <div id="workspace-list" className="dz-account-workspaces"></div><a className="business-link" href="https://operly.dragonzpyder.xyz/" target="_blank" rel="noopener noreferrer">Open business workspaces ↗</a></section>
 <div className="dz-account-footer"><a href="/app">Back to chat</a><button id="account-logout" type="button">Sign out</button></div>
 </section>
-<div className="tabs dz-auth-switch" id="mode-tabs" role="group" aria-label="Account access"><span id="account-mode-prompt">New to DragonZpyder?</span><button type="button" data-mode="login" className="selected">Sign in</button><button type="button" data-mode="signup">Create account</button></div>
+<div className="tabs dz-auth-switch" id="mode-tabs" hidden role="group" aria-label="Account access"><span id="account-mode-prompt">New to DragonZpyder?</span><button type="button" data-mode="login" className="selected">Sign in</button><button type="button" data-mode="signup">Create account</button></div>
 </section>
 </main>
 <footer>© DragonZpyder · <a href="/privacy.html">Privacy</a> · <a href="/terms.html">Terms</a></footer>
