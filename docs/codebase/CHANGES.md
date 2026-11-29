@@ -1,5 +1,17 @@
 # Codebase change records
 
+
+## 2026-11-29 — Acceptance evidence and authoring contract repair
+
+- `web/frontend/src/admin.jsx`: Match unique hidden UUIDs regardless of prose wrapper; require exact direct source hash and citation, native PDF table receipt and labeled Jev candidate.
+- `api/agent_platform/execution_contract.py`: Recognize compound create/deliver and inline named output lists; derive bounded explicit structural obligations.
+- `api/agent_platform/first_party_chat.py`: Refuse completed status for missing native structural evidence; return request-scoped direct source and shadow proposal evidence.
+- `api/agent_platform/run_telemetry.py`: Compare explicit HTTPS URL hashes with actual direct-read receipts; no retrieved text exported.
+- `api/agent_platform/decision_routing.py`: Clarify reviewed descriptor semantics and record bounded proposed route and margin without weakening thresholds or applying decisions.
+- `api/tests/test_decision_routing.py`: Regress compound authoring routing, missing structural evidence and abstained proposal diagnostics.
+- `api/tests/test_native_harness_extensions.py`: Regress exact source hash verification versus snippet-only evidence.
+
+
 ## 2026-11-29 — Acceptance lab V2
 
 - `web/frontend/src/admin.jsx`: Extend the existing authenticated acceptance lab with independent upload fixtures, native artifact checks, automatic capability selection, model routing and Jev shadow receipts, and recovered ledger verification.
