@@ -539,6 +539,29 @@ async def admin_platform_activity(request: Request, days: int):
 
 @app.api_route("/{prefix:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"])
 async def inference(prefix: str, request: Request):
+    if (prefix.strip("/")=="internal/agent/v1/chat/completions"
+            and request.method=="POST"
+            and caller_identity(request)=="agent-runtime"
+            and request.headers.get("x-dz-interaction-modality")=="voice"
+            and not request.headers.get("x-dragonzpyder-parent-job-id")):
+        # Bound the body before inspecting the requested SDK transport mode.
+        raw_length=request.headers.get("content-length","")
+        if raw_length.isdigit() and int(raw_length)<=MAX_BYTES:
+            raw=await request.body()
+            if len(raw)<=MAX_BYTES:
+                try:decoded=json.loads(raw)
+                except (ValueError,UnicodeDecodeError):decoded=None
+                if isinstance(decoded,dict) and decoded.get("stream") is True:
+                    from fastapi.responses import StreamingResponse
+                    from agent_platform.gateway_stream import sdk_events
+                    return StreamingResponse(
+                        sdk_events(lambda sink: _inference(prefix,request,stream_sink=sink)),
+                        media_type="text/event-stream",
+                        headers={"Cache-Control":"no-store","X-Accel-Buffering":"no"})
+    return await _inference(prefix,request)
+
+
+async def _inference(prefix: str, request: Request, stream_sink=None):
     path = "/" + prefix
     # Admin accounting is a distinct service-to-service scope; the inference
     # token must NEVER confer admin privileges.
@@ -738,7 +761,7 @@ async def inference(prefix: str, request: Request):
                     decoded = json.loads(raw)
                     if agent_protocol:
                         try:
-                            body = validate_agent_body(decoded, models())
+                            body = validate_agent_body({**decoded,"stream":False} if stream_sink is not None else decoded, models())
                         except AgentProtocolError as error:
                             # Diagnostics contain only roles and value TYPES, never text.
                             safe_roles = {"system", "developer", "user", "assistant", "tool"}
@@ -902,7 +925,7 @@ async def inference(prefix: str, request: Request):
                             async with request.app.state.http.stream(
                                     "POST",OPENROUTER_URL,json=stream_body,headers=upstream_headers) as upstream:
                                 if upstream.status_code==200:
-                                    streamed_response=await read_completion_stream(upstream)
+                                    streamed_response=await read_completion_stream(upstream,on_text=stream_sink)
                         else:
                             upstream = await request.app.state.http.post(
                                 OPENROUTER_URL,json=body,headers=upstream_headers)
