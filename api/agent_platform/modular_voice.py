@@ -227,7 +227,7 @@ async def turn(payload:WorkerTurn,request:Request):
                 FROM dz_first_party_chat_requests WHERE owner_id=$1 AND request_id=$2""",owner,request_id)
             if prior is not None:
                 for cid in (None,prior["conversation_id"]):
-                    candidate=ChatInput(message=payload.transcript,request_id=request_id,
+                    candidate=ChatInput(message=payload.transcript,interaction_modality="voice",request_id=request_id,
                         conversation_id=cid,mcp_connection_ids=choices)
                     if _fingerprint(candidate)==prior["fingerprint"]:
                         if prior["status"]!="completed":raise HTTPException(409,"Prior voice turn unconfirmed")
@@ -239,7 +239,7 @@ async def turn(payload:WorkerTurn,request:Request):
             else:
                 async def reauthorize():
                     await worker_row(payload,request)
-                result=await _chat_owned(ChatInput(message=payload.transcript,request_id=request_id,
+                result=await _chat_owned(ChatInput(message=payload.transcript,interaction_modality="voice",request_id=request_id,
                     conversation_id=row["conversation_id"],mcp_connection_ids=choices),request,owner,
                     authority=reauthorize)
             await db.execute("""UPDATE dz_native_voice_sessions SET conversation_id=$3,updated_at=now()
