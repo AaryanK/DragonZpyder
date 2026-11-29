@@ -294,9 +294,37 @@ async def messages(conversation_id: UUID, request: Request):
             role = "assistant"
         else:
             continue
-        if isinstance(content, str):
+        # Intermediate tool-call messages are not consumer-facing answers.
+        if role == "assistant" and getattr(item, "tool_calls", None):
+            continue
+        if isinstance(content, str) and content.strip():
             rows.append({"role": role, "content": content[:16000]})
-    return {"messages": rows}
+    # Restore ready outputs using committed owner-scoped ledger evidence,
+    # never model-written URLs or arbitrary checkpoint data.
+    outputs = []
+    outputs_available = False
+    if os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") == "1":
+        try:
+            async with _conversation_db() as db:
+                saved = await db.fetch("""SELECT DISTINCT ON (a.id)
+                    a.id,a.filename,a.content_type,a.byte_count,a.sha256,a.direction
+                    FROM dz_first_party_chat_requests r
+                    CROSS JOIN LATERAL jsonb_array_elements(
+                        CASE WHEN jsonb_typeof(r.response->'artifacts')='array'
+                        THEN r.response->'artifacts' ELSE '[]'::jsonb END) AS f(value)
+                    JOIN dz_agent_artifacts a ON a.id::text=f.value->>'id'
+                      AND a.owner_id=r.owner_id AND a.storage_state='ready'
+                      AND a.direction='generated'
+                    WHERE r.owner_id=$1 AND r.conversation_id=$2 AND r.status='completed'
+                    ORDER BY a.id LIMIT 100""", user, conversation_id)
+            from .artifacts import metadata
+            outputs = [metadata(a) for a in saved]
+            outputs_available = True
+        except (asyncpg.UndefinedTableError, asyncpg.UndefinedColumnError):
+            # Older schemas can still restore text history.
+            pass
+    return {"messages": rows, "artifacts": outputs,
+            "artifacts_available": outputs_available}
 
 
 def _fingerprint(payload: ChatInput) -> str:

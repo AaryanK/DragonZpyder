@@ -609,3 +609,37 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `api/tests/test_native_harness_extensions.py`: Check typed workflow plan validation.
 
 - `.github/workflows/scoped-sandbox-runner.yml`: Provision the production application interpreter path in CI, so the mandatory two-interpreter offline probe tests both interpreters rather than failing because the test fixture is absent.
+
+## 2026-11-29 — V3 screenshot-driven work-output foundation
+
+- `api/agent_platform/first_party_chat.py`: Filters checkpoint tool-call/empty AI messages; restores actual ready artifacts referenced by committed owner-scoped ledger rows. CI and production acceptance pending.
+- `web/app.js`: Renders artifact cards and restored conversation outputs; hides diagnostic presets; compact tools; independent voice; visible cancellation request. CI and production acceptance pending.
+- `web/frontend/src/PersonalTemplate.jsx`: Compact composer controls and consistent account menu copy; original voice artwork preserved. CI and production acceptance pending.
+- `web/ui-v1.css`: Responsive artifact and tools styling with explicit hidden states. CI and production acceptance pending.
+- `web/frontend/src/NativeMcpCenter.jsx`: Distinguishes disabled/expired/unavailable connections and clears stale selection on failure; no gate changes. CI and production acceptance pending.
+- `web/account.js`: Invalidates consumed Google challenge, exposes signup retry and rejects stale render callbacks; no identity rule changes. CI and production acceptance pending.
+- `web/frontend/tests/native-routing.spec.js`: Browser regression for restored outputs and blank rows. CI and production acceptance pending.
+- `api/tests/test_first_party_chat.py`: Mocked owner-scoped history and artifact metadata regression. CI and production acceptance pending.
+
+- `api/agent_platform/native_workflows.py`: adds authenticated native workflow listing with bounded owner-scoped records; no scheduler or wake-time invention. CI pending.
+- `web/frontend/src/NativeGoals.jsx`: presents native work alongside existing goals, refreshes the list every 15 seconds while visible, reads actual phase receipts and downloadable outputs; requests cancellation and distinguishes confirmation. CI pending.
+- `web/frontend/tests/native-routing.spec.js`: tests workflow list/detail and cancellation confirmation interface without paid inference. CI pending.
+
+- `web/frontend/src/NativeMcpCenter.jsx`: Adds native file library using existing authenticated list and download routes; supports filtering and search, no active-content inline rendering. CI and rendered verification pending.
+- `web/frontend/src/WorkspaceCenter.jsx`: Routes library open events to the native capability center only. CI and rendered verification pending.
+- `web/frontend/src/PersonalTemplate.jsx`: Adds Library navigation alongside personal capabilities. CI and rendered verification pending.
+- `web/frontend/src/UiIcon.jsx`: Adds consistent outline file glyph. CI and rendered verification pending.
+- `web/frontend/src/workspace-center.css`: Refines capability center typography, progress, file filters and touch targets. CI and rendered verification pending.
+- `web/account.css`: Removes auth-width constraints from signed-in settings and improves form readability; authentication dimensions remain unchanged. CI and rendered verification pending.
+- `web/frontend/tests/native-routing.spec.js`: Adds library filtering and download-route browser regression. CI and rendered verification pending.
+
+## 2026-11-29 — native V3 parity foundation
+
+- `android/app/src/main/java/xyz/dragonzpyder/android/ApiRoutePolicy.java`: Restricts native workflow list/detail/cancel to explicit authenticated routes. CI and device verification pending.
+- `android/app/src/main/java/xyz/dragonzpyder/android/DragonApi.java`: Preserves conversation history envelope and generated artifact receipts. CI and device verification pending.
+- `android/app/src/main/java/xyz/dragonzpyder/android/MainActivity.java`: Restores nonblank history and outputs; connects native workflow readback, receipt details, cancellation and verified file library with platform save picker. CI and device verification pending.
+- `android/app/src/main/java/xyz/dragonzpyder/android/NativeChatView.kt`: Adds native Compose inventory with search, file filters and recorded workflow progress; keeps voice action independent of draft and preserves orb. CI and device verification pending.
+- `android/app/src/main/java/xyz/dragonzpyder/android/DragonDesignTokens.kt`: Aligns core light/dark colors and DragonZpyder accent with web while retaining contrast-specific control outlines. CI and device verification pending.
+- `android/tests/ApiRoutePolicyTest.java`: Adds route isolation tests for native workflow paths. CI and device verification pending.
+- `android/app/src/androidTest/java/xyz/dragonzpyder/android/NativeNavigationDrawerTest.kt`: Updates drawer navigation regression to Activity and Library. CI and device verification pending.
+- `android/app/src/test/java/xyz/dragonzpyder/android/DesignContractTest.kt`: Checks truthful workflow state labels. CI and device verification pending.

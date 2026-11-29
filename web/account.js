@@ -54,7 +54,21 @@ async function googleCredential(credential,expectedMode){
    nativeGoogleState=null;
   }
   await afterSignIn();
- }catch(e){report(e.message||"Google sign-in failed.",true)}finally{processing=false}
+ }catch(e){
+    // The failed challenge may already be consumed; require fresh proof.
+    nativeGoogleState=null;googleRenderedMode=null;googleGeneration++;
+    if(mode===expectedMode){
+      if(mode==="signup"){
+        report(e.status===401?"Google could not create this account. If you already have an account, sign in instead.":e.message||"Google sign-up failed.",true);
+        $("google-provider-signup").hidden=true;
+        $("signup-provider-status").hidden=true;
+        $("retry-google-signup").hidden=false;
+      }else{
+        report(e.message||"Google sign-in failed.",true);
+        if(mode==="login")void loadGoogle().catch(()=>{});
+      }
+    }
+  }finally{processing=false}
 }
 function googleUnavailable(expectedMode){if(mode!==expectedMode||mode!=="signup")return;$("signup-provider-status").hidden=false;$("signup-provider-status").textContent="Google sign-up is temporarily unavailable.";$("retry-google-signup").hidden=false;}
 async function loadGoogle(){
@@ -79,10 +93,10 @@ async function loadGoogle(){
  }
 }
 function renderGoogle(clientId,nonce,hostId){
- const expectedMode=mode;
- const render=()=>{if(mode!==expectedMode||!window.google?.accounts?.id)return;
+ const expectedMode=mode,generation=googleGeneration;
+ const render=()=>{if(mode!==expectedMode||generation!==googleGeneration||!window.google?.accounts?.id)return;
   const host=$(hostId);host.hidden=false;
-  window.google.accounts.id.initialize({client_id:clientId,nonce,callback:result=>googleCredential(String(result?.credential||""),expectedMode),auto_select:false,cancel_on_tap_outside:true});
+  window.google.accounts.id.initialize({client_id:clientId,nonce,callback:result=>{if(generation===googleGeneration)void googleCredential(String(result?.credential||""),expectedMode)},auto_select:false,cancel_on_tap_outside:true});
   host.replaceChildren();
   window.google.accounts.id.renderButton(host,{theme:"outline",size:"large",text:"continue_with",shape:"rectangular",width:Math.min(400,Math.max(200,Math.floor(host.clientWidth||300)))});
   googleRenderedMode=mode;

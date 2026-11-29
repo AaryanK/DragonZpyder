@@ -1029,3 +1029,25 @@ html[data-workspace-theme] .dz-session-mark{width:42px;height:42px;object-fit:co
 html[data-workspace-theme] .dz-session-error h2{font-size:23px;margin:12px 0;letter-spacing:-.03em}
 html[data-workspace-theme] .dz-session-error .primary-btn{display:block;width:100%;min-height:44px;margin:18px 0 10px}
 html[data-workspace-theme] .dz-session-error a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;color:var(--dz-shell-text);font-size:14px;text-decoration:underline}
+
+/* V3 output presentation and composer disclosure. */
+html[data-workspace-theme] .dz-artifact-card{display:flex;align-items:center;gap:12px;min-width:0;padding:12px;margin:10px 0;border:1px solid var(--dz-shell-line);border-radius:10px;background:var(--dz-shell-surface)}
+html[data-workspace-theme] .dz-artifact-kind{display:grid;place-items:center;flex:0 0 44px;height:44px;border-radius:8px;background:var(--dz-shell-raised);color:var(--dz-shell-text);font-size:11px;font-weight:700}
+html[data-workspace-theme] .dz-artifact-details{min-width:0;flex:1;display:grid;gap:4px}
+html[data-workspace-theme] .dz-artifact-details strong{font-size:14px;overflow-wrap:anywhere;font-weight:600}
+html[data-workspace-theme] .dz-artifact-details small{font-size:12px;color:var(--dz-shell-muted)}
+html[data-workspace-theme] .dz-artifact-download{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 10px;border-radius:7px;color:var(--dz-shell-text);font-size:13px;text-decoration:none;border:1px solid var(--dz-shell-line)}
+html[data-workspace-theme] .dz-artifact-download:hover{background:var(--dz-shell-raised)}
+html[data-workspace-theme] .dz-conversation-outputs{margin:16px 0 24px;padding:12px 0;border-top:1px solid var(--dz-shell-line)}
+html[data-workspace-theme] .dz-conversation-outputs h3{font-size:15px;font-weight:600;margin:0 0 8px}
+html[data-workspace-theme] .dz-tools-menu{position:relative;flex:none}
+html[data-workspace-theme] :is(.dz-tools-menu,#dz-stop-request,#native-harness-tests)[hidden]{display:none!important}
+html[data-workspace-theme] .dz-tools-menu summary{display:flex;align-items:center;gap:6px;list-style:none;cursor:pointer;padding:0 8px;min-height:44px;font-size:13px;border-radius:8px}
+html[data-workspace-theme] .dz-tools-menu summary::-webkit-details-marker{display:none}
+html[data-workspace-theme] .dz-tools-menu[open] summary{background:var(--dz-shell-raised)}
+html[data-workspace-theme] .dz-tools-popover{position:absolute;bottom:calc(100% + 8px);left:0;z-index:50;width:min(260px,calc(100vw - 64px));padding:12px;border:1px solid var(--dz-shell-line);border-radius:12px;background:var(--dz-shell-surface);box-shadow:0 8px 24px #0003}
+html[data-workspace-theme] .dz-tools-popover strong{font-size:13px}
+html[data-workspace-theme] .dz-tools-popover .native-consent:not([hidden]){display:flex;align-items:center;gap:8px;min-height:44px;background:transparent;border:0;padding:4px 0;white-space:normal;font-size:13px}
+html[data-workspace-theme] .dz-tools-popover .native-consent[hidden]{display:none!important}
+html[data-workspace-theme] .dz-tools-popover input{accent-color:var(--dz-shell-accent)}
+@media(max-width:480px){html[data-workspace-theme] .composer-voice span:last-child{display:none}html[data-workspace-theme] .composer-toolbar{gap:4px}html[data-workspace-theme] .dz-artifact-card{gap:8px;padding:9px}}

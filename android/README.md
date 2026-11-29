@@ -29,3 +29,5 @@ The GitHub Actions Android APK workflow checks the cookie and route contracts, b
 Release signing uses `DZ_ANDROID_KEYSTORE`, `DZ_ANDROID_STORE_PASSWORD`, `DZ_ANDROID_KEY_ALIAS`, and `DZ_ANDROID_KEY_PASSWORD` supplied through an authorized secure environment. Never commit keys or passwords. Debug builds are for testing only.
 
 The brand preparation command generates `R.drawable.brand_icon` as a vector from the shared `web/frontend/src/dz-mark.svg`; Android build and device verification are still required for changes.
+
+V3 native parity foundation: Library and Activity use native Compose inventory views, backed by existing authenticated API records. Restored chat includes generated file receipts. Core palette matches web; voice remains separately available while drafting where supported. Native workflow detail and cancellation still use the existing host dialogs. Full device verification and APK build pending.

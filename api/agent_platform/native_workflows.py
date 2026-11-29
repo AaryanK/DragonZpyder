@@ -445,6 +445,25 @@ async def status_by_request(request_id:UUID,request:Request):
     return await workflow_status(owner,objective_id(owner,request_id))
 
 
+@router.get("/v2/personal/workflows")
+async def list_workflows(request:Request):
+    """Owner-scoped readback of durable work; no scheduler inference."""
+    owner=await _owner(request,changing=False)
+    async with _conversation_db() as db:
+        rows=await db.fetch("""SELECT goal_id,conversation_id,state,next_sequence,
+            plan,blocked_reason,cancel_requested,created_at,updated_at
+            FROM dz_native_workflows WHERE owner_id=$1
+            ORDER BY updated_at DESC LIMIT 100""",owner)
+    return {"workflows":[{"goal_id":str(r["goal_id"]),
+        "conversation_id":str(r["conversation_id"]),
+        "objective":as_json(r["plan"])["objective"][:4000],
+        "state":r["state"],"completed_phases":r["next_sequence"],
+        "total_phases":len(as_json(r["plan"])["phases"]),
+        "blocked_reason":r["blocked_reason"],"cancel_requested":r["cancel_requested"],
+        "created_at":r["created_at"].isoformat(),"updated_at":r["updated_at"].isoformat()}
+        for r in rows]}
+
+
 @router.get("/v2/personal/workflows/{goal_id}")
 async def status(goal_id:UUID,request:Request):
     return await workflow_status(await _owner(request,changing=False),goal_id)

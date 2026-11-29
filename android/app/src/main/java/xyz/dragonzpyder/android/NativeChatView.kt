@@ -240,8 +240,8 @@ class NativeChatView(context: Context, private val dark: Boolean, private val ac
             LazyColumn(Modifier.weight(1f).fillMaxWidth(),contentPadding=PaddingValues(top=2.dp,bottom=12.dp)){
                 item{DrawerSection("Workspace")}
                 item{DrawerRow("connections","Connections & tools",false){select(actions::connections)}}
-                if(filesAvailable)item{DrawerRow("attach","Your files",false){select(actions::files)}}
-                if(goalsAvailable)item{DrawerRow("tasks","Tasks",false){select(actions::tasks)}}
+                if(filesAvailable)item{DrawerRow("attach","Library",false){select(actions::files)}}
+                if(goalsAvailable)item{DrawerRow("tasks","Activity",false){select(actions::tasks)}}
                 if(legacyActionsAvailable)item{DrawerRow("approvals","Approvals",false){select(actions::approvals)}}
                 item{DrawerSection("Conversations")}
                 if(historyError)item{Text("Could not refresh history",color=muted,fontSize=12.sp,modifier=Modifier.padding(10.dp))}
@@ -342,7 +342,7 @@ class NativeChatView(context: Context, private val dark: Boolean, private val ac
     @Composable private fun Composer() {
         Surface(modifier=Modifier.widthIn(max=DragonSizes.contentMax).fillMaxWidth(),shape=RoundedCornerShape(22.dp),color=panel,border=BorderStroke(1.dp,line),shadowElevation=0.dp) {
             Column(Modifier.padding(horizontal=9.dp,vertical=6.dp)) {
-                BasicTextField(value=draft,onValueChange={draft=it},modifier=Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=9.dp).semantics { contentDescription="Message input"; testTag="message_input" },minLines=1,maxLines=5,textStyle=TextStyle(color=ink,fontSize=16.sp,lineHeight=23.sp),cursorBrush=SolidColor(accent),decorationBox={inner->Box{if(draft.isEmpty())Text("Ask anything, or give DragonZpyder a task…",color=muted,fontSize=14.sp,lineHeight=23.sp);inner()}})
+                BasicTextField(value=draft,onValueChange={draft=it},modifier=Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=9.dp).semantics { contentDescription="Message input"; testTag="message_input" },minLines=1,maxLines=5,textStyle=TextStyle(color=ink,fontSize=16.sp,lineHeight=23.sp),cursorBrush=SolidColor(accent),decorationBox={inner->Box{if(draft.isEmpty())Text("Message DragonZpyder…",color=muted,fontSize=14.sp,lineHeight=23.sp);inner()}})
                 if(draft.length>(if(modeLabel=="AI Mesh") 5000 else 12000)) Text("Message exceeds this mode’s input limit. Shorten it before sending.",color=MaterialTheme.colorScheme.error,fontSize=12.sp,modifier=Modifier.padding(horizontal=8.dp))
                 if(attachmentLabel.isNotBlank()) TextButton(onClick=actions::removeAttachment,enabled=!busy){Text("×  "+attachmentLabel)}
                 BoxWithConstraints(Modifier.fillMaxWidth()){
@@ -352,12 +352,80 @@ class NativeChatView(context: Context, private val dark: Boolean, private val ac
                 Row(verticalAlignment=Alignment.CenterVertically,modifier=Modifier.fillMaxWidth()) {
                     ToolButton("attach","Attach",actions::add)
                     if(!compact&&legacyActionsAvailable)TextButton(onClick=actions::mode,enabled=!busy){Text(modeLabel,color=ink)}
-                    if(!legacyActionsAvailable)Text("Agent",color=muted,modifier=Modifier.padding(horizontal=8.dp))
+                    if(!legacyActionsAvailable&&!compact)Text("Agent",color=muted,modifier=Modifier.padding(horizontal=8.dp))
                     Spacer(Modifier.weight(1f))
                     ToolButton("mic","Dictate",actions::dictate)
-                    if(voiceAvailable&&!busy&&draft.isBlank()&&attachmentLabel.isBlank()) ToolButton("voice","Live voice",actions::voice) else Button(onClick={if(streaming)actions.stop() else actions.send()},enabled=streaming||(!busy&&(draft.isNotBlank()||((modeLabel=="AI Mesh"||filesAvailable)&&attachmentLabel.isNotBlank()))&&draft.length<=(if(modeLabel=="AI Mesh") 5000 else 12000)),shape=RoundedCornerShape(50),contentPadding=PaddingValues(0.dp),modifier=Modifier.size(DragonSizes.touch).semantics{contentDescription=if(streaming)"Stop response" else "Send message"},colors=ButtonDefaults.buttonColors(containerColor=accent,contentColor=tokens.onAccent,disabledContainerColor=line.copy(alpha=.35f),disabledContentColor=muted)) { NavigationGlyph(if(streaming)"stop" else "send",if(streaming||draft.isNotBlank()||attachmentLabel.isNotBlank())tokens.onAccent else muted) }
+                    if(voiceAvailable&&!busy) ToolButton("voice","Live voice",actions::voice)
+                    if(streaming||draft.isNotBlank()||attachmentLabel.isNotBlank()||!voiceAvailable) Button(onClick={if(streaming)actions.stop() else actions.send()},enabled=streaming||(!busy&&(draft.isNotBlank()||((modeLabel=="AI Mesh"||filesAvailable)&&attachmentLabel.isNotBlank()))&&draft.length<=(if(modeLabel=="AI Mesh") 5000 else 12000)),shape=RoundedCornerShape(50),contentPadding=PaddingValues(0.dp),modifier=Modifier.size(DragonSizes.touch).semantics{contentDescription=if(streaming)"Stop response" else "Send message"},colors=ButtonDefaults.buttonColors(containerColor=accent,contentColor=tokens.onAccent,disabledContainerColor=line.copy(alpha=.35f),disabledContentColor=muted)) { NavigationGlyph(if(streaming)"stop" else "send",if(streaming||draft.isNotBlank()||attachmentLabel.isNotBlank())tokens.onAccent else muted) }
                 }
                 }
+                }
+            }
+        }
+    }
+
+    /** Shared native inventory presentation; reads only authenticated server records.
+     * Host performs network actions and document picker, not Compose. */
+    class WorkInventory(context:Context,private val dark:Boolean,records:org.json.JSONArray,private val workflows:Boolean,private val actions:Actions){
+        fun interface Actions { fun select(value:String) }
+        private var dismissAction:()->Unit={}
+        fun setDismissAction(action:Runnable){dismissAction={action.run()}}
+        private val entries=(0 until records.length()).mapNotNull{records.optJSONObject(it)}.filter{
+            if(workflows)it.optString("goal_id").matches(Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")) else AgentFileRepository.validReceipt(it)
+        }
+        val view=ComposeView(context).apply{
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
+            setContent { DragonTheme(dark){ Inventory() } }
+        }
+        companion object {
+            @JvmStatic fun stateLabel(state:String)=when(state){
+                "active"->"Scheduled / between phases"
+                "inflight"->"In flight (last recorded)"
+                "preparing"->"Preparing"
+                "blocked"->"Blocked"
+                "uncertain"->"Outcome unconfirmed"
+                "completed"->"Completed"
+                "cancelled"->"Cancelled"
+                else->"Unknown state"
+            }
+        }
+        @Composable private fun Inventory(){
+            var query by remember{mutableStateOf("")}
+            var filter by remember{mutableStateOf("all")}
+            val colors=DragonDesignTokens.of(dark)
+            val shown=entries.filter{item->
+                val name=if(workflows)item.optString("objective","Workflow") else item.optString("filename")
+                val kind=if(workflows)item.optString("state") else item.optString("direction")
+                name.contains(query.trim(),ignoreCase=true)&&(filter=="all"||kind==filter)
+            }
+            Column(Modifier.fillMaxWidth().background(colors.background).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                OutlinedTextField(value=query,onValueChange={query=it},label={Text(if(workflows)"Search work" else "Search files")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                if(!workflows)Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                    listOf("all" to "All","generated" to "Generated","upload" to "Uploaded").forEach{(value,label)->FilterChip(selected=filter==value,onClick={filter=value},label={Text(label)})}
+                }
+                if(workflows)Text("Last recorded status · refresh to update",fontSize=12.sp,color=colors.muted)
+                if(shown.isEmpty())Text(if(entries.isEmpty())"Nothing here yet." else "No matching results.",color=colors.muted)
+                LazyColumn(Modifier.heightIn(max=390.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                    items(shown){item->
+                        OutlinedCard(Modifier.fillMaxWidth()){
+                            Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                                Text(if(workflows)item.optString("objective","Workflow") else item.optString("filename"),fontWeight=FontWeight.Medium,color=colors.ink)
+                                if(workflows){
+                                    Text(if(item.optBoolean("cancel_requested")&&item.optString("state")!="cancelled")"Stop requested" else stateLabel(item.optString("state")),fontSize=13.sp,color=colors.muted)
+                                    val done=item.optInt("completed_phases",-1);val total=item.optInt("total_phases",0)
+                                    if(total>0&&done in 0..total){
+                                        LinearProgressIndicator(progress={done.toFloat()/total},modifier=Modifier.fillMaxWidth())
+                                        Text("$done of $total phases recorded",fontSize=12.sp,color=colors.muted)
+                                    }
+                                    Text(item.optString("updated_at"),fontSize=12.sp,color=colors.muted)
+                                }else{
+                                    val bytes=item.optLong("size",-1)
+                                    Text((if(item.optString("direction")=="generated")"Generated" else "Uploaded")+(if(bytes>=0)" · $bytes bytes" else ""),fontSize=13.sp,color=colors.muted)
+                                }
+                                TextButton(onClick={dismissAction();actions.select(if(workflows)item.optString("goal_id") else item.toString())},modifier=Modifier.heightIn(min=DragonSizes.touch)){Text(if(workflows)"Details" else "Save file")}
+                            }
+                        }
+                    }
                 }
             }
         }

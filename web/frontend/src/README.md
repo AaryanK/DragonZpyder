@@ -99,3 +99,9 @@ The workflow acceptance categories cover immediate multi-tool orchestration and 
 The acceptance lab exports per-origin gateway observations and shows actual model distribution, known provider cost and missing usage counts. Inspect a fixture for individual calls and refresh persisted receipts after a durable phase. Admin Inference calls offers recent observations and UUID search; Langfuse Traces remains the separate trace viewer. Historical requests before the correlation rollout cannot be reconstructed from the new fields.
 
 The acceptance lab adds a separate native shell family (3,000 total fixtures, 15 families), and uses typed spreadsheet generation without unnecessary VM opt-in for its supported XLSX fixture. Admin Product & harness shows current sandbox hold exposure, unknown-ID count and configured limits. This is reservation exposure, not provider billing.
+
+V3 foundation: `PersonalTemplate.jsx` and `web/app.js` expose compact tools, independent voice and request cancellation plus trusted output cards. `NativeMcpCenter.jsx` displays connection service errors without enabling or impersonating providers. UI remains backed by owner-scoped APIs.
+
+`NativeGoals.jsx` now renders native workflow activity from the owner-scoped list and existing phase receipts in addition to scheduled goals; a 15-second visible-view refresh does not dispatch work.
+
+`NativeMcpCenter.jsx` adds a read-only Library view (search, generated/uploaded filter, authenticated downloads). `WorkspaceCenter.jsx` routes native library navigation without introducing new backend storage.
