@@ -72,7 +72,10 @@ async def entrypoint(ctx: JobContext):
                               "conversation_id":result["conversation_id"],"message":text,
                               "status":result.get("status")})
                 if not stopped.is_set() and text:
-                    spoken = text[:4000] + (" The full answer is in your chat." if len(text)>4000 else "")
+                    from agent_platform.voice_presentation import spoken_text
+                    spoken = spoken_text(text)
+                    if len(spoken)>4000:
+                        spoken=spoken[:4000].rsplit(" ",1)[0]+" The full answer is in your chat."
                     session.say(spoken, allow_interruptions=True, add_to_chat_ctx=False)
             except asyncio.CancelledError:
                 raise
