@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-11-29 — P0 inference recovery and artifact orchestration, first slice
+
+- `api/agent_platform/personal_bridge.py`: Classify known OpenAI-compatible timeout wrappers without using untrusted exception text.
+- `api/agent_platform/first_party_chat.py`: Map exhausted provider failures to incomplete exact-turn checkpoint recovery when readback succeeds.
+- `api/agent_platform/harness.py`: One bounded supervisor inference retry, no tool replay; direct independent artifact publication and distinguish QuickJS from actual computer execution.
+- `api/agent_platform/run_telemetry.py`: Preserve inference termination codes and classify native artifact callbacks separately.
+- `api/tests/test_first_party_agent_stream.py`: Regression tests for timeout checkpoint recovery and bounded model retry; no live provider calls.
+- `api/agent_platform/README.md`, `docs/codebase/IMPLEMENTATION.md`, `docs/codebase/FILE_INDEX.md`, `docs/codebase/CHANGES.md`: Document recovery scope and affected paths. Production verification remains outstanding.
+
 ## 2026-11-29 — V3 live execution and Library lifecycle
 
 - `api/agent_platform/first_party_chat.py`: Project bounded tool dispatch/result events from the exact current human turn, without arguments or tool contents; observe authenticated owner/run-scoped ready artifacts through readback and reconcile late outputs before the terminal stream event. The observer is best-effort and is cancelled at task completion. A returned tool is not evidence of objective success; stream events are not yet durably replayable.

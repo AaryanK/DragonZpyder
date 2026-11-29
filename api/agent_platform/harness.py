@@ -139,6 +139,31 @@ def specialist_specs(models: dict | None = None, search_tools=None) -> list[dict
     return specs
 
 
+def bounded_inference_recovery():
+    """Retry one transient model invocation per graph, never replay tools.
+
+    Reuse the authorized gateway and the original outer execution deadline.
+    Rate limits, budget denials, cancellations and unrelated errors are not retried.
+    """
+    from langchain.agents.middleware import wrap_model_call
+    from .personal_bridge import inference_failure_code
+
+    retried = False
+
+    @wrap_model_call
+    async def retry_provider_failure(request, handler):
+        nonlocal retried
+        try:
+            return await handler(request)
+        except Exception as exc:
+            if retried or inference_failure_code(exc) != "INFERENCE_PROVIDER_UNAVAILABLE":
+                raise
+            retried = True
+            return await handler(request)
+
+    return retry_provider_failure
+
+
 def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthetic_tools=None, delegated_tools=None, computer_run=None, computer_artifacts=None, artifact_tools=None, media_run=None, workflow_tools=None, memory_tools=None, routing_middleware=None, product_surface="dragonzpyder"):
     """Compose real LangChain primitives without making a provider request."""
     virtual_state = StateBackend()
@@ -303,9 +328,9 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
     if artifact_tools:
         if os.getenv("DRAGONZPYDER_AGENT_ARTIFACTS_ENABLED") != "1":
             raise ValueError("Artifact tools disabled")
-        prompt += "\nBound artifact tools operate on selected attachments and authenticated user-owned output storage; only claim delivery from a successful artifact receipt. For straightforward XLSX use create_spreadsheet_artifact with numeric JSON cells and explicit formulas. Do not allocate a VM for a document already supported by native artifact tools. Correct schema errors once, not by repeating the same call."
+        prompt += "\nBound artifact tools operate on selected attachments and authenticated user-owned output storage; only claim delivery from a successful artifact receipt. For straightforward XLSX use create_spreadsheet_artifact with numeric JSON cells and explicit formulas. Do not allocate a VM for a document already supported by native artifact tools. Correct schema errors once, not by repeating the same call. Publish independent requested deliverables as soon as ready, before unrelated computer work. Use create_document_artifact for PDF/DOCX/PPTX, create_spreadsheet_artifact for XLSX and create_text_artifact for CSV/JSON/source files. Successful eval or virtual writes are not publication receipts. Preserve and report delivered files even when another capability fails."
     if not native_computer_tools:
-        prompt += "\nNo real shell or Python environment is bound for this run."
+        prompt += "\nNo real shell or Python environment is bound for this run. QuickJS eval is JavaScript only, not Python or a shell. Do not claim it executed Python or published a downloadable file."
     stress_mode = all(os.getenv(key) == "1" for key in (
         "DRAGONZPYDER_AGENT_STRESS_EVAL_ENABLED",
         "DRAGONZPYDER_AGENT_EVAL_ALLOW_PAID",
@@ -411,6 +436,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             ),
             TodoListMiddleware(),
             stop_repeating_agent,
+            bounded_inference_recovery(),
             *computer_failure_guard,
             *([routing_middleware] if routing_middleware is not None else []),
             *interpreter,
