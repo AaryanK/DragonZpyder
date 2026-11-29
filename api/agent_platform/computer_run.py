@@ -22,7 +22,9 @@ from .computer import AllocationCleanupConfirmed, AllocationCleanupUnconfirmed, 
 
 # Wait only for explicitly rejected reservations, never for a provider
 # operation whose outcome is unknown. Leave time for bootstrap and execution.
-_ADMISSION_WAIT_SECONDS = 30
+# A longer bounded wait allows a concurrent short document inspection to release its slot.
+# The actual grant deadline and execution headroom still take precedence.
+_ADMISSION_WAIT_SECONDS = 60
 _ADMISSION_EXECUTION_HEADROOM_SECONDS = 30
 _ADMISSION_RETRY_INITIAL_SECONDS = 0.5
 _ADMISSION_RETRY_MAX_SECONDS = 3.0
