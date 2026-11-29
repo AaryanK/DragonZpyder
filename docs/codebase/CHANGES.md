@@ -1,5 +1,15 @@
 # Codebase change records
 
+## 2026-11-29 — P2 integration on React V3
+
+- `api/agent_platform/first_party_chat.py`: Advertise automatic ordinary tool support explicitly so mixed-version clients do not send an unsupported request field.
+- `web/frontend/src/workspace-controller.js`: Request automatic compute and media on advertised ledger-backed streaming turns, retaining separate scheduling authority and older backend compatibility.
+- `web/frontend/src/PersonalTemplate.jsx`: Remove manual ordinary tool prerequisites only when the API advertises automatic support; keep scheduled work consent.
+- `web/frontend/tests/native-routing.spec.js`: Assert automatic request field, absence of manual compute/media grants and continued real progress events.
+- `docs/codebase/FILE_INDEX.md`: Document React integration and compatibility.
+- `docs/codebase/IMPLEMENTATION.md`: Preserve React V3 and immutable editor metadata during merge.
+
+
 ## 2026-11-29 — P2 Jev shared OpenRouter credential
 
 - `api/agent_platform/decision_routing.py`: Reuse OPENROUTER_API_KEY and the existing production non-resetting key ceiling; preserve staging paid-test restrictions, pacing, runtime admission and origin-correlated ledger/trace accounting. Normalize native Decisions token fields without fabricating cost.

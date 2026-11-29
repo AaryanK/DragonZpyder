@@ -43,6 +43,10 @@ missing requirements. Missing outputs prevent completed status. This is not
 general intent recognition or semantic content verification. Callback telemetry
 recognizes actual ToolMessage receipts in native LangGraph Command updates.
 
+## P2 React V3 integration
+
+Automatic ordinary tool selection is advertised by the first-party status API. The React workspace controller sends the request field only when supported, and the composer retains explicit scheduling consent. The retired imperative controller stays deleted; generated native artifacts retain immutable editor metadata as well as structural quality receipts. No Android build or live qualification is implied.
+
 ## P2 rendered-image review
 
 The existing media gateway can review image bytes exported from the same

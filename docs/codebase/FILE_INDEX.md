@@ -593,7 +593,7 @@ React source, UI components, runtime context, markdown and voice renderer.
 | [`AccountTemplate.jsx`](../../web/frontend/src/AccountTemplate.jsx) | Navigation hint: AccountTemplate; source behavior not independently reviewed. | Indexed |
 | [`HomeTemplate.jsx`](../../web/frontend/src/HomeTemplate.jsx) | Navigation hint: HomeTemplate; source behavior not independently reviewed. | Indexed |
 | [`NativeMcpCenter.jsx`](../../web/frontend/src/NativeMcpCenter.jsx) | React first-party OAuth MCP connection UI; CSRF-protected requests and opaque selected aliases, never bearer credentials. | Reviewed |
-| [`PersonalTemplate.jsx`](../../web/frontend/src/PersonalTemplate.jsx) | Navigation hint: PersonalTemplate; source behavior not independently reviewed. | Indexed |
+| [`PersonalTemplate.jsx`](../../web/frontend/src/PersonalTemplate.jsx) | React Personal workspace and composer; hides ordinary manual tool prerequisites only on advertised automatic-tool support. | Reviewed source; pending integrated validation |
 | [`VoiceOrb.jsx`](../../web/frontend/src/VoiceOrb.jsx) | React-owned voice interface/lifecycle and artwork renderer integration; visual canvas does not request microphone itself. | Reviewed |
 | [`WorkspaceCenter.jsx`](../../web/frontend/src/WorkspaceCenter.jsx) | React account-scoped workspace center and same-origin API requests; includes native MCP UI. | Reviewed |
 | [`WorkspaceControls.jsx`](../../web/frontend/src/WorkspaceControls.jsx) | Accessible modal focus and progressive-disclosure chat controls, command palette, capture/add menus and desktop install; delegates to existing adapters. | Reviewed |
@@ -603,7 +603,7 @@ React source, UI components, runtime context, markdown and voice renderer.
 | [`markdown.js`](../../web/frontend/src/markdown.js) | Navigation hint: markdown; source behavior not independently reviewed. | Indexed |
 | [`pages.jsx`](../../web/frontend/src/pages.jsx) | React page selection and compatibility-adapter orchestration. | Reviewed |
 | [`runtime.jsx`](../../web/frontend/src/runtime.jsx) | Shared transport, immutable workspace state and request consent. | Reviewed |
-| [`workspace-controller.js`](../../web/frontend/src/workspace-controller.js) | Lifecycle-owned native request orchestration, recovery and compatibility bridges. | Reviewed |
+| [`workspace-controller.js`](../../web/frontend/src/workspace-controller.js) | Lifecycle-owned native request orchestration, recovery and compatibility bridges; automatic ordinary tools on supported backend versions. | Reviewed |
 | [`voice-canvas-renderer.js`](../../web/frontend/src/voice-canvas-renderer.js) | Navigation hint: voice canvas renderer; source behavior not independently reviewed. | Indexed |
 | [`voice-orb.css`](../../web/frontend/src/voice-orb.css) | Stylesheet: voice orb; inspect selectors and importing page. | Indexed |
 | [`workspace-center.css`](../../web/frontend/src/workspace-center.css) | Stylesheet: workspace center; inspect selectors and importing page. | Indexed |
@@ -615,7 +615,7 @@ Browser-level frontend regression specs.
 | File | Purpose / navigation | Evidence |
 | --- | --- | --- |
 | [`chat-editorial.spec.js`](../../web/frontend/tests/chat-editorial.spec.js) | Test target: chat editorial.spec; inspect assertions and fixtures for the exact contract. | Indexed |
-| [`native-routing.spec.js`](../../web/frontend/tests/native-routing.spec.js) | Test target: native routing.spec; inspect assertions and fixtures for the exact contract. | Indexed |
+| [`native-routing.spec.js`](../../web/frontend/tests/native-routing.spec.js) | Test target: native routing.spec; inspect assertions and fixtures for the exact contract. Automatic tool request and progress contract test. | Indexed |
 | [`sso-login-entry.spec.js`](../../web/frontend/tests/sso-login-entry.spec.js) | Test target: sso login entry.spec; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`ui.spec.js`](../../web/frontend/tests/ui.spec.js) | Test target: ui.spec; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`voice-browser-fallback.spec.js`](../../web/frontend/tests/voice-browser-fallback.spec.js) | Test target: voice browser fallback.spec; inspect assertions and fixtures for the exact contract. | Indexed |
