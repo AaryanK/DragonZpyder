@@ -432,12 +432,12 @@ async def chat_stream(payload: ChatInput, request: Request):
             pass
     def encode(event):
         return "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
-    async def observe_artifacts():
+    seen_artifacts = set()
+    async def observe_artifacts(once=False):
         # Independent read-only observer for this authenticated owner's run.
         from . import artifacts
         if not artifacts.enabled():
             return
-        seen = set()
         while True:
             try:
                 async with _conversation_db() as db:
@@ -447,17 +447,19 @@ async def chat_stream(payload: ChatInput, request: Request):
                         user, payload.request_id)
                     for row in rows:
                         fid = row["id"]
-                        if fid in seen:
+                        if fid in seen_artifacts:
                             continue
-                        seen.add(fid)
                         try:
                             info, _ = await artifacts.get(db, owner=user, file_id=fid)
                         except Exception:
                             emit({"type":"artifact_status","id":str(fid),"status":"readback_unconfirmed"})
                         else:
+                            seen_artifacts.add(fid)
                             emit({"type":"artifact_status","artifact":info,"status":"integrity_verified"})
             except Exception:
                 pass
+            if once:
+                return
             await asyncio.sleep(2)
 
     async def events():
@@ -492,6 +494,14 @@ async def chat_stream(payload: ChatInput, request: Request):
         except (Exception, asyncio.CancelledError):
             yield encode({"type":"error","message":"Request outcome unconfirmed; check request status"})
         else:
+            if result.get("artifacts"):
+                # Short final pass catches outputs published immediately before completion.
+                try:
+                    await asyncio.wait_for(observe_artifacts(once=True),timeout=8)
+                except asyncio.TimeoutError:
+                    pass
+                while not queue.empty():
+                    yield encode(queue.get_nowait())
             yield encode({"type":"done","response":result})
     return StreamingResponse(events(), media_type="text/event-stream",
                              headers={"Cache-Control":"no-store","X-Accel-Buffering":"no"})
