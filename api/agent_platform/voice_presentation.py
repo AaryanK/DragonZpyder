@@ -14,3 +14,24 @@ def spoken_text(answer: str) -> str:
     text = re.sub(r"(?m)^\s{0,3}(?:#{1,6}\s+|[-*+]\s+|\d+\.\s+|>\s*)", "", text)
     text = re.sub(r"(\*\*|__|\x60)", "", text)
     return " ".join(text.split()) or _FALLBACK
+
+
+def speech_phrases(answer: str, max_chars: int = 180):
+    """Yield sentence-sized text chunks, preserving all words and punctuation."""
+    text=spoken_text(answer)
+    while text:
+        if len(text)<=max_chars:
+            yield text
+            return
+        candidate=text[:max_chars+1]
+        stops=list(re.finditer(r"[.!?;:](?:\s|$)",candidate))
+        end=stops[-1].start()+1 if stops else candidate.rfind(" ")
+        if end<=0:
+            end=max_chars
+        yield text[:end].rstrip()+" "
+        text=text[end:].lstrip()
+
+
+async def speech_input(answer: str):
+    for phrase in speech_phrases(answer):
+        yield phrase
