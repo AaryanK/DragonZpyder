@@ -695,3 +695,17 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `apps/sandbox_runner/computer_tool.py`: use verified system interpreter with `-I -B -S`; explicitly add root-owned, version-matched installed package directory after seccomp. Probe identical execution argv, actual package imports and socket denial; fixed exit categories 102–105 distinguish directory, missing package, socket and import failures.
 - `apps/sandbox_runner/server.mjs`: build dependencies with the system Python version and validate trusted directories, retain UID/GID drop, no-network policy and mandatory bootstrap.
 - `.github/workflows/scoped-sandbox-runner.yml`: install production package list, run exact launcher as UID/GID 10001, verify isolation and actual Python and shell output.
+
+## 2026-11-29 — P0 admission and durable phase reliability
+
+- `api/agent_platform/computer_admission.py`: production caps outstanding exposure rather than summing estimates for destroyed VMs; original estimates and uncertain holds retained; no billing migration required.
+- `api/agent_platform/computer_run.py`: bound stale reconciliation to three seconds; preserve admission rejection rather than timeout.
+- `api/main.py`: expose effective sandbox exposure mode in admin diagnostics.
+- `web/frontend/src/admin.jsx`: label outstanding exposure separately from daily limits and historical estimates.
+- `api/agent_platform/media_tools.py`: production daily call allowance 60 per modality, staging 12, per-run 4 and provider USD cap unchanged; release exact pending attempt on trusted predispatch denial; log fixed rejection categories.
+- `api/agent_platform/native_workflows.py`: version-2 phase prompt requires exact answer after tool work; whole-answer formatting normalization only; independent artifact checks preserved.
+- `api/tests/test_native_workflows_postgres.py`: version-2 plan regression.
+- `api/tests/test_native_harness_extensions.py`: phase formatting, media count and production admission mode regression.
+- `api/tests/test_shared_artifacts_postgres.py`: exercise destroyed reservation release, unknown holds and nonproduction accounting against PostgreSQL.
+- `docs/codebase/IMPLEMENTATION.md`: describe policy and live verification limits.
+

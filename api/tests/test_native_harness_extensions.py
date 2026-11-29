@@ -324,3 +324,31 @@ def test_sandbox_launch_allowance_preserves_session_hold_and_existing_higher_lim
     assert Decimal(ComputerAdmissionPolicy.from_environment().global_daily_usd)==Decimal("4.00")
     monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","staging")
     assert Decimal(ComputerAdmissionPolicy.from_environment().owner_daily_usd)==Decimal("0.10")
+
+
+def test_exact_phase_answer_does_not_accept_extra_prose():
+    from agent_platform.native_workflows import exact_phase_answer
+    for value in ("PRODUCED-1"," **PRODUCED-1** ","`PRODUCED-1`","```text\nPRODUCED-1\n```"):
+        assert exact_phase_answer(value,"PRODUCED-1")
+    for value in ("not PRODUCED-1","PRODUCED-1 but failed","PRODUCED-2","**PRODUCED-1** and done"):
+        assert not exact_phase_answer(value,"PRODUCED-1")
+
+def test_media_daily_limits_preserve_staging_and_bounded_production(monkeypatch):
+    from agent_platform.media_tools import media_daily_limit
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","staging")
+    assert media_daily_limit()==12
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","production")
+    assert media_daily_limit()==60
+
+
+def test_production_compute_uses_outstanding_exposure_only(monkeypatch):
+    from agent_platform.computer_admission import ComputerAdmissionPolicy
+    for key,value in {
+        "DRAGONZPYDER_COMPUTER_MAX_SESSION_USD":"0.05",
+        "DRAGONZPYDER_COMPUTER_OWNER_DAILY_USD":"0.10",
+        "DRAGONZPYDER_COMPUTER_GLOBAL_DAILY_USD":"0.20",
+    }.items():monkeypatch.setenv(key,value)
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","production")
+    assert ComputerAdmissionPolicy.from_environment().outstanding_only
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","staging")
+    assert not ComputerAdmissionPolicy.from_environment().outstanding_only

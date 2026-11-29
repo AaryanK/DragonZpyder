@@ -2,7 +2,9 @@
 
 These reservations cap operator-approved exposure and concurrency. They do
 not invent actual provider charges or imply Railway enforces a hard lifetime.
-A missing cleanup or cost receipt retains its hold until operator reconciliation.
+Production caps outstanding exposure, not cumulative historical estimates.
+Confirmed destroyed records remain in the ledger for accounting; uncertain
+allocations retain their holds. Nonproduction keeps the daily ceiling.
 """
 from __future__ import annotations
 
@@ -26,6 +28,7 @@ class ComputerAdmissionPolicy:
     global_daily_usd: str
     owner_active: int = 1
     global_active: int = 4
+    outstanding_only: bool = False
 
     @classmethod
     def from_environment(cls):
@@ -42,12 +45,13 @@ class ComputerAdmissionPolicy:
             global_limit=max(global_limit,owner)
         production=os.getenv("RAILWAY_ENVIRONMENT_NAME")=="production"
         return cls(str(one),str(owner),str(global_limit),owner_active=4 if production else 1,
-                   global_active=8 if production else 4)
+                   global_active=8 if production else 4,outstanding_only=production)
 
     def __post_init__(self):
         one, owner, global_limit=map(amount,(self.maximum_session_usd,self.owner_daily_usd,self.global_daily_usd))
         if (one>owner or owner>global_limit or type(self.owner_active) is not int
-                or type(self.global_active) is not int or not 1<=self.owner_active<=self.global_active<=16):
+                or type(self.global_active) is not int or type(self.outstanding_only) is not bool
+                or not 1<=self.owner_active<=self.global_active<=16):
             raise ValueError("Invalid sandbox admission policy")
 
 
@@ -113,11 +117,11 @@ class ComputerAdmission:
                     COUNT(*) FILTER (WHERE owner_id=$1 AND state='uncertain') AS owner_uncertain,
                     COUNT(*) FILTER (WHERE owner_id=$1 AND state='uncertain' AND sandbox_id IS NULL) AS owner_unknown_id,
                     COUNT(*) FILTER (WHERE owner_id=$1 AND state IN ('reserved','active','uncertain')) AS owner_active,
-                    COALESCE(SUM(held_usd) FILTER (WHERE quota_day=(now() AT TIME ZONE 'UTC')::date
+                    COALESCE(SUM(held_usd) FILTER (WHERE (NOT $2::boolean AND quota_day=(now() AT TIME ZONE 'UTC')::date)
                         OR state IN ('reserved','active','uncertain')),0) AS exposure,
                     COALESCE(SUM(held_usd) FILTER (WHERE owner_id=$1 AND
-                        (quota_day=(now() AT TIME ZONE 'UTC')::date OR state IN ('reserved','active','uncertain'))),0) AS owner_exposure
-                    FROM dz_computer_allocations""",self.scope.principal_id)
+                        ((NOT $2::boolean AND quota_day=(now() AT TIME ZONE 'UTC')::date) OR state IN ('reserved','active','uncertain'))),0) AS owner_exposure
+                    FROM dz_computer_allocations""",self.scope.principal_id,self.policy.outstanding_only)
                 hold=amount(self.policy.maximum_session_usd)
                 reason = None
                 if totals["owner_active"]>=self.policy.owner_active:
@@ -150,8 +154,9 @@ class ComputerAdmission:
     async def finish(self, *, attempted, confirmed, sandbox_id):
         if not attempted:
             return
-        # Cleanup confirms termination, not actual USD. Keep the worst-case
-        # daily hold until trusted provider billing reconciliation.
+        # Preserve the original estimate and confirmed lifecycle state.
+        # Production releases the outstanding-exposure slot on destruction;
+        # nonproduction still counts the estimate for the UTC day.
         async with self.db_factory() as db:
             result=await db.fetchval("""UPDATE dz_computer_allocations
                 SET state=$3,sandbox_id=COALESCE(sandbox_id,$4),updated_at=now()

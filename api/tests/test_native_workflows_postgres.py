@@ -123,7 +123,7 @@ def test_native_workflow_commits_and_recovers_exact_phase_without_replay(monkeyp
                     assert row["plan_sha256"]==w.plan_digest(frozen)
                     plan=w.WorkflowPlan.model_validate(frozen)
                     assert plan.workspace_snapshot.paths==["/workspace/report.md"]
-                    assert plan.acceptance_version==1
+                    assert plan.acceptance_version==2
                     assert plan.attachment_ids==[origin_id]
                     assert plan.origin_artifacts[0].filename=="origin.txt"
                     snapshot=await w.load_workspace(db,owner,plan.workspace_snapshot)

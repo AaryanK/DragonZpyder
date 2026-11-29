@@ -460,7 +460,7 @@ async def admin_platform_activity(request: Request, days: int):
         from agent_platform.computer_admission import ComputerAdmissionPolicy
         try:
             policy=ComputerAdmissionPolicy.from_environment()
-            return {"maximum_session_usd":policy.maximum_session_usd,"owner_daily_usd":policy.owner_daily_usd,"global_daily_usd":policy.global_daily_usd}
+            return {"maximum_session_usd":policy.maximum_session_usd,"owner_daily_usd":policy.owner_daily_usd,"global_daily_usd":policy.global_daily_usd,"exposure_mode":"outstanding" if policy.outstanding_only else "utc_daily"}
         except (KeyError,ValueError):
             return {"maximum_session_usd":None,"owner_daily_usd":None,"global_daily_usd":None}
 

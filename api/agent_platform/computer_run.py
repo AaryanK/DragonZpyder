@@ -101,7 +101,13 @@ class ComputerRun:
                         except ComputerAdmissionDenied as denied:
                             if denied.code not in {'owner_concurrency_exhausted','global_concurrency_exhausted','owner_spend_reservation_exhausted','global_spend_reservation_exhausted'} or not hasattr(self._admission,'reconcile_known_stale'):
                                 raise
-                            await asyncio.wait_for(self._admission.reconcile_known_stale(self._transport),timeout=min(30,self._time_left()))
+                            # Cleanup does not release today's financial hold. Avoid
+                            # turning a known admission denial into a 30s timeout.
+                            try:
+                                await asyncio.wait_for(self._admission.reconcile_known_stale(self._transport),timeout=min(3,self._time_left()))
+                            except TimeoutError:
+                                log.warning("DZ_COMPUTER_RECONCILIATION_DEFERRED")
+                                raise denied
                             await asyncio.wait_for(self._admission.reserve(),timeout=self._time_left())
                     self._allocation_attempted = True
                     allocated = await asyncio.wait_for(
