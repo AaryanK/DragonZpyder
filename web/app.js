@@ -1,5 +1,5 @@
 import {ApiError,getCookie,errorDetail,requestJson,workspaceState as state,patchWorkspace,setWorkspaceDraft,clearWorkspaceConsent} from "./frontend/src/runtime.jsx";
-import { createExecutionProgress, publishConversationList, clearTranscript, setTranscriptVisibility, setTranscriptFiles, setTranscriptNotice, addTranscriptRow, publishAttachments } from "./frontend/src/PersonalTemplate.jsx";
+import { createExecutionProgress, clearTranscript, setTranscriptVisibility, setTranscriptFiles, setTranscriptNotice, addTranscriptRow } from "./frontend/src/PersonalTemplate.jsx";
 const $ = (id) => document.getElementById(id);
 const authModal = $("auth-modal");
 const loginError = $("login-error");
@@ -63,7 +63,7 @@ function showAuth(error=""){
 function hideAuth(){patchWorkspace({authError:""});}
 function setSession(session){
   patchWorkspace({session,profile:session?{displayName:session.displayName||"",avatarAvailable:session.avatarAvailable===true}:null});
-  if(!session){patchWorkspace({agentFiles:[],lastRequestId:null,selectedMcpConnections:[],approvals:[]});renderAgentFiles();clearCapabilityConsent();clearTrackedExecution();}
+  if(!session){patchWorkspace({agentFiles:[],lastRequestId:null,selectedMcpConnections:[],approvals:[]});clearCapabilityConsent();clearTrackedExecution();}
   setArchiveMode(state.archiveSelected);
 }
 
@@ -118,7 +118,7 @@ async function bootstrapAuth() {
     if (state.firstParty && state.session.nativeChatEnabled === false) {
       setRuntimeStatus("error", "Signed in · Agent runtime not enabled");
       patchWorkspace({historyState:"unavailable"});
-      renderConversations();
+      
       return;
     }
     setRuntimeStatus("online", "Personal runtime connected");
@@ -206,12 +206,12 @@ requestAnimationFrame(syncComposerClearance);
 
 function clearConversationSelection() {
   if(state.sending)return;
-  patchWorkspace({agentFiles:[]}); renderAgentFiles();
+  patchWorkspace({agentFiles:[]}); 
   clearCapabilityConsent();
   patchWorkspace({selectionVersion:state.selectionVersion+1});
   patchWorkspace({conversationId:null});
   setArchiveMode(false);
-  renderConversations();
+  
   showEmptyState();
   if(window.dragonzpyderMesh?.isActive())window.dragonzpyderMesh.clear();
   messageInput.focus();
@@ -223,14 +223,10 @@ function setArchiveMode(active) {
   syncComposerAction();
 }
 
-function renderConversations(){
-  publishConversationList({items:state.conversations,selected:state.conversationId,archived:state.archiveSelected,status:state.historyState,query:($("conversation-search")?.value||"").trim().toLocaleLowerCase(),open:openConversation});
-}
-
 async function loadConversations({ restoreLatest = false } = {}) {
   const session = state.session;
   patchWorkspace({historyState:"loading"});
-  renderConversations();
+  
   try {
     const rows = await api(state.firstParty
       ? "/dz/v2/personal/conversations" : "/api/personal-agent/conversations", { csrf: false });
@@ -260,7 +256,7 @@ async function loadConversations({ restoreLatest = false } = {}) {
     }
     if (state.session !== session) return;
     patchWorkspace({historyState:"ready"});
-    renderConversations();
+    
     // Initial authentication populates the sidebar but otherwise leaves a
     // blank message pane. Restore the newest authorized Personal conversation.
     // Ordinary post-send refreshes must not change the current selection.
@@ -271,20 +267,20 @@ async function loadConversations({ restoreLatest = false } = {}) {
     if (error instanceof ApiError && error.status === 401) return showAuth();
     if (state.session !== session) return;
     patchWorkspace({historyState:"error"});
-    renderConversations();
+    
     console.warn("Could not load conversations", error);
   }
 }
 
 async function openConversation(id, { archived = false } = {}) {
   if (!id || state.sending || (archived && !state.firstParty)) return;
-  patchWorkspace({agentFiles:[]}); renderAgentFiles();
+  patchWorkspace({agentFiles:[]}); 
   clearCapabilityConsent();
   const version=state.selectionVersion+1;patchWorkspace({selectionVersion:version});
   setArchiveMode(archived);
   if(window.dragonzpyderMesh?.isActive())window.dragonzpyderMesh.disable();
   patchWorkspace({conversationId:id});
-  renderConversations();
+  
   sidebar.classList.remove("open");
   showMessages();
   clearTranscript({visible:true,archived});
@@ -321,7 +317,7 @@ async function openConversation(id, { archived = false } = {}) {
     if(state.firstParty&&Array.isArray(rows.artifacts)&&rows.artifacts.length){
       setTranscriptFiles(rows.artifacts);
     }
-    renderConversations();
+    
     scrollToBottom(true);
   } catch (error) {
     if (version !== state.selectionVersion || !state.session) return;
@@ -338,12 +334,9 @@ function runtimeMessage(result) {
   return String(result.message || result.result?.message || result.output || "No final answer was returned; outcome unconfirmed.");
 }
 
-function renderAgentFiles(){
-  publishAttachments({files:state.firstParty?state.agentFiles:[],busy:state.sending,remove:file=>{
-    if(state.sending)return;
-    patchWorkspace({agentFiles:state.agentFiles.filter(x=>x!==file)});renderAgentFiles();
-  }});
-  syncComposerAction();
+function removeAttachment(file){
+  if(state.sending||state.archiveSelected||!state.session)return;
+  patchWorkspace({agentFiles:state.agentFiles.filter(x=>x!==file)});
 }
 window.dragonzpyderQueueAgentFiles=(files)=>{
   if(!state.firstParty)return false;
@@ -357,7 +350,7 @@ window.dragonzpyderQueueAgentFiles=(files)=>{
     }
     patchWorkspace({agentFiles:[...state.agentFiles,file]});
   }
-  renderAgentFiles();return true;
+  return true;
 };
 
 async function uploadAgentFiles(files){
@@ -540,7 +533,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
     return;
   }
   patchWorkspace({sending:true});
-  renderAgentFiles();
+  
   // The accepted prompt now lives in the conversation, not in the editor.
   // Clear synchronously before awaiting the agent, and preserve unrelated drafts
   // when the request came from a suggestion or voice rather than the composer.
@@ -567,7 +560,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
       if(event.type==="delta"&&typeof event.text==="string"){preview=(preview+event.text).slice(0,16000);pending.update({content:preview});}
       if(event.type==="phase"&&!preview&&typeof event.message==="string")pending.update({content:event.message.slice(0,300)});
     }});
-    if(fromComposer){patchWorkspace({agentFiles:[]});renderAgentFiles();clearCapabilityConsent();}
+    if(fromComposer){patchWorkspace({agentFiles:[]});clearCapabilityConsent();}
     if (result.conversation_id) patchWorkspace({conversationId:String(result.conversation_id)});
     const blocker = result.error_code ? String(result.error_code) : "";
     const text = runtimeMessage(result);
@@ -600,7 +593,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
       autoSizeInput();
     }
     if (error instanceof ApiError && error.code === "execution_outcome_uncertain") {
-      if(fromComposer){patchWorkspace({agentFiles:[]});renderAgentFiles();clearCapabilityConsent();}
+      if(fromComposer){patchWorkspace({agentFiles:[]});clearCapabilityConsent();}
       const stable = error.details?.rfc822_message_id ? ` Stable message identity: ${error.details.rfc822_message_id}.` : "";
       pending.update({content:`Delivery may already have happened. Do not send again until it is reconciled.${stable}`,recovery:state.firstParty&&state.nativeCapabilities.request_ledger_enabled===true?()=>checkRequestRecovery(requestId):null});
     } else if (error instanceof ApiError && error.status === 401) {
@@ -613,7 +606,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
     if (companion) throw error;
   } finally {
     patchWorkspace({sending:false});
-    renderAgentFiles();
+    
     syncHarnessRequestControls();
     autoSizeInput();
     // Focusing the textarea reopens the mobile keyboard over the response.
@@ -878,7 +871,7 @@ async function logout() {
   patchWorkspace({conversations:[]});
   patchWorkspace({historyState:"loading"});
   patchWorkspace({approvals:[]});
-  renderConversations();
+  
   showEmptyState();
   refreshApprovals();
   profileMenu.hidden = true;
@@ -1000,7 +993,6 @@ for (const chip of document.querySelectorAll(".prompt-chip")) {
     } else sendMessage(prompt);
   });
 }
-$("conversation-search")?.addEventListener("input", renderConversations);
 // Ctrl/⌘ K is reserved for the React command palette; New Chat remains a separate action.
 
 $("new-chat").addEventListener("click", clearConversationSelection);
@@ -1030,6 +1022,7 @@ window.addEventListener("online", () => {
 });
 window.addEventListener("offline", () => setRuntimeStatus("error", "Offline"));
 
+patchWorkspace({openConversation,removeAttachment});
 autoSizeInput();
 bootstrapAuth();
 
