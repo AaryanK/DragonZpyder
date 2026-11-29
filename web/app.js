@@ -248,7 +248,13 @@ async function bootstrapAuth() {
     // A failed capability lookup leaves every new capability disabled.
     state.nativeCapabilities = {};
     if(state.firstParty){
-      try{state.nativeCapabilities=await api("/dz/v2/personal/status",{csrf:false});}catch{}
+      try {
+        const capabilities = await api("/dz/v2/personal/status", {csrf:false});
+        // Old servers have no version; unknown versions must not enable optional actions.
+        if (capabilities && (capabilities.client_contract_version === undefined || capabilities.client_contract_version === 1)) {
+          state.nativeCapabilities = Object.fromEntries(Object.entries(capabilities).filter(([key,value]) => key.endsWith("_enabled") && typeof value === "boolean"));
+        }
+      } catch {}
     }
     if(computerConsent) computerConsent.closest("label").hidden = state.nativeCapabilities.computer_enabled!==true;
     if(mediaConsent) mediaConsent.closest("label").hidden=state.nativeCapabilities.media_enabled!==true;
