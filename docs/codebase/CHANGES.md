@@ -1,5 +1,32 @@
 # Codebase change records
 
+## 2026-11-29 — Retire duplicate account controller
+
+- `web/account.js`: Remove superseded imperative account script after React account lifecycle migration.
+- `web/main.py`: Remove legacy account script from production static route allowlist.
+- `web/server.mjs`: Remove matching development static route.
+- `web/tests/test_admin_protection.py`: Preserve exact admin return-path allowlist regression against active React account controller.
+- `web/CODE_MAP.md`: Remove deleted controller from web navigation inventory.
+- `web/frontend/src/README.md`: Identify React account owner.
+- `docs/codebase/FILE_INDEX.md`: Remove retired file and preserve current production inventory.
+- `docs/codebase/IMPLEMENTATION.md`: Document account retirement and outstanding chat/voice adapter boundaries.
+
+Verification: code retirement and tests updated; CI and live account qualification pending.
+
+## 2026-11-29 — P0 stale sandbox recovery
+
+- `api/agent_platform/computer_admission.py`: Atomic stale allocation claim across concurrent reconcilers using PostgreSQL SKIP LOCKED, one row per invocation, original trusted scope reconstruction, and timestamp-fenced destruction receipt. Old reserved/active rows become uncertain rather than free capacity; unknown IDs are resolved only by the owner-scoped inventory path. Global pressure may reclaim stale known IDs. Failed or ambiguous destruction retains its hold; retry after cooldown. No additional provider privilege or scheduler.
+- `api/agent_platform/computer_run.py`: Select internal global recovery on global admission pressure; retain bounded reconciliation and backpressure, no retry of ambiguous allocations.
+- `api/tests/test_shared_artifacts_postgres.py`: Disposable-schema integration regression for overlapping claims, original-owner scope, fresh rows, unknown IDs and unconfirmed destruction; simulated provider, CI pending.
+- `api/tests/test_native_harness_extensions.py`: Assert global pressure selects global recovery rather than owner-only maintenance.
+- `docs/codebase/IMPLEMENTATION.md`, `docs/codebase/FILE_INDEX.md`, `api/agent_platform/CODE_MAP.md`, `apps/sandbox_runner/README.md`: Document recovery boundaries and remaining runner coordination work.
+
+## 2026-11-29 — P0 bounded sandbox capacity backpressure
+
+- `api/agent_platform/computer_run.py`: Wait at most 30 seconds (within the existing run deadline) on definitive pre-allocation capacity rejection with jittered retries of the existing atomic reservation, one stale-reconciliation attempt and fresh authority checks. Outstanding-only exposure can recover; cumulative spend ceilings, duplicate IDs and ambiguous allocation/tool outcomes are not replayed. No new queue or provider limit change.
+- `api/tests/test_native_harness_extensions.py`: Add offline regressions for capacity release, deadline, cumulative exposure rejection, duplicate reservation protection and revoked authority while waiting. Source candidate; CI and live load validation pending.
+- `docs/codebase/IMPLEMENTATION.md`, `docs/codebase/FILE_INDEX.md`, `api/agent_platform/CODE_MAP.md`, `apps/sandbox_runner/README.md`: Document the bounded in-request wait, retained single-runner restriction and remaining durable dispatch work.
+
 ## 2026-11-29 — V3 React transcript ownership and attachment isolation
 
 - `web/frontend/src/PersonalTemplate.jsx`: Native transcript rows, streaming text, safe Markdown, evidence and recovery controls, restored artifacts and native attachment chips are React-owned. Use stable external-store server snapshots and a separate AI Mesh surface. Execution progress is attached to a row rather than a separately mounted DOM root.
