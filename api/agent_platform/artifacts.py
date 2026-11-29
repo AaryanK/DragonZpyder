@@ -95,6 +95,13 @@ async def put(db, *, owner, name, mime, data, direction="upload", run_id=None, a
         raise HTTPException(413,"Artifact size must be 1 byte to 10 MiB")
     if direction not in ("upload","generated") or (direction=="generated" and not isinstance(run_id,UUID)):
         raise ValueError("Invalid artifact provenance")
+    if direction=="generated":
+        import asyncio
+        from .artifact_formats import validate_generated_format
+        try:
+            await asyncio.to_thread(validate_generated_format,name,mime,data)
+        except Exception:
+            raise HTTPException(422,"Generated artifact format invalid") from None
     digest=hashlib.sha256(data).hexdigest()
     if artifact_id is not None and (direction != "generated" or not isinstance(artifact_id,UUID)):
         raise ValueError("Invalid generated artifact identity")
