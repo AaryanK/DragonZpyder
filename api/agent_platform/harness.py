@@ -140,6 +140,17 @@ def specialist_specs(models: dict | None = None, search_tools=None) -> list[dict
     return specs
 
 
+def compact_duplicate_research():
+    """Compact exact duplicate source responses for inference only."""
+    from langchain.agents.middleware import wrap_model_call
+    from .progress_guard import compact_research_messages
+    @wrap_model_call
+    async def compact(request, handler):
+        messages = compact_research_messages(request.messages)
+        return await handler(request.override(messages=messages))
+    return compact
+
+
 def bounded_inference_recovery():
     """Retry one transient model invocation per graph, never replay tools.
 
@@ -437,6 +448,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             ),
             TodoListMiddleware(),
             stop_repeating_agent,
+            compact_duplicate_research(),
             *([bounded_inference_recovery()] if routing_middleware is None and os.getenv("DRAGONZPYDER_AGENT_USE_GATEWAY") == "1" else []),
             *computer_failure_guard,
             *([routing_middleware] if routing_middleware is not None else []),

@@ -7,6 +7,7 @@ are not independent outcome receipts or authoritative billing records.
 from __future__ import annotations
 
 from collections import Counter
+from hashlib import sha256
 from threading import Lock
 from time import monotonic_ns
 
@@ -16,13 +17,13 @@ from .tool_outcomes import tool_outcome
 
 _MAX_ACTIVE = 256
 _NATIVE = frozenset({"ls","read_file","write_file","edit_file","glob","grep",
-                     "write_todos","task","eval","web_search",
+                     "write_todos","task","eval","web_search","web_fetch",
                      "check_quadratic_gradient_step","check_trilinear_interpolation"})
 _REASONS = frozenset({"graph_recursion_limit","model_call_limit","tool_call_limit",
                       "execution_deadline","repeated_tool_cycle","external_approval_required",
                       "external_outcome_unconfirmed","inference_limit_reached","inference_provider_unavailable",
                       "inference_output_limit_reached","inference_tool_selection_rejected",
-                      "no_progress","turn_limit","cancelled","workflow_not_confirmed","workflow_not_scheduled","workflow_outcome_unconfirmed","artifact_not_delivered","artifact_requirements_unmet","media_not_delivered"})
+                      "no_progress","turn_limit","cancelled","workflow_not_confirmed","workflow_not_scheduled","workflow_outcome_unconfirmed","artifact_not_delivered","artifact_requirements_unmet","media_not_delivered","execution_requirements_unmet","research_evidence_missing"})
 
 
 def tool_family(name):
@@ -55,6 +56,8 @@ class RunTelemetry(BaseCallbackHandler):
         self._output_tokens=0
         self._missing_usage=0
         self._overflow=False
+        self._snippet_sources=set()
+        self._direct_sources=set()
 
     def _start(self,run_id,kind,family):
         with self._lock:
@@ -131,7 +134,24 @@ class RunTelemetry(BaseCallbackHandler):
                 if (isinstance(messages, list) and len(messages) == 1
                         and isinstance(messages[0], ToolMessage)):
                     outcome = tool_outcome(messages[0])
+        if outcome=="returned" and getattr(output,"name",None) in {"web_search","web_fetch"}:
+            from .execution_contract import research_receipt
+            snippets, reads = research_receipt(output)
+            with self._lock:
+                # Hash identifiers in memory only; never export source URLs or
+                # snippets through telemetry. Cap aggregate observation size.
+                for target,values in ((self._snippet_sources,snippets),(self._direct_sources,reads)):
+                    for value in values:
+                        if len(target)<200:
+                            target.add(sha256(value.encode()).digest())
         self._finish(run_id,outcome)
+
+    def research_evidence(self):
+        with self._lock:
+            return {"snippet_sources":len(self._snippet_sources),
+                    "direct_sources":len(self._direct_sources),
+                    "unique_sources":len(self._snippet_sources | self._direct_sources),
+                    "semantic_claims_verified":False}
 
     def on_tool_error(self,error,*,run_id,**kwargs):
         self._finish(run_id,"failed")

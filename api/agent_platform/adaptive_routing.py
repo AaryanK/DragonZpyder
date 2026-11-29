@@ -88,7 +88,7 @@ def recovery_middleware(*, initial_model, reasoning_model, max_escalations=1):
         failures=sum(recoverable_failure(m) for m in messages if getattr(m,"type",None)=="tool")
         # Middleware is created once per graph/request, never shared across
         # users. The escalation is sticky even if upstream compacts messages.
-        if failures>=2 and max_escalations==1 and reasoning_model is not initial_model:
+        if failures>=2 and not retried and max_escalations==1 and reasoning_model is not initial_model:
             escalated=True
         selected = request.override(model=reasoning_model) if escalated else request
         try:

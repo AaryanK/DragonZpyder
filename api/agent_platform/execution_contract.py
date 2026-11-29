@@ -127,3 +127,65 @@ def artifact_delivery_evidence(requirements: list[dict], verified_files: list[di
     verified = [req for req in requirements if any(artifact_matches(req, file) for file in verified_files)]
     return {"expected": requirements, "verified": verified,
             "missing": [req for req in requirements if req not in verified]}
+
+
+# Narrow explicit execution-method requirements. A tool receipt establishes
+# protocol execution, not semantic correctness or an arbitrary external effect.
+_EXECUTION_METHODS = {
+    "python_execution": (r"(?:run|execute)\s+(?:the\s+|this\s+|actual\s+|real\s+)?python\b", "computer_python"),
+    "shell_execution": (r"(?:run|execute)\s+(?:a\s+|the\s+|this\s+|actual\s+|real\s+)?(?:shell|terminal)\s+(?:command|script)\b", "computer_shell"),
+    "audio_transcription": (r"transcribe\s+(?:the\s+|this\s+|an?\s+)?(?:audio|recording|speech)\b", "transcribe_audio"),
+    "speech_generation": (r"generate\s+(?:an?\s+|the\s+)?(?:speech|audio narration|voice recording)\b", "generate_speech"),
+    "image_generation": (r"generate\s+(?:an?\s+|the\s+)?image\b", "generate_image"),
+    "workflow_schedule": (r"schedule\s+(?:an?\s+|the\s+|this\s+)?(?:workflow|recurring task)\b", "schedule_workflow"),
+    "web_retrieval": (r"(?:search|browse)\s+(?:the\s+)?(?:web|internet)\b", "web_search"),
+}
+
+
+def explicit_execution_requirements(prompt: str) -> dict[str, str]:
+    if not isinstance(prompt, str):
+        return {}
+    clause = re.split(r"[.!?\n]", prompt, maxsplit=1)[0]
+    if re.search(r"\b(?:not|never|without|instead of)\b", clause, re.I):
+        return {}
+    return {name:tool for name,(pattern,tool) in _EXECUTION_METHODS.items()
+            if re.match(_PREFIX + pattern, clause, re.I)}
+
+
+def execution_method_evidence(prompt: str, successful_tools: list[str]) -> dict:
+    expected = explicit_execution_requirements(prompt)
+    observed = [name for name,tool in expected.items() if tool in successful_tools]
+    return {"expected":list(expected), "observed":observed,
+            "missing":[name for name in expected if name not in observed],
+            "semantic_objective_verified":False}
+
+
+def research_receipt(message) -> tuple[set[str], set[str]]:
+    """Extract source identifiers from actual web tool envelopes only."""
+    import json
+    from .tool_outcomes import tool_outcome
+    from .web_research import safe_source_url
+    name = getattr(message,"name",None)
+    if name not in {"web_search","web_fetch"} or tool_outcome(message)!="returned":
+        return set(),set()
+    raw = getattr(message,"content",None)
+    if not isinstance(raw,str) or len(raw)>100_000:
+        return set(),set()
+    try:
+        payload=json.loads(raw)
+    except (ValueError,RecursionError):
+        return set(),set()
+    if not isinstance(payload,dict):
+        return set(),set()
+    snippets, reads = set(),set()
+    for item in payload.get("results",[]) if isinstance(payload.get("results"),list) else []:
+        if isinstance(item,dict) and safe_source_url(item.get("url")) and isinstance(item.get("snippet"),str) and item["snippet"].strip():
+            snippets.add(item["url"])
+    source_reads = [payload] if name=="web_fetch" else payload.get("source_reads",[])
+    for item in source_reads if isinstance(source_reads,list) else []:
+        if (isinstance(item,dict) and item.get("ok") is True and safe_source_url(item.get("url"))
+                and isinstance(item.get("text"),str) and item["text"].strip()
+                and isinstance(item.get("source_sha256"),str)
+                and re.fullmatch(r"[0-9a-f]{64}",item["source_sha256"])):
+            reads.add(item["url"])
+    return snippets,reads

@@ -209,3 +209,27 @@ def bounded_finalization(limit: int):
             # graph dispatch; force a text-only synthesis from existing state.
             return await handler(request.override(tool_choice="none"))
     return finalize_or_repair
+
+
+def compact_research_messages(messages):
+    """Remove repeated identical large web receipts only from a model view.
+
+    The first complete copy and tool-call IDs remain present; no checkpoint
+    messages, tool actions, or different evidence are removed. No paid summary.
+    """
+    seen=set()
+    result=[]
+    for message in messages:
+        content=getattr(message,"content",None)
+        name=getattr(message,"name",None)
+        if (getattr(message,"type",None)=="tool" and name in {"web_search","web_fetch"}
+                and getattr(message,"status",None)=="success"
+                and isinstance(content,str) and len(content)>2000):
+            key=(name,hashlib.sha256(content.encode()).hexdigest())
+            if key in seen:
+                message=message.model_copy(update={"content":
+                    "Identical web result already present in an earlier tool message in this model context. Reuse that complete result; no new evidence."})
+            else:
+                seen.add(key)
+        result.append(message)
+    return result

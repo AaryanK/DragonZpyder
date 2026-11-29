@@ -398,7 +398,8 @@ async def operly_personal_run(
     except Exception as error:
         reason = controlled_termination_reason(error)
         failure_code = inference_failure_code(error) if not reason else None
-        if failure_code == "INFERENCE_LIMIT_REACHED":
+        if failure_code in {"INFERENCE_LIMIT_REACHED","INFERENCE_PROVIDER_UNAVAILABLE"}:
+            recovered_reason = ("inference_limit_reached" if failure_code=="INFERENCE_LIMIT_REACHED" else "inference_provider_unavailable")
             # Do not silently retry an upstream 429, recreate the model call,
             # or replay authorized MCP actions. Report a paused run ONLY when
             # its new turn was actually recorded in PostgreSQL.
@@ -408,19 +409,19 @@ async def operly_personal_run(
                     previous_checkpoint, checkpoint, instruction
                 ):
                     report = summarize_checkpoint_evidence(
-                        checkpoint.values, termination_reason="inference_limit_reached"
+                        checkpoint.values, termination_reason=recovered_reason
                     )
                 else:
                     raise HTTPException(503, detail={
                         "code": failure_code,
-                        "message": "Inference quota reached; current turn not checkpointed.",
+                        "message": "Inference stopped; current turn not checkpointed.",
                     })
             except HTTPException:
                 raise
             except Exception:
                 raise HTTPException(503, detail={
                     "code": failure_code,
-                    "message": "Inference quota reached; checkpoint unavailable.",
+                    "message": "Inference stopped; checkpoint unavailable.",
                 }) from error
         elif not reason:
             if failure_code:

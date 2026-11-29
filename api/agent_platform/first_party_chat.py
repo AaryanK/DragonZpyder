@@ -1013,6 +1013,16 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                             ". Any published files are listed separately.")
         if emit is not None:
             emit({"type":"reset"})
+    research = run_telemetry.research_evidence()
+    methods = report.get("execution_methods", {})
+    if ("web_retrieval" in methods.get("expected",[]) and research["unique_sources"]==0
+            and not any(report.get("research_evidence",{}).get(k,0) for k in ("snippet_sources","direct_sources"))
+            and report["status"]=="completed"):
+        report["status"]="incomplete"
+        report["termination_reason"]="research_evidence_missing"
+        report["answer"]="No usable source evidence was observed for the requested web retrieval. The requested research is not verified."
+        if emit is not None:
+            emit({"type":"reset"})
     usage_evidence = None
     try:
         from usage_ledger import ledger
@@ -1030,6 +1040,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         "artifacts": generated,
         "artifact_delivery": delivery,
         "provider_usage_evidence": usage_evidence,
+        "execution_methods": methods,
+        "research_evidence": research,
         "workflow":workflow,
         "computer_cleanup_confirmed": computer_run.cleanup_confirmed if computer_run else None,
         "computer_failure_code": computer_run.failure_code if computer_run else None,
