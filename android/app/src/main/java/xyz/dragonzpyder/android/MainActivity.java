@@ -344,7 +344,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             public void dictate(){MainActivity.this.dictate();}
             public void send(){MainActivity.this.send();}
             public void stop(){if(!activeRequestId.isEmpty())cancelActiveAgent();else{api.cancelStream();setStatus("Stopping reply…");}}
-            public void removeAttachment(){if(!busy){attachment=null;agentAttachments.clear();refreshAttachmentTray();}}
+            public void removeAttachment(){if(!busy&&activeRequestId.isEmpty()){attachment=null;attachmentName="";agentAttachments.clear();refreshAttachmentTray();}}
             public void copy(String value){android.content.ClipboardManager cb=(android.content.ClipboardManager)getSystemService(Context.CLIPBOARD_SERVICE);cb.setPrimaryClip(android.content.ClipData.newPlainText("DragonZpyder",value));}
             public void speak(String value){if(speechReady)tts.speak(value,TextToSpeech.QUEUE_FLUSH,null,"response");else setStatus("Speech engine unavailable");}
         });
@@ -496,6 +496,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             ArrayList<NativeChatView.AttachmentPreview> uploaded=new ArrayList<>();
             for(android.net.Uri uri:uris){
                 if(!binding.equals(api.pendingRequestBinding()))break;
+                final int ordinal=uploaded.size()+failed.size()+1;
+                runOnUiThread(()->{if(!isDestroyed()&&signedIn&&binding.equals(api.pendingRequestBinding()))setStatus("Uploading file "+ordinal+" of "+uris.size()+"…");});
                 try{uploaded.add(fileRepository.uploadPreview(uri));}
                 catch(Exception error){failed.add("File "+(uploaded.size()+failed.size()+1));if(error instanceof DragonApi.ApiError&&((DragonApi.ApiError)error).status==401)throw error;}
             }
