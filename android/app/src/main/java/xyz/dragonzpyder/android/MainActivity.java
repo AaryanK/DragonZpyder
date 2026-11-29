@@ -424,6 +424,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         gap(accountPage,14);LinearLayout release=accountCard();sectionLabel(release,"05 / APPLICATION");release.addView(heading("App updates",21));
         try{release.addView(text("Version "+getPackageManager().getPackageInfo(getPackageName(),0).versionName,13,MUTED));}catch(Exception ignored){}
         release.addView(text(AppUpdate.fromPlay(this)?"Updates are managed by Google Play.":"Automatically checks for signed releases. Android confirms installation.",13,MUTED));
+        if(!AppUpdate.fromPlay(this)){
+            Switch auto=new Switch(this);auto.setText("Automatically download on unmetered networks");auto.setTextColor(TEXT);auto.setChecked(getPreferences(MODE_PRIVATE).getBoolean("auto_update_download",false));
+            auto.setOnCheckedChangeListener((v,enabled)->getPreferences(MODE_PRIVATE).edit().putBoolean("auto_update_download",enabled).apply());release.addView(auto);
+        }
         release.addView(button("Check for updates",()->checkAppUpdate(true)));
         gap(accountPage,14);accountPage.addView(button("Manage connections & tools",this::showConnections));gap(accountPage,14);Button out=button("Sign out",this::confirmSignOut);out.setTextColor(dark?0xffffa59a:0xffb6382b);accountPage.addView(out);gap(accountPage,10);accountPage.addView(text("Signs out this device and clears its local conversation view. Your server conversations are retained.",12,MUTED));
     }
@@ -1186,11 +1190,18 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 if(candidate==null){if(manual)setStatus(error==null?"No newer compatible release.":"Release check unavailable.");return;}
                 availableUpdate=candidate;verifiedUpdate=null;
                 if(busy||nativeVoice!=null||!getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))return;
+                if(!manual&&getPreferences(MODE_PRIVATE).getBoolean("auto_update_download",false)&&unmeteredNetwork()){downloadUpdate(candidate);return;}
                 alert().setTitle("DragonZpyder "+candidate.version+" available")
                     .setMessage("Download the signed "+candidate.abi+" update ("+String.format(Locale.ROOT,"%.1f",candidate.size/1048576.0)+" MB). Your account and conversations are retained if the signing certificate matches. Android will confirm installation.")
                     .setNegativeButton("Later",null).setPositiveButton("Download update",(d,i)->downloadUpdate(candidate)).show();
             });
         });
+    }
+    private boolean unmeteredNetwork(){
+        android.net.ConnectivityManager cm=(android.net.ConnectivityManager)getSystemService(Context.CONNECTIVITY_SERVICE);
+        if(cm==null)return false;
+        android.net.NetworkCapabilities caps=cm.getNetworkCapabilities(cm.getActiveNetwork());
+        return caps!=null&&caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)&&caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
     }
     private void downloadUpdate(AppUpdate candidate){
         if(updateDownloading||isDestroyed())return;updateDownloading=true;setStatus("Downloading verified update…");
