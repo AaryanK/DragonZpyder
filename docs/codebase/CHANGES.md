@@ -607,3 +607,5 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `api/tests/test_harness_tool_acceptance.py`: Check bootstrap known-ID cleanup and no replay.
 - `api/tests/test_shared_artifacts.py`: Check typed spreadsheet schema and numeric cell verification.
 - `api/tests/test_native_harness_extensions.py`: Check typed workflow plan validation.
+
+- `.github/workflows/scoped-sandbox-runner.yml`: Provision the production application interpreter path in CI, so the mandatory two-interpreter offline probe tests both interpreters rather than failing because the test fixture is absent.
