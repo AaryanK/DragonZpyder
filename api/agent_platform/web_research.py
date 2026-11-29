@@ -278,9 +278,9 @@ def rank_sources(query: str, results: list[dict]) -> tuple[list[dict], list[dict
 
 def research_variants(query: str) -> list[str]:
     # Preserve original meaning and any explicit historical period.
-    tokens = re.findall(r"[^\W_]+", query)
+    tokens = query.split()
     focused = " ".join(t for t in tokens if t.casefold() not in
-                       {"what", "is", "are", "the", "search", "web", "find", "about"})
+                       {"what", "is", "are", "the", "search", "web", "find", "about", "latest", "recent", "current", "breaking", "news"} )
     return list(dict.fromkeys(q for q in (query, focused) if 3 <= len(q) <= 240))
 
 
@@ -292,6 +292,7 @@ async def research_sources(query: str, *, provider: str, limit: int) -> dict:
         providers.append("brave")
     if os.getenv("DRAGONZPYDER_SEARXNG_ORIGIN") and "searxng" not in providers:
         providers.append("searxng")
+    query = normalize_query(query)
     variants = research_variants(query)
     attempts, rejected, selected = [], [], {}
     candidates = [(primary, q) for q in variants[:2]]
@@ -333,7 +334,7 @@ async def web_search(query: str) -> str:
         return json.dumps({"error": "Web search is disabled in this agent environment"})
     provider = os.getenv("DRAGONZPYDER_AGENT_SEARCH_PROVIDER", "auto")
     try:
-        report = await research_sources(query, provider=provider, limit=3)
+        report = await research_sources(query, provider=provider, limit=5)
     except (SearchUnavailable, ValueError):
         return json.dumps({"error": "Web search unavailable; do not invent sources"})
     return json.dumps(report, ensure_ascii=False, separators=(",", ":"))
