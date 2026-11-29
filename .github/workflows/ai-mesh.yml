@@ -2,9 +2,9 @@ name: DragonZpyder AI Mesh tests
 on:
   push:
     branches: [codex/consolidate-dragonzpyder-web]
-    paths: [web/mesh-server.mjs, web/mesh.js, web/server.mjs, web/app.js, web/package.json, "web/tests/**", ".github/workflows/ai-mesh.yml"]
+    paths: [web/mesh-server.mjs, web/mesh.js, web/server.mjs, web/frontend/src/workspace-controller.js, web/frontend/src/runtime.jsx, web/package.json, "web/tests/**", ".github/workflows/ai-mesh.yml"]
   pull_request:
-    paths: [web/mesh-server.mjs, web/mesh.js, web/server.mjs, web/app.js, web/package.json, "web/tests/**"]
+    paths: [web/mesh-server.mjs, web/mesh.js, web/server.mjs, web/frontend/src/workspace-controller.js, web/frontend/src/runtime.jsx, web/package.json, "web/tests/**"]
 jobs:
   node-tests:
     runs-on: ubuntu-latest
