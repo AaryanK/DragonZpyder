@@ -191,3 +191,28 @@ def test_bounded_inference_recovery_does_not_replay_tools(failure, expected_call
         with pytest.raises(type(error)):
             asyncio.run(middleware.awrap_model_call(request, handler))
     assert len(calls) == expected_calls
+
+
+def test_explicit_artifact_contract_requires_verified_current_run_outputs():
+    from agent_platform.execution_contract import (
+        explicit_artifact_requirements, artifact_delivery_evidence,
+    )
+    prompt = """Create and deliver the following eight downloadable files:
+1. **NovaTech_Report.pdf** — report
+2. **NovaTech_Report.docx** — Word
+3. **NovaTech_Financials.xlsx** — workbook
+4. **NovaTech_Presentation.pptx** — slides
+5. **NovaTech_Data.csv** — dataset
+6. **NovaTech_Data.json** — JSON
+7. **NovaTech_Chart.png** — chart
+8. **NovaTech_Analysis.py** — script
+"""
+    requirements = explicit_artifact_requirements(prompt)
+    assert len(requirements) == 8
+    assert len(artifact_delivery_evidence(requirements, [])["missing"]) == 8
+    evidence = artifact_delivery_evidence(requirements, [{"filename":"NovaTech_Report.pdf"}])
+    assert len(evidence["verified"]) == 1 and len(evidence["missing"]) == 7
+    assert explicit_artifact_requirements("make like around 2000 words and into a well formatted pdf") == [{"format":"pdf"}]
+    assert explicit_artifact_requirements("Explain what a PDF is") == []
+    assert explicit_artifact_requirements("Do not create a PDF") == []
+    assert explicit_artifact_requirements("Create a report about PDF compression") == []

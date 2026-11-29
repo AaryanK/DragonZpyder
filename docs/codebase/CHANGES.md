@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-11-29 — Explicit artifact delivery and native callback receipts
+
+- `api/agent_platform/execution_contract.py`: Conservative explicit named-output and direct-format requirements; compare only verified current-run artifacts.
+- `api/agent_platform/first_party_chat.py`: Bounded owner/run-scoped readback; structured artifact_delivery evidence and incomplete status when explicit outputs are missing.
+- `api/agent_platform/run_telemetry.py`: Preserve missing-artifact termination code and actual ToolMessage receipts within native LangGraph Command updates.
+- `api/tests/test_first_party_agent_stream.py`, `api/tests/test_progress_guard.py`: Cover explicit deliverables and Command receipts.
+- `api/agent_platform/README.md`, `docs/codebase/IMPLEMENTATION.md`, `docs/codebase/FILE_INDEX.md`, `docs/codebase/CHANGES.md`: Describe the implementation and boundaries. General semantic verification and production qualification remain outstanding.
+
 ## 2026-11-29 — P0 inference recovery and artifact orchestration, first slice
 
 - `api/agent_platform/personal_bridge.py`: Classify known OpenAI-compatible timeout wrappers without using untrusted exception text.

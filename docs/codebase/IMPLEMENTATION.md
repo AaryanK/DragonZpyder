@@ -26,6 +26,15 @@ React page / compatibility controller (web/app.js)
 
 Start at [first_party_chat.py](../../api/agent_platform/first_party_chat.py): `ChatInput`, `_owner`, `_require_conversation`, `_fingerprint`, `_chat_owned`, `_execute_chat`, `_invoke_cancellable`, `_stream_agent`. Exposed route decorators cover status/session, goals, conversation messages, request status/cancel, chat and chat/stream. Ledger enablement and checkpoint availability are distinct gates. [request ledger migration](../../api/agent_platform/migrations/20261125_first_party_request_ledger.sql) and [ledger tests](../../api/tests/test_first_party_request_ledger.py) are the next stops. [personal_history_http.py](../../api/agent_platform/personal_history_http.py) is the separate history surface; inspect it for archived history changes. Do not route new Personal work through legacy Operly authentication merely because compatibility paths remain.
 
+## Explicit artifact delivery evidence
+
+First-party chat derives a limited contract from explicit named downloadable
+output lists or direct format requests. Terminal readback authenticates matching
+ready artifacts for the current request and records expected, verified and
+missing requirements. Missing outputs prevent completed status. This is not
+general intent recognition or semantic content verification. Callback telemetry
+recognizes actual ToolMessage receipts in native LangGraph Command updates.
+
 ## Inference failure recovery
 
 The supervisor middleware may retry a classified transient provider invocation

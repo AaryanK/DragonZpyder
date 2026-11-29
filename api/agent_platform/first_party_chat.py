@@ -976,13 +976,46 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         report["answer"]="Native computer execution was blocked or could not be confirmed ("+computer_run.failure_code+"). Any completed output is listed separately; do not treat this as successful execution."
         if emit is not None:
             emit({"type":"reset"})
+    from .execution_contract import (
+        explicit_artifact_requirements, artifact_matches, artifact_delivery_evidence,
+    )
+    requirements = explicit_artifact_requirements(payload.message)
+    verified_outputs = []
     generated = []
     if artifact_tools:
         async with _conversation_db() as db:
             files = await db.fetch("SELECT id,filename,content_type,byte_count,sha256,direction FROM dz_agent_artifacts WHERE owner_id=$1 AND run_id=$2 AND direction=\'generated\' AND storage_state='ready' ORDER BY created_at",user,artifact_run)
             generated = [artifacts.metadata(row) for row in files]
+            if requirements:
+                # Check actual downloadable bytes, not model prose or a row alone.
+                # Readback remains owner/run scoped; bound reconciliation latency.
+                try:
+                    async with asyncio.timeout(10):
+                        for info in generated:
+                            if not any(artifact_matches(req, info) for req in requirements):
+                                continue
+                            try:
+                                checked, _ = await artifacts.get(db, owner=user, file_id=UUID(info["id"]))
+                            except Exception:
+                                continue
+                            if checked == info:
+                                verified_outputs.append(checked)
+                except TimeoutError:
+                    pass
+    delivery = artifact_delivery_evidence(requirements, verified_outputs)
+    if delivery["missing"] and report["status"] == "completed":
+        report["status"] = "incomplete"
+        report["termination_reason"] = "artifact_requirements_unmet"
+        missing = ", ".join(req.get("filename", req.get("format", "file"))
+                            for req in delivery["missing"])
+        report["answer"] = ("Requested downloadable output was not fully verified. "
+                            "Missing or unconfirmed: " + missing +
+                            ". Any published files are listed separately.")
+        if emit is not None:
+            emit({"type":"reset"})
     return {
         "artifacts": generated,
+        "artifact_delivery": delivery,
         "workflow":workflow,
         "computer_cleanup_confirmed": computer_run.cleanup_confirmed if computer_run else None,
         "computer_failure_code": computer_run.failure_code if computer_run else None,

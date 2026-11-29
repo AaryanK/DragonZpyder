@@ -8,6 +8,13 @@ authorization, approvals and workspace-specific capabilities.**
 
 The original integration slice below was staging-only. Later first-party chat, voice, identity, MCP and goal paths exist in source; verify current deployment and gates rather than inferring rollout from these historical notes.
 
+## Explicit artifact delivery
+
+Explicit named downloadable output lists and direct format requests are checked
+against independently read-back current-run artifacts. This limited guard
+prevents a tool-free completion claim for covered requests; it does not establish
+semantic content correctness or production readiness.
+
 ## Inference recovery and artifact orchestration
 
 The supervisor retries a classified transient provider failure at most once per

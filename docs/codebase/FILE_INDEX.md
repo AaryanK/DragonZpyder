@@ -93,7 +93,7 @@ Shared harness, runtime, capabilities, MCP, bridges, scheduling, budgets, memory
 | [`delegation_trace.py`](../../api/agent_platform/delegation_trace.py) | Privacy-minimal LangChain callback measuring task invocation and overlap without prompts or outputs. | Reviewed |
 | [`eval_runner.py`](../../api/agent_platform/eval_runner.py) | Navigation hint: eval runner; source behavior not independently reviewed. | Indexed |
 | [`evaluation.py`](../../api/agent_platform/evaluation.py) | Navigation hint: evaluation; source behavior not independently reviewed. | Indexed |
-| [`first_party_chat.py`](../../api/agent_platform/first_party_chat.py) | First-party Personal HTTP session, conversations, chat, streaming, request ledger, goal lookup and cancellation; resolves owner before execution and binds managed MCP tools. Recovers incomplete exact-turn evidence after classified provider failure. | Reviewed |
+| [`first_party_chat.py`](../../api/agent_platform/first_party_chat.py) | First-party Personal HTTP session, conversations, chat, streaming, request ledger, goal lookup and cancellation; resolves owner before execution and binds managed MCP tools. Recovers incomplete exact-turn evidence after classified provider failure. Verify explicit requested artifacts through owner-scoped readback. | Reviewed |
 | [`first_party_voice.py`](../../api/agent_platform/first_party_voice.py) | Opt-in audio-only WebRTC start/end and expired-session cleanup; durable reservations, no embedded provider key or agent tools. | Reviewed |
 | [`frontier_batch.py`](../../api/agent_platform/frontier_batch.py) | Navigation hint: frontier batch; source behavior not independently reviewed. | Indexed |
 | [`frontier_stress.py`](../../api/agent_platform/frontier_stress.py) | Navigation hint: frontier stress; source behavior not independently reviewed. | Indexed |
@@ -144,7 +144,6 @@ Shared harness, runtime, capabilities, MCP, bridges, scheduling, budgets, memory
 | [`web_research.py`](../../api/agent_platform/web_research.py) | Bounded provider-specific search, query/excerpt normalization and source URL safety; external text untrusted. | Reviewed |
 | [`worker.py`](../../api/agent_platform/worker.py) | Hatchet worker startup and conditional workflow registration; registration alone does not schedule work. | Reviewed |
 | [`workspace_bridge.py`](../../api/agent_platform/workspace_bridge.py) | Signed Operly workspace delegation bridge; scoped MCP bearer excluded from model context. | Reviewed |
-| [`run_telemetry.py`](../../api/agent_platform/run_telemetry.py) | Classifies artifact callbacks and provider termination reasons. | Reviewed |
 
 ## api/agent_platform/benchmarks
 
@@ -291,7 +290,7 @@ Backend contracts, regressions, PostgreSQL integration, and explicitly gated liv
 | [`test_budget_reservations.py`](../../api/tests/test_budget_reservations.py) | Test target: budget reservations; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_capability_hub.py`](../../api/tests/test_capability_hub.py) | Test target: capability hub; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_fastapi_gateway.py`](../../api/tests/test_fastapi_gateway.py) | Test target: fastapi gateway; inspect assertions and fixtures for the exact contract. | Indexed |
-| [`test_first_party_agent_stream.py`](../../api/tests/test_first_party_agent_stream.py) | Test target: first party agent stream; inspect assertions and fixtures for the exact contract. Covers bounded model retries and provider-timeout checkpoint recovery. | Indexed |
+| [`test_first_party_agent_stream.py`](../../api/tests/test_first_party_agent_stream.py) | Test target: first party agent stream; inspect assertions and fixtures for the exact contract. Covers bounded model retries and provider-timeout checkpoint recovery. Tests explicit artifact obligations. | Indexed |
 | [`test_first_party_chat.py`](../../api/tests/test_first_party_chat.py) | Test target: first party chat; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_first_party_goal_management.py`](../../api/tests/test_first_party_goal_management.py) | Test target: first party goal management; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_first_party_request_ledger.py`](../../api/tests/test_first_party_request_ledger.py) | Test target: first party request ledger; inspect assertions and fixtures for the exact contract. | Indexed |
@@ -372,7 +371,7 @@ Backend contracts, regressions, PostgreSQL integration, and explicitly gated liv
 | [`test_personal_mcp_wake.py`](../../api/tests/test_personal_mcp_wake.py) | Test target: personal mcp wake; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_personal_mcp_wake_postgres.py`](../../api/tests/test_personal_mcp_wake_postgres.py) | Test target: personal mcp wake postgres; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_personal_quota_checkpoint.py`](../../api/tests/test_personal_quota_checkpoint.py) | Test target: personal quota checkpoint; inspect assertions and fixtures for the exact contract. | Indexed |
-| [`test_progress_guard.py`](../../api/tests/test_progress_guard.py) | Test target: progress guard; inspect assertions and fixtures for the exact contract. | Indexed |
+| [`test_progress_guard.py`](../../api/tests/test_progress_guard.py) | Test target: progress guard; inspect assertions and fixtures for the exact contract. Tests native Command callback receipts. | Indexed |
 | [`test_provider_gateway.py`](../../api/tests/test_provider_gateway.py) | Test target: provider gateway; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_provider_pacing.py`](../../api/tests/test_provider_pacing.py) | Test target: provider pacing; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_sandbox_math.py`](../../api/tests/test_sandbox_math.py) | Test target: sandbox math; inspect assertions and fixtures for the exact contract. | Indexed |
@@ -815,7 +814,7 @@ These entries reconcile paths added after the documented baseline; Indexed descr
 | [`api/agent_platform/computer_artifacts.py`](../../api/agent_platform/computer_artifacts.py) | Import selected authorized files and publish verified VM exports to immutable storage. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/computer_run.py`](../../api/agent_platform/computer_run.py) | Lazy scoped VM allocation, per-call authority, deadlines, serialization and cleanup receipts. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/decision_routing.py`](../../api/agent_platform/decision_routing.py) | Offline calibrated decision-provider request and validation foundation; live integration absent. | Reviewed source; pending integrated validation |
-| [`api/agent_platform/execution_contract.py`](../../api/agent_platform/execution_contract.py) | Shared bounded execution and exact current-turn checkpoint identification. | Reviewed source; pending integrated validation |
+| [`api/agent_platform/execution_contract.py`](../../api/agent_platform/execution_contract.py) | Shared bounded execution and exact current-turn checkpoint identification. Explicit artifact requirements and delivery evidence. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/media_policy.py`](../../api/agent_platform/media_policy.py) | Validate selected inline image/audio bytes and approved model/modality payloads without arbitrary remote URLs. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/media_tools.py`](../../api/agent_platform/media_tools.py) | Bind scoped media tools to capped metered provider gateway, durable attempts and verified artifact publication. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/migrations/20261125_shared_artifacts.sql`](../../api/agent_platform/migrations/20261125_shared_artifacts.sql) | Create encrypted artifact metadata with pending, ready and deletion lifecycle. | Reviewed source; pending integrated validation |
@@ -823,7 +822,7 @@ These entries reconcile paths added after the documented baseline; Indexed descr
 | [`api/agent_platform/migrations/20261126_computer_admission.sql`](../../api/agent_platform/migrations/20261126_computer_admission.sql) | Persist durable VM exposure and cleanup states. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/migrations/20261126_native_workflows.sql`](../../api/agent_platform/migrations/20261126_native_workflows.sql) | Store immutable finite workflow plan, authority reference, phase cursor and receipts. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/native_workflows.py`](../../api/agent_platform/native_workflows.py) | Hatchet finite phase dispatch through the common checkpointed harness with owner authority, shared model budget and no blind replay. | Reviewed source; pending integrated validation |
-| [`api/agent_platform/run_telemetry.py`](../../api/agent_platform/run_telemetry.py) | Privacy-minimal bounded callback for observed model/tool counts, latency and token usage; cost remains gateway-owned. | Reviewed source; pending integrated validation |
+| [`api/agent_platform/run_telemetry.py`](../../api/agent_platform/run_telemetry.py) | Privacy-minimal bounded callback for observed model/tool counts, latency and token usage; cost remains gateway-owned. Provider/artifact termination codes and Command receipts. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/tool_outcomes.py`](../../api/agent_platform/tool_outcomes.py) | Classify observed native and external tool messages, distinguish unknown effects from successful results. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/tool_relevance.py`](../../api/agent_platform/tool_relevance.py) | Rank authorized metadata conservatively and abstain on ambiguous matching. | Reviewed source; pending integrated validation |
 | [`api/tests/test_decision_routing.py`](../../api/tests/test_decision_routing.py) | Test offline decision route validation and conservative fallback. | Reviewed source; pending integrated validation |
