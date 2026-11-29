@@ -144,10 +144,10 @@ def specialist_specs(models: dict | None = None, search_tools=None) -> list[dict
 def compact_duplicate_research():
     """Compact exact duplicate source responses for inference only."""
     from langchain.agents.middleware import wrap_model_call
-    from .progress_guard import compact_research_messages
+    from .progress_guard import compact_research_messages, compact_model_history
     @wrap_model_call
     async def compact(request, handler):
-        messages = compact_research_messages(request.messages)
+        messages = compact_model_history(compact_research_messages(request.messages))
         return await handler(request.override(messages=messages))
     return compact
 
