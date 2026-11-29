@@ -70,7 +70,9 @@
 - `web/frontend/src/admin.css`: Responsive table/filter/refresh controls, keyboard-visible sorting.
 - `web/frontend/src/workspace-center.css`: Responsive account capability/status panels.
 - `web/frontend/src/HomeTemplate.jsx`: Honor saved appearance and display authenticated account avatar/fallback.
-- `web/frontend/index.html`, `web/frontend/app.html`, `web/frontend/account.html`: Apply validated browser-local appearance before React mount.
+- `web/frontend/index.html`: Apply the saved appearance before the homepage React mount.
+- `web/frontend/app.html`: Apply the saved appearance before the workspace React mount.
+- `web/frontend/account.html`: Apply the saved appearance before the settings React mount.
 - `api/tests/test_first_party_agent_stream.py`: Check reviewed push endpoint allowlist and reject unsafe destinations.
 
 Verification: source changes committed; integrated CI, live database migration, VAPID configuration, real closed-browser delivery, full visual checks and device qualification pending. Browser push is best effort and Activity Center retains recorded outcomes. No raw user data is exported. No claim of full React controller migration or complete mobile parity.
