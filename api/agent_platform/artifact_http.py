@@ -2,7 +2,7 @@
 from urllib.parse import quote
 from uuid import UUID, uuid4
 import asyncio
-import json
+import asyncpg
 from pydantic import BaseModel, ConfigDict, Field
 
 from fastapi import APIRouter, HTTPException, Request
@@ -20,10 +20,15 @@ async def list_files(request: Request, offset: int=0, limit: int=100):
     owner=await _owner(request,changing=False)
     artifacts.cipher()
     async with _conversation_db() as db:
-        rows=await db.fetch("""SELECT a.id,a.filename,a.content_type,a.byte_count,a.sha256,a.direction,a.created_at,
-            to_jsonb(a)->>'parent_artifact_id' AS parent_artifact_id,
-            (to_jsonb(a)->>'editor_source') IS NOT NULL AS editable_source
-            FROM dz_agent_artifacts a WHERE a.owner_id=$1 AND a.storage_state='ready' ORDER BY created_at DESC,id DESC LIMIT $2 OFFSET $3""",owner,limit+1,offset)
+        try:
+            rows=await db.fetch("""SELECT id,filename,content_type,byte_count,sha256,direction,created_at,
+                parent_artifact_id::text AS parent_artifact_id,editor_source IS NOT NULL AS editable_source
+                FROM dz_agent_artifacts WHERE owner_id=$1 AND storage_state='ready'
+                ORDER BY created_at DESC,id DESC LIMIT $2 OFFSET $3""",owner,limit+1,offset)
+        except asyncpg.UndefinedColumnError:
+            rows=await db.fetch("""SELECT id,filename,content_type,byte_count,sha256,direction,created_at
+                FROM dz_agent_artifacts WHERE owner_id=$1 AND storage_state='ready'
+                ORDER BY created_at DESC,id DESC LIMIT $2 OFFSET $3""",owner,limit+1,offset)
         usage=await artifacts.storage_usage(db,owner=owner)
     return {"files":[{**artifacts.metadata(row),"created_at":row["created_at"].isoformat(),"parent_artifact_id":row.get("parent_artifact_id"),"editable_source":bool(row.get("editable_source"))} for row in rows[:limit]],"usage":usage,"next_offset":offset+limit if len(rows)>limit else None}
 
@@ -86,8 +91,17 @@ async def editor_source(file_id:UUID,request:Request):
         raise HTTPException(503,"Editor source integrity check failed") from None
 
 @router.post("/{file_id}/revisions")
-async def create_revision(file_id:UUID,payload:ArtifactRevision,request:Request):
+async def create_revision(file_id:UUID,request:Request):
     owner=await _owner(request,changing=True)
+    content=bytearray()
+    async for chunk in request.stream():
+        if len(content)+len(chunk)>700000:
+            raise HTTPException(413,"Revision request exceeds bounds")
+        content.extend(chunk)
+    try:
+        payload=ArtifactRevision.model_validate_json(content)
+    except (ValueError,TypeError):
+        raise HTTPException(422,"Invalid revision request") from None
     name=artifacts.filename(payload.filename)
     async with _conversation_db() as db:
         parent,original=await artifacts.get(db,owner=owner,file_id=file_id)
