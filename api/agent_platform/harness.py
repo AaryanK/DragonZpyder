@@ -13,7 +13,7 @@ from deepagents import FilesystemPermission, create_deep_agent
 from deepagents.backends import StateBackend
 from deepagents.middleware import FilesystemMiddleware
 from langchain.agents.middleware import TodoListMiddleware, ModelCallLimitMiddleware, ToolCallLimitMiddleware
-from .progress_guard import stop_repeating_agent, stop_repeating_specialist, bounded_finalization
+from .progress_guard import stop_repeating_agent, stop_repeating_specialist, bounded_finalization, reject_unsupported_research
 from .execution_contract import PRODUCTION_MODEL_TURNS
 from .scientific_oracles import check_quadratic_gradient_step, check_trilinear_interpolation
 
@@ -118,6 +118,7 @@ def specialist_specs(models: dict | None = None, search_tools=None) -> list[dict
             "tools": [],
             "middleware": [
                 stop_repeating_specialist,
+                reject_unsupported_research,
                 ModelCallLimitMiddleware(
                     run_limit=specialist_limit, exit_behavior="error"
                 ), bounded_finalization(specialist_limit)
@@ -471,6 +472,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             ),
             TodoListMiddleware(),
             stop_repeating_agent,
+            *([reject_unsupported_research] if allow_search else []),
             compact_duplicate_research(),
             *([bounded_inference_recovery()] if routing_middleware is None and os.getenv("DRAGONZPYDER_AGENT_USE_GATEWAY") == "1" else []),
             *computer_failure_guard,
