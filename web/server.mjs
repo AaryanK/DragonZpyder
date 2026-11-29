@@ -17,7 +17,6 @@ const publicFiles = new Set([
   "/app.html",
   "/account.html",
   "/account.css",
-  "/account.js",
   "/app.css",
   "/app.js",
   "/companion.js",
