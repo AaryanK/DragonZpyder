@@ -201,6 +201,7 @@ function setSession(session) {
   if (!session) {
     state.agentFiles=[]; renderAgentFiles();
     clearCapabilityConsent();
+    clearTrackedExecution();
     sessionLabel.textContent = "Personal session";
     profileInitial.textContent = "?";
     $("dz-runtime-notice").hidden = true;
@@ -280,6 +281,8 @@ async function bootstrapAuth() {
     }
     setRuntimeStatus("online", "Personal runtime connected");
     await Promise.all([loadConversations({ restoreLatest: true }), refreshApprovals()]);
+    if(state.firstParty&&state.nativeCapabilities.request_ledger_enabled===true)void restoreTrackedExecution();
+    if(state.firstParty)startWorkflowWatch();
   } catch (error) {
     setSession(null);
     if (error instanceof ApiError && [401, 403, 404].includes(error.status)) {
@@ -798,6 +801,73 @@ function executionProgress(parent, prompt, requestId) {
   };
 }
 
+const trackedExecutionKey="dz-v3-active-request";
+function trackExecution(id){try{sessionStorage.setItem(trackedExecutionKey,id);}catch{}}
+function clearTrackedExecution(id){try{if(!id||sessionStorage.getItem(trackedExecutionKey)===id)sessionStorage.removeItem(trackedExecutionKey);}catch{}}
+function trackedExecution(){try{return sessionStorage.getItem(trackedExecutionKey)||"";}catch{return "";}}
+async function restoreTrackedExecution(){
+  const id=trackedExecution(),session=state.session;
+  if(!/^[a-f0-9-]{36}$/i.test(id)||!session||state.sending)return;
+  try{
+    const saved=await api("/dz/v2/personal/requests/"+encodeURIComponent(id),{csrf:false});
+    if(state.session!==session||state.sending)return;
+    if(saved.status==="completed"&&saved.response){
+      clearTrackedExecution(id);showToast("Recovered completed request.");
+      if(saved.conversation_id===state.conversationId||!state.conversationId)await openConversation(saved.conversation_id);
+      return;
+    }
+    state.lastRequestId=id;
+    syncHarnessRequestControls();
+    showToast("A previous request is "+(saved.status==="accepted"?"still accepted":"unconfirmed")+". Check its status before resending.",6000);
+    const host=appendMessage("assistant","Previous request recovered. Do not repeat an unconfirmed action.");
+    const projection=executionProgress(host.body,"",id);
+    for(const event of Array.isArray(saved.progress_events)?saved.progress_events:[])projection.event(event);
+    projection.finish(null,true);
+    addRequestRecovery(host.body,id);
+  }catch(error){if(error.status===404||error.status===401)clearTrackedExecution(id);}
+}
+function addRequestRecovery(parent,id){
+  const row=document.createElement("div");row.className="dz-message-actions";
+  const check=document.createElement("button"),dismiss=document.createElement("button"),note=document.createElement("small");
+  check.type=dismiss.type="button";check.textContent="Check request status";dismiss.textContent="Dismiss notice";
+  check.addEventListener("click",async()=>{
+    const session=state.session;check.disabled=true;
+    try{
+      const saved=await api("/dz/v2/personal/requests/"+encodeURIComponent(id),{csrf:false});
+      if(state.session!==session)return;
+      note.textContent="Recorded state: "+String(saved.status||"unknown");
+      if(saved.status==="completed"&&saved.response){clearTrackedExecution(id);if(!state.sending)await openConversation(saved.conversation_id);}
+    }catch(error){note.textContent=error.status===404?"Request not found; no outcome confirmed.":"Status unavailable. Do not automatically resend.";}
+    finally{check.disabled=false;}
+  });
+  dismiss.addEventListener("click",()=>row.remove());
+  row.append(check,dismiss,note);parent.append(row);
+}
+let workflowWatchTimer=null;
+function startWorkflowWatch(){
+  if(workflowWatchTimer)clearInterval(workflowWatchTimer);
+  const session=state.session;
+  let baseline=null,busy=false;
+  const poll=async()=>{
+    if(state.session!==session||!session||!state.firstParty){clearInterval(workflowWatchTimer);workflowWatchTimer=null;return;}
+    if(busy||document.visibilityState!=="visible")return;
+    busy=true;
+    try{
+      const data=await api("/dz/v2/personal/workflows",{csrf:false});
+      if(state.session!==session||!Array.isArray(data.workflows))return;
+      const next=new Map(data.workflows.filter(x=>typeof x.goal_id==="string").map(x=>[x.goal_id,x.state]));
+      if(baseline)for(const item of data.workflows){
+        const previous=baseline.get(item.goal_id);
+        if(previous&&previous!==item.state&&["completed","blocked","uncertain","cancelled"].includes(item.state)){
+          showToast("Workflow "+String(item.state)+": "+String(item.objective||"Scheduled work").slice(0,100),6000);
+          window.dispatchEvent(new CustomEvent("dragonzpyder:workflow-change",{detail:{goalId:item.goal_id,state:item.state}}));
+        }
+      }
+      baseline=next;
+    }catch{}finally{busy=false;}
+  };
+  void poll();workflowWatchTimer=setInterval(poll,15000);
+}
 async function recoverNativeRequest(requestId,onEvent){
   const session=state.session,deadline=Date.now()+30000;
   do {
@@ -913,6 +983,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
   const pending = appendMessage("assistant", "", { pending: true });
   const requestId = crypto.randomUUID();
   state.lastRequestId = requestId;
+  if(state.firstParty&&state.nativeCapabilities.request_ledger_enabled===true)trackExecution(requestId);
   const progress=executionProgress(pending.body,clean,requestId);
   syncHarnessRequestControls();
   syncComposerAction();
@@ -931,6 +1002,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
     const text = runtimeMessage(result);
     renderMessageContent(pending.value, text);
     progress.finish(result);
+    clearTrackedExecution(requestId);
     pending.wrap.classList.remove("dz-running");
     // Add message actions only after the backend has actually returned.
     if (!pending.body.querySelector(".dz-message-actions")) {
@@ -1045,6 +1117,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
       if(fromComposer){state.agentFiles=[];renderAgentFiles();clearCapabilityConsent();}
       const stable = error.details?.rfc822_message_id ? ` Stable message identity: ${error.details.rfc822_message_id}.` : "";
       pending.value.textContent = `Delivery may already have happened. Do not send again until it is reconciled.${stable}`;
+      if(state.firstParty&&state.nativeCapabilities.request_ledger_enabled===true)addRequestRecovery(pending.body,requestId);
     } else if (error instanceof ApiError && error.status === 401) {
       pending.value.textContent = "Your session expired. Sign in again to continue.";
       setSession(null);
