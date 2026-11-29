@@ -1034,8 +1034,9 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         acquired = await db.fetchval("SELECT pg_try_advisory_lock(hashtextextended($1, 0))", lock_key)
         if not acquired:
             raise HTTPException(409, "Conversation is already processing another message")
-        from .inference_telemetry import origin_context
+        from .inference_telemetry import origin_context, modality_context
         origin_token=origin_context.set((user,artifact_run,None))
+        modality_token=modality_context.set(payload.interaction_modality)
         try:
             from .adaptive_routing import routed_model
             from .run_telemetry import RunTelemetry
@@ -1113,6 +1114,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                    WHERE id=$1 AND owner_id=$2""", conversation_id, user,
             )
         finally:
+            modality_context.reset(modality_token)
             origin_context.reset(origin_token)
             try:
                 if computer_run is not None:
