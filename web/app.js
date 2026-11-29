@@ -724,7 +724,7 @@ function executionProgress(parent, prompt, requestId) {
   root.setAttribute("aria-label","Execution progress");
   const heading=document.createElement("strong");heading.textContent="Working on your request";
   const status=document.createElement("p");status.className="dz-execution-status";status.setAttribute("role","status");
-  const bar=document.createElement("progress");bar.setAttribute("aria-label","Requested file formats published");
+  const bar=document.createElement("progress");bar.setAttribute("aria-label","Detected requested file formats published");
   const outputs=document.createElement("div"),tools=document.createElement("ol");
   tools.className="dz-execution-tools";tools.setAttribute("aria-label","Recorded tool activity");
   const requested=[
@@ -764,7 +764,8 @@ function executionProgress(parent, prompt, requestId) {
     tools.hidden=!steps.size;
   }
   const model=document.createElement("small");model.hidden=true;
-  root.append(heading,status,model,bar,outputs,tools);parent.prepend(root);updateClock();render();
+  const explanation=document.createElement("small");explanation.textContent="Detected file formats from your request. File integrity is not content or objective verification.";explanation.hidden=!requested.length;
+  root.append(heading,status,model,explanation,bar,outputs,tools);parent.prepend(root);updateClock();render();
   const timer=setInterval(updateClock,1000);
   const addFile=(info,verified=false)=>{
     if(!validFile(info))return;
@@ -778,6 +779,7 @@ function executionProgress(parent, prompt, requestId) {
       if(event.type==="phase"&&typeof event.message==="string")phase=event.message.slice(0,180);
       if(event.type==="tool_status"&&typeof event.id==="string"&&typeof event.name==="string"&&["dispatched","returned","failed"].includes(event.status)&&steps.size<201)steps.set(event.id,event);
       if(event.type==="artifact_status"&&event.status==="integrity_verified")addFile(event.artifact,true);
+      if(event.type==="artifact_status"&&event.status==="readback_unconfirmed")phase="File readback not confirmed";
       updateClock();render();
     },
     finish(result,error){
@@ -791,11 +793,18 @@ function executionProgress(parent, prompt, requestId) {
   };
 }
 
-async function recoverNativeRequest(requestId){
-  try{
-    const saved=await api("/dz/v2/personal/requests/"+encodeURIComponent(requestId),{csrf:false});
-    if(saved.status==="completed"&&saved.response)return saved.response;
-  }catch{}
+async function recoverNativeRequest(requestId,onEvent){
+  const session=state.session,deadline=Date.now()+30000;
+  do {
+    try{
+      if(!session||state.session!==session)break;
+      const saved=await api("/dz/v2/personal/requests/"+encodeURIComponent(requestId),{csrf:false});
+      if(saved.status==="completed"&&saved.response)return saved.response;
+      if(saved.status!=="accepted")break;
+      onEvent?.({type:"phase",message:saved.cancel_requested?"Stop requested; awaiting settlement":"Reconnecting to accepted request"});
+    }catch{break;}
+    await new Promise(resolve=>setTimeout(resolve,1500));
+  }while(Date.now()<deadline);
   throw new ApiError("Execution outcome unconfirmed. Check request status before resending.",{
     code:"execution_outcome_uncertain",retryable:false});
 }
@@ -812,10 +821,10 @@ async function streamNativeRequest(body,requestId,onEvent){
     if(!response.ok){
       const payload=await response.json();
       if([400,401,403,404,422,429].includes(response.status))throw errorDetail(payload,response.status);
-      return await recoverNativeRequest(requestId);
+      return await recoverNativeRequest(requestId,onEvent);
     }
     if(!response.body||!response.headers.get("content-type")?.includes("text/event-stream"))
-      return await recoverNativeRequest(requestId);
+      return await recoverNativeRequest(requestId,onEvent);
     const reader=response.body.getReader(),decoder=new TextDecoder();
     let buffer="";
     try{
@@ -831,7 +840,7 @@ async function streamNativeRequest(body,requestId,onEvent){
           if(!line)continue;
           const event=JSON.parse(line.slice(6));
           if(event.type==="done"&&event.response)return event.response;
-          if(event.type==="error")return await recoverNativeRequest(requestId);
+          if(event.type==="error")return await recoverNativeRequest(requestId,onEvent);
           onEvent?.(event);
         }
       }
@@ -840,7 +849,7 @@ async function streamNativeRequest(body,requestId,onEvent){
     if(error instanceof ApiError&&[400,401,403,404,422,429].includes(error.status))throw error;
     if(error instanceof ApiError&&error.code==="execution_outcome_uncertain")throw error;
   }
-  return await recoverNativeRequest(requestId);
+  return await recoverNativeRequest(requestId,onEvent);
 }
 
 async function submitViaClientAdapter(message,requestId,{files=[],allowComputer=false,allowMedia=false,allowDurable=false,onEvent}={}){
@@ -862,7 +871,7 @@ async function submitViaClientAdapter(message,requestId,{files=[],allowComputer=
     try{return await api("/dz/v2/personal/chat",{method:"POST",body});}
     catch(error){
       if(body.request_id&&(error.status===0||error.status===409||error.status>=500))
-        return await recoverNativeRequest(requestId);
+        return await recoverNativeRequest(requestId,onEvent);
       throw error;
     }
   }
