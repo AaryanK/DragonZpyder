@@ -43,6 +43,13 @@ missing requirements. Missing outputs prevent completed status. This is not
 general intent recognition or semantic content verification. Callback telemetry
 recognizes actual ToolMessage receipts in native LangGraph Command updates.
 
+## P2 rendered-image review
+
+The existing media gateway can review image bytes exported from the same
+authorized isolated run without publishing previews. Visual observations
+are not objective verification. Rendering coverage and automatic quality
+repair need live validation.
+
 ## P2 structured native authoring
 
 PDF and DOCX share bounded section/table data, PowerPoint supports native

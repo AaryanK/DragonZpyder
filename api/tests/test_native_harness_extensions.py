@@ -536,3 +536,21 @@ def test_authoring_route_uses_only_approved_candidate():
     assert choose_route(**kw,builder_model="builder").model=="builder"
     assert choose_route(**kw,builder_model="unknown").model!="unknown"
     assert choose_route(**kw,builder_model="builder",has_attachments=True).model=="reasoning"
+
+
+def test_visual_review_requires_same_owner_and_run():
+    from agent_platform.computer_artifacts import ComputerArtifacts, computer_visual_review_tool
+    from agent_platform.media_tools import MediaRun
+    from uuid import uuid4
+    binding=object.__new__(ComputerArtifacts)
+    media=object.__new__(MediaRun)
+    binding.owner="owner-a"
+    media.owner="owner-b"
+    binding.run_id=media.run_id=uuid4()
+    media.operations={"vision":("path","model")}
+    with pytest.raises(ValueError,match="Same-run"):
+        computer_visual_review_tool(binding,media)
+    media.owner=binding.owner
+    media.run_id=uuid4()
+    with pytest.raises(ValueError,match="Same-run"):
+        computer_visual_review_tool(binding,media)

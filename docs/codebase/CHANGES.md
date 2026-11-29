@@ -1,5 +1,17 @@
 # Codebase change records
 
+## 2026-11-29 — P2 same-run visual review
+
+- `api/agent_platform/computer_artifacts.py`: Scope rendered-image inspection to the current owner/run, verify exported bytes, and call the existing metered media vision path without publishing previews.
+- `api/agent_platform/harness.py`: Bind visual review only when both computer and vision capability exist; instruct bounded correction before publication.
+- `api/tests/test_native_harness_extensions.py`: Assert owner and run isolation for visual review.
+- `docs/codebase/FILE_INDEX.md`: Update navigation.
+- `docs/codebase/IMPLEMENTATION.md`: Document review boundaries.
+- `api/agent_platform/CODE_MAP.md`: Record visual review tool.
+
+Rendering availability, live provider execution and comprehensive visual review remain unverified.
+
+
 ## 2026-11-29 — P2 structured professional authoring and formula checks
 
 - `api/agent_platform/artifact_formats.py`: Add structured PDF/DOCX sections and true tables, styled PDF pages, editable Word headings, widescreen PPTX with native charts, formatted spreadsheet columns, and independent declared-value checks for bounded local arithmetic/SUM. No arbitrary code evaluation; no visual or semantic quality guarantee.

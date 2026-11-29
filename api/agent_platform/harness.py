@@ -377,6 +377,10 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         if not isinstance(media_run,MediaRun):
             raise ValueError("Trusted media run required")
         native_media_tools=media_tools(media_run)
+        if computer_artifacts is not None and "vision" in media_run.operations:
+            from .computer_artifacts import computer_visual_review_tool
+            native_computer_tools.append(computer_visual_review_tool(computer_artifacts,media_run))
+            prompt += "\nFor professional artifacts produced in the VM, render actual pages or slides to images and call computer_review_render on representative pages (all when feasible). Correct observed defects before publication; never claim comprehensive visual approval from a partial review."
         from langchain.agents.middleware import wrap_model_call
         @wrap_model_call
         async def stop_denied_media_retries(request,handler):
