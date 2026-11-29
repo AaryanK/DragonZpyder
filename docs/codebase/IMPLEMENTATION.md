@@ -162,3 +162,8 @@ Authenticated internal agent protocol in Railway production no longer consumes o
 ## Production admission cleanup
 
 Production Personal chat no longer rejects on the daily request count; authenticated agent media and voice bypass hourly process counters and speech uses accounting readiness instead of an hourly count. Nonproduction quotas remain. Production harness has higher finite model/tool ceilings and default-on QuickJS with only reviewed bound MCP reads. Existing provider budgets, authority, deadlines, concurrency and sandbox limits remain. Media provider configuration and native MCP initialization are separate dependencies; this change does not assert their readiness. No live acceptance yet.
+
+
+## Acceptance recovery
+
+Production Personal runs have a 300-second graph deadline (360 with a scoped computer); the local provider pacer admits eight calls while retaining spacing and spend controls. The sandbox bootstrap remains fail closed; an authenticated signed destruction receipt can reconcile a failed allocation, never an ambiguous one. Receipt summaries include failed tool names without private reasoning or raw tool arguments. Media status lists configured operations, not a live provider test. The acceptance lab uses deterministic fixture assertions and downloads returned artifacts to verify SHA-256 and exact text bytes when specified. Spreadsheet/media semantic checks and live acceptance remain pending.
