@@ -180,9 +180,11 @@ test("native Personal goals show server receipts without legacy execution", asyn
   await expect(dialog.getByText("Scheduled goal · Weekly research review",{exact:true})).toBeVisible();
   await expect(dialog.getByText("Result not yet verified", {exact:false})).toBeVisible();
   await expect(dialog.getByText("Goal deadbeef",{exact:true})).toHaveCount(0);
-  await dialog.getByRole("button",{name:"Details",exact:true}).click();
+  const activeGoal=dialog.locator("article").filter({hasText:"Scheduled goal · Weekly research review"});
+  await expect(activeGoal).toHaveCount(1);
+  await activeGoal.getByRole("button",{name:"Details",exact:true}).click();
   await expect(dialog.getByText("tasks.list",{exact:true})).toBeVisible();
-  await dialog.getByRole("button",{name:"Cancel goal",exact:true}).click();
+  await activeGoal.getByRole("button",{name:"Cancel goal",exact:true}).click();
   await expect(dialog.getByRole("button",{name:"Confirm cancellation"})).toBeVisible();
   await dialog.getByRole("button",{name:"Keep goal"}).click();
   await expect(dialog.getByRole("button",{name:"Confirm cancellation"})).toHaveCount(0);
