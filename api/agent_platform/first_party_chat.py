@@ -380,7 +380,7 @@ class ExecutionProgress:
         self.events = []
         self.active = False
         self.task = None
-        self.saved = 0
+        self.sequence = 0
 
     def begin(self):
         self.active = True
@@ -393,10 +393,8 @@ class ExecutionProgress:
         # Only server-authored metadata, never deltas or raw tool results.
         if len(self.events) >= 512:
             self.events.pop(0)
-        self.events.append({**event, "sequence": self.saved + len(self.events) + 1})
-        # Sequence is monotonic even after the rolling limit is reached.
-        if len(self.events) == 512:
-            self.saved += 1
+        self.sequence += 1
+        self.events.append({**event, "sequence": self.sequence})
 
     async def flush(self):
         if not _progress_ready or not self.events:
@@ -701,6 +699,7 @@ async def _stream_agent(agent, inputs, config, emit):
     turn_id = turn.get("id") if isinstance(turn, dict) else None
     calls = {}
     settled = set()
+    plan_projection = None
     from time import monotonic
     import re
     async for mode, value in agent.astream(inputs, config=config,
@@ -730,6 +729,20 @@ async def _stream_agent(agent, inputs, config, emit):
                             status = "failed" if getattr(msg, "status", None) == "error" else "returned"
                             emit({"type": "tool_status", "id": cid, "name": name, "status": status,
                                   "elapsed_ms": max(0, round((monotonic()-started)*1000))})
+                # Deep Agents' explicit task list is a plan, not a proof of
+                # completion. Ignore inherited lists until this turn writes one.
+                if any(name == "write_todos" for name, _ in calls.values()):
+                    todos = value.get("todos")
+                    if isinstance(todos, list):
+                        plan = []
+                        for index, item in enumerate(todos[:40]):
+                            if (isinstance(item, dict) and isinstance(item.get("content"), str)
+                                    and item.get("status") in ("pending","in_progress","completed")):
+                                plan.append({"id":str(index), "title":item["content"][:240],
+                                             "status":item["status"]})
+                        if plan != plan_projection:
+                            plan_projection = plan
+                            emit({"type":"plan_status","items":plan})
             continue
         if mode != "messages":
             continue
