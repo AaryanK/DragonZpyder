@@ -40,6 +40,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -152,23 +154,26 @@ class NativeChatView(context: Context, private val dark: Boolean, private val ac
     @Composable private fun Workspace() {
         DragonTheme(dark) {
             commands?.let{NativeCommandPalette(it,dark){commands=null}}
+            val focus=LocalFocusManager.current
+            val keyboard=LocalSoftwareKeyboardController.current
+            fun dismissKeyboard(){focus.clearFocus(force=true);keyboard?.hide()}
             val drawer=rememberDrawerState(DrawerValue.Closed)
             val drawerScope=rememberCoroutineScope()
-            LaunchedEffect(drawerRequest){if(drawerRequest>0)drawer.open()}
+            LaunchedEffect(drawerRequest){if(drawerRequest>0){dismissKeyboard();drawer.open()}}
             ModalNavigationDrawer(drawerState=drawer,gesturesEnabled=!busy,drawerContent={
-                ModalDrawerSheet(drawerState=drawer,modifier=Modifier.widthIn(max=320.dp).fillMaxWidth(.88f),drawerContainerColor=bg,drawerContentColor=ink){
-                    NavigationDrawerContent(close={drawerScope.launch{drawer.close()}},select={action->drawerScope.launch{drawer.close();action()}})
+                ModalDrawerSheet(drawerState=drawer,modifier=Modifier.widthIn(max=300.dp).fillMaxWidth(.84f),drawerContainerColor=bg,drawerContentColor=ink){
+                    NavigationDrawerContent(close={drawerScope.launch{drawer.close()}},select={action->dismissKeyboard();drawerScope.launch{drawer.close();action()}})
                 }
             }){
             Column(Modifier.fillMaxSize().background(bg)) {
-                Row(Modifier.fillMaxWidth().heightIn(min=58.dp).padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){
-                    ToolButton("menu","Conversations",actions::menu)
+                Row(Modifier.fillMaxWidth().heightIn(min=50.dp).padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){
+                    ToolButton("menu","Conversations"){dismissKeyboard();actions.menu()}
                     Column(Modifier.weight(1f).padding(horizontal=6.dp)){
                         Text("DragonZpyder",color=ink,fontWeight=FontWeight.SemiBold,fontSize=17.sp,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.semantics{heading()})
                         Text(statusText,color=muted,fontSize=11.sp,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.semantics{liveRegion=LiveRegionMode.Polite})
                     }
-                    ToolButton("new","New chat",actions::newChat)
-                    ToolButton("more","More options",actions::commands)
+                    ToolButton("new","New chat"){dismissKeyboard();actions.newChat()}
+                    ToolButton("more","More options"){dismissKeyboard();actions.commands()}
                 }
                 HorizontalDivider(color=line.copy(alpha=.55f))
                 Column(Modifier.weight(1f).fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally) {
@@ -187,8 +192,8 @@ class NativeChatView(context: Context, private val dark: Boolean, private val ac
                     LazyColumn(
                         state=state,
                         modifier=Modifier.widthIn(max=DragonSizes.contentMax).fillMaxWidth().weight(1f),
-                        contentPadding=PaddingValues(start=14.dp,end=14.dp,top=20.dp,bottom=40.dp),
-                        verticalArrangement=Arrangement.spacedBy(18.dp)
+                        contentPadding=PaddingValues(start=14.dp,end=14.dp,top=12.dp,bottom=12.dp),
+                        verticalArrangement=Arrangement.spacedBy(8.dp)
                     ) {
                         if(rows.isEmpty())item { Welcome() }
                         items(rows){ message-> MessageRow(message) }
@@ -231,17 +236,17 @@ class NativeChatView(context: Context, private val dark: Boolean, private val ac
         var query by remember{mutableStateOf("")}
         val filtered=conversations.filter{it.title.contains(query.trim(),ignoreCase=true)}
         Column(Modifier.fillMaxSize().padding(horizontal=12.dp)){
-            Row(Modifier.fillMaxWidth().heightIn(min=60.dp),verticalAlignment=Alignment.CenterVertically){
+            Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){
                 Image(painterResource(R.drawable.brand_icon),null,Modifier.size(32.dp))
                 Spacer(Modifier.width(10.dp))
                 Text("DragonZpyder",color=ink,fontWeight=FontWeight.SemiBold,fontSize=17.sp,modifier=Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis)
                 IconButton(onClick=close,modifier=Modifier.size(DragonSizes.touch).semantics{contentDescription="Close menu"}){NavigationGlyph("close",muted)}
             }
-            Button(onClick={select(actions::newChat)},enabled=!busy,shape=RoundedCornerShape(14.dp),modifier=Modifier.fillMaxWidth().heightIn(min=DragonSizes.touch),colors=ButtonDefaults.buttonColors(containerColor=accent,contentColor=tokens.onAccent)){
-                NavigationGlyph("new",tokens.onAccent)
+            OutlinedButton(onClick={select(actions::newChat)},enabled=!busy,shape=RoundedCornerShape(10.dp),modifier=Modifier.fillMaxWidth().heightIn(min=DragonSizes.touch),colors=ButtonDefaults.outlinedButtonColors(contentColor=ink),border=BorderStroke(1.dp,line)){
+                NavigationGlyph("new",accent)
                 Spacer(Modifier.width(10.dp));Text("New chat",fontWeight=FontWeight.Medium)
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(4.dp))
             OutlinedTextField(value=query,onValueChange={query=it},singleLine=true,placeholder={Text("Search conversations",fontSize=13.sp)},leadingIcon={NavigationGlyph("search",muted,22.dp)},modifier=Modifier.fillMaxWidth().semantics{contentDescription="Find conversations"},shape=RoundedCornerShape(14.dp),colors=OutlinedTextFieldDefaults.colors(unfocusedBorderColor=tokens.outline,focusedBorderColor=accent))
             Spacer(Modifier.height(8.dp))
             LazyColumn(Modifier.weight(1f).fillMaxWidth(),contentPadding=PaddingValues(top=2.dp,bottom=12.dp)){
@@ -268,7 +273,7 @@ class NativeChatView(context: Context, private val dark: Boolean, private val ac
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)){
                     if(profileName.isNotBlank())Text(profileName,color=ink,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-                    DragonNavigationRow("Account",null,dark,enabled=!busy){select(actions::account)}
+                    TextButton(onClick={select(actions::account)},enabled=!busy,contentPadding=PaddingValues(0.dp)){Text("Account",color=muted,fontSize=12.sp)}
                 }
                 IconButton(onClick={select(actions::theme)},enabled=!busy,modifier=Modifier.size(DragonSizes.touch).semantics{contentDescription="Switch appearance"}){NavigationGlyph(if(dark)"sun" else "moon",ink)}
 
@@ -276,15 +281,15 @@ class NativeChatView(context: Context, private val dark: Boolean, private val ac
         }
     }
     @Composable private fun DrawerSection(title:String){
-        Text(title,color=muted,fontSize=11.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.padding(start=12.dp,top=14.dp,bottom=6.dp).semantics{heading()})
+        Text(title,color=muted,fontSize=11.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.padding(start=12.dp,top=8.dp,bottom=3.dp).semantics{heading()})
     }
     @Composable private fun DrawerRow(icon:String,label:String,selected:Boolean,click:()->Unit){
         DragonNavigationRow(label,icon,dark,selected=selected,enabled=!busy,onClick=click)
     }
     @Composable private fun Welcome() {
-        Column(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=22.dp),horizontalAlignment=Alignment.CenterHorizontally) {
-            Image(painterResource(R.drawable.brand_icon),"DragonZpyder",Modifier.size(56.dp));Spacer(Modifier.height(22.dp))
-            Text("What shall we work on?",color=ink,fontSize=34.sp,lineHeight=39.sp,fontWeight=FontWeight.Bold,letterSpacing=(-1.5).sp,textAlign=TextAlign.Center)
+        Column(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=10.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+            Image(painterResource(R.drawable.brand_icon),"DragonZpyder",Modifier.size(40.dp));Spacer(Modifier.height(12.dp))
+            Text("What shall we work on?",color=ink,fontSize=26.sp,lineHeight=31.sp,fontWeight=FontWeight.Bold,letterSpacing=(-.5).sp,textAlign=TextAlign.Center)
             Spacer(Modifier.height(12.dp))
             Text(if(modeLabel=="Agent") "From a quick question to a big idea. Start anywhere. We’ll find the way forward." else modelLabel,color=muted,fontSize=14.sp,lineHeight=22.sp,textAlign=TextAlign.Center,modifier=Modifier.widthIn(max=470.dp))
             Spacer(Modifier.height(24.dp))
@@ -300,13 +305,14 @@ class NativeChatView(context: Context, private val dark: Boolean, private val ac
         if(message.role=="artifact"){
             val file=remember(message.content){runCatching{org.json.JSONObject(message.content)}.getOrNull()}
             if(file!=null)OutlinedCard(Modifier.fillMaxWidth()){
-                Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically){
-                    NavigationGlyph("attach",accent,26.dp);Spacer(Modifier.width(12.dp))
+                Row(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=3.dp),verticalAlignment=Alignment.CenterVertically){
+                    val ext=file.optString("filename").substringAfterLast('.').uppercase().take(5)
+                    Surface(color=chip,shape=RoundedCornerShape(7.dp)){Box(Modifier.size(38.dp),contentAlignment=Alignment.Center){Text(ext,fontSize=10.sp,fontWeight=FontWeight.Bold,color=accent)}};Spacer(Modifier.width(8.dp))
                     Column(Modifier.weight(1f)){
-                        Text(file.optString("filename","Generated file"),fontWeight=FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis)
+                        Text(file.optString("filename","Generated file"),fontWeight=FontWeight.Medium,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
                         Text("${maxOf(1,(file.optInt("size")+1023)/1024)} KB · Generated file",fontSize=12.sp,color=muted)
                     }
-                    TextButton(onClick={actions.saveArtifact(message.content)},enabled=!busy&&filesAvailable){Text("Save")}
+                    IconButton(onClick={actions.saveArtifact(message.content)},enabled=!busy&&filesAvailable,modifier=Modifier.size(48.dp).semantics{contentDescription="Download "+file.optString("filename")}){NavigationGlyph("download",accent,22.dp)}
                 }
             }
             return
@@ -347,23 +353,26 @@ class NativeChatView(context: Context, private val dark: Boolean, private val ac
         }
     }
     @Composable private fun Composer() {
-        Surface(modifier=Modifier.widthIn(max=DragonSizes.contentMax).fillMaxWidth(),shape=RoundedCornerShape(22.dp),color=panel,border=BorderStroke(1.dp,line),shadowElevation=0.dp) {
+        val keyboard=LocalSoftwareKeyboardController.current
+        val focus=LocalFocusManager.current
+        fun dismissKeyboard(){focus.clearFocus(force=true);keyboard?.hide()}
+        Surface(modifier=Modifier.widthIn(max=DragonSizes.contentMax).fillMaxWidth(),shape=RoundedCornerShape(16.dp),color=panel,border=BorderStroke(1.dp,line),shadowElevation=0.dp) {
             Column(Modifier.padding(horizontal=9.dp,vertical=6.dp)) {
-                BasicTextField(value=draft,onValueChange={draft=it},modifier=Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=9.dp).semantics { contentDescription="Message input"; testTag="message_input" },minLines=1,maxLines=5,textStyle=TextStyle(color=ink,fontSize=16.sp,lineHeight=23.sp),cursorBrush=SolidColor(accent),decorationBox={inner->Box{if(draft.isEmpty())Text("Message DragonZpyder…",color=muted,fontSize=14.sp,lineHeight=23.sp);inner()}})
+                BasicTextField(value=draft,onValueChange={draft=it},modifier=Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=5.dp).semantics { contentDescription="Message input"; testTag="message_input" },minLines=1,maxLines=5,textStyle=TextStyle(color=ink,fontSize=16.sp,lineHeight=23.sp),cursorBrush=SolidColor(accent),decorationBox={inner->Box{if(draft.isEmpty())Text("Message DragonZpyder…",color=muted,fontSize=14.sp,lineHeight=23.sp);inner()}})
                 if(draft.length>(if(modeLabel=="AI Mesh") 5000 else 12000)) Text("Message exceeds this mode’s input limit. Shorten it before sending.",color=MaterialTheme.colorScheme.error,fontSize=12.sp,modifier=Modifier.padding(horizontal=8.dp))
-                if(attachmentLabel.isNotBlank()) TextButton(onClick=actions::removeAttachment,enabled=!busy){Text("×  "+attachmentLabel)}
+                if(attachmentLabel.isNotBlank()) Surface(color=chip,shape=RoundedCornerShape(8.dp)){Row(Modifier.padding(start=8.dp),verticalAlignment=Alignment.CenterVertically){NavigationGlyph("attach",muted,18.dp);Text(attachmentLabel,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f).padding(horizontal=6.dp));IconButton(onClick=actions::removeAttachment,enabled=!busy,modifier=Modifier.size(48.dp).semantics{contentDescription="Remove attachment"}){NavigationGlyph("close",muted,18.dp)}}}
                 BoxWithConstraints(Modifier.fillMaxWidth()){
                 val compact=maxWidth<300.dp||LocalDensity.current.fontScale>=1.5f
                 Column {
                 if(compact&&legacyActionsAvailable)TextButton(onClick=actions::mode,enabled=!busy,modifier=Modifier.heightIn(min=DragonSizes.touch)){Text(modeLabel,color=ink)}
                 Row(verticalAlignment=Alignment.CenterVertically,modifier=Modifier.fillMaxWidth()) {
-                    ToolButton("attach","Attach",actions::add)
+                    ToolButton("attach","Attach"){dismissKeyboard();actions.add()}
                     if(!compact&&legacyActionsAvailable)TextButton(onClick=actions::mode,enabled=!busy){Text(modeLabel,color=ink)}
                     if(!legacyActionsAvailable&&!compact)Text("Agent",color=muted,modifier=Modifier.padding(horizontal=8.dp))
                     Spacer(Modifier.weight(1f))
-                    ToolButton("mic","Dictate",actions::dictate)
-                    if(voiceAvailable&&!busy) ToolButton("voice","Live voice",actions::voice)
-                    if(streaming||draft.isNotBlank()||attachmentLabel.isNotBlank()||!voiceAvailable) Button(onClick={if(streaming)actions.stop() else actions.send()},enabled=streaming||(!busy&&(draft.isNotBlank()||((modeLabel=="AI Mesh"||filesAvailable)&&attachmentLabel.isNotBlank()))&&draft.length<=(if(modeLabel=="AI Mesh") 5000 else 12000)),shape=RoundedCornerShape(50),contentPadding=PaddingValues(0.dp),modifier=Modifier.size(DragonSizes.touch).semantics{contentDescription=if(streaming)"Stop response" else "Send message"},colors=ButtonDefaults.buttonColors(containerColor=accent,contentColor=tokens.onAccent,disabledContainerColor=line.copy(alpha=.35f),disabledContentColor=muted)) { NavigationGlyph(if(streaming)"stop" else "send",if(streaming||draft.isNotBlank()||attachmentLabel.isNotBlank())tokens.onAccent else muted) }
+                    ToolButton("mic","Dictate"){dismissKeyboard();actions.dictate()}
+                    ToolButton("voice","Live voice"){dismissKeyboard();actions.voice()}
+                    if(streaming||draft.isNotBlank()||attachmentLabel.isNotBlank()||!voiceAvailable) Button(onClick={dismissKeyboard();if(streaming)actions.stop() else actions.send()},enabled=streaming||(!busy&&(draft.isNotBlank()||((modeLabel=="AI Mesh"||filesAvailable)&&attachmentLabel.isNotBlank()))&&draft.length<=(if(modeLabel=="AI Mesh") 5000 else 12000)),shape=RoundedCornerShape(50),contentPadding=PaddingValues(0.dp),modifier=Modifier.size(DragonSizes.touch).semantics{contentDescription=if(streaming)"Stop response" else "Send message"},colors=ButtonDefaults.buttonColors(containerColor=accent,contentColor=tokens.onAccent,disabledContainerColor=line.copy(alpha=.35f),disabledContentColor=muted)) { NavigationGlyph(if(streaming)"stop" else "send",if(streaming||draft.isNotBlank()||attachmentLabel.isNotBlank())tokens.onAccent else muted) }
                 }
                 }
                 }
