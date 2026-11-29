@@ -579,3 +579,43 @@ def test_missing_benchmark_cost_excludes_entire_candidate():
              {"evaluation_class":"independent-oracle","model":"a","tier":"authoring",
               "case_id":"2","passed":False,"cost_usd":None,"latency_ms":10}]
     assert verified_model_profiles(records)==[]
+
+
+def test_configured_sandbox_provider_headroom(monkeypatch):
+    from agent_platform.computer_admission import ComputerAdmissionPolicy
+    for key,value in {
+        "RAILWAY_ENVIRONMENT_NAME":"production",
+        "DRAGONZPYDER_COMPUTER_MAX_SESSION_USD":"0.05",
+        "DRAGONZPYDER_COMPUTER_OWNER_DAILY_USD":"1",
+        "DRAGONZPYDER_COMPUTER_GLOBAL_DAILY_USD":"3",
+        "DRAGONZPYDER_COMPUTER_GLOBAL_ACTIVE":"20",
+        "DRAGONZPYDER_COMPUTER_OWNER_ACTIVE":"10",
+        "DRAGONZPYDER_COMPUTER_PROVIDER_VM_LIMIT":"12",
+        "DRAGONZPYDER_COMPUTER_PROVIDER_HEADROOM":"4",
+    }.items():monkeypatch.setenv(key,value)
+    policy=ComputerAdmissionPolicy.from_environment()
+    assert policy.global_active==8 and policy.owner_active==8
+    monkeypatch.setenv("DRAGONZPYDER_COMPUTER_PROVIDER_VM_LIMIT","4")
+    with pytest.raises(ValueError):
+        ComputerAdmissionPolicy.from_environment()
+
+
+def test_periodic_sandbox_maintenance_bounded_and_worker_authorized(monkeypatch):
+    from agent_platform import native_workflows as nw,computer_admission as admission
+    from types import SimpleNamespace
+    calls=[]
+    async def fake(db_factory,transport):
+        calls.append(1)
+        return {"claimed":1,"confirmed":len(calls)%2}
+    monkeypatch.setattr(admission,"reconcile_stale_allocations",fake)
+    async def scenario():
+        assert await nw.sandbox_maintenance_batch(None,None)=={"claimed":4,"confirmed":2}
+        assert len(calls)==4
+        monkeypatch.setenv("DRAGONZPYDER_NATIVE_DURABLE_WORKER_TOKEN","x"*48)
+        with pytest.raises(HTTPException) as exc:
+            await nw.sandbox_maintenance(nw.SandboxMaintenanceInput(),SimpleNamespace(headers={}))
+        assert exc.value.status_code==403
+        assert len(calls)==4
+        with pytest.raises(ValueError):
+            nw.SandboxMaintenanceInput(sandbox_id="untrusted")
+    asyncio.run(scenario())

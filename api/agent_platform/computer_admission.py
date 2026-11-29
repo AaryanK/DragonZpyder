@@ -44,15 +44,88 @@ class ComputerAdmissionPolicy:
                 global_limit=max(global_limit,amount(os.environ["DRAGONZPYDER_COMPUTER_GLOBAL_DAILY_FLOOR_USD"]))
             global_limit=max(global_limit,owner)
         production=os.getenv("RAILWAY_ENVIRONMENT_NAME")=="production"
-        return cls(str(one),str(owner),str(global_limit),owner_active=4 if production else 1,
-                   global_active=8 if production else 4,outstanding_only=production)
+        # Configured capacity is an operator ceiling, not a provider guarantee.
+        # Reserve slots for template builds, external allocations and cleanup.
+        configured_global=int(os.getenv("DRAGONZPYDER_COMPUTER_GLOBAL_ACTIVE", "8" if production else "4"))
+        configured_owner=int(os.getenv("DRAGONZPYDER_COMPUTER_OWNER_ACTIVE", "4" if production else "1"))
+        provider_limit=int(os.getenv("DRAGONZPYDER_COMPUTER_PROVIDER_VM_LIMIT", "0"))
+        headroom=int(os.getenv("DRAGONZPYDER_COMPUTER_PROVIDER_HEADROOM", "2"))
+        if not 0<=provider_limit<=1000 or not 0<=headroom<=100 or (provider_limit and provider_limit<=headroom):
+            raise ValueError("Invalid provider sandbox capacity configuration")
+        if not 1<=configured_owner<=configured_global<=100:
+            raise ValueError("Invalid configured sandbox capacity")
+        effective_global=min(configured_global,provider_limit-headroom) if provider_limit else configured_global
+        return cls(str(one),str(owner),str(global_limit),owner_active=min(configured_owner,effective_global),
+                   global_active=effective_global,outstanding_only=production)
 
     def __post_init__(self):
         one, owner, global_limit=map(amount,(self.maximum_session_usd,self.owner_daily_usd,self.global_daily_usd))
         if (one>owner or owner>global_limit or type(self.owner_active) is not int
                 or type(self.global_active) is not int or type(self.outstanding_only) is not bool
-                or not 1<=self.owner_active<=self.global_active<=16):
+                or not 1<=self.owner_active<=self.global_active<=100):
             raise ValueError("Invalid sandbox admission policy")
+
+
+async def reconcile_stale_allocations(db_factory, transport, *, owner_id=None):
+    """Internal bounded reconciliation using original ledger scope, never request data."""
+    # The run grant is at most 600 seconds; 30 minutes is deliberately
+    # beyond its execution/cleanup window. Claim old reserved/active rows
+    # left by a crash as uncertain, not destroyed. SKIP LOCKED plus the
+    # updated_at claim prevents overlapping reconcilers and throttles
+    # repeated failed attempts (two minutes once uncertain) without holding
+    # a DB lock across provider I/O. Claim one so cancellation cannot strand
+    # a batch of rows whose provider call never started.
+    async with db_factory() as db:
+        rows = await db.fetch("""WITH candidates AS (
+            SELECT run_id FROM dz_computer_allocations
+            WHERE state IN ('reserved','active','uncertain')
+              AND created_at < now()-interval '30 minutes'
+              AND ((state='uncertain' AND updated_at < now()-interval '2 minutes')
+                OR (state IN ('reserved','active') AND updated_at < now()-interval '30 minutes'))
+              AND ($1::text IS NULL OR owner_id=$1)
+              AND ($1::text IS NOT NULL OR sandbox_id IS NOT NULL)
+            ORDER BY updated_at,run_id LIMIT 1 FOR UPDATE SKIP LOCKED
+        )
+        UPDATE dz_computer_allocations AS a
+        SET state='uncertain',updated_at=clock_timestamp()
+        FROM candidates AS c WHERE a.run_id=c.run_id
+        RETURNING a.run_id,a.owner_id,a.client_session_id,a.sandbox_id,a.updated_at""", owner_id)
+    confirmed = 0
+    for row in rows:
+        try:
+            scope = ComputerScope('personal',row['owner_id'],row['client_session_id'])
+            sandbox_id=row["sandbox_id"]
+            claimed_at=row["updated_at"]
+            if sandbox_id is None:
+                if owner_id is None or not hasattr(transport,"find_allocation"):
+                    continue
+                inventory=await transport.find_allocation(scope=scope)
+                matches=inventory["matches"]
+                if len(matches)!=1 or inventory.get("inventory_truncated"):
+                    continue
+                sandbox_id=matches[0]["id"]
+                async with db_factory() as db:
+                    updated=await db.fetchval("""UPDATE dz_computer_allocations SET sandbox_id=$3
+                        WHERE run_id=$1 AND owner_id=$2 AND state='uncertain'
+                          AND sandbox_id IS NULL AND updated_at=$4
+                        RETURNING run_id""",row["run_id"],row["owner_id"],sandbox_id,claimed_at)
+                    if updated!=row["run_id"]:
+                        continue
+            result = await transport.destroy_authorized(sandbox_id,scope=scope)
+            if result.get('destroyed') is not True:
+                continue
+            async with db_factory() as db:
+                updated=await db.fetchval("""UPDATE dz_computer_allocations
+                    SET state='destroyed',updated_at=now()
+                    WHERE run_id=$1 AND owner_id=$2 AND state='uncertain'
+                      AND sandbox_id=$3 AND updated_at=$4 RETURNING run_id""",
+                    row['run_id'],row["owner_id"],sandbox_id,claimed_at)
+            if updated==row["run_id"]:
+                confirmed += 1
+                log.info('DZ_COMPUTER_RECONCILED confirmed_destroy')
+        except Exception:
+            log.warning('DZ_COMPUTER_RECONCILIATION_UNCONFIRMED')
+    return {"claimed":len(rows), "confirmed":confirmed}
 
 
 class ComputerAdmission:
@@ -79,61 +152,7 @@ class ComputerAdmission:
         await self._reconcile_stale(transport, owner_id=None)
 
     async def _reconcile_stale(self, transport, *, owner_id):
-        # The run grant is at most 600 seconds; 30 minutes is deliberately
-        # beyond its execution/cleanup window. Claim old reserved/active rows
-        # left by a crash as uncertain, not destroyed. SKIP LOCKED plus the
-        # updated_at claim prevents overlapping reconcilers and throttles
-        # repeated failed attempts (two minutes once uncertain) without holding
-        # a DB lock across provider I/O. Claim one so cancellation cannot strand
-        # a batch of rows whose provider call never started.
-        async with self.db_factory() as db:
-            rows = await db.fetch("""WITH candidates AS (
-                SELECT run_id FROM dz_computer_allocations
-                WHERE state IN ('reserved','active','uncertain')
-                  AND created_at < now()-interval '30 minutes'
-                  AND ((state='uncertain' AND updated_at < now()-interval '2 minutes')
-                    OR (state IN ('reserved','active') AND updated_at < now()-interval '30 minutes'))
-                  AND ($1::text IS NULL OR owner_id=$1)
-                  AND ($1::text IS NOT NULL OR sandbox_id IS NOT NULL)
-                ORDER BY updated_at,run_id LIMIT 1 FOR UPDATE SKIP LOCKED
-            )
-            UPDATE dz_computer_allocations AS a
-            SET state='uncertain',updated_at=clock_timestamp()
-            FROM candidates AS c WHERE a.run_id=c.run_id
-            RETURNING a.run_id,a.owner_id,a.client_session_id,a.sandbox_id,a.updated_at""", owner_id)
-        for row in rows:
-            try:
-                scope = ComputerScope('personal',row['owner_id'],row['client_session_id'])
-                sandbox_id=row["sandbox_id"]
-                claimed_at=row["updated_at"]
-                if sandbox_id is None:
-                    if owner_id is None or not hasattr(transport,"find_allocation"):
-                        continue
-                    inventory=await transport.find_allocation(scope=scope)
-                    matches=inventory["matches"]
-                    if len(matches)!=1 or inventory.get("inventory_truncated"):
-                        continue
-                    sandbox_id=matches[0]["id"]
-                    async with self.db_factory() as db:
-                        updated=await db.fetchval("""UPDATE dz_computer_allocations SET sandbox_id=$3
-                            WHERE run_id=$1 AND owner_id=$2 AND state='uncertain'
-                              AND sandbox_id IS NULL AND updated_at=$4
-                            RETURNING run_id""",row["run_id"],row["owner_id"],sandbox_id,claimed_at)
-                        if updated!=row["run_id"]:
-                            continue
-                result = await transport.destroy_authorized(sandbox_id,scope=scope)
-                if result.get('destroyed') is not True:
-                    continue
-                async with self.db_factory() as db:
-                    updated=await db.fetchval("""UPDATE dz_computer_allocations
-                        SET state='destroyed',updated_at=now()
-                        WHERE run_id=$1 AND owner_id=$2 AND state='uncertain'
-                          AND sandbox_id=$3 AND updated_at=$4 RETURNING run_id""",
-                        row['run_id'],row["owner_id"],sandbox_id,claimed_at)
-                if updated==row["run_id"]:
-                    log.info('DZ_COMPUTER_RECONCILED confirmed_destroy')
-            except Exception:
-                log.warning('DZ_COMPUTER_RECONCILIATION_UNCONFIRMED')
+        return await reconcile_stale_allocations(self.db_factory, transport, owner_id=owner_id)
 
     async def reserve(self):
         # One global lock serializes both global and owner limits across

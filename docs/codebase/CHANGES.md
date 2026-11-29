@@ -1,5 +1,12 @@
 # Codebase change records
 
+## 2026-11-29 — Periodic sandbox maintenance and capacity configuration
+
+- `api/agent_platform/computer_admission.py`: Extract original-scope reconciliation for trusted maintenance, report bounded claim/confirmation counts, and support operator-configured capacity ceilings with provider headroom. No automatic provider quota discovery or increased default.
+- `api/agent_platform/native_workflows.py`: Register two-minute Hatchet maintenance task, call dedicated authenticated API endpoint, reconcile at most four stale known IDs per invocation, reject user-selected IDs. Existing signed destruction receipts remain mandatory.
+- `api/agent_platform/worker.py`: Register maintenance task on the existing native durable worker alongside workflow dispatch.
+- `api/tests/test_native_harness_extensions.py`: Regress capacity headroom, bounded cleanup and unauthenticated maintenance denial; actual Hatchet wake and provider recovery pending.
+
 ## 2026-11-29 — P0 shared runner coordination
 
 - `apps/sandbox_runner/coordination.mjs`: PostgreSQL-backed nonce uniqueness and persistent scoped operation claims with token-fenced completion; exact-scope destruction receipts. Unknown execution is not reclaimed for more execution. Only destruction may take over stale claims. Dedicated least-privilege coordination database required. No production connection or replica changes in this PR.

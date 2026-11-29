@@ -50,9 +50,10 @@ def main() -> None:
         from .operly_workflow_dispatch import make_operly_workflow_pulse
         workflows.append(make_operly_workflow_pulse(hatchet))
     if os.getenv("DRAGONZPYDER_NATIVE_DURABLE_WORKFLOWS_ENABLED")=="1":
-        from .native_workflows import make_native_workflow_task,_worker_endpoint
+        from .native_workflows import make_native_workflow_task,make_sandbox_maintenance_task,_worker_endpoint
         _worker_endpoint()
         workflows.append(make_native_workflow_task(hatchet))
+        workflows.append(make_sandbox_maintenance_task(hatchet))
     worker = hatchet.worker("dragonzpyder-agent-worker", slots=2, workflows=workflows)
     worker.start()
 
