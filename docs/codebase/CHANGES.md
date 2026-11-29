@@ -697,3 +697,5 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `api/tests/test_native_harness_extensions.py`: phase formatting, media count and production admission mode regression.
 - `api/tests/test_shared_artifacts_postgres.py`: exercise destroyed reservation release, unknown holds and nonproduction accounting against PostgreSQL.
 - `docs/codebase/IMPLEMENTATION.md`: describe policy and live verification limits.
+
+- `web/frontend/tests/native-routing.spec.js`: select the specific active goal row for receipt and cancellation checks when multiple goals are listed.
