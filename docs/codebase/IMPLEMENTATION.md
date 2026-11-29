@@ -1,5 +1,10 @@
 # Implementation and execution flows
 
+## 2026-11-29 — Acceptance lab V2
+
+Acceptance lab V2: 30 families × 200 = 6,000 cases. First batch defaults to one per category. Adds independent randomized text/CSV/PDF/DOCX/XLSX/ZIP uploads, exact secret readback with inspect_attachment, automatic Python and text artifact fixtures, native PDF/DOCX/PPTX and four-format artifact pack checks (authenticated download SHA-256 plus native structural receipts), reasoning/authoring route tier and actual gateway model receipts, and Jev shadow candidate plus metered decision receipt checks. No applied Jev claim, cross-document semantic or visual quality claim, or live qualification. Uploaded fixtures are retained and count against storage; use a dedicated account. Ledger recovery verifies completed responses without resubmission.
+
+
 Operator production acceptance uses `scripts/production_acceptance_probe.ts` on the existing private Railway Function. An operator-only expiring principal is provisioned by `api/identity/schema_operator_test_manual.sql`; normal password login, session cookies, CSRF and the canonical chat/request ledger execute each test. Identity RLS expiry and protected provisioning fields keep these principals bounded. This path adds no public auth endpoint, provider bypass, workspace grant or alternate agent runtime. Live evidence is reported separately from CI.
 
 Source baseline: [d38aa819af86](https://github.com/AaryanK/DragonZpyder/tree/d38aa819af869c3b4f5d979939441b711324d3e5). This describes inspected entrypoints and links to adjacent files; it does not supersede [AGENTS](../../AGENTS.md), [V4](../universal-harness-v4.md), or [ownership](../platform-ownership.md).
@@ -338,3 +343,11 @@ Global admission pressure can now trigger one atomic stale-known-VM cleanup clai
 ### V3 native React ownership
 
 Both legacy `web/app.js` and `web/account.js` entrypoints have been deleted. Account, native transcript, composer, consent, navigation, approvals, profile, runtime notices and file presentation use React state. The lifecycle-owned workspace controller retains existing transport, recovery, cancellation and voice/Mesh bridges. The independent voice/Media SDK and legacy direct-model adapters require separate qualification; no runtime authority change is implied.
+
+### Shared runner coordination candidate
+
+When `DRAGONZPYDER_RUNNER_COORDINATION_DSN` points to a dedicated least-privilege coordination database, the runner atomically consumes nonce hashes, persists one-shot creation claims per exact scope, claims mutating VM operations by ID and original scope hash, and fences completion by claim token. Unknown tool outcomes cannot be replayed; verified scoped destruction can cancel uncertain or sufficiently stale operations and persist a receipt. A configured database outage fails closed. No DSN means existing single-process mode. Keep exactly one replica until a coordinated rollout, provider destruction and multi-replica acceptance are verified. The database retains creation and destruction tombstones; retention, provider fencing under partitions, periodic orphan recovery and durable dispatch remain separate work.
+
+### Periodic sandbox maintenance and configurable capacity
+
+Existing Hatchet worker registers a two-minute maintenance task with concurrency one and no automatic retries when native durable workflows are enabled. It uses the existing dedicated worker authorization to call the API, which performs at most four ledger-scoped known-VM cleanup claims within 90 seconds. No arbitrary target or user authorization is accepted; unconfirmed and unknown allocations retain their holds. Configurable global/owner active ceilings remain under the specified provider VM limit minus reserved headroom if configured. Defaults are unchanged. Not a durable allocation waiting queue or measured adaptive capacity; live cron registration and cleanup receipt verification pending.

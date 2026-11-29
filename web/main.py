@@ -102,7 +102,8 @@ async def proxy(request: Request, destination: str, rewrite_origin=False, upstre
         # An explicit empty cookie header also prevents a client's cookie jar
         # from attaching a previous caller's cookies when no cookie was sent.
         # Never forward a native session to Operly or legacy cookies to the issuer.
-        cookie_names = ({"__Host-dz_identity", "__Host-dz_csrf", "__Host-dz_provider"}
+        cookie_names = ({"__Host-dz_identity", "__Host-dz_csrf", "__Host-dz_provider",
+                         "__Host-dz_discord_provider", "__Host-dz_mobile_provider"}
                         if destination == API and upstream_path else None)
         if cookie_names is not None:
             headers["cookie"] = "; ".join(part.strip() for part in headers.get("cookie", "").split(";")
@@ -1106,6 +1107,8 @@ async def dispatch(path: str, request: Request):
                 "/identity/v1/provider/google/start",
                 "/identity/v1/provider/google/complete",
                 "/identity/v1/provider/google/signup",
+                "/identity/v1/provider/discord/start",
+                "/identity/v1/provider/discord/callback",
                 "/identity/v1/mobile/capabilities",
                 "/identity/v1/mobile/google/start",
                 "/identity/v1/mobile/google/callback",

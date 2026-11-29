@@ -318,7 +318,64 @@ function AdminPage() {
 // through the authenticated Personal chat endpoint, never a model-only shortcut.
 const TEST_TOPICS = ["sorting", "graph traversal", "linear algebra", "statistics", "numerical integration", "data cleaning", "database design", "network protocols", "distributed systems", "physics", "software testing", "technical writing"];
 const TEST_STYLES = ["direct", "worked", "checked", "brief", "exact"];
+// Independent browser-authored fixtures: no model sees the random answer in its prompt.
+const DOC_MIMES={pdf:"application/pdf",docx:"application/vnd.openxmlformats-officedocument.wordprocessingml.document",xlsx:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",pptx:"application/vnd.openxmlformats-officedocument.presentationml.presentation"};
+const utf8=new TextEncoder();
+function zipStored(entries){
+  const chunks=[],central=[];let offset=0,centralSize=0;
+  const crc=bytes=>{let c=0xffffffff;for(const b of bytes){c^=b;for(let k=0;k<8;k++)c=(c>>>1)^((c&1)?0xedb88320:0);}return (c^0xffffffff)>>>0};
+  for(const [name,content] of entries){
+    const n=utf8.encode(name),b=utf8.encode(content),sum=crc(b),h=new Uint8Array(30),d=new DataView(h.buffer);
+    d.setUint32(0,0x04034b50,true);d.setUint16(4,20,true);d.setUint32(14,sum,true);d.setUint32(18,b.length,true);d.setUint32(22,b.length,true);d.setUint16(26,n.length,true);
+    const ch=new Uint8Array(46),cd=new DataView(ch.buffer);cd.setUint32(0,0x02014b50,true);cd.setUint16(4,20,true);cd.setUint16(6,20,true);cd.setUint32(16,sum,true);cd.setUint32(20,b.length,true);cd.setUint32(24,b.length,true);cd.setUint16(28,n.length,true);cd.setUint32(42,offset,true);
+    chunks.push(h,n,b);central.push(ch,n);offset+=h.length+n.length+b.length;centralSize+=ch.length+n.length;
+  }
+  const end=new Uint8Array(22),e=new DataView(end.buffer);e.setUint32(0,0x06054b50,true);e.setUint16(8,entries.length,true);e.setUint16(10,entries.length,true);e.setUint32(12,centralSize,true);e.setUint32(16,offset,true);
+  return new Blob([...chunks,...central,end]);
+}
+function readingFixture(kind,marker){
+  if(kind==="txt")return new Blob(["Fixture secret: "+marker+"\nDecoy: DZ-NOT-THE-ANSWER"],{type:"text/plain"});
+  if(kind==="csv")return new Blob(["label,value\nsecret,"+marker+"\ndecoy,DZ-NOT-THE-ANSWER\n"],{type:"text/csv"});
+  if(kind==="pdf"){
+    const stream="BT /F1 14 Tf 72 700 Td (Fixture secret: "+marker+") Tj ET";
+    const objects=["<< /Type /Catalog /Pages 2 0 R >>","<< /Type /Pages /Kids [3 0 R] /Count 1 >>","<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>","<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>","<< /Length "+stream.length+" >>\nstream\n"+stream+"\nendstream"];
+    let pdf="%PDF-1.4\n";const offsets=[0];objects.forEach((obj,i)=>{offsets.push(pdf.length);pdf+=(i+1)+" 0 obj\n"+obj+"\nendobj\n";});const start=pdf.length;pdf+="xref\n0 6\n0000000000 65535 f \n"+offsets.slice(1).map(n=>String(n).padStart(10,"0")+" 00000 n \n").join("")+"trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n"+start+"\n%%EOF\n";
+    return new Blob([pdf],{type:DOC_MIMES.pdf});
+  }
+  if(kind==="zip")return new Blob([zipStored([[marker+".txt","inventory only"],["decoy.txt","decoy"]])],{type:"application/zip"});
+  const xml='<?xml version="1.0" encoding="UTF-8"?>',rel="http://schemas.openxmlformats.org/package/2006/relationships",office="http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+  const types=(parts)=>xml+'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'+parts.map(([p,t])=>'<Override PartName="/'+p+'" ContentType="'+t+'"/>').join("")+'</Types>';
+  const rels=(target)=>xml+'<Relationships xmlns="'+rel+'"><Relationship Id="rId1" Type="'+office+'/officeDocument" Target="'+target+'"/></Relationships>';
+  if(kind==="docx"){
+    const part="word/document.xml",w="http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    return new Blob([zipStored([["[Content_Types].xml",types([[part,"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"]])],["_rels/.rels",rels(part)],[part,xml+'<w:document xmlns:w="'+w+'"><w:body><w:p><w:r><w:t>Fixture secret: '+marker+'</w:t></w:r></w:p><w:sectPr/></w:body></w:document>']])],{type:DOC_MIMES.docx});
+  }
+  if(kind==="xlsx"){
+    const ns="http://schemas.openxmlformats.org/spreadsheetml/2006/main",book="xl/workbook.xml",sheet="xl/worksheets/sheet1.xml";
+    return new Blob([zipStored([["[Content_Types].xml",types([[book,"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"],[sheet,"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"]])],["_rels/.rels",rels(book)],[book,xml+'<workbook xmlns="'+ns+'" xmlns:r="'+office+'"><sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets></workbook>'],["xl/_rels/workbook.xml.rels",xml+'<Relationships xmlns="'+rel+'"><Relationship Id="rId1" Type="'+office+'/worksheet" Target="worksheets/sheet1.xml"/></Relationships>'],[sheet,xml+'<worksheet xmlns="'+ns+'"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>'+marker+'</t></is></c></row></sheetData></worksheet>']])],{type:DOC_MIMES.xlsx});
+  }
+  throw Error("Unknown reading fixture");
+}
+async function uploadReadingFixture(row,csrf){
+  const marker="DZ-"+crypto.randomUUID(),blob=readingFixture(row.readKind,marker);
+  const filename="acceptance-"+row.requestId+"."+row.readKind;
+  const response=await fetch("/dz/v2/personal/files?filename="+encodeURIComponent(filename),{method:"POST",credentials:"same-origin",redirect:"error",headers:{"Content-Type":blob.type,"X-DZ-CSRF":csrf},body:blob});
+  if(!response.ok)throw Error("Fixture upload HTTP "+response.status);
+  const info=await response.json();
+  if(typeof info.id!=="string"||!/^[a-f0-9-]{36}$/i.test(info.id))throw Error("Invalid fixture upload receipt");
+  return {id:info.id,marker,filename};
+}
+const readCase=kind=>({message:kind==="zip"?"Inspect the attached ZIP inventory without extracting it. Return the filename beginning DZ- without its .txt extension.":kind==="xlsx"?"Inspect the attached workbook and return the exact value in Data!A1.":"Inspect the attached file and return the exact fixture secret (not the decoy).",automatic_tools:true,requiredTools:["inspect_attachment"],readKind:kind});
+const docCase=(kind,i)=>({message:"Create and deliver a downloadable "+kind.toUpperCase()+" named acceptance-"+i+"."+kind+". Include title Acceptance "+i+" and a numeric table with rows Apples "+i+", Pears "+(i+1)+". "+(kind==="pptx"?"Use at least two slides and a native chart.":"Use at least one section and a real table."),automatic_tools:true,documents:[{kind,name:"acceptance-"+i+"."+kind}]});
 const TEST_FAMILIES = [
+ ["read-txt",()=>readCase("txt")],["read-csv",()=>readCase("csv")],["read-pdf",()=>readCase("pdf")],["read-docx",()=>readCase("docx")],["read-xlsx",()=>readCase("xlsx")],["read-zip",()=>readCase("zip")],
+ ["generate-pdf",i=>docCase("pdf",i)],["generate-docx",i=>docCase("docx",i)],["generate-pptx",i=>docCase("pptx",i)],
+ ["multi-document",i=>({message:"Create and deliver all four files named pack-"+i+".pdf, pack-"+i+".docx, pack-"+i+".xlsx and pack-"+i+".pptx. Use the same fictional data: Apples "+i+", Pears "+(i+1)+". Include a table in PDF/Word, numeric cells in Excel and two widescreen slides with a native chart in PowerPoint. Do not claim missing files.",automatic_tools:true,documents:Object.keys(DOC_MIMES).map(kind=>({kind,name:"pack-"+i+"."+kind}))})],
+ ["auto-python",i=>({message:"Calculate the sum of squares from 1 to "+(i+3)+" using real Python execution and return FINAL=<integer>.",automatic_tools:true,expected:"FINAL="+((i+3)*(i+4)*(2*i+7)/6),requiredTools:["computer_python"],autoComputer:true})],
+ ["auto-artifact",i=>({message:"Deliver a downloadable plain text file named auto-"+i+".txt containing exactly AUTO-"+i+" with no newline.",automatic_tools:true,artifactText:"AUTO-"+i})],
+ ["route-reasoning",i=>({message:"Analyze and verify the arithmetic progression from 1 to "+i+" inclusive. Return FINAL=<integer>.",automatic_tools:true,expected:"FINAL="+(i*(i+1)/2),route:"reasoning"})],
+ ["route-authoring",i=>({...docCase("pdf",i),route:"authoring"})],
+ ["jev-shadow",i=>({message:i%2?"Hello":"Analyze and verify whether 17 times 13 equals 221. Answer briefly.",automatic_tools:true,decision:true})],
  ["reasoning", (i)=>({message:"A warehouse contains "+i+" crates of 17 units each. "+(i+3)+" units are removed. How many remain? Return FINAL=<integer>, replacing the placeholder with the computed result. Show a concise calculation.",expected:"FINAL="+(16*i-3)})],
  ["python",(i)=>({message:"Use computer_python directly. Run Python code: print(sum(k*k for k in range(1,"+(i+4)+"))). Return actual stdout as FINAL=<integer>. Do not use eval, mental arithmetic or substitute execution.",allow_computer:true,expected:"FINAL="+((i+3)*(i+4)*(2*i+7)/6),requiredTools:["computer_python"]})],
  ["virtual-files",(i)=>({message:"Write /workspace/fixture-"+i+".txt with exact content DZ-"+i+". Read it using read_file, edit it to DZ-"+i+"-VERIFIED, and read again. Return the final content.",expected:"DZ-"+i+"-VERIFIED",requiredTools:["write_file","read_file","edit_file"]})],
@@ -345,17 +402,39 @@ function buildTestCorpus(){
   // Filtering an individual family preserves its original case order.
   return Array.from({length:200},(_,n)=>TEST_FAMILIES.map(([family,make])=>{
     const i=n+1, result=make(i,TEST_TOPICS[n%TEST_TOPICS.length],TEST_STYLES[Math.floor(n/TEST_TOPICS.length)%TEST_STYLES.length]);
-    const {expected,requiredTools,requiredFailure,artifactText,artifactMime,artifactPrefix,noTools,workflowFixture,...payload}=result;
-    return {id:family+"-"+i, family, expected:expected??null, requiredTools,requiredFailure,artifactText,artifactMime,artifactPrefix,noTools,workflowFixture,payload};
+    const {expected,requiredTools,requiredFailure,artifactText,artifactMime,artifactPrefix,noTools,workflowFixture,readKind,documents,route,decision,autoComputer,...payload}=result;
+    return {id:family+"-"+i, family, expected:expected??null, requiredTools,requiredFailure,artifactText,artifactMime,artifactPrefix,noTools,workflowFixture,readKind,documents,route,decision,autoComputer,payload};
   })).flat();
 }
 const TEST_CASES=buildTestCorpus();
-async function verifyFixture(row,result){
+async function verifyFixture(row,result,telemetry){
   const names=result.execution_receipts?.tool_names||[], failed=result.execution_receipts?.failed_tool_names||[], checks={};
   checks.completed=result.status==="completed";
   if(row.expected!==null){const answer=String(result.message||"");checks.answer=row.expected.startsWith("FINAL=")?answer.match(/FINAL=([0-9]+)/)?.[0]===row.expected:answer.includes(row.expected);}
+  if(row.readKind)checks.answer=String(result.message||"").trim()===row.expected;
   if(row.requiredTools)checks.tools=row.requiredTools.every(n=>names.includes(n));
   if(row.requiredFailure)checks.expectedFailure=failed.includes(row.requiredFailure);
+  if(row.payload.automatic_tools)checks.automatic=result.capability_selection?.automatic===true;
+  if(row.autoComputer){checks.computerBound=result.capability_selection?.computer_bound===true;checks.cleanup=result.computer_cleanup_confirmed===true;}
+  const observed=telemetry?.observations||[];
+  if(row.route){checks.route=result.model_route===row.route;checks.modelReceipt=observed.some(o=>o.operation==="chat"&&o.status==="ok"&&o.requested_model&&o.served_model);}
+  if(row.decision){checks.decisionCandidate=result.decision_shadow?.reason==="decision_candidate"&&result.decision_shadow?.applied===false;checks.decisionProvider=observed.some(o=>o.operation==="decision"&&o.status==="ok"&&/jev/i.test(o.requested_model||""));}
+  if(row.documents){
+    for(const doc of row.documents){
+      const file=(result.artifacts||[]).find(f=>f.filename===doc.name&&f.content_type===DOC_MIMES[doc.kind]);
+      let verified=false;
+      if(file)try{
+        const response=await fetch("/dz/v2/personal/files/"+encodeURIComponent(file.id),{credentials:"same-origin",cache:"no-store",redirect:"error"});
+        if(response.ok){const bytes=await response.arrayBuffer(),sha=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
+          const quality=(result.artifact_quality||[]).find(q=>q.id===file.id);
+          verified=bytes.byteLength===file.size&&sha===file.sha256&&quality?.structural_readback===true&&quality?.format===doc.kind;
+          if(doc.kind==="pptx")verified=verified&&quality.slides>=2&&quality.charts>=1&&quality.widescreen===true;
+          if(doc.kind==="docx")verified=verified&&quality.tables>=1;
+        }
+      }catch{}
+      checks["document:"+doc.kind]=verified;
+    }
+  }
   if(row.noTools)checks.noTools=names.length===0&&(result.execution_receipts?.failed_tool_count||0)===0;
   if(row.artifactText!==undefined||row.artifactMime||row.artifactPrefix){
     checks.artifact=false;
@@ -379,7 +458,7 @@ async function verifyFixture(row,result){
       }catch{}
     }
   }
-  return {checks,verdict:Object.values(checks).every(Boolean)?"pass":"fail",scope:row.artifactPrefix?"media artifact integrity/type only; semantic content not independently checked":"fixture assertions only; not general objective verification"};
+  return {checks,verdict:Object.values(checks).every(Boolean)?"pass":"fail",scope:row.decision?"Jev shadow provider and candidate evidence only; not applied routing":row.documents?"authenticated byte digest and native renderer structural receipt; no visual or cross-document semantic verification":row.artifactPrefix?"media artifact integrity/type only; semantic content not independently checked":"fixture assertions only; not general objective verification"};
 }
 async function fetchWorkflowByRequest(requestId){
   const response=await fetch("/dz/v2/personal/workflows/by-request/"+encodeURIComponent(requestId),{credentials:"same-origin",cache:"no-store",redirect:"error"});
@@ -444,7 +523,7 @@ function TestStorage({running}){
   </section>
 }
 function TestSuite(){
-  const [family,setFamily]=useState("all"),[count,setCount]=useState(12),[parallel,setParallel]=useState(4),[rows,setRows]=useState([]),[running,setRunning]=useState(false),[selected,setSelected]=useState(null),[error,setError]=useState(""),[caps,setCaps]=useState(null);
+  const [family,setFamily]=useState("all"),[count,setCount]=useState(TEST_FAMILIES.length),[parallel,setParallel]=useState(4),[rows,setRows]=useState([]),[running,setRunning]=useState(false),[selected,setSelected]=useState(null),[error,setError]=useState(""),[caps,setCaps]=useState(null);
   const stop=React.useRef(false), active=React.useRef(false);
   const [lookupId,setLookupId]=useState(""),[lookupResult,setLookupResult]=useState(null),[lookupError,setLookupError]=useState("");
   async function lookupWorkflow(){setLookupError("");setLookupResult(null);try{setLookupResult(await fetchWorkflowByRequest(lookupId.trim()))}catch(e){setLookupError(e.message)}}
@@ -472,12 +551,17 @@ function TestSuite(){
     async function worker(scheduled=false){
       while(!stop.current&&(scheduled?durableCursor<durable.length:cursor<immediate.length)){
         const row=scheduled?durable[durableCursor++]:immediate[cursor++], started=Date.now(), payload={...row.payload,request_id:row.requestId};
-        if((payload.allow_durable&&!caps.durable_workflows_enabled)||(payload.allow_computer&&!caps.computer_enabled)||(payload.allow_media&&(!caps.media_enabled||!caps.media_operations?.includes(row.family==="image"?"image":"speech")))){
+        if((payload.automatic_tools&&!caps.automatic_tools_enabled)||(payload.allow_durable&&!caps.durable_workflows_enabled)||(payload.allow_computer&&!caps.computer_enabled)||(payload.allow_media&&(!caps.media_enabled||!caps.media_operations?.includes(row.family==="image"?"image":"speech")))){
           update(row.id,{state:"blocked",payload,error:"Capability not advertised"});continue;
         }
         update(row.id,{state:"running",payload,started:new Date(started).toISOString()});
         const events=[];let result=null;
         try{
+          if(row.readKind){
+            const fixture=await uploadReadingFixture(row,csrf);
+            row.expected=fixture.marker;payload.attachment_ids=[fixture.id];
+            update(row.id,{expected:row.expected,payload,uploadedFixture:fixture});
+          }
           const response=await fetch("/dz/v2/personal/chat/stream",{method:"POST",credentials:"same-origin",redirect:"error",headers:{"Content-Type":"application/json","Accept":"text/event-stream","X-DZ-CSRF":csrf},body:JSON.stringify(payload)});
           if(!response.ok)throw Error("HTTP "+response.status+": "+(await response.text()).slice(0,4000));
           if(!response.body||!response.headers.get("content-type")?.includes("text/event-stream"))throw Error("Expected agent event stream");
@@ -497,8 +581,9 @@ function TestSuite(){
             }
           }finally{await reader.cancel().catch(()=>{})}
           if(!result)throw Error("Final response missing");
-          let verification=await verifyFixture(row,result);
-          update(row.id,{inferenceTelemetry:await fetchInferenceTelemetry(row.requestId)});
+          const inferenceTelemetry=await fetchInferenceTelemetry(row.requestId);
+          let verification=await verifyFixture(row,result,inferenceTelemetry);
+          update(row.id,{inferenceTelemetry});
           if(scheduled){
             if(result.workflow?.state==="not_scheduled"){update(row.id,{state:"returned",result,events,verification:{verdict:"fail",checks:{scheduleTool:false,originCompleted:false}},elapsedMs:Date.now()-started,error:"Persisted workflow was not scheduled"});continue;}
             const scheduling=verification;
@@ -526,7 +611,10 @@ function TestSuite(){
         }catch(e){
           // Read ledger once, never resubmit an uncertain paid operation.
           let ledger=null;try{const r=await fetch("/dz/v2/personal/requests/"+encodeURIComponent(row.requestId),{credentials:"same-origin",cache:"no-store"});if(r.ok)ledger=await r.json()}catch{}
-          update(row.id,{state:scheduled?"pending":ledger?.status==="completed"&&ledger.response?"returned":"error",error:e.message,events,ledger,result:ledger?.response||null,elapsedMs:Date.now()-started,inferenceTelemetry:await fetchInferenceTelemetry(row.requestId)});
+          const inferenceTelemetry=await fetchInferenceTelemetry(row.requestId);
+          const recovered=!scheduled&&ledger?.status==="completed"&&ledger.response;
+          const verification=recovered?await verifyFixture(row,ledger.response,inferenceTelemetry):null;
+          update(row.id,{state:scheduled?"pending":recovered?"returned":"error",error:e.message,events,ledger,result:ledger?.response||null,elapsedMs:Date.now()-started,inferenceTelemetry,verification});
           if(scheduled)return;
         }
       }
@@ -545,7 +633,7 @@ function TestSuite(){
   const knownCost=knownCosts.length?knownCosts.reduce((sum,o)=>sum+Number(o.provider_cost_usd),0):null;
   const counts=Object.fromEntries(["queued","running","waiting","pending","returned","error","blocked","not-started"].map(k=>[k,rows.filter(r=>r.state===k).length]));
   return <main className="admin-layout"><header className="admin-header"><div><div className="eyebrow">Private operations</div><h1>Harness acceptance lab</h1><p>{TEST_CASES.length} generated synthetic cases · canonical authenticated harness · no automatic retries</p></div><a href="/admin">Operations</a></header>
-    <section className="table-box"><h2>Run configuration</h2><p>Paid requests. Use a dedicated test account without personal data. Returned is not a verified pass. Keep this page open to collect results. Scheduled goals continue independently; stopping dispatch does not cancel a goal. Persistent tests use one serial lane and stop on uncertain status.</p><div className="toolbar"><label>Category <select disabled={running} value={family} onChange={e=>setFamily(e.target.value)}><option value="all">All</option>{TEST_FAMILIES.map(([k])=><option key={k}>{k}</option>)}</select></label><label>Cases (max {cases.length}) <input type="number" min="1" max={cases.length} value={count} disabled={running} onChange={e=>setCount(Number(e.target.value))}/></label><label>Concurrency <input type="number" min="1" max="12" value={parallel} disabled={running} onChange={e=>setParallel(Number(e.target.value))}/></label><button disabled={running||!caps?.native_chat_enabled||!caps?.request_ledger_enabled||!caps?.agent_stream_enabled} onClick={run}>Run suite</button><button disabled={!running} onClick={()=>{stop.current=true}}>Stop dispatch</button><button disabled={!rows.length} onClick={download}>Download JSONL</button></div><p>Selected batch: {Object.entries(distribution).filter(([,v])=>v>0).map(([k,v])=>k+": "+v).join(" · ")}</p><p role="status">{Object.entries(counts).map(([k,v])=>k+": "+v).join(" · ")}</p>{error&&<p role="alert">{error}</p>}<details><summary>Advertised capabilities</summary><pre>{JSON.stringify(caps,null,2)}</pre></details></section>
+    <section className="table-box"><h2>Run configuration</h2><p>Paid requests. Use a dedicated test account without personal data. Reading fixtures create uploaded files; they are retained and count against account storage. Start with one per category. Jev shadow evidence does not mean the decision was applied. Returned is not a verified pass. Keep this page open to collect results. Scheduled goals continue independently; stopping dispatch does not cancel a goal. Persistent tests use one serial lane and stop on uncertain status.</p><div className="toolbar"><label>Category <select disabled={running} value={family} onChange={e=>setFamily(e.target.value)}><option value="all">All</option>{TEST_FAMILIES.map(([k])=><option key={k}>{k}</option>)}</select></label><label>Cases (max {cases.length}) <input type="number" min="1" max={cases.length} value={count} disabled={running} onChange={e=>setCount(Number(e.target.value))}/></label><label>Concurrency <input type="number" min="1" max="12" value={parallel} disabled={running} onChange={e=>setParallel(Number(e.target.value))}/></label><button disabled={running||!caps?.native_chat_enabled||!caps?.request_ledger_enabled||!caps?.agent_stream_enabled} onClick={run}>Run suite</button><button disabled={!running} onClick={()=>{stop.current=true}}>Stop dispatch</button><button disabled={!rows.length} onClick={download}>Download JSONL</button></div><p>Selected batch: {Object.entries(distribution).filter(([,v])=>v>0).map(([k,v])=>k+": "+v).join(" · ")}</p><p>Verified passes: {rows.filter(r=>r.verification?.verdict==="pass").length} · Verified failures: {rows.filter(r=>r.verification?.verdict==="fail").length} · Routing tiers: {Array.from(new Set(rows.map(r=>r.result?.model_route).filter(Boolean))).join(", ")||"None"} · Jev shadow candidates: {rows.filter(r=>r.result?.decision_shadow?.reason==="decision_candidate").length}. Route diversity alone is not model quality or applied Jev selection.</p><p role="status">{Object.entries(counts).map(([k,v])=>k+": "+v).join(" · ")}</p>{error&&<p role="alert">{error}</p>}<details><summary>Advertised capabilities</summary><pre>{JSON.stringify(caps,null,2)}</pre></details></section>
     <TestStorage running={running}/>
     <section className="table-box"><h2>Persistent workflow lookup</h2><p>Recheck any scheduled test by its exported origin request ID, including after refreshing this page. This reads persisted receipts without scheduling another run.</p><div className="toolbar"><input value={lookupId} onChange={e=>setLookupId(e.target.value)} placeholder="Origin request UUID"/><button disabled={!/^[0-9a-f-]{36}$/i.test(lookupId.trim())} onClick={lookupWorkflow}>Read workflow receipts</button></div>{lookupError&&<p role="alert">{lookupError}</p>}{lookupResult&&<pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{JSON.stringify(lookupResult,null,2)}</pre>}</section>
     <section className="table-box"><h2>Inference telemetry</h2><p>Recorded calls: {observations.length} · Cases with telemetry: {rows.filter(r=>r.inferenceTelemetry&&!r.inferenceTelemetry.unavailable).length} · Known cost: {formatUsd(knownCost)} · Missing cost: {observations.length-knownCosts.length} · Missing tokens: {observations.filter(o=>o.total_tokens==null).length}. Counts are a lower bound if a receipt is missing or truncated.</p><Distribution title="Calls by model" values={modelCounts}/></section>

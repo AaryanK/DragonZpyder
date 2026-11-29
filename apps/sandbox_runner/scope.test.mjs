@@ -33,3 +33,44 @@ test("bootstrap diagnostics are fixed and do not log private error details",()=>
   assert.deepEqual(bootstrapFailure("network-verify",{statusCode:503,bootstrapExitCode:1,message:"secret"}, "confirmed"),{stage:"network-verify",status:503,exit_code:1,cleanup:"confirmed"});
   assert.deepEqual(bootstrapFailure("private-token",{statusCode:"not-a-status",bootstrapExitCode:"secret"},"private-id"),{stage:"session-bootstrap",status:503,exit_code:null,cleanup:"unconfirmed"});
 });
+
+
+test("shared coordination rejects replay and conflicting operations across clients", {
+  skip: !process.env.DZ_RUNNER_TEST_DSN, timeout:30000,
+}, async()=>{
+  const {openCoordination,coordinationScopeHash}=await import("./coordination.mjs");
+  const {randomUUID}=await import("node:crypto");
+  const dsn=process.env.DZ_RUNNER_TEST_DSN;
+  let a=openCoordination(dsn);
+  const b=openCoordination(dsn);
+  const nonce=randomUUID();
+  const key="test:"+randomUUID();
+  const scope=coordinationScopeHash(parseScope(alice));
+  const other=coordinationScopeHash(parseScope(bob));
+  try {
+    await Promise.all([a.init(),b.init()]);
+    const results=await Promise.allSettled([a.claimNonce(nonce,300000),b.claimNonce(nonce,300000)]);
+    assert.equal(results.filter(x=>x.status==="fulfilled").length,1);
+    assert.equal(results.filter(x=>x.status==="rejected"&&x.reason.statusCode===409).length,1);
+    const token=await a.claim(key,scope,"tool");
+    await assert.rejects(b.claim(key,scope,"tool"),{statusCode:409});
+    await assert.rejects(b.claim(key,other,"destroy"),{statusCode:409});
+    await a.close();
+    a=openCoordination(dsn);
+    await a.init();
+    await assert.rejects(a.claimNonce(nonce,300000),{statusCode:409});
+    await assert.rejects(a.claim(key,scope,"tool"),{statusCode:409});
+    await a.finish(key,token,"tool",false);
+    await assert.rejects(b.claim(key,scope,"tool"),{statusCode:409});
+    const cleanup=await b.claim(key,scope,"destroy");
+    await assert.rejects(a.finish(key,token,"tool",true),{statusCode:409});
+    await b.finish(key,cleanup,"destroy",true);
+    assert.equal(await a.destroyed(key,scope),true);
+    assert.equal(await a.destroyed(key,other),false);
+    await assert.rejects(a.claim(key,scope,"tool"),{statusCode:409});
+    const createKey="test-create:"+randomUUID();
+    const createToken=await a.claim(createKey,scope,"create");
+    await a.finish(createKey,createToken,"create",false);
+    await assert.rejects(b.claim(createKey,scope,"create"),{statusCode:409});
+  } finally { await Promise.all([a.close(),b.close()]); }
+});

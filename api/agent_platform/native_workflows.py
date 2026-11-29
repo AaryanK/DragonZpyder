@@ -642,6 +642,59 @@ def make_native_workflow_task(hatchet):
     return run
 
 
+
+class SandboxMaintenanceInput(BaseModel):
+    """No caller-controlled target or principal for internal cleanup."""
+    model_config=ConfigDict(extra="forbid")
+
+
+async def sandbox_maintenance_batch(db_factory, transport):
+    """Reconcile up to four stale known allocations; never create or run a VM."""
+    from .computer_admission import reconcile_stale_allocations
+    totals={"claimed":0,"confirmed":0}
+    for _ in range(4):
+        result=await reconcile_stale_allocations(db_factory,transport)
+        for key in totals:
+            totals[key]+=result[key]
+        if not result["claimed"]:
+            break
+    log.info("DZ_SANDBOX_MAINTENANCE claimed=%s confirmed=%s",totals["claimed"],totals["confirmed"])
+    return totals
+
+
+def make_sandbox_maintenance_task(hatchet):
+    """Operator-owned Hatchet cron, not a user goal or another scheduler."""
+    @hatchet.task(name="dragonzpyder-sandbox-maintenance",
+                  input_validator=SandboxMaintenanceInput,
+                  on_crons=["*/2 * * * *"],concurrency=1,retries=0,
+                  execution_timeout=timedelta(minutes=2))
+    async def run(input:SandboxMaintenanceInput,ctx)->dict:
+        endpoint,token=_worker_endpoint()
+        endpoint=endpoint.removesuffix("/native-workflow/wake")+"/sandbox-maintenance"
+        async with httpx.AsyncClient(trust_env=False,follow_redirects=False) as http:
+            response=await http.post(endpoint,json={},headers={"Authorization":"Bearer "+token},timeout=100)
+            if response.status_code!=200 or len(response.content)>4000:
+                raise RuntimeError("Sandbox maintenance outcome unavailable")
+            return response.json()
+    return run
+
+
+@router.post("/internal/agents/sandbox-maintenance")
+async def sandbox_maintenance(payload:SandboxMaintenanceInput,request:Request):
+    # Reuse the dedicated worker trust boundary, never a user or model token.
+    token=os.getenv("DRAGONZPYDER_NATIVE_DURABLE_WORKER_TOKEN","")
+    bearer=request.headers.get("authorization","")
+    if len(token)<40 or not hmac.compare_digest(bearer,"Bearer "+token):
+        raise HTTPException(403,"Dedicated workflow worker required")
+    from .computer import ScopedComputerTransport
+    try:
+        return await asyncio.wait_for(
+            sandbox_maintenance_batch(_conversation_db,ScopedComputerTransport.from_environment()),
+            timeout=90)
+    except TimeoutError:
+        raise HTTPException(503,"Sandbox maintenance deadline reached") from None
+
+
 @router.post("/internal/agents/native-workflow/wake")
 async def wake(payload:WorkflowWake,request:Request):
     token=os.getenv("DRAGONZPYDER_NATIVE_DURABLE_WORKER_TOKEN","")
