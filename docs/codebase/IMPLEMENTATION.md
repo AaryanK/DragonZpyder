@@ -1,5 +1,10 @@
 # Implementation and execution flows
 
+## 2026-11-29 — Acceptance lab V2
+
+Acceptance lab V2: 30 families × 200 = 6,000 cases. First batch defaults to one per category. Adds independent randomized text/CSV/PDF/DOCX/XLSX/ZIP uploads, exact secret readback with inspect_attachment, automatic Python and text artifact fixtures, native PDF/DOCX/PPTX and four-format artifact pack checks (authenticated download SHA-256 plus native structural receipts), reasoning/authoring route tier and actual gateway model receipts, and Jev shadow candidate plus metered decision receipt checks. No applied Jev claim, cross-document semantic or visual quality claim, or live qualification. Uploaded fixtures are retained and count against storage; use a dedicated account. Ledger recovery verifies completed responses without resubmission.
+
+
 Operator production acceptance uses `scripts/production_acceptance_probe.ts` on the existing private Railway Function. An operator-only expiring principal is provisioned by `api/identity/schema_operator_test_manual.sql`; normal password login, session cookies, CSRF and the canonical chat/request ledger execute each test. Identity RLS expiry and protected provisioning fields keep these principals bounded. This path adds no public auth endpoint, provider bypass, workspace grant or alternate agent runtime. Live evidence is reported separately from CI.
 
 Source baseline: [d38aa819af86](https://github.com/AaryanK/DragonZpyder/tree/d38aa819af869c3b4f5d979939441b711324d3e5). This describes inspected entrypoints and links to adjacent files; it does not supersede [AGENTS](../../AGENTS.md), [V4](../universal-harness-v4.md), or [ownership](../platform-ownership.md).
