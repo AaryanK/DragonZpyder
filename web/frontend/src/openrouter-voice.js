@@ -161,12 +161,16 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
      }catch(error){
       if(!closed && error.voiceDetail?.outcome!=="not_submitted"){
         try{
-          const receipt=await fetch(root+"/turn/"+id,{credentials:"same-origin",cache:"no-store",redirect:"error",signal:life.signal});
-          if(receipt.ok){
+          onState("Checking the existing voice request…","working");
+          for(let attempt=0;attempt<16&&!closed;attempt++){
+            const receipt=await fetch(root+"/turn/"+id,{credentials:"same-origin",cache:"no-store",redirect:"error",signal:life.signal});
+            if(!receipt.ok)break;
             const data=await receipt.json();
             if(!closed && data.event_id===id && typeof data.message==="string" && typeof data.conversation_id==="string"){
               onData(data);void speak(data);return;
             }
+            if(data.status!=="accepted")break;
+            await new Promise(resolve=>setTimeout(resolve,2000));
           }
         }catch{}
       }
