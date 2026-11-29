@@ -437,8 +437,11 @@ async def workflow_status(owner,goal_id):
         if plan_digest(report)!=item["report_sha256"]:
             raise HTTPException(503,"Workflow receipt integrity failure")
         results.append({"sequence":item["sequence"],"phase_id":item["phase_id"],"report":report,"created_at":item["created_at"].isoformat()})
+    plan_phases=as_json(row["plan"])["phases"]
     return {"goal_id":str(goal_id),"state":row["state"],"completed_phases":row["next_sequence"],
-            "total_phases":len(as_json(row["plan"])["phases"]),"blocked_reason":row["blocked_reason"],
+            "total_phases":len(plan_phases),"blocked_reason":row["blocked_reason"],
+            "phase_plan":[{"id":p["id"],"title":p["objective"][:400],
+                "required_artifact_names":p.get("required_artifact_names",[])[:20]} for p in plan_phases],
             "phase_receipts":results,"created_at":row["created_at"].isoformat(),"updated_at":row["updated_at"].isoformat(),
             "acceptance_verified":(row["state"]=="completed" and len(results)==len(as_json(row["plan"])["phases"])
                 and all(r["report"].get("acceptance_verified") is True for r in results)),
