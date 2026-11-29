@@ -74,7 +74,7 @@ Add a first-page coverage overview with independent provider checks, GitHub deve
 
 Expand historic and recent HTTP analytics to selected public services in both DragonZpyder and Operly; fixed project/service allowlist, no arbitrary provider targets. Overview checks history separately for each. Tests cover rejection of unknown project and private service selections. Production verification pending.
 
-`AccountTemplate.jsx` and `web/account.js` present one DragonZpyder identity flow for both account entry URLs. The chat and marketing visual changes were reverted to the PR base; visual changes are limited to the account interface. Legacy active runtime compatibility is separate from credential collection.
+`AccountTemplate.jsx` owns the React DragonZpyder identity flow for both account entry URLs. The chat and marketing visual changes were reverted to the PR base; visual changes are limited to the account interface. Legacy active runtime compatibility is separate from credential collection.
 
 The auth-only layout uses `AccountTemplate.jsx` and `web/account.css`; password reveal is React-owned, Google signup availability remains controlled by the identity endpoint.
 
