@@ -93,3 +93,5 @@ The acceptance lab interleaves case families in All mode: the first 12 cases con
 Acceptance lab fixtures use numeric expected markers, required successful/failed tool names, and authenticated file readback with SHA-256. These assertions are not general objective verification; spreadsheet/media checks currently establish byte integrity and declared format only. The selected operations must be advertised by the API.
 
 Workbook acceptance checks exact Data!A1, A2 and A3 formula against a bounded owner-scoped readback in addition to downloadable byte integrity. Native computer failures include a typed admission/execution category; the fixture cannot substitute a different runtime.
+
+The workflow acceptance categories cover immediate multi-tool orchestration and two-phase native scheduled work. Scheduled tests use a single serial lane, read persisted receipts and verify artifact bytes; export the origin request UUID to recheck a goal after refresh. Polling stops after six minutes or an uncertain state; actual scheduled work can continue. This does not simulate a forced worker restart.
