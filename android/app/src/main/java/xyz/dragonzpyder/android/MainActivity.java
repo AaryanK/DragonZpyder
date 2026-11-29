@@ -471,9 +471,45 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         },true);
     }
     private void showFileInventory(List<JSONObject> files){
-        NativeChatView.WorkInventory view=new NativeChatView.WorkInventory(this,dark,new JSONArray(files),false,value->{try{chooseFileDestination(new JSONObject(value));}catch(Exception invalid){setStatus("Invalid file receipt.");}});
+        NativeChatView.WorkInventory view=new NativeChatView.WorkInventory(this,dark,new JSONArray(files),false,value->{try{showArtifactActions(new JSONObject(value));}catch(Exception invalid){setStatus("Invalid file receipt.");}});
         AlertDialog dialog=alert().setTitle("Library").setView(view.getView()).setNegativeButton("Close",null).create();
         view.setDismissAction(dialog::dismiss);dialog.show();
+    }
+    private void showArtifactActions(JSONObject file){
+        if(!signedIn||busy||!AgentFileRepository.validReceipt(file))return;
+        String filename=file.optString("filename");
+        String ext=filename.substring(filename.lastIndexOf('.')+1).toLowerCase(Locale.ROOT);
+        boolean editable=file.optBoolean("editable_source")||Arrays.asList("txt","md","csv","json","py","js","ts","log","yaml","yml","xml","html","css").contains(ext);
+        String details=filename+"\n"+file.optLong("size",0)+" bytes";
+        if(!file.optString("parent_artifact_id").isEmpty()&&!file.isNull("parent_artifact_id"))details+="\nSaved revision · original preserved";
+        AlertDialog.Builder panel=alert().setTitle("File details").setMessage(details).setPositiveButton("Save file",(d,i)->chooseFileDestination(file)).setNegativeButton("Close",null);
+        if(editable)panel.setNeutralButton("Preview & edit",(d,i)->openArtifactSource(file));
+        panel.show();
+    }
+    private void openArtifactSource(JSONObject file){
+        final String binding=api.pendingRequestBinding();
+        submit("Loading verified source…",()->fileRepository.source(file),r->{
+            if(!signedIn||!binding.equals(api.pendingRequestBinding()))return;
+            JSONObject source=(JSONObject)r;
+            boolean structured=source.has("specification");
+            String initial=structured?source.getJSONObject("specification").toString(2):source.getString("text");
+            EditText editor=new EditText(this);editor.setTextColor(TEXT);editor.setTextSize(14);
+            editor.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            editor.setTypeface(android.graphics.Typeface.MONOSPACE);editor.setGravity(Gravity.TOP);
+            editor.setMinLines(8);editor.setMaxLines(16);editor.setText(initial);editor.setContentDescription(structured?"Structured document source":"File text");
+            LinearLayout layout=column();layout.setPadding(dp(14),dp(8),dp(14),dp(8));
+            layout.addView(text(structured?"Edit the retained JSON source. The server regenerates the document. Original file stays unchanged.":"Edit UTF-8 text. Saving creates a verified separate revision.",13,MUTED));layout.addView(editor);
+            AlertDialog panel=alert().setTitle(file.optString("filename")).setView(layout).setNegativeButton("Close",null).setPositiveButton("Save revision",null).create();
+            panel.setOnShowListener(d->panel.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+                if(!signedIn||busy||!binding.equals(api.pendingRequestBinding())){panel.dismiss();return;}
+                String edited=editor.getText().toString();
+                if(edited.equals(initial)){setStatus("No changes to save.");return;}
+                if(structured){try{new JSONObject(edited);}catch(JSONException invalid){editor.setError("Enter valid JSON document source.");return;}}
+                panel.dismiss();alert().setTitle("Create a separate revision?").setMessage("The original remains unchanged. If publication is unconfirmed, refresh Library before retrying.").setNegativeButton("Cancel",null)
+                    .setPositiveButton("Save",(dd,j)->{if(signedIn&&binding.equals(api.pendingRequestBinding()))submit("Creating verified revision…",()->fileRepository.revision(file,source,edited),result->{if(signedIn&&binding.equals(api.pendingRequestBinding()))showArtifactActions((JSONObject)result);},true);}).show();
+            }));
+            panel.show();
+        },true);
     }
     private void chooseFileDestination(JSONObject file){
         if(busy||!signedIn||!api.supportsFiles())return;
@@ -1050,6 +1086,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             String state=data.optString("state");
             StringBuilder details=new StringBuilder(NativeChatView.WorkInventory.stateLabel(state)).append("\n").append(data.optInt("completed_phases")).append(" of ").append(data.optInt("total_phases")).append(" phases recorded");
             if(!data.isNull("blocked_reason")&&!data.optString("blocked_reason").isEmpty())details.append("\n").append(data.optString("blocked_reason"));
+            if(!data.isNull("scheduled_wake_at"))details.append("\nRecorded wake: ").append(data.optString("scheduled_wake_at"));
+            JSONArray plan=data.optJSONArray("phase_plan");if(plan!=null)for(int i=0;i<Math.min(plan.length(),40);i++){JSONObject p=plan.optJSONObject(i);if(p!=null)details.append("\n").append(i+1).append(". ").append(p.optString("title",p.optString("id")));}
             details.append(data.optBoolean("acceptance_verified")?"\nPhase acceptance checks passed":"\nPhase acceptance not confirmed");
             details.append(data.optBoolean("objective_verified")?"\nObjective verified":"\nObjective not independently verified");
             JSONArray receipts=data.getJSONArray("phase_receipts");ArrayList<JSONObject> outputs=new ArrayList<>();
