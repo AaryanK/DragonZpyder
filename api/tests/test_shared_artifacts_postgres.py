@@ -444,3 +444,41 @@ def test_computer_reconciliation_claims_stale_global_rows_and_preserves_unknown(
             await admin.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
             await admin.close()
     asyncio.run(exercise())
+
+def test_undispatched_recovery_does_not_release_unknown_or_dispatched_holds():
+    from contextlib import asynccontextmanager
+    from agent_platform.computer_admission import release_stale_undispatched,ComputerAdmission,ComputerAdmissionPolicy
+    from agent_platform.computer import ComputerScope
+    dsn=os.environ.get("DRAGONZPYDER_BUDGET_TEST_DSN")
+    if not dsn:pytest.skip("PostgreSQL integration DSN required")
+    schema="dz_dispatch_"+uuid4().hex
+    @asynccontextmanager
+    async def db_factory():
+        db=await asyncpg.connect(dsn,server_settings={"search_path":schema})
+        try:yield db
+        finally:await db.close()
+    async def exercise():
+        admin=await asyncpg.connect(dsn)
+        try:
+            await admin.execute(f'CREATE SCHEMA "{schema}"')
+            async with db_factory() as db:
+                await db.execute((Path(__file__).resolve().parents[1]/"agent_platform/migrations/20261126_computer_admission.sql").read_text())
+                ids=[uuid4() for _ in range(4)]
+                for rid,marker,age in zip(ids,(False,True,None,False),(20,20,20,1)):
+                    await db.execute("""INSERT INTO dz_computer_allocations
+                        (run_id,owner_id,client_session_id,held_usd,state,dispatch_started,updated_at)
+                        VALUES($1,'owner-test',$2,0.05,'reserved',$3,now()-make_interval(mins=>$4))""",rid,str(rid),marker,age)
+            assert await release_stale_undispatched(db_factory)==1
+            async with db_factory() as db:
+                rows=await db.fetch("SELECT run_id,state FROM dz_computer_allocations")
+            states={r["run_id"]:r["state"] for r in rows}
+            assert [states[rid] for rid in ids]==["destroyed","reserved","reserved","reserved"]
+            adm=ComputerAdmission(db_factory,scope=ComputerScope("personal","owner-test",str(ids[-1])),
+                run_id=ids[-1],policy=ComputerAdmissionPolicy("0.05","1","2"))
+            await adm.mark_dispatched()
+            with pytest.raises(RuntimeError):await adm.release_undispatched()
+            with pytest.raises(RuntimeError):await adm.mark_dispatched()
+        finally:
+            await admin.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+            await admin.close()
+    asyncio.run(exercise())

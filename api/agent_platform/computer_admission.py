@@ -66,6 +66,33 @@ class ComputerAdmissionPolicy:
             raise ValueError("Invalid sandbox admission policy")
 
 
+
+async def prepare_sandbox_capacity_schema():
+    """Apply only additive dispatch/wait columns to existing agent tables.
+
+    Historical reservations remain NULL (unknown), never assumed undispatched.
+    No identity, grants, or existing allocation states are changed.
+    """
+    import asyncio
+    from .first_party_chat import _conversation_db
+    try:
+        async with asyncio.timeout(12):
+            async with _conversation_db() as db:
+                async with db.transaction():
+                    await db.execute("SET LOCAL lock_timeout = '3s'")
+                    await db.execute("SET LOCAL statement_timeout = '5s'")
+                    await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1,0))","dz-sandbox-capacity-schema-v1")
+                    await db.execute("SELECT run_id FROM dz_computer_allocations LIMIT 0")
+                    await db.execute("SELECT goal_id FROM dz_native_workflows LIMIT 0")
+                    await db.execute("ALTER TABLE dz_computer_allocations ADD COLUMN IF NOT EXISTS dispatch_started boolean")
+                    await db.execute("ALTER TABLE dz_native_workflows ADD COLUMN IF NOT EXISTS capacity_wait_since timestamptz, ADD COLUMN IF NOT EXISTS capacity_retry_at timestamptz")
+        log.info("DZ_SANDBOX_CAPACITY_SCHEMA ready")
+        return True
+    except Exception:
+        log.warning("DZ_SANDBOX_CAPACITY_SCHEMA unavailable")
+        return False
+
+
 async def release_stale_undispatched(db_factory):
     """Release only explicitly fenced never-dispatched rows after the run bound."""
     async with db_factory() as db:
