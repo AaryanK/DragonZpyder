@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-11-29 — Web harness test surface
+
+- `web/frontend/src/PersonalTemplate.jsx`: Add a native capability test disclosure, refresh, request status and cancellation controls.
+- `web/app.js`: Render fixed capability test drafts based on existing Personal status, without automatic sending or consent; show blocked capabilities, refresh and reconcile the last owner-scoped ledger request, request cancellation through existing API; correct tool receipt labels and missing-result wording. Existing server authorization remains authoritative. Browser and production tests pending.
+- `api/agent_platform/first_party_chat.py`: Add non-authority-bearing web search rollout signal matching harness configuration.
+- `api/tests/test_first_party_chat.py`: Assert search rollout signal requires native chat. Tests not run locally.
+- `docs/codebase/IMPLEMENTATION.md`, `web/frontend/src/README.md`: Document test surface and remaining coverage.
+
 ## 2026-11-28 — P0 durable workspace and accounting integrity
 
 - `api/agent_platform/native_workflows.py`: Capture the authorized virtual workspace from the scheduling tool's injected graph state; store a bounded canonical snapshot using existing encrypted artifact storage with independent byte readback and immutable plan digest. Restore workspace into distinct phase threads; transfer snapshots of dependencies; fail closed on missing, conflicting or unverified required reads/outputs. Direct API callers cannot supply a workspace snapshot. Snapshots are owner-scoped generated JSON artifacts under separate run identities, not final deliverables. Existing plan digests remain compatible when optional fields are absent. No extra scheduler or flags.

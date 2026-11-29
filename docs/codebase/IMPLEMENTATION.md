@@ -142,3 +142,8 @@ Expand historic and recent HTTP analytics to selected public services in both Dr
 ### Canonical browser identity entry
 
 `/login` and `/account` use DragonZpyder's first-party identity API regardless of runtime cutover. `web/account.js` no longer invokes legacy Operly credential endpoints. Explicit migration verification and recovery remain separate, gated proof flows, not sign-in alternatives. Existing legacy active chat sessions and server-side compatibility routes remain until independently retired; business workspace links do not grant authorization. Signed-out chat always navigates to `/login`. Native Google signup remains the currently supported creation path. No new feature flag or identity authority changes.
+
+
+## Web harness test surface
+
+PersonalTemplate exposes a capability disclosure consumed by app.js using existing Personal status flags. Fixed presets fill a draft only; no automatic execution or permission grants. Explicit composer permissions, selected MCP connections, attachments and canonical chat remain authoritative. Request status/cancel use existing owner-scoped ledger routes. Advertised capabilities are not execution proof. Android, unimplemented browser/GUI tools, cross-device artifacts and production acceptance remain separate.

@@ -26,6 +26,15 @@ def test_native_chat_is_disabled_by_default(monkeypatch):
         assert client.post("/v2/personal/chat", json={"message": "hello"}).status_code == 404
 
 
+def test_search_advertisement_requires_native_chat(monkeypatch):
+    for name in ("DRAGONZPYDER_FIRST_PARTY_CHAT_ENABLED", "DRAGONZPYDER_IDENTITY_HTTP_ENABLED", "DRAGONZPYDER_AGENTS_ENABLED"):
+        monkeypatch.setenv(name, "1")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED", "1")
+    assert asyncio.run(native.status())["web_search_enabled"] is True
+    monkeypatch.setenv("DRAGONZPYDER_FIRST_PARTY_CHAT_ENABLED", "0")
+    assert asyncio.run(native.status())["web_search_enabled"] is False
+
+
 def test_body_cannot_supply_user_or_service_credentials():
     from pydantic import ValidationError
     with pytest.raises(ValidationError):

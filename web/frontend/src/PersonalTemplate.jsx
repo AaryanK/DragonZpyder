@@ -210,6 +210,7 @@ export function PersonalTemplate() {
         <span id="dictation-feedback" className="dictation-feedback" role="status" aria-live="polite" hidden></span>
         <form className="composer unified-composer" id="composer" aria-label="Chat message composer">
           <div id="mesh-attachments" className="mesh-attachments" hidden></div>
+          <details id="native-harness-tests" hidden><summary>Harness capabilities &amp; tests</summary><p>Availability is advertised by the API, not proof of execution. Select a test to prepare a draft; review it and press Send yourself.</p><button type="button" id="native-harness-refresh">Refresh capabilities</button><div id="native-harness-catalog" aria-live="polite"></div><p id="native-harness-result" role="status"></p><button type="button" id="native-harness-request-status" disabled>Check last request</button><button type="button" id="native-harness-cancel" disabled>Cancel running request</button></details>
           <textarea id="message-input" rows="2" maxLength="12000" placeholder="Ask anything, or give DragonZpyder a task…" aria-label="Message DragonZpyder"></textarea>
           <div className="composer-toolbar">
             <div className="composer-left">

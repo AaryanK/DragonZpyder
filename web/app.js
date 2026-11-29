@@ -250,9 +250,7 @@ async function bootstrapAuth() {
     if(state.firstParty){
       try{state.nativeCapabilities=await api("/dz/v2/personal/status",{csrf:false});}catch{}
     }
-    if(computerConsent) computerConsent.closest("label").hidden = state.nativeCapabilities.computer_enabled!==true;
-    if(mediaConsent) mediaConsent.closest("label").hidden=state.nativeCapabilities.media_enabled!==true;
-    if(durableConsent) durableConsent.closest("label").hidden=state.nativeCapabilities.durable_workflows_enabled!==true;
+    renderHarnessTests();
     window.dragonzpyderNativeMode = state.firstParty;
     window.dispatchEvent(new CustomEvent("dragonzpyder:runtime-mode", { detail: { firstParty: state.firstParty } }));
     if (state.firstParty) {
@@ -264,6 +262,7 @@ async function bootstrapAuth() {
       if (voice) voice.hidden = state.nativeCapabilities.voice_agent_enabled!==true && state.nativeCapabilities.modular_voice_enabled!==true && state.nativeCapabilities.openrouter_voice_enabled!==true;
     }
     await ensurePersonalSession();
+    renderHarnessTests();
     hideAuth();
     if (state.firstParty && state.session.nativeChatEnabled === false) {
       setRuntimeStatus("error", "Signed in · Agent runtime not enabled");
@@ -626,7 +625,7 @@ async function openConversation(id, { archived = false } = {}) {
 }
 
 function runtimeMessage(result) {
-  if (!result || typeof result !== "object") return "DragonZpyder completed the request.";
+  if (!result || typeof result !== "object") return "No valid result was returned; outcome unconfirmed.";
   return String(result.message || result.result?.message || result.output || "No final answer was returned; outcome unconfirmed.");
 }
 
@@ -803,6 +802,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
   const pending = appendMessage("assistant", "", { pending: true });
   const requestId = crypto.randomUUID();
   state.lastRequestId = requestId;
+  syncHarnessRequestControls();
 
   try {
     let preview="";
@@ -850,7 +850,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
       const meta = document.createElement("div");
       meta.className = "message-meta";
       meta.textContent = "DragonZpyder harness · " +
-        (tools.length ? "MCP tools: " + tools.join(", ") : "No verified MCP tool calls") +
+        (tools.length ? "Reported tools: " + tools.join(", ") : "No reported tool calls") +
         (result.run_id ? " · Run: " + String(result.run_id).slice(0, 90) : "");
       pending.body.appendChild(meta);
       // Only show backend-issued tool receipts; assistant prose is not proof
@@ -944,6 +944,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
     if (companion) throw error;
   } finally {
     state.sending = false;
+    syncHarnessRequestControls();
     sendButton.disabled = false;
     messageInput.disabled = false;
     autoSizeInput();
@@ -1217,6 +1218,78 @@ async function logout() {
   if (state.firstParty) { window.location.replace("/login"); return; }
   showAuth();
 }
+
+// Test drafts exercise the ordinary user-owned chat path; never auto-dispatch or grant authority.
+const harnessTests = [
+  ["Reasoning / specialists", "native_chat_enabled", "Compare two algorithms and delegate independent analysis if useful; show the reasoning summary."],
+  ["Virtual files", "native_chat_enabled", "Create /workspace/harness-test.txt in the virtual workspace with content DZ-TEST-42, read it back and report the exact content."],
+  ["Web research", "web_search_enabled", "Use web search to find the official LangGraph documentation and cite the retrieved source."],
+  ["Python / shell", "computer_enabled", "Run Python in the isolated computer to calculate sum(range(101)); independently verify the output.", "computer"],
+  ["Artifact creation", "artifacts_enabled", "Create and publish a downloadable text artifact containing DZ-TEST-42. Read back its contents."],
+  ["File inspection", "artifacts_enabled", "Inspect the attached file and report its contents. If no file is attached, ask for one."],
+  ["Image inspection", "media_enabled", "Inspect the attached image and describe visible objects. If no image is attached, ask for one.", "media"],
+  ["Image generation", "media_enabled", "Generate an image of a blue circle on a white background and publish the actual image artifact.", "media"],
+  ["Audio transcription", "media_enabled", "Transcribe the attached audio and report the transcript. If no audio is attached, ask for one.", "media"],
+  ["Speech synthesis", "media_enabled", "Generate playable speech saying DragonZpyder harness test and publish the audio artifact.", "media"],
+  ["Durable workflow", "durable_workflows_enabled", "Prepare a bounded two-phase durable workflow with verifiable outputs; explain the plan before scheduling.", "durable"],
+  ["MCP discovery", "native_chat_enabled", "Discover tools from my selected MCP connections and perform a permitted read-only query. If none are selected, say so."],
+  ["Memory recall", "native_chat_enabled", "Recall a relevant fact from my explicitly saved Personal memories; say if none is available."]
+];
+function syncHarnessRequestControls() {
+  const ledger = state.firstParty && Boolean(state.session) && state.nativeCapabilities.request_ledger_enabled === true && Boolean(state.lastRequestId);
+  const check = $("native-harness-request-status"), cancel = $("native-harness-cancel");
+  if(check) check.disabled = !ledger;
+  if(cancel) cancel.disabled = !ledger || !state.sending;
+}
+function renderHarnessTests() {
+  const panel = $("native-harness-tests"), list = $("native-harness-catalog");
+  if (!panel || !list) return;
+  panel.hidden = !state.firstParty || !state.session;
+  for (const [control,key] of [[computerConsent,"computer_enabled"],[mediaConsent,"media_enabled"],[durableConsent,"durable_workflows_enabled"]]) {
+    if(control) { const available = state.nativeCapabilities[key] === true; control.closest("label").hidden = !available; if(!available) control.checked=false; }
+  }
+  list.replaceChildren();
+  for (const [label,key,prompt,consent] of harnessTests) {
+    const available = state.nativeCapabilities[key] === true;
+    const row=document.createElement("div"), button=document.createElement("button");
+    button.type="button"; button.textContent=label; button.disabled=!available;
+    button.addEventListener("click",()=>{
+      if(!state.session || state.sending || state.archiveSelected || state.nativeCapabilities[key]!==true) return;
+      if(messageInput.value.trim() && !window.confirm("Replace your current draft with this test?")) return;
+      messageInput.value=prompt; clearCapabilityConsent();
+      // Consent is deliberately never checked automatically by a preset.
+      if(consent) showToast("Review and explicitly select the "+consent+" permission before sending.");
+      autoSizeInput(); messageInput.focus();
+    });
+    const status=document.createElement("span");
+    status.textContent=available?" — advertised":" — unavailable / not advertised";
+    row.append(button,status); list.append(row);
+  }
+  for(const [label,keys] of [["Live voice",["voice_agent_enabled","modular_voice_enabled","openrouter_voice_enabled"]],["Streaming",["agent_stream_enabled"]],["Goals",["goal_management_enabled"]]]) {
+    const row=document.createElement("p");
+    row.textContent=label+": "+(keys.some(key=>state.nativeCapabilities[key]===true)?"advertised":"unavailable / not advertised");
+    list.append(row);
+  }
+  syncHarnessRequestControls();
+}
+$("native-harness-refresh")?.addEventListener("click",async()=>{
+  if(!state.firstParty || !state.session)return;
+  const out=$("native-harness-result");
+  try {state.nativeCapabilities=await api("/dz/v2/personal/status",{csrf:false});out.textContent="Capability status refreshed.";}
+  catch {state.nativeCapabilities={};out.textContent="Capability status unavailable.";}
+  renderHarnessTests();
+});
+async function inspectHarnessRequest(cancel=false){
+  if(!state.firstParty || !state.session || state.nativeCapabilities.request_ledger_enabled!==true || !state.lastRequestId)return;
+  const id=state.lastRequestId, out=$("native-harness-result");
+  try {
+    const result=await api("/dz/v2/personal/requests/"+encodeURIComponent(id)+(cancel?"/cancel":""),cancel?{method:"POST"}:{csrf:false});
+    if(state.lastRequestId!==id || !state.session)return;
+    out.textContent="Request "+id+": "+String(result.status||"unknown")+(result.cancel_requested?" — cancellation requested":"");
+  }catch(error){if(state.lastRequestId===id&&state.session)out.textContent=error.message||"Request status unavailable";}
+}
+$("native-harness-request-status")?.addEventListener("click",()=>inspectHarnessRequest());
+$("native-harness-cancel")?.addEventListener("click",()=>{if(state.sending)inspectHarnessRequest(true);});
 
 function syncComposerAction() {
   // The single trailing action is Live voice while the composer is empty,
