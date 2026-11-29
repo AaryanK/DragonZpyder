@@ -13,6 +13,7 @@ export function AccountTemplate() {
   const {mode,busy,profile,notice,loading,show,submit,action,googleRevision,activeRecovery,migrationRecovery,profileName,setProfileName,loginPassword,setLoginPassword,resetEmail,setResetEmail,recoveryEmail}=auth;
   const [avatarFailed,setAvatarFailed]=useState(false);
   useEffect(()=>setAvatarFailed(false),[profile?.id]);
+  useEffect(()=>setPasswordVisible(false),[mode]);
   const googleProps={mode,revision:googleRevision,credential:auth.googleCredential,busy};
   const proofGoogle=mode==="migration",signupGoogle=mode==="signup",loginGoogle=mode==="login";
   return (
@@ -251,5 +252,5 @@ function GoogleProvider({active,mode,revision,credential,busy,hostId,label}){
     })();
     return()=>{c.abort();node?.replaceChildren();sdk?.cancel?.();};
   },[active,mode,revision,retry,credential]);
-  return <><div ref={host} id={hostId} className="google-provider" aria-label={label} hidden={!active||status!=="ready"} aria-disabled={busy}/>{active&&mode==="signup"&&<p id="signup-provider-status" className="dz-signup-status" role="status" hidden={status==="ready"}>{status==="error"?"Google sign-up is temporarily unavailable.":"Connecting to Google…"}</p>}{active&&status==="error"&&<button id={mode==="signup"?"retry-google-signup":undefined} className="dz-auth-retry" type="button" disabled={busy} onClick={()=>setRetry(v=>v+1)}>Try again</button>}</>;
+  return <><div ref={host} id={hostId} className="google-provider" aria-label={label} hidden={!active||status!=="ready"} aria-disabled={busy}/>{active&&mode==="signup"&&<p id="signup-provider-status" className="dz-signup-status" role="status" hidden={status==="ready"}>{status==="error"?"Google sign-up is temporarily unavailable.":"Connecting to Google…"}</p>}{active&&status==="error"&&mode!=="login"&&<button id={mode==="signup"?"retry-google-signup":undefined} className="dz-auth-retry" type="button" disabled={busy} onClick={()=>setRetry(v=>v+1)}>Try again</button>}</>;
 }
