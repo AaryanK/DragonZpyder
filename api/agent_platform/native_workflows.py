@@ -399,24 +399,31 @@ async def create_workflow(plan:WorkflowPlan,request:Request):
 
 async def workflow_status(owner,goal_id):
     async with _conversation_db() as db:
-        row=await db.fetchrow("""SELECT goal_id,state,next_sequence,plan,blocked_reason,updated_at
+        row=await db.fetchrow("""SELECT goal_id,state,next_sequence,plan,blocked_reason,created_at,updated_at
             FROM dz_native_workflows WHERE owner_id=$1 AND goal_id=$2""",owner,goal_id)
         if row is None:
             raise HTTPException(404,"Workflow not found")
-        phases=await db.fetch("""SELECT sequence,phase_id,report,report_sha256
+        phases=await db.fetch("""SELECT sequence,phase_id,report,report_sha256,created_at
             FROM dz_native_workflow_phases WHERE goal_id=$1 ORDER BY sequence""",goal_id)
     results=[]
     for item in phases:
         report=as_json(item["report"])
         if plan_digest(report)!=item["report_sha256"]:
             raise HTTPException(503,"Workflow receipt integrity failure")
-        results.append({"sequence":item["sequence"],"phase_id":item["phase_id"],"report":report})
+        results.append({"sequence":item["sequence"],"phase_id":item["phase_id"],"report":report,"created_at":item["created_at"].isoformat()})
     return {"goal_id":str(goal_id),"state":row["state"],"completed_phases":row["next_sequence"],
             "total_phases":len(as_json(row["plan"])["phases"]),"blocked_reason":row["blocked_reason"],
-            "phase_receipts":results,
+            "phase_receipts":results,"created_at":row["created_at"].isoformat(),"updated_at":row["updated_at"].isoformat(),
             "acceptance_verified":(row["state"]=="completed" and len(results)==len(as_json(row["plan"])["phases"])
                 and all(r["report"].get("acceptance_verified") is True for r in results)),
             "objective_verified":False}
+
+
+@router.get("/v2/personal/workflows/by-request/{request_id}")
+async def status_by_request(request_id:UUID,request:Request):
+    """Resolve a scheduled goal from the authenticated origin request, not model text."""
+    owner=await _owner(request,changing=False)
+    return await workflow_status(owner,objective_id(owner,request_id))
 
 
 @router.get("/v2/personal/workflows/{goal_id}")

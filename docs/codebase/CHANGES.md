@@ -566,3 +566,9 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `api/agent_platform/media_tools.py`: Use reviewed Kokoro voice identifier in the agent speech tool.
 - `api/provider_gateway.py`: Maintain separate capped image/media key validation; reuse accounted production speech admission for audio only.
 - `api/tests/test_shared_artifacts.py`: Exercise explicit SUM fixture and mislabeled document rejection.
+
+
+## 2026-11-29 — Workflow acceptance lab
+
+- `api/agent_platform/native_workflows.py`: Add owner-scoped origin-request lookup and persisted goal/phase timestamps for acceptance evidence; no change to scheduler authority or budget.
+- `web/frontend/src/admin.jsx`: Add immediate multi-tool workflow and real two-phase scheduled workflow fixtures (200 each), serial scheduled lane, bounded receipt polling, dependency artifact byte verification, and read-only lookup after refresh. Scheduling acknowledgment is not a pass. Explicit worker restart and cancellation fault-injection remain separate acceptance tasks.
