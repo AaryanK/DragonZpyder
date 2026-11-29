@@ -1076,3 +1076,7 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `web/tests/test_native_first_party_proxy.py`: synthetic regression for callback routing, cookie forwarding and origin rejection.
 - `api/identity/MOBILE_OAUTH_RELEASE.md`: record production browser redirect and Android configuration boundaries.
 - Verification: source changes and regression tests; actual provider-console registration, authenticated browser/device acceptance, and deployed commit verification remain required. Discord new-account registration needs a separate reviewed identity schema and role-policy migration.
+
+### 2026-11-29 — Google registration diagnostics
+- `api/identity/native_signup.py`: log fixed categorical denial reasons (configuration, verified proof, provider or email collision, unique/check constraint), never identifiers, tokens or DB exception contents. Authorization and collision rejection are unchanged.
+- `api/tests/test_identity_native_signup.py`: assert distinct collision reasons and absence of provider subject/email in log output. CI and production retry required.
