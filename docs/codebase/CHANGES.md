@@ -1,5 +1,26 @@
 # Codebase change records
 
+## 2026-11-29 — V3 shared React state and legacy chat entrypoint retirement
+
+- `web/frontend/src/runtime.jsx`: Add immutable workspace snapshots, SSR-safe subscription, controlled draft and explicit capability consent actions. No credentials persisted or authority inferred from UI.
+- `web/frontend/src/PersonalTemplate.jsx`: React owns native messages, file chips, history, composer, tool consent, approvals, profile menu, sidebar, runtime state, theme, and request status. Retain safe Markdown renderer and existing control IDs.
+- `web/frontend/src/workspace-controller.js`: Lifecycle-started request orchestration service with existing first-party and compatibility routing, streaming, bounded recovery, cancellation, approval contracts, and workflow polling. Cleanup removes registered listeners, resize observer and timers. Browser focus, measurements and voice/Mesh bridges remain.
+- `web/app.js`: Delete superseded imperative chat entrypoint after UI/state migration.
+- `web/frontend/src/pages.jsx`: Start and stop the workspace service from React effect; retain independently qualified voice and Mesh adapters.
+- `web/mesh.js`: Share controlled draft and busy/attachment state, isolate ephemeral direct-model transcript, publish welcome state; no change to execution authority.
+- `web/dictation.js`: Publish dictated text to the same controlled draft without mutating textarea state.
+- `web/main.py`: Remove superseded static chat entrypoint; leave demo chat and native API proxy routing intact.
+- `web/server.mjs`: Remove equivalent development static route.
+- `.github/workflows/web.yml`: Preserve governed frontend boundary, syntax and endpoint checks against new request service and require absence of both old entrypoints.
+- `.github/workflows/ai-mesh.yml`: Preserve regression triggers for the replacement controller and shared store.
+- `CODEBASE.md`: Link active workspace request service.
+- `web/CODE_MAP.md`: Remove old script and point to active service.
+- `web/frontend/src/README.md`: Inventory shared state and request service.
+- `docs/codebase/FILE_INDEX.md`: Replace retired script with tracked service and update runtime description.
+- `docs/codebase/IMPLEMENTATION.md`: Record implemented ownership boundary and remaining compatibility qualification.
+
+Verification: integrated pre-shared-store commit c48bf0a passed Web, API, core, documentation, MCP security, Mesh and Android benchmark CI. New shared-state and entrypoint retirement changes require fresh CI. Android APK qualification, direct-model/voice adapter migration, offline push deployment configuration and authenticated live acceptance remain separate.
+
 ## 2026-11-29 — Retire duplicate account controller
 
 - `web/account.js`: Remove superseded imperative account script after React account lifecycle migration.
