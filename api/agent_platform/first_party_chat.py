@@ -196,12 +196,16 @@ async def goals(request: Request):
     _goals_enabled()
     async with _conversation_db() as db:
         rows = await db.fetch(
-            """SELECT goal_id, conversation_id, state, next_sequence, total_wakes,
-                      blocked_reason, updated_at
-               FROM dz_personal_mcp_goals WHERE user_id=$1
-               ORDER BY updated_at DESC LIMIT 100""", user)
+            """SELECT g.goal_id, g.conversation_id, g.state, g.next_sequence, g.total_wakes,
+                      g.blocked_reason, g.updated_at, c.title AS conversation_title
+               FROM dz_personal_mcp_goals g
+               LEFT JOIN dz_first_party_conversations c
+                 ON c.id::text=g.conversation_id::text AND c.owner_id=g.user_id
+               WHERE g.user_id=$1
+               ORDER BY g.updated_at DESC LIMIT 100""", user)
     return {"goals": [
         {"goal_id": row["goal_id"], "conversation_id": row["conversation_id"],
+         "conversation_title": row["conversation_title"],
          "state": row["state"], "completed_wakes": row["next_sequence"],
          "total_wakes": row["total_wakes"],
          "blocked_reason": row["blocked_reason"] if row["state"] == "blocked" else None,
