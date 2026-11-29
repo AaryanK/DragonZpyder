@@ -137,15 +137,6 @@ async function bootstrapAuth() {
   }
 }
 
-function escapeHtml(value) {
-  return String(value ?? "")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#039;");
-}
-
 function showMessages(){
   emptyState.hidden=true;emptyState.style.setProperty("display","none","important");
   setTranscriptVisibility(true);
@@ -215,7 +206,7 @@ function clearConversationSelection() {
   showEmptyState();
   if(window.dragonzpyderMesh?.isActive())window.dragonzpyderMesh.clear();
   messageInput.focus();
-  sidebar.classList.remove("open");
+  patchWorkspace({sidebarOpen:false});
 }
 
 function setArchiveMode(active) {
@@ -281,7 +272,7 @@ async function openConversation(id, { archived = false } = {}) {
   if(window.dragonzpyderMesh?.isActive())window.dragonzpyderMesh.disable();
   patchWorkspace({conversationId:id});
   
-  sidebar.classList.remove("open");
+  patchWorkspace({sidebarOpen:false});
   showMessages();
   clearTranscript({visible:true,archived});
   const pending = archived?null:appendMessage("assistant", "", { pending: true });
@@ -644,7 +635,6 @@ async function refreshApprovals() {
   if (state.firstParty) {
     // Never query Operly approval APIs with a first-party identity session.
     patchWorkspace({approvals:[]});
-    approvalCount.textContent = "0";
     return;
   }
   // Workspace provisioning uses Operly Kernel approvals, not the legacy
@@ -676,102 +666,20 @@ async function refreshApprovals() {
       console.warn("Could not load one approval source", result.reason);
     }
   }
-  approvalCount.textContent = String(state.approvals.length);
-  approvalCount.hidden = state.approvals.length === 0;
-  renderApprovals();
-}
-
-function stringifyArgument(value) {
-  if (typeof value === "string") return value;
-  try { return JSON.stringify(value, null, 2); }
-  catch { return String(value); }
-}
-
-function renderApprovals() {
-  approvalList.replaceChildren();
-  if (!state.approvals.length) {
-    const empty = document.createElement("div");
-    empty.className = "empty-approvals";
-    empty.textContent = "No Personal actions are waiting for approval.";
-    approvalList.appendChild(empty);
-    return;
-  }
-
-  for (const approval of state.approvals) {
-    const card = document.createElement("article");
-    card.className = "approval-card";
-    const top = document.createElement("div");
-    top.className = "approval-top";
-    top.innerHTML = `<div class="approval-capability">${escapeHtml(approval.capability_id || "Personal action")}</div><div class="approval-state">${escapeHtml(approval.status || "pending")}</div>`;
-    card.appendChild(top);
-
-    const args = approval.arguments && typeof approval.arguments === "object" ? approval.arguments : {};
-    const argsList = document.createElement("div");
-    argsList.className = "argument-list";
-    for (const [key, value] of Object.entries(args)) {
-      const row = document.createElement("div");
-      row.className = "argument-row";
-      const name = document.createElement("span");
-      name.textContent = key;
-      const code = document.createElement("code");
-      code.textContent = stringifyArgument(value);
-      row.append(name, code);
-      argsList.appendChild(row);
-    }
-    if (!argsList.children.length) {
-      const none = document.createElement("div");
-      none.className = "message-meta";
-      none.textContent = "No arguments were supplied.";
-      argsList.appendChild(none);
-    }
-    card.appendChild(argsList);
-
-    const meta = document.createElement("div");
-    meta.className = "approval-meta";
-    if (approval.arguments_hash) {
-      const hash = document.createElement("span");
-      hash.textContent = `Review hash: ${approval.arguments_hash}`;
-      meta.appendChild(hash);
-    }
-    if (approval.expires_at) {
-      const expiry = document.createElement("span");
-      expiry.textContent = `Expires: ${new Date(approval.expires_at).toLocaleString()}`;
-      meta.appendChild(expiry);
-    }
-    const id = document.createElement("span");
-    id.textContent = `Approval: ${approval.id}`;
-    meta.appendChild(id);
-    card.appendChild(meta);
-
-    const actions = document.createElement("div");
-    actions.className = "approval-actions";
-    const approve = document.createElement("button");
-    approve.type = "button";
-    approve.className = "approve-btn";
-    approve.textContent = "Approve exact action";
-    approve.addEventListener("click", () => approveAction(approval, approve));
-    const reject = document.createElement("button");
-    reject.type = "button";
-    reject.className = "reject-btn";
-    reject.textContent = "Reject";
-    reject.addEventListener("click", () => rejectAction(approval, reject));
-    actions.append(approve, reject);
-    card.appendChild(actions);
-    approvalList.appendChild(card);
-  }
 }
 
 async function openApprovals() {
   await refreshApprovals();
-  approvalsDrawer.hidden = false;
+  patchWorkspace({approvalOpen:true});
 }
 
 function closeApprovals() {
-  approvalsDrawer.hidden = true;
+  patchWorkspace({approvalOpen:false});
 }
 
-async function rejectAction(approval, button) {
-  button.disabled = true;
+async function rejectAction(approval) {
+  if(state.firstParty||!state.session||state.approvalBusy||!state.approvals.some(a=>a===approval))return;
+  patchWorkspace({approvalBusy:approval.id});
   try {
     const decisionPath = approval.approval_source === "kernel"
       ? `/api/kernel/personal/approvals/${encodeURIComponent(approval.id)}/decision`
@@ -782,12 +690,13 @@ async function rejectAction(approval, button) {
   } catch (error) {
     showToast(error.message || "Could not reject the action.");
   } finally {
-    button.disabled = false;
+    patchWorkspace({approvalBusy:null});
   }
 }
 
-async function approveAction(approval, button) {
-  button.disabled = true;
+async function approveAction(approval) {
+  if(state.firstParty||!state.session||state.approvalBusy||!state.approvals.some(a=>a===approval))return;
+  patchWorkspace({approvalBusy:approval.id});
   try {
     if (approval.approval_source === "kernel") {
       // The backend re-opens the frozen, exact approved MCP request from the
@@ -847,7 +756,7 @@ async function approveAction(approval, button) {
     }
     await refreshApprovals();
   } finally {
-    button.disabled = false;
+    patchWorkspace({approvalBusy:null});
   }
 }
 
@@ -874,7 +783,7 @@ async function logout() {
   
   showEmptyState();
   refreshApprovals();
-  profileMenu.hidden = true;
+  patchWorkspace({profileMenuOpen:false});
   setRuntimeStatus(null, "Sign in required");
   if (state.firstParty) { window.location.replace("/login"); return; }
   showAuth();
@@ -954,7 +863,6 @@ function syncComposerAction(){
   const meshBusy=Boolean(window.dragonzpyderMesh?.isBusy?.()),meshAttachments=Boolean(window.dragonzpyderMesh?.hasAttachments?.());
   if(state.meshBusy!==meshBusy||state.meshAttachments!==meshAttachments)patchWorkspace({meshBusy,meshAttachments});
 }
-$("dz-stop-request")?.addEventListener("click",()=>{if(state.sending)void inspectHarnessRequest(true);});
 window.dragonzpyderComposerSync = syncComposerAction;
 // UI visibility is advisory; native API independently verifies owner, CSRF,
 // provider allowance and feature gate. Keyboard shortcuts use the same check.
@@ -970,51 +878,16 @@ function autoSizeInput() {
   syncComposerAction();
 }
 
-$("retry-session").addEventListener("click", () => window.location.reload());
-
-composer.addEventListener("submit", (event) => {
-  event.preventDefault();
-  if(window.dragonzpyderMesh?.isActive())window.dragonzpyderMesh.submit(state.draft);
-  else sendMessage(state.draft, { fromComposer: true });
-});
-messageInput.addEventListener("input", autoSizeInput);
-messageInput.addEventListener("keydown", (event) => {
-  if (event.key === "Enter" && !event.shiftKey) {
-    event.preventDefault();
-    composer.requestSubmit();
-  }
-});
-
-for (const chip of document.querySelectorAll(".prompt-chip")) {
-  chip.addEventListener("click", () => {
-    const prompt = chip.dataset.prompt || chip.textContent.trim();
-    if (window.dragonzpyderMesh?.isActive()) {
-      setWorkspaceDraft(prompt); autoSizeInput(); messageInput.focus();
-    } else sendMessage(prompt);
-  });
+function submitDraft(){
+  if(state.archiveSelected||state.sending||state.meshBusy)return;
+  if(window.dragonzpyderMesh?.isActive())return window.dragonzpyderMesh.submit(state.draft);
+  return sendMessage(state.draft,{fromComposer:true});
 }
-// Ctrl/⌘ K is reserved for the React command palette; New Chat remains a separate action.
-
-$("new-chat").addEventListener("click", clearConversationSelection);
-$("approvals-button").addEventListener("click", openApprovals);
-$("approvals-top").addEventListener("click", openApprovals);
-$("close-approvals").addEventListener("click", closeApprovals);
-approvalsDrawer.addEventListener("click", (event) => { if (event.target === approvalsDrawer) closeApprovals(); });
-function setProfileMenu(open) {
-  profileMenu.hidden = !open;
-  $("profile-button").setAttribute("aria-expanded", String(open));
+function usePrompt(prompt){
+  if(state.archiveSelected||state.sending||state.meshBusy)return;
+  if(window.dragonzpyderMesh?.isActive()){setWorkspaceDraft(prompt);messageInput.focus();}
+  else void sendMessage(prompt);
 }
-$("profile-button").addEventListener("click", () => setProfileMenu(profileMenu.hidden));
-document.addEventListener("keydown", event => {
-  if (event.key === "Escape" && !profileMenu.hidden) { setProfileMenu(false); $("profile-button").focus(); }
-});
-$("logout-button").addEventListener("click", logout);
-$("open-sidebar").addEventListener("click", () => sidebar.classList.add("open"));
-$("close-sidebar").addEventListener("click", () => sidebar.classList.remove("open"));
-
-document.addEventListener("click", (event) => {
-  if (!profileMenu.hidden && !profileMenu.contains(event.target) && !$("profile-button").contains(event.target)) setProfileMenu(false);
-});
 
 window.addEventListener("online", () => {
   const unavailable=state.session?.nativeChatEnabled === false;
@@ -1022,7 +895,7 @@ window.addEventListener("online", () => {
 });
 window.addEventListener("offline", () => setRuntimeStatus("error", "Offline"));
 
-patchWorkspace({openConversation,removeAttachment});
+patchWorkspace({openConversation,removeAttachment,newChat:clearConversationSelection,openApprovals,approve:approveAction,reject:rejectAction,logout,submitDraft,prompt:usePrompt,stopRequest:()=>{if(state.sending)void inspectHarnessRequest(true);}});
 autoSizeInput();
 bootstrapAuth();
 
