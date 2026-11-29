@@ -21,7 +21,10 @@ internal class AgentFileRepository(private val resolver:ContentResolver,private 
     }
 
     @Throws(Exception::class)
-    fun upload(uri:Uri):JSONObject {
+    fun upload(uri:Uri):JSONObject = uploadPreview(uri).receipt
+
+    @Throws(Exception::class)
+    fun uploadPreview(uri:Uri):NativeChatView.AttachmentPreview {
         val mime=resolver.getType(uri)
         val name=resolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use{
             if(it.moveToFirst())it.getString(0) else null
@@ -40,7 +43,18 @@ internal class AgentFileRepository(private val resolver:ContentResolver,private 
         }?:throw IOException("Cannot read file")
         val receipt=api.uploadFile(name,mime,bytes)
         if(!validReceipt(receipt))throw IOException("Invalid file receipt")
-        return receipt
+        // Decode a bounded thumbnail from the exact bytes accepted by the API.
+        // Never decode the full image, retain original bytes or fetch third-party URLs.
+        val thumbnail=if(mime?.startsWith("image/")==true) try {
+            val bounds=android.graphics.BitmapFactory.Options().apply{inJustDecodeBounds=true}
+            android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)
+            if(bounds.outWidth !in 1..32768||bounds.outHeight !in 1..32768)null else {
+                var sample=1
+                while(maxOf(bounds.outWidth,bounds.outHeight)/sample>256)sample*=2
+                android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size,android.graphics.BitmapFactory.Options().apply{inSampleSize=sample})
+            }
+        } catch(_:Exception){null} else null
+        return NativeChatView.AttachmentPreview(receipt,thumbnail)
     }
 
     @Throws(Exception::class)
