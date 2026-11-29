@@ -7,6 +7,8 @@ server-to-server OAuth code exchange and state-bound browser callback.
 from __future__ import annotations
 
 import os
+import logging
+import asyncio
 from urllib.parse import urlencode
 
 import httpx
@@ -23,6 +25,8 @@ from .native_signup import register_native_google_account
 from .profile_avatar import save_google_avatar
 
 router = APIRouter(prefix="/identity/v1/provider", tags=["identity-provider"])
+logger = logging.getLogger(__name__)
+DISCORD_BROWSER_CALLBACK = "https://dragonzpyder.xyz/dz/identity/v1/provider/discord/callback"
 
 
 def _origin_check(request: Request) -> None:
@@ -57,15 +61,15 @@ async def start_provider(provider: str, request: Request):
         data["client_id"] = os.getenv("DRAGONZPYDER_IDENTITY_GOOGLE_CLIENT_ID")
     else:
         client_id = os.getenv("DRAGONZPYDER_IDENTITY_DISCORD_CLIENT_ID", "")
-        redirect = _issuer() + "/identity/v1/provider/discord/callback"
-        if not client_id or os.getenv("DRAGONZPYDER_IDENTITY_DISCORD_REDIRECT_URI") != redirect:
+        redirect = DISCORD_BROWSER_CALLBACK
+        if not client_id or not os.getenv("DRAGONZPYDER_IDENTITY_DISCORD_CLIENT_SECRET") or os.getenv("DRAGONZPYDER_IDENTITY_DISCORD_REDIRECT_URI") != redirect:
             raise HTTPException(503, "Discord login unavailable")
         data["authorization_url"] = "https://discord.com/oauth2/authorize?" + urlencode({
             "client_id": client_id, "redirect_uri": redirect, "response_type": "code",
             "scope": "identify", "state": challenge.state,
         })
     response = JSONResponse(data, headers={"Cache-Control": "no-store"})
-    response.set_cookie("__Host-dz_provider", challenge.binding, secure=True,
+    response.set_cookie("__Host-dz_discord_provider" if provider == "discord" else "__Host-dz_provider", challenge.binding, secure=True,
                         httponly=True, samesite="lax", path="/", max_age=300)
     return response
 
@@ -78,6 +82,7 @@ class GoogleComplete(BaseModel):
 async def _google_login_or_signup(payload: GoogleComplete, request: Request, *, register: bool):
     _enabled()
     _origin_check(request)
+    stage = "challenge"
     try:
         async with _identity_db() as conn:
             challenge = await consume_provider_challenge(
@@ -86,13 +91,16 @@ async def _google_login_or_signup(payload: GoogleComplete, request: Request, *, 
             )
         if challenge.nonce is None:
             raise ProviderProofDenied("Google nonce missing")
-        proof = verify_google_identity_token(payload.credential, expected_nonce=challenge.nonce)
+        stage = "token_verification"
+        proof = await asyncio.to_thread(verify_google_identity_token, payload.credential, expected_nonce=challenge.nonce)
+        stage = "account_registration" if register else "account_lookup"
         async with _identity_db() as conn:
             subject = (await register_native_google_account(conn, proof)
                        if register else await find_login_account(conn, proof))
             await save_google_avatar(conn, subject, proof)
             session = await create_browser_session(conn, authenticated_subject=subject)
     except ProviderProofDenied:
+        logger.warning("Google authentication rejected at stage=%s", stage)
         raise HTTPException(401, "Provider authentication rejected") from None
     return _success(session)
 
@@ -110,22 +118,31 @@ async def signup_google(payload: GoogleComplete, request: Request):
 
 
 @router.get("/discord/callback", include_in_schema=False)
-async def complete_discord(request: Request, code: str = "", state: str = ""):
+async def complete_discord(request: Request, code: str = "", state: str = "", error: str = ""):
     _enabled()
     try:
         async with _identity_db() as conn:
             await consume_provider_challenge(
                 conn, provider="discord", state=state,
-                binding=request.cookies.get("__Host-dz_provider", ""),
+                binding=request.cookies.get("__Host-dz_discord_provider", ""),
             )
+        if error:
+            raise ProviderProofDenied("Discord authorization denied")
         async with httpx.AsyncClient() as client:
             proof = await exchange_discord_oauth_code(
                 client, code=code,
-                redirect_uri=_issuer() + "/identity/v1/provider/discord/callback",
+                redirect_uri=DISCORD_BROWSER_CALLBACK,
             )
         async with _identity_db() as conn:
             subject = await find_login_account(conn, proof)
             session = await create_browser_session(conn, authenticated_subject=subject)
     except ProviderProofDenied:
-        raise HTTPException(401, "Provider authentication rejected") from None
-    return _success(session)
+        logger.warning("Discord browser authentication rejected")
+        response = RedirectResponse("/login?discord_error=Discord%20authentication%20failed", status_code=303, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+    else:
+        response = RedirectResponse("/app", status_code=303, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+        for key, value in _success(session).raw_headers:
+            if key == b"set-cookie":
+                response.raw_headers.append((key, value))
+    response.delete_cookie("__Host-dz_discord_provider", secure=True, httponly=True, samesite="lax", path="/")
+    return response
