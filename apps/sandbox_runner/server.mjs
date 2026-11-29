@@ -308,6 +308,8 @@ async function createSession(payload) {
     let cleanup="unconfirmed";
     try { await box.destroy(); cleanup="confirmed"; } catch {}
     console.warn("DZ_VM_BOOTSTRAP_FAILURE "+JSON.stringify(bootstrapFailure(stage,error,cleanup)));
+    // Only the authenticated allocation endpoint may attest confirmed destruction.
+    if (cleanup === "confirmed") throw Object.assign(new Error("Sandbox bootstrap failed; VM destroyed"), {statusCode:503, allocationCleanupConfirmed:true});
     throw error;
   }
 }
@@ -471,7 +473,7 @@ const server = http.createServer(async (req, res) => {
       status === 409 ? "Computer request conflict or replay" :
       status === 422 ? "Computer request rejected" : "Sandbox runner operation failed";
     console.error(`Scoped sandbox request failed status=${status}`);
-    return sendJson(res, status, { detail: safeMessage });
+    return sendJson(res, status, { detail: safeMessage, ...(res.dzNonce && pathname === "/v2/computer/sessions" && error?.allocationCleanupConfirmed === true ? {allocation_cleanup_confirmed:true} : {}) });
   }
 });
 
