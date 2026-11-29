@@ -725,7 +725,8 @@ function executionProgress(parent, prompt, requestId) {
   const heading=document.createElement("strong");heading.textContent="Working on your request";
   const status=document.createElement("p");status.className="dz-execution-status";status.setAttribute("role","status");
   const bar=document.createElement("progress");bar.setAttribute("aria-label","Detected requested file formats published");
-  const outputs=document.createElement("div"),tools=document.createElement("ol");
+  const outputs=document.createElement("div"),tools=document.createElement("ol"),plan=document.createElement("div");
+  plan.className="dz-execution-plan";plan.hidden=true;
   tools.className="dz-execution-tools";tools.setAttribute("aria-label","Recorded tool activity");
   const requested=[
     ["PDF report",/\bpdf\b/i,["pdf"]],["Word document",/\b(docx|word document)\b/i,["docx"]],
@@ -735,7 +736,7 @@ function executionProgress(parent, prompt, requestId) {
     ["Python script",/\b(python script|\.py file)\b/i,["py"]]
   ].filter(([,pattern])=>pattern.test(prompt));
   const files=new Map(),steps=new Map(),start=performance.now();
-  let phase="Waiting for execution",finished=false;
+  let phase="Waiting for execution",finished=false,planItems=[],lastSequence=0;
   const elapsed=()=>Math.floor((performance.now()-start)/1000);
   const formatTime=s=>Math.floor(s/60)+"m "+String(s%60).padStart(2,"0")+"s";
   const updateClock=()=>{status.textContent=phase+" · "+formatTime(elapsed())+" elapsed";};
@@ -762,10 +763,12 @@ function executionProgress(parent, prompt, requestId) {
       li.append(name,state);tools.append(li);
     }
     tools.hidden=!steps.size;
+    plan.replaceChildren();plan.hidden=!planItems.length;
+    if(planItems.length){const title=document.createElement("strong");title.textContent="Agent task plan (reported, not independently verified)";plan.append(title);for(const item of planItems){const row=document.createElement("div");row.className="dz-execution-row";const name=document.createElement("span");name.textContent=item.title;const state=document.createElement("small");state.textContent=({pending:"Pending",in_progress:"In progress",completed:"Reported complete"})[item.status];row.append(name,state);plan.append(row);}}
   }
   const model=document.createElement("small");model.hidden=true;
   const explanation=document.createElement("small");explanation.textContent="Detected file formats from your request. File integrity is not content or objective verification.";explanation.hidden=!requested.length;
-  root.append(heading,status,model,explanation,bar,outputs,tools);parent.prepend(root);updateClock();render();
+  root.append(heading,status,model,explanation,bar,outputs,plan,tools);parent.prepend(root);updateClock();render();
   const timer=setInterval(updateClock,1000);
   const addFile=(info,verified=false)=>{
     if(!validFile(info))return;
@@ -776,6 +779,8 @@ function executionProgress(parent, prompt, requestId) {
   return {
     event(event){
       if(finished)return;
+      if(Number.isInteger(event.sequence)){if(event.sequence<=lastSequence)return;lastSequence=event.sequence;}
+      if(event.type==="plan_status"&&Array.isArray(event.items))planItems=event.items.filter(item=>item&&typeof item.title==="string"&&["pending","in_progress","completed"].includes(item.status)).slice(0,40);
       if(event.type==="phase"&&typeof event.message==="string")phase=event.message.slice(0,180);
       if(event.type==="tool_status"&&typeof event.id==="string"&&typeof event.name==="string"&&["dispatched","returned","failed"].includes(event.status)&&steps.size<201)steps.set(event.id,event);
       if(event.type==="artifact_status"&&event.status==="integrity_verified")addFile(event.artifact,true);
@@ -799,7 +804,8 @@ async function recoverNativeRequest(requestId,onEvent){
     try{
       if(!session||state.session!==session)break;
       const saved=await api("/dz/v2/personal/requests/"+encodeURIComponent(requestId),{csrf:false});
-      if(saved.status==="completed"&&saved.response)return saved.response;
+      for(const event of Array.isArray(saved.progress_events)?saved.progress_events:[])onEvent?.(event);
+      if(saved.status==="completed"&&saved.response){for(const event of Array.isArray(saved.response.progress_events)?saved.response.progress_events:[])onEvent?.(event);return saved.response;}
       if(saved.status!=="accepted")break;
       onEvent?.({type:"phase",message:saved.cancel_requested?"Stop requested; awaiting settlement":"Reconnecting to accepted request"});
     }catch{break;}
