@@ -1069,8 +1069,11 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         if await _owner(request,changing=True)!=user:
                             raise PermissionError("Memory authority revoked")
                     memory_tools=native_memory_tools(owner=user,db_factory=_conversation_db,authorize=authorize_memory)
+            from .web_research import explicit_source_urls
+            source_urls = explicit_source_urls(payload.message)
             agent = build_agent(
                 selected_model, runtime._checkpointer,
+                **({"explicit_research_urls":source_urls} if source_urls else {}),
                 **({"parent_job_id":str(origin_budget[0])} if origin_budget else {}),
                 **({"memory_tools":memory_tools} if memory_tools else {}),
                 delegated_tools=tools if tools else None,
