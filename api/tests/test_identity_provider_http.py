@@ -121,3 +121,54 @@ def test_google_signup_uses_explicit_verified_proof_and_never_merges_email(monke
         assert result.status_code == 200
         assert result.json()["authenticated"] is True
         assert "__Host-dz_identity" in result.headers["set-cookie"]
+
+
+def test_discord_browser_uses_same_origin_callback_and_isolated_cookie(monkeypatch):
+    monkeypatch.setenv("DRAGONZPYDER_IDENTITY_HTTP_ENABLED", "1")
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", "staging")
+    monkeypatch.setenv("DRAGONZPYDER_IDENTITY_ISSUER", ISSUER)
+    monkeypatch.setenv("DRAGONZPYDER_IDENTITY_DISCORD_CLIENT_ID", "synthetic")
+    monkeypatch.setenv("DRAGONZPYDER_IDENTITY_DISCORD_CLIENT_SECRET", "s" * 40)
+    monkeypatch.setenv("DRAGONZPYDER_IDENTITY_DISCORD_REDIRECT_URI", p.DISCORD_BROWSER_CALLBACK)
+    consumed = []
+    @asynccontextmanager
+    async def fake_db():
+        yield object()
+    async def start(conn, *, provider):
+        assert provider == "discord"
+        return ProviderChallenge(provider, "s" * 48, "b" * 48, None)
+    async def consume(conn, *, provider, state, binding):
+        assert provider == "discord"
+        if state != "s" * 48 or binding != "b" * 48 or consumed:
+            raise ProviderProofDenied("invalid or replayed")
+        consumed.append(True)
+        return ProviderChallenge(provider, state, binding, None)
+    async def exchange(client, *, code, redirect_uri):
+        assert code == "synthetic-code"
+        assert redirect_uri == p.DISCORD_BROWSER_CALLBACK
+        return ProviderProof("discord", "123456789012345678")
+    async def find(conn, proof):
+        assert proof.provider == "discord"
+        return "existing-id"
+    async def session(conn, *, authenticated_subject):
+        assert authenticated_subject == "existing-id"
+        return BrowserSession("opaque-session", "opaque-csrf", datetime.now(timezone.utc) + timedelta(days=7))
+    monkeypatch.setattr(p, "_identity_db", fake_db)
+    monkeypatch.setattr(p, "create_provider_challenge", start)
+    monkeypatch.setattr(p, "consume_provider_challenge", consume)
+    monkeypatch.setattr(p, "exchange_discord_oauth_code", exchange)
+    monkeypatch.setattr(p, "find_login_account", find)
+    monkeypatch.setattr(p, "create_browser_session", session)
+    with TestClient(app, base_url=ISSUER) as c:
+        started = c.post("/identity/v1/provider/discord/start", headers={"Origin": ISSUER})
+        assert started.status_code == 200
+        assert "__Host-dz_discord_provider=" in started.headers["set-cookie"]
+        from urllib.parse import urlsplit, parse_qs
+        assert parse_qs(urlsplit(started.json()["authorization_url"]).query)["redirect_uri"] == [p.DISCORD_BROWSER_CALLBACK]
+        path = "/identity/v1/provider/discord/callback?state=" + "s" * 48 + "&code=synthetic-code"
+        finished = c.get(path, follow_redirects=False)
+        assert finished.status_code == 303 and finished.headers["location"] == "/app"
+        assert "__Host-dz_identity=opaque-session" in finished.headers["set-cookie"]
+        replay = c.get(path, follow_redirects=False)
+        assert replay.status_code == 303 and replay.headers["location"].startswith("/login?")
+        assert "__Host-dz_identity=" not in replay.headers["set-cookie"]

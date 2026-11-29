@@ -181,3 +181,28 @@ def test_native_session_routes_without_global_cutover(monkeypatch):
             "web_cutover_enabled": False, "native_session_present": True}
         assert client.get("/api/auth/sessions", headers=headers).status_code == 410
         assert client.get("/mesh/models", headers=headers).status_code == 503
+
+
+def test_discord_and_mobile_callbacks_relay_bound_cookies_without_legacy(monkeypatch):
+    calls = []
+    def handler(request):
+        calls.append((request.url.path, request.headers.get("cookie")))
+        return httpx.Response(303, headers={"location": "/app",
+            "set-cookie": "__Host-dz_identity=opaque; Secure; Path=/; HttpOnly"})
+    with TestClient(app, base_url="https://dragonzpyder.xyz") as client:
+        original = client.app.state.http
+        client.app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        try:
+            headers = {"cookie": "__Host-dz_discord_provider=bound; __Host-dz_mobile_provider=mobile; __Host-operly_session=legacy"}
+            for path in ("/identity/v1/provider/discord/callback", "/identity/v1/mobile/discord/callback"):
+                response = client.get("/dz" + path, headers=headers, follow_redirects=False)
+                assert response.status_code == 303 and response.headers["location"] == "/app"
+                assert response.headers["set-cookie"].startswith("__Host-dz_identity=")
+                assert calls[-1][0] == path
+                assert "__Host-operly_session" not in calls[-1][1]
+                assert "__Host-dz_discord_provider=bound" in calls[-1][1]
+                assert "__Host-dz_mobile_provider=mobile" in calls[-1][1]
+            assert client.post("/dz/identity/v1/provider/discord/start",
+                               headers={"origin": "https://evil.invalid"}).status_code == 403
+        finally:
+            client.app.state.http = original
