@@ -758,11 +758,18 @@ else:
     raise RuntimeError("socketpair unexpectedly allowed")
 """
     exec(compile(snippet, "<offline-probe>", "exec"), {})
-    child = subprocess.run([sys.executable, "-I", "-c", snippet],
-                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL, timeout=5, check=False)
-    if child.returncode != 0:
-        raise RuntimeError("Descendant offline policy failed")
+    # Check the same application interpreter used by computer_python, not
+    # merely the trusted system interpreter used by this helper.
+    for interpreter in (sys.executable, PYTHON):
+        child = subprocess.run([interpreter, "-I", "-B", "-c", snippet],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, timeout=5, check=False)
+        if child.returncode != 0:
+            raise RuntimeError("Application interpreter offline policy failed" if interpreter==PYTHON else "Descendant offline policy failed")
+    shell = subprocess.run(["/bin/bash","--noprofile","--norc","-c","printf DZ_SHELL_PROBE_PASS"],
+                           stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=3,check=False)
+    if shell.returncode != 0 or shell.stdout!=b"DZ_SHELL_PROBE_PASS":
+        raise RuntimeError("Shell offline policy failed")
 
 
 def main() -> int:
@@ -781,7 +788,8 @@ def main() -> int:
         stage = {"Cannot enforce no_new_privs": 91, "Cannot create offline syscall policy": 92,
                  "Cannot enforce native syscall architecture": 93, "Offline syscall policy not supported": 94,
                  "Cannot add offline syscall rule": 95, "Cannot load offline syscall policy": 96,
-                 "No-new-privileges verification failed": 97, "Descendant offline policy failed": 98}.get(str(error), 99)
+                 "No-new-privileges verification failed": 97, "Descendant offline policy failed": 98, "Application interpreter offline policy failed": 100,
+                 "Shell offline policy failed":101}.get(str(error), 99)
         emit({"ok":False,"error":"Offline isolation not established","error_type":"IsolationError"})
         return stage
     if len(sys.argv) != 3:
