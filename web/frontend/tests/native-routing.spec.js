@@ -323,3 +323,26 @@ test("restored conversation shows trusted downloadable outputs and no empty assi
   await expect(page.getByRole("link",{name:"Download report.pdf"})).toHaveAttribute("href","/dz/v2/personal/files/"+file);
   await expect(page.locator("#native-harness-tests")).toBeHidden();
 });
+
+test("Activity presents native workflow receipts and distinguishes requested cancellation",async({page})=>{
+  const id="00000000-0000-4000-8000-000000000042";
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Test User"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
+  await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[{goal_id:id,objective:"Prepare report",state:"inflight",completed_phases:1,total_phases:3,updated_at:"2026-11-29T00:00:00Z"}]}}));
+  await page.route("**/dz/v2/personal/workflows/"+id,r=>r.fulfill({json:{goal_id:id,state:"inflight",phase_receipts:[{sequence:0,phase_id:"collect",created_at:"2026-11-29T00:00:00Z",report:{answer:"Sources collected"}}],objective_verified:false}}));
+  await page.goto("/app");
+  await page.locator(".sidebar").getByRole("button",{name:"Tasks & goals"}).click();
+  const activity=page.getByRole("region",{name:"Native workflows"});
+  await expect(activity.getByText("Prepare report")).toBeVisible();
+  await expect(activity.getByText("1 of 3 phases recorded")).toBeVisible();
+  await activity.getByRole("button",{name:"Workflow details"}).click();
+  await expect(activity.getByText("Sources collected")).toBeVisible();
+  await expect(activity.getByText(/Objective not independently verified/)).toBeVisible();
+  await activity.getByRole("button",{name:"Stop workflow"}).click();
+  await expect(activity.getByRole("button",{name:"Confirm stop"})).toBeVisible();
+  await activity.getByRole("button",{name:"Keep workflow"}).click();
+});

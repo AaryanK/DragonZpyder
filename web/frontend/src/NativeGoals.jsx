@@ -19,6 +19,57 @@ async function requestGoal(id=null,cancel=false,signal) {
 }
 const stamp=v=>typeof v==="string"&&Number.isFinite(Date.parse(v))?new Date(v).toLocaleString():"Time unavailable";
 const label=v=>typeof v==="string"&&v?v.replace(/_/g," "):"Unknown";
+async function requestWorkflow(id=null,signal,stop=false){
+  if(id!==null&&!validId(id))throw Error("Invalid workflow identifier.");
+  const headers={Accept:"application/json"};
+  if(stop){
+    const cookie=document.cookie.split(";").map(s=>s.trim()).find(s=>s.startsWith("__Host-dz_csrf="));
+    if(!cookie)throw Error("Secure session missing. Sign in again.");
+    headers["X-DZ-CSRF"]=decodeURIComponent(cookie.slice("__Host-dz_csrf=".length));
+  }
+  const res=await fetch("/dz/v2/personal/workflows"+(id?"/"+id:"")+(stop?"/cancel":""),{method:stop?"POST":"GET",credentials:"same-origin",cache:"no-store",redirect:"error",signal,headers});
+  if(!res.ok)throw Error(stop?"Cancellation was not confirmed.":"Native workflow status is unavailable.");
+  return res.json();
+}
+function NativeWorkflowActivity(){
+  const [items,setItems]=useState([]),[error,setError]=useState(""),[loading,setLoading]=useState(true),[detail,setDetail]=useState(null),[selected,setSelected]=useState(null),[stopTarget,setStopTarget]=useState(null),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
+  const list=useRef(null),lookup=useRef(null),mounted=useRef(true);
+  const refresh=useCallback(async()=>{
+    if(list.current)return;
+    const c=new AbortController();list.current=c;
+    try{const r=await requestWorkflow(null,c.signal);if(!Array.isArray(r.workflows))throw Error("Invalid workflow response.");if(!c.signal.aborted){setItems(r.workflows.filter(x=>validId(x.goal_id)));setError("");}}
+    catch(e){if(!c.signal.aborted)setError(e.message);}
+    finally{if(list.current===c)list.current=null;if(!c.signal.aborted)setLoading(false);}
+  },[]);
+  useEffect(()=>{mounted.current=true;void refresh();const timer=setInterval(()=>{if(document.visibilityState==="visible")void refresh();},15000);return()=>{mounted.current=false;clearInterval(timer);list.current?.abort();list.current=null;lookup.current?.abort();};},[refresh]);
+  async function inspect(id){
+    lookup.current?.abort();const c=new AbortController();lookup.current=c;setSelected(id);setDetail(null);
+    try{const r=await requestWorkflow(id,c.signal);if(r.goal_id!==id)throw Error("Workflow response mismatch.");if(!c.signal.aborted)setDetail(r);}
+    catch(e){if(!c.signal.aborted)setError(e.message);}
+  }
+  async function stop(){
+    if(!validId(stopTarget)||busy)return;
+    setBusy(true);setNotice("");
+    try{
+      const r=await requestWorkflow(stopTarget,undefined,true);
+      if(r.goal_id!==stopTarget||(!r.cancel_requested&&r.state!=="cancelled"))throw Error("Cancellation was not confirmed.");
+      if(mounted.current){setNotice(r.state==="cancelled"?"Cancellation confirmed.":"Stop requested; awaiting execution settlement.");setStopTarget(null);await refresh();if(selected===r.goal_id)await inspect(r.goal_id);}
+    }catch(e){if(mounted.current)setNotice(e.message);}
+    finally{if(mounted.current)setBusy(false);}
+  }
+  const stateName=x=>x.cancel_requested&&["active","inflight","preparing"].includes(x.state)?"Stop requested":({active:"Scheduled / between phases",inflight:"In flight (last recorded)",uncertain:"Outcome unconfirmed",preparing:"Preparing",blocked:"Blocked",completed:"Completed",cancelled:"Cancelled"}[x.state]||"Unknown");
+  return <section className="dz-center-stack" aria-label="Native workflows">
+    <div className="dz-center-section-header"><h3>Workflows</h3><button type="button" onClick={()=>void refresh()}>Refresh workflows</button></div>
+    {loading&&<p role="status">Loading workflows…</p>}
+    {error&&<p className="dz-center-error" role="alert">{error}{items.length?" Last recorded results shown.":""}</p>}
+    {notice&&<p role="status">{notice}</p>}
+    {!loading&&!error&&!items.length&&<p className="dz-center-fineprint">No native workflows yet. Ask DragonZpyder to schedule work in chat.</p>}
+    {items.length>0&&<div className="dz-center-list">{items.map(x=><article className="dz-center-row" key={x.goal_id}><span className="dz-center-provider"><UiIcon name="tasks"/></span><div className="dz-center-row-body"><strong>{x.objective||"Workflow "+x.goal_id.slice(0,8)}</strong><small>{stateName(x)} · Updated {stamp(x.updated_at)}</small>{Number.isInteger(x.completed_phases)&&Number.isInteger(x.total_phases)&&x.total_phases>0&&x.completed_phases>=0&&x.completed_phases<=x.total_phases&&<><progress aria-label="Completed workflow phases" value={x.completed_phases} max={x.total_phases}/><small>{x.completed_phases} of {x.total_phases} phases recorded</small></>}{x.blocked_reason&&<p>{label(x.blocked_reason)}</p>}</div><div className="dz-center-row-actions"><button type="button" onClick={()=>void inspect(x.goal_id)}>Workflow details</button>{["active","inflight","preparing"].includes(x.state)&&!x.cancel_requested&&<button type="button" disabled={busy} onClick={()=>setStopTarget(x.goal_id)}>Stop workflow</button>}</div></article>)}</div>}
+    {stopTarget&&<div className="dz-center-info"><strong>Stop this workflow?</strong><p>Completed actions and files are not undone.</p><button type="button" disabled={busy} onClick={()=>setStopTarget(null)}>Keep workflow</button><button type="button" disabled={busy} onClick={()=>void stop()}>Confirm stop</button></div>}
+    {selected&&<div className="dz-center-detail"><div className="dz-center-section-header"><h3>Phase receipts</h3><button type="button" onClick={()=>{lookup.current?.abort();setDetail(null);setSelected(null);}}>Close workflow details</button></div>{detail?<><p>{stateName(detail)} · {detail.acceptance_verified===true?"Phase acceptance checks passed":"Phase acceptance not confirmed"} · {detail.objective_verified===true?"Objective verified":"Objective not independently verified"}</p>{(Array.isArray(detail.phase_receipts)?detail.phase_receipts:[]).map(r=><article className="dz-center-row" key={r.sequence}><div className="dz-center-row-body"><strong>{label(r.phase_id)} · Recorded {stamp(r.created_at)}</strong><p>{r.report?.answer}</p>{(Array.isArray(r.report?.artifacts)?r.report.artifacts:[]).filter(a=>validId(a.id)&&typeof a.filename==="string").map(a=><a key={a.id} href={"/dz/v2/personal/files/"+encodeURIComponent(a.id)} download={a.filename}>{a.filename}</a>)}</div></article>)}</>:!error&&<p role="status">Loading phase receipts…</p>}</div>}
+    <p className="dz-center-fineprint">Status refreshes while this view is open. A future wake time is not available from the current scheduler contract.</p>
+  </section>;
+}
 export function NativeGoals(){
   const [goals,setGoals]=useState([]),[detail,setDetail]=useState(null),[selected,setSelected]=useState(null),[loading,setLoading]=useState(true),[error,setError]=useState(""),[cancelTarget,setCancelTarget]=useState(null),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
   const list=useRef(null),lookup=useRef(null),mounted=useRef(true);
@@ -45,11 +96,12 @@ export function NativeGoals(){
   }
   const progress=g=>Number.isInteger(g.completed_wakes)&&Number.isInteger(g.total_wakes)&&g.total_wakes>0&&g.completed_wakes>=0&&g.completed_wakes<=g.total_wakes;
   return <div className="dz-center-stack">
-    <div className="dz-center-intro"><h2>Tasks &amp; goals</h2><p>View persistent Personal goals and recorded execution receipts. Progress comes from the service.</p></div>
-    <div className="dz-center-section-header"><h3>Your goals</h3><button type="button" disabled={loading||busy} onClick={()=>void refresh()}>Refresh</button></div>
+    <div className="dz-center-intro"><h2>Activity</h2><p>Track recorded workflow phases and scheduled goal executions.</p></div>
+    <NativeWorkflowActivity/>
+    <div className="dz-center-section-header"><h3>Scheduled goals</h3><button type="button" disabled={loading||busy} onClick={()=>void refresh()}>Refresh</button></div>
     {loading&&<p role="status">Loading goals…</p>}{error&&<div className="dz-center-error" role="alert">{error}</div>}{notice&&<p className="dz-center-info" role="status">{notice}</p>}
     {!loading&&!error&&!goals.length&&<div className="dz-center-empty"><strong>No goals found</strong><p>No persistent goals were returned for your Personal account.</p></div>}
-    {goals.length>0&&<div className="dz-center-list">{goals.map(g=><article className="dz-center-row" key={g.goal_id}><span className="dz-center-provider"><UiIcon name="tasks"/></span><div className="dz-center-row-body"><strong>Goal {g.goal_id.slice(0,8)}</strong><small>{label(g.state)} · {stamp(g.updated_at)}</small>
+    {goals.length>0&&<div className="dz-center-list">{goals.map(g=><article className="dz-center-row" key={g.goal_id}><span className="dz-center-provider"><UiIcon name="tasks"/></span><div className="dz-center-row-body"><strong>Goal {g.goal_id.slice(0,8)}</strong><small>{g.state==="inflight"?"In flight (last recorded)":label(g.state)} · Updated {stamp(g.updated_at)}</small>
     {progress(g)&&<><progress aria-label="Completed scheduled wakes" value={g.completed_wakes} max={g.total_wakes}/><small>{g.completed_wakes} of {g.total_wakes} scheduled wakes</small></>}{g.state==="blocked"&&g.blocked_reason&&<p>{g.blocked_reason}</p>}</div>
     <div className="dz-center-row-actions"><button type="button" onClick={()=>void inspect(g.goal_id)}>Details</button>{["preparing","active"].includes(g.state)&&<button type="button" disabled={busy} onClick={()=>setCancelTarget(g.goal_id)}>Cancel goal</button>}</div></article>)}</div>}
     {cancelTarget&&<section className="dz-center-info" aria-label="Confirm goal cancellation"><strong>Cancel this goal?</strong><p>This requests cancellation of future goal wakes. Completed actions are not undone.</p><div className="dz-center-row-actions"><button type="button" disabled={busy} onClick={()=>setCancelTarget(null)}>Keep goal</button><button type="button" disabled={busy} onClick={()=>void cancel()}>Confirm cancellation</button></div></section>}

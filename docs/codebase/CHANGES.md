@@ -620,3 +620,7 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `web/account.js`: Invalidates consumed Google challenge, exposes signup retry and rejects stale render callbacks; no identity rule changes. CI and production acceptance pending.
 - `web/frontend/tests/native-routing.spec.js`: Browser regression for restored outputs and blank rows. CI and production acceptance pending.
 - `api/tests/test_first_party_chat.py`: Mocked owner-scoped history and artifact metadata regression. CI and production acceptance pending.
+
+- `api/agent_platform/native_workflows.py`: adds authenticated native workflow listing with bounded owner-scoped records; no scheduler or wake-time invention. CI pending.
+- `web/frontend/src/NativeGoals.jsx`: presents native work alongside existing goals, refreshes the list every 15 seconds while visible, reads actual phase receipts and downloadable outputs; requests cancellation and distinguishes confirmation. CI pending.
+- `web/frontend/tests/native-routing.spec.js`: tests workflow list/detail and cancellation confirmation interface without paid inference. CI pending.

@@ -191,3 +191,5 @@ The trusted offline helper uses system Python without site startup, retains non-
 ### V3 work output foundation
 
 Conversation history filters intermediate AI tool-call messages and reads ready generated output metadata from committed owner-scoped request ledger rows; no download path is inferred from model text. Existing chat cancellation is exposed as a request, not a confirmed stop. Connection and Google rejection handling retain authentication and approval boundaries. No new flags.
+
+Native workflows are listed from the existing owner-scoped durable workflow table through GET `/v2/personal/workflows`; `NativeGoals.jsx` reads this and the existing detail/cancel routes, retaining legacy goal management separately. Exact future wake timestamps remain unavailable. No second scheduler introduced.
