@@ -166,6 +166,14 @@ export function PersonalTemplate() {
   React.useEffect(()=>setAvatarFailed(false),[state.profile]);
   React.useEffect(()=>{if(state.authError)document.getElementById("retry-session")?.focus();},[state.authError]);
   const avatar=state.profile?.avatarAvailable===true&&!avatarFailed;
+  const busy=state.sending||state.meshBusy;
+  const unavailable=state.firstParty&&state.session?.nativeChatEnabled===false;
+  const voiceAvailable=Boolean(state.session)&&(!state.firstParty||state.session.voiceEnabled===true)&&!state.archiveSelected;
+  const ledger=Boolean(state.firstParty&&state.session&&state.nativeCapabilities.request_ledger_enabled===true&&state.lastRequestId);
+  const pending=Boolean(state.draft.trim()||state.agentFiles.length||state.meshAttachments);
+  const toolOptions=[["computer","computer_enabled","Use isolated computer"],["media","media_enabled","Use media tools"],["durable","durable_workflows_enabled","Allow scheduled work"]].filter(([,key])=>state.nativeCapabilities[key]===true);
+  const toolCount=toolOptions.filter(([key])=>state.consent[key]).length;
+  React.useEffect(()=>{const input=document.getElementById("message-input");if(input){input.style.height="auto";input.style.height=Math.min(input.scrollHeight,170)+"px";}},[state.draft]);
   const initials=String(state.profile?.displayName||"").trim().split(/\s+/).filter(Boolean).slice(0,2).map(p=>Array.from(p)[0]).join("").toUpperCase()||"?";
   return (
     <>
@@ -207,9 +215,9 @@ export function PersonalTemplate() {
           <p>Ask a question or give DragonZpyder a task.</p>
           <div className="welcome-section-title">Start anywhere</div>
           <div className="prompt-grid">
-            <button className="prompt-chip" data-prompt="Help me think through a new idea."><UiIcon name="idea"/>Explore an idea</button>
-            <button className="prompt-chip" data-prompt="Help me plan a project from scratch."><UiIcon name="plan"/>Plan a project</button>
-            <button className="prompt-chip" data-prompt="Help me turn my notes into a clear draft."><UiIcon name="edit"/>Write something</button>
+            <button className="prompt-chip" disabled={unavailable||busy} data-prompt="Help me think through a new idea."><UiIcon name="idea"/>Explore an idea</button>
+            <button className="prompt-chip" disabled={unavailable||busy} data-prompt="Help me plan a project from scratch."><UiIcon name="plan"/>Plan a project</button>
+            <button className="prompt-chip" disabled={unavailable||busy} data-prompt="Help me turn my notes into a clear draft."><UiIcon name="edit"/>Write something</button>
           </div>
         </section>
         <NativeTranscript/><section className="messages" id="mesh-messages" aria-live="polite" hidden></section>
@@ -221,14 +229,12 @@ export function PersonalTemplate() {
         <form className="composer unified-composer" id="composer" aria-label="Chat message composer">
           <NativeAttachmentChips/><div id="mesh-attachments" className="mesh-attachments" hidden></div>
           <details id="native-harness-tests" hidden><summary>Harness capabilities &amp; tests</summary><p>Availability is advertised by the API, not proof of execution. Select a test to prepare a draft; review it and press Send yourself.</p><button type="button" id="native-harness-refresh">Refresh capabilities</button><div id="native-harness-catalog" aria-live="polite"></div><p id="native-harness-result" role="status"></p><button type="button" id="native-harness-request-status" disabled>Check last request</button><button type="button" id="native-harness-cancel" disabled>Cancel running request</button></details>
-          <textarea id="message-input" rows="2" maxLength="12000" placeholder="Message DragonZpyder…" aria-label="Message DragonZpyder"></textarea>
+          <textarea id="message-input" rows="2" maxLength="12000" value={state.draft} onChange={e=>setWorkspaceDraft(e.target.value)} disabled={state.archiveSelected||busy} placeholder={state.archiveSelected?"Archived history · start a new chat to continue":"Message DragonZpyder…"} aria-label="Message DragonZpyder"></textarea>
           <div className="composer-toolbar">
             <div className="composer-left">
               <QuickAddMenu camera={<CameraAttachment />} />
-              <details id="dz-tools-menu" className="dz-tools-menu" hidden><summary><UiIcon name="tools" size={18}/><span id="dz-tools-label">Tools</span></summary><div className="dz-tools-popover"><strong>Tools for this message</strong><label className="mesh-switch native-consent" hidden><input id="native-computer-consent" type="checkbox" /> Use isolated computer</label>
-              <label className="mesh-switch native-consent" hidden><input id="native-media-consent" type="checkbox" /> Use media tools</label>
-              <label className="mesh-switch native-consent" hidden><input id="native-durable-consent" type="checkbox" /> Allow scheduled work</label></div></details>
-              <button type="button" id="mesh-switch" className="mesh-switch" aria-pressed="false" title="Switch between permissioned Agent and direct AI Mesh"><span aria-hidden="true">✦</span> Agent</button>
+              <details id="dz-tools-menu" className="dz-tools-menu" hidden={!state.firstParty||!state.session||state.archiveSelected||!toolOptions.length}><summary><UiIcon name="tools" size={18}/><span id="dz-tools-label">Tools{toolCount?" · "+toolCount:""}</span></summary><div className="dz-tools-popover"><strong>Tools for this message</strong>{[["computer","computer_enabled","Use isolated computer"],["media","media_enabled","Use media tools"],["durable","durable_workflows_enabled","Allow scheduled work"]].map(([key,cap,label])=><label key={key} className="mesh-switch native-consent" hidden={state.nativeCapabilities[cap]!==true}><input id={"native-"+key+"-consent"} type="checkbox" checked={state.consent[key]&&state.nativeCapabilities[cap]===true} disabled={busy} onChange={e=>setWorkspaceConsent(key,e.target.checked)}/> {label}</label>)}</div></details>
+              <button type="button" id="mesh-switch" className="mesh-switch" hidden={state.firstParty} aria-pressed="false" title="Switch between permissioned Agent and direct AI Mesh"><span aria-hidden="true">✦</span> Agent</button>
               <div id="mesh-controls" className="mesh-controls" hidden>
                 <select id="mesh-task" className="mesh-select task-select" aria-label="AI Mesh task">
                   <option value="chat">Text &amp; files</option>
@@ -244,8 +250,8 @@ export function PersonalTemplate() {
               <button className="dictation-button" id="dictation-toggle" type="button" title="Dictate into message" aria-label="Start dictation" aria-pressed="false">
                 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"></rect><path d="M5 10a7 7 0 0 0 14 0M12 17v5m-4 0h8"></path></svg>
               </button>
-              <button className="companion-launch composer-voice" id="companion-open" type="button" aria-haspopup="dialog" aria-controls="companion-panel" aria-expanded="false" aria-label="Start live AI voice conversation" title="Start a realtime two-way voice conversation"><span className="live-voice-bars" aria-hidden="true"><i></i><i></i><i></i></span><span>Live voice</span></button>
-              <button className="send-button" id="dz-stop-request" type="button" aria-label="Stop running request" title="Stop running request" hidden><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg></button><button className="send-button" id="send-button" type="submit" aria-label="Send message" hidden><UiIcon name="send"/></button>
+              <button className="companion-launch composer-voice" id="companion-open" type="button" hidden={!voiceAvailable} disabled={!voiceAvailable||busy} aria-haspopup="dialog" aria-controls="companion-panel" aria-expanded="false" aria-label="Start live AI voice conversation" title="Start a realtime two-way voice conversation"><span className="live-voice-bars" aria-hidden="true"><i></i><i></i><i></i></span><span>Live voice</span></button>
+              <button className="send-button" id="dz-stop-request" type="button" aria-label="Stop running request" title="Stop running request" hidden={!ledger||!state.sending} disabled={!ledger||!state.sending}><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg></button><button className="send-button" id="send-button" type="submit" aria-label="Send message" hidden={state.archiveSelected||!pending||(state.sending&&ledger)} disabled={state.archiveSelected||busy||unavailable}><UiIcon name="send"/></button>
             </div>
           </div>
         </form>
