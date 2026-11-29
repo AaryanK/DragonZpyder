@@ -380,7 +380,7 @@ const TEST_FAMILIES = [
  ["python",(i)=>({message:"Use computer_python directly. Run Python code: print(sum(k*k for k in range(1,"+(i+4)+"))). Return actual stdout as FINAL=<integer>. Do not use eval, mental arithmetic or substitute execution.",allow_computer:true,expected:"FINAL="+((i+3)*(i+4)*(2*i+7)/6),requiredTools:["computer_python"]})],
  ["virtual-files",(i)=>({message:"Write /workspace/fixture-"+i+".txt with exact content DZ-"+i+". Read it using read_file, edit it to DZ-"+i+"-VERIFIED, and read again. Return the final content.",expected:"DZ-"+i+"-VERIFIED",requiredTools:["write_file","read_file","edit_file"]})],
  ["artifact",(i)=>({message:"Use create_text_artifact to publish fixture-"+i+".txt containing exactly DZ-"+i+" with no newline. Return the actual downloadable artifact.",requiredTools:["create_text_artifact"],artifactText:"DZ-"+i})],
- ["research",(i)=>({message:"Use web_search to retrieve official Python documentation for "+["pathlib","json","csv","hashlib","itertools","statistics"][i%6]+". Cite the actual returned docs.python.org URL and describe one documented function. No invented sources.",expected:"docs.python.org",requiredTools:["web_search"]})],
+ ["research",(i)=>{const url="https://docs.python.org/3/library/"+["pathlib","json","csv","hashlib","itertools","statistics"][i%6]+".html";return {message:"Retrieve and read this official Python documentation page using web_fetch: "+url+" . Cite this exact URL and describe one documented function. If the actual page cannot be retrieved, report failure.",expected:url,requiredTools:["web_fetch"]};}],
  ["delegation",(i)=>({message:"Delegate a single independent arithmetic check to the verifier specialist using task: verify "+i+" * 19 + 7. Return its checked value as FINAL=<integer>. Do not create a plan or repeat delegation.",expected:"FINAL="+(i*19+7),requiredTools:["task"]})],
  ["failure-recovery",(i)=>({message:"Use computer_python to run print(1/0) and observe the error. Then use computer_python to run print("+i+"*13). Return the successful stdout as FINAL=<integer>. Do not substitute eval.",allow_computer:true,expected:"FINAL="+(i*13),requiredTools:["computer_python"],requiredFailure:"computer_python"})],
  ["programmatic",(i)=>({message:"Use the eval tool to run JavaScript summing integers 1 through "+i+". Return the result as FINAL=<integer>.",expected:"FINAL="+(i*(i+1)/2),requiredTools:["eval"]})],
@@ -411,14 +411,22 @@ async function verifyFixture(row,result,telemetry){
   const names=result.execution_receipts?.tool_names||[], failed=result.execution_receipts?.failed_tool_names||[], checks={};
   checks.completed=result.status==="completed";
   if(row.expected!==null){const answer=String(result.message||"");checks.answer=row.expected.startsWith("FINAL=")?answer.match(/FINAL=([0-9]+)/)?.[0]===row.expected:answer.includes(row.expected);}
-  if(row.readKind)checks.answer=String(result.message||"").trim()===row.expected;
+  if(row.readKind){
+    // Exact randomized UUID token, not an exact prose/Markdown match.
+    const matches=String(result.message||"").match(/DZ-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi)||[];
+    checks.answer=matches.length>0&&matches.every(v=>v===row.expected);
+  }
+  if(row.family==="research"){
+    checks.directSource=result.research_evidence?.requested_direct_urls===1&&result.research_evidence?.verified_requested_direct_urls===1;
+    checks.answer=!/\b(?:could not|couldn't|unable to|not able to|failed to)\s+(?:retrieve|access|find|fetch)\b/i.test(String(result.message||""))&&checks.answer;
+  }
   if(row.requiredTools)checks.tools=row.requiredTools.every(n=>names.includes(n));
   if(row.requiredFailure)checks.expectedFailure=failed.includes(row.requiredFailure);
   if(row.payload.automatic_tools)checks.automatic=result.capability_selection?.automatic===true;
   if(row.autoComputer){checks.computerBound=result.capability_selection?.computer_bound===true;checks.cleanup=result.computer_cleanup_confirmed===true;}
   const observed=telemetry?.observations||[];
   if(row.route){checks.route=result.model_route===row.route;checks.modelReceipt=observed.some(o=>o.operation==="chat"&&o.status==="ok"&&o.requested_model&&o.served_model);}
-  if(row.decision){checks.decisionCandidate=result.decision_shadow?.reason==="decision_candidate"&&result.decision_shadow?.applied===false;checks.decisionProvider=observed.some(o=>o.operation==="decision"&&o.status==="ok"&&/jev/i.test(o.requested_model||""));}
+  if(row.decision){checks.decisionCandidate=result.decision_shadow?.reason==="decision_candidate"&&result.decision_shadow?.applied===false&&result.decision_shadow?.route===(row.id.endsWith("-1")||Number(row.id.split("-").at(-1))%2?"direct":"agentic");checks.decisionProvider=observed.some(o=>o.operation==="decision"&&o.status==="ok"&&/jev/i.test(o.requested_model||""));}
   if(row.documents){
     for(const doc of row.documents){
       const file=(result.artifacts||[]).find(f=>f.filename===doc.name&&f.content_type===DOC_MIMES[doc.kind]);
@@ -430,6 +438,8 @@ async function verifyFixture(row,result,telemetry){
           verified=bytes.byteLength===file.size&&sha===file.sha256&&quality?.structural_readback===true&&quality?.format===doc.kind;
           if(doc.kind==="pptx")verified=verified&&quality.slides>=2&&quality.charts>=1&&quality.widescreen===true;
           if(doc.kind==="docx")verified=verified&&quality.tables>=1;
+          if(doc.kind==="pdf")verified=verified&&quality.pages>=1&&quality.table_sections_requested>=1;
+          if(doc.kind==="xlsx")verified=verified&&quality.rows>=2&&quality.columns>=2;
         }
       }catch{}
       checks["document:"+doc.kind]=verified;
