@@ -235,7 +235,7 @@ function requireExecSuccess(result, label) {
 
 async function requiredBootstrapExec(box, label, command) {
   try {
-    const result = await bootstrapOperation(label, () => box.exec(command, { timeoutSec: 10 }));
+    const result = await bootstrapOperation(label, () => box.exec(command, { timeoutSec: 20 }));
     return requireExecSuccess(result, label);
   } catch (error) {
     console.warn("DZ_VM_BOOTSTRAP_FAILURE "+JSON.stringify(bootstrapFailure(label,error)));
