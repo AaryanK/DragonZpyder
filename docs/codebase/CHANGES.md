@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-11-29 — P0 stale sandbox recovery
+
+- `api/agent_platform/computer_admission.py`: Atomic stale allocation claim across concurrent reconcilers using PostgreSQL SKIP LOCKED, one row per invocation, original trusted scope reconstruction, and timestamp-fenced destruction receipt. Old reserved/active rows become uncertain rather than free capacity; unknown IDs are resolved only by the owner-scoped inventory path. Global pressure may reclaim stale known IDs. Failed or ambiguous destruction retains its hold; retry after cooldown. No additional provider privilege or scheduler.
+- `api/agent_platform/computer_run.py`: Select internal global recovery on global admission pressure; retain bounded reconciliation and backpressure, no retry of ambiguous allocations.
+- `api/tests/test_shared_artifacts_postgres.py`: Disposable-schema integration regression for overlapping claims, original-owner scope, fresh rows, unknown IDs and unconfirmed destruction; simulated provider, CI pending.
+- `api/tests/test_native_harness_extensions.py`: Assert global pressure selects global recovery rather than owner-only maintenance.
+- `docs/codebase/IMPLEMENTATION.md`, `docs/codebase/FILE_INDEX.md`, `api/agent_platform/CODE_MAP.md`, `apps/sandbox_runner/README.md`: Document recovery boundaries and remaining runner coordination work.
+
 ## 2026-11-29 — P0 bounded sandbox capacity backpressure
 
 - `api/agent_platform/computer_run.py`: Wait at most 30 seconds (within the existing run deadline) on definitive pre-allocation capacity rejection with jittered retries of the existing atomic reservation, one stale-reconciliation attempt and fresh authority checks. Outstanding-only exposure can recover; cumulative spend ceilings, duplicate IDs and ambiguous allocation/tool outcomes are not replayed. No new queue or provider limit change.
