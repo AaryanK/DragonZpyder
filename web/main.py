@@ -1016,6 +1016,17 @@ def native_web_session(request: Request) -> bool:
 @app.api_route("/{path:path}", methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
 async def dispatch(path: str, request: Request):
     route = "/" + path
+    if route == "/tests":
+        if request.method != "GET":
+            return JSONResponse({"detail": "Method not allowed"}, status_code=405)
+        status = await admin_auth_status(request)
+        if status != "allowed" or not getattr(request.state, "admin_subject", None):
+            return admin_notice("A native administrator session is required.", status_code=403)
+        target = DIST / "admin.html"
+        if not target.is_file():
+            return JSONResponse({"detail": "Test frontend not built"}, status_code=503)
+        return FileResponse(target, media_type="text/html",
+                            headers={"cache-control": "no-store", "x-frame-options": "DENY"})
     if route in {"/admin", "/admin/api/usage", "/admin/api/operations", "/admin/api/config"}:
         return await admin_route(request)
     # First-party identity, native chat and browser-only MCP routes terminate

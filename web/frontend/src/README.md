@@ -82,3 +82,8 @@ The auth-only layout uses `AccountTemplate.jsx` and `web/account.css`; password 
 ### Harness test surface
 
 PersonalTemplate and app.js expose advertised native capabilities and fixed test drafts, refresh status, check last request and request cancellation. The user explicitly sends drafts and grants existing per-request consent; no synthetic tools, alternate runtime or flag changes. Browser tests and live acceptance pending.
+
+
+### Operator acceptance lab
+
+`admin.jsx` selects the native-admin-only `/tests` route and renders the 2,400 generated synthetic cases. Explicit start, configurable bounded concurrency, public SSE evidence, request-ledger reconciliation and JSONL export use the existing Personal chat API. Browser session only; no automatic execution on load or retries. Production acceptance pending.

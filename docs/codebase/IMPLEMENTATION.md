@@ -152,3 +152,8 @@ PersonalTemplate exposes a capability disclosure consumed by app.js using existi
 ## Production agent admission
 
 Authenticated internal agent protocol in Railway production no longer consumes or rejects on the hourly test call counter. Existing monetary reservations, provider limits, concurrency and authorization still apply. Staging and non-agent requests retain their existing quotas. This is not evidence of successful execution.
+
+
+## Operator acceptance lab
+
+`/tests` is a native-admin-only alias of the compiled admin page. The browser constructs a deterministic 2,400-case corpus, explicitly confirms paid dispatch, and calls existing authenticated Personal chat streams with independent request IDs and bounded concurrency. Results retain public events, responses/receipts and one ledger readback on uncertainty; JSONL exports current browser state. No raw private reasoning or provider credentials. Browser reload loses local results; in-flight accepted requests may continue. Full trace payload correlation, durable batch execution, attachment fixtures and workflow/MCP end-to-end tests remain separate. No live validation yet.

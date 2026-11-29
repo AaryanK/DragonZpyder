@@ -1,5 +1,11 @@
 # Codebase change records
 
+## 2026-11-29 — Operator acceptance lab
+
+- `web/main.py`: Serve the existing compiled admin entry at `/tests` only after native administrator verification; no new privileged inference route.
+- `web/frontend/src/admin.jsx`: Add a 2,400-case generated synthetic corpus, explicit paid-run confirmation, bounded browser concurrency, independent request IDs, canonical chat SSE, one ledger readback on uncertainty, per-case public evidence and JSONL export. Stop dispatch does not cancel in-flight work. No raw private reasoning, provider secrets or automatic retry. Browser/runtime tests pending.
+- `docs/codebase/IMPLEMENTATION.md`, `web/frontend/src/README.md`: Describe acceptance lab boundaries and export.
+
 ## 2026-11-29 — Production agent inference admission
 
 - `api/main.py`: Remove hourly inference-call admission for authenticated internal agent protocol in Railway production. Retain concurrency, provider pacing, parent/objective monetary reservations, existing provider ceilings, authorization and staging/non-agent quotas. No new flags. Production verification pending.
