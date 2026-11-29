@@ -1,5 +1,34 @@
 # Codebase change records
 
+## 2026-11-29 — Execution method evidence, research provenance and context projection
+
+- `api/agent_platform/execution_contract.py`: Define narrow explicit execution-method obligations and parse actual source receipts.
+- `api/agent_platform/runtime.py`: Mark missing explicit nonresearch execution methods incomplete and report root research evidence.
+- `api/agent_platform/first_party_chat.py`: Reconcile web retrieval against callback and checkpoint evidence, not model prose.
+- `api/agent_platform/tool_outcomes.py`: Recognize actual failed web envelopes.
+- `api/agent_platform/run_telemetry.py`: Count deduplicated source identifiers without exporting URLs or source text.
+- `api/agent_platform/harness.py`: Install inference-only exact duplicate research compaction.
+- `api/agent_platform/progress_guard.py`: Preserve first source copy and tool message IDs, compress only identical large web results in the model view.
+- `api/agent_platform/personal_bridge.py`: Recover checkpoint evidence after typed provider failure, not only quota rejection.
+- `api/agent_platform/native_workflows.py`: Persist classified provider-unavailable reason without replaying uncertain phase effects.
+- `api/agent_platform/adaptive_routing.py`: Keep the post-fallback model selection sticky.
+- `api/tests/test_progress_guard.py`: Test explicit compute requirements, error classification, source counting and nonmutating compaction.
+- `docs/codebase/FILE_INDEX.md`: Update navigation descriptions.
+- `docs/codebase/IMPLEMENTATION.md`: Document bounded evidence and optimization.
+
+## 2026-11-29 — Cross-capability timeout recovery and reservation reconciliation
+
+- `api/agent_platform/adaptive_routing.py`: One alternate authorized model invocation after a classified transient provider failure; no tool replay.
+- `api/agent_platform/harness.py`: Avoid stacked retry middleware; preserve source uncertainty across rewrites.
+- `api/agent_platform/runtime.py`: Classify exhausted provider and gateway failures for exact-turn partial recovery.
+- `api/agent_platform/workspace_bridge.py`: Recover bounded timeout/provider failures from exact persisted workspace turn.
+- `api/agent_platform/first_party_chat.py`: Include artifact capability in routing and report observed provider ledger subtotal, not settled total.
+- `api/agent_platform/computer_run.py`: Track reservation attempt separately from remote allocation; reconcile undispatched reservation on cleanup.
+- `api/agent_platform/computer_admission.py`: Release only owner/run-scoped reserved rows with no VM identifier when transport was never dispatched; preserve ambiguous remote allocations.
+- `api/tests/test_native_harness_extensions.py`: Exercise one alternate-model retry and undispatched reservation timeout cleanup.
+- `docs/codebase/FILE_INDEX.md`: Update changed path descriptions.
+- `docs/codebase/IMPLEMENTATION.md`: Document retry and reservation boundaries.
+
 ## 2026-11-29 — Native PDF and XLSX reliability
 
 - `api/agent_platform/artifact_formats.py`: Embed available Unicode font, reject uncovered glyphs, accept longer bounded document blocks, validate local arithmetic and SUM dependency cycles.
