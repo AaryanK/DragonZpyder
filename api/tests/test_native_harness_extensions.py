@@ -619,3 +619,34 @@ def test_periodic_sandbox_maintenance_bounded_and_worker_authorized(monkeypatch)
         with pytest.raises(ValueError):
             nw.SandboxMaintenanceInput(sandbox_id="untrusted")
     asyncio.run(scenario())
+
+
+def test_live_acceptance_coordinated_artifact_request_and_structure():
+    from agent_platform.execution_contract import explicit_artifact_requirements, structural_delivery_evidence
+    from agent_platform.adaptive_routing import choose_route
+    prompt="Create and deliver all four files named pack-1.pdf, pack-1.docx, pack-1.xlsx and pack-1.pptx. Include a table in PDF/Word, numeric cells in Excel and two widescreen slides with a native chart in PowerPoint."
+    requirements=explicit_artifact_requirements(prompt)
+    assert [r["filename"] for r in requirements]==["pack-1.pdf","pack-1.docx","pack-1.xlsx","pack-1.pptx"]
+    files=[{"id":str(i),"filename":r["filename"]} for i,r in enumerate(requirements)]
+    quality={"0":{"table_sections_requested":1},"1":{"tables":0},"3":{"slides":1,"charts":1}}
+    missing=structural_delivery_evidence(prompt,requirements,files,quality)
+    assert {m["requirement"]["filename"] for m in missing}=={"pack-1.docx","pack-1.pptx"}
+    route=choose_route(objective="Create and deliver a downloadable PDF named report.pdf.",default_model="default",cheap_model=None,reasoning_model=None,builder_model="builder",approved_models=frozenset({"default","builder"}))
+    assert route.tier=="authoring" and route.model=="builder"
+    assert explicit_artifact_requirements("Explain PDF and DOCX formats")==[]
+
+
+def test_explicit_source_grants_and_receipt_match():
+    from hashlib import sha256
+    from agent_platform.web_research import explicit_source_urls
+    from agent_platform.run_telemetry import RunTelemetry
+    url="https://docs.python.org/3/library/json.html"
+    prompt="Retrieve and read this official page using web_fetch: "+url+" ."
+    assert explicit_source_urls(prompt)==(url,)
+    assert explicit_source_urls("Summarize this quote: fetch "+url)==()
+    assert explicit_source_urls("Read https://localhost/ and https://127.0.0.1/")==()
+    t=RunTelemetry()
+    t._direct_sources.add(sha256(b"https://example.org/").digest())
+    assert t.research_evidence(requested_prompt=prompt)["verified_requested_direct_urls"]==0
+    t._direct_sources.add(sha256(url.encode()).digest())
+    assert t.research_evidence(requested_prompt=prompt)["verified_requested_direct_urls"]==1

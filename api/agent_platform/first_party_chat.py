@@ -1069,8 +1069,11 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         if await _owner(request,changing=True)!=user:
                             raise PermissionError("Memory authority revoked")
                     memory_tools=native_memory_tools(owner=user,db_factory=_conversation_db,authorize=authorize_memory)
+            from .web_research import explicit_source_urls
+            source_urls = explicit_source_urls(payload.message)
             agent = build_agent(
                 selected_model, runtime._checkpointer,
+                **({"explicit_research_urls":source_urls} if source_urls else {}),
                 **({"parent_job_id":str(origin_budget[0])} if origin_budget else {}),
                 **({"memory_tools":memory_tools} if memory_tools else {}),
                 delegated_tools=tools if tools else None,
@@ -1149,7 +1152,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         if emit is not None:
             emit({"type":"reset"})
     from .execution_contract import (
-        explicit_artifact_requirements, artifact_matches, artifact_delivery_evidence,
+        explicit_artifact_requirements, artifact_matches, artifact_delivery_evidence, structural_delivery_evidence,
     )
     requirements = explicit_artifact_requirements(payload.message)
     verified_outputs = []
@@ -1182,18 +1185,24 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 except TimeoutError:
                     pass
     delivery = artifact_delivery_evidence(requirements, verified_outputs)
-    if delivery["missing"] and report["status"] == "completed":
+    delivery["structural_missing"] = structural_delivery_evidence(payload.message, requirements, verified_outputs, quality_receipts)
+    if (delivery["missing"] or delivery["structural_missing"]) and report["status"] == "completed":
         report["status"] = "incomplete"
         report["termination_reason"] = "artifact_requirements_unmet"
-        missing = ", ".join(req.get("filename", req.get("format", "file"))
-                            for req in delivery["missing"])
+        missing = ", ".join([req.get("filename", req.get("format", "file")) for req in delivery["missing"]] + [item["requirement"].get("filename", item["requirement"].get("format", "file")) + " (" + ", ".join(item["criteria"]) + ")" for item in delivery["structural_missing"]])
         report["answer"] = ("Requested downloadable output was not fully verified. "
                             "Missing or unconfirmed: " + missing +
                             ". Any published files are listed separately.")
         if emit is not None:
             emit({"type":"reset"})
-    research = run_telemetry.research_evidence()
+    research = run_telemetry.research_evidence(requested_prompt=payload.message)
     methods = report.get("execution_methods", {})
+    if (research.get("requested_direct_urls",0) > research.get("verified_requested_direct_urls",0) and report["status"]=="completed"):
+        report["status"]="incomplete"
+        report["termination_reason"]="research_evidence_missing"
+        report["answer"]="One or more explicitly requested source pages could not be verified as directly retrieved. Research is incomplete."
+        if emit is not None:
+            emit({"type":"reset"})
     if ("web_retrieval" in methods.get("expected",[]) and research["unique_sources"]==0
             and not any(report.get("research_evidence",{}).get(k,0) for k in ("snippet_sources","direct_sources"))
             and report["status"]=="completed"):
@@ -1231,7 +1240,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         "message": report["answer"][:16000],
         "dispatch": "dragonzpyder_first_party",
         "model_route": routing.tier if routing else "default",
-        "decision_shadow": {"route":decision.route,"reason":decision.reason,"confidence":decision.confidence,"applied":False} if decision else None,
+        "selected_model": routing.model if routing else getattr(selected_model,"model_name",None),
+        "decision_shadow": {"route":decision.route,"reason":decision.reason,"confidence":decision.confidence,"proposed_route":decision.proposed_route,"proposed_probability":decision.proposed_probability,"margin":decision.margin,"applied":False} if decision else None,
         "execution_telemetry":run_telemetry.snapshot(status=report["status"],termination_reason=report.get("termination_reason")),
         "status": report["status"],
         "termination_reason": report.get("termination_reason"),

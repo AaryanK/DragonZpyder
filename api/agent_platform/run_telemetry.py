@@ -146,12 +146,18 @@ class RunTelemetry(BaseCallbackHandler):
                             target.add(sha256(value.encode()).digest())
         self._finish(run_id,outcome)
 
-    def research_evidence(self):
+    def research_evidence(self, *, requested_prompt=None):
+        from .web_research import explicit_source_urls
+        targets={sha256(url.encode()).digest() for url in explicit_source_urls(requested_prompt)}
         with self._lock:
-            return {"snippet_sources":len(self._snippet_sources),
+            result={"snippet_sources":len(self._snippet_sources),
                     "direct_sources":len(self._direct_sources),
                     "unique_sources":len(self._snippet_sources | self._direct_sources),
                     "semantic_claims_verified":False}
+            if requested_prompt is not None:
+                result.update(requested_direct_urls=len(targets),
+                              verified_requested_direct_urls=len(targets & self._direct_sources))
+            return result
 
     def on_tool_error(self,error,*,run_id,**kwargs):
         self._finish(run_id,"failed")
