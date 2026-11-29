@@ -147,3 +147,8 @@ Expand historic and recent HTTP analytics to selected public services in both Dr
 ## Web harness test surface
 
 PersonalTemplate exposes a capability disclosure consumed by app.js using existing Personal status flags. Fixed presets fill a draft only; no automatic execution or permission grants. Explicit composer permissions, selected MCP connections, attachments and canonical chat remain authoritative. Request status/cancel use existing owner-scoped ledger routes. Advertised capabilities are not execution proof. Android, unimplemented browser/GUI tools, cross-device artifacts and production acceptance remain separate.
+
+
+## Production agent admission
+
+Authenticated internal agent protocol in Railway production no longer consumes or rejects on the hourly test call counter. Existing monetary reservations, provider limits, concurrency and authorization still apply. Staging and non-agent requests retain their existing quotas. This is not evidence of successful execution.
