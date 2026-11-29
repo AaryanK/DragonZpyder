@@ -1,5 +1,16 @@
 # Codebase change records
 
+## 2026-11-29 — V3 React ownership P0/P1: shared request transport and account lifecycle
+
+- `web/frontend/src/runtime.jsx`: Centralize same-origin JSON request transport, typed API errors, native versus legacy CSRF selection, abort handling and explicit pre-authentication exception. Never auto-retry mutations.
+- `web/app.js`: Delegate JSON transport and error classification to the shared module. Retain the current chat orchestration, SSE, request ledger recovery and voice contracts.
+- `web/frontend/src/AccountTemplate.jsx`: React owns session loading, login/signup modes, Google challenge lifecycle, existing-account migration proof, recovery, profile and logout; a synchronous mutation lock prevents double submission. Google SDK may mutate only its ref-bound button host. Account-only capability and notification requests wait until profile confirmation. Sensitive inputs are cleared on submit; no new stored credentials or authorization.
+- `web/frontend/src/pages.jsx`: Remove the dynamic import of the old account controller. The legacy source remains tracked during transition but does not initialize on the React account route.
+- `web/frontend/src/PersonalTemplate.jsx`: Supply a stable server-side external-store snapshot for conversation navigation, correcting the observed V3 prerender error.
+- `web/frontend/tests/native-routing.spec.js`: Add account profile readback, native-only CSRF and session-connectivity regression fixtures. Retain existing login, recovery, archive and chat tests.
+
+Verification: committed changes pending fresh integration CI. No new state-library dependency or lockfile change; React state and external-store primitives provide the initial shared contract. Chat orchestration, other imperative workspace adapters, and physical removal of unused legacy account source remain outstanding. No production deployment or Android work in this batch.
+
 ## 2026-11-29 — Execution method evidence, research provenance and context projection
 
 - `api/agent_platform/execution_contract.py`: Define narrow explicit execution-method obligations and parse actual source receipts.
