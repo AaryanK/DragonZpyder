@@ -873,6 +873,12 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             emit({"type":"reset"})
     else:
         workflow=None
+    if computer_run is not None and computer_run.failure_code:
+        report["status"]="incomplete"
+        report["termination_reason"]="computer_execution_unconfirmed"
+        report["answer"]="Native computer execution was blocked or could not be confirmed ("+computer_run.failure_code+"). Any completed output is listed separately; do not treat this as successful execution."
+        if emit is not None:
+            emit({"type":"reset"})
     generated = []
     if artifact_tools:
         async with _conversation_db() as db:
