@@ -66,6 +66,20 @@ class ComputerAdmissionPolicy:
             raise ValueError("Invalid sandbox admission policy")
 
 
+async def release_stale_undispatched(db_factory):
+    """Release only explicitly fenced never-dispatched rows after the run bound."""
+    async with db_factory() as db:
+        rows=await db.fetch("""WITH candidates AS (
+            SELECT run_id FROM dz_computer_allocations WHERE state='reserved'
+              AND sandbox_id IS NULL AND dispatch_started IS FALSE
+              AND updated_at < now()-interval '15 minutes'
+            ORDER BY updated_at LIMIT 16 FOR UPDATE SKIP LOCKED
+        ) UPDATE dz_computer_allocations AS a SET state='destroyed',updated_at=now()
+          FROM candidates AS c WHERE a.run_id=c.run_id AND a.state='reserved'
+          AND a.dispatch_started IS FALSE RETURNING a.run_id""")
+    return len(rows)
+
+
 async def reconcile_stale_allocations(db_factory, transport, *, owner_id=None):
     """Internal bounded reconciliation using original ledger scope, never request data."""
     # The run grant is at most 600 seconds; 30 minutes is deliberately
@@ -190,9 +204,20 @@ class ComputerAdmission:
                     log.info('DZ_COMPUTER_EXPOSURE owner_held_usd=%s global_held_usd=%s session_hold_usd=%s owner_cap_usd=%s global_cap_usd=%s',totals['owner_exposure'],totals['exposure'],hold,self.policy.owner_daily_usd,self.policy.global_daily_usd)
                     raise ComputerAdmissionDenied(reason)
                 await db.execute("""INSERT INTO dz_computer_allocations
-                    (run_id,owner_id,client_session_id,held_usd,state)
-                    VALUES($1,$2,$3,$4,'reserved')""",
+                    (run_id,owner_id,client_session_id,held_usd,state,dispatch_started)
+                    VALUES($1,$2,$3,$4,'reserved',false)""",
                     self.run_id,self.scope.principal_id,self.scope.client_session_id,hold)
+
+    async def mark_dispatched(self):
+        """Persist the dispatch fence before any remote allocation call."""
+        async with self.db_factory() as db:
+            result=await db.fetchval("""UPDATE dz_computer_allocations
+                SET dispatch_started=true,updated_at=now()
+                WHERE run_id=$1 AND owner_id=$2 AND state='reserved'
+                  AND dispatch_started IS FALSE AND sandbox_id IS NULL
+                RETURNING run_id""",self.run_id,self.scope.principal_id)
+            if result!=self.run_id:
+                raise RuntimeError("Sandbox allocation dispatch fence unavailable")
 
     async def allocated(self, sandbox_id):
         async with self.db_factory() as db:
@@ -213,7 +238,11 @@ class ComputerAdmission:
             await db.execute("""UPDATE dz_computer_allocations
                 SET state='destroyed',updated_at=now()
                 WHERE run_id=$1 AND owner_id=$2 AND state='reserved'
-                  AND sandbox_id IS NULL""", self.run_id,self.scope.principal_id)
+                  AND sandbox_id IS NULL AND dispatch_started IS FALSE""", self.run_id,self.scope.principal_id)
+            state=await db.fetchval("""SELECT state FROM dz_computer_allocations
+                WHERE run_id=$1 AND owner_id=$2""",self.run_id,self.scope.principal_id)
+            if state not in (None,"destroyed"):
+                raise RuntimeError("Undispatched allocation release unconfirmed")
 
     async def finish(self, *, attempted, confirmed, sandbox_id):
         if not attempted:
@@ -232,8 +261,8 @@ class ComputerAdmission:
 
 
 def admitted_run(*, db_factory, owner, run_id, policy, transport,
-                 deadline_seconds=180, max_calls=16, authorize=None):
+                 deadline_seconds=180, max_calls=16, authorize=None, pre_reserved=False):
     scope=ComputerScope("personal",owner,str(run_id))
     admission=ComputerAdmission(db_factory,scope=scope,run_id=run_id,policy=policy)
     return ComputerRun(transport,ComputerRunGrant(scope,max_calls=max_calls,
-                       deadline_seconds=deadline_seconds),admission=admission,authorize=authorize)
+                       deadline_seconds=deadline_seconds),admission=admission,authorize=authorize,pre_reserved=pre_reserved)

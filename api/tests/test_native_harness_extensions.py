@@ -619,3 +619,31 @@ def test_periodic_sandbox_maintenance_bounded_and_worker_authorized(monkeypatch)
         with pytest.raises(ValueError):
             nw.SandboxMaintenanceInput(sandbox_id="untrusted")
     asyncio.run(scenario())
+
+def test_pre_reserved_computer_run_fences_dispatch_and_does_not_reserve_again():
+    from agent_platform.computer import ComputerScope
+    from agent_platform.computer_run import ComputerRun,ComputerRunGrant
+    events=[]
+    class Admission:
+        async def reserve(self):raise AssertionError("duplicate reservation")
+        async def mark_dispatched(self):events.append("fence")
+        async def allocated(self,vm):events.append("allocated")
+        async def finish(self,**kwargs):events.append("finish")
+        async def release_undispatched(self):events.append("release")
+    class Transport:
+        async def create(self,**kwargs):
+            assert events==["fence"]
+            events.append("create")
+            return {"id":"vm"}
+        async def execute_authorized(self,**kwargs):return {"ok":True}
+        async def destroy_authorized(self,*args,**kwargs):return {"destroyed":True}
+    async def exercise():
+        grant=ComputerRunGrant(ComputerScope("personal","owner","test-run"))
+        run=ComputerRun(Transport(),grant,admission=Admission(),pre_reserved=True)
+        assert await run.execute("python.exec",{})=={"ok":True}
+        assert await run.close()
+        assert events==["fence","create","allocated","finish"]
+        never=ComputerRun(Transport(),grant,admission=Admission(),pre_reserved=True)
+        assert await never.close()
+        assert events[-1]=="release"
+    asyncio.run(exercise())
