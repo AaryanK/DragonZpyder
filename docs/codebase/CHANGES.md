@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-11-29 — Research evidence remediation
+
+- `api/agent_platform/harness.py`: Inject authoritative UTC date and install a bounded negative-evidence finalization guard for supervisor and research specialist.
+- `api/agent_platform/progress_guard.py`: Replace unsupported current-event synthesis after exclusively failed direct search receipts; preserve raw diagnostic requests and avoid claiming this is a general fact verifier.
+- `api/agent_platform/web_research.py`: Screen candidates for lexical topic overlap, retain provider/date/engine error metadata, use bounded query and provider fallback including news category, and extract publication metadata from source pages.
+- `api/tests/test_agent_web_monitor.py`: Cover irrelevant calendar and homepage results, fallback diagnostics and negative-evidence finalization.
+
+Live search-engine availability, semantic factual verification, and production end-to-end acceptance remain separate checks.
+
 ## 2026-11-29 — Acceptance lab V2
 
 - `web/frontend/src/admin.jsx`: Extend the existing authenticated acceptance lab with independent upload fixtures, native artifact checks, automatic capability selection, model routing and Jev shadow receipts, and recovered ledger verification.
