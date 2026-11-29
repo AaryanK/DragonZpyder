@@ -17,10 +17,10 @@ async def list_files(request: Request, offset: int=0, limit: int=100):
     owner=await _owner(request,changing=False)
     artifacts.cipher()
     async with _conversation_db() as db:
-        rows=await db.fetch("""SELECT id,filename,content_type,byte_count,sha256,direction
+        rows=await db.fetch("""SELECT id,filename,content_type,byte_count,sha256,direction,created_at
             FROM dz_agent_artifacts WHERE owner_id=$1 AND storage_state='ready' ORDER BY created_at DESC,id DESC LIMIT $2 OFFSET $3""",owner,limit+1,offset)
         usage=await artifacts.storage_usage(db,owner=owner)
-    return {"files":[artifacts.metadata(row) for row in rows[:limit]],"usage":usage,"next_offset":offset+limit if len(rows)>limit else None}
+    return {"files":[{**artifacts.metadata(row),"created_at":row["created_at"].isoformat()} for row in rows[:limit]],"usage":usage,"next_offset":offset+limit if len(rows)>limit else None}
 
 
 @router.post("")
