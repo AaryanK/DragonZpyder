@@ -105,3 +105,5 @@ V3 foundation: `PersonalTemplate.jsx` and `web/app.js` expose compact tools, ind
 `NativeGoals.jsx` now renders native workflow activity from the owner-scoped list and existing phase receipts in addition to scheduled goals; a 15-second visible-view refresh does not dispatch work.
 
 `NativeMcpCenter.jsx` adds a read-only Library view (search, generated/uploaded filter, authenticated downloads). `WorkspaceCenter.jsx` routes native library navigation without introducing new backend storage.
+
+Test account storage shows owner file count and byte quota, paginated ready files, downloads and explicit selected generated-file deletion. No automatic cleanup; deleting a file removes binary readback while historical receipts remain. Persistent fixtures supply explicit schema fields and distinguish known failed scheduling from uncertain pending work. Admin Product & harness shows live image-key admission without generating images.

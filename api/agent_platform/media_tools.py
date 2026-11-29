@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 from uuid import UUID,uuid5
 import httpx
 
+from fastapi import HTTPException
 from . import artifacts
 from .media_policy import (configured_operations,image_mime,audio_matches,decode_inline,
                            bounded_text,AUDIO_FORMATS,MAX_INPUT_BYTES,MAX_OUTPUT_BYTES)
@@ -23,6 +24,14 @@ def enabled():
     return (os.getenv("DRAGONZPYDER_AGENT_MEDIA_ENABLED")=="1"
             and os.getenv("DRAGONZPYDER_AGENT_USE_GATEWAY")=="1"
             and artifacts.enabled() and bool(configured_operations()))
+
+
+class ToolExceptionUnavailable(PermissionError):
+    pass
+
+
+class MediaAdmissionDenied(PermissionError):
+    pass
 
 
 class MediaRun:
@@ -72,6 +81,17 @@ class MediaRun:
             if kind in self.denied_kinds:
                 raise PermissionError("Media admission already denied for this modality")
             await self.authorize()
+            if kind in ("image","speech"):
+                # A read-only preflight avoids buying an output that cannot be stored.
+                # Final publication still checks quota atomically; concurrent writes
+                # may use remaining space in the meantime.
+                async with self.db_factory() as db:
+                    try:
+                        await artifacts.require_capacity(db,owner=self.owner,size=MAX_OUTPUT_BYTES)
+                    except HTTPException as exc:
+                        if exc.status_code!=429: raise
+                        self.denied_kinds.add(kind)
+                        raise ToolExceptionUnavailable("Artifact storage quota reached before media dispatch") from None
             # Durable call allowance, not invented USD. The separate provider
             # key has an upstream non-resetting cap verified by the gateway.
             async with self.db_factory() as db:
@@ -95,6 +115,11 @@ class MediaRun:
                 response=await self.http.post(self._base+"/media"+path,json=payload,
                     headers={"Authorization":"Bearer "+self._token,**origin_headers(self.owner,self.run_id,role="media")},timeout=100,
                     follow_redirects=False)
+                if response.status_code==503 and response.headers.get("x-dragonzpyder-media-dispatched")=="false":
+                    reason=response.json().get("error",{}).get("code","media_admission_denied")
+                    allowed={"provider_key_rejected","provider_budget_rate_limited","provider_budget_http_rejected","provider_budget_lookup_failed","key_budget_exhausted","key_has_no_verified_hard_cap","key_hard_cap_exceeds_approved_total","resettable_key_cap_not_permitted","invalid_remaining_budget","media_credential_or_ledger_unavailable","production_audio_admission_unavailable"}
+                    self.denied_kinds.add(kind)
+                    raise MediaAdmissionDenied(reason if reason in allowed else "media_admission_denied")
                 if (response.status_code!=200 or response.headers.get("x-dragonzpyder-audit")!="persisted"
                         or len(response.content)>8*1024*1024):
                     raise RuntimeError("Media gateway outcome unconfirmed")
@@ -122,6 +147,8 @@ class MediaRun:
                     if updated!=oid:
                         raise RuntimeError("Media receipt not persisted")
                 return oid,value,receipt
+            except MediaAdmissionDenied:
+                raise
             except BaseException:
                 self.blocked=True
                 # A reserved row is deliberately retained on cancellation or
@@ -186,9 +213,14 @@ def media_tools(run):
             ext={"image/png":"png","image/jpeg":"jpg","image/webp":"webp"}[mime]
             try:
                 return await run.publish(oid,raw,"generated-image."+ext,mime,receipt)
-            except Exception:
+            except Exception as exc:
                 run.blocked=True
-                raise
+                return {"status":"error","failure_code":"media_publication_failed","provider_returned":True,
+                        "publication_confirmed":False,"receipt":receipt,"objective_verified":False}
+        except ToolExceptionUnavailable:
+            raise ToolException("Artifact storage quota reached; media not dispatched. Free storage before retrying.") from None
+        except MediaAdmissionDenied as exc:
+            raise ToolException("Media admission denied before generation: "+str(exc)) from None
         except PermissionError:
             raise ToolException("Image admission denied; no new generation authorized.") from None
         except Exception:
@@ -208,7 +240,12 @@ def media_tools(run):
                 return await run.publish(oid,raw,"generated-speech.mp3","audio/mpeg",receipt)
             except Exception:
                 run.blocked=True
-                raise
+                return {"status":"error","failure_code":"media_publication_failed","provider_returned":True,
+                        "publication_confirmed":False,"receipt":receipt,"objective_verified":False}
+        except ToolExceptionUnavailable:
+            raise ToolException("Artifact storage quota reached; media not dispatched. Free storage before retrying.") from None
+        except MediaAdmissionDenied as exc:
+            raise ToolException("Media admission denied before generation: "+str(exc)) from None
         except PermissionError:
             raise ToolException("Speech admission denied; no new generation authorized.") from None
         except Exception:

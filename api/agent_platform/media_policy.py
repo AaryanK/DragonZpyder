@@ -16,18 +16,21 @@ MAX_INPUT_BYTES=3*1024*1024
 MAX_OUTPUT_BYTES=5*1024*1024
 
 def media_provider_key(kind):
-    # Dedicated capped media credential remains preferred. The existing image
-    # credential is the production image fallback; audio shares the metered
-    # production voice account only for the reviewed speech operations.
+    # Production images use the same authorized OpenRouter account as
+    # inference. Staging and other media retain their existing policy.
+    if os.getenv("RAILWAY_ENVIRONMENT_NAME")=="production" and kind=="image":
+        return os.getenv("OPENROUTER_API_KEY",""),False
     dedicated=os.getenv("DRAGONZPYDER_AGENT_MEDIA_OPENROUTER_API_KEY","")
     if dedicated:
         return dedicated,False
-    if os.getenv("RAILWAY_ENVIRONMENT_NAME")=="production":
-        if kind=="image":
-            return os.getenv("DRAGONZPYDER_IMAGE_OPENROUTER_API_KEY",""),False
-        if kind in {"speech","transcribe"}:
-            return os.getenv("OPENROUTER_API_KEY",""),True
+    if os.getenv("RAILWAY_ENVIRONMENT_NAME")=="production" and kind in {"speech","transcribe"}:
+        return os.getenv("OPENROUTER_API_KEY",""),True
     return "",False
+
+
+def media_key_ceiling(kind):
+    from .key_budget import parent_key_ceiling,MAX_STAGING_TOTAL_USD
+    return parent_key_ceiling() if kind=="image" and os.getenv("RAILWAY_ENVIRONMENT_NAME")=="production" else MAX_STAGING_TOTAL_USD
 
 
 def configured_operations():

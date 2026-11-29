@@ -290,6 +290,19 @@ def summarize_agent_result(result: dict) -> dict:
         name = getattr(message, "name", "")
         if isinstance(name, str) and name:
             successful.append(name)
+    # Failed delivery or scheduling is not a successful final answer. Use
+    # current-turn tool evidence, not the model's confident language.
+    delivery_tools={"create_text_artifact","create_document_artifact","create_spreadsheet_artifact","computer_publish_file"}
+    terminal_failure=None
+    if "schedule_workflow" in failed_names and "schedule_workflow" not in successful:
+        terminal_failure=("workflow_not_confirmed","No successful scheduling receipt was returned. The workflow is not confirmed.")
+    elif set(failed_names)&delivery_tools and not set(successful)&delivery_tools:
+        terminal_failure=("artifact_not_delivered","No downloadable artifact was successfully published. Check the tool error before retrying.")
+    elif any(name in failed_names and name not in successful for name in ("generate_image","generate_speech")):
+        terminal_failure=("media_not_delivered","The requested media was not successfully delivered. Check the generation and publication receipts before retrying.")
+    if terminal_failure and not external_blocker:
+        incomplete=True
+        content=terminal_failure[1]
     files = result.get("files", {})
     artifacts = list(files.keys())[:30] if isinstance(files, dict) else []
     from .artifact_evidence import artifact_readback_paths
@@ -302,7 +315,7 @@ def summarize_agent_result(result: dict) -> dict:
         "answer": content,
         "status": "incomplete" if incomplete else "completed",
         "termination_reason": (
-            external_blocker or (content[len(STOP_PREFIX):].split(";", 1)[0].strip()
+            external_blocker or (terminal_failure[0] if terminal_failure else None) or (content[len(STOP_PREFIX):].split(";", 1)[0].strip()
                                  if content.startswith(STOP_PREFIX) else None)
         ),
         "successful_tools": successful[:80],

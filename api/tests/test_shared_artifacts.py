@@ -100,3 +100,11 @@ def test_typed_spreadsheet_tool_schema_exposes_rows_and_formula_mapping():
     assert verify_workbook_fixture(raw,5)
     wrong=render_document("xlsx",{"rows":[["5"],["6"]],"formulas":{"A3":"=SUM(A1:A2)"}})
     assert not verify_workbook_fixture(wrong,5)
+
+
+def test_production_small_file_count_limit_keeps_byte_budget(monkeypatch):
+    from agent_platform.artifacts import storage_limits,OWNER_QUOTA
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","production")
+    assert storage_limits()==(1000,OWNER_QUOTA)
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","staging")
+    assert storage_limits()==(100,OWNER_QUOTA)

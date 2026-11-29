@@ -730,12 +730,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             if await _owner(request,changing=True) != user:
                 raise PermissionError("Computer authority revoked")
         try:
-            policy = ComputerAdmissionPolicy(
-                os.environ["DRAGONZPYDER_COMPUTER_MAX_SESSION_USD"],
-                os.environ["DRAGONZPYDER_COMPUTER_OWNER_DAILY_USD"],
-                os.environ["DRAGONZPYDER_COMPUTER_GLOBAL_DAILY_USD"],
-                owner_active=4 if os.getenv("RAILWAY_ENVIRONMENT_NAME")=="production" else 1,
-                global_active=8 if os.getenv("RAILWAY_ENVIRONMENT_NAME")=="production" else 4)
+            policy = ComputerAdmissionPolicy.from_environment()
             computer_run=admitted_run(db_factory=_conversation_db,owner=user,
                 run_id=payload.request_id,policy=policy,
                 transport=ScopedComputerTransport.from_environment(),authorize=authorize_computer,
@@ -874,6 +869,39 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     await computer_run.close()
             finally:
                 await db.execute("SELECT pg_advisory_unlock(hashtextextended($1, 0))", lock_key)
+    # For a dispatched scheduling request, only persisted owner-scoped state can
+    # establish whether a goal was scheduled. Never echo model assertions in lieu
+    # of a receipt. Ordinary chat and workflow inspections remain unchanged.
+    if payload.allow_durable and "schedule_workflow" in (
+            report.get("successful_tools",[])+report.get("failed_tool_names",[])):
+        from .native_workflows import objective_id,workflow_status
+        try:
+            workflow=await workflow_status(user,objective_id(user,payload.request_id))
+        except HTTPException as exc:
+            if exc.status_code!=404:
+                state="unconfirmed"
+            else:
+                state="not_scheduled"
+            workflow={"state":state}
+        except Exception:
+            workflow={"state":"unconfirmed"}
+        state=workflow["state"]
+        if state in ("active","inflight","completed"):
+            report["answer"]="Workflow "+("completed" if state=="completed" else "scheduled")+". Goal ID: "+workflow["goal_id"]+". Persisted state: "+state+"."
+        else:
+            report["status"]="incomplete"
+            report["termination_reason"]="workflow_not_scheduled" if state=="not_scheduled" else "workflow_outcome_unconfirmed"
+            report["answer"]="No workflow was scheduled." if state=="not_scheduled" else "Workflow scheduling or completion is not confirmed. Inspect the persisted state before retrying."
+        if emit is not None:
+            emit({"type":"reset"})
+    else:
+        workflow=None
+    if computer_run is not None and computer_run.failure_code:
+        report["status"]="incomplete"
+        report["termination_reason"]="computer_execution_unconfirmed"
+        report["answer"]="Native computer execution was blocked or could not be confirmed ("+computer_run.failure_code+"). Any completed output is listed separately; do not treat this as successful execution."
+        if emit is not None:
+            emit({"type":"reset"})
     generated = []
     if artifact_tools:
         async with _conversation_db() as db:
@@ -881,6 +909,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             generated = [artifacts.metadata(row) for row in files]
     return {
         "artifacts": generated,
+        "workflow":workflow,
         "computer_cleanup_confirmed": computer_run.cleanup_confirmed if computer_run else None,
         "computer_failure_code": computer_run.failure_code if computer_run else None,
         "computer_bootstrap_exit_code": computer_run.bootstrap_exit_code if computer_run else None,

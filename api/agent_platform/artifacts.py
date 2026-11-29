@@ -19,6 +19,25 @@ from fastapi import HTTPException
 MAX_BYTES = 10 * 1024 * 1024
 OWNER_QUOTA = 100 * 1024 * 1024
 MAX_FILES = 100
+PRODUCTION_MAX_FILES = 1000
+
+
+def storage_limits():
+    # Small artifacts must not exhaust the count long before the byte budget.
+    return (PRODUCTION_MAX_FILES if os.getenv("RAILWAY_ENVIRONMENT_NAME")=="production" else MAX_FILES, OWNER_QUOTA)
+
+
+async def storage_usage(db, *, owner):
+    row=await db.fetchrow("SELECT count(*) AS files, COALESCE(sum(byte_count),0) AS bytes FROM dz_agent_artifacts WHERE owner_id=$1 AND storage_state<>'deleted'",owner)
+    file_limit,byte_limit=storage_limits()
+    return {"files":int(row["files"]),"bytes":int(row["bytes"]),"file_limit":file_limit,"byte_limit":byte_limit}
+
+
+async def require_capacity(db, *, owner, size):
+    usage=await storage_usage(db,owner=owner)
+    if usage["files"]>=usage["file_limit"] or usage["bytes"]+size>usage["byte_limit"]:
+        raise HTTPException(429,"Artifact storage quota reached; delete unused files")
+    return usage
 CHUNK_CHARS = 12000
 
 
@@ -126,9 +145,7 @@ async def put(db, *, owner, name, mime, data, direction="upload", run_id=None, a
                 return metadata(row)
             # Pending writes are reconciled by readback only, never overwritten.
         else:
-            usage=await db.fetchrow("SELECT count(*) AS files, COALESCE(sum(byte_count),0) AS bytes FROM dz_agent_artifacts WHERE owner_id=$1 AND storage_state<>\'deleted\'",owner)
-            if usage["files"]>=MAX_FILES or usage["bytes"]+len(data)>OWNER_QUOTA:
-                raise HTTPException(429,"Artifact storage quota reached; delete unused files")
+            await require_capacity(db,owner=owner,size=len(data))
             key=object_key(owner,file_id) if backend=="s3" else None
             row=await db.fetchrow("""INSERT INTO dz_agent_artifacts
                 (owner_id,id,filename,content_type,byte_count,sha256,nonce,ciphertext,direction,run_id,object_key,storage_state)
@@ -269,7 +286,14 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None):
         await check_authority()
         fid=uuid5(run_id,hashlib.sha256(data).hexdigest()+"\x00"+name+"\x00"+content_type)
         async with db_factory() as db:
-            info=await put(db,owner=owner,name=name,mime=content_type,data=data,direction="generated",run_id=run_id,artifact_id=fid)
+            try:
+                info=await put(db,owner=owner,name=name,mime=content_type,data=data,direction="generated",run_id=run_id,artifact_id=fid)
+            except HTTPException as exc:
+                if exc.status_code==429:
+                    raise ToolException("Artifact storage quota reached; no new file published. Free storage before retrying.") from None
+                if exc.status_code in (400,413,422):
+                    raise ToolException("Artifact input or format rejected; correct it once.") from None
+                raise
             # Verify decryption and byte equality before reporting delivery.
             _,readback=await get(db,owner=owner,file_id=UUID(info["id"]))
             if readback!=data:
@@ -292,7 +316,14 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None):
         await check_authority()
         fid=uuid5(run_id,hashlib.sha256(data).hexdigest()+"\x00"+name+"\x00"+MIME[kind])
         async with db_factory() as db:
-            info=await put(db,owner=owner,name=name,mime=MIME[kind],data=data,direction="generated",run_id=run_id,artifact_id=fid)
+            try:
+                info=await put(db,owner=owner,name=name,mime=MIME[kind],data=data,direction="generated",run_id=run_id,artifact_id=fid)
+            except HTTPException as exc:
+                if exc.status_code==429:
+                    raise ToolException("Artifact storage quota reached; no new file published. Free storage before retrying.") from None
+                if exc.status_code in (400,413,422):
+                    raise ToolException("Artifact input or format rejected; correct it once.") from None
+                raise
             _,readback=await get(db,owner=owner,file_id=UUID(info["id"]))
             if readback!=data:
                 raise RuntimeError("Artifact readback mismatch")

@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from decimal import Decimal
 import logging
+import os
 from uuid import UUID
 
 from .budget_reservations import amount
@@ -25,6 +26,23 @@ class ComputerAdmissionPolicy:
     global_daily_usd: str
     owner_active: int = 1
     global_active: int = 4
+
+    @classmethod
+    def from_environment(cls):
+        one=amount(os.environ["DRAGONZPYDER_COMPUTER_MAX_SESSION_USD"])
+        owner=amount(os.environ["DRAGONZPYDER_COMPUTER_OWNER_DAILY_USD"])
+        global_limit=amount(os.environ["DRAGONZPYDER_COMPUTER_GLOBAL_DAILY_USD"])
+        # Optional explicitly configured launch allowances raise the daily
+        # ceiling only; they never reduce the existing hold or erase history.
+        if os.getenv("RAILWAY_ENVIRONMENT_NAME")=="production":
+            if os.getenv("DRAGONZPYDER_COMPUTER_OWNER_DAILY_FLOOR_USD"):
+                owner=max(owner,amount(os.environ["DRAGONZPYDER_COMPUTER_OWNER_DAILY_FLOOR_USD"]))
+            if os.getenv("DRAGONZPYDER_COMPUTER_GLOBAL_DAILY_FLOOR_USD"):
+                global_limit=max(global_limit,amount(os.environ["DRAGONZPYDER_COMPUTER_GLOBAL_DAILY_FLOOR_USD"]))
+            global_limit=max(global_limit,owner)
+        production=os.getenv("RAILWAY_ENVIRONMENT_NAME")=="production"
+        return cls(str(one),str(owner),str(global_limit),owner_active=4 if production else 1,
+                   global_active=8 if production else 4)
 
     def __post_init__(self):
         one, owner, global_limit=map(amount,(self.maximum_session_usd,self.owner_daily_usd,self.global_daily_usd))
@@ -44,22 +62,38 @@ class ComputerAdmission:
         self.policy=policy
 
     async def reconcile_known_stale(self, transport):
-        # Only reconcile owner-scoped old uncertain VMs with a known ID.
-        # A timeout, missing ID or unsigned failure is never proof of destruction.
+        # Reconcile only owner-scoped old uncertain VMs. A missing ID may
+        # be recovered from exact trusted scope metadata on a live VM.
+        # No match or unsigned failure is never proof of destruction.
         async with self.db_factory() as db:
             rows = await db.fetch("""SELECT run_id,client_session_id,sandbox_id FROM dz_computer_allocations
-                WHERE owner_id=$1 AND state='uncertain' AND sandbox_id IS NOT NULL
+                WHERE owner_id=$1 AND state='uncertain'
                 AND updated_at < now()-interval '30 minutes' ORDER BY updated_at LIMIT 4""", self.scope.principal_id)
         for row in rows:
             scope = ComputerScope('personal',self.scope.principal_id,row['client_session_id'])
             try:
-                result = await transport.destroy_authorized(row['sandbox_id'],scope=scope)
+                sandbox_id=row["sandbox_id"]
+                if sandbox_id is None:
+                    if not hasattr(transport,"find_allocation"):
+                        continue
+                    inventory=await transport.find_allocation(scope=scope)
+                    matches=inventory["matches"]
+                    if len(matches)!=1 or inventory.get("inventory_truncated"):
+                        continue
+                    sandbox_id=matches[0]["id"]
+                    async with self.db_factory() as db:
+                        updated=await db.fetchval("""UPDATE dz_computer_allocations SET sandbox_id=$3,updated_at=now()
+                            WHERE run_id=$1 AND owner_id=$2 AND state='uncertain' AND sandbox_id IS NULL
+                            RETURNING run_id""",row["run_id"],self.scope.principal_id,sandbox_id)
+                        if updated!=row["run_id"]:
+                            continue
+                result = await transport.destroy_authorized(sandbox_id,scope=scope)
                 if result.get('destroyed') is not True:
                     continue
                 async with self.db_factory() as db:
                     await db.execute("""UPDATE dz_computer_allocations SET state='destroyed',updated_at=now()
                         WHERE run_id=$1 AND owner_id=$2 AND state='uncertain' AND sandbox_id=$3""",
-                        row['run_id'],self.scope.principal_id,row['sandbox_id'])
+                        row['run_id'],self.scope.principal_id,sandbox_id)
                 log.info('DZ_COMPUTER_RECONCILED confirmed_destroy')
             except Exception:
                 log.warning('DZ_COMPUTER_RECONCILIATION_UNCONFIRMED')
@@ -97,6 +131,7 @@ class ComputerAdmission:
                 if reason:
                     log.warning("DZ_COMPUTER_ADMISSION_DENIED reason=%s owner_active=%s global_active=%s owner_uncertain=%s owner_unknown_id=%s",
                         reason,totals["owner_active"],totals["active"],totals["owner_uncertain"],totals["owner_unknown_id"])
+                    log.info('DZ_COMPUTER_EXPOSURE owner_held_usd=%s global_held_usd=%s session_hold_usd=%s owner_cap_usd=%s global_cap_usd=%s',totals['owner_exposure'],totals['exposure'],hold,self.policy.owner_daily_usd,self.policy.global_daily_usd)
                     raise ComputerAdmissionDenied(reason)
                 await db.execute("""INSERT INTO dz_computer_allocations
                     (run_id,owner_id,client_session_id,held_usd,state)

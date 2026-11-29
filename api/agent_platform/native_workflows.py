@@ -188,6 +188,13 @@ class WorkflowPhase(BaseModel):
     required_input_artifact_names:list[str]=Field(default_factory=list,max_length=5)
 
 
+class DispatchPhase(WorkflowPhase):
+    # Explicit required schema at the model/tool boundary, without changing
+    # the historical persisted-plan schema or inventing expected answers.
+    required_artifact_names:list[str]=Field(max_length=5,description="Exact output filenames to publish; [] if no output file")
+    expected_answer:str|None=Field(min_length=1,max_length=2000,description="Exact required final answer, or null if artifact-only")
+
+
 class WorkflowPlan(BaseModel):
     model_config=ConfigDict(extra="forbid")
     objective:str=Field(min_length=1,max_length=4000)
@@ -511,7 +518,7 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
     dispatch_closed=False
 
     @tool
-    async def schedule_workflow(objective:str,phases:list[WorkflowPhase],runtime:ToolRuntime,start_after_minutes:int=1)->dict:
+    async def schedule_workflow(objective:str,phases:list[DispatchPhase],runtime:ToolRuntime,start_after_minutes:int=1)->dict:
         """Schedule an explicitly requested finite workflow of up to six natural-language phases.
         Each phase has id, objective and earlier dependencies. Scheduling is not completion.
         No external mutations or unattended media generation. Use selected reviewed read capabilities,
@@ -521,8 +528,7 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
         required_artifact_names for files it must publish. Every phase must
         declare a published output or expected_answer for an exact, objectively
         checkable response; do not invent an expected answer to open-ended research.
-        The current virtual
-        workspace is snapshotted by the runtime; do not recreate missing inputs."""
+        Include BOTH fields required_artifact_names and expected_answer in EVERY phase.\n        Artifact-only: required_artifact_names=["report.txt"], expected_answer=null.\n        Exact-answer-only: required_artifact_names=[], expected_answer="specified result".\n        Never leave both empty. Preserve the user-specified filename and answer exactly.\n        The current virtual workspace is snapshotted; do not recreate missing inputs."""
         nonlocal schedule_attempts,dispatch_closed
         async with schedule_lock:
             if dispatch_closed or schedule_attempts>=2:
@@ -545,7 +551,7 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
                         raise ValueError("Origin artifact handoff exceeds bound")
                     snapshot=await save_workspace(db,owner,request_id,runtime.state.get("files",{}))
                 stage="plan_validation"
-                plan=WorkflowPlan(objective=objective,phases=phases,start_after_minutes=start_after_minutes,
+                plan=WorkflowPlan(objective=objective,phases=[WorkflowPhase.model_validate(p.model_dump()) for p in phases],start_after_minutes=start_after_minutes,
                     conversation_id=conversation_id,request_id=request_id,attachment_ids=selected,
                     mcp_connection_ids=mcp_connection_ids,allow_computer=allow_computer,workspace_snapshot=snapshot)
                 require_acceptance(plan)
@@ -590,6 +596,7 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
         except Exception:raise ToolException("Workflow cancellation unavailable") from None
 
     for t in (schedule_workflow,inspect_workflow,stop_workflow):t.handle_tool_error=True
+    schedule_workflow.handle_validation_error="Invalid workflow arguments. Each phase must explicitly include required_artifact_names (list, possibly empty) and expected_answer (exact text or null); at least one must be nonempty. Correct before dispatch."
     return [schedule_workflow,inspect_workflow,stop_workflow]
 
 
@@ -804,10 +811,7 @@ async def execute_phase(goal_id,app_state):
                         from .computer import ScopedComputerTransport
                         from .computer_admission import admitted_run,ComputerAdmissionPolicy
                         from .computer_artifacts import ComputerArtifacts
-                        policy=ComputerAdmissionPolicy(
-                            os.environ["DRAGONZPYDER_COMPUTER_MAX_SESSION_USD"],
-                            os.environ["DRAGONZPYDER_COMPUTER_OWNER_DAILY_USD"],
-                            os.environ["DRAGONZPYDER_COMPUTER_GLOBAL_DAILY_USD"])
+                        policy=ComputerAdmissionPolicy.from_environment()
                         run=admitted_run(db_factory=_conversation_db,owner=owner,run_id=run_id,
                             policy=policy,transport=ScopedComputerTransport.from_environment(),authorize=authorize)
                         computer_binding=ComputerArtifacts(run=run,db_factory=_conversation_db,

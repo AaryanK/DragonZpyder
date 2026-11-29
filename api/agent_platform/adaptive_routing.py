@@ -81,7 +81,7 @@ def recovery_middleware(*, initial_model, reasoning_model, max_escalations=1):
                 "generate_image","generate_speech","schedule_workflow","inspect_image","transcribe_audio"}):
                 if text.startswith(("Sandbox blocked:", "Computer run blocked:", "Sandbox bootstrap failed;",
                                     "Image admission denied;", "Speech admission denied;",
-                                    "Workflow dispatch closed", "Workflow unavailable at ")):
+                                    "Workflow dispatch closed", "Workflow unavailable at ", "Media admission denied before generation:", "Artifact storage quota reached")):
                     return False
             return True
         failures=sum(recoverable_failure(m) for m in messages if getattr(m,"type",None)=="tool")

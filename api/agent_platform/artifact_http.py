@@ -11,13 +11,16 @@ router=APIRouter(prefix="/v2/personal/files",tags=["agent-artifacts"])
 
 
 @router.get("")
-async def list_files(request: Request):
+async def list_files(request: Request, offset: int=0, limit: int=100):
+    if not 0<=offset<=10000 or not 1<=limit<=100:
+        raise HTTPException(422,"Invalid pagination")
     owner=await _owner(request,changing=False)
     artifacts.cipher()
     async with _conversation_db() as db:
         rows=await db.fetch("""SELECT id,filename,content_type,byte_count,sha256,direction
-            FROM dz_agent_artifacts WHERE owner_id=$1 AND storage_state='ready' ORDER BY created_at DESC LIMIT 100""",owner)
-    return {"files":[artifacts.metadata(row) for row in rows]}
+            FROM dz_agent_artifacts WHERE owner_id=$1 AND storage_state='ready' ORDER BY created_at DESC,id DESC LIMIT $2 OFFSET $3""",owner,limit+1,offset)
+        usage=await artifacts.storage_usage(db,owner=owner)
+    return {"files":[artifacts.metadata(row) for row in rows[:limit]],"usage":usage,"next_offset":offset+limit if len(rows)>limit else None}
 
 
 @router.post("")

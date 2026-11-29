@@ -174,7 +174,7 @@ async def provider_request(request: Request, path: str, *, app_id: str, runtime,
         if not await speech_budget_ready(request.app.state.http):
             return error_response(503,"Voice admission or accounting unavailable")
     elif agent_media:
-        from agent_platform.media_policy import media_provider_key,configured_operations
+        from agent_platform.media_policy import media_provider_key,configured_operations,media_key_ceiling
         from agent_platform.inference_telemetry import read_correlation,span_correlation
         kind={"/images":"image","/audio/speech":"speech","/audio/transcriptions":"transcribe","/chat/completions":"vision"}[path]
         admission_started=time.monotonic()
@@ -194,7 +194,7 @@ async def provider_request(request: Request, path: str, *, app_id: str, runtime,
                     response=None,request_payload=None,failure_code=reason,**correlation)
             except Exception:
                 pass
-            return error_response(503,"Agent media admission unavailable")
+            return JSONResponse({"error":{"message":"Agent media admission denied before provider generation","code":reason}},status_code=503,headers={"x-dragonzpyder-media-dispatched":"false"})
         provider_key,shared_audio=media_provider_key(kind)
         if not ledger.available or len(provider_key)<20:
             return await reject_media("media_credential_or_ledger_unavailable")
@@ -204,9 +204,9 @@ async def provider_request(request: Request, path: str, *, app_id: str, runtime,
                 return await reject_media("production_audio_admission_unavailable")
         else:
             from agent_platform.key_budget import verify_key_budget
-            cap=await verify_key_budget(request.app.state.http,provider_key)
+            cap=await verify_key_budget(request.app.state.http,provider_key,max_total=media_key_ceiling(kind))
             if cap.get("approved") is not True:
-                return await reject_media(cap.get("reason") if cap.get("reason") in {"key_has_no_verified_hard_cap","key_hard_cap_exceeds_approved_total","resettable_key_cap_not_permitted","invalid_remaining_budget","key_budget_exhausted","provider_budget_lookup_failed","provider_key_unavailable","invalid_provider_budget_response"} else "media_budget_unavailable")
+                return await reject_media(cap.get("reason") if cap.get("reason") in {"key_has_no_verified_hard_cap","key_hard_cap_exceeds_approved_total","resettable_key_cap_not_permitted","invalid_remaining_budget","key_budget_exhausted","provider_budget_lookup_failed","provider_key_unavailable","invalid_provider_budget_response","provider_key_rejected","provider_budget_rate_limited","provider_budget_http_rejected"} else "media_budget_unavailable")
     else:
         provider_key=_provider_key(path)
     if not provider_key:
