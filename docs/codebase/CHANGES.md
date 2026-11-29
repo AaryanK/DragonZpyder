@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-11-29 — V3 React transcript ownership and attachment isolation
+
+- `web/frontend/src/PersonalTemplate.jsx`: Native transcript rows, streaming text, safe Markdown, evidence and recovery controls, restored artifacts and native attachment chips are React-owned. Use stable external-store server snapshots and a separate AI Mesh surface. Execution progress is attached to a row rather than a separately mounted DOM root.
+- `web/app.js`: Replace native transcript DOM construction, pending reply mutation, archive restoration, copy actions, artifact cards and recovery UI with immutable row operations. Keep existing authorized transport, cancellation and request-ledger logic. Native attachment list is published as React state rather than imperatively constructed. The controller still owns network orchestration and remaining composer/session controls.
+- `web/mesh.js`: Give the legacy direct-model renderer its own message surface and keep it isolated from React native transcript ownership; no changes to model authority or paid requests.
+- `web/frontend/tests/native-routing.spec.js`: Cover conversation switching, clearing native artifacts and opening a clean new conversation. Existing archive, SSE, cancellation and auth regressions remain.
+
+Integration: preserve concurrent develop graph limits, per-file artifact repair, renderer and related regression changes. CI and production acceptance pending.
+
 ## 2026-11-29 — V3 React ownership P0/P1: shared request transport and account lifecycle
 
 - `web/frontend/src/runtime.jsx`: Centralize same-origin JSON request transport, typed API errors, native versus legacy CSRF selection, abort handling and explicit pre-authentication exception. Never auto-retry mutations.
