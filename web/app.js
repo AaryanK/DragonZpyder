@@ -792,7 +792,7 @@ function executionProgress(parent, prompt, requestId) {
     },
     finish(result,error){
       if(finished)return;finished=true;clearInterval(timer);
-      for(const info of Array.isArray(result?.artifacts)?result.artifacts:[])addFile(info);
+      for(const info of Array.isArray(result?.artifacts)?result.artifacts:[])addFile(info,info.integrity_verified===true);
       if(typeof result?.model_route==="string"){model.textContent="Reported routing tier: "+result.model_route.slice(0,100);model.hidden=false;}
       for(const [id,step] of steps)if(step.status==="dispatched")steps.set(id,{...step,status:"unconfirmed"});
       phase=error?"Execution outcome not confirmed":result?.status==="completed"?"Execution returned":result?.status==="incomplete"?"Execution incomplete":"Execution ended";
@@ -819,6 +819,8 @@ async function restoreTrackedExecution(){
     state.lastRequestId=id;
     syncHarnessRequestControls();
     showToast("A previous request is "+(saved.status==="accepted"?"still accepted":"unconfirmed")+". Check its status before resending.",6000);
+    if(saved.conversation_id!==state.conversationId&&state.conversations.some(c=>c.id===saved.conversation_id&&!c.archived))await openConversation(saved.conversation_id);
+    if(state.session!==session||state.sending)return;
     const host=appendMessage("assistant","Previous request recovered. Do not repeat an unconfirmed action.");
     const projection=executionProgress(host.body,"",id);
     for(const event of Array.isArray(saved.progress_events)?saved.progress_events:[])projection.event(event);
