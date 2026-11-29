@@ -102,7 +102,7 @@ async def lifespan(app: FastAPI):
     setup_telemetry()
     await ledger.open()
     await parent_budget.open()
-    log.warning("Staging atomic parent-budget gateway status=%s",
+    log.warning("Atomic parent-budget gateway status=%s",
                 "ready" if parent_budget.active else "disabled")
     agent_runtime = None
     mcp_pool = None
@@ -123,6 +123,19 @@ async def lifespan(app: FastAPI):
             agent_runtime = AgentRuntime()
             await agent_runtime.start()
             app.state.agent_runtime = agent_runtime
+        app.state.personal_memory_ready=False
+        if (agent_runtime is not None and os.getenv("DRAGONZPYDER_FIRST_PARTY_CHAT_ENABLED")=="1"
+                and os.getenv("DRAGONZPYDER_IDENTITY_HTTP_ENABLED")=="1"):
+            try:
+                from agent_platform.first_party_chat import _conversation_db
+                from agent_platform.memory import prepare_native_memory
+                async with asyncio.timeout(10):
+                    async with _conversation_db() as db:
+                        await prepare_native_memory(db)
+                app.state.personal_memory_ready=True
+                log.info("Personal memory storage ready")
+            except Exception:
+                log.warning("Personal memory storage unavailable; ordinary chat unaffected")
         async with httpx.AsyncClient(timeout=90.0, follow_redirects=False) as client:
             app.state.http = client
             if (os.getenv("RAILWAY_ENVIRONMENT_NAME") == "staging" and
@@ -302,6 +315,194 @@ async def healthz():
                         status_code=200 if configured else 503)
 
 
+
+ADMIN_CONFIG_FLAGS = (
+    "DRAGONZPYDER_AGENTS_ENABLED",
+    "DRAGONZPYDER_FIRST_PARTY_CHAT_ENABLED",
+    "DRAGONZPYDER_IDENTITY_HTTP_ENABLED",
+    "DRAGONZPYDER_AGENT_HARNESS_V2",
+    "DRAGONZPYDER_AGENT_USE_GATEWAY",
+    "DRAGONZPYDER_AGENT_PARALLEL_GATEWAY_ENABLED",
+    "DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED",
+    "DRAGONZPYDER_AGENT_WEB_FETCH_ENABLED",
+    "DRAGONZPYDER_AGENT_ARTIFACTS_ENABLED",
+    "DRAGONZPYDER_FIRST_PARTY_COMPUTER_ENABLED",
+    "DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED",
+    "DRAGONZPYDER_FIRST_PARTY_STREAM_ENABLED",
+    "DRAGONZPYDER_NATIVE_DURABLE_WORKFLOWS_ENABLED",
+    "DRAGONZPYDER_EXECUTION_GRAPH_ENABLED",
+    "DRAGONZPYDER_PERSONAL_MCP_SCHEDULED_ENABLED",
+    "DRAGONZPYDER_PERSONAL_GOAL_CONTROLLER_ENABLED",
+    "DRAGONZPYDER_FIRST_PARTY_GOAL_MANAGEMENT_ENABLED",
+    "DRAGONZPYDER_MCP_USER_CONNECTIONS_ENABLED",
+    "DRAGONZPYDER_NATIVE_MCP_OAUTH_ENABLED",
+    "DRAGONZPYDER_MCP_EGRESS_FIREWALL_ENFORCED",
+    "DRAGONZPYDER_MCP_USER_CONNECTIONS_PRODUCTION_APPROVED",
+    "DRAGONZPYDER_MCP_PROGRAMMATIC_READS_ENABLED",
+    "DRAGONZPYDER_AGENT_QUICKJS_ENABLED",
+    "DRAGONZPYDER_ADAPTIVE_ROUTING_ENABLED",
+    "DRAGONZPYDER_AGENT_MEDIA_ENABLED",
+    "DRAGONZPYDER_NATIVE_VOICE_ENABLED",
+    "DRAGONZPYDER_NATIVE_VOICE_AGENT_ENABLED",
+    "DRAGONZPYDER_FIRST_PARTY_WEB_CUTOVER_ENABLED",
+    "DRAGONZPYDER_AGENT_WORKER_ALLOWED",
+    "DRAGONZPYDER_WEB_MONITOR_ENABLED",
+    "DRAGONZPYDER_OPERLY_TOOLS_ENABLED",
+    "DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED",
+)
+
+
+def admin_source_gates(root=None):
+    """Index literal boolean gate references in the shipped API Python source.
+
+    This is source inventory, not proof of reachability or functional health.
+    Never return arbitrary source lines, environment values or credential names.
+    """
+    import ast
+    from pathlib import Path
+    root = Path(root) if root is not None else Path(__file__).resolve().parent
+    paths = [root / "main.py"]
+    for directory in ("agent_platform", "identity"):
+        paths.extend(sorted((root / directory).rglob("*.py")))
+    gates = {}
+    for path in paths[:1200]:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 1000000:
+            continue
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, SyntaxError):
+            continue
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
+                continue
+            name = node.value
+            if not re.fullmatch(r"DRAGONZPYDER_[A-Z0-9_]{1,110}", name):
+                continue
+            if not name.endswith(("_ENABLED", "_APPROVED", "_ALLOWED", "_ENFORCED")):
+                continue
+            if any(x in name for x in ("TOKEN", "SECRET", "PASSWORD", "KEY")):
+                continue
+            places = gates.setdefault(name, [])
+            if len(places) < 20:
+                places.append({"path": "api/" + path.relative_to(root).as_posix(), "line": node.lineno})
+    return [{"flag": name, "references": places,
+             "runtime": ("on" if os.getenv(name) == "1" else "off" if os.getenv(name) == "0" else
+                         "unset" if os.getenv(name) is None else "other")}
+            for name, places in sorted(gates.items())]
+
+
+def admin_runtime_config(request: Request):
+    """Only report allowlisted non-secret booleans from this running process."""
+    values = {}
+    for name in ADMIN_CONFIG_FLAGS:
+        value = os.getenv(name)
+        values[name] = ("default_on" if name.endswith("PERSONAL_MEMORY_RECALL_ENABLED") else "unset") if value is None else (
+            "on" if value == "1" else "off" if value == "0" else "other")
+    return {"flags": values,
+            "source_gates": admin_source_gates(),
+            "deployed_sha": os.getenv("RAILWAY_GIT_COMMIT_SHA"),
+            "dependencies": {name: bool(os.getenv(name)) for name in (
+                "HATCHET_CLIENT_TOKEN", "DRAGONZPYDER_AGENT_DATABASE_URL",
+                "DRAGONZPYDER_MCP_DATABASE_URL", "DRAGONZPYDER_MCP_FERNET_KEYS",
+                "DRAGONZPYDER_SEARXNG_ORIGIN", "DRAGONZPYDER_BRAVE_SEARCH_API_KEY",
+                "DRAGONZPYDER_MEMORY_DATABASE_URL", "DRAGONZPYDER_ARTIFACT_KEY_B64",
+                "DRAGONZPYDER_COMPUTER_RUNNER_URL", "DRAGONZPYDER_NATIVE_DURABLE_MAX_USD")},
+            "native_memory_storage_ready": bool(getattr(request.app.state, "personal_memory_ready", False)),
+            "mcp_initialized": getattr(request.app.state, "mcp_connections", None) is not None,
+            "agent_initialized": getattr(request.app.state, "agent_runtime", None) is not None}
+
+
+async def admin_identity_activity(days: int):
+    """Count visible non-test identities and live sessions; never select PII."""
+    from identity.http_bridge import _identity_db
+    try:
+        async with asyncio.timeout(10):
+            async with _identity_db() as db:
+                async with db.transaction(readonly=True):
+                    accounts = await db.fetchrow("""SELECT COUNT(*)::int AS total_accounts,
+                        COUNT(*) FILTER (WHERE status='active' AND source_active)::int AS active_accounts,
+                        COUNT(*) FILTER (WHERE status='pending')::int AS pending_accounts,
+                        COUNT(*) FILTER (WHERE status='disabled')::int AS disabled_accounts,
+                        COUNT(*) FILTER (WHERE identity_origin='native_google'
+                          AND created_at >= now()-($1::int * interval '1 day'))::int AS native_signups
+                        FROM identity_accounts WHERE identity_origin <> 'operator_test'""", days)
+                    sessions = await db.fetchrow("""SELECT COUNT(*)::int AS live_sessions,
+                        COUNT(DISTINCT s.subject)::int AS session_holders
+                        FROM identity_browser_sessions s JOIN identity_accounts a ON a.subject=s.subject
+                        WHERE a.identity_origin <> 'operator_test' AND a.status='active' AND a.source_active
+                          AND s.revoked_at IS NULL AND s.expires_at > now()""")
+        return {"state": "available", "accounts": dict(accounts), "sessions": dict(sessions)}
+    except Exception:
+        return {"state": "unavailable", "accounts": None, "sessions": None}
+
+
+async def admin_platform_activity(request: Request, days: int):
+    """Bounded read-only product aggregates from authoritative native stores.
+
+    Never query account credentials, conversation titles, messages, checkpoint
+    state, tool arguments, memory contents, or encrypted payload escrow.
+    Each source reports unavailability separately instead of inventing zeros.
+    """
+    from agent_platform.first_party_chat import _conversation_db, status as personal_status
+
+    async def query_rows(sql, *args):
+        try:
+            async with asyncio.timeout(8):
+                async with _conversation_db() as db:
+                    async with db.transaction(readonly=True):
+                        records = await db.fetch(sql, *args)
+                        return {"state": "available", "rows": [dict(r) for r in records]}
+        except Exception:
+            # Do not leak DB errors, schemas, DSNs, or customer data.
+            return {"state": "unavailable", "rows": []}
+
+    # SQL is static and parameters are bounded by the caller. UTC bucketing.
+    requests, daily, conversations, workflows, goals, memory, identity_activity, owners = await asyncio.gather(
+        query_rows("""SELECT status, COUNT(*)::int AS count,
+            COUNT(*) FILTER (WHERE cancel_requested)::int AS cancellation_requested
+            FROM dz_first_party_chat_requests
+            WHERE created_at >= now() - ($1::int * interval '1 day')
+            GROUP BY status ORDER BY status""", days),
+        query_rows("""SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day,
+            COUNT(*)::int AS requests,
+            COUNT(DISTINCT owner_id)::int AS active_users,
+            COUNT(*) FILTER (WHERE status='completed')::int AS completed
+            FROM dz_first_party_chat_requests
+            WHERE created_at >= now() - ($1::int * interval '1 day')
+            GROUP BY 1 ORDER BY 1 LIMIT 91""", days),
+        query_rows("""SELECT COUNT(*)::int AS active_conversations,
+            COUNT(DISTINCT owner_id)::int AS conversation_owners
+            FROM dz_first_party_conversations
+            WHERE updated_at >= now() - ($1::int * interval '1 day')""", days),
+        query_rows("""SELECT state, COUNT(*)::int AS count FROM dz_native_workflows
+            WHERE updated_at >= now() - ($1::int * interval '1 day') OR state IN
+            ('preparing','active','inflight','uncertain')
+            GROUP BY state ORDER BY state""", days),
+        query_rows("""SELECT state, COUNT(*)::int AS count FROM dz_personal_mcp_goals
+            WHERE updated_at >= now() - ($1::int * interval '1 day') OR state='active'
+            GROUP BY state ORDER BY state""", days),
+        query_rows("""SELECT COUNT(*)::int AS saved_entries,
+            COUNT(DISTINCT owner_id)::int AS memory_owners,
+            COUNT(*) FILTER (WHERE recall_in_chat)::int AS recall_enabled_entries
+            FROM dz_personal_memory WHERE created_at >= now() - ($1::int * interval '1 day')""", days),
+        admin_identity_activity(days),
+        query_rows("""SELECT COUNT(DISTINCT owner_id)::int AS distinct_request_owners
+            FROM dz_first_party_chat_requests WHERE created_at >= now() - ($1::int * interval '1 day')""", days),
+    )
+    try:
+        capabilities = await personal_status()
+    except Exception:
+        capabilities = None
+    return {"days": days, "requests": requests, "daily": daily,
+            "conversations": conversations, "workflows": workflows, "goals": goals,
+            "memory": memory, "identity": identity_activity, "request_owners": owners, "capabilities": capabilities,
+            "runtime": {"usage_ledger_ready": bool(ledger.available),
+                        "parent_budget_ready": bool(parent_budget.active),
+                        "agent_runtime_initialized": getattr(request.app.state, "agent_runtime", None) is not None,
+                        "memory_storage_ready": bool(getattr(request.app.state, "personal_memory_ready", False)),
+                        "mcp_manager_initialized": getattr(request.app.state, "mcp_connections", None) is not None}}
+
+
 @app.api_route("/{prefix:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"])
 async def inference(prefix: str, request: Request):
     path = "/" + prefix
@@ -336,7 +537,7 @@ async def inference(prefix: str, request: Request):
         )
         return JSONResponse(report)
 
-    # Create parent USD budgets only through the authenticated staging
+    # Create parent USD budgets only through the authenticated
     # gateway. No client can create an unmetered parallel job from a browser.
     if path == "/internal/agent/v1/parallel-budget":
         if request.method != "POST":
@@ -353,11 +554,13 @@ async def inference(prefix: str, request: Request):
             item = json.loads(raw)
             if not isinstance(item, dict) or set(item) != {"job_id", "ceiling_usd"}:
                 return denied(400, "Invalid budget request")
-            from agent_platform.key_budget import verify_key_budget
+            from agent_platform.key_budget import parent_key_ceiling, verify_key_budget
             provider_cap = await verify_key_budget(
-                request.app.state.http, os.getenv("OPENROUTER_API_KEY", "")
+                request.app.state.http, os.getenv("OPENROUTER_API_KEY", ""),
+                max_total=parent_key_ceiling(),
             )
             if provider_cap.get("approved") is not True:
+                log.warning("Parent budget admission denied reason=%s", provider_cap.get("reason"))
                 return denied(503, "Provider hard cap not verified")
             from decimal import Decimal
             if Decimal(str(item["ceiling_usd"])) > Decimal(
@@ -371,6 +574,24 @@ async def inference(prefix: str, request: Request):
             return denied(503, "Parent budget database unavailable")
         return JSONResponse({"status": "created", "job_id": item["job_id"],
                              "atomic_gateway_enforced": True})
+
+    if path == "/internal/admin/config":
+        if not admin_authorized(request):
+            return denied(401, "Admin service authentication required")
+        if request.method != "GET":
+            return denied(405, "Method not allowed")
+        return JSONResponse(admin_runtime_config(request), headers={"cache-control": "no-store"})
+
+    if path == "/internal/admin/activity":
+        if not admin_authorized(request):
+            return denied(401, "Admin service authentication required")
+        if request.method != "GET":
+            return denied(405, "Method not allowed")
+        raw_days = request.query_params.get("days", "30")
+        if not raw_days.isdigit() or not 1 <= int(raw_days) <= 90:
+            return denied(400, "Invalid days range")
+        return JSONResponse(await admin_platform_activity(request, int(raw_days)),
+                            headers={"cache-control": "no-store"})
 
     if path == "/internal/admin/usage":
         if not admin_authorized(request):
@@ -548,18 +769,57 @@ async def inference(prefix: str, request: Request):
                 if parent_job_id is not None:
                     if not parent_budget.active:
                         raise GatewayError(503, "Parallel parent budget gateway is disabled")
+                    # Recheck the same non-resetting provider hard cap on every
+                    # paid parent dispatch, including production wakes.
+                    from agent_platform.key_budget import parent_key_ceiling, verify_key_budget
+                    cap = await verify_key_budget(request.app.state.http, os.getenv("OPENROUTER_API_KEY", ""),
+                                                  max_total=parent_key_ceiling())
+                    if cap.get("approved") is not True:
+                        log.warning("Parent dispatch denied reason=%s", cap.get("reason"))
+                        raise GatewayError(503, "Provider hard cap not verified")
                     try:
-                        await parent_budget.reserve(
-                            job_id=parent_job_id, request_id=request_id,
-                            payload_bytes=len(raw), output_tokens=body["max_tokens"]
-                        )
+                        price_caps = await parent_budget.price_caps(body["model"],request.app.state.http)
+                        reservation_args = dict(job_id=parent_job_id, request_id=request_id,
+                            payload_bytes=len(raw), output_tokens=body["max_tokens"],price_caps=price_caps)
+                        try:
+                            await parent_budget.reserve(**reservation_args)
+                        except BudgetExceeded as initial:
+                            # Reconcile only an exhausted ceiling. This request
+                            # has NOT been sent upstream; retrying reservation
+                            # is not replaying inference or an external effect.
+                            if str(initial)!="Shared parent USD budget exceeded":
+                                raise
+                            try:
+                                resolved=await parent_budget.reconcile(job_id=parent_job_id,
+                                    ledger=ledger,http=request.app.state.http,
+                                    key=os.environ["OPENROUTER_API_KEY"])
+                            except Exception:
+                                resolved=0
+                            if not resolved:
+                                raise
+                            log.info("Parent budget reconciled goal_id=%s holds=%d",parent_job_id,resolved)
+                            await parent_budget.reserve(**reservation_args)
                         parent_reserved = True
-                    except (ValueError, BudgetExceeded):
+                    except (ValueError, BudgetExceeded) as error:
+                        # Only fixed categories; no user text or raw exception content.
+                        reason = {
+                            "Shared parent USD budget exceeded": "ceiling_exceeded",
+                            "Missing authenticated parent budget": "missing_parent",
+                            "Duplicate inference request; replay refused": "duplicate_request",
+                            "Conflicting idempotency key": "idempotency_conflict",
+                            "Inference request bounds invalid": "request_bounds",
+                        }.get(str(error), "admission_invalid")
+                        try:
+                            accounting = await parent_budget.accounting_snapshot(parent_job_id)
+                        except Exception:
+                            accounting = {"available": False}
+                        log.warning("Parent budget admission denied reason=%s goal_id=%s request_id=%s accounting=%s",
+                                    reason, parent_job_id, request_id, accounting)
                         raise GatewayError(429, "Atomic parent inference budget unavailable") from None
                     # Routing price ceilings match the conservative reservation
                     # bound. Do not override the provider's tool requirements.
                     body.setdefault("provider", {})["max_price"] = {
-                        "prompt": 1.0, "completion": 4.0
+                        "prompt": float(price_caps[0]), "completion": float(price_caps[1])
                     }
                     body["usage"] = {"include": True}
                 try:
@@ -597,6 +857,26 @@ async def inference(prefix: str, request: Request):
                     )
                 try:
                     provider_response = upstream.json()
+                    if isinstance(provider_response,dict):
+                        raw_generation=provider_response.get("id")
+                        if isinstance(raw_generation,str) and re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}",raw_generation):
+                            generation_id=raw_generation
+                        raw_model=provider_response.get("model")
+                        if isinstance(raw_model,str) and 0<len(raw_model)<=256:
+                            served_model=raw_model
+                    # A paid response can be unusable at the protocol layer.
+                    # Settle the authoritative provider usage before validating
+                    # the completion shape, rather than stranding its hold.
+                    if parent_reserved:
+                        try:
+                            settled = await parent_budget.settle(
+                                job_id=parent_job_id, request_id=request_id,
+                                provider_response=provider_response)
+                            if not settled:
+                                log.warning("Parent budget settlement unresolved goal_id=%s request_id=%s",
+                                            parent_job_id, request_id)
+                        finally:
+                            parent_finalized = True
                     if agent_protocol:
                         payload = validate_agent_response(
                             provider_response, body["model"],
@@ -651,17 +931,7 @@ async def inference(prefix: str, request: Request):
                         if error.code == TOOL_SELECTION_CODE:
                             raise GatewayError(502, "Model tool selection rejected before dispatch", code=TOOL_SELECTION_CODE) from None
                     raise GatewayError(502, "Model provider returned unexpected content")
-                served_model = str(provider_response.get("model") or body["model"])
-                generation_id = str(provider_response.get("id") or "") or None
-                if parent_reserved:
-                    # Missing/invalid/above-bound provider usage never frees
-                    # reserved dollars. The provider hard key cap still applies.
-                    try:
-                        await parent_budget.settle(job_id=parent_job_id,
-                            request_id=request_id,
-                            provider_response=provider_response)
-                    finally:
-                        parent_finalized = True
+                served_model = served_model or body["model"]
                 response = JSONResponse(payload)
                 status = "ok"
             except GatewayError as error:

@@ -117,3 +117,76 @@ def test_admin_scope_is_distinct(monkeypatch):
                           headers={"authorization": "Bearer " + LEGACY}).status_code == 401
         assert client.get("/v1/models", headers=h).status_code == 401
         assert client.get("/internal/admin/usage").status_code == 401
+
+
+def test_admin_activity_requires_independent_service_token(monkeypatch):
+    import main
+    monkeypatch.setenv("DRAGONZPYDER_RUNTIME_TOKEN", LEGACY)
+    monkeypatch.setenv("DRAGONZPYDER_ADMIN_TOKEN", ADMIN)
+    async def activity(request, days):
+        return {"days": days, "requests": {"state": "available", "rows": []}}
+    monkeypatch.setattr(main, "admin_platform_activity", activity)
+    with TestClient(app) as client:
+        route = "/internal/admin/activity"
+        assert client.get(route).status_code == 401
+        assert client.get(route, headers={"authorization": "Bearer " + LEGACY}).status_code == 401
+        h = {"authorization": "Bearer " + ADMIN}
+        assert client.post(route, headers=h).status_code == 405
+        assert client.get(route + "?days=91", headers=h).status_code == 400
+        response = client.get(route + "?days=7", headers=h)
+        assert response.status_code == 200 and response.json()["days"] == 7
+        assert response.headers["cache-control"] == "no-store"
+
+
+def test_admin_identity_aggregates_without_personal_fields(monkeypatch):
+    import asyncio
+    from contextlib import asynccontextmanager
+    import main
+    import identity.http_bridge as identity
+    class DB:
+        @asynccontextmanager
+        async def transaction(self, **kwargs):
+            assert kwargs == {"readonly": True}
+            yield
+        async def fetchrow(self, sql, *args):
+            assert "operator_test" in sql
+            assert "password_hash" not in sql and "email" not in sql
+            if "identity_browser_sessions" in sql:
+                assert "revoked_at IS NULL" in sql and "expires_at > now()" in sql
+                return {"live_sessions": 3, "session_holders": 2}
+            assert args == (7,)
+            return {"total_accounts": 10, "active_accounts": 7, "pending_accounts": 2, "disabled_accounts": 1, "native_signups": 4}
+    @asynccontextmanager
+    async def database():
+        yield DB()
+    monkeypatch.setattr(identity, "_identity_db", database)
+    result = asyncio.run(main.admin_identity_activity(7))
+    assert result["accounts"]["total_accounts"] == 10
+    assert result["sessions"]["session_holders"] == 2
+    @asynccontextmanager
+    async def unavailable():
+        raise RuntimeError("private DB detail")
+        yield
+    monkeypatch.setattr(identity, "_identity_db", unavailable)
+    assert asyncio.run(main.admin_identity_activity(7)) == {"state": "unavailable", "accounts": None, "sessions": None}
+
+
+def test_runtime_configuration_only_reports_boolean_gates(monkeypatch):
+    monkeypatch.setenv("DRAGONZPYDER_ADMIN_TOKEN", ADMIN)
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_SEARXNG_ORIGIN","private-url")
+    monkeypatch.delenv("DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED",raising=False)
+    with TestClient(app) as client:
+        assert client.get("/internal/admin/config").status_code==401
+        result=client.get("/internal/admin/config",headers={"authorization":"Bearer "+ADMIN})
+        assert result.status_code==200
+        assert result.json()["flags"]["DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED"]=="on"
+        assert result.json()["flags"]["DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED"]=="default_on"
+        assert "private-url" not in result.text and ADMIN not in result.text
+
+
+def test_admin_source_gates_only_reports_safe_gate_names(tmp_path,monkeypatch):
+    from main import admin_source_gates
+    (tmp_path/"main.py").write_text('import os\na=os.getenv("DRAGONZPYDER_TEST_ENABLED")\nb=os.getenv("DRAGONZPYDER_SECRET_KEY_ENABLED")\nc=os.getenv("DRAGONZPYDER_API_TOKEN")\n')
+    monkeypatch.setenv("DRAGONZPYDER_TEST_ENABLED","1")
+    assert admin_source_gates(tmp_path)==[{"flag":"DRAGONZPYDER_TEST_ENABLED","references":[{"path":"api/main.py","line":2}],"runtime":"on"}]

@@ -225,6 +225,9 @@ async def admin_auth_status(request: Request) -> str:
     try:
         account = response.json()
         email = account.get("email", "") if isinstance(account, dict) else ""
+        subject = account.get("id") if isinstance(account, dict) else None
+        if native and isinstance(subject, str) and 1 <= len(subject) <= 160:
+            request.state.admin_subject = subject
     except (ValueError, TypeError):
         return "unavailable"
     return "allowed" if isinstance(email, str) and email.casefold() in allowed else "forbidden"
@@ -250,8 +253,698 @@ def admin_notice(message: str, *, status_code: int) -> HTMLResponse:
                                    "base-uri 'none'; frame-ancestors 'none'",
     })
 
+
+# Operator-only, bounded read adapters. No generic proxy, raw logs, provider
+# payloads, workspace records or mutation capability.
+ADMIN_RAILWAY_ENVIRONMENTS = {
+    "DragonZpyder": "504c45f1-9d06-4f5e-8125-4865965c3a29",
+    "Operly": "473285ce-62da-40b8-9f6c-d3ca40608f79",
+}
+ADMIN_RAILWAY_QUERY = """query Inventory($id: String!) {
+  environment(id: $id) { name serviceInstances { edges { node {
+    serviceId latestDeployment { id status }
+  } } } }
+}"""
+ADMIN_TRAFFIC_QUERY = """query Traffic($id: String!) {
+  httpLogs(deploymentId: $id, beforeLimit: 200) {
+    timestamp method httpStatus edgeRegion totalDuration rxBytes txBytes path clientUa srcIp
+  }
+}"""
+
+
+
+ADMIN_RAILWAY_PROJECTS = {
+    "DragonZpyder": "56b446c0-a237-4c2c-8548-940d2bc02276",
+    "Operly": "c1ea4f21-76b7-4830-8ee1-be1c825f18d5",
+}
+ADMIN_RAILWAY_NAMES = """query ServiceNames($id: String!) {
+  project(id: $id) { services { edges { node { id name } } } }
+}"""
+ADMIN_RESOURCE_QUERY = """query Resources($environment: String!, $start: DateTime!, $end: DateTime!, $step: Int) {
+  metrics(environmentId: $environment, startDate: $start, endDate: $end,
+    sampleRateSeconds: $step, groupBy: [SERVICE_ID],
+    measurements: [CPU_USAGE, MEMORY_USAGE_GB, DISK_USAGE_GB, NETWORK_RX_GB, NETWORK_TX_GB]) {
+      measurement tags { serviceId } values { ts value }
+  }
+}"""
+ADMIN_HTTP_METRIC_QUERY = """query RequestHistory($environment: String!, $service: String!, $start: DateTime!, $end: DateTime!, $step: Int) {
+  httpMetrics(environmentId: $environment, serviceId: $service, startDate: $start, endDate: $end,
+    stepSeconds: $step) { ts value }
+  httpMetricsGroupedByStatus(environmentId: $environment, serviceId: $service, startDate: $start,
+    endDate: $end, stepSeconds: $step) { statusCode samples { ts value } }
+  httpDurationMetrics(environmentId: $environment, serviceId: $service, startDate: $start,
+    endDate: $end, stepSeconds: $step) { ts p50 p90 p95 p99 }
+}"""
+
+
+def _admin_metric_samples(rows, keys=("ts", "value")):
+    """Bound provider samples and drop non-numeric values and arbitrary fields."""
+    import math
+    result = []
+    for row in rows[:200]:
+        if not isinstance(row, dict) or not isinstance(row.get("ts"), (int, float)):
+            continue
+        item = {k: row[k] for k in keys if isinstance(row.get(k), (int, float)) and
+                not isinstance(row[k], bool) and math.isfinite(row[k]) and row[k] >= 0}
+        if "ts" in item:
+            result.append(item)
+    return sorted(result, key=lambda item: item["ts"])
+
+
+def _admin_resource_summary(rows, names):
+    allowed = {"CPU_USAGE", "MEMORY_USAGE_GB", "DISK_USAGE_GB", "NETWORK_RX_GB", "NETWORK_TX_GB"}
+    result = []
+    for row in rows[:500]:
+        measurement = row.get("measurement")
+        service = (row.get("tags") or {}).get("serviceId")
+        if measurement not in allowed or service not in names:
+            continue
+        samples = _admin_metric_samples(row.get("values") or [])
+        values = [v["value"] for v in samples if "value" in v]
+        result.append({"service": names[service], "measurement": measurement,
+            "current": values[-1] if values else None,
+            "average": sum(values) / len(values) if values else None,
+            "maximum": max(values) if values else None, "samples": samples})
+    return result
+
+
+async def _admin_service_names(client, project):
+    raw = await _admin_railway(client, project, ADMIN_RAILWAY_NAMES, ADMIN_RAILWAY_PROJECTS[project])
+    return {edge["node"]["id"]: edge["node"]["name"]
+            for edge in raw["project"]["services"]["edges"][:100]}
+
+
+def _admin_window(days):
+    from datetime import datetime, timedelta, timezone
+    end = datetime.now(timezone.utc)
+    return {"start": (end - timedelta(days=days)).isoformat(), "end": end.isoformat(),
+            "step": {1:900, 7:3600, 30:21600}[days]}
+
+
+ADMIN_PUBLIC_HTTP_SERVICES = {"DragonZpyder": {"DragonZpyder Web", "DragonZpyder API"}, "Operly": {"Operly"}}
+
+
+async def _admin_http_history(client, days, project="DragonZpyder"):
+    names = await _admin_service_names(client, project)
+    window = _admin_window(days)
+    async def service_report(service_id, name):
+        try:
+            raw = await _admin_railway(client, project, ADMIN_HTTP_METRIC_QUERY,
+                {**window, "environment": ADMIN_RAILWAY_ENVIRONMENTS[project], "service": service_id})
+            samples = _admin_metric_samples(raw["httpMetrics"])
+            status = {}
+            for group in raw["httpMetricsGroupedByStatus"][:100]:
+                code = group.get("statusCode")
+                if isinstance(code, int) and 100 <= code <= 599:
+                    status[str(code)] = sum(r.get("value", 0) for r in _admin_metric_samples(group.get("samples") or []))
+            latency = _admin_metric_samples(raw["httpDurationMetrics"], ("ts", "p50", "p90", "p95", "p99"))
+            return {"service": name, "state": "available", "requests": samples,
+                "status_counts": status, "latency": latency,
+                "total_requests": sum(r.get("value", 0) for r in samples) if samples else None}
+        except (httpx.HTTPError, RuntimeError, ValueError, KeyError, TypeError, AttributeError):
+            return {"service": name, "state": "unavailable"}
+    import asyncio
+    rows = [(i,n) for i,n in names.items() if n in ADMIN_PUBLIC_HTTP_SERVICES[project]]
+    return {"project": project, "days": days, "window": window,
+            "services": await asyncio.gather(*(service_report(i,n) for i,n in rows))}
+
+
+
+def _admin_fields(row, keys):
+    """Return bounded scalar fields only; never relay provider objects wholesale."""
+    if not isinstance(row, dict):
+        return {}
+    return {key: (row[key][:250] if isinstance(row[key], str) else row[key])
+            for key in keys if key in row and
+            (row[key] is None or isinstance(row[key], (str, int, float, bool)))}
+
+
+async def _admin_railway(client, project, query, identifier):
+    key = os.getenv("DRAGONZPYDER_ADMIN_RAILWAY_" + project.upper() + "_TOKEN", "")
+    if not key:
+        raise RuntimeError("unconfigured")
+    response = await client.post("https://backboard.railway.com/graphql/v2",
+        json={"query": query, "variables": identifier if isinstance(identifier, dict) else {"id": identifier}},
+        headers={"project-access-token": key, "cookie": ""},
+        timeout=8, follow_redirects=False)
+    response.raise_for_status()
+    value = response.json()
+    if value.get("errors") or not isinstance(value.get("data"), dict):
+        raise ValueError("Railway response unavailable")
+    return value["data"]
+
+
+async def _admin_inventory(client, project):
+    payload = await _admin_railway(client, project, ADMIN_RAILWAY_QUERY,
+                                   ADMIN_RAILWAY_ENVIRONMENTS[project])
+    names = await _admin_service_names(client, project)
+    rows = payload["environment"]["serviceInstances"]["edges"]
+    result = []
+    for edge in rows[:100]:
+        node = edge["node"]
+        deployment = node.get("latestDeployment") or {}
+        result.append({"service": names.get(node.get("serviceId"), node.get("serviceId")), "deployment": deployment.get("id"),
+                       "status": deployment.get("status") or "NO_DEPLOYMENT"})
+    return result
+
+
+def _admin_client_classes(value):
+    """Map untrusted client UA to bounded coarse classes; never emit the UA."""
+    ua = value[:1024].lower() if isinstance(value, str) else ""
+    if not ua:
+        return "Unknown", "Unknown", "Unknown"
+    if any(k in ua for k in ("bot", "crawler", "spider", "headless", "healthcheck")):
+        return "Automation", "Unknown", "Bot / automation"
+    if "android" in ua or "dalvik" in ua:
+        os_name = "Android"
+        device = "Phone" if "mobile" in ua else "Android (form factor unknown)"
+    elif "ipad" in ua:
+        os_name, device = "iPadOS", "Tablet"
+    elif "iphone" in ua or "ipod" in ua:
+        os_name, device = "iOS", "Phone"
+    elif "windows" in ua:
+        os_name, device = "Windows", "Desktop / laptop"
+    elif "macintosh" in ua or "mac os x" in ua:
+        os_name, device = "macOS", "Desktop / laptop"
+    elif "cros" in ua:
+        os_name, device = "ChromeOS", "Desktop / laptop"
+    elif "linux" in ua:
+        os_name, device = "Linux", "Unknown"
+    else:
+        os_name, device = "Unknown", "Unknown"
+    if "okhttp" in ua or "dalvik" in ua:
+        browser = "Native HTTP client"
+    elif "edg/" in ua or "edga/" in ua or "edgios/" in ua:
+        browser = "Edge"
+    elif "opr/" in ua or "opera" in ua:
+        browser = "Opera"
+    elif "firefox/" in ua or "fxios/" in ua:
+        browser = "Firefox"
+    elif "chrome/" in ua or "crios/" in ua:
+        browser = "Chrome"
+    elif "safari/" in ua:
+        browser = "Safari"
+    else:
+        browser = "Other / unknown"
+    return device, os_name, browser
+
+
+def _admin_traffic_summary(rows, reader=None):
+    """Aggregate a bounded edge-log sample; neither raw paths nor IPs leave server."""
+    from collections import Counter
+    routes, regions, statuses = Counter(), Counter(), Counter()
+    devices, operating_systems, browsers = Counter(), Counter(), Counter()
+    countries, campaigns = Counter(), Counter()
+    durations = []
+    rx = tx = 0
+    timestamps = []
+    for row in rows[:200]:
+        device, os_name, browser = _admin_client_classes(row.get("clientUa"))
+        devices[device] += 1
+        operating_systems[os_name] += 1
+        browsers[browser] += 1
+        countries[_admin_country(reader, row.get("srcIp"))] += 1
+        raw_path = str(row.get("path", ""))
+        campaigns[_admin_campaign(raw_path)] += 1
+        path = raw_path.split("?", 1)[0]
+        route = next((prefix for prefix in ("/api", "/v2", "/identity", "/admin", "/assets",
+                    "/app", "/account", "/healthz") if path == prefix or path.startswith(prefix + "/")), 
+                    "/" if path == "/" else "other")
+        routes[route] += 1
+        region = str(row.get("edgeRegion") or "unknown")
+        regions[region if re.fullmatch(r"[a-zA-Z0-9_-]{1,40}", region) else "unknown"] += 1
+        status = row.get("httpStatus")
+        statuses[str(status) if isinstance(status, int) and 100 <= status <= 599 else "unknown"] += 1
+        for key, target in (("rxBytes", "rx"), ("txBytes", "tx")):
+            n = row.get(key)
+            if isinstance(n, int) and n >= 0:
+                if target == "rx": rx += n
+                else: tx += n
+        duration = row.get("totalDuration")
+        if isinstance(duration, (int, float)) and 0 <= duration < 86400000:
+            durations.append(duration)
+        timestamp = row.get("timestamp")
+        if isinstance(timestamp, str):
+            timestamps.append(timestamp[:40])
+    durations.sort()
+    return {"sample_requests": sum(routes.values()), "limit": 200,
+            "first_timestamp": min(timestamps, default=None), "last_timestamp": max(timestamps, default=None),
+            "routes": dict(routes), "edge_regions": dict(regions), "statuses": dict(statuses),
+            "devices": dict(devices), "operating_systems": dict(operating_systems), "browsers": dict(browsers),
+            "countries": dict(countries), "campaign_sources": dict(campaigns),
+            "geo_state": "available" if reader is not None else "unconfigured",
+            "received_bytes": rx, "sent_bytes": tx,
+            "p95_duration_ms": durations[max(0, (95 * len(durations) + 99)//100 - 1)] if durations else None}
+
+
+ADMIN_CONFIG_FLAGS = (
+    "DRAGONZPYDER_AGENTS_ENABLED",
+    "DRAGONZPYDER_FIRST_PARTY_CHAT_ENABLED",
+    "DRAGONZPYDER_IDENTITY_HTTP_ENABLED",
+    "DRAGONZPYDER_AGENT_HARNESS_V2",
+    "DRAGONZPYDER_AGENT_USE_GATEWAY",
+    "DRAGONZPYDER_AGENT_PARALLEL_GATEWAY_ENABLED",
+    "DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED",
+    "DRAGONZPYDER_AGENT_WEB_FETCH_ENABLED",
+    "DRAGONZPYDER_AGENT_ARTIFACTS_ENABLED",
+    "DRAGONZPYDER_FIRST_PARTY_COMPUTER_ENABLED",
+    "DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED",
+    "DRAGONZPYDER_FIRST_PARTY_STREAM_ENABLED",
+    "DRAGONZPYDER_NATIVE_DURABLE_WORKFLOWS_ENABLED",
+    "DRAGONZPYDER_EXECUTION_GRAPH_ENABLED",
+    "DRAGONZPYDER_PERSONAL_MCP_SCHEDULED_ENABLED",
+    "DRAGONZPYDER_PERSONAL_GOAL_CONTROLLER_ENABLED",
+    "DRAGONZPYDER_FIRST_PARTY_GOAL_MANAGEMENT_ENABLED",
+    "DRAGONZPYDER_MCP_USER_CONNECTIONS_ENABLED",
+    "DRAGONZPYDER_NATIVE_MCP_OAUTH_ENABLED",
+    "DRAGONZPYDER_MCP_EGRESS_FIREWALL_ENFORCED",
+    "DRAGONZPYDER_MCP_USER_CONNECTIONS_PRODUCTION_APPROVED",
+    "DRAGONZPYDER_MCP_PROGRAMMATIC_READS_ENABLED",
+    "DRAGONZPYDER_AGENT_QUICKJS_ENABLED",
+    "DRAGONZPYDER_ADAPTIVE_ROUTING_ENABLED",
+    "DRAGONZPYDER_AGENT_MEDIA_ENABLED",
+    "DRAGONZPYDER_NATIVE_VOICE_ENABLED",
+    "DRAGONZPYDER_NATIVE_VOICE_AGENT_ENABLED",
+    "DRAGONZPYDER_FIRST_PARTY_WEB_CUTOVER_ENABLED",
+    "DRAGONZPYDER_AGENT_WORKER_ALLOWED",
+    "DRAGONZPYDER_WEB_MONITOR_ENABLED",
+    "DRAGONZPYDER_OPERLY_TOOLS_ENABLED",
+    "DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED",
+)
+ADMIN_CONFIG_SERVICES = {
+    "API": "7e498ab0-5b98-4868-ba41-95e05ca361aa",
+    "Web": "da82b425-d5c2-417f-bd07-415c5e0602ac",
+    "Worker": "ea5e5c21-8fee-40cd-aaaa-96a524b8d696",
+}
+ADMIN_MUTABLE = {
+    "API": {"DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED", "DRAGONZPYDER_AGENT_WEB_FETCH_ENABLED",
+            "DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED"},
+}
+ADMIN_VARIABLE_QUERY = """query Variables($projectId: String!, $environmentId: String!, $serviceId: String) {
+    variables(projectId: $projectId, environmentId: $environmentId, serviceId: $serviceId, unrendered: true)
+}"""
+ADMIN_VARIABLE_CHANGE = """mutation Change($input: VariableUpsertInput!) { variableUpsert(input: $input) }"""
+
+
+def _admin_flag_state(value):
+    return "unset" if value is None else "on" if value == "1" else "off" if value == "0" else "other"
+
+
+def _admin_variable_ids(service):
+    return {"projectId": ADMIN_RAILWAY_PROJECTS["DragonZpyder"],
+            "environmentId": ADMIN_RAILWAY_ENVIRONMENTS["DragonZpyder"],
+            "serviceId": ADMIN_CONFIG_SERVICES[service]}
+
+
+async def _admin_desired_flags(client, service):
+    raw = await _admin_railway(client, "DragonZpyder", ADMIN_VARIABLE_QUERY, _admin_variable_ids(service))
+    variables = raw.get("variables")
+    if not isinstance(variables, dict):
+        raise ValueError("Variable data unavailable")
+    # Never relay values, references, names outside the reviewed allowlist, or credentials.
+    return {name: _admin_flag_state(variables.get(name)) for name in ADMIN_CONFIG_FLAGS}
+
+
+async def _admin_configuration(request):
+    import asyncio
+    client = request.app.state.http
+    async def desired(service):
+        try:
+            return {"state": "available", "flags": await _admin_desired_flags(client, service)}
+        except (RuntimeError, httpx.HTTPError, ValueError, KeyError, TypeError):
+            return {"state": "unavailable", "flags": {}}
+    async def live():
+        token = os.getenv("DRAGONZPYDER_ADMIN_TOKEN", "")
+        if len(token) < 40:
+            return None
+        try:
+            response = await client.get(API + "/internal/admin/config",
+                headers={"authorization": "Bearer " + token, "cookie": ""}, timeout=8, follow_redirects=False)
+            response.raise_for_status()
+            return response.json()
+        except (httpx.HTTPError, ValueError):
+            return None
+    runtime, *desired_states = await asyncio.gather(live(), *(desired(s) for s in ADMIN_CONFIG_SERVICES))
+    return {"api_runtime": runtime, "desired": dict(zip(ADMIN_CONFIG_SERVICES, desired_states)),
+            "web_runtime": {"flags": {k: _admin_flag_state(os.getenv(k)) for k in ADMIN_CONFIG_FLAGS},
+                            "deployed_sha": os.getenv("RAILWAY_GIT_COMMIT_SHA")},
+            "editable": {service: sorted(keys) for service, keys in ADMIN_MUTABLE.items()},
+            "integration": {p: bool(os.getenv("DRAGONZPYDER_ADMIN_RAILWAY_" + p.upper() + "_TOKEN"))
+                            for p in ADMIN_RAILWAY_PROJECTS}}
+
+
+async def admin_config_change(request):
+    """Explicit, narrow Railway desired-state change. No generic variable editor."""
+    import hmac
+    import json
+    import logging
+    from hashlib import sha256
+    headers = {"cache-control": "no-store", "x-frame-options": "DENY"}
+    def fail(message, status):
+        return JSONResponse({"detail": message}, status_code=status, headers=headers)
+    csrf = request.cookies.get("__Host-dz_csrf", "")
+    supplied = request.headers.get("x-dz-csrf", "")
+    if (not getattr(request.state, "admin_subject", None) or not request.cookies.get("__Host-dz_identity")
+            or request.headers.get("origin") != "https://dragonzpyder.xyz"
+            or not csrf or not supplied or not hmac.compare_digest(csrf, supplied)):
+        return fail("Native administrator session and same-origin CSRF required", 403)
+    if request.headers.get("content-type", "").split(";")[0].strip() != "application/json":
+        return fail("JSON required", 415)
+    try:
+        raw = bytearray()
+        async for chunk in request.stream():
+            raw.extend(chunk)
+            if len(raw) > 1024:
+                return fail("Request too large", 413)
+        item = json.loads(raw)
+    except (ValueError, TypeError):
+        return fail("Invalid JSON", 400)
+    if (not isinstance(item, dict) or set(item) != {"service", "flag", "expected", "enabled", "confirm"}
+            or not isinstance(item["service"], str) or not isinstance(item["flag"], str)
+            or item["flag"] not in ADMIN_MUTABLE.get(item["service"], set())
+            or item["expected"] not in ("on", "off", "unset") or type(item["enabled"]) is not bool
+            or item["confirm"] is not True):
+        return fail("Unsupported configuration change", 400)
+    service, flag = item["service"], item["flag"]
+    actor = sha256(request.state.admin_subject.encode()).hexdigest()[:24]
+    log = logging.getLogger("dragonzpyder.admin")
+    try:
+        current = await _admin_desired_flags(request.app.state.http, service)
+        if current.get(flag) != item["expected"]:
+            return fail("Configuration changed or is a reference; refresh before retrying", 409)
+        value = "1" if item["enabled"] else "0"
+        if flag == "DRAGONZPYDER_AGENT_WEB_FETCH_ENABLED" and item["enabled"] and current.get("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED") != "on":
+            return fail("Enable web search first", 409)
+        if flag == "DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED" and not item["enabled"] and current.get("DRAGONZPYDER_AGENT_WEB_FETCH_ENABLED") == "on":
+            return fail("Disable web fetch first", 409)
+        log.warning("Admin variable change requested actor=%s service=%s flag=%s previous=%s desired=%s", actor, service, flag, item["expected"], value)
+        result = await _admin_railway(request.app.state.http, "DragonZpyder", ADMIN_VARIABLE_CHANGE,
+                    {"input": {**_admin_variable_ids(service), "name": flag, "value": value}})
+        if result.get("variableUpsert") is not True:
+            return fail("Railway did not confirm change; inspect configuration", 502)
+        log.warning("Admin variable change accepted actor=%s service=%s flag=%s desired=%s", actor, service, flag, value)
+        return JSONResponse({"state": "accepted", "message": "Railway accepted desired configuration; deployment and runtime verification pending"}, headers=headers)
+    except RuntimeError:
+        return fail("Railway integration is not configured", 503)
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        return fail("Railway outcome unknown; inspect configuration before retrying", 502)
+
+
+def _admin_git_headers():
+    headers = {"accept": "application/vnd.github+json", "x-github-api-version": "2022-11-28",
+               "cookie": "", "user-agent": "DragonZpyder-Admin"}
+    token = os.getenv("DRAGONZPYDER_ADMIN_GITHUB_TOKEN", "")
+    if token:
+        headers["authorization"] = "Bearer " + token
+    return headers
+
+
+async def _admin_git(client, path, params=None):
+    response = await client.get("https://api.github.com/repos/AaryanK/DragonZpyder" + path,
+                                params=params, headers=_admin_git_headers(), timeout=8, follow_redirects=False)
+    response.raise_for_status()
+    return response.json()
+
+
+async def _admin_repo_inventory(client):
+    """Project GitHub's tracked-file tree, without downloading source contents."""
+    from collections import Counter
+    head = await _admin_git(client, "/commits/develop")
+    sha = head.get("sha")
+    if not isinstance(sha, str) or not re.fullmatch(r"[a-f0-9]{40}", sha):
+        raise ValueError("Unknown branch head")
+    tree = await _admin_git(client, "/git/trees/" + sha, {"recursive": "1"})
+    items = tree.get("tree")
+    if not isinstance(items, list):
+        raise ValueError("Tree unavailable")
+    files, roots = [], Counter()
+    for item in items:
+        path = item.get("path")
+        if item.get("type") != "blob" or not isinstance(path, str) or not 1 <= len(path) <= 500:
+            continue
+        roots[path.split("/", 1)[0] if "/" in path else "(root)"] += 1
+        if len(files) < 6000:
+            files.append({"path": path, "bytes": item.get("size") if isinstance(item.get("size"), int) else None})
+    return {"head": sha, "files": files, "folders": dict(roots), "total_files": sum(roots.values()),
+            "partial": bool(tree.get("truncated")) or sum(roots.values()) > len(files)}
+
+
+async def _admin_deployment_details(client, project, rows):
+    """Optional deployment metadata never makes basic inventory unavailable."""
+    import asyncio
+    sem = asyncio.Semaphore(4)
+    async def one(row):
+        if not row.get("deployment"):
+            return row
+        try:
+            async with sem:
+                data = await _admin_railway(client, project, """query Deployment($id: String!) {
+                  deployment(id: $id) { id status createdAt meta }
+                }""", row["deployment"])
+            deployment = data["deployment"]
+            meta = deployment.get("meta") or {}
+            sha = meta.get("commitHash")
+            row.update({"commit": sha if isinstance(sha,str) and re.fullmatch(r"[a-f0-9]{40}",sha) else None,
+                        "created_at": deployment.get("createdAt"), "metadata_state": "available"})
+        except (RuntimeError, httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+            row["metadata_state"] = "unavailable"
+        return row
+    return await asyncio.gather(*(one(dict(row)) for row in rows[:30]))
+
+
+async def _admin_overview(request):
+    """Read-only independent provider coverage checks; zero paid inference."""
+    import asyncio
+    client = request.app.state.http
+    async def check(name, action):
+        try:
+            value = await action()
+            return {"source": name, "state": "available" if value is not None else "unavailable", "records": value}
+        except RuntimeError:
+            return {"source": name, "state": "unconfigured", "records": None}
+        except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+            return {"source": name, "state": "unavailable", "records": None}
+    async def inventory(project):
+        return len(await _admin_inventory(client, project))
+    async def resources(project):
+        names = await _admin_service_names(client, project)
+        raw = await _admin_railway(client, project, ADMIN_RESOURCE_QUERY,
+                  {**_admin_window(1), "environment": ADMIN_RAILWAY_ENVIRONMENTS[project]})
+        return sum(bool(m["samples"]) for m in _admin_resource_summary(raw["metrics"], names))
+    async def history(project):
+        report = await _admin_http_history(client, 1, project)
+        good = [s for s in report["services"] if s.get("state") == "available"]
+        return sum(len(s.get("requests", [])) for s in good) if good else None
+    async def recent():
+        rows = await _admin_inventory(client, "DragonZpyder")
+        service = next((s for s in rows if s["service"] == "DragonZpyder Web"), None)
+        if not service or not service.get("deployment"):
+            return None
+        data = await _admin_railway(client, "DragonZpyder", ADMIN_TRAFFIC_QUERY, service["deployment"])
+        return len(data["httpLogs"])
+    async def repo():
+        head = await _admin_git(client, "/commits/develop")
+        return 1 if head.get("sha") else None
+    async def activity():
+        secret = os.getenv("DRAGONZPYDER_ADMIN_TOKEN", "")
+        if len(secret) < 40:
+            raise RuntimeError("unconfigured")
+        r = await client.get(API + "/internal/admin/activity", params={"days": 7},
+              headers={"authorization": "Bearer " + secret, "cookie": ""}, timeout=15, follow_redirects=False)
+        r.raise_for_status()
+        value = r.json()
+        return sum(value.get(k, {}).get("state") == "available" for k in
+                   ("identity", "requests", "daily", "conversations", "workflows", "goals", "memory", "request_owners"))
+    return await asyncio.gather(
+        check("DragonZpyder service inventory", lambda: inventory("DragonZpyder")),
+        check("Operly service inventory", lambda: inventory("Operly")),
+        check("DragonZpyder resource series", lambda: resources("DragonZpyder")),
+        check("Operly resource series", lambda: resources("Operly")),
+        check("DragonZpyder historical HTTP samples", lambda: history("DragonZpyder")),
+        check("Operly historical HTTP samples", lambda: history("Operly")), check("Recent HTTP sample", recent),
+        check("Repository branch head", repo), check("Native activity sources (of 8)", activity))
+
+
+def _admin_geo_reader():
+    """Optional local licensed country MMDB; never sends visitor IPs externally."""
+    path = os.getenv("DRAGONZPYDER_ADMIN_GEOIP_DB", "")
+    if not path:
+        return None
+    try:
+        import maxminddb
+        return maxminddb.open_database(path)
+    except (ImportError, OSError, ValueError):
+        return None
+
+
+def _admin_country(reader, ip):
+    if reader is None or not isinstance(ip, str):
+        return "Unknown"
+    try:
+        import ipaddress
+        if not ipaddress.ip_address(ip).is_global:
+            return "Unknown"
+        result = reader.get(ip) or {}
+        code = (result.get("country") or {}).get("iso_code")
+        return code if isinstance(code, str) and re.fullmatch(r"[A-Z]{2}", code) else "Unknown"
+    except (ValueError, TypeError, OSError, AttributeError):
+        return "Unknown"
+
+
+def _admin_campaign(path):
+    """Only fixed attribution classes; never return arbitrary campaign parameters."""
+    from urllib.parse import urlsplit, parse_qs
+    try:
+        query = parse_qs(urlsplit(path[:2048]).query, max_num_fields=25)
+        source = query.get("utm_source", [""])[0].lower()
+        if source in {"google", "bing", "facebook", "instagram", "linkedin", "reddit", "youtube", "tiktok",
+                      "discord", "chatgpt", "chatgpt.com", "thanksgiving", "newsletter"}:
+            return source
+        return "Other tagged source" if source else "Untagged / unknown"
+    except (ValueError, TypeError):
+        return "Untagged / unknown"
+
+
+async def admin_operations(request: Request):
+    """Read limited operations metadata after the existing native admin check."""
+    import asyncio
+    import logging
+    from datetime import datetime, timezone
+    headers = {"cache-control": "no-store", "x-frame-options": "DENY"}
+    if not request.cookies.get("__Host-dz_identity") or not getattr(request.state, "admin_subject", None):
+        return JSONResponse({"detail": "Native DragonZpyder administrator session required"},
+                            status_code=403, headers=headers)
+    source = request.query_params.get("source", "")
+    if source not in {"railway", "traffic", "github", "langfuse", "activity", "resources", "traffic_history", "configuration", "overview", "repository"}:
+        return JSONResponse({"detail": "Invalid operations source"}, status_code=400, headers=headers)
+    client = request.app.state.http
+    result = {"source": source, "retrieved_at": datetime.now(timezone.utc).isoformat()}
+    try:
+        if source == "overview":
+            result["checks"] = await _admin_overview(request)
+        elif source == "repository":
+            result["repository"] = await _admin_repo_inventory(client)
+        elif source == "configuration":
+            result["configuration"] = await _admin_configuration(request)
+        elif source in {"resources", "traffic_history"}:
+            raw_days = request.query_params.get("days", "1")
+            if raw_days not in {"1", "7", "30"}:
+                return JSONResponse({"detail": "Invalid metric period"}, status_code=400, headers=headers)
+            days = int(raw_days)
+            if source == "resources":
+                project = request.query_params.get("project", "DragonZpyder")
+                if project not in ADMIN_RAILWAY_PROJECTS:
+                    return JSONResponse({"detail": "Unknown project"}, status_code=400, headers=headers)
+                names = await _admin_service_names(client, project)
+                window = _admin_window(days)
+                data = await _admin_railway(client, project, ADMIN_RESOURCE_QUERY,
+                    {**window, "environment": ADMIN_RAILWAY_ENVIRONMENTS[project]})
+                result.update({"project": project, "days": days, "window": window,
+                    "metrics": _admin_resource_summary(data["metrics"], names)})
+            else:
+                project = request.query_params.get("project", "DragonZpyder")
+                if project not in ADMIN_PUBLIC_HTTP_SERVICES:
+                    return JSONResponse({"detail": "Unknown project"}, status_code=400, headers=headers)
+                result["history"] = await _admin_http_history(client, days, project)
+        elif source == "activity":
+            days = request.query_params.get("days", "30")
+            if not days.isdigit() or not 1 <= int(days) <= 90:
+                return JSONResponse({"detail": "Invalid date range"}, status_code=400, headers=headers)
+            token = os.getenv("DRAGONZPYDER_ADMIN_TOKEN", "")
+            if len(token) < 40:
+                raise RuntimeError("unconfigured")
+            upstream = await client.get(API + "/internal/admin/activity", params={"days": days},
+                headers={"authorization": "Bearer " + token, "cookie": ""}, timeout=15, follow_redirects=False)
+            upstream.raise_for_status()
+            result["activity"] = upstream.json()
+        elif source == "railway":
+            async def one(project):
+                try:
+                    return {"project": project, "state": "available", "services": await _admin_deployment_details(client, project, await _admin_inventory(client, project))}
+                except RuntimeError:
+                    return {"project": project, "state": "unconfigured", "services": []}
+                except (httpx.HTTPError, ValueError, KeyError, TypeError):
+                    return {"project": project, "state": "unavailable", "services": []}
+            result["projects"] = await asyncio.gather(*(one(p) for p in ADMIN_RAILWAY_ENVIRONMENTS))
+        elif source == "traffic":
+            project = request.query_params.get("project", "DragonZpyder")
+            if project not in ADMIN_PUBLIC_HTTP_SERVICES:
+                return JSONResponse({"detail": "Unknown project"}, status_code=400, headers=headers)
+            service_name = request.query_params.get("service", "DragonZpyder Web" if project == "DragonZpyder" else "Operly")
+            if service_name not in ADMIN_PUBLIC_HTTP_SERVICES[project]:
+                return JSONResponse({"detail": "Unknown public service"}, status_code=400, headers=headers)
+            rows = await _admin_inventory(client, project)
+            service = next((s for s in rows if s["service"] == service_name), None)
+            if not service or not service.get("deployment"):
+                raise ValueError("No public service deployment")
+            data = await _admin_railway(client, project, ADMIN_TRAFFIC_QUERY, service["deployment"])
+            reader = _admin_geo_reader()
+            try:
+                result["traffic"] = _admin_traffic_summary(data["httpLogs"], reader)
+            finally:
+                if reader is not None:
+                    reader.close()
+            result["scope"] = "Latest " + service_name + " deployment; recent bounded edge-log sample, not complete traffic."
+        elif source == "github":
+            gh = {"accept": "application/vnd.github+json", "x-github-api-version": "2022-11-28",
+                  "cookie": "", "user-agent": "DragonZpyder-Admin"}
+            token = os.getenv("DRAGONZPYDER_ADMIN_GITHUB_TOKEN", "")
+            if token:
+                gh["authorization"] = "Bearer " + token
+            root = "https://api.github.com/repos/AaryanK/DragonZpyder"
+            async def get(path, params):
+                response = await client.get(root + path, params=params, headers=gh, timeout=8, follow_redirects=False)
+                response.raise_for_status()
+                return response.json()
+            commits, prs, runs = await asyncio.gather(
+                get("/commits", {"sha": "develop", "per_page": 20}),
+                get("/pulls", {"state": "all", "sort": "updated", "direction": "desc", "per_page": 20}),
+                get("/actions/runs", {"branch": "develop", "per_page": 20}))
+            result["commits"] = [{"sha": c.get("sha"), "date": c.get("commit", {}).get("committer", {}).get("date")}
+                                 for c in commits[:20]]
+            result["pull_requests"] = [_admin_fields(p, ("number", "title", "state", "updated_at", "merged_at"))
+                                       for p in prs[:20]]
+            result["workflow_runs"] = [_admin_fields(r, ("id", "name", "status", "conclusion", "head_sha", "updated_at"))
+                                      for r in runs["workflow_runs"][:20]]
+        else:
+            host = (os.getenv("DRAGONZPYDER_ADMIN_LANGFUSE_HOST") or os.getenv("LANGFUSE_BASE_URL") or "").rstrip("/")
+            public = os.getenv("DRAGONZPYDER_ADMIN_LANGFUSE_PUBLIC_KEY") or os.getenv("LANGFUSE_PUBLIC_KEY", "")
+            secret = os.getenv("DRAGONZPYDER_ADMIN_LANGFUSE_SECRET_KEY") or os.getenv("LANGFUSE_SECRET_KEY", "")
+            if not public or not secret or not host:
+                raise RuntimeError("unconfigured")
+            if host not in {"https://cloud.langfuse.com", "https://us.cloud.langfuse.com",
+                            "https://jp.cloud.langfuse.com", "https://hipaa.cloud.langfuse.com"}:
+                raise ValueError("Unsupported Langfuse host")
+            trace_id = request.query_params.get("trace", "")
+            cursor = request.query_params.get("cursor", "")
+            if (trace_id and not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", trace_id)) or (cursor and not re.fullmatch(r"[A-Za-z0-9_+/=-]{1,2048}", cursor)):
+                return JSONResponse({"detail": "Invalid trace filter or cursor"}, status_code=400, headers=headers)
+            params = {"fields": "core,basic,model,usage,metrics", "limit": 50}
+            if trace_id: params["traceId"] = trace_id
+            if cursor: params["cursor"] = cursor
+            response = await client.get(host + "/api/public/v2/observations",
+                params=params,
+                auth=(public, secret), headers={"cookie": ""}, timeout=8, follow_redirects=False)
+            response.raise_for_status()
+            data = response.json()
+            result["observations"] = [_admin_fields(row, ("id", "traceId", "parentObservationId", "type",
+                "startTime", "endTime", "level", "model", "inputUsage", "outputUsage", "totalUsage",
+                "totalCost", "latency", "timeToFirstToken")) for row in data["data"][:50]]
+            next_cursor = data.get("meta", {}).get("cursor")
+            result["next_cursor"] = next_cursor if isinstance(next_cursor, str) and re.fullmatch(r"[A-Za-z0-9_+/=-]{1,2048}", next_cursor) else None
+            result["more_available"] = bool(result["next_cursor"])
+    except RuntimeError:
+        return JSONResponse({"detail": "Operations integration is not configured"}, status_code=503, headers=headers)
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+        return JSONResponse({"detail": "Operations source unavailable"}, status_code=502, headers=headers)
+    from hashlib import sha256
+    actor = sha256(request.state.admin_subject.encode()).hexdigest()[:24]
+    logging.getLogger("dragonzpyder.admin").info("Operations metadata read source=%s actor=%s", source, actor)
+    return JSONResponse(result, headers=headers)
+
+
 async def admin_route(request: Request):
-    if request.method != "GET":
+    if request.method != "GET" and not (request.method == "POST" and request.url.path == "/admin/api/config"):
         return JSONResponse({"detail": "Not found"}, status_code=404)
     status = await admin_auth_status(request)
     if status != "allowed":
@@ -279,6 +972,12 @@ async def admin_route(request: Request):
             return JSONResponse({"detail": "Admin frontend not built"}, status_code=503)
         return FileResponse(target, media_type="text/html",
                             headers={"cache-control": "no-store", "x-frame-options": "DENY"})
+    if request.url.path == "/admin/api/config":
+        if request.method != "POST":
+            return JSONResponse({"detail": "Method not allowed"}, status_code=405)
+        return await admin_config_change(request)
+    if request.url.path == "/admin/api/operations":
+        return await admin_operations(request)
     secret = os.getenv("DRAGONZPYDER_ADMIN_TOKEN", "")
     if len(secret) < 40:
         return JSONResponse({"detail": "Admin usage gateway is not configured"},
@@ -317,7 +1016,7 @@ def native_web_session(request: Request) -> bool:
 @app.api_route("/{path:path}", methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
 async def dispatch(path: str, request: Request):
     route = "/" + path
-    if route == "/admin" or route == "/admin/api/usage":
+    if route in {"/admin", "/admin/api/usage", "/admin/api/operations", "/admin/api/config"}:
         return await admin_route(request)
     # First-party identity, native chat and browser-only MCP routes terminate
     # at DragonZpyder API. No wildcard /internal proxy: browsers must never

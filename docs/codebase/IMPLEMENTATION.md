@@ -1,5 +1,7 @@
 # Implementation and execution flows
 
+Operator production acceptance uses `scripts/production_acceptance_probe.ts` on the existing private Railway Function. An operator-only expiring principal is provisioned by `api/identity/schema_operator_test_manual.sql`; normal password login, session cookies, CSRF and the canonical chat/request ledger execute each test. Identity RLS expiry and protected provisioning fields keep these principals bounded. This path adds no public auth endpoint, provider bypass, workspace grant or alternate agent runtime. Live evidence is reported separately from CI.
+
 Source baseline: [d38aa819af86](https://github.com/AaryanK/DragonZpyder/tree/d38aa819af869c3b4f5d979939441b711324d3e5). This describes inspected entrypoints and links to adjacent files; it does not supersede [AGENTS](../../AGENTS.md), [V4](../universal-harness-v4.md), or [ownership](../platform-ownership.md).
 
 ## 1. Process and trust boundaries
@@ -101,6 +103,41 @@ Production reuses `OPENROUTER_API_KEY`; no new voice feature variable or dedicat
 ### Voice failure handling
 
 OpenRouter voice distinguishes unsubmitted transcription failure, unconfirmed canonical execution and committed answer with failed playback. The browser pauses utterance admission during agent execution/playback and after uncertain failure, preserves chat results and never automatically replays a paid turn. Speaker mute controls the Web Audio gain; original orb rendering remains unchanged. Automatic barge-in is temporarily disabled to avoid echo-triggered requests. Sanitized server phase/status logs support production diagnosis without logging audio, transcripts, credentials or provider response bodies.
+
+## Native personal memory
+
+The authenticated first-party memory API stores exact user-entered records in the existing agent PostgreSQL database. The web memory dialog separately asks whether a saved record may be recalled in future personal chats. Only consented records are searched by the supervisor's bounded, live-authorized read tool. No model tool can write or delete memory; no Mem0 extraction or additional inference provider is required. Removal affects the memory store, not historical chat content. Schema readiness fails closed independently of ordinary chat.
+
+## Operator console
+
+The existing web/main.py admin_route enforces identity allowlist before admin_operations; native session required for new panels. Fixed read-only provider adapters return bounded deployment, edge request aggregate, GitHub and Langfuse metadata. React admin.jsx loads a selected tab on demand. See OBSERVABILITY.md for credentials and limitations. No new user-data or mutation authority; live validation pending.
+
+Admin product activity: Web native identity check → fixed /internal/admin/activity request using existing independent reporting bearer → bounded read-only native aggregate SELECTs plus configuration signals. No user payload, identity database access or mutation. Usage summary provides UTC daily latency and spend aggregates.
+
+Resource metrics and historical HTTP traffic: admin Web adapters resolve project-scoped service names and request bounded Railway samples; React shows summary, time-series and status/latency tables. Provider retention/availability is explicit. No mutation or user payload.
+
+
+### Admin account analytics
+
+The native admin activity report reads aggregate account states, native signup counts and unexpired session counts using the existing restricted identity database role in a read-only transaction, excluding operator test identities. Distinct request owners are counted across the selected interval, not by summing daily counts. Sessions are not devices or online presence; device/country/referral data are not provided by these stores. No new grants or credentials. CI and live data verification pending.
+
+
+### Recent client distribution
+
+Recent traffic now projects Railway clientUa to coarse device, OS and browser/client counts for the bounded deployment request sample. Unknown or ambiguous UA is explicitly classified; no raw UA or IP is emitted or stored. Request counts are not device or user counts. No country lookup or acquisition tracking; Railway edge region is not visitor country. Source field documented at https://docs.railway.com/cli/logs; credential-backed provider verification pending.
+
+
+### Runtime configuration control
+
+Admin Configuration compares reviewed source gate names with API/Web process state and Railway desired-state projection for API/Web/Worker. Existing admin token authenticates API read; native allowlist and same-origin CSRF protect a narrow API-only Railway upsert of web search, fetch, and native chat memory recall. Default-on memory recall retains existing consent and saved-memory management; no permission or budget bypass, no secret or arbitrary variable editor. Railway accepts desired state, not proof of rollout; process SHA and flags refreshed separately. Audit records go to server logs, not an immutable audit ledger. Worker live state and exhaustive repo-wide capability inventory remain pending. Existing project tokens are required on Web; no token creation or live configuration change performed.
+
+
+### Operations overview and inventory
+
+Add a first-page coverage overview with independent provider checks, GitHub develop tracked-tree inventory with filtering and pagination, optional deployed commit metadata, runtime API literal gate references, bounded campaign tags and optional local MMDB country lookup. Countries are coarse estimates from Railway edge logs, no external IP lookup or raw IP response; requires separately provisioned licensed MMDB path. No data mutation or paid inference by overview. Provider metadata is best effort and not proof of health. Source inventory is not exhaustive behavioral proof. CI and live checks pending.
+
+
+Expand historic and recent HTTP analytics to selected public services in both DragonZpyder and Operly; fixed project/service allowlist, no arbitrary provider targets. Overview checks history separately for each. Tests cover rejection of unknown project and private service selections. Production verification pending.
 
 ### Canonical browser identity entry
 

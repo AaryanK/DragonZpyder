@@ -1,5 +1,102 @@
 # Codebase change records
 
+## 2026-11-28 — P0 durable workspace and accounting integrity
+
+- `api/agent_platform/native_workflows.py`: Capture the authorized virtual workspace from the scheduling tool's injected graph state; store a bounded canonical snapshot using existing encrypted artifact storage with independent byte readback and immutable plan digest. Restore workspace into distinct phase threads; transfer snapshots of dependencies; fail closed on missing, conflicting or unverified required reads/outputs. Direct API callers cannot supply a workspace snapshot. Snapshots are owner-scoped generated JSON artifacts under separate run identities, not final deliverables. Existing plan digests remain compatible when optional fields are absent. No extra scheduler or flags.
+- `api/agent_platform/tool_outcomes.py`: Classify native filesystem missing/denied receipts as failed rather than successful transport.
+- `api/main.py`: Settle paid provider responses before validating response shape; log unresolved settlements and fixed admission categories with private accounting totals.
+- `api/agent_platform/gateway_parent_budget.py`: Read-only parent ceiling, outstanding reservation, settled spend and unknown-hold count diagnostics. Do not release unknown holds or change approved caps.
+- `api/tests/test_native_workflows_postgres.py`: Regression for chat-created virtual file -> scheduling tool -> persisted workspace snapshot -> separate phase checkpoint and exact recovery.
+- `api/tests/test_native_harness_extensions.py`: Bounded workspace path/size checks and read receipt acceptance regression.
+- `api/agent_platform/gateway_parent_budget.py`, `api/main.py`: On a parent ceiling rejection, reconcile up to 16 outstanding reservations against trusted gateway-owned usage rows, with at most four read-only provider generation metadata lookups; release only authoritative matching costs under atomic settlement, then retry admission once before any inference dispatch. No background polling or replay. Preserve generation identity before response-shape validation.
+- `api/tests/test_gateway_parent_budget.py`: Offline tests for trusted-cost reconciliation, matching generation IDs and unresolved holds.
+- Fix snapshot serialization for current string-valued FileData and legacy list-valued checkpoints; earlier CI passed the corrected workspace handoff.
+- `api/agent_platform/gateway_parent_budget.py`, `api/main.py`: Derive tighter model-aware price ceilings from a five-minute trusted OpenRouter catalog; apply the same limits to the provider request and reserve conservatively against byte count. Fall back to existing broad caps when pricing is missing, malformed or includes separate non-text charges. Existing global and objective spending ceilings are unchanged.
+- `api/agent_platform/first_party_chat.py`, `api/agent_platform/native_workflows.py`: Admit a stable owner/request-scoped objective budget before the foreground model call; reuse for all specialists and scheduled phases. New plans require each phase to declare a published deliverable or an exact expected answer. Require actual read/import evidence for declared inputs and durable readback for named output artifacts. Distinguish machine-checkable acceptance from semantic truth; `objective_verified` remains false absent an independent content oracle. Existing plan digests remain compatible.
+- Capture original-run published artifacts alongside selected attachments; pin exact owner-scoped file identities and digests. Reject absent/ambiguous input filenames and verify receipts before advancing. Original workspace reads must precede modifications. No new flags, scheduler, database or agent framework.
+- `api/agent_platform/harness.py`: Explain the actual scheduling and deliverable contract to the model.
+- `api/agent_platform/first_party_chat.py`: Bind the foreground run to the stable parent budget before model dispatch.
+- `api/tests/test_fastapi_gateway.py`: Assert that actual upstream provider caps match the model-aware reservation policy.
+- `api/tests/test_native_workflows_postgres.py`: Exercise the real schedule persistence path with stubbed Hatchet and budget dispatch; check the origin artifact and workspace input handoff, single budget identity and restart recovery.
+- Extend existing tests for shared objective identity, acceptance requirements, original-version and artifact input receipts, and provider-enforced model pricing. New revision requires CI and production qualification. Historical unknown holds without authoritative evidence remain held; semantic content accuracy is not automatically guaranteed.
+
+
+## 2026-11-27 — cross-project traffic
+
+- `web/main.py`: Expand historic and recent HTTP analytics to selected public services in both DragonZpyder and Operly; fixed project/service allowlist, no arbitrary provider targets. Overview checks history separately for each. Tests cover rejection of unknown project and private service selections. Production verification pending.
+- `web/frontend/src/admin.jsx`: Project and public service selectors for traffic panels.
+- `web/tests/test_admin_protection.py`: Verify rejection of unsupported project/service pairs.
+
+
+## 2026-11-27 — operations overview and inventory
+
+- `web/main.py`: Add a first-page coverage overview with independent provider checks, GitHub develop tracked-tree inventory with filtering and pagination, optional deployed commit metadata, runtime API literal gate references, bounded campaign tags and optional local MMDB country lookup. Countries are coarse estimates from Railway edge logs, no external IP lookup or raw IP response; requires separately provisioned licensed MMDB path. No data mutation or paid inference by overview. Provider metadata is best effort and not proof of health. Source inventory is not exhaustive behavioral proof. CI and live checks pending.
+- `web/frontend/src/admin.jsx`: Overview, repository search, deployment SHA metadata, country/UTM distributions and discovered API gate references.
+- `web/frontend/src/admin.css`: Responsive operations sidebar and bounded table presentation.
+- `web/requirements.txt`: Add MaxMind DB reader dependency; no dataset downloaded by build.
+- `api/main.py`: Static source literal gate inventory, runtime values projected only to on/off/unset/other; no source text or secret values.
+- `web/tests/test_admin_protection.py`: Country/campaign aggregation and sensitive input suppression tests.
+- `api/tests/test_usage_audit.py`: Source gate classification and secret exclusion tests.
+
+
+## 2026-11-27 — runtime configuration console
+
+- `api/main.py`: Restricted service-bearer runtime gate and dependency presence report; no secret values.
+- `api/agent_platform/first_party_chat.py`: Default-on native chat recall gate preserving consent and account memory management.
+- `web/main.py`: Admin Configuration compares reviewed source gate names with API/Web process state and Railway desired-state projection for API/Web/Worker. Existing admin token authenticates API read; native allowlist and same-origin CSRF protect a narrow API-only Railway upsert of web search, fetch, and native chat memory recall. Default-on memory recall retains existing consent and saved-memory management; no permission or budget bypass, no secret or arbitrary variable editor. Railway accepts desired state, not proof of rollout; process SHA and flags refreshed separately. Audit records go to server logs, not an immutable audit ledger. Worker live state and exhaustive repo-wide capability inventory remain pending. Existing project tokens are required on Web; no token creation or live configuration change performed. Correct Railway service inventory join by service ID.
+- `web/frontend/src/admin.jsx`: Configuration tab with desired/live states and explicit confirmation controls.
+- `api/tests/test_usage_audit.py`: Verify authenticated config response and secret redaction.
+- `web/tests/test_admin_protection.py`: Verify native CSRF, fixed mutation scope and missing credential behavior. CI pending.
+
+
+## 2026-11-27 — coarse client analytics
+
+- `web/main.py`: Recent traffic now projects Railway clientUa to coarse device, OS and browser/client counts for the bounded deployment request sample. Unknown or ambiguous UA is explicitly classified; no raw UA or IP is emitted or stored. Request counts are not device or user counts. No country lookup or acquisition tracking; Railway edge region is not visitor country. Source field documented at https://docs.railway.com/cli/logs; credential-backed provider verification pending.
+- `web/frontend/src/admin.jsx`: Display device classes, OS and browser/client distribution with explicit request sample caveats.
+- `web/tests/test_admin_protection.py`: Test bounded client classification and no raw user-agent leakage. CI pending.
+
+
+## 2026-11-27 — account and session analytics
+
+- `api/main.py`: The native admin activity report reads aggregate account states, native signup counts and unexpired session counts using the existing restricted identity database role in a read-only transaction, excluding operator test identities. Distinct request owners are counted across the selected interval, not by summing daily counts. Sessions are not devices or online presence; device/country/referral data are not provided by these stores. No new grants or credentials. CI and live data verification pending.
+- `web/frontend/src/admin.jsx`: Show registered/active/pending/disabled identity counts, native signups, unexpired sessions, distinct holders and request owners with explicit coverage limitations.
+- `api/tests/test_usage_audit.py`: Test read-only aggregate contract, test-account exclusion and unavailable response redaction. CI pending.
+
+
+## 2026-11-27 — historical traffic and resources
+
+- `web/main.py`: Fixed Railway project/service name and metric queries with 1/7/30-day windows, capped numeric projection, resource summaries and independent Web/API HTTP metric reports. Read-only provider calls; credential-backed verification pending.
+- `web/frontend/src/admin.jsx`: Add resource and historical traffic panels with service selection, SVG charts and explicit provider coverage. CI pending.
+- `web/frontend/src/admin.css`: Style responsive time-series and metric panels. CI pending.
+- `web/tests/test_admin_protection.py`: Test numeric metric projection, service scope and discarded extra/nonfinite provider fields. CI pending.
+
+## 2026-11-27 — product analytics and operations refinement
+
+- `api/main.py`: Add independent admin-bearer-only native activity counts, runtime initialization and configuration indicators using static read-only aggregate SELECTs with per-source timeouts; no content or identity privilege expansion. CI pending.
+- `api/usage_ledger.py`: Add UTC daily count/failure/cost/token/p95 summaries under existing filters; unknown cost remains null. CI pending.
+- `api/tests/test_usage_audit.py`: Assert distinct bearer/method/date restrictions for activity endpoint using stubbed report. CI pending.
+- `web/main.py`: Require stable authenticated native subject for operations, log pseudonymous actor, reuse existing Web Langfuse keys, validate trace filters/cursors and proxy activity using existing independent admin token. CI pending.
+- `web/frontend/src/admin.jsx`: Add activity tab, daily usage charts, trace search and pagination; label initialized/configured separately from real execution. CI pending.
+- `web/tests/test_admin_protection.py`: Model valid native identity subject and test activity token handling/period bounds. CI pending.
+
+## 2026-11-27 — operations control center
+
+- `web/main.py`: Extend protected admin route with native-session-only, fixed provider read adapters for Railway inventory, bounded web edge samples, GitHub and Langfuse metadata. No raw paths, IPs, provider secrets or user content are returned; configuration and production verification pending.
+- `web/frontend/src/admin.jsx`: Preserve usage and add lazy infrastructure, traffic, engineering and trace panels, explicit source failures and timestamps; no mutations or invented values. Build and UI validation pending.
+- `web/frontend/src/admin.css`: Responsive navigation, table and distribution presentation for new admin panels; accessibility and visual validation pending.
+- `web/tests/test_admin_protection.py`: Add native-only authorization, invalid source, traffic data minimization and provider-response projection regressions using mocked upstreams. CI pending.
+
+
+## 2026-11-27 — expiring engineering acceptance identity
+
+- `api/tests/test_identity_operator_test_postgres.py`: Generate disposable passwords at runtime so fixtures pass the existing secret scanner. Real PostgreSQL CI for the initial revision passed; final revision remains subject to CI. No actual test credentials committed.
+
+- `api/identity/schema_operator_test_manual.sql`: Add explicit operator-only provisioning for a separate test origin, reserved .invalid identifiers and at most eight-hour expiry enforced by restrictive RLS; preserve imported activation receipts, no Google proof or workspace mapping fabricated. Manual deployment only; real PostgreSQL CI pending.
+- `api/identity/http_bridge.py`: Reject effective API grants that could provision test users or extend test expiry; optional catalog checks preserve databases without the migration. Existing password/session/CSRF authorization unchanged. Seventeen local identity regressions passed; real PostgreSQL CI pending.
+- `api/tests/test_identity_operator_test_postgres.py`: Use disposable PostgreSQL to verify password login, wrong-password/CSRF denial, live-cookie expiry, role denial, forbidden provider attachment and imported-account activation fence. Local PostgreSQL sockets unavailable; CI required before production migration.
+- `.github/workflows/dragonzpyder-api.yml`: Run the transactional operator identity fixture before the existing disposable identity integration sequence; no live credentials or paid calls.
+- `scripts/production_acceptance_probe.ts`: Reuse the private Railway Function for ordinary authenticated fixed-case prompts and full request-ledger readback, with explicit opt-in payloads and no automatic retry. Credentials/cookies never logged; runtime capabilities are not accepted as outcome proof. Production tests pending.
+
 For each implementation change, add a new bullet beginning with the exact repository-relative path in backticks, followed by a colon and a substantive explanation. Include changed behavior or why behavior is unchanged, affected callers/dependencies, constraints, tests/evidence and unresolved limitations. Record both paths for a rename; describe removals. Do not edit old entries to make a new change appear covered. Update file inventory, local guides and execution flows alongside this record. Documentation-only edits need no records.
 
 ## 2026-11-27 — Bounded source reading
@@ -357,6 +454,32 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 
 - `apps/sandbox_runner/server.mjs`: Use a copied Python interpreter in the trusted venv, reject stale symlink templates, check unprivileged parent directory traversal with fixed phase codes. Preserve root ownership, offline seccomp, UID drop and scope checks. Railway signed allocation still failed exit 73 on ab7ec4c, cleanup confirmed; CI/live acceptance pending.
 - `apps/sandbox_runner/README.md`: Record observed failure and repair hypothesis.
+
+## 2026-11-27 — consented native personal memory
+
+- `api/agent_platform/memory.py`: Native exact PostgreSQL memory store with explicit user consent, bounded per-owner capacity, idempotent save, owner-scoped list/delete and recall-only search. Mem0 remains optional; no paid extraction or automatic writes. Offline/live acceptance pending.
+- `api/agent_platform/first_party_chat.py`: Authenticated CSRF-protected memory endpoints, bind read-only recall to current owner only where explicit record consent exists; reauthorize each read. No external MCP or voice authority expansion.
+- `api/agent_platform/harness.py`: Add bounded supervisor-only personal memory read tool; do not grant model write/delete authority.
+- `api/main.py`: Prepare additive memory schema at startup; fail closed for memory without blocking chat.
+- `api/tests/test_memory_database_reuse.py`: Cover explicit consent, scoped queries and revoked authorization. CI pending.
+- `web/frontend/src/PersonalTemplate.jsx`: Explicit memory management dialog with user-entered content, recall consent, owner-scoped list/save/remove, CSRF and visible errors. Browser acceptance pending; Android native UI unchanged.
+
+
+## 2026-11-28 — native durable production budget admission
+
+- `api/agent_platform/gateway_parent_budget.py`: Allow the existing atomic budget store in production only when the existing native durable and parallel gateway rollout gates are set. Keep staging policy unchanged, require configured shared PostgreSQL, and fail closed in unknown environments. No new flag or scheduler.
+- `api/main.py`: Revalidate the existing non-resetting provider hard cap before each parent-funded inference dispatch; parent reservations, price ceilings, authentication and uncertain-cost holds remain unchanged. No higher provider ceiling authorized. Update readiness wording to cover both environments.
+- `api/tests/test_gateway_parent_budget.py`: Add environment admission matrix including disabled and unknown environments. Offline CI and live production acceptance pending; no configuration or paid inference changed by this PR.
+
+- `api/tests/test_fastapi_gateway.py`: Supply a synthetic non-resetting provider key-cap response in the existing authenticated reservation route test. Exercise the real cap parser before reservation, without external network or paid inference; fixes the stale fixture exposed by the new dispatch check.
+
+
+## 2026-11-28 — separate approved production key allowance from staging
+
+- `api/agent_platform/key_budget.py`: Keep the staging default at $0.50, and permit the operator-approved $3 non-resetting key limit for production parent jobs only; missing, resetting, exhausted and excessive provider caps remain denied. No credential changes.
+- `api/main.py`: Use the production-aware key ceiling at authenticated parent creation and paid parent dispatch. Preserve the existing $0.50 per-objective maximum, atomic reservations, pricing ceilings, authentication, and independent staging checks. Log only the categorical denial reason.
+- `api/tests/test_key_budget.py`: Exercise production $3, excessive, resetting, depleted and missing cap cases, plus staging isolation.
+- `api/tests/test_fastapi_gateway.py`: Exercise the authenticated reservation/settlement route with synthetic staging-default and production key-cap responses. No provider calls in tests. CI and live workflow acceptance pending.
 
 ## 2026-11-27 — canonical account access and restrained frontend
 

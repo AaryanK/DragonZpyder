@@ -1,6 +1,7 @@
 """Contract checks for the migrated DragonZpyder internal API."""
 import os
 import sys
+import pytest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -44,7 +45,8 @@ def test_no_browser_credentials_and_route_aliases(monkeypatch):
 
 
 
-def test_parallel_inference_parent_is_reserved_and_settled_at_real_gateway_route(monkeypatch):
+@pytest.mark.parametrize(('environment','provider_limit'), [('', '0.50'), ('production', '3.00')])
+def test_parallel_inference_parent_is_reserved_and_settled_at_real_gateway_route(monkeypatch, environment, provider_limit):
     """No paid provider; exercise authenticated FastAPI request to reservation."""
     import json
     from uuid import uuid4
@@ -57,7 +59,7 @@ def test_parallel_inference_parent_is_reserved_and_settled_at_real_gateway_route
     monkeypatch.setenv("DRAGONZPYDER_RUNTIME_ALLOWED_MODELS","openai/gpt-oss-120b")
     monkeypatch.delenv("DRAGONZPYDER_AGENT_PAID_TEST_MAX_KEY_LIMIT_USD",raising=False)
     monkeypatch.delenv("DRAGONZPYDER_STAGING_PAID_TEST_CAP_USD",raising=False)
-    monkeypatch.delenv("RAILWAY_ENVIRONMENT_NAME",raising=False)
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME",environment)
 
     class Ledger:
         available=True
@@ -68,6 +70,8 @@ def test_parallel_inference_parent_is_reserved_and_settled_at_real_gateway_route
     monkeypatch.setattr(main,"ledger",Ledger())
 
     calls=[]
+    monkeypatch.setattr(main.parent_budget,"_catalog",None)
+    monkeypatch.setattr(main.parent_budget,"_catalog_at",0.0)
     class Store:
         async def reserve(self,**kwargs):
             calls.append(("reserve",kwargs))
@@ -86,13 +90,31 @@ def test_parallel_inference_parent_is_reserved_and_settled_at_real_gateway_route
                 "usage":{"prompt_tokens":5,"completion_tokens":4,"cost":0.000003}}
     async def fake_post(*args,**kwargs):
         assert kwargs["json"]["provider"]["max_price"]=={
-            "prompt":1.0,"completion":4.0}
+            "prompt":0.52,"completion":0.76}
         assert kwargs["json"]["usage"]=={"include":True}
         assert calls and calls[0][0]=="reserve"
         return Upstream()
 
     with TestClient(main.app) as client:
         monkeypatch.setattr(main.app.state.http,"post",fake_post)
+        # Exercise real cap validation with a synthetic provider response.
+        class CapResponse:
+            status_code=200
+            def json(self):
+                return {"data":{"limit":provider_limit,"limit_remaining":"0.40","limit_reset":None}}
+        async def fake_get(url, **kwargs):
+            if url=="https://openrouter.ai/api/v1/models":
+                class Catalog:
+                    status_code=200
+                    content=b"offline catalog"
+                    def json(self):
+                        return {"data":[{"id":"openai/gpt-oss-120b","pricing":{
+                            "prompt":"0.00000026","completion":"0.00000038"}}]}
+                return Catalog()
+            assert url=="https://openrouter.ai/api/v1/key"
+            return CapResponse()
+        monkeypatch.setenv("OPENROUTER_API_KEY","synthetic-key-for-offline-tests-only")
+        monkeypatch.setattr(main.app.state.http,"get",fake_get)
         job=str(uuid4())
         headers={"Authorization":"Bearer "+token,
                  "Content-Type":"application/json",
