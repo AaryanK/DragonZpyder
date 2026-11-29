@@ -135,3 +135,33 @@ def test_revision_renderer_produces_real_supported_format(kind,spec):
     raw=render_document(kind,spec)
     validate_generated_format("edited."+kind,MIME[kind],raw)
     assert len(raw)>100
+
+
+def test_pdf_unicode_typography_and_long_document_blocks():
+    from pathlib import Path
+    from pypdf import PdfReader
+    from agent_platform.artifact_formats import PdfGlyphUnsupported
+    if not Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf").is_file():
+        pytest.skip("DejaVu installed in the API container")
+    text = "Prime Minister\u202fBalen\u2011Shah — Nepal"
+    data = render_document("pdf", {"title":"Report","paragraphs":[text,"word "*3500]})
+    extracted = PdfReader(BytesIO(data)).pages[0].extract_text()
+    # ReportLab may normalize whitespace while preserving visible typography.
+    assert "Balen\u2011Shah" in extracted and "Nepal" in extracted
+    with pytest.raises(PdfGlyphUnsupported):
+        render_document("pdf", {"paragraphs":["\U0010ffff"]})
+
+
+def test_local_arithmetic_formulas_and_indirect_cycles():
+    from openpyxl import load_workbook
+    data = render_document("xlsx", {"rows":[[120,90],[155,105]],
+                          "formulas":{"C1":"=A1-B1","D1":"=C1/A1","C2":"=A2-B2",
+                                      "D2":"=(A2-A1)/A1","C3":"=SUM(C1:C2)"}})
+    ws = load_workbook(BytesIO(data)).active
+    assert ws["D2"].value == "=(A2-A1)/A1"
+    assert ws["C3"].value == "=SUM(C1:C2)"
+    for formulas in ({"A1":"=B1","B1":"=A1"}, {"A1":"=A1+1"},
+                     {"A1":"=WEBSERVICE(\"https://example.com\")"}, {"A1":"=ZZ1+1"},
+                     {"A1":"=B1**2"}):
+        with pytest.raises(ValueError):
+            render_document("xlsx", {"rows":[[1,2]],"formulas":formulas})
