@@ -178,7 +178,7 @@ export function PersonalTemplate() {
         <PersonalMemoryPanel />
       </div>
       <div className="sidebar-label">Chats</div>
-      <nav className="conversation-list" id="conversation-list" aria-label="Recent conversations"></nav>
+      <ConversationList/>
       <div className="sidebar-spacer"></div>
       <WorkspaceHub />
       <button className="side-action dz-mobile-commands" type="button" onClick={() => { document.getElementById("close-sidebar")?.click(); window.dispatchEvent(new Event("dragonzpyder:command-open")); }}><span className="dz-footer-icon"><UiIcon name="search"/></span><span>Commands</span></button>
@@ -316,4 +316,31 @@ export function mountExecutionProgress(parent,prompt){
       publish({finished:true,endedAt:performance.now(),model:typeof result?.model_route==="string"?result.model_route.slice(0,100):"",phase:error?"Execution outcome not confirmed":result?.status==="completed"?"Execution returned":result?.status==="incomplete"?"Execution incomplete":"Execution ended"});
     }
   };
+}
+
+
+const conversationListeners=new Set();
+let conversationSnapshot={items:[],selected:null,archived:false,status:"loading",query:"",open:null};
+export function publishConversationList(snapshot){
+  conversationSnapshot={...snapshot,items:[...snapshot.items]};
+  conversationListeners.forEach(fn=>fn());
+}
+function ConversationList(){
+  const data=React.useSyncExternalStore(fn=>{conversationListeners.add(fn);return()=>conversationListeners.delete(fn);},()=>conversationSnapshot);
+  const filtered=data.items.filter(x=>(x.title||"Conversation").toLocaleLowerCase().includes(data.query));
+  const now=new Date();const today=new Date(now.getFullYear(),now.getMonth(),now.getDate());
+  function group(item){
+    const date=new Date(item.updated_at||item.created_at||"");
+    if(!Number.isFinite(date.getTime()))return "Conversations";
+    const days=Math.round((today-new Date(date.getFullYear(),date.getMonth(),date.getDate()))/86400000);
+    return days<=0?"Today":days===1?"Yesterday":days<7?"Previous 7 days":"Earlier";
+  }
+  const empty=!data.items.length?({unavailable:"Conversation history is unavailable while the runtime is offline.",error:"Could not load conversations. Try refreshing.",loading:"Loading conversations…"}[data.status]||"No conversations yet"):!filtered.length?"No matching conversations":"";
+  return <nav className="conversation-list" id="conversation-list" aria-label="Recent conversations">
+    {empty&&<p className="conversation-empty" role="status">{empty}</p>}
+    {filtered.map((item,i)=><React.Fragment key={(item.archived?"archive:":"native:")+item.id}>
+      {(i===0||group(filtered[i-1])!==group(item))&&<div className="dz-conversation-group">{group(item)}</div>}
+      <button type="button" className={"conversation-button"+(item.id===data.selected&&Boolean(item.archived)===data.archived?" active":"")} aria-current={item.id===data.selected&&Boolean(item.archived)===data.archived?"page":undefined} title={(item.archived?"Archive · ":"")+(item.title||"Conversation")} onClick={()=>data.open?.(item.id,{archived:Boolean(item.archived)})}>{item.archived?"Archive · ":""}{item.title||"Conversation"}</button>
+    </React.Fragment>)}
+  </nav>;
 }
