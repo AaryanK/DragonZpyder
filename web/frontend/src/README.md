@@ -87,3 +87,5 @@ PersonalTemplate and app.js expose advertised native capabilities and fixed test
 ### Operator acceptance lab
 
 `admin.jsx` selects the native-admin-only `/tests` route and renders the 2,400 generated synthetic cases. Explicit start, configurable bounded concurrency, public SSE evidence, request-ledger reconciliation and JSONL export use the existing Personal chat API. Browser session only; no automatic execution on load or retries. Production acceptance pending.
+
+The acceptance lab interleaves case families in All mode: the first 12 cases contain one of each family, and the batch preview shows exactly how many cases of each family will be selected. Single-family filters retain ascending case order.
