@@ -89,7 +89,7 @@ _FILE_LIST_ENTRY = re.compile(
     + r"))(?=\*\*|\x60|\s*(?:—|–|:|$))", re.I)
 _FORMAT_WORD = r"(?:" + _ARTIFACT_FORMATS + r"|word document|excel workbook|powerpoint presentation)"
 _MODIFIERS = r"(?:(?:a|an|me|the|new|actual|real|professional|professionally|well|well-formatted|formatted|downloadable|editable)\s+){0,6}"
-_DIRECT_FORMAT = re.compile(_PREFIX + _CREATE + r"\s+" + _MODIFIERS + r"(" + _FORMAT_WORD + r")\b", re.I)
+_DIRECT_FORMAT = re.compile(_PREFIX + _CREATE + r"(?:\s+and\s+" + _CREATE + r")?\s+" + _MODIFIERS + r"(" + _FORMAT_WORD + r")\b", re.I)
 _CONVERSION_FORMAT = re.compile(r"\b(?:into|as|to|in)\s+" + _MODIFIERS + r"(" + _FORMAT_WORD + r")\b", re.I)
 
 
@@ -112,6 +112,16 @@ def explicit_artifact_requirements(prompt: str) -> list[dict[str, str]]:
                     names.append(name)
         if names:
             return [{"filename": name} for name in names[:30]]
+    # Explicit inline filenames in a bounded "files named ..." or
+    # "PDF named ..." clause. Do not treat arbitrary format mentions as output.
+    named = re.search(r"\b(?:files?|" + _FORMAT_WORD + r")\s+named\s+([^\n;!?]{1,500})", prompt[:1000], re.I)
+    if named:
+        names = re.findall(r"(?<![\w/])([A-Za-z0-9][A-Za-z0-9_-]{0,127}\.(?:" + _ARTIFACT_FORMATS + r"))\b", named.group(1), re.I)
+        # Only the leading comma/and-delimited list, not later prose.
+        leading = re.match(r"\s*[A-Za-z0-9][A-Za-z0-9_-]*\.(?:" + _ARTIFACT_FORMATS + r")(?:\s*(?:,\s*(?:and\s+)?|\s+and\s+)[A-Za-z0-9][A-Za-z0-9_-]*\.(?:" + _ARTIFACT_FORMATS + r"))*", named.group(1), re.I)
+        if leading and not re.search(r"\b(?:not|never|without|instead of)\b", prompt[:named.start()], re.I):
+            names = re.findall(r"([A-Za-z0-9][A-Za-z0-9_-]*\.(?:" + _ARTIFACT_FORMATS + r"))\b", leading.group(0), re.I)
+            return [{"filename": name} for name in dict.fromkeys(names[:30])]
     clause = re.split(r"[.!?\n]", prompt, maxsplit=1)[0]
     if re.search(r"\b(?:not|never|without|instead of)\b", clause, re.I):
         return []
@@ -120,6 +130,42 @@ def explicit_artifact_requirements(prompt: str) -> list[dict[str, str]]:
         return []
     kind = match.group(1).lower()
     return [{"format": _FORMAT_ALIASES.get(kind, kind)}]
+
+
+def explicit_structure_requirements(prompt: str, kind: str) -> dict[str, int]:
+    """Limited positive structural constraints, not semantic verification."""
+    if not explicit_artifact_requirements(prompt):
+        return {}
+    # Negative or qualified requirements are intentionally not inferred.
+    if re.search(r"\b(?:no|without|optional|instead of)\s+(?:a\s+)?(?:native\s+|real\s+)?(?:tables?|charts?|slides?)\b", prompt, re.I):
+        return {}
+    out = {}
+    if kind in {"pdf", "docx"} and re.search(r"\b(?:real|numeric|structured|a|one)\s+table\b|\ba table in PDF/Word\b", prompt, re.I):
+        out["table_sections_requested" if kind == "pdf" else "tables"] = 1
+    if kind == "pptx":
+        if re.search(r"\bnative charts?\b", prompt, re.I):
+            out["charts"] = 1
+        m = re.search(r"\b(?:at least\s+)?(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:widescreen\s+)?slides\b", prompt, re.I)
+        if m:
+            token = m.group(1).lower()
+            words = dict(zip("one two three four five six seven eight nine ten".split(), range(1, 11)))
+            out["slides"] = int(token) if token.isdigit() else words[token]
+    return out
+
+
+def structural_delivery_evidence(prompt, requirements, files, quality_receipts):
+    missing = []
+    for requirement in requirements:
+        kind = requirement.get("format") or requirement.get("filename", "").rsplit(".", 1)[-1].lower()
+        criteria = explicit_structure_requirements(prompt, kind)
+        if not criteria:
+            continue
+        candidates = [f for f in files if artifact_matches(requirement, f)]
+        if not any(all(type(quality_receipts.get(f["id"], {}).get(metric)) is int
+                       and quality_receipts[f["id"]][metric] >= target
+                       for metric, target in criteria.items()) for f in candidates):
+            missing.append({"requirement": requirement, "criteria": criteria})
+    return missing
 
 
 def artifact_matches(requirement: dict[str, str], file: dict) -> bool:
