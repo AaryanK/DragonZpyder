@@ -432,14 +432,46 @@ async def chat_stream(payload: ChatInput, request: Request):
             pass
     def encode(event):
         return "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
+    seen_artifacts = set()
+    async def observe_artifacts(once=False):
+        # Independent read-only observer for this authenticated owner's run.
+        from . import artifacts
+        if not artifacts.enabled():
+            return
+        while True:
+            try:
+                async with _conversation_db() as db:
+                    rows = await db.fetch("""SELECT id FROM dz_agent_artifacts
+                        WHERE owner_id=$1 AND run_id=$2 AND direction='generated'
+                        AND storage_state='ready' ORDER BY created_at,id LIMIT 100""",
+                        user, payload.request_id)
+                    for row in rows:
+                        fid = row["id"]
+                        if fid in seen_artifacts:
+                            continue
+                        try:
+                            info, _ = await artifacts.get(db, owner=user, file_id=fid)
+                        except Exception:
+                            emit({"type":"artifact_status","id":str(fid),"status":"readback_unconfirmed"})
+                        else:
+                            seen_artifacts.add(fid)
+                            emit({"type":"artifact_status","artifact":info,"status":"integrity_verified"})
+            except Exception:
+                pass
+            if once:
+                return
+            await asyncio.sleep(2)
+
     async def events():
         task = asyncio.create_task(_chat_owned(payload, request, user, emit))
+        observer = asyncio.create_task(observe_artifacts())
         tasks = getattr(request.app.state, "native_stream_tasks", None)
         if tasks is None:
             tasks = set()
             request.app.state.native_stream_tasks = tasks
         tasks.add(task)
         def cleanup(done):
+            observer.cancel()
             tasks.discard(done)
             if not done.cancelled():
                 done.exception()
@@ -462,6 +494,14 @@ async def chat_stream(payload: ChatInput, request: Request):
         except (Exception, asyncio.CancelledError):
             yield encode({"type":"error","message":"Request outcome unconfirmed; check request status"})
         else:
+            if result.get("artifacts"):
+                # Short final pass catches outputs published immediately before completion.
+                try:
+                    await asyncio.wait_for(observe_artifacts(once=True),timeout=8)
+                except asyncio.TimeoutError:
+                    pass
+                while not queue.empty():
+                    yield encode(queue.get_nowait())
             yield encode({"type":"done","response":result})
     return StreamingResponse(events(), media_type="text/event-stream",
                              headers={"Cache-Control":"no-store","X-Accel-Buffering":"no"})
@@ -554,16 +594,45 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
 
 
 async def _stream_agent(agent, inputs, config, emit):
-    # Stream only the root model's public text. Tool payloads, state values,
-    # reasoning blocks, and subordinate graph output never enter SSE events.
+    # Public root text and bounded current-turn tool lifecycle metadata only.
+    # Never stream arguments, tool results, reasoning or subordinate state.
     from langchain_core.messages import AIMessageChunk
     final = None
     step = None
     suppressed = False
+    turn = (inputs.get("messages") or [{}])[0]
+    turn_id = turn.get("id") if isinstance(turn, dict) else None
+    calls = {}
+    settled = set()
+    from time import monotonic
+    import re
     async for mode, value in agent.astream(inputs, config=config,
                                            stream_mode=["messages","values"], subgraphs=False):
         if mode == "values":
             final = value
+            if turn_id:
+                try:
+                    current_turn = _exact_turn_state(value, turn_id, turn.get("content"), require_answer=False)
+                except RuntimeError:
+                    continue
+                for msg in current_turn["messages"]:
+                    if getattr(msg, "type", None) == "ai":
+                        for call in getattr(msg, "tool_calls", []) or []:
+                            cid, name = call.get("id"), call.get("name")
+                            if (not isinstance(cid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", cid)
+                                    or not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", name)
+                                    or cid in calls or len(calls) >= 200):
+                                continue
+                            calls[cid] = (name, monotonic())
+                            emit({"type": "tool_status", "id": cid, "name": name, "status": "dispatched"})
+                    elif getattr(msg, "type", None) == "tool":
+                        cid = getattr(msg, "tool_call_id", None)
+                        if cid in calls and cid not in settled:
+                            settled.add(cid)
+                            name, started = calls[cid]
+                            status = "failed" if getattr(msg, "status", None) == "error" else "returned"
+                            emit({"type": "tool_status", "id": cid, "name": name, "status": status,
+                                  "elapsed_ms": max(0, round((monotonic()-started)*1000))})
             continue
         if mode != "messages":
             continue

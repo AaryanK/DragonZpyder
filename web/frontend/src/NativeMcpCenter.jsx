@@ -46,14 +46,43 @@ function broadcast(ids) {
 function NativeFileLibrary(){
   const [files,setFiles]=useState([]),[query,setQuery]=useState(""),[filter,setFilter]=useState("all"),[loading,setLoading]=useState(true),[error,setError]=useState("");
   const request=useRef(null);
+  const [truncated,setTruncated]=useState(false);
+  const [preview,setPreview]=useState(null),[previewError,setPreviewError]=useState("");
+  const previewRequest=useRef(null);
+  const closePreview=()=>{previewRequest.current?.abort();setPreview(null);setPreviewError("");};
+  useEffect(()=>()=>previewRequest.current?.abort(),[]);
+  const previewFile=async file=>{
+    previewRequest.current?.abort();const c=new AbortController();previewRequest.current=c;
+    setPreview({file,loading:true});setPreviewError("");
+    try{
+      const res=await fetch("/dz/v2/personal/files/"+encodeURIComponent(file.id),{credentials:"same-origin",cache:"no-store",redirect:"error",signal:c.signal});
+      if(!res.ok)throw Error("File readback failed.");
+      const bytes=await res.arrayBuffer();if(bytes.byteLength>10*1024*1024)throw Error("Preview size limit exceeded.");
+      if(typeof file.sha256==="string"&&/^[a-f0-9]{64}$/i.test(file.sha256)){
+        const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
+        if(digest!==file.sha256.toLowerCase())throw Error("File integrity check failed.");
+      }
+      if(!c.signal.aborted)setPreview({file,text:new TextDecoder("utf-8",{fatal:true}).decode(bytes.slice(0,65536)),truncated:bytes.byteLength>65536});
+    }catch(e){if(!c.signal.aborted){setPreview({file});setPreviewError(e.message||"Preview unavailable.");}}
+  };
+  const textPreview=f=>/\.(txt|md|csv|json|py|js|ts|log|yaml|yml|xml|html|css)$/i.test(f.filename);
   const refresh=useCallback(async()=>{
     request.current?.abort();const c=new AbortController();request.current=c;setLoading(true);setError("");
     try{
-      const res=await fetch("/dz/v2/personal/files",{credentials:"same-origin",redirect:"error",cache:"no-store",signal:c.signal,headers:{Accept:"application/json"}});
+      const collected=new Map();let offset=0;
+      setTruncated(false);
+      for(;;){
+      const res=await fetch("/dz/v2/personal/files"+(offset?"?offset="+offset:""),{credentials:"same-origin",redirect:"error",cache:"no-store",signal:c.signal,headers:{Accept:"application/json"}});
       if(!res.ok)throw Error("Files are unavailable right now. Try refreshing.");
       const data=await res.json();
       if(!Array.isArray(data.files))throw Error("The file list could not be read.");
-      if(!c.signal.aborted)setFiles(data.files.filter(f=>typeof f.id==="string"&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(f.id)&&typeof f.filename==="string"&&["generated","upload"].includes(f.direction)));
+      for(const f of data.files.filter(f=>typeof f.id==="string"&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(f.id)&&typeof f.filename==="string"&&["generated","upload"].includes(f.direction)))collected.set(f.id,f);
+      if(data.next_offset==null)break;
+      if(!Number.isInteger(data.next_offset)||data.next_offset<=offset)throw Error("Invalid file pagination.");
+      if(data.next_offset>10000){setTruncated(true);break;}
+      offset=data.next_offset;
+      }
+      if(!c.signal.aborted)setFiles([...collected.values()]);
     }catch(e){if(!c.signal.aborted){setFiles([]);setError(e.message);}}
     finally{if(!c.signal.aborted)setLoading(false);}
   },[]);
@@ -66,10 +95,11 @@ function NativeFileLibrary(){
   const size=n=>!Number.isSafeInteger(n)||n<0?"Size unavailable":n<1024?n+" B":n<1048576?(n/1024).toFixed(1)+" KB":(n/1048576).toFixed(1)+" MB";
   return <div className="dz-center-stack"><div className="dz-center-intro"><h2>Library</h2><p>Files you've uploaded and work DragonZpyder has produced.</p></div>
     <div className="dz-center-search"><UiIcon name="search"/><input type="search" aria-label="Search files" placeholder="Search files" value={query} onChange={e=>setQuery(e.target.value)}/></div>
-    <div className="dz-library-toolbar"><div className="dz-library-filters" role="group" aria-label="File type">{[["all","All files"],["generated","Generated"],["upload","Uploaded"]].map(([value,title])=><button type="button" key={value} aria-pressed={filter===value} onClick={()=>setFilter(value)}>{title}</button>)}</div><label className="dz-library-sort">Sort <select aria-label="Sort files" value={sort} onChange={e=>setSort(e.target.value)}><option value="newest">Newest first</option><option value="name">Name A–Z</option><option value="reverse">Name Z–A</option><option value="size">Largest first</option></select></label><button type="button" className="dz-center-small-button" disabled={loading} onClick={()=>void refresh()}>Refresh files</button></div><p role="status">{!loading&&!error?`${shown.length} of ${files.length} files`:""}</p>
+    <div className="dz-library-toolbar"><div className="dz-library-filters" role="group" aria-label="File type">{[["all","All files"],["generated","Generated"],["upload","Uploaded"]].map(([value,title])=><button type="button" key={value} aria-pressed={filter===value} onClick={()=>setFilter(value)}>{title}</button>)}</div><label className="dz-library-sort">Sort <select aria-label="Sort files" value={sort} onChange={e=>setSort(e.target.value)}><option value="newest">Newest first</option><option value="name">Name A–Z</option><option value="reverse">Name Z–A</option><option value="size">Largest first</option></select></label><button type="button" className="dz-center-small-button" disabled={loading} onClick={()=>void refresh()}>Refresh files</button></div><p role="status">{!loading&&!error?`${shown.length} of ${files.length} files${truncated?" (listing limit reached)":""}`:""}</p>
     {loading&&<p role="status">Loading files…</p>}{error&&<p className="dz-center-error" role="alert">{error}</p>}
     {!loading&&!error&&!shown.length&&<div className="dz-center-empty"><strong>{files.length?"No matching files":"Your library is empty"}</strong><p>{files.length?"Try another search or filter.":"Generated files and uploads will appear here."}</p></div>}
-    {!!shown.length&&<div className="dz-center-list">{shown.slice(currentPage*pageSize,(currentPage+1)*pageSize).map(f=><article className="dz-center-row" key={f.id}><span className="dz-center-provider"><UiIcon name="file"/></span><div className="dz-center-row-body"><strong>{f.filename}</strong><small>{f.direction==="generated"?"Generated":"Uploaded"} · {size(f.size)}</small></div><a className="dz-center-small-button" aria-label={"Download "+f.filename} href={"/dz/v2/personal/files/"+encodeURIComponent(f.id)} download={f.filename}>Download</a></article>)}</div>}
+    {!!shown.length&&<div className="dz-center-list">{shown.slice(currentPage*pageSize,(currentPage+1)*pageSize).map(f=><article className="dz-center-row" key={f.id}><span className="dz-center-provider"><UiIcon name="file"/></span><div className="dz-center-row-body"><strong>{f.filename}</strong><small>{f.direction==="generated"?"Generated":"Uploaded"} · {size(f.size)}</small></div><div className="dz-center-row-actions">{textPreview(f)&&<button type="button" onClick={()=>void previewFile(f)}>Preview</button>}<a className="dz-center-small-button" aria-label={"Download "+f.filename} href={"/dz/v2/personal/files/"+encodeURIComponent(f.id)} download={f.filename}>Download</a></div></article>)}</div>}
+    {preview&&<section className="dz-center-detail" aria-label="File preview"><div className="dz-center-section-header"><h3>{preview.file.filename}</h3><button type="button" onClick={closePreview}>Close preview</button></div>{preview.loading&&<p role="status">Reading file…</p>}{previewError&&<p role="alert">{previewError}</p>}{typeof preview.text==="string"&&<><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:"45vh",overflow:"auto"}}>{preview.text}</pre>{preview.truncated&&<p>First 64 KiB shown. Download the complete file.</p>}</>}</section>}
     {shown.length>pageSize&&<div className="dz-center-row-actions" aria-label="File pages"><button type="button" disabled={currentPage===0} onClick={()=>setPageIndex(currentPage-1)}>Previous</button><span role="status">Page {currentPage+1} of {lastPage+1}</span><button type="button" disabled={currentPage===lastPage} onClick={()=>setPageIndex(currentPage+1)}>Next</button></div>}
   </div>;
 }

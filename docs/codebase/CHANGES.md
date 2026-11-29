@@ -1,5 +1,18 @@
 # Codebase change records
 
+## 2026-11-29 — V3 live execution and Library lifecycle
+
+- `api/agent_platform/first_party_chat.py`: Project bounded tool dispatch/result events from the exact current human turn, without arguments or tool contents; observe authenticated owner/run-scoped ready artifacts through readback and reconcile late outputs before the terminal stream event. The observer is best-effort and is cancelled at task completion. A returned tool is not evidence of objective success; stream events are not yet durably replayable.
+- `api/agent_platform/artifact_http.py`: Include the database creation timestamp in the authenticated paginated file inventory. Existing owner boundary and artifact download integrity checks remain unchanged.
+- `web/app.js`: Present elapsed time, detected requested formats, live tool outcomes and deduplicated downloadable artifact cards; separate integrity verification from objective success. Display reported routing tier rather than guessing a model. Poll the accepted request ledger for at most 30 seconds after stream interruption, without resubmission.
+- `web/ui-v1.css`: Style responsive execution evidence, file checklist and activity rows using existing theme conventions.
+- `web/frontend/src/NativeMcpCenter.jsx`: Follow server pagination with a bounded offset, deduplicate file IDs, sort by actual timestamps, and allow owner-scoped text/code preview with digest validation where available. Preview content is rendered as inert text, not HTML; document editing and binary previews are not included.
+- `web/frontend/src/NativeGoals.jsx`: Refresh visible workflow details and goal listings periodically; retain authoritative state and do not infer wake times.
+- `api/tests/test_first_party_agent_stream.py`: Test current-turn tool lifecycle events, error status and non-disclosure of historical calls or private arguments and results.
+- `web/frontend/tests/native-routing.spec.js`: Test SSE-driven progress and verified artifact deduplication, including an unconfirmed requested format on incomplete execution.
+
+Verification: source changes and regression fixtures committed; CI and production acceptance pending. Persisted event replay, complete workflow wake notifications, editing, full React migration, Android parity and remaining V3 audit findings are separate outstanding work.
+
 ## 2026-11-29 — Frontend V3 remediation and CI correction (PR #212 follow-up)
 
 - `api/agent_platform/first_party_chat.py`: Return the originating conversation title for scheduled goals through an owner-scoped left join; preserve authorization and existing goal state, and avoid inventing objectives for legacy goals. API CI passed for PR #212; production goal readback remains unverified.

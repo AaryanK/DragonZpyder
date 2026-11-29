@@ -49,6 +49,11 @@ function NativeWorkflowActivity(){
     try{const r=await requestWorkflow(id,c.signal);if(r.goal_id!==id)throw Error("Workflow response mismatch.");if(!c.signal.aborted)setDetail(r);}
     catch(e){if(!c.signal.aborted)setError(e.message);}
   }
+  useEffect(()=>{
+    if(!selected)return;
+    const timer=setInterval(()=>{if(document.visibilityState==="visible"&&!lookup.current?.signal.aborted){const c=new AbortController();lookup.current?.abort();lookup.current=c;requestWorkflow(selected,c.signal).then(r=>{if(!c.signal.aborted&&r.goal_id===selected)setDetail(r);}).catch(()=>{});}},15000);
+    return()=>clearInterval(timer);
+  },[selected]);
   async function stop(){
     if(!validId(stopTarget)||busy)return;
     setBusy(true);setNotice("");
@@ -82,7 +87,7 @@ export function NativeGoals(){
     catch(err){if(!c.signal.aborted){setGoals([]);setError(err.message);}}
     finally{if(!c.signal.aborted)setLoading(false);}
   },[]);
-  useEffect(()=>{mounted.current=true;void refresh();return()=>{mounted.current=false;list.current?.abort();lookup.current?.abort();};},[refresh]);
+  useEffect(()=>{mounted.current=true;void refresh();const timer=setInterval(()=>{if(document.visibilityState==="visible")void refresh();},15000);return()=>{mounted.current=false;clearInterval(timer);list.current?.abort();lookup.current?.abort();};},[refresh]);
   async function inspect(id){
     lookup.current?.abort();const c=new AbortController();lookup.current=c;
     setSelected(id);setDetail(null);setError("");

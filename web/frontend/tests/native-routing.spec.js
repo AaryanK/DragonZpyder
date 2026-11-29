@@ -387,3 +387,32 @@ test("home preserves word boundaries and wrapping chip groups",async({page})=>{
   await expect(chips).toHaveCSS("flex-wrap","wrap");
   await expect(chips).toHaveCSS("gap","8px");
 });
+
+
+test("execution progress displays only real tool and artifact events",async({page})=>{
+  const id="00000000-0000-4000-8000-000000000099";
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true,request_ledger_enabled:true,agent_stream_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,agent_stream_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Test User"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  const artifact={id,filename:"report.pdf",size:1234};
+  await page.route("**/dz/v2/personal/chat/stream",r=>r.fulfill({contentType:"text/event-stream",body:[
+    {type:"phase",message:"Executing request"},
+    {type:"tool_status",id:"call-1",name:"create_document_artifact",status:"dispatched"},
+    {type:"tool_status",id:"call-1",name:"create_document_artifact",status:"returned",elapsed_ms:200},
+    {type:"artifact_status",artifact,status:"integrity_verified"},
+    {type:"done",response:{message:"One file published",status:"incomplete",artifacts:[artifact]}}
+  ].map(e=>"data: "+JSON.stringify(e)+"\n\n").join("")}));
+  await page.goto("/app");
+  await page.locator("#message-input").fill("Create a PDF report and CSV dataset");
+  await page.locator("#composer").evaluate(form=>form.requestSubmit());
+  const panel=page.getByRole("region",{name:"Execution progress"});
+  await expect(panel.getByText("Integrity verified",{exact:true})).toBeVisible();
+  await expect(panel.getByText("Not confirmed",{exact:true})).toBeVisible();
+  await expect(panel.getByText("create_document_artifact",{exact:true})).toBeVisible();
+  await expect(panel.getByRole("link",{name:"Download report.pdf"})).toHaveCount(1);
+  await expect(panel.getByText(/Execution incomplete/)).toBeVisible();
+});

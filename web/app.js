@@ -718,11 +718,93 @@ function appendGeneratedFiles(parent,files){
   }
 }
 
-async function recoverNativeRequest(requestId){
-  try{
-    const saved=await api("/dz/v2/personal/requests/"+encodeURIComponent(requestId),{csrf:false});
-    if(saved.status==="completed"&&saved.response)return saved.response;
-  }catch{}
+// Execution evidence comes from authenticated server events, never model prose.
+function executionProgress(parent, prompt, requestId) {
+  const root=document.createElement("section");root.className="dz-live-execution";
+  root.setAttribute("aria-label","Execution progress");
+  const heading=document.createElement("strong");heading.textContent="Working on your request";
+  const status=document.createElement("p");status.className="dz-execution-status";status.setAttribute("role","status");
+  const bar=document.createElement("progress");bar.setAttribute("aria-label","Detected requested file formats published");
+  const outputs=document.createElement("div"),tools=document.createElement("ol");
+  tools.className="dz-execution-tools";tools.setAttribute("aria-label","Recorded tool activity");
+  const requested=[
+    ["PDF report",/\bpdf\b/i,["pdf"]],["Word document",/\b(docx|word document)\b/i,["docx"]],
+    ["Excel workbook",/\b(xlsx|excel|spreadsheet)\b/i,["xlsx"]],["PowerPoint presentation",/\b(pptx|powerpoint)\b/i,["pptx"]],
+    ["CSV dataset",/\bcsv\b/i,["csv"]],["JSON dataset",/\bjson\b/i,["json"]],
+    ["Visualization",/\b(visualization|visualisation|png|chart image)\b/i,["png","jpg","jpeg","webp"]],
+    ["Python script",/\b(python script|\.py file)\b/i,["py"]]
+  ].filter(([,pattern])=>pattern.test(prompt));
+  const files=new Map(),steps=new Map(),start=performance.now();
+  let phase="Waiting for execution",finished=false;
+  const elapsed=()=>Math.floor((performance.now()-start)/1000);
+  const formatTime=s=>Math.floor(s/60)+"m "+String(s%60).padStart(2,"0")+"s";
+  const updateClock=()=>{status.textContent=phase+" · "+formatTime(elapsed())+" elapsed";};
+  const validFile=f=>f&&typeof f.id==="string"&&/^[a-f0-9-]{36}$/i.test(f.id)&&typeof f.filename==="string";
+  const ext=f=>f.filename.split(".").pop().toLowerCase();
+  function render(){
+    outputs.replaceChildren();
+    let count=0;
+    for(const [name,,extensions] of requested){
+      const matching=[...files.values()].filter(f=>extensions.includes(ext(f.info)));
+      const verified=matching.find(f=>f.verified),published=verified||matching[0];
+      if(published)count++;
+      const row=document.createElement("div");row.className="dz-execution-row";
+      const label=document.createElement("span");label.textContent=name;
+      const state=document.createElement("small");state.textContent=published?(verified?"Integrity verified":"Published; integrity not confirmed"):(finished?"Not confirmed":"Awaiting evidence");
+      row.append(label,state);outputs.append(row);
+    }
+    bar.hidden=!requested.length;
+    if(requested.length){bar.max=requested.length;bar.value=count;}
+    tools.replaceChildren();
+    for(const item of steps.values()){
+      const li=document.createElement("li");const name=document.createElement("span");name.textContent=item.name;
+      const state=document.createElement("small");state.textContent=({dispatched:"Dispatched",returned:"Returned",failed:"Failed",unconfirmed:"Unconfirmed"})[item.status]+(Number.isFinite(item.elapsed_ms)?" · "+(item.elapsed_ms/1000).toFixed(1)+"s":"");
+      li.append(name,state);tools.append(li);
+    }
+    tools.hidden=!steps.size;
+  }
+  const model=document.createElement("small");model.hidden=true;
+  const explanation=document.createElement("small");explanation.textContent="Detected file formats from your request. File integrity is not content or objective verification.";explanation.hidden=!requested.length;
+  root.append(heading,status,model,explanation,bar,outputs,tools);parent.prepend(root);updateClock();render();
+  const timer=setInterval(updateClock,1000);
+  const addFile=(info,verified=false)=>{
+    if(!validFile(info))return;
+    const existing=files.get(info.id);
+    files.set(info.id,{info,verified:verified||existing?.verified===true});
+    if(!existing)appendGeneratedFiles(root,[info]);
+  };
+  return {
+    event(event){
+      if(finished)return;
+      if(event.type==="phase"&&typeof event.message==="string")phase=event.message.slice(0,180);
+      if(event.type==="tool_status"&&typeof event.id==="string"&&typeof event.name==="string"&&["dispatched","returned","failed"].includes(event.status)&&steps.size<201)steps.set(event.id,event);
+      if(event.type==="artifact_status"&&event.status==="integrity_verified")addFile(event.artifact,true);
+      if(event.type==="artifact_status"&&event.status==="readback_unconfirmed")phase="File readback not confirmed";
+      updateClock();render();
+    },
+    finish(result,error){
+      if(finished)return;finished=true;clearInterval(timer);
+      for(const info of Array.isArray(result?.artifacts)?result.artifacts:[])addFile(info);
+      if(typeof result?.model_route==="string"){model.textContent="Reported routing tier: "+result.model_route.slice(0,100);model.hidden=false;}
+      for(const [id,step] of steps)if(step.status==="dispatched")steps.set(id,{...step,status:"unconfirmed"});
+      phase=error?"Execution outcome not confirmed":result?.status==="completed"?"Execution returned":result?.status==="incomplete"?"Execution incomplete":"Execution ended";
+      updateClock();render();
+    }
+  };
+}
+
+async function recoverNativeRequest(requestId,onEvent){
+  const session=state.session,deadline=Date.now()+30000;
+  do {
+    try{
+      if(!session||state.session!==session)break;
+      const saved=await api("/dz/v2/personal/requests/"+encodeURIComponent(requestId),{csrf:false});
+      if(saved.status==="completed"&&saved.response)return saved.response;
+      if(saved.status!=="accepted")break;
+      onEvent?.({type:"phase",message:saved.cancel_requested?"Stop requested; awaiting settlement":"Reconnecting to accepted request"});
+    }catch{break;}
+    await new Promise(resolve=>setTimeout(resolve,1500));
+  }while(Date.now()<deadline);
   throw new ApiError("Execution outcome unconfirmed. Check request status before resending.",{
     code:"execution_outcome_uncertain",retryable:false});
 }
@@ -739,10 +821,10 @@ async function streamNativeRequest(body,requestId,onEvent){
     if(!response.ok){
       const payload=await response.json();
       if([400,401,403,404,422,429].includes(response.status))throw errorDetail(payload,response.status);
-      return await recoverNativeRequest(requestId);
+      return await recoverNativeRequest(requestId,onEvent);
     }
     if(!response.body||!response.headers.get("content-type")?.includes("text/event-stream"))
-      return await recoverNativeRequest(requestId);
+      return await recoverNativeRequest(requestId,onEvent);
     const reader=response.body.getReader(),decoder=new TextDecoder();
     let buffer="";
     try{
@@ -758,7 +840,7 @@ async function streamNativeRequest(body,requestId,onEvent){
           if(!line)continue;
           const event=JSON.parse(line.slice(6));
           if(event.type==="done"&&event.response)return event.response;
-          if(event.type==="error")return await recoverNativeRequest(requestId);
+          if(event.type==="error")return await recoverNativeRequest(requestId,onEvent);
           onEvent?.(event);
         }
       }
@@ -767,7 +849,7 @@ async function streamNativeRequest(body,requestId,onEvent){
     if(error instanceof ApiError&&[400,401,403,404,422,429].includes(error.status))throw error;
     if(error instanceof ApiError&&error.code==="execution_outcome_uncertain")throw error;
   }
-  return await recoverNativeRequest(requestId);
+  return await recoverNativeRequest(requestId,onEvent);
 }
 
 async function submitViaClientAdapter(message,requestId,{files=[],allowComputer=false,allowMedia=false,allowDurable=false,onEvent}={}){
@@ -789,7 +871,7 @@ async function submitViaClientAdapter(message,requestId,{files=[],allowComputer=
     try{return await api("/dz/v2/personal/chat",{method:"POST",body});}
     catch(error){
       if(body.request_id&&(error.status===0||error.status===409||error.status>=500))
-        return await recoverNativeRequest(requestId);
+        return await recoverNativeRequest(requestId,onEvent);
       throw error;
     }
   }
@@ -825,12 +907,14 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
   const pending = appendMessage("assistant", "", { pending: true });
   const requestId = crypto.randomUUID();
   state.lastRequestId = requestId;
+  const progress=executionProgress(pending.body,clean,requestId);
   syncHarnessRequestControls();
   syncComposerAction();
 
   try {
     let preview="";
     const result = voiceTurn ? await api("/dz/v2/personal/voice/"+encodeURIComponent(voiceTurn.sessionId)+"/turn",{method:"POST",body:{event_id:voiceTurn.eventId,transcript:clean}}) : await submitViaClientAdapter(clean, requestId,{files:selectedFiles,allowComputer,allowMedia,allowDurable,onEvent:event=>{
+      progress.event(event);
       if(event.type==="reset"){preview="";pending.value.textContent="";}
       if(event.type==="delta"&&typeof event.text==="string"){preview=(preview+event.text).slice(0,16000);pending.value.textContent=preview;}
       if(event.type==="phase"&&!preview&&typeof event.message==="string")pending.value.textContent=event.message.slice(0,300);
@@ -840,7 +924,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
     const blocker = result.error_code ? String(result.error_code) : "";
     const text = runtimeMessage(result);
     renderMessageContent(pending.value, text);
-    appendGeneratedFiles(pending.body,result.artifacts);
+    progress.finish(result);
     pending.wrap.classList.remove("dz-running");
     // Add message actions only after the backend has actually returned.
     if (!pending.body.querySelector(".dz-message-actions")) {
@@ -942,6 +1026,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
     }
     return { message: text, approval_required: Boolean(result.approval_id), blocked: Boolean(blocker), status:result.status||"unknown" };
   } catch (error) {
+    progress.finish(null,error);
     pending.wrap.classList.remove("dz-running");
     pending.value.classList.add("error");
     // The draft is recoverable on an ordinary failure, but never restore an

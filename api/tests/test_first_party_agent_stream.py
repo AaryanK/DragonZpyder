@@ -126,3 +126,26 @@ def test_exact_turn_rejects_stale_duplicate_superseded_or_unfinished_state():
             native._exact_turn_state({"messages":messages}, "current", "repeat", require_answer=True)
     assert native._exact_turn_state({"messages":[historical,h,pending]},
         "current", "repeat", require_answer=False)["messages"] == [h,pending]
+
+
+def test_live_tool_events_are_current_turn_only_and_do_not_expose_payloads():
+    from langchain_core.messages import HumanMessage, AIMessage, ToolMessage
+    old = [HumanMessage(content="old", id="old"),
+           AIMessage(content="", tool_calls=[{"name":"old_tool","args":{},"id":"old-call"}]),
+           ToolMessage(content="old secret", tool_call_id="old-call")]
+    current = HumanMessage(content="create a PDF", id="current")
+    call = AIMessage(content="", tool_calls=[{"name":"create_document_artifact",
+                                               "args":{"secret":"private arguments"},"id":"new-call"}])
+    result = ToolMessage(content="private tool result", tool_call_id="new-call", status="error")
+    class Agent:
+        async def astream(self,*args,**kwargs):
+            yield "values", {"messages":old}
+            yield "values", {"messages":old+[current,call]}
+            yield "values", {"messages":old+[current,call,result]}
+            yield "values", {"messages":old+[current,call,result,AIMessage(content="Final")]}
+    events=[]
+    asyncio.run(native._stream_agent(Agent(),{"messages":[{"id":"current","content":"create a PDF"}]}, {},events.append))
+    assert [(e["name"],e["status"]) for e in events] == [
+        ("create_document_artifact","dispatched"),("create_document_artifact","failed")]
+    assert events[-1]["elapsed_ms"] >= 0
+    assert "private" not in str(events) and "old_tool" not in str(events)
