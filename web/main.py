@@ -26,7 +26,7 @@ PUBLIC_PAGES = {"/": "/index.html", "/app": "/app.html", "/account": "/account.h
 LEGACY_PAGE_ROUTES = {"/app.html": "/app", "/account.html": "/account"}
 STATIC = {
     "/", "/index.html", "/app.html", "/account.html", "/account.css",
-    "/app.css", "/app.js", "/companion.js", "/dictation.js",
+    "/app.css", "/companion.js", "/dictation.js",
     "/mesh.js", "/mesh.css", "/workspace.css", "/ui-v1.css", "/chat.html", "/privacy.html",
     "/terms.html", "/robots.txt", "/sitemap.xml", "/script.js",
     "/app.webmanifest", "/app-icon-192.png", "/app-icon-512.png",
