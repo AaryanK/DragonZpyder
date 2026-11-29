@@ -1149,7 +1149,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         if emit is not None:
             emit({"type":"reset"})
     from .execution_contract import (
-        explicit_artifact_requirements, artifact_matches, artifact_delivery_evidence,
+        explicit_artifact_requirements, artifact_matches, artifact_delivery_evidence, native_structure_evidence,
     )
     requirements = explicit_artifact_requirements(payload.message)
     verified_outputs = []
@@ -1182,11 +1182,14 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 except TimeoutError:
                     pass
     delivery = artifact_delivery_evidence(requirements, verified_outputs)
-    if delivery["missing"] and report["status"] == "completed":
+    delivery["structure"] = native_structure_evidence(payload.message, requirements, verified_outputs, quality_receipts)
+    if (delivery["missing"] or delivery["structure"]["missing"]) and report["status"] == "completed":
         report["status"] = "incomplete"
         report["termination_reason"] = "artifact_requirements_unmet"
         missing = ", ".join(req.get("filename", req.get("format", "file"))
                             for req in delivery["missing"])
+        structure = ", ".join(f"{item['output']}: {item['metric']} >= {item['minimum']}" for item in delivery["structure"]["missing"])
+        missing = "; ".join(part for part in (missing, structure) if part)
         report["answer"] = ("Requested downloadable output was not fully verified. "
                             "Missing or unconfirmed: " + missing +
                             ". Any published files are listed separately.")
