@@ -92,7 +92,7 @@ class Runtime:
 
 
 runtime = Runtime()
-agent_pacer = AgentProviderPacer(concurrency=2, spacing_s=0.4)
+agent_pacer = AgentProviderPacer(concurrency=8 if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else 2, spacing_s=0.4)
 parent_budget = ParentBudgetGateway()
 log = logging.getLogger(__name__)
 
