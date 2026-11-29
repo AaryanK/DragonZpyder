@@ -157,3 +157,8 @@ Authenticated internal agent protocol in Railway production no longer consumes o
 ## Operator acceptance lab
 
 `/tests` is a native-admin-only alias of the compiled admin page. The browser constructs a deterministic 2,400-case corpus, explicitly confirms paid dispatch, and calls existing authenticated Personal chat streams with independent request IDs and bounded concurrency. Results retain public events, responses/receipts and one ledger readback on uncertainty; JSONL exports current browser state. No raw private reasoning or provider credentials. Browser reload loses local results; in-flight accepted requests may continue. Full trace payload correlation, durable batch execution, attachment fixtures and workflow/MCP end-to-end tests remain separate. No live validation yet.
+
+
+## Production admission cleanup
+
+Production Personal chat no longer rejects on the daily request count; authenticated agent media and voice bypass hourly process counters and speech uses accounting readiness instead of an hourly count. Nonproduction quotas remain. Production harness has higher finite model/tool ceilings and default-on QuickJS with only reviewed bound MCP reads. Existing provider budgets, authority, deadlines, concurrency and sandbox limits remain. Media provider configuration and native MCP initialization are separate dependencies; this change does not assert their readiness. No live acceptance yet.

@@ -144,15 +144,11 @@ async def speech_budget_ready(http):
     return (await verify_key_budget(http,provider_key())).get("approved") is True
 
 async def admit_production_speech():
-    """Atomic shared hourly count admission, not a hard USD spending ceiling."""
+    """Production speech requires live accounting, not a shared hourly counter."""
     if not production_voice():
         return True
     from usage_ledger import ledger
-    try:
-        limit=max(1,min(1000,int(os.getenv("DRAGONZPYDER_RUNTIME_CALLS_PER_HOUR","120"))))
-        return bool(await ledger.charge_agent_hour(limit))
-    except Exception:
-        return False
+    return bool(ledger.available)
 
 
 class SessionOffer(Offer):

@@ -267,7 +267,7 @@ def test_production_voice_uses_existing_key_without_new_flag(monkeypatch):
     monkeypatch.setattr(ledger,"pool",None)
     assert not voice.enabled()
 
-def test_production_voice_gateway_requires_atomic_quota(monkeypatch):
+def test_production_voice_gateway_uses_accounting_without_hourly_quota(monkeypatch):
     configured(monkeypatch)
     monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","production")
     monkeypatch.delenv("DRAGONZPYDER_OPENROUTER_VOICE_ENABLED")
@@ -278,12 +278,12 @@ def test_production_voice_gateway_requires_atomic_quota(monkeypatch):
     calls=[];charges=[]
     class Runtime:
         async def enter(self):return True
-        async def charge(self):return True
+        async def charge(self):pytest.fail("Production speech must not consult process hourly quota")
         async def leave(self):pass
     async def record(**kw):return True
     monkeypatch.setattr(ledger,"record",record)
     async def quota(limit):
-        charges.append(limit);return len(charges)==1
+        pytest.fail("Production speech must not consult shared hourly quota")
     monkeypatch.setattr(ledger,"charge_agent_hour",quota)
     def handle(req):
         calls.append(req)
@@ -296,12 +296,9 @@ def test_production_voice_gateway_requires_atomic_quota(monkeypatch):
             req=Request({"type":"http","method":"POST","path":"/test","headers":[(b"content-type",b"application/json")],"app":app})
             payload={"model":voice.STT,"input_audio":{"data":fixture_audio(),"format":"wav"}}
             assert (await voice.gateway(req,"/audio/transcriptions",payload)).status_code==200
-            with pytest.raises(HTTPException) as denied:
-                await voice.gateway(req,"/audio/transcriptions",payload)
-            assert denied.value.status_code==429
-            assert denied.value.detail=={"code":"voice_transcription_quota_or_rate_limit","outcome":"not_submitted"}
+            assert (await voice.gateway(req,"/audio/transcriptions",payload)).status_code==200
     asyncio.run(run())
-    assert len(calls)==1 and len(charges)==2
+    assert len(calls)==2
 
 def test_production_schema_failure_does_not_enable_voice(monkeypatch):
     configured(monkeypatch)
