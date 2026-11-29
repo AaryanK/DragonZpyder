@@ -456,6 +456,7 @@ async function submitViaClientAdapter(message,requestId,{files=[],allowComputer=
   if(state.firstParty){
     if(state.selectedMcpConnections.length)body.mcp_connection_ids=[...state.selectedMcpConnections];
     if(state.nativeCapabilities.request_ledger_enabled)body.request_id=requestId;
+    if(body.request_id&&state.nativeCapabilities.agent_stream_enabled&&state.nativeCapabilities.automatic_tools_enabled===true)body.automatic_tools=true;
     if(files.length)body.attachment_ids=await uploadAgentFiles(files);
     if(allowComputer){
       if(!state.nativeCapabilities.computer_enabled||!body.request_id||!state.nativeCapabilities.agent_stream_enabled)
@@ -479,8 +480,9 @@ async function submitViaClientAdapter(message,requestId,{files=[],allowComputer=
 async function sendMessage(message, { companion = false, fromComposer = false, voiceTurn=null } = {}) {
   if (state.archiveSelected) { showToast("Start a new chat to continue.", 4000); return; }
   const selectedFiles=state.firstParty&&fromComposer?[...state.agentFiles]:[];
-  const allowComputer=Boolean(state.firstParty&&fromComposer&&state.consent.computer&&state.nativeCapabilities.computer_enabled===true);
-  const allowMedia=Boolean(state.firstParty&&fromComposer&&state.consent.media&&state.nativeCapabilities.media_enabled===true);
+  const automatic=state.nativeCapabilities.automatic_tools_enabled===true&&state.nativeCapabilities.request_ledger_enabled===true&&state.nativeCapabilities.agent_stream_enabled===true;
+  const allowComputer=Boolean(!automatic&&state.firstParty&&fromComposer&&state.consent.computer&&state.nativeCapabilities.computer_enabled===true);
+  const allowMedia=Boolean(!automatic&&state.firstParty&&fromComposer&&state.consent.media&&state.nativeCapabilities.media_enabled===true);
   const allowDurable=Boolean(state.firstParty&&fromComposer&&state.consent.durable&&state.nativeCapabilities.durable_workflows_enabled===true);
   const clean = String(message || "").trim() || (selectedFiles.length?"Inspect the attached files.":"");
   if (!clean || state.sending) { if (companion) throw Error("Personal agent is busy"); return; }

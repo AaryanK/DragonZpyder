@@ -8,6 +8,22 @@ authorization, approvals and workspace-specific capabilities.**
 
 The original integration slice below was staging-only. Later first-party chat, voice, identity, MCP and goal paths exist in source; verify current deployment and gates rather than inferring rollout from these historical notes.
 
+## Structured native authoring
+
+PDF/DOCX accept sections and real tables; PPTX uses widescreen slides and
+optional native charts. XLSX accepts number_formats and independently
+computed expected_values for the supported formula subset. Native checks
+establish structure and declared numeric values, not visual quality or the
+truth of source data.
+
+## P2 autonomous authoring foundation
+
+Automatic ordinary tool binding is request-scoped and lazy; media and computer
+operations retain their independent admission controls. Approved authoring model
+routing and progressive read-only skill instructions reuse the core harness.
+System One has a private metered descriptor-only transport using OPENROUTER_API_KEY under existing production/staging caps; enable DRAGONZPYDER_DECISION_SHADOW_ENABLED=1 after validation. Live acceptance remains outstanding. Reviewed benchmark profiles may rank approved candidates after independent evaluation; the local classifier is an offline prototype.
+Durable and voice grants remain explicit.
+
 ## Native renderer reliability
 
 PDF embeds a Unicode font where installed, rejects missing glyphs and accepts

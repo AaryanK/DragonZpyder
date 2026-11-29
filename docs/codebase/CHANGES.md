@@ -1,5 +1,116 @@
 # Codebase change records
 
+## 2026-11-29 — P2 integration on React V3
+
+- `api/agent_platform/first_party_chat.py`: Advertise automatic ordinary tool support explicitly so mixed-version clients do not send an unsupported request field.
+- `web/frontend/src/workspace-controller.js`: Request automatic compute and media on advertised ledger-backed streaming turns, retaining separate scheduling authority and older backend compatibility.
+- `web/frontend/src/PersonalTemplate.jsx`: Remove manual ordinary tool prerequisites only when the API advertises automatic support; keep scheduled work consent.
+- `web/frontend/tests/native-routing.spec.js`: Assert automatic request field, absence of manual compute/media grants and continued real progress events.
+- `docs/codebase/FILE_INDEX.md`: Document React integration and compatibility.
+- `docs/codebase/IMPLEMENTATION.md`: Preserve React V3 and immutable editor metadata during merge.
+
+
+## 2026-11-29 — P2 Jev shared OpenRouter credential
+
+- `api/agent_platform/decision_routing.py`: Reuse OPENROUTER_API_KEY and the existing production non-resetting key ceiling; preserve staging paid-test restrictions, pacing, runtime admission and origin-correlated ledger/trace accounting. Normalize native Decisions token fields without fabricating cost.
+- `api/main.py`: Pass existing provider pacer to the private Decisions adapter.
+- `api/tests/test_decision_routing.py`: Test shared key, production/staging ceilings, denial before paid dispatch and usage normalization.
+- `docs/codebase/FILE_INDEX.md`: Update navigation.
+- `docs/codebase/IMPLEMENTATION.md`: Document shared credential and remaining qualification.
+- `api/agent_platform/README.md`: Record shared provider configuration.
+- `api/agent_platform/CODE_MAP.md`: Record shared credential path.
+
+
+## 2026-11-29 — P2 structural quality receipts and evidence integrity
+
+- `api/agent_platform/artifact_formats.py`: Inspect trusted native renderer output for actual structural metrics and explicit quality requirements; keep visual and semantic verification separate.
+- `api/agent_platform/artifacts.py`: Reject unmet explicit native quality requirements before publication; return structural evidence after readback.
+- `api/agent_platform/first_party_chat.py`: Expose current-run native quality receipts in final response.
+- `api/agent_platform/evaluation.py`: Exclude an entire model/tier profile when observed cost or latency is missing; omit zero-success profiles.
+- `api/agent_platform/adaptive_routing.py`: Keep explicit tool-use paths conservative.
+- `api/agent_platform/runtime.py`: Preflight only eligible reviewed candidates.
+- `api/agent_platform/harness.py`: Use quality warnings and suppress visual review after vision denial.
+- `api/tests/test_shared_artifacts.py`: Check explicit structural requirements and quality boundaries.
+- `api/tests/test_native_harness_extensions.py`: Test missing-cost exclusion.
+- `docs/codebase/FILE_INDEX.md`: Update path descriptions.
+- `docs/codebase/IMPLEMENTATION.md`: Document receipt and validation limits.
+
+
+## 2026-11-29 — P2 performance-informed routing and local decision prototype
+
+- `api/agent_platform/adaptive_routing.py`: Consume operator-reviewed benchmark aggregates only; filter by approved models, minimum sample count and conservative quality floor before cost/latency ranking.
+- `api/agent_platform/evaluation.py`: Aggregate independent benchmark verdicts, observed cost per success, p95 latency and Wilson quality bound; exclude heuristic smoke results.
+- `api/agent_platform/decision_routing.py`: Add small offline local classifier with typed abstention; no training on production data or live control.
+- `api/agent_platform/first_party_chat.py`: Avoid treating merely bound ordinary capabilities as explicit tool intent for fast routing.
+- `api/agent_platform/runtime.py`: Require catalog preflight for reviewed benchmark candidates.
+- `api/tests/test_decision_routing.py`: Test local classifier abstention and eligibility.
+- `api/tests/test_native_harness_extensions.py`: Test independent benchmark aggregation and candidate approval.
+- `docs/codebase/FILE_INDEX.md`: Update source descriptions.
+- `docs/codebase/IMPLEMENTATION.md`: Document calibration boundary.
+- `api/agent_platform/README.md`: Update provider integration status.
+
+Live benchmark profiles, actual local-model quality, provider configuration and promotion remain outstanding.
+
+
+## 2026-11-29 — P2 skill schema import repair
+
+- `api/agent_platform/decision_routing.py`: Resolve Literal at module scope so LangChain can build the skill schema in chat and workflow graphs.
+
+## 2026-11-29 — P2 private decision transport
+
+- `api/agent_platform/decision_routing.py`: Add bounded descriptor-only shadow decision transport and private gateway with dedicated non-resetting provider key cap, trusted correlation, persistent metering and abstention.
+- `api/main.py`: Route authenticated private decision protocol to its distinct bounded handler.
+- `api/agent_platform/inference_telemetry.py`: Correlate decision inference separately.
+- `api/agent_platform/first_party_chat.py`: Record advisory decision results without using them to widen authority or select execution.
+- `api/tests/test_decision_routing.py`: Check descriptor minimization, metered transport receipt and durable exclusion.
+- `docs/codebase/FILE_INDEX.md`: Update navigation.
+- `docs/codebase/IMPLEMENTATION.md`: Document rollout limits.
+- `api/agent_platform/CODE_MAP.md`: Update decision mapping.
+
+Dedicated key provisioning, live provider qualification and calibration on held-out tasks remain outstanding.
+
+
+## 2026-11-29 — P2 same-run visual review
+
+- `api/agent_platform/computer_artifacts.py`: Scope rendered-image inspection to the current owner/run, verify exported bytes, and call the existing metered media vision path without publishing previews.
+- `api/agent_platform/harness.py`: Bind visual review only when both computer and vision capability exist; instruct bounded correction before publication.
+- `api/tests/test_native_harness_extensions.py`: Assert owner and run isolation for visual review.
+- `docs/codebase/FILE_INDEX.md`: Update navigation.
+- `docs/codebase/IMPLEMENTATION.md`: Document review boundaries.
+- `api/agent_platform/CODE_MAP.md`: Record visual review tool.
+
+Rendering availability, live provider execution and comprehensive visual review remain unverified.
+
+
+## 2026-11-29 — P2 structured professional authoring and formula checks
+
+- `api/agent_platform/artifact_formats.py`: Add structured PDF/DOCX sections and true tables, styled PDF pages, editable Word headings, widescreen PPTX with native charts, formatted spreadsheet columns, and independent declared-value checks for bounded local arithmetic/SUM. No arbitrary code evaluation; no visual or semantic quality guarantee.
+- `api/agent_platform/artifacts.py`: Expose richer native document and workbook schemas, fixed safe diagnostics, preserve storage and authority.
+- `api/agent_platform/decision_routing.py`: Update reviewed procedural guidance to match the native authoring schemas.
+- `api/tests/test_shared_artifacts.py`: Test native structure, chart, aspect ratio, number formats and formula-value mismatch.
+- `docs/codebase/FILE_INDEX.md`: Update source descriptions.
+- `docs/codebase/IMPLEMENTATION.md`: Document verification boundaries.
+- `api/agent_platform/README.md`: Explain professional schema and limits.
+
+
+## 2026-11-29 — P2 automatic capabilities, decision interface and authoring guidance
+
+- `api/agent_platform/first_party_chat.py`: Bind optional isolated compute and media for explicitly automatic first-party requests; no VM or media call until use. Preserve durable request fingerprints, live authority, provider budgets and old client behavior. Voice and scheduled authority remain separate.
+- `web/app.js`: Request automatic ordinary tools on ledger-backed streaming turns; hide redundant manual computer/media controls. Scheduling keeps its separate explicit grant.
+- `api/agent_platform/adaptive_routing.py`: Prefer an approved configured builder for recognized explicit artifact tasks; preserve attachment and durable rules.
+- `api/agent_platform/harness.py`: Expose progressive read-only authoring instructions and canonical-data/quality guidance through the existing tool surface.
+- `api/agent_platform/decision_routing.py`: Extend existing typed System One policy with injected metered transport shadow interface, labeled calibration summary and reviewed skill instructions. No live decision transport or automatic control is enabled.
+- `api/tests/test_decision_routing.py`: Cover shadow interface, calibration and fixed skill content.
+- `api/tests/test_first_party_request_ledger.py`: Bind automatic selection to request fingerprint.
+- `api/tests/test_native_harness_extensions.py`: Test approved authoring route and conservative fallback.
+- `docs/codebase/FILE_INDEX.md`: Update descriptions.
+- `docs/codebase/IMPLEMENTATION.md`: Describe phase boundaries.
+- `api/agent_platform/README.md`: Record new capability and decision contracts.
+
+No production rollout or live Jev/model comparison is established by this slice.
+
+
+
 ## 2026-11-29 — V3 retired entrypoint regression correction
 
 - `web/tests/test_fastapi_web.py`: Assert HTTP 404 for both intentionally deleted legacy entrypoints and internal workspace service source paths; retain successful requests for supported static assets, compiled React pages, and existing proxy/security tests. The previous Web CI reported 43 passing tests and one stale `/app.js` HTTP 200 expectation. Fresh CI required; no application routing or Android code changed.

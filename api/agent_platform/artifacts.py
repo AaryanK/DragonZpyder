@@ -258,7 +258,7 @@ async def describe(db, *, owner, ids):
     return [by_id[i] for i in ids]
 
 
-def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None):
+def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None, quality_receipts=None):
     """No model-selected owner, arbitrary path, network or execution authority."""
     from langchain_core.tools import tool, ToolException
     allowed=set(allowed_ids)
@@ -326,11 +326,9 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None):
 
     @tool
     async def create_document_artifact(name: str, kind: str, specification: dict) -> str:
-        """Create a real PDF, DOCX, XLSX or PPTX. For PDF/DOCX use title and paragraphs;
-        XLSX uses rows of scalar cells and optional formulas mapping (e.g. {"A3":"=SUM(A1:A2)"}); PPTX uses slides with title and bullets.
-        Output is deterministic, bounded and format-checked before delivery."""
+        """Create a real PDF, DOCX, XLSX or PPTX. PDF/DOCX: title, paragraphs, sections=[{"heading":"Results","paragraphs":["Analysis"],"table":[["Metric","Value"],["Profit","500"]]}]. Tables are native, not Markdown. XLSX: rows, formulas, number_formats={"B":"currency","D":"percent"}, expected_values={"C2":500}. PPTX: slides=[{"title":"Results","bullets":["Finding"],"chart":{"categories":["Q1","Q2"],"series":[{"name":"Revenue","values":[10,20]}],"title":"Revenue"}}]. Chart optional; use concise bullets. Optional quality_requirements: min_words, min_tables (DOCX), min_sections (DOCX), min_slides, min_charts (PPTX), all_formula_values_checked (XLSX). Use only applicable metrics and user-relevant thresholds. Output includes structural quality evidence; expected workbook values use the supported local arithmetic subset. Visual and semantic checks remain separate."""
         import asyncio
-        from .artifact_formats import MIME, render_document, PdfGlyphUnsupported
+        from .artifact_formats import MIME, render_document, PdfGlyphUnsupported, native_quality_evidence
         if kind not in MIME or not name.lower().endswith("."+kind):
             raise ToolException("Filename must match the supported format (pdf/docx/xlsx/pptx).")
         # Scope renderer repair attempts to this filename and this bound run.
@@ -340,6 +338,9 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None):
             raise ToolException("ARTIFACT_REPAIR_EXHAUSTED: Native renderer rejected this filename twice. Proceed with other requested files or use a separately authorized compatible renderer.") from None
         try:
             data=await asyncio.to_thread(render_document,kind,specification)
+            quality=await asyncio.to_thread(native_quality_evidence,kind,data,specification)
+            if quality["requirements_missing"]:
+                raise ValueError("Native quality requirements unmet")
         except PdfGlyphUnsupported:
             render_failures[key]=render_failures.get(key,0)+1
             raise ToolException("ARTIFACT_PDF_UNSUPPORTED_GLYPH: Installed font cannot render some characters faithfully. Choose an authorized compatible renderer or report the limitation.") from None
@@ -353,7 +354,7 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None):
                    "Circular spreadsheet formula","XLSX cell readback mismatch","XLSX formula readback mismatch",
                    "Invalid spreadsheet row","Invalid spreadsheet value","Invalid explicit formulas",
                    "Expected 1-500 spreadsheet rows","Cell exceeds length limit",
-                   "Document specification exceeds 100 KB"}
+                   "Document specification exceeds 100 KB","Invalid document sections","Invalid document table","Invalid expected formula values","Expected formula value mismatch","Formula calculation failed","Expected numeric formula operand","Invalid spreadsheet number formats","Invalid chart specification","Slide chart layout requires concise bullets","Invalid quality requirements","Native quality requirements unmet"}
             reason=str(error)
             detail=reason if reason in known else "Invalid or unsupported document specification"
             raise ToolException("ARTIFACT_INVALID_SPECIFICATION: "+detail+". Correct once; if unavailable, continue independent deliverables.") from None
@@ -377,15 +378,17 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None):
                 # Older deployments may not yet have the additive editor schema.
                 # The independently verified file still exists.
                 pass
-        return json.dumps(info)
+        if quality_receipts is not None:
+            quality_receipts[info["id"]]=quality
+        return json.dumps({**info,"quality_evidence":quality})
 
     @tool
-    async def create_spreadsheet_artifact(name: str, rows: list[list[int | float | bool | str | None]], formulas: dict[str,str] | None = None) -> str:
+    async def create_spreadsheet_artifact(name: str, rows: list[list[int | float | bool | str | None]], formulas: dict[str,str] | None = None, number_formats: dict[str,str] | None = None, expected_values: dict[str,int | float] | None = None) -> str:
         """Create an XLSX with sheet Data. Pass numbers as JSON numbers, not quoted strings.
         Example: rows=[[2],[3]], formulas={"A3":"=SUM(A1:A2)","B1":"=A2-A1"}. Use explicit local SUM or arithmetic formula mapping,
-        not formula strings inside rows. Returns authenticated downloadable workbook metadata."""
+        not formula strings inside rows. number_formats maps columns to currency/percent/number/integer; expected_values maps formula addresses to independently computed numeric targets. Returns authenticated downloadable workbook metadata."""
         return await create_document_artifact.coroutine(name=name,kind="xlsx",
-            specification={"rows":rows,"formulas":formulas or {}})
+            specification={"rows":rows,"formulas":formulas or {},"number_formats":number_formats or {},"expected_values":expected_values or {}})
 
     for item in (create_text_artifact,create_document_artifact,create_spreadsheet_artifact):
         item.handle_tool_error=True

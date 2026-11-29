@@ -7,7 +7,7 @@ from uuid import UUID
 origin_context = ContextVar("dz_origin_context", default=None)
 role_context = ContextVar("dz_agent_role", default="supervisor")
 ROLES = frozenset({"supervisor","analyst","researcher","builder","verifier","media"})
-OPERATIONS = frozenset({"chat","image","speech","transcription","vision"})
+OPERATIONS = frozenset({"chat","image","speech","transcription","vision","decision"})
 
 def origin_key(owner, request_id):
     return sha256(("dz-usage-origin-v1\0"+owner+"\0"+str(UUID(str(request_id)))).encode()).hexdigest()

@@ -43,6 +43,65 @@ missing requirements. Missing outputs prevent completed status. This is not
 general intent recognition or semantic content verification. Callback telemetry
 recognizes actual ToolMessage receipts in native LangGraph Command updates.
 
+## P2 React V3 integration
+
+Automatic ordinary tool selection is advertised by the first-party status API. The React workspace controller sends the request field only when supported, and the composer retains explicit scheduling consent. The retired imperative controller stays deleted; generated native artifacts retain immutable editor metadata as well as structural quality receipts. No Android build or live qualification is implied.
+
+## P2 rendered-image review
+
+The existing media gateway can review image bytes exported from the same
+authorized isolated run without publishing previews. Visual observations
+are not objective verification. Rendering coverage and automatic quality
+repair need live validation.
+
+## P2 artifact quality evidence
+
+The native renderer inspects its own bytes for bounded structural metrics and
+checks explicitly requested measurable quality requirements before publishing.
+First-party responses expose structural evidence by artifact ID. It does not
+claim visual appearance, factual accuracy or comprehensive semantic success.
+A model profile with missing cost or latency is excluded, not ranked using
+a selected subset of successful calls.
+
+## P2 performance-informed selection
+
+The adaptive router can use operator-reviewed independent benchmark profiles
+with an explicit minimum sample and quality floor. Provider cost per success
+and p95 latency rank only approved candidates; attachment and durable paths
+retain conservative routing. Local decision inference is an offline classifier
+prototype with typed abstention, not a trained production neural model.
+No benchmark results or active model assignments are invented.
+
+## P2 decision transport
+
+The private Decisions adapter accepts a fixed routing descriptor rather than
+user text, reuses OPENROUTER_API_KEY under the existing production key ceiling
+and staging restrictions, and records an origin-correlated usage event and trace.
+Shadow decisions remain advisory and are excluded from parent-budget work.
+Enable DRAGONZPYDER_DECISION_SHADOW_ENABLED=1 after validation; the key must
+have an approved non-resetting limit. Live compatibility and calibration are outstanding.
+
+## P2 structured native authoring
+
+PDF and DOCX share bounded section/table data, PowerPoint supports native
+widescreen charts, and workbook format and expected-value specifications
+are checked independently against the generated workbook. The numeric oracle
+supports only the reviewed local arithmetic/SUM subset; it does not populate
+Excel caches or establish semantic correctness of supplied targets. Actual
+rendered-image review and general sandbox authoring remain distinct work.
+
+## P2 autonomous capability and authoring foundation
+
+A ledger-backed first-party automatic-tools request can bind available lazy
+computer and media tools without composer checkboxes. Each action retains the
+existing session, scope, budget and admission checks; durable scheduling and
+voice retain distinct grants. Existing clients may still opt in explicitly.
+An approved builder candidate can be selected for explicit artifact requests.
+The existing System One module supports typed shadow decisions with an injected
+metered transport and labeled calibration. No live decision endpoint or
+self-training is implied. Reviewed skill instructions are read-only procedural
+knowledge, not authority.
+
 ## Live multi-artifact execution
 
 A production authenticated acceptance on the merged recovery path generated

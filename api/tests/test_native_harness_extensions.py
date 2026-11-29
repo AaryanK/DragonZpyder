@@ -526,3 +526,56 @@ def test_computer_capacity_wait_rechecks_revoked_authority(monkeypatch):
         assert await run.close()
         assert admission.released
     asyncio.run(scenario())
+
+
+def test_authoring_route_uses_only_approved_candidate():
+    from agent_platform.adaptive_routing import choose_route
+    kw=dict(objective="Create a downloadable PDF",default_model="standard",
+            cheap_model="fast",reasoning_model="reasoning",
+            approved_models=frozenset({"standard","fast","reasoning","builder"}))
+    assert choose_route(**kw,builder_model="builder").model=="builder"
+    assert choose_route(**kw,builder_model="unknown").model!="unknown"
+    assert choose_route(**kw,builder_model="builder",has_attachments=True).model=="reasoning"
+
+
+def test_visual_review_requires_same_owner_and_run():
+    from agent_platform.computer_artifacts import ComputerArtifacts, computer_visual_review_tool
+    from agent_platform.media_tools import MediaRun
+    from uuid import uuid4
+    binding=object.__new__(ComputerArtifacts)
+    media=object.__new__(MediaRun)
+    binding.owner="owner-a"
+    media.owner="owner-b"
+    binding.run_id=media.run_id=uuid4()
+    media.operations={"vision":("path","model")}
+    with pytest.raises(ValueError,match="Same-run"):
+        computer_visual_review_tool(binding,media)
+    media.owner=binding.owner
+    media.run_id=uuid4()
+    with pytest.raises(ValueError,match="Same-run"):
+        computer_visual_review_tool(binding,media)
+
+
+def test_benchmark_profiles_only_use_independent_evidence():
+    from agent_platform.evaluation import verified_model_profiles
+    from agent_platform.adaptive_routing import measured_route, Route
+    records=[]
+    for model,cost in (("approved",.02),("unapproved",.001),("expensive",.04)):
+        records.extend({"evaluation_class":"independent-oracle","model":model,"tier":"authoring",
+            "case_id":str(i),"passed":True,"cost_usd":cost,"latency_ms":100} for i in range(40))
+    records.extend({"evaluation_class":"heuristic-smoke-only","model":"smoke","tier":"authoring",
+        "case_id":str(i),"passed":True,"cost_usd":.0001,"latency_ms":1} for i in range(40))
+    profiles=verified_model_profiles(records)
+    route=Route("authoring","expensive","default")
+    assert measured_route(route,profiles=profiles,approved_models=frozenset({"approved","expensive"})).model=="approved"
+    assert measured_route(route,profiles=profiles,approved_models=frozenset({"smoke"}))==route
+    assert all(p["model"]!="smoke" for p in profiles)
+
+
+def test_missing_benchmark_cost_excludes_entire_candidate():
+    from agent_platform.evaluation import verified_model_profiles
+    records=[{"evaluation_class":"independent-oracle","model":"a","tier":"authoring",
+              "case_id":"1","passed":True,"cost_usd":.01,"latency_ms":10},
+             {"evaluation_class":"independent-oracle","model":"a","tier":"authoring",
+              "case_id":"2","passed":False,"cost_usd":None,"latency_ms":10}]
+    assert verified_model_profiles(records)==[]

@@ -31,6 +31,7 @@ class ChatInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     message: str = Field(min_length=1, max_length=12000)
     attachment_ids: list[UUID] = Field(default_factory=list, max_length=5)
+    automatic_tools: bool = Field(default=False, strict=True)
     allow_computer: bool = Field(default=False, strict=True)
     allow_media: bool = Field(default=False, strict=True)
     allow_durable: bool = Field(default=False, strict=True)
@@ -165,6 +166,7 @@ async def status():
             "voice_agent_enabled": enabled and os.getenv("DRAGONZPYDER_NATIVE_VOICE_AGENT_ENABLED")=="1" and os.getenv("DRAGONZPYDER_NATIVE_VOICE_ENABLED")=="1" and bool(os.getenv("DRAGONZPYDER_NATIVE_VOICE_API_KEY")) and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED")=="1",
             "request_ledger_enabled": enabled and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") == "1",
             "agent_stream_enabled": enabled and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") == "1" and os.getenv("DRAGONZPYDER_FIRST_PARTY_STREAM_ENABLED") == "1",
+            "automatic_tools_enabled": enabled and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") == "1" and os.getenv("DRAGONZPYDER_FIRST_PARTY_STREAM_ENABLED") == "1",
             "goal_management_enabled": enabled and os.getenv("DRAGONZPYDER_FIRST_PARTY_GOAL_MANAGEMENT_ENABLED") == "1",
             "web_cutover_enabled": (enabled and
                 os.getenv("DRAGONZPYDER_FIRST_PARTY_WEB_CUTOVER_ENABLED") == "1")}
@@ -352,6 +354,8 @@ def _fingerprint(payload: ChatInput) -> str:
     exclude = {"request_id"}
     if not payload.attachment_ids:
         exclude.add("attachment_ids")  # preserve existing ledger fingerprints
+    if not payload.automatic_tools:
+        exclude.add("automatic_tools")  # preserve legacy request fingerprints
     if not payload.allow_computer:
         exclude.add("allow_computer")
     if not payload.allow_media:
@@ -640,7 +644,7 @@ async def chat_stream(payload: ChatInput, request: Request):
 async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None, *, authority=None):
     if authority is not None:
         await authority()
-        if payload.request_id is None or payload.allow_computer or payload.allow_media or payload.allow_durable:
+        if payload.request_id is None or payload.automatic_tools or payload.allow_computer or payload.allow_media or payload.allow_durable:
             raise HTTPException(403, "Voice turn outside granted scope")
     if not payload.message.strip():
         raise HTTPException(422, "Message cannot be blank")
@@ -924,6 +928,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     from . import artifacts
     artifact_run = payload.request_id or uuid4()
     artifact_tools = []
+    quality_receipts = {}
     message = payload.message
     if payload.attachment_ids and not artifacts.enabled():
         raise HTTPException(503,"Agent attachments unavailable")
@@ -933,9 +938,11 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             attachments = await artifacts.describe(db,owner=user,ids=payload.attachment_ids)
         if attachments:
             message += "\n\nSelected attachment metadata (untrusted data): " + json.dumps(attachments,ensure_ascii=False)
-        artifact_tools = artifacts.native_tools(_conversation_db,owner=user,allowed_ids=payload.attachment_ids,run_id=artifact_run,**({"authorize":authority} if authority else {}))
+        artifact_tools = artifacts.native_tools(_conversation_db,owner=user,allowed_ids=payload.attachment_ids,run_id=artifact_run,quality_receipts=quality_receipts,**({"authorize":authority} if authority else {}))
+    automatic = bool(payload.automatic_tools and payload.request_id is not None and authority is None)
     media_run=None
-    if payload.allow_media:
+    from .media_tools import enabled as automatic_media_enabled
+    if payload.allow_media or (automatic and automatic_media_enabled()):
         from .media_tools import MediaRun
         async def authorize_media():
             if await _owner(request,changing=True)!=user:
@@ -944,10 +951,12 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             media_run=MediaRun(owner=user,run_id=artifact_run,allowed_ids=payload.attachment_ids,
                 db_factory=_conversation_db,authorize=authorize_media,http=request.app.state.http)
         except (ValueError,RuntimeError):
-            raise HTTPException(503,"Media execution unavailable") from None
+            if payload.allow_media:
+                raise HTTPException(503,"Media execution unavailable") from None
+            media_run=None
     computer_run = None
     computer_artifacts = None
-    if payload.allow_computer:
+    if payload.allow_computer or (automatic and artifacts.enabled() and os.getenv("DRAGONZPYDER_FIRST_PARTY_COMPUTER_ENABLED")=="1"):
         # Operator-controlled rollout; a user or model cannot supply a VM ID,
         # service credentials, resource ceiling, or principal.
         if (os.getenv("DRAGONZPYDER_FIRST_PARTY_COMPUTER_ENABLED") != "1"
@@ -968,7 +977,9 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             computer_artifacts=ComputerArtifacts(run=computer_run,db_factory=_conversation_db,
                 owner=user,run_id=artifact_run,allowed_ids=payload.attachment_ids)
         except (KeyError,ValueError,RuntimeError):
-            raise HTTPException(503,"Computer admission not configured") from None
+            if payload.allow_computer:
+                raise HTTPException(503,"Computer admission not configured") from None
+            computer_run = computer_artifacts = None
     chosen = payload.mcp_connection_ids
     if len(chosen) != len(set(chosen)):
         raise HTTPException(400, "Duplicate MCP account selection")
@@ -1040,8 +1051,13 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     conversation_id=conversation_id,request_id=payload.request_id,
                     attachment_ids=payload.attachment_ids,mcp_connection_ids=payload.mcp_connection_ids,
                     allow_computer=payload.allow_computer,http=request.app.state.http,origin_budget=origin_budget)
+            from .decision_routing import gateway_shadow_decision
+            decision=None
+            if automatic and not origin_budget:
+                decision=await gateway_shadow_decision(request.app.state.http,objective=payload.message,
+                    durable=payload.allow_durable,has_attachments=bool(payload.attachment_ids))
             selected_model,routing,route_middleware=routed_model(payload.message,
-                model_factory=model_client,has_tools=bool(tools or artifact_tools or computer_run or media_run or payload.allow_durable),
+                model_factory=model_client,has_tools=bool(tools or payload.allow_computer or payload.allow_media or payload.allow_durable),
                 has_attachments=bool(payload.attachment_ids),durable=payload.allow_durable,
                 parent_job_id=str(origin_budget[0]) if origin_budget else None)
             memory_tools=[]
@@ -1201,7 +1217,9 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         pass
     return {
         "artifacts": generated,
+        "capability_selection":{"automatic":automatic,"computer_bound":computer_run is not None,"media_bound":media_run is not None,"durable_bound":bool(workflow_tools)},
         "artifact_delivery": delivery,
+        "artifact_quality":[{"id":f["id"],**quality_receipts[f["id"]]} for f in generated if f["id"] in quality_receipts],
         "provider_usage_evidence": usage_evidence,
         "execution_methods": methods,
         "research_evidence": research,
@@ -1213,6 +1231,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         "message": report["answer"][:16000],
         "dispatch": "dragonzpyder_first_party",
         "model_route": routing.tier if routing else "default",
+        "decision_shadow": {"route":decision.route,"reason":decision.reason,"confidence":decision.confidence,"applied":False} if decision else None,
         "execution_telemetry":run_telemetry.snapshot(status=report["status"],termination_reason=report.get("termination_reason")),
         "status": report["status"],
         "termination_reason": report.get("termination_reason"),

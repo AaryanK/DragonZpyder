@@ -71,3 +71,142 @@ def test_probability_distribution_must_be_complete_and_consistent():
 def test_missing_fallback_is_configuration_error():
     with pytest.raises(ValueError):
         recommend_route(answer(), eligible_routes=frozenset({"lookup"}))
+
+
+def test_shadow_decision_uses_one_injected_transport_and_calibration():
+    import asyncio
+    from agent_platform.decision_routing import shadow_decision, calibration_summary
+    calls=[]
+    async def transport(payload):
+        calls.append(payload)
+        return answer("lookup")
+    rec=asyncio.run(shadow_decision(transport=transport,sanitized_objective="List workflows",
+        model="approved",approved_models=frozenset({"approved"}),eligible_routes=ALLOWED))
+    assert rec.route=="lookup" and len(calls)==1
+    assert calibration_summary([(rec,"lookup")])=={"cases":1,"accepted":1,"correct":1,"coverage":1.0,"accepted_accuracy":1.0}
+
+
+def test_authoring_skill_only_returns_reviewed_instructions():
+    from agent_platform.decision_routing import authoring_skill_tool
+    skill=authoring_skill_tool()
+    assert "real tables" in skill.invoke({"skill":"document"})
+    assert "independently computed" in skill.invoke({"skill":"spreadsheet"})
+
+
+def test_descriptor_never_transmits_raw_objective():
+    from agent_platform.decision_routing import routing_descriptor,_DESCRIPTOR_VALUES
+    secret="SECRET-NOT-A-PROVIDER-INPUT"
+    descriptor=routing_descriptor("Create a PDF about "+secret)
+    assert descriptor in _DESCRIPTOR_VALUES and secret not in descriptor
+
+
+def test_gateway_shadow_uses_private_fixed_descriptor_and_metered_receipt(monkeypatch):
+    import asyncio
+    from agent_platform.decision_routing import gateway_shadow_decision
+    monkeypatch.setenv("DRAGONZPYDER_DECISION_SHADOW_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_GATEWAY_BASE_URL","https://gateway.example/internal/agent/v1")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_GATEWAY_TOKEN","x"*40)
+    class Response:
+        status_code=200
+        headers={"x-dragonzpyder-audit":"persisted"}
+        content=b"{}"
+        def json(self):return answer("direct")
+    class Http:
+        calls=[]
+        async def post(self,url,**kw):
+            self.calls.append((url,kw["json"]))
+            return Response()
+    http=Http()
+    rec=asyncio.run(gateway_shadow_decision(http,objective="Hello!"))
+    assert rec.route=="direct"
+    assert http.calls==[("https://gateway.example/internal/agent/v1/decisions",{"descriptor":"short self-contained conversational request"})]
+    assert asyncio.run(gateway_shadow_decision(http,objective="private",durable=True)) is None
+    assert len(http.calls)==1
+
+
+def test_local_decision_model_abstains_on_unknown_input():
+    from agent_platform.decision_routing import LocalDecisionModel
+    model=LocalDecisionModel().fit([("hello greeting direct conversation","direct")]*20+
+        [("generate professional report artifact file","agentic")]*20)
+    assert model.predict("unseen vocabulary",eligible_routes=ALLOWED).reason=="decision_unavailable"
+    assert model.predict("generate professional report artifact file",eligible_routes=ALLOWED).route=="agentic"
+    assert model.predict("hello greeting direct conversation",eligible_routes=frozenset({"agentic"})).route=="agentic"
+
+
+def test_decision_usage_normalizes_provider_fields_without_inventing_cost():
+    from agent_platform.decision_routing import decision_usage_for_ledger
+    from usage_ledger import token_usage
+    native={"usage":{"input_tokens":447,"output_tokens":69,"cost":.000018774}}
+    normalized=decision_usage_for_ledger(native)
+    usage=token_usage(normalized)
+    assert usage["input_tokens"]==447 and usage["output_tokens"]==69
+    assert usage["total_tokens"]==516 and usage["provider_cost_usd"] is not None
+    assert "prompt_tokens" not in native["usage"]
+    assert token_usage(decision_usage_for_ledger({"usage":{"input_tokens":1}}))["provider_cost_usd"] is None
+
+
+@pytest.mark.parametrize("environment,approved,expected_status",[
+    ("production",True,200),("production",False,503),("staging",True,200)])
+def test_gateway_reuses_shared_key_and_existing_ceiling(monkeypatch,environment,approved,expected_status):
+    import asyncio,json
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+    from decimal import Decimal
+    from uuid import uuid4
+    from agent_platform import key_budget
+    from agent_platform.decision_routing import decision_gateway
+    from agent_platform.inference_telemetry import origin_headers
+    monkeypatch.setenv("OPENROUTER_API_KEY","shared-test-key-not-a-real-credential")
+    monkeypatch.delenv("DRAGONZPYDER_DECISION_OPENROUTER_API_KEY",raising=False)
+    monkeypatch.setenv("DRAGONZPYDER_DECISION_SHADOW_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_TOOL_CALLS_ENABLED","1")
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME",environment)
+    monkeypatch.setenv("DRAGONZPYDER_STAGING_PAID_TEST_CAP_USD","0.50")
+    monkeypatch.delenv("DRAGONZPYDER_AGENT_PAID_TEST_MAX_KEY_LIMIT_USD",raising=False)
+    monkeypatch.delenv("DRAGONZPYDER_SHARED_AGENT_HOURLY_QUOTA",raising=False)
+    checked=[]
+    async def verify(http,key,*,max_total):
+        checked.append((key,max_total))
+        return {"approved":approved}
+    monkeypatch.setattr(key_budget,"verify_key_budget",verify)
+    payload=json.dumps({"descriptor":"short self-contained conversational request"}).encode()
+    class Response:
+        status_code=200
+        content=b"{}"
+        headers={}
+        def json(self):return {**answer("direct"),"model":"typesafe/jev-1.14","usage":{"input_tokens":20,"output_tokens":3,"cost":.000001}}
+    class Http:
+        calls=[]
+        async def post(self,url,**kw):
+            self.calls.append((url,kw["headers"]["Authorization"]))
+            return Response()
+    class Request:
+        method="POST"
+        url=SimpleNamespace(path="/internal/agent/v1/decisions")
+        headers={"content-length":str(len(payload)),**{k.lower():v for k,v in origin_headers("test",uuid4()).items()}}
+        app=SimpleNamespace(state=SimpleNamespace(http=Http()))
+        async def body(self):return payload
+    class Ledger:
+        available=True
+        rows=[]
+        async def record(self,**kw):
+            self.rows.append(kw)
+            return True
+    class Runtime:
+        async def enter(self):return True
+        async def leave(self):pass
+        async def charge(self):return True
+    class Pacer:
+        @asynccontextmanager
+        async def slot(self):yield
+    request=Request()
+    ledger=Ledger()
+    result=asyncio.run(decision_gateway(request,ledger=ledger,runtime=Runtime(),pacer=Pacer()))
+    assert result.status_code==expected_status
+    assert checked==[("shared-test-key-not-a-real-credential",Decimal("3.00" if environment=="production" else "0.50"))]
+    assert bool(request.app.state.http.calls)==approved
+    assert ledger.rows[0]["operation"]=="decision"
+    if approved:
+        assert request.app.state.http.calls[0]==("https://openrouter.ai/api/alpha/decisions","Bearer shared-test-key-not-a-real-credential")
+        assert ledger.rows[0]["response"]["usage"]["total_tokens"]==23
+        assert result.headers["x-dragonzpyder-audit"]=="persisted"
