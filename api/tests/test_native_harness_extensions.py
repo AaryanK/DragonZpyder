@@ -221,3 +221,22 @@ def test_artifact_input_acceptance_requires_matching_receipt():
     result=ToolMessage(name="read_file",tool_call_id="read2",content="replacement")
     assert not required_reads_observed([write,read,result],[path])
     assert required_reads_observed([read,result,write],[path])
+
+
+def test_inference_correlation_owner_and_trusted_headers():
+    from agent_platform.inference_telemetry import origin_key,origin_headers,read_correlation,origin_context,role_context,model_headers
+    request_id=uuid4()
+    assert origin_key("one",request_id)!=origin_key("two",request_id)
+    token=origin_context.set(("one",request_id,1))
+    role=role_context.set("verifier")
+    try:
+        headers={k.lower():v for k,v in model_headers().items()}
+        assert read_correlation(headers)=={}
+        result=read_correlation(headers,trusted=True)
+        assert result=={"origin_key":origin_key("one",request_id),"origin_request_id":str(request_id),
+            "agent_role":"verifier","workflow_phase":1,"operation":"chat"}
+        assert read_correlation(dict(headers,**{"x-dz-workflow-phase":"99"}),trusted=True)=={}
+    finally:
+        role_context.reset(role)
+        origin_context.reset(token)
+    assert model_headers()=={}

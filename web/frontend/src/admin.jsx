@@ -190,6 +190,25 @@ function Operations({source}) {
   </section>;
 }
 
+const OBS_COLUMNS=[["origin_request_id","Origin request"],["workflow_phase","Phase"],["agent_role","Agent role"],["operation","Operation"],["requested_model","Requested model"],["served_model","Served model"],["provider","Gateway"],["served_provider","Served provider"],["status","Status"],["duration_ms","ms"],["input_tokens","Input"],["output_tokens","Output"],["total_tokens","Total"],["cache_read_tokens","Cache read"],["reasoning_tokens","Reasoning tokens"],["provider_cost_usd","USD"],["failure_code","Failure"],["trace_id","Langfuse trace ID"],["provider_generation_id","Generation ID"],["request_id","Gateway request"],["occurred_at","Timestamp"]];
+function ObservationPanel(){
+  const [id,setId]=useState(""),[data,setData]=useState(null),[error,setError]=useState(""),[busy,setBusy]=useState(false);
+  async function load(origin){
+    setBusy(true);setError("");
+    try{
+      const r=await fetch("/admin/api/observations?"+new URLSearchParams(origin?{request_id:origin}:{}),{credentials:"same-origin",cache:"no-store"});
+      if(!r.ok)throw Error("Observation lookup HTTP "+r.status);
+      setData(await r.json());
+    }catch(e){setError(e.message);setData(null)}finally{setBusy(false)}
+  }
+  useEffect(()=>{load("")},[]);
+  return <section className="table-box"><h2>Inference observations</h2><p>Authoritative gateway receipts correlated with the Langfuse trace. No prompts, secrets, tool arguments or raw reasoning. Missing usage is unknown, not zero.</p>
+  <form className="toolbar" onSubmit={e=>{e.preventDefault();load(id.trim())}}><label>Origin request UUID<input value={id} onChange={e=>setId(e.target.value)} placeholder="All recent calls"/></label><button disabled={busy}>Search</button><button type="button" disabled={busy} onClick={()=>{setId("");load("")}}>Latest</button></form>
+  {busy&&<p>Loading observations…</p>}{error&&<p role="alert">{error}</p>}
+  {data&&<><p>Recorded calls: {data.recorded_calls} · Known cost: {formatUsd(data.provider_cost_usd)} · Missing cost: {data.missing_cost} · Missing tokens: {data.missing_token_usage}{data.truncated?" · Truncated to latest 200":""}</p>
+  <OpsTable title="Individual model and media calls" rows={data.observations} columns={OBS_COLUMNS}/><button onClick={()=>{const url=URL.createObjectURL(new Blob([data.observations.map(r=>JSON.stringify(r)).join("\n")+"\n"],{type:"application/x-ndjson"}));const a=document.createElement("a");a.href=url;a.download="dragonzpyder-inference-observations.jsonl";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}}>Export observations</button></>}
+  </section>
+}
 function AdminPage() {
   const [tab, setTab] = useState("overview");
   const [days, setDays] = useState(30);
@@ -231,8 +250,8 @@ function AdminPage() {
           <p>Production inventory, traffic samples, engineering activity and AI observability.</p></div>
         <a href="/account" className="account-link">Account ↗</a>
       </header>
-      <div className="ops-shell"><nav className="ops-tabs" aria-label="Operations sections">{[["overview","Overview"],["activity","Product & harness"],["usage","Model usage"],["configuration","Configuration"],["railway","Infrastructure"],["resources","Resources"],["traffic_history","Traffic history"],["traffic","Recent traffic"],["github","Engineering"],["repository","Repository"],["langfuse","Traces"]].map(([key,label])=><button key={key} aria-pressed={tab===key} onClick={()=>setTab(key)}>{label}</button>)}</nav><div className="ops-content">
-      {tab!=="usage" ? <Operations key={tab} source={tab}/> : <>
+      <div className="ops-shell"><nav className="ops-tabs" aria-label="Operations sections">{[["overview","Overview"],["activity","Product & harness"],["usage","Model usage"],["observations","Inference calls"],["configuration","Configuration"],["railway","Infrastructure"],["resources","Resources"],["traffic_history","Traffic history"],["traffic","Recent traffic"],["github","Engineering"],["repository","Repository"],["langfuse","Traces"]].map(([key,label])=><button key={key} aria-pressed={tab===key} onClick={()=>setTab(key)}>{label}</button>)}</nav><div className="ops-content">
+      {tab==="observations" ? <ObservationPanel/> : tab!=="usage" ? <Operations key={tab} source={tab}/> : <>
       <form className="toolbar" onSubmit={e => {
         e.preventDefault();
         if (!filter || /^[a-z0-9_-]{2,60}$/.test(filter)) setApplied(filter);
@@ -375,6 +394,13 @@ async function verifyPersistentFixture(row,workflow){
   }
   return {checks,verdict:Object.values(checks).every(Boolean)?"pass":"fail",scope:"scheduled phase and artifact handoff evidence; no forced worker restart"};
 }
+async function fetchInferenceTelemetry(requestId){
+  try{
+    const res=await fetch("/dz/v2/personal/requests/"+encodeURIComponent(requestId)+"/telemetry",{credentials:"same-origin",cache:"no-store",redirect:"error"});
+    if(!res.ok)return {source:"gateway_usage_ledger",unavailable:true,error:"HTTP "+res.status};
+    return await res.json();
+  }catch{return {source:"gateway_usage_ledger",unavailable:true}}
+}
 function TestSuite(){
   const [family,setFamily]=useState("all"),[count,setCount]=useState(12),[parallel,setParallel]=useState(4),[rows,setRows]=useState([]),[running,setRunning]=useState(false),[selected,setSelected]=useState(null),[error,setError]=useState(""),[caps,setCaps]=useState(null);
   const stop=React.useRef(false), active=React.useRef(false);
@@ -430,6 +456,7 @@ function TestSuite(){
           }finally{await reader.cancel().catch(()=>{})}
           if(!result)throw Error("Final response missing");
           let verification=await verifyFixture(row,result);
+          update(row.id,{inferenceTelemetry:await fetchInferenceTelemetry(row.requestId)});
           if(scheduled){
             const scheduling=verification;
             update(row.id,{state:"waiting",result,events,verification:null,elapsedMs:Date.now()-started});
@@ -439,7 +466,7 @@ function TestSuite(){
               for(;;){
                 workflow=await fetchWorkflowByRequest(row.requestId);
                 workflowHistory.push({at:new Date().toISOString(),state:workflow.state,completed_phases:workflow.completed_phases});
-                update(row.id,{workflow,workflowHistory:workflowHistory.slice()});
+                update(row.id,{workflow,workflowHistory:workflowHistory.slice(),inferenceTelemetry:await fetchInferenceTelemetry(row.requestId)});
                 if(["completed","blocked","cancelled","uncertain"].includes(workflow.state))break;
                 if(stop.current||Date.now()>=deadline){update(row.id,{state:"pending",workflow,workflowHistory,elapsedMs:Date.now()-started,error:"Polling stopped; scheduled goal may still execute. Recheck by request ID."});return;}
                 await new Promise(resolve=>setTimeout(resolve,5000));
@@ -456,7 +483,7 @@ function TestSuite(){
         }catch(e){
           // Read ledger once, never resubmit an uncertain paid operation.
           let ledger=null;try{const r=await fetch("/dz/v2/personal/requests/"+encodeURIComponent(row.requestId),{credentials:"same-origin",cache:"no-store"});if(r.ok)ledger=await r.json()}catch{}
-          update(row.id,{state:scheduled?"pending":ledger?.status==="completed"&&ledger.response?"returned":"error",error:e.message,events,ledger,result:ledger?.response||null,elapsedMs:Date.now()-started});
+          update(row.id,{state:scheduled?"pending":ledger?.status==="completed"&&ledger.response?"returned":"error",error:e.message,events,ledger,result:ledger?.response||null,elapsedMs:Date.now()-started,inferenceTelemetry:await fetchInferenceTelemetry(row.requestId)});
           if(scheduled)return;
         }
       }
@@ -469,12 +496,17 @@ function TestSuite(){
     finally{active.current=false;setRunning(false);setRows(old=>old.map(r=>r.state==="queued"?{...r,state:"not-started"}:r))}
   }
   const current=rows.find(r=>r.id===selected);
+  const observations=rows.flatMap(r=>r.inferenceTelemetry?.observations||[]);
+  const modelCounts=Object.create(null);for(const o of observations){const key=o.served_model||o.requested_model||"unknown";modelCounts[key]=(modelCounts[key]||0)+1;}
+  const knownCosts=observations.filter(o=>o.provider_cost_usd!=null);
+  const knownCost=knownCosts.length?knownCosts.reduce((sum,o)=>sum+Number(o.provider_cost_usd),0):null;
   const counts=Object.fromEntries(["queued","running","waiting","pending","returned","error","blocked","not-started"].map(k=>[k,rows.filter(r=>r.state===k).length]));
   return <main className="admin-layout"><header className="admin-header"><div><div className="eyebrow">Private operations</div><h1>Harness acceptance lab</h1><p>{TEST_CASES.length} generated synthetic cases · canonical authenticated harness · no automatic retries</p></div><a href="/admin">Operations</a></header>
     <section className="table-box"><h2>Run configuration</h2><p>Paid requests. Use a dedicated test account without personal data. Returned is not a verified pass. Keep this page open to collect results. Scheduled goals continue independently; stopping dispatch does not cancel a goal. Persistent tests use one serial lane and stop on uncertain status.</p><div className="toolbar"><label>Category <select disabled={running} value={family} onChange={e=>setFamily(e.target.value)}><option value="all">All</option>{TEST_FAMILIES.map(([k])=><option key={k}>{k}</option>)}</select></label><label>Cases (max {cases.length}) <input type="number" min="1" max={cases.length} value={count} disabled={running} onChange={e=>setCount(Number(e.target.value))}/></label><label>Concurrency <input type="number" min="1" max="12" value={parallel} disabled={running} onChange={e=>setParallel(Number(e.target.value))}/></label><button disabled={running||!caps?.native_chat_enabled||!caps?.request_ledger_enabled||!caps?.agent_stream_enabled} onClick={run}>Run suite</button><button disabled={!running} onClick={()=>{stop.current=true}}>Stop dispatch</button><button disabled={!rows.length} onClick={download}>Download JSONL</button></div><p>Selected batch: {Object.entries(distribution).filter(([,v])=>v>0).map(([k,v])=>k+": "+v).join(" · ")}</p><p role="status">{Object.entries(counts).map(([k,v])=>k+": "+v).join(" · ")}</p>{error&&<p role="alert">{error}</p>}<details><summary>Advertised capabilities</summary><pre>{JSON.stringify(caps,null,2)}</pre></details></section>
     <section className="table-box"><h2>Persistent workflow lookup</h2><p>Recheck any scheduled test by its exported origin request ID, including after refreshing this page. This reads persisted receipts without scheduling another run.</p><div className="toolbar"><input value={lookupId} onChange={e=>setLookupId(e.target.value)} placeholder="Origin request UUID"/><button disabled={!/^[0-9a-f-]{36}$/i.test(lookupId.trim())} onClick={lookupWorkflow}>Read workflow receipts</button></div>{lookupError&&<p role="alert">{lookupError}</p>}{lookupResult&&<pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{JSON.stringify(lookupResult,null,2)}</pre>}</section>
-    <section className="table-box"><h2>Individual requests</h2><div className="table-scroll"><table><thead><tr><th>Case</th><th>Status</th><th>Fixture</th><th>Latency</th><th>Inspect</th></tr></thead><tbody>{rows.map(r=><tr key={r.id}><td>{r.id}</td><td>{r.state}</td><td>{r.verification?.verdict??"—"}</td><td>{r.elapsedMs??"—"}</td><td><button onClick={()=>setSelected(r.id)}>View evidence</button></td></tr>)}</tbody></table></div></section>
-    {current&&<section className="table-box"><h2>{current.id}</h2><p>Public streamed events, request payload and backend response including available tool receipts. Private reasoning and provider secrets are excluded.</p><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{JSON.stringify(current,null,2)}</pre></section>}
+    <section className="table-box"><h2>Inference telemetry</h2><p>Recorded calls: {observations.length} · Cases with telemetry: {rows.filter(r=>r.inferenceTelemetry&&!r.inferenceTelemetry.unavailable).length} · Known cost: {formatUsd(knownCost)} · Missing cost: {observations.length-knownCosts.length} · Missing tokens: {observations.filter(o=>o.total_tokens==null).length}. Counts are a lower bound if a receipt is missing or truncated.</p><Distribution title="Calls by model" values={modelCounts}/></section>
+    <section className="table-box"><h2>Individual requests</h2><div className="table-scroll"><table><thead><tr><th>Case</th><th>Status</th><th>Fixture</th><th>Latency</th><th>Model calls</th><th>Known USD</th><th>Inspect</th></tr></thead><tbody>{rows.map(r=><tr key={r.id}><td>{r.id}</td><td>{r.state}</td><td>{r.verification?.verdict??"—"}</td><td>{r.elapsedMs??"—"}</td><td>{r.inferenceTelemetry?.recorded_calls??"—"}</td><td>{formatUsd(r.inferenceTelemetry?.provider_cost_usd)}</td><td><button onClick={()=>setSelected(r.id)}>View evidence</button></td></tr>)}</tbody></table></div></section>
+    {current&&<section className="table-box"><h2>{current.id}</h2><button onClick={async()=>{const inferenceTelemetry=await fetchInferenceTelemetry(current.requestId);setRows(old=>old.map(r=>r.id===current.id?{...r,inferenceTelemetry}:r))}}>Refresh inference receipts</button><OpsTable title="Correlated model observations" rows={current.inferenceTelemetry?.observations||[]} columns={OBS_COLUMNS}/><p>Public streamed events, request payload and backend response including available tool receipts. Private reasoning and provider secrets are excluded.</p><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{JSON.stringify(current,null,2)}</pre></section>}
   </main>;
 }
 createRoot(document.getElementById("admin-root")).render(location.pathname==="/tests"?<TestSuite />:<AdminPage />);

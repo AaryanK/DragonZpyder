@@ -341,6 +341,21 @@ async def request_status(request_id: UUID, request: Request):
     return _ledger_response(row)
 
 
+@router.get("/requests/{request_id}/telemetry")
+async def request_telemetry(request_id: UUID, request: Request):
+    user=await _owner(request,changing=False)
+    async with _conversation_db() as db:
+        exists=await db.fetchval("SELECT EXISTS(SELECT 1 FROM dz_first_party_chat_requests WHERE owner_id=$1 AND request_id=$2)",user,request_id)
+    if not exists:
+        raise HTTPException(404,"Request not found")
+    from .inference_telemetry import origin_key
+    from usage_ledger import ledger
+    evidence=await ledger.observations(origin_key=origin_key(user,request_id),limit=500)
+    if evidence is None:
+        raise HTTPException(503,"Usage ledger unavailable")
+    return evidence
+
+
 @router.post("/requests/{request_id}/cancel")
 async def cancel_request(request_id: UUID, request: Request):
     user = await _owner(request, changing=True)
@@ -752,8 +767,12 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         acquired = await db.fetchval("SELECT pg_try_advisory_lock(hashtextextended($1, 0))", lock_key)
         if not acquired:
             raise HTTPException(409, "Conversation is already processing another message")
+        from .inference_telemetry import origin_context
+        origin_token=origin_context.set((user,artifact_run,None))
         try:
             from .adaptive_routing import routed_model
+            from .run_telemetry import RunTelemetry
+            run_telemetry=RunTelemetry()
             workflow_tools=[]
             origin_budget=None
             if payload.allow_durable:
@@ -797,6 +816,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     "thread_id": personal_thread(user, str(conversation_id)),
                 },
                 "recursion_limit": NATIVE_RECURSION_LIMIT,
+                "callbacks":[run_telemetry],
                 "metadata": {"native_computer":computer_run is not None,
                              "model_route": routing.tier if routing else "default",
                              "selected_model": selected_model.model_name if hasattr(selected_model, "model_name") else None},
@@ -820,6 +840,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                    WHERE id=$1 AND owner_id=$2""", conversation_id, user,
             )
         finally:
+            origin_context.reset(origin_token)
             try:
                 if computer_run is not None:
                     await computer_run.close()
@@ -838,6 +859,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         "message": report["answer"][:16000],
         "dispatch": "dragonzpyder_first_party",
         "model_route": routing.tier if routing else "default",
+        "execution_telemetry":run_telemetry.snapshot(status=report["status"],termination_reason=report.get("termination_reason")),
         "status": report["status"],
         "termination_reason": report.get("termination_reason"),
         "execution_receipts": execution_receipt_report(report),

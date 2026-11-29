@@ -177,3 +177,8 @@ The Personal API reports bounded computer failure categories. Production admissi
 ## Workflow acceptance lab
 
 The private lab includes 14 round-robin families (2,800 generated cases). Immediate workflow fixtures assert tool receipts and artifact contents. Persistent workflow fixtures call the canonical Personal harness with explicit durable consent, resolve the goal by authenticated origin request ID, and wait for two persisted, ordered phase receipts with expected exact answers and authenticated dependency artifact readback. A serial scheduled lane stops dispatch on unknown status; browser polling is bounded and does not cancel active goals. The existing worker may execute multiple phases in one Hatchet invocation, so this fixture tests deferred execution and durable handoff, not independent delayed wakes for each phase or forced worker restart.
+
+
+## Correlated inference telemetry
+
+Reuse model_usage_events and the existing Langfuse OTLP exporter. Internal model clients propagate a server-derived owner-scoped origin key and reviewed role/phase labels; the authenticated gateway records actual requested/served models, provider metadata, token counts, reported cost, latency, status and trace IDs. Existing historical calls remain unlinked. Owner lookup checks request ownership and never returns the correlation key. Admin lookup uses the existing allowlist and service token. Missing billing remains null; bounded result sets are explicitly truncated. Media admission rejection records are not proof of provider execution. Callback aggregate observations are not billing records. Langfuse delivery is asynchronous and not guaranteed; raw prompts, private reasoning, tool arguments, credentials and encrypted payloads are excluded from telemetry views.

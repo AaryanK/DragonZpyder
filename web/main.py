@@ -983,6 +983,18 @@ async def admin_route(request: Request):
         return JSONResponse({"detail": "Admin usage gateway is not configured"},
                             status_code=503)
     params = request.query_params
+    if request.url.path=="/admin/api/observations":
+        request_id=params.get("request_id","")
+        if request_id and not re.fullmatch(r"[a-f0-9-]{36}",request_id):
+            return JSONResponse({"detail":"Invalid origin request ID"},status_code=400)
+        try:
+            upstream=await request.app.state.http.get(API+"/internal/admin/observations",
+                params={"request_id":request_id} if request_id else {},
+                headers={"authorization":"Bearer "+secret},timeout=20)
+        except httpx.HTTPError:
+            return JSONResponse({"detail":"Observation service unavailable"},status_code=502)
+        return Response(content=upstream.content,status_code=upstream.status_code,
+            media_type="application/json",headers={"cache-control":"no-store"})
     # Narrowly copy validated filters; never construct target URLs from user input.
     days = params.get("days", "30")
     app = params.get("app", "")
@@ -1027,7 +1039,7 @@ async def dispatch(path: str, request: Request):
             return JSONResponse({"detail": "Test frontend not built"}, status_code=503)
         return FileResponse(target, media_type="text/html",
                             headers={"cache-control": "no-store", "x-frame-options": "DENY"})
-    if route in {"/admin", "/admin/api/usage", "/admin/api/operations", "/admin/api/config"}:
+    if route in {"/admin", "/admin/api/usage", "/admin/api/operations", "/admin/api/config", "/admin/api/observations"}:
         return await admin_route(request)
     # First-party identity, native chat and browser-only MCP routes terminate
     # at DragonZpyder API. No wildcard /internal proxy: browsers must never

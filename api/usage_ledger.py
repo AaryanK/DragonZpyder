@@ -43,6 +43,14 @@ CREATE TABLE IF NOT EXISTS model_usage_events (
   response_sha256 text,
   encrypted_payload bytea
 );
+ALTER TABLE model_usage_events ADD COLUMN IF NOT EXISTS origin_key text;
+ALTER TABLE model_usage_events ADD COLUMN IF NOT EXISTS origin_request_id uuid;
+ALTER TABLE model_usage_events ADD COLUMN IF NOT EXISTS agent_role text;
+ALTER TABLE model_usage_events ADD COLUMN IF NOT EXISTS workflow_phase integer;
+ALTER TABLE model_usage_events ADD COLUMN IF NOT EXISTS operation text;
+ALTER TABLE model_usage_events ADD COLUMN IF NOT EXISTS served_provider text;
+CREATE INDEX IF NOT EXISTS model_usage_events_origin_idx ON model_usage_events(origin_key, occurred_at);
+CREATE INDEX IF NOT EXISTS model_usage_events_origin_request_idx ON model_usage_events(origin_request_id, occurred_at);
 CREATE INDEX IF NOT EXISTS model_usage_events_time_idx ON model_usage_events(occurred_at DESC);
 CREATE INDEX IF NOT EXISTS model_usage_events_app_time_idx ON model_usage_events(app_id, occurred_at DESC);
 CREATE INDEX IF NOT EXISTS model_usage_events_model_time_idx ON model_usage_events(requested_model, occurred_at DESC);
@@ -176,11 +184,15 @@ class UsageLedger:
                      requested_model: str, served_model: str | None,
                      generation_id: str | None, status: str, duration_ms: int,
                      response: dict | None, request_payload: dict | None,
-                     failure_code: str | None = None):
+                     failure_code: str | None = None, origin_key=None, origin_request_id=None,
+                     agent_role=None, workflow_phase=None, operation=None):
         if self.pool is None:
             return False
         usage = token_usage(response)
         sealed = self.encrypt(request_payload, response, request_id)
+        served_provider = response.get("provider") if isinstance(response,dict) else None
+        if not isinstance(served_provider,str) or not __import__("re").fullmatch(r"[A-Za-z0-9_. /-]{1,100}",served_provider):
+            served_provider=None
         try:
             async with self.pool.acquire() as con:
                 await con.execute(
@@ -189,15 +201,16 @@ class UsageLedger:
                      provider_generation_id,status,duration_ms,input_tokens,
                      output_tokens,total_tokens,cache_read_tokens,reasoning_tokens,
                      provider_cost_usd,failure_code,request_sha256,response_sha256,
-                     encrypted_payload)
-                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+                     encrypted_payload,origin_key,origin_request_id,agent_role,workflow_phase,operation,served_provider)
+                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)
                     ON CONFLICT(request_id) DO NOTHING""",
                     UUID(request_id), app_id, trace_id, requested_model, served_model,
                     generation_id, status, duration_ms,
                     usage["input_tokens"], usage["output_tokens"], usage["total_tokens"],
                     usage["cache_read_tokens"], usage["reasoning_tokens"],
                     usage["provider_cost_usd"], failure_code, digest(request_payload),
-                    digest(response), sealed,
+                    digest(response), sealed,origin_key,UUID(origin_request_id) if origin_request_id else None,
+                    agent_role,workflow_phase,operation,served_provider,
                 )
             return True
         except Exception:
@@ -205,6 +218,32 @@ class UsageLedger:
             if self.required:
                 raise
             return False
+
+    async def observations(self, *, origin_key=None, request_id=None, days=30, app_id=None, limit=200):
+        if not self.pool:
+            return None
+        if type(limit) is not int or not 1<=limit<=500:
+            raise ValueError("Invalid observation limit")
+        async with self.pool.acquire() as con:
+            rows=await con.fetch("""SELECT request_id,origin_request_id,occurred_at,app_id,trace_id,
+                agent_role,workflow_phase,operation,requested_model,served_model,provider,served_provider,
+                provider_generation_id,status,duration_ms,input_tokens,output_tokens,total_tokens,
+                cache_read_tokens,reasoning_tokens,provider_cost_usd,failure_code
+                FROM model_usage_events
+                WHERE ($1::text IS NULL OR origin_key=$1)
+                  AND ($2::uuid IS NULL OR origin_request_id=$2)
+                  AND ($3::text IS NULL OR app_id=$3)
+                  AND ($1::text IS NOT NULL OR occurred_at>=now()-($4::int*interval '1 day'))
+                ORDER BY occurred_at DESC,request_id DESC LIMIT $5""",origin_key,request_id,app_id,days,limit+1)
+        def safe(row):
+            return {k: (v.isoformat() if isinstance(v,datetime) else str(v) if isinstance(v,(UUID,Decimal)) else v) for k,v in dict(row).items()}
+        events=[safe(row) for row in rows[:limit]]
+        costs=[Decimal(row["provider_cost_usd"]) for row in events if row["provider_cost_usd"] is not None]
+        return {"observations":events,"truncated":len(rows)>limit,"recorded_calls":len(events),
+                "missing_cost":sum(row["provider_cost_usd"] is None for row in events),
+                "missing_token_usage":sum(row["total_tokens"] is None for row in events),
+                "provider_cost_usd":str(sum(costs,Decimal(0))) if costs else None,
+                "source":"gateway_usage_ledger","historical_unlinked_calls_excluded":origin_key is not None or request_id is not None}
 
     async def summary(self, *, days: int = 30, app_id: str | None = None):
         if not self.pool:

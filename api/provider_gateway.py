@@ -131,6 +131,9 @@ def _finish_span(span, result, code, duration_ms):
         if isinstance(model, str):
             span.set_attribute("gen_ai.response.model", model)
         usage = token_usage(result)
+        for field in ("cache_read_tokens","reasoning_tokens","provider_cost_usd"):
+            if usage[field] is not None:
+                span.set_attribute("dragonzpyder."+field,str(usage[field]) if field=="provider_cost_usd" else usage[field])
         for key, attr in (("input_tokens", "gen_ai.usage.input_tokens"),
                           ("output_tokens", "gen_ai.usage.output_tokens"),
                           ("total_tokens", "dragonzpyder.usage.total_tokens")):
@@ -171,20 +174,39 @@ async def provider_request(request: Request, path: str, *, app_id: str, runtime,
         if not await speech_budget_ready(request.app.state.http):
             return error_response(503,"Voice admission or accounting unavailable")
     elif agent_media:
-        from agent_platform.media_policy import media_provider_key
+        from agent_platform.media_policy import media_provider_key,configured_operations
+        from agent_platform.inference_telemetry import read_correlation,span_correlation
         kind={"/images":"image","/audio/speech":"speech","/audio/transcriptions":"transcribe","/chat/completions":"vision"}[path]
+        admission_started=time.monotonic()
+        async def reject_media(reason):
+            operation="transcription" if kind=="transcribe" else kind
+            correlation=read_correlation(request.headers,trusted=True,operation=operation)
+            model=configured_operations().get(kind,("","unconfigured"))[1]
+            rid=str(uuid4())
+            span,tid=_start_span(request,app_id,path,rid,model)
+            span_correlation(span,correlation)
+            span.set_attribute("dragonzpyder.failure_code",reason)
+            elapsed=int((time.monotonic()-admission_started)*1000)
+            _finish_span(span,None,503,elapsed)
+            try:
+                await ledger.record(request_id=rid,app_id=app_id,trace_id=tid,requested_model=model,
+                    served_model=None,generation_id=None,status="rejected",duration_ms=elapsed,
+                    response=None,request_payload=None,failure_code=reason,**correlation)
+            except Exception:
+                pass
+            return error_response(503,"Agent media admission unavailable")
         provider_key,shared_audio=media_provider_key(kind)
         if not ledger.available or len(provider_key)<20:
-            return error_response(503,"Agent media credential or accounting unavailable")
+            return await reject_media("media_credential_or_ledger_unavailable")
         if shared_audio:
             from agent_platform.openrouter_voice import speech_budget_ready
             if not await speech_budget_ready(request.app.state.http):
-                return error_response(503,"Production audio admission unavailable")
+                return await reject_media("production_audio_admission_unavailable")
         else:
             from agent_platform.key_budget import verify_key_budget
             cap=await verify_key_budget(request.app.state.http,provider_key)
             if cap.get("approved") is not True:
-                return error_response(503,"Agent media budget unavailable")
+                return await reject_media(cap.get("reason") if cap.get("reason") in {"key_has_no_verified_hard_cap","key_hard_cap_exceeds_approved_total","resettable_key_cap_not_permitted","invalid_remaining_budget","key_budget_exhausted","provider_budget_lookup_failed","provider_key_unavailable","invalid_provider_budget_response"} else "media_budget_unavailable")
     else:
         provider_key=_provider_key(path)
     if not provider_key:
@@ -226,6 +248,10 @@ async def provider_request(request: Request, path: str, *, app_id: str, runtime,
             is_stream = payload.get("stream") is True
         model = str((payload or {}).get("model") or "catalog")
         span, trace_id = _start_span(request, app_id, path, request_id, model)
+        from agent_platform.inference_telemetry import read_correlation,span_correlation
+        operation={"/images":"image","/audio/speech":"speech","/audio/transcriptions":"transcription","/chat/completions":"vision"}.get(path)
+        correlation=read_correlation(request.headers,trusted=agent_media,operation=operation)
+        span_correlation(span,correlation)
         headers = {"authorization": "Bearer " + provider_key,
                    "HTTP-Referer": "https://dragonzpyder.xyz",
                    "X-Title": "DragonZpyder Gateway",
@@ -349,7 +375,7 @@ async def provider_request(request: Request, path: str, *, app_id: str, runtime,
         audit_report=report
         audit_payload=payload
         if agent_media or voice_audio:
-            audit_report={k:report[k] for k in ("id","model","usage","media_bytes","media_sha256","content_type")
+            audit_report={k:report[k] for k in ("id","model","provider","usage","media_bytes","media_sha256","content_type")
                           if k in report}
             audit_payload={"model":model,"operation":path}
         if voice_audio:
@@ -370,7 +396,7 @@ async def provider_request(request: Request, path: str, *, app_id: str, runtime,
                     generation_id=str(audit_report.get("id") or "") or None,
                     status="ok" if 200 <= status_code < 300 else "error",
                     duration_ms=elapsed, response=audit_report, request_payload=audit_payload,
-                    failure_code=None if 200 <= status_code < 300 else str(status_code))
+                    failure_code=None if 200 <= status_code < 300 else str(status_code),**correlation)
             except Exception:
                 recorded = False
         _finish_span(span, report, status_code, elapsed)

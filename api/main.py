@@ -11,7 +11,7 @@ import math
 import os
 import re
 import time
-from uuid import uuid4
+from uuid import UUID, uuid4
 from contextlib import asynccontextmanager, nullcontext
 from typing import Any
 
@@ -607,6 +607,19 @@ async def inference(prefix: str, request: Request):
         summary = await ledger.summary(days=int(raw_days), app_id=app_id)
         return JSONResponse(summary) if summary else denied(503, "Usage ledger not configured")
 
+    if path == "/internal/admin/observations":
+        if not admin_authorized(request):
+            return denied(401,"Admin service authentication required")
+        if request.method!="GET":
+            return denied(405,"Method not allowed")
+        raw=request.query_params.get("request_id","")
+        try:
+            origin_id=UUID(raw) if raw else None
+        except ValueError:
+            return denied(400,"Invalid origin request ID")
+        evidence=await ledger.observations(request_id=origin_id,limit=200)
+        return JSONResponse(evidence,headers={"cache-control":"no-store"}) if evidence is not None else denied(503,"Usage ledger unavailable")
+
     agent_protocol = path == "/internal/agent/v1/chat/completions"
     personal_protocol = path == "/internal/personal/v1/chat/completions"
     if not (agent_protocol or personal_protocol or path.startswith("/internal/v1/") or path.startswith("/v1/")):
@@ -668,11 +681,14 @@ async def inference(prefix: str, request: Request):
     # Parent identities are supplied only by the already-authenticated
     # agent-runtime caller; reservations are made by this gateway.
     parent_job_id = request.headers.get("x-dragonzpyder-parent-job-id") if agent_protocol else None
+    from agent_platform.inference_telemetry import read_correlation,span_correlation
+    correlation=read_correlation(request.headers,trusted=agent_protocol and app_id=="agent-runtime")
     parent_reserved = False
     parent_finalized = False
     try:
         with inference_span(request, app_id, "unknown", request_id) as span:
             trace_id = span_trace_id(span) or request_id.replace("-", "")
+            span_correlation(span,correlation)
             try:
                 if request.headers.get("content-length", "0").isdigit() and int(request.headers.get("content-length", "0")) > MAX_BYTES:
                     raise GatewayError(413, "Request payload exceeds 160 KB")
@@ -977,6 +993,11 @@ async def inference(prefix: str, request: Request):
                                    ("total_tokens", "dragonzpyder.usage.total_tokens")):
                 if usage[key] is not None:
                     span.set_attribute(attribute, usage[key])
+            for field in ("cache_read_tokens","reasoning_tokens","provider_cost_usd"):
+                if usage[field] is not None:
+                    span.set_attribute("dragonzpyder."+field,str(usage[field]) if field=="provider_cost_usd" else usage[field])
+            if isinstance(provider_response,dict) and isinstance(provider_response.get("provider"),str):
+                span.set_attribute("dragonzpyder.served_provider",provider_response["provider"][:100])
             if failure_code:
                 span.set_attribute("dragonzpyder.failure_code", failure_code)
             try:
@@ -985,7 +1006,7 @@ async def inference(prefix: str, request: Request):
                     requested_model=body["model"] if body else "invalid",
                     served_model=served_model, generation_id=generation_id,
                     status=status, duration_ms=duration_ms, response=provider_response,
-                    request_payload=body, failure_code=failure_code)
+                    request_payload=body, failure_code=failure_code,**correlation)
             except Exception:
                 persisted = False
             if not persisted and ledger.required:

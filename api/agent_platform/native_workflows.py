@@ -593,6 +593,8 @@ async def execute_phase(goal_id,app_state):
             # second graph while the original API process is still running.
             raise HTTPException(409,"Workflow already executing")
         run=None
+        from .inference_telemetry import origin_context
+        origin_token=None
         try:
             row=await db.fetchrow("SELECT * FROM dz_native_workflows WHERE goal_id=$1",goal_id)
             if row is None:
@@ -684,8 +686,11 @@ async def execute_phase(goal_id,app_state):
             # response or process restart. No user or model selects thread IDs.
             prompt=phase_prompt(plan,phase,inputs)
             run_id=uuid5(goal_id,"phase:"+str(seq))
+            origin_token=origin_context.set((owner,plan.request_id,seq))
+            from .run_telemetry import RunTelemetry
+            run_telemetry=RunTelemetry()
             config={"configurable":{"thread_id":personal_thread(owner,str(run_id))},
-                    "recursion_limit":128}
+                    "recursion_limit":128,"callbacks":[run_telemetry]}
             runtime=getattr(app_state,"agent_runtime",None)
             if runtime is None or runtime._checkpointer is None:
                 return await stop("checkpoint_service_unavailable")
@@ -791,6 +796,7 @@ async def execute_phase(goal_id,app_state):
                         "tool_names":summary["successful_tools"][:40],
                         "failed_tool_count":summary["failed_tool_count"],
                         "recovered_checkpoint":recovering,"acceptance_verified":acceptance_verified,
+                        "execution_telemetry":None if recovering else run_telemetry.snapshot(status=summary["status"]),
                         "objective_verified":False}
                 if snapshot:
                     report["workspace_snapshot"]=snapshot.model_dump(mode="json")
@@ -823,6 +829,8 @@ async def execute_phase(goal_id,app_state):
                     return await stop("inference_limit_reached")
                 return await stop("phase_outcome_unconfirmed","uncertain")
         finally:
+            if origin_token is not None:
+                origin_context.reset(origin_token)
             if run:
                 await run.close()
             await db.execute("SELECT pg_advisory_unlock(hashtextextended($1,0))",key)
