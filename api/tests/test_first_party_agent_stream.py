@@ -186,3 +186,21 @@ def test_next_goal_wake_uses_recorded_schedule_only():
     assert native._next_scheduled_wake(row)=="2026-11-29T12:02:00+00:00"
     assert native._next_scheduled_wake({**row,"state":"inflight"}) is None
     assert native._next_scheduled_wake({**row,"scheduled_wakes_at":None}) is None
+
+
+def test_browser_push_rejects_arbitrary_hosts_and_untrusted_urls():
+    import base64
+    from fastapi import HTTPException
+    keys={"p256dh":base64.urlsafe_b64encode(b"\\x04"+b"a"*64).decode().rstrip("="),
+          "auth":base64.urlsafe_b64encode(b"b"*16).decode().rstrip("=")}
+    keys["p256dh"]=base64.urlsafe_b64encode(bytes([4])+b"a"*64).decode().rstrip("=")
+    accepted={"endpoint":"https://fcm.googleapis.com/fcm/send/abcdefgh1234","keys":keys}
+    assert native._validated_push_subscription(accepted)==accepted
+    for endpoint in ("http://fcm.googleapis.com/fcm/send/abcdefgh1234",
+                     "https://fcm.googleapis.com.evil.test/fcm/send/abcdefgh1234",
+                     "https://127.0.0.1/fcm/send/abcdefgh1234",
+                     "https://fcm.googleapis.com:8443/fcm/send/abcdefgh1234",
+                     "https://fcm.googleapis.com/fcm/send/abcdefgh1234?redirect=evil",
+                     "https://example.com@fcm.googleapis.com/fcm/send/abcdefgh1234"):
+        with pytest.raises(HTTPException):
+            native._validated_push_subscription({"endpoint":endpoint,"keys":keys})
