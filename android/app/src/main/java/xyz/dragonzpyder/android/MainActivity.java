@@ -39,6 +39,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private static final DragonApi api=new DragonApi();
     private AgentFileRepository fileRepository;
     private NativeVoiceSession nativeVoice;
+    private HarnessVoiceSession harnessVoice;
+    private boolean dictationMode;
     private android.app.Dialog voiceDialog;
     private boolean voiceStartOnResume;
     private boolean voicePermissionPending;
@@ -135,6 +137,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private boolean strong(String p){if(p.length()<12){setStatus("Use at least 12 characters for your password.");return false;}return true;}
     private boolean six(String code){if(!code.matches("[0-9]{6}")){setStatus("Enter the six-digit code.");return false;}return true;}
     private void clearAccountView(){
+        closeVoice();
         closeVoice();
         activeRequestId="";if(agentRequests!=null)agentRequests.reset();
         conversation="";pendingPrompt="";attachment=null;pendingFileDownload=null;attachmentName="";transcript.clear();
@@ -332,7 +335,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             public void openConversation(String id){open(id);}
             public void voice(){showVoice();}
             public void files(){showFiles();}
-            public void saveArtifact(String metadata){try{chooseFileDestination(new JSONObject(metadata));}catch(Exception invalid){setStatus("Invalid file receipt.");}}
+            public void saveArtifact(String metadata){try{downloadArtifact(new JSONObject(metadata));}catch(Exception invalid){setStatus("Invalid file receipt.");}}
             public void commands(){showCommands();}
             public void theme(){toggleTheme();}
             public void account(){showAccount();}
@@ -486,7 +489,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         boolean editable=file.optBoolean("editable_source")||Arrays.asList("txt","md","csv","json","py","js","ts","log","yaml","yml","xml","html","css").contains(ext);
         String details=filename+"\n"+file.optLong("size",0)+" bytes";
         if(!file.optString("parent_artifact_id").isEmpty()&&!file.isNull("parent_artifact_id"))details+="\nSaved revision · original preserved";
-        AlertDialog.Builder panel=alert().setTitle("File details").setMessage(details).setPositiveButton("Save file",(d,i)->chooseFileDestination(file)).setNegativeButton("Close",null);
+        AlertDialog.Builder panel=alert().setTitle("File details").setMessage(details).setPositiveButton("Download",(d,i)->downloadArtifact(file)).setNegativeButton("Close",null);
         if(editable)panel.setNeutralButton("Preview & edit",(d,i)->openArtifactSource(file));
         panel.show();
     }
@@ -513,6 +516,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     .setPositiveButton("Save",(dd,j)->{if(signedIn&&binding.equals(api.pendingRequestBinding()))submit("Creating verified revision…",()->fileRepository.revision(file,source,edited),result->{if(signedIn&&binding.equals(api.pendingRequestBinding()))showArtifactActions((JSONObject)result);},true);}).show();
             }));
             panel.show();
+        },true);
+    }
+    private void downloadArtifact(JSONObject file){
+        if(!signedIn||busy||!AgentFileRepository.validReceipt(file))return;
+        if(android.os.Build.VERSION.SDK_INT<29){chooseFileDestination(file);return;}
+        submit("Downloading verified file…",()->fileRepository.downloadToDownloads(file),r->{
+            setStatus("Downloaded to Downloads / DragonZpyder");
+            Toast.makeText(this,"Downloaded to Downloads / DragonZpyder",Toast.LENGTH_LONG).show();
         },true);
     }
     private void chooseFileDestination(JSONObject file){
@@ -1147,9 +1158,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         },true);
     }
     private void showVoice(){
-        if(!signedIn||busy||!api.supportsVoice()){setStatus("Live voice is unavailable for this session.");return;}
+        if(!signedIn||busy||!activeRequestId.isEmpty()){setStatus("Finish or reconcile the current request before starting voice.");return;}
+        if(!api.supportsVoice()){submit("Checking voice availability…",()->{api.refreshAuthenticationMode();return api.supportsVoice();},r->{if(chatUi!=null)chatUi.setVoiceAvailable(api.supportsVoice());if(Boolean.TRUE.equals(r))showVoice();else alert().setTitle("Live voice unavailable").setMessage("The production API did not advertise an available voice transport.").setPositiveButton("Close",null).show();},true);return;}
+        dictationMode=false;
         new android.app.AlertDialog.Builder(this).setTitle("Live voice")
-            .setMessage("Microphone audio is sent to the realtime voice provider. This session is audio-only, has no external tool access, and closes when you leave the app.")
+            .setMessage("Microphone audio is sent through DragonZpyder for speech processing. When harness voice is available, spoken turns are submitted to your personal agent and responses are spoken aloud. The session closes when you leave the app.")
             .setNegativeButton("Cancel",null).setPositiveButton("Start",(d,w)->{
                 if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
                     voicePermissionPending=true;requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},79);
@@ -1169,7 +1182,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     @Override protected void onPostResume(){
         super.onPostResume();
         if(voiceStartOnResume){voiceStartOnResume=false;startVoice();}
-        if(signedIn&&!busy&&nativeVoice==null)checkAppUpdate(false);
+        if(signedIn&&!busy&&nativeVoice==null&&harnessVoice==null&&harnessVoice==null)checkAppUpdate(false);
     }
     // App updates use a separate executor and never send account cookies.
     // A new version never interrupts live voice, a request or an approval.
@@ -1194,7 +1207,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 updateChecking=false;if(isDestroyed()||isFinishing())return;
                 if(candidate==null){if(manual)setStatus(error==null?"No newer compatible release.":"Release check unavailable.");return;}
                 availableUpdate=candidate;verifiedUpdate=null;
-                if(busy||nativeVoice!=null||!getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))return;
+                if(busy||nativeVoice!=null||harnessVoice!=null||!getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))return;
                 if(!manual&&getPreferences(MODE_PRIVATE).getBoolean("auto_update_download",false)&&unmeteredNetwork()){downloadUpdate(candidate);return;}
                 alert().setTitle("DragonZpyder "+candidate.version+" available")
                     .setMessage("Download the signed "+candidate.abi+" update ("+String.format(Locale.ROOT,"%.1f",candidate.size/1048576.0)+" MB). Your account and conversations are retained if the signing certificate matches. Android will confirm installation.")
@@ -1219,12 +1232,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 if(error!=null||ready==null){setStatus(error==null?"Update download failed.":error.getMessage());return;}
                 availableUpdate=candidate;verifiedUpdate=ready;
                 setStatus("Signed update verified. Ready to install.");
-                if(!busy&&nativeVoice==null&&getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))offerInstall();
+                if(!busy&&nativeVoice==null&&harnessVoice==null&&getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))offerInstall();
             });
         });
     }
     private void offerInstall(){
-        if(availableUpdate==null||verifiedUpdate==null||busy||nativeVoice!=null)return;
+        if(availableUpdate==null||verifiedUpdate==null||busy||nativeVoice!=null||harnessVoice!=null)return;
         if(!getPackageManager().canRequestPackageInstalls()){
             alert().setTitle("Allow app updates").setMessage("Android requires permission for DragonZpyder to open its verified APK in the system installer. After granting permission, return to Settings and choose Check for updates.")
                 .setNegativeButton("Later",null).setPositiveButton("Android settings",(d,i)->{
@@ -1233,15 +1246,15 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         alert().setTitle("Install verified update?").setMessage("Android will ask you to confirm the installation. Finish any active work first.")
             .setNegativeButton("Later",null).setPositiveButton("Install",(d,i)->{
-                if(busy||nativeVoice!=null)return;
+                if(busy||nativeVoice!=null||harnessVoice!=null)return;
                 try{availableUpdate.install(this,verifiedUpdate);}catch(Exception e){setStatus(e.getMessage()==null?"Update could not be opened.":e.getMessage());}
             }).show();
     }
     private void startVoice(){
-        if(!signedIn||busy||!api.supportsVoice()||nativeVoice!=null||isFinishing())return;
+        if(!signedIn||busy||!api.supportsVoice()||nativeVoice!=null||harnessVoice!=null||isFinishing())return;
         final android.app.Dialog dialog=new android.app.Dialog(this,android.R.style.Theme_Material_NoActionBar);
         final NativeVoiceView screen=new NativeVoiceView(this,new NativeVoiceView.Actions(){
-            public void mute(boolean muted){if(nativeVoice!=null)nativeVoice.mute(muted);}
+            public void mute(boolean muted){if(nativeVoice!=null)nativeVoice.mute(muted);if(harnessVoice!=null)harnessVoice.mute(muted);}
             public void end(){closeVoice();}
         });
         voiceDialog=dialog;
@@ -1252,11 +1265,29 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         dialog.setOnDismissListener(d->{if(voiceDialog==dialog)closeVoice();});
         dialog.show();
         if(dialog.getWindow()!=null)dialog.getWindow().setLayout(-1,-1);
-        nativeVoice=new NativeVoiceSession(this,api,value->{if(!isDestroyed()&&voiceDialog==dialog)screen.setStatus(value);});
-        nativeVoice.start();
+        if(api.supportsHarnessVoice()){
+            final boolean draftOnly=dictationMode;
+            final String binding=api.pendingRequestBinding();
+            screen.setHarnessMode(true);screen.setDictationMode(draftOnly);
+            try{
+                harnessVoice=new HarnessVoiceSession(this,api,conversation,selectedMcpConnections,draftOnly,new HarnessVoiceSession.Listener(){
+                    public void status(String value){if(!isDestroyed()&&voiceDialog==dialog)screen.setStatus(value);}
+                    public void result(JSONObject data){
+                        if(isDestroyed()||voiceDialog!=dialog||!signedIn||!binding.equals(api.pendingRequestBinding()))return;
+                        if(draftOnly){String said=data.optString("transcript");if(chatUi!=null&&!said.isEmpty()){String draft=chatUi.getDraft();chatUi.setDraft((draft+(draft.isEmpty()?"":" ")+said).substring(0,Math.min(12000,draft.length()+(draft.isEmpty()?0:1)+said.length())));}closeVoice();setStatus("Dictation ready · review and send");return;}
+                        conversation=data.optString("conversation_id");append("user",data.optString("transcript"));lastAnswer=data.optString("message");append("assistant",lastAnswer);appendGeneratedFiles(data);appendExecutionReceipt(data);
+                    }
+                });
+                harnessVoice.start();
+            }catch(Exception error){screen.setStatus("Voice could not start.");}
+        }else if(!dictationMode){
+            nativeVoice=new NativeVoiceSession(this,api,value->{if(!isDestroyed()&&voiceDialog==dialog)screen.setStatus(value);});
+            nativeVoice.start();
+        }else screen.setStatus("Harness dictation unavailable.");
     }
     private void closeVoice(){
         voiceStartOnResume=false;
+        HarnessVoiceSession harness=harnessVoice;harnessVoice=null;if(harness!=null)harness.close();
         NativeVoiceSession session=nativeVoice;nativeVoice=null;
         if(session!=null)session.close();
         android.app.Dialog dialog=voiceDialog;voiceDialog=null;
@@ -1264,11 +1295,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     @Override protected void onStop(){closeVoice();super.onStop();}
     private void dictate(){
-        Intent intent=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-        intent.putExtra(RecognizerIntent.EXTRA_PROMPT,"Speak to DragonZpyder");
-        try{startActivityForResult(intent,42);}
-        catch(android.content.ActivityNotFoundException e){setStatus("No speech recognition service available.");}
+        if(!signedIn||busy||!activeRequestId.isEmpty())return;
+        if(!api.supportsHarnessVoice()){submit("Checking dictation availability…",()->{api.refreshAuthenticationMode();return api.supportsHarnessVoice();},r->{if(Boolean.TRUE.equals(r))dictate();else alert().setTitle("Dictation unavailable").setMessage("DragonZpyder speech transcription is not currently available. No external speech app was opened.").setPositiveButton("Close",null).show();},true);return;}
+        dictationMode=true;
+        alert().setTitle("Dictate message").setMessage("DragonZpyder transcribes your microphone audio into an editable draft. It will not send a chat request automatically.").setNegativeButton("Cancel",null).setPositiveButton("Start",(d,i)->{
+            if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED){voicePermissionPending=true;requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},79);}else startVoice();
+        }).show();
     }
     @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==47){if(signedIn&&result==RESULT_OK&&data!=null&&data.getData()!=null)uploadAgentAttachment(data.getData());return;}if(request==48){JSONObject file=pendingFileDownload;pendingFileDownload=null;if(signedIn&&result==RESULT_OK&&data!=null&&data.getData()!=null)saveAgentFile(data.getData(),file);return;}if(request==45){if(signedIn&&meshMode&&result==RESULT_OK)attachCameraCapture();else discardCamera();return;}if(request==44){if(signedIn&&result==RESULT_OK&&data!=null&&data.getData()!=null)transcribeAudio(data.getData());else transcriptionModel="";return;}if(request==43&&signedIn&&meshMode&&result==RESULT_OK&&data!=null&&data.getData()!=null){readAttachment(data.getData());return;}if(request==42&&signedIn&&result==RESULT_OK&&data!=null&&chatUi!=null){ArrayList<String> words=data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);if(words!=null&&!words.isEmpty()){String draft=chatUi.getDraft();chatUi.setDraft(draft+(draft.isEmpty()?"":" ")+words.get(0));}}}
     @Override public void onBackPressed(){if(busy)return;if(accountOpen){accountOpen=false;chatScreen();}else if(!signedIn&&!"login".equals(authMode))authScreen("login","");else super.onBackPressed();}
