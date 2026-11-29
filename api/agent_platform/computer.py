@@ -209,6 +209,19 @@ class ScopedComputerTransport(ComputerTransport):
                 or not isinstance(scope, ComputerScope)):
             raise ValueError("Invalid scoped computer session")
 
+    async def provider_capacity(self) -> dict:
+        """Signed, aggregate-only provider observation; never a model tool."""
+        result=await self._call("POST","/v2/computer/capacity",{},timeout=6)
+        state=result.get("state")
+        limit=result.get("limit")
+        allocated=result.get("allocated")
+        if (result.get("provider")!="railway" or state not in ("verified","quota_only","unknown")
+            or (limit is not None and (type(limit) is not int or not 1<=limit<=1000000))
+            or (state=="verified" and (limit is None or type(allocated) is not int or allocated<0))
+            or (state!="verified" and allocated is not None)):
+            raise RuntimeError("Invalid provider capacity receipt")
+        return {k:result.get(k) for k in ("state","limit","allocated","plan","observed_at")}
+
     async def find_allocation(self, *, scope: ComputerScope) -> dict:
         if not isinstance(scope,ComputerScope):
             raise ValueError("Trusted scope required")

@@ -458,11 +458,17 @@ async def admin_platform_activity(request: Request, days: int):
             # Do not leak DB errors, schemas, DSNs, or customer data.
             return {"state": "unavailable", "rows": []}
 
-    def sandbox_policy_status():
+    async def sandbox_policy_status():
         from agent_platform.computer_admission import ComputerAdmissionPolicy
         try:
             policy=ComputerAdmissionPolicy.from_environment()
-            return {"maximum_session_usd":policy.maximum_session_usd,"owner_daily_usd":policy.owner_daily_usd,"global_daily_usd":policy.global_daily_usd,"exposure_mode":"outstanding" if policy.outstanding_only else "utc_daily"}
+            from agent_platform.computer import ScopedComputerTransport
+            try:
+                provider=await asyncio.wait_for(ScopedComputerTransport.from_environment().provider_capacity(),timeout=7)
+            except Exception:
+                provider={"state":"unknown","limit":None,"allocated":None}
+            return {"maximum_session_usd":policy.maximum_session_usd,"owner_daily_usd":policy.owner_daily_usd,"global_daily_usd":policy.global_daily_usd,"exposure_mode":"outstanding" if policy.outstanding_only else "utc_daily",
+                "owner_active":policy.owner_active,"global_active":policy.global_active,"provider_headroom":policy.provider_headroom,"provider_capacity":provider}
         except (KeyError,ValueError):
             return {"maximum_session_usd":None,"owner_daily_usd":None,"global_daily_usd":None}
 
@@ -529,7 +535,7 @@ async def admin_platform_activity(request: Request, days: int):
             "conversations": conversations, "workflows": workflows, "goals": goals,
             "memory": memory, "identity": identity_activity, "request_owners": owners, "capabilities": capabilities,
             "sandbox_allocations":sandbox_allocations,"image_admission":image_admission,
-            "sandbox_reservation_policy":sandbox_policy_status(),
+            "sandbox_reservation_policy":await sandbox_policy_status(),
             "runtime": {"usage_ledger_ready": bool(ledger.available),
                         "parent_budget_ready": bool(parent_budget.active),
                         "agent_runtime_initialized": getattr(request.app.state, "agent_runtime", None) is not None,
