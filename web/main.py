@@ -125,6 +125,13 @@ async def proxy(request: Request, destination: str, rewrite_origin=False, upstre
                 return JSONResponse({"detail":"Voice utterance exceeds bound"},status_code=413,headers={"Cache-Control":"no-store"})
             data.extend(chunk)
         body=bytes(data)
+    elif upstream_path and re.fullmatch(r"/v2/personal/files/[0-9a-f-]{36}/revisions",upstream_path) and request.method=="POST":
+        data=bytearray()
+        async for chunk in request.stream():
+            if len(data)+len(chunk)>700000:
+                return JSONResponse({"detail":"Revision request exceeds bounds"},status_code=413)
+            data.extend(chunk)
+        body=bytes(data)
     elif upstream_path == "/v2/personal/files" and request.method == "POST":
         data=bytearray()
         async for chunk in request.stream():
@@ -1187,4 +1194,6 @@ async def dispatch(path: str, request: Request):
             return FileResponse(target, media_type=media_types.get(target.suffix),
                                 headers={"cache-control": "no-store" if target.suffix in
                                          (".html", ".js", ".css") else "public, max-age=300"})
+    if request.method in ("GET","HEAD") and not route.startswith(("/api/","/dz/","/internal/","/mesh/","/assets/")) and "text/html" in request.headers.get("accept",""):
+        return HTMLResponse("""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Page not found · DragonZpyder</title><style>body{font:16px system-ui,sans-serif;margin:0;min-height:100vh;display:grid;place-items:center;background:#171717;color:#f6f3ef}main{max-width:480px;padding:32px}img{width:48px;height:48px}h1{font-size:38px;letter-spacing:-.04em;margin:24px 0 12px}p{color:#c5c0bc;line-height:1.6}a{display:inline-block;color:#ffc69e;margin:12px 16px 0 0}a:focus-visible{outline:2px solid #ffc69e;outline-offset:4px}@media(prefers-color-scheme:light){body{background:#faf8f5;color:#222}p{color:#57504b}a{color:#a53708}}</style></head><body><main><img src="/brand-icon.png" alt="DragonZpyder"><p>404 · Page not found</p><h1>This page isn't available.</h1><p>The address may have changed or the page no longer exists.</p><a href="/">Home</a><a href="/app">Open workspace</a></main></body></html>""",status_code=404,headers={"Cache-Control":"no-store"})
     return JSONResponse({"detail": {"code": "NOT_FOUND", "message": "Page not found."}}, status_code=404)
