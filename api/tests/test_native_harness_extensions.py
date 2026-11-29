@@ -318,8 +318,9 @@ def test_sandbox_launch_allowance_preserves_session_hold_and_existing_higher_lim
         "DRAGONZPYDER_COMPUTER_GLOBAL_DAILY_FLOOR_USD":"3.00",
     }.items():monkeypatch.setenv(key,value)
     policy=ComputerAdmissionPolicy.from_environment()
-    assert (policy.maximum_session_usd,policy.owner_daily_usd,policy.global_daily_usd)==("0.05","1.00","3.00")
+    from decimal import Decimal
+    assert tuple(map(Decimal,(policy.maximum_session_usd,policy.owner_daily_usd,policy.global_daily_usd)))==tuple(map(Decimal,("0.05","1.00","3.00")))
     monkeypatch.setenv("DRAGONZPYDER_COMPUTER_GLOBAL_DAILY_USD","4.00")
-    assert ComputerAdmissionPolicy.from_environment().global_daily_usd=="4.00"
+    assert Decimal(ComputerAdmissionPolicy.from_environment().global_daily_usd)==Decimal("4.00")
     monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","staging")
-    assert ComputerAdmissionPolicy.from_environment().owner_daily_usd=="0.10"
+    assert Decimal(ComputerAdmissionPolicy.from_environment().owner_daily_usd)==Decimal("0.10")
