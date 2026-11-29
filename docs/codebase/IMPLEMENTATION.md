@@ -338,3 +338,8 @@ Global admission pressure can now trigger one atomic stale-known-VM cleanup clai
 ### V3 native React ownership
 
 Both legacy `web/app.js` and `web/account.js` entrypoints have been deleted. Account, native transcript, composer, consent, navigation, approvals, profile, runtime notices and file presentation use React state. The lifecycle-owned workspace controller retains existing transport, recovery, cancellation and voice/Mesh bridges. The independent voice/Media SDK and legacy direct-model adapters require separate qualification; no runtime authority change is implied.
+
+
+## Voice streaming feature branch (unverified)
+
+The shared agent accepts a voice presentation modality. The private gateway assembles upstream SSE and forwards provisional public text through SDK and graph streams; complete tool selection and final usage remain validated at the existing gateway. Modular LiveKit transport publishes partial transcripts, queue/progress events and provisional answer deltas. A narrow direct-social fast path buffers phrases for interruptible preview; tool-bearing and other requests wait for the committed canonical response. Native Android uses the existing authenticated WebRTC agent mode and shares canonical conversation receipts, not the modular LiveKit transport. The OpenRouter fallback uses the owner-scoped receipt endpoint to reconcile accepted turns without replay. Older completed history is compacted only in the model view. Existing session admission and authority boundaries remain. Deployment and measured latency/Android qualification are pending.
