@@ -79,6 +79,11 @@ export function voiceFailureMessage(detail){
   }
   return "Request outcome unconfirmed. Check your chat before repeating.";
 }
+// Only explicitly transient, pre-submission failures may resume capture.
+export function canResumeVoice(detail){
+  return detail?.outcome==="not_submitted" &&
+    detail.code==="voice_transcription_provider_unavailable";
+}
 export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onState,onRemote}){
   const Audio=window.AudioContext||window.webkitAudioContext;
   if(!Audio)throw Error("Browser audio unavailable");
@@ -159,7 +164,7 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
       // echo must never become a new paid agent request.
       void speak(data);
      }catch(error){
-      if(!closed && error.voiceDetail?.outcome!=="not_submitted"){
+      if(!closed && !(typeof error.voiceDetail?.code==="string" && error.voiceDetail.code.startsWith("voice_transcription_") && error.voiceDetail.outcome==="not_submitted")){
         try{
           onState("Checking the existing voice request…","working");
           for(let attempt=0;attempt<16&&!closed;attempt++){
@@ -176,7 +181,7 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
       }
       if(!closed){
         detector.reset();
-        if(error.voiceDetail?.outcome==="not_submitted"){
+        if(canResumeVoice(error.voiceDetail)){
           onState(voiceFailureMessage(error.voiceDetail),"listening");
         }else{
           failed=true;onState(voiceFailureMessage(error.voiceDetail),"error");
