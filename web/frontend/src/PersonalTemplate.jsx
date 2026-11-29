@@ -320,13 +320,14 @@ export function mountExecutionProgress(parent,prompt){
 
 
 const conversationListeners=new Set();
-let conversationSnapshot={items:[],selected:null,archived:false,status:"loading",query:"",open:null};
+const initialConversationSnapshot={items:[],selected:null,archived:false,status:"loading",query:"",open:null};
+let conversationSnapshot=initialConversationSnapshot;
 export function publishConversationList(snapshot){
   conversationSnapshot={...snapshot,items:[...snapshot.items]};
   conversationListeners.forEach(fn=>fn());
 }
 function ConversationList(){
-  const data=React.useSyncExternalStore(fn=>{conversationListeners.add(fn);return()=>conversationListeners.delete(fn);},()=>conversationSnapshot);
+  const data=React.useSyncExternalStore(fn=>{conversationListeners.add(fn);return()=>conversationListeners.delete(fn);},()=>conversationSnapshot,()=>initialConversationSnapshot);
   const filtered=data.items.filter(x=>(x.title||"Conversation").toLocaleLowerCase().includes(data.query));
   const now=new Date();const today=new Date(now.getFullYear(),now.getMonth(),now.getDate());
   function group(item){
