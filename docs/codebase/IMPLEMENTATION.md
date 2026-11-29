@@ -138,3 +138,7 @@ Add a first-page coverage overview with independent provider checks, GitHub deve
 
 
 Expand historic and recent HTTP analytics to selected public services in both DragonZpyder and Operly; fixed project/service allowlist, no arbitrary provider targets. Overview checks history separately for each. Tests cover rejection of unknown project and private service selections. Production verification pending.
+
+### Canonical browser identity entry
+
+`/login` and `/account` use DragonZpyder's first-party identity API regardless of runtime cutover. `web/account.js` no longer invokes legacy Operly credential endpoints. Explicit migration verification and recovery remain separate, gated proof flows, not sign-in alternatives. Existing legacy active chat sessions and server-side compatibility routes remain until independently retired; business workspace links do not grant authorization. Signed-out chat always navigates to `/login`. Native Google signup remains the currently supported creation path. No new feature flag or identity authority changes.
