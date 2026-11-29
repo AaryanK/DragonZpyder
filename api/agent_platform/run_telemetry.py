@@ -146,6 +146,17 @@ class RunTelemetry(BaseCallbackHandler):
                             target.add(sha256(value.encode()).digest())
         self._finish(run_id,outcome)
 
+    def requested_source_evidence(self, prompt):
+        """Compare explicitly requested public HTTPS URLs with direct read receipts.
+        Export only hashes of URLs already in the user's prompt, not retrieved content.
+        """
+        import re
+        urls = re.findall(r"https://[^\\s<>\\x60\\\"']{1,1024}", prompt[:16000])[:10]
+        with self._lock:
+            return {sha256(url.rstrip(".,;:!?)").encode()).hexdigest():
+                    sha256(url.rstrip(".,;:!?)").encode()).digest() in self._direct_sources
+                    for url in urls}
+
     def research_evidence(self):
         with self._lock:
             return {"snippet_sources":len(self._snippet_sources),
