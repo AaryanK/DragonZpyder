@@ -43,6 +43,7 @@ final class HarnessVoiceSession {
     void close(){closed=true;AudioRecord r=recording;if(r!=null)try{r.stop();}catch(Exception ignored){}io.shutdown();}
     private void run(){
         boolean attempted=false;
+        String phase="connecting";
         try{
             if(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)
                 throw new SecurityException("Microphone permission not granted");
@@ -53,6 +54,7 @@ final class HarnessVoiceSession {
             deadline=SystemClock.elapsedRealtime()+Math.max(1,Math.min(300,grant.optInt("duration_seconds",300)))*1000L;
             while(!closed&&SystemClock.elapsedRealtime()<deadline){
                 if(muted){Thread.sleep(100);continue;}
+                phase="capture";
                 status("Listening…");
                 byte[] audio=capture();
                 if(closed)break;
@@ -60,6 +62,7 @@ final class HarnessVoiceSession {
                 String event=UUID.randomUUID().toString();
                 JSONObject body=new JSONObject().put("event_id",event).put("audio",Base64.encodeToString(audio,Base64.NO_WRAP))
                     .put("format","pcm_s16le").put("sample_rate",16000).put("channels",1);
+                phase=dictate?"dictation":"turn";
                 status(dictate?"Transcribing…":"Transcribing and working…");
                 JSONObject data=(JSONObject)api.call("/dz/v2/personal/voice/sessions/"+id+(dictate?"/dictate":"/turn"),body);
                 if(closed)break;
@@ -72,6 +75,7 @@ final class HarnessVoiceSession {
                 if(data.optString("conversation_id").isEmpty()||data.optString("message").isEmpty())throw new IOException("Voice result unconfirmed");
                 main.post(()->{if(!closed)listener.result(data);});
                 for(int i=0;i<Math.min(4,data.optInt("speech_segments",0))&&!closed;i++){
+                    phase="speech";
                     status("Preparing speech…");
                     byte[] speech=api.voiceSpeech(id,event,i);
                     if(!closed){status("Speaking…");play(speech);}
@@ -79,8 +83,22 @@ final class HarnessVoiceSession {
                 Thread.sleep(350);
             }
             status("Voice session ended.");
+        }catch(DragonApi.ApiError e){
+            if("connecting".equals(phase)&&e.status>=400&&e.status<500)attempted=false;
+            if(e.status==401||e.status==403)status("Voice authorization failed. Check your account session.");
+            else if("voice_session_already_active".equals(e.code))status("A voice session is already active. End it before starting another.");
+            else if(e.status==429)status("Voice request limited by the server (429). "+("turn".equals(phase)?"Check chat before repeating.":"Try again later."));
+            else if("speech".equals(phase))status("Answer saved in chat, but speech playback failed ("+e.status+").");
+            else if("dictation".equals(phase))status("Dictation failed ("+e.status+"). No chat was sent.");
+            else if("connecting".equals(phase))status("Could not start voice ("+e.status+"). No chat was sent.");
+            else status("Voice request failed ("+e.status+"). Check chat before repeating.");
         }catch(SecurityException e){status("Microphone permission unavailable. Grant microphone permission before restarting voice.");}
-        catch(Exception|LinkageError e){status("Voice unavailable or outcome unconfirmed. Check chat before repeating.");}
+        catch(Exception|LinkageError e){
+            if("speech".equals(phase))status("Answer saved in chat, but speech playback failed.");
+            else if(dictate)status("Dictation unavailable. No chat was sent.");
+            else if("connecting".equals(phase)||"capture".equals(phase))status("Voice could not start or capture audio. No chat was sent in this turn.");
+            else status("Voice outcome unconfirmed. Check chat before repeating.");
+        }
         finally{
             if(attempted)try{api.call("/dz/v2/personal/voice/sessions/"+id+"/end",new JSONObject());}catch(Exception ignored){}
             io.shutdown();

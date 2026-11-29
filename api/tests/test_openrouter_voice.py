@@ -372,3 +372,12 @@ def test_dictation_is_transcription_only_and_duplicate_fenced(monkeypatch):
         assert replay.value.status_code==409
     asyncio.run(run())
     assert calls==["/audio/transcriptions"]
+
+
+def test_production_voice_session_admission_ignores_staging_totals():
+    counts={"active":0,"global_active":2,"daily":3,"global_daily":12}
+    assert voice.session_denial(counts,True) is None
+    assert voice.session_denial(counts,False)=="voice_staging_capacity"
+    assert voice.session_denial({**counts,"global_active":0},False)=="voice_staging_daily_allowance"
+    for production in (True,False):
+        assert voice.session_denial({**counts,"active":1},production)=="voice_session_already_active"

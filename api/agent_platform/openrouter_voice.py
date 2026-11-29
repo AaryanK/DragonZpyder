@@ -314,6 +314,18 @@ async def authority(owner,session_id):
     except Exception:raise HTTPException(403,"Voice authority revoked") from None
     return row
 
+def session_denial(counts, production):
+    """Production relies on metered provider admission, not test session totals."""
+    if counts["active"]:
+        return "voice_session_already_active"
+    if not production:
+        if counts["global_active"] >= 2:
+            return "voice_staging_capacity"
+        if counts["daily"] >= 3 or counts["global_daily"] >= 12:
+            return "voice_staging_daily_allowance"
+    return None
+
+
 @router.post("/v2/personal/voice/sessions")
 @router.post("/v2/personal/voice/openrouter/start",include_in_schema=False)
 async def start(payload:SessionOffer,request:Request):
@@ -341,8 +353,10 @@ async def start(payload:SessionOffer,request:Request):
                 count(*) FILTER(WHERE owner_id=$1 AND created_at>=date_trunc('day',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS daily,
                 count(*) FILTER(WHERE transport='openrouter' AND created_at>=date_trunc('day',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS global_daily
                 FROM dz_native_voice_sessions""",owner)
-            if counts["active"] or counts["global_active"]>=2 or counts["daily"]>=3 or counts["global_daily"]>=12:
-                raise HTTPException(429,"Voice session allowance reached")
+            denial=session_denial(counts,production_voice())
+            if denial:
+                log.info("Voice admission denied reason=%s",denial)
+                raise HTTPException(429,{"code":denial,"message":"An active or unresolved voice session already exists." if denial=="voice_session_already_active" else "Staging voice allowance reached.","outcome":"not_submitted"})
             expiry=await db.fetchval("""INSERT INTO dz_native_voice_sessions
                 (owner_id,session_id,state,expires_at,transport,agent_mode,conversation_id,mcp_connection_ids,session_reference,source_channel,bridge_token_sha256)
                 VALUES($1,$2,'active',now()+interval '5 minutes','openrouter',TRUE,$3,$4::jsonb,$5,$6,$7)

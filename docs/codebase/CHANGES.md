@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-11-29 — Production voice admission and Android drawer repair
+
+- `api/agent_platform/openrouter_voice.py`: Retain owner-exclusive session admission and metered accounting; remove staging-only cumulative and global limits from production, return explicit safe denial codes.
+- `api/tests/test_openrouter_voice.py`: Verify production and staging policies and owner exclusivity.
+- `android/app/src/main/java/xyz/dragonzpyder/android/HarnessVoiceSession.java`: Report failure phase, avoid ending a session explicitly rejected at admission, distinguish transcription-only failure from unconfirmed agent outcome.
+- `android/app/src/main/java/xyz/dragonzpyder/android/NativeChatView.kt`: Wider adaptive navigation drawer, compact search, full clickable aligned account row and persistent branded new-chat action.
+
+Production deployment, new CI and device verification remain pending.
+
 ## 2026-11-29 — Android microphone lint and concurrent voice integration
 
 - `android/app/src/main/java/xyz/dragonzpyder/android/HarnessVoiceSession.java`: Check runtime microphone permission before session admission and again before recorder construction; handle revocation without suppressing Android lint.
