@@ -30,6 +30,7 @@ router = APIRouter(prefix="/v2/personal", tags=["first-party-personal"])
 class ChatInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     message: str = Field(min_length=1, max_length=12000)
+    interaction_modality: Literal["text", "voice"] = "text"
     attachment_ids: list[UUID] = Field(default_factory=list, max_length=5)
     automatic_tools: bool = Field(default=False, strict=True)
     allow_computer: bool = Field(default=False, strict=True)
@@ -352,6 +353,8 @@ async def messages(conversation_id: UUID, request: Request):
 
 def _fingerprint(payload: ChatInput) -> str:
     exclude = {"request_id"}
+    if payload.interaction_modality == "text":
+        exclude.add("interaction_modality")  # preserve existing text request fingerprints
     if not payload.attachment_ids:
         exclude.add("attachment_ids")  # preserve existing ledger fingerprints
     if not payload.automatic_tools:
@@ -1074,6 +1077,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 **({"parent_job_id":str(origin_budget[0])} if origin_budget else {}),
                 **({"memory_tools":memory_tools} if memory_tools else {}),
                 delegated_tools=tools if tools else None,
+                **({"interaction_modality":"voice"} if payload.interaction_modality == "voice" else {}),
                 **({"artifact_tools":artifact_tools} if artifact_tools else {}),
                 **({"media_run":media_run} if media_run else {}),
                 **({"workflow_tools":workflow_tools} if workflow_tools else {}),
