@@ -124,6 +124,104 @@ def _cell_readback_matches(actual, expected):
     return type(actual) is type(expected) and actual==expected
 
 
+def _text_blocks(value, limit=100, max_chars=30000):
+    if not isinstance(value,list) or len(value)>limit or any(not isinstance(x,str) or len(x)>max_chars for x in value):
+        raise ValueError("Invalid text blocks")
+    return value
+
+
+def _report_sections(spec):
+    """Validate structured authoring elements; no arbitrary markup or code."""
+    sections=spec.get("sections",[])
+    if not isinstance(sections,list) or len(sections)>30:
+        raise ValueError("Invalid document sections")
+    for section in sections:
+        if not isinstance(section,dict) or set(section)-{"heading","paragraphs","table"}:
+            raise ValueError("Invalid document sections")
+        heading=section.get("heading","")
+        if not isinstance(heading,str) or len(heading)>160:
+            raise ValueError("Invalid document sections")
+        _text_blocks(section.get("paragraphs",[]),30)
+        if "table" in section:
+            rows=section["table"]
+            if not isinstance(rows,list) or not 2<=len(rows)<=100 or not isinstance(rows[0],list) or not 1<=len(rows[0])<=8:
+                raise ValueError("Invalid document table")
+            if any(not isinstance(r,list) or len(r)!=len(rows[0]) or any(not isinstance(v,str) or len(v)>200 for v in r) for r in rows):
+                raise ValueError("Invalid document table")
+    return sections
+
+
+def _verify_expected_values(sheet, expected):
+    """Evaluate only the previously validated local arithmetic/SUM subset.
+    
+    This is an independent numeric check against declared expected values,
+    not a complete spreadsheet engine or an assurance of source correctness.
+    """
+    from openpyxl.utils.cell import range_boundaries
+    import operator
+    if not isinstance(expected,dict) or len(expected)>100:
+        raise ValueError("Invalid expected formula values")
+    cache={}
+    binary={ast.Add:operator.add,ast.Sub:operator.sub,ast.Mult:operator.mul,ast.Div:operator.truediv}
+    def finite(value):
+        if type(value) not in (int,float) or not math.isfinite(value):
+            raise ValueError("Expected numeric formula operand")
+        return value
+    def read(address):
+        if address in cache:
+            return cache[address]
+        cell=sheet[address]
+        if cell.data_type!="f":
+            return cell.value
+        formula=cell.value
+        _formula_dependencies(address,formula)
+        match=re.fullmatch(r"=SUM\(([A-Z]{1,2}[1-9][0-9]{0,2}):([A-Z]{1,2}[1-9][0-9]{0,2})\)",formula)
+        if match:
+            left,top,right,bottom=range_boundaries(":".join(match.groups()))
+            values=(read(c.coordinate) for row in sheet.iter_rows(min_row=top,max_row=bottom,min_col=left,max_col=right) for c in row)
+            result=sum(finite(v) for v in values if type(v) in (int,float))
+        else:
+            def expr(node):
+                if isinstance(node,ast.Constant):return finite(node.value)
+                if isinstance(node,ast.Name):
+                    value=read(node.id)
+                    return 0 if value is None else finite(value)
+                if isinstance(node,ast.UnaryOp):
+                    value=expr(node.operand)
+                    return -value if isinstance(node.op,ast.USub) else value
+                if isinstance(node,ast.BinOp):
+                    return finite(binary[type(node.op)](expr(node.left),expr(node.right)))
+                raise ValueError("Unsupported arithmetic formula")
+            result=expr(ast.parse(formula[1:].strip(),mode="eval").body)
+        cache[address]=finite(result)
+        return cache[address]
+    for address,value in expected.items():
+        if not isinstance(address,str) or not _CELL.fullmatch(address) or sheet[address].row>500 or sheet[address].column>40 or sheet[address].data_type!="f":
+            raise ValueError("Invalid expected formula values")
+        try:
+            actual=read(address)
+            if not math.isclose(finite(value),actual,rel_tol=1e-10,abs_tol=1e-10):
+                raise ValueError("Expected formula value mismatch")
+        except (ZeroDivisionError,OverflowError):
+            raise ValueError("Formula calculation failed") from None
+
+
+def _chart_data(spec):
+    if not isinstance(spec,dict) or set(spec)-{"categories","series","title"}:
+        raise ValueError("Invalid chart specification")
+    categories=spec.get("categories")
+    series=spec.get("series")
+    title=spec.get("title","")
+    if not isinstance(title,str) or len(title)>100 or not isinstance(categories,list) or not 1<=len(categories)<=12 or any(not isinstance(x,str) or len(x)>40 for x in categories):
+        raise ValueError("Invalid chart specification")
+    if not isinstance(series,list) or not 1<=len(series)<=3:
+        raise ValueError("Invalid chart specification")
+    for s in series:
+        if not isinstance(s,dict) or set(s)!={"name","values"} or not isinstance(s["name"],str) or not 1<=len(s["name"])<=50 or not isinstance(s["values"],list) or len(s["values"])!=len(categories) or any(type(v) not in (int,float) or not math.isfinite(v) for v in s["values"]):
+            raise ValueError("Invalid chart specification")
+    return categories,series,title
+
+
 def render_document(kind: str, spec: dict) -> bytes:
     if kind not in MIME or not isinstance(spec,dict):
         raise ValueError("Unsupported document type or invalid specification")
@@ -141,32 +239,116 @@ def render_document(kind: str, spec: dict) -> bytes:
 
     if kind=="pdf":
         from reportlab.lib.styles import getSampleStyleSheet
-        from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
+        from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+        from reportlab.lib import colors
+        from reportlab.lib.styles import ParagraphStyle
+        from reportlab.lib.enums import TA_LEFT
         from xml.sax.saxutils import escape
         from pypdf import PdfReader
         style=getSampleStyleSheet()
         paragraphs=strings(spec.get("paragraphs",[]),100,30_000)
+        sections=_report_sections(spec)
         font = _pdf_font()
-        _check_pdf_glyphs(font, [title,*paragraphs])
-        style["Title"].fontName = style["BodyText"].fontName = _PDF_FONT
-        story=[Paragraph(escape(title),style["Title"])]
-        for paragraph in paragraphs:
-            story.extend([Paragraph(escape(paragraph).replace("\n","<br/>"),style["BodyText"]),Spacer(1,8)])
-        SimpleDocTemplate(out,title=title).build(story)
+        values=[title,*paragraphs]
+        for section in sections:
+            values.extend([section.get("heading",""),*section.get("paragraphs",[])])
+            values.extend(v for row in section.get("table",[]) for v in row)
+        _check_pdf_glyphs(font, values)
+        navy=colors.HexColor("#17354A")
+        teal=colors.HexColor("#166B72")
+        for name in ("Title","BodyText","Heading2"):
+            style[name].fontName=_PDF_FONT
+            style[name].textColor=navy
+        style["Title"].fontSize=26
+        style["Title"].leading=32
+        style["Title"].alignment=TA_LEFT
+        style["Title"].spaceAfter=18
+        style["BodyText"].fontSize=10
+        style["BodyText"].leading=15
+        style["Heading2"].fontSize=15
+        style["Heading2"].leading=20
+        style["Heading2"].spaceBefore=12
+        cell_style=ParagraphStyle("Cell",fontName=_PDF_FONT,fontSize=9,leading=12,textColor=navy)
+        header_style=ParagraphStyle("Header",parent=cell_style,textColor=colors.white)
+        def para(value,style_):
+            return Paragraph(escape(value).replace("\n","<br/>"),style_)
+        story=[para(title,style["Title"])]
+        def body(items):
+            for paragraph in items:
+                story.extend([para(paragraph,style["BodyText"]),Spacer(1,5)])
+        body(paragraphs)
+        for section in sections:
+            if section.get("heading"):
+                story.append(para(section["heading"],style["Heading2"]))
+            body(section.get("paragraphs",[]))
+            if "table" in section:
+                rows=section["table"]
+                table=Table([[para(v,header_style if i==0 else cell_style) for v in row] for i,row in enumerate(rows)],
+                    colWidths=[468/len(rows[0])]*len(rows[0]),repeatRows=1,hAlign="LEFT")
+                table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),navy),
+                    ("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.HexColor("#EFF4F6"),colors.white]),
+                    ("VALIGN",(0,0),(-1,-1),"TOP"),("TOPPADDING",(0,0),(-1,-1),6),
+                    ("BOTTOMPADDING",(0,0),(-1,-1),6),("LINEBELOW",(0,-1),(-1,-1),.5,teal)]))
+                story.extend([table,Spacer(1,10)])
+        def footer(canvas,doc):
+            w,h=doc.pagesize
+            canvas.setStrokeColor(teal)
+            canvas.line(doc.leftMargin,h-39,w-doc.rightMargin,h-39)
+            canvas.setFont(_PDF_FONT,8)
+            canvas.setFillColor(navy)
+            canvas.drawRightString(w-doc.rightMargin,30,str(doc.page))
+        SimpleDocTemplate(out,title=title,leftMargin=64,rightMargin=64,topMargin=58,bottomMargin=52).build(story,onFirstPage=footer,onLaterPages=footer)
         if not len(PdfReader(BytesIO(out.getvalue())).pages):
             raise ValueError("PDF readback failed")
     elif kind=="docx":
         from docx import Document
+        from docx.shared import Inches, Pt, RGBColor
+        from docx.oxml import OxmlElement
+        from docx.oxml.ns import qn
         doc=Document()
+        sections=_report_sections(spec)
+        for page in doc.sections:
+            page.top_margin=page.bottom_margin=Inches(.75)
+            page.left_margin=page.right_margin=Inches(.85)
+        for name,size in (("Normal",11),("Title",28),("Heading 1",16)):
+            font=doc.styles[name].font
+            font.name="Calibri"
+            font.size=Pt(size)
+            font.color.rgb=RGBColor.from_string("17354A")
+        doc.styles["Normal"].paragraph_format.space_after=Pt(6)
         doc.add_heading(title,0)
         for paragraph in strings(spec.get("paragraphs",[]),100,30_000):
             doc.add_paragraph(paragraph)
+        for section in sections:
+            if section.get("heading"):
+                doc.add_heading(section["heading"],1)
+            for paragraph in section.get("paragraphs",[]):
+                doc.add_paragraph(paragraph)
+            if "table" in section:
+                rows=section["table"]
+                table=doc.add_table(rows=len(rows),cols=len(rows[0]))
+                table.style="Table Grid"
+                for i,row in enumerate(rows):
+                    for j,value in enumerate(row):
+                        cell=table.cell(i,j)
+                        run=cell.paragraphs[0].add_run(value)
+                        run.font.size=Pt(10)
+                        if i==0:
+                            run.bold=True
+                            run.font.color.rgb=RGBColor.from_string("FFFFFF")
+                            shade=OxmlElement("w:shd")
+                            shade.set(qn("w:fill"),"17354A")
+                            cell._tc.get_or_add_tcPr().append(shade)
+                repeat=OxmlElement("w:tblHeader")
+                table.rows[0]._tr.get_or_add_trPr().append(repeat)
         doc.save(out)
-        if not Document(BytesIO(out.getvalue())).paragraphs:
+        verified=Document(BytesIO(out.getvalue()))
+        if not verified.paragraphs or len(verified.tables)!=sum("table" in s for s in sections):
             raise ValueError("DOCX readback failed")
     elif kind=="xlsx":
         from openpyxl import Workbook, load_workbook
-        from openpyxl.styles import Font, PatternFill
+        from openpyxl.styles import Font, PatternFill, Alignment
+        from openpyxl.utils import get_column_letter
         rows=spec.get("rows",[])
         if not isinstance(rows,list) or not rows or len(rows)>500:
             raise ValueError("Expected 1-500 spreadsheet rows")
@@ -196,9 +378,28 @@ def render_document(kind: str, spec: dict) -> bytes:
         _validate_formulas(formulas)
         for address,formula in formulas.items():
             ws[address]=formula
+        formats=spec.get("number_formats",{})
+        allowed_formats={"currency":'"$"#,##0.00;[Red]("$"#,##0.00)',"percent":"0.00%","number":"#,##0.00","integer":"#,##0"}
+        if not isinstance(formats,dict) or len(formats)>40:
+            raise ValueError("Invalid spreadsheet number formats")
+        for col,fmt in formats.items():
+            if not isinstance(col,str) or not re.fullmatch(r"[A-Z]{1,2}",col) or not isinstance(fmt,str) or fmt not in allowed_formats or ws[col+"1"].column>40:
+                raise ValueError("Invalid spreadsheet number formats")
+            for row in range(2,ws.max_row+1):
+                ws[col+str(row)].number_format=allowed_formats[fmt]
+        for j in range(1,ws.max_column+1):
+            width=max((len(str(ws.cell(i,j).value or "")) for i in range(1,ws.max_row+1)),default=0)
+            ws.column_dimensions[get_column_letter(j)].width=min(44,max(12,width+3))
+        for i,row in enumerate(ws.iter_rows(),1):
+            for cell in row:
+                cell.alignment=Alignment(vertical="center",wrap_text=True)
+                if i>1 and i%2==0:
+                    cell.fill=PatternFill("solid",fgColor="EFF4F6")
         ws.freeze_panes="A2"
+        ws.row_dimensions[1].height=24
+        ws.sheet_view.showGridLines=False
         book.save(out)
-        readback=load_workbook(BytesIO(out.getvalue()),read_only=True)
+        readback=load_workbook(BytesIO(out.getvalue()),read_only=False,keep_links=False)
         try:
             if "Data" not in readback.sheetnames:
                 raise ValueError("XLSX readback failed")
@@ -214,15 +415,22 @@ def render_document(kind: str, spec: dict) -> bytes:
                 cell=actual.get(address)
                 if cell is None or cell.value != formula or cell.data_type!="f":
                     raise ValueError("XLSX formula readback mismatch")
+            _verify_expected_values(readback["Data"],spec.get("expected_values",{}))
         finally:
             readback.close()
     else:
         from pptx import Presentation
-        from pptx.util import Pt
+        from pptx.util import Pt, Inches
+        from pptx.dml.color import RGBColor
+        from pptx.enum.shapes import MSO_SHAPE
+        from pptx.enum.chart import XL_CHART_TYPE, XL_LEGEND_POSITION
+        from pptx.chart.data import CategoryChartData
         slides=spec.get("slides",[])
         if not isinstance(slides,list) or not 1<=len(slides)<=30:
             raise ValueError("Expected 1-30 slides")
         deck=Presentation()
+        deck.slide_width=Inches(13.3333)
+        deck.slide_height=Inches(7.5)
         deck.core_properties.title=title
         for entry in slides:
             if not isinstance(entry,dict) or not isinstance(entry.get("title"),str) or len(entry["title"])>100:
@@ -231,15 +439,55 @@ def render_document(kind: str, spec: dict) -> bytes:
             if any(len(b)>180 for b in bullets):
                 raise ValueError("Slide bullet too long")
             slide=deck.slides.add_slide(deck.slide_layouts[1])
-            slide.shapes.title.text=entry["title"]
-            tf=slide.placeholders[1].text_frame
+            heading=slide.shapes.title
+            heading.left,heading.top,heading.width,heading.height=Inches(.65),Inches(.55),Inches(12),Inches(1.0)
+            heading.text=entry["title"]
+            for p in heading.text_frame.paragraphs:
+                p.font.size=Pt(30)
+                p.font.bold=True
+                p.font.color.rgb=RGBColor.from_string("17354A")
+            accent=slide.shapes.add_shape(MSO_SHAPE.RECTANGLE,0,0,deck.slide_width,Inches(.12))
+            accent.fill.solid()
+            accent.fill.fore_color.rgb=RGBColor.from_string("166B72")
+            accent.line.fill.background()
+            body=slide.placeholders[1]
+            body.left,body.top,body.width,body.height=Inches(.72),Inches(1.8),Inches(11.7 if "chart" not in entry else 5.1),Inches(4.85)
+            tf=body.text_frame
             tf.clear()
+            tf.word_wrap=True
+            if "chart" in entry and (len(bullets)>4 or any(len(b)>110 for b in bullets)):
+                raise ValueError("Slide chart layout requires concise bullets")
             for i,bullet in enumerate(bullets):
                 p=tf.paragraphs[0] if i==0 else tf.add_paragraph()
                 p.text=bullet
-                p.font.size=Pt(22)
+                p.font.size=Pt(20 if len(bullets)>4 or "chart" in entry else 23)
+                p.font.color.rgb=RGBColor.from_string("253B4A")
+                p.space_after=Pt(12)
+            if "chart" in entry:
+                categories,series,chart_title=_chart_data(entry["chart"])
+                data=CategoryChartData()
+                data.categories=categories
+                for s in series:
+                    data.add_series(s["name"],s["values"])
+                chart=slide.shapes.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED,Inches(6.0),Inches(1.8),Inches(6.6),Inches(4.85),data).chart
+                chart.has_legend=len(series)>1
+                if chart.has_legend:
+                    chart.legend.position=XL_LEGEND_POSITION.BOTTOM
+                    chart.legend.font.size=Pt(11)
+                chart.has_title=bool(chart_title)
+                if chart_title:
+                    chart.chart_title.text_frame.text=chart_title
+                for i,series_ in enumerate(chart.series):
+                    series_.format.fill.solid()
+                    series_.format.fill.fore_color.rgb=RGBColor.from_string(("166B72","17354A","CB823B")[i])
+            footer=slide.shapes.add_textbox(Inches(.75),Inches(7.0),Inches(11.8),Inches(.3))
+            p=footer.text_frame.paragraphs[0]
+            p.text=str(len(deck.slides))
+            p.font.size=Pt(10)
+            p.font.color.rgb=RGBColor.from_string("64748B")
         deck.save(out)
-        if len(Presentation(BytesIO(out.getvalue())).slides)!=len(slides):
+        checked=Presentation(BytesIO(out.getvalue()))
+        if len(checked.slides)!=len(slides) or sum(s.has_chart for sl in checked.slides for s in sl.shapes)!=sum("chart" in s for s in slides):
             raise ValueError("PPTX readback failed")
     data=out.getvalue()
     if len(data)>10*1024*1024:

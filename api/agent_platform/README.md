@@ -8,6 +8,14 @@ authorization, approvals and workspace-specific capabilities.**
 
 The original integration slice below was staging-only. Later first-party chat, voice, identity, MCP and goal paths exist in source; verify current deployment and gates rather than inferring rollout from these historical notes.
 
+## Structured native authoring
+
+PDF/DOCX accept sections and real tables; PPTX uses widescreen slides and
+optional native charts. XLSX accepts number_formats and independently
+computed expected_values for the supported formula subset. Native checks
+establish structure and declared numeric values, not visual quality or the
+truth of source data.
+
 ## P2 autonomous authoring foundation
 
 Automatic ordinary tool binding is request-scoped and lazy; media and computer

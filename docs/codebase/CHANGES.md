@@ -1,5 +1,16 @@
 # Codebase change records
 
+## 2026-11-29 — P2 structured professional authoring and formula checks
+
+- `api/agent_platform/artifact_formats.py`: Add structured PDF/DOCX sections and true tables, styled PDF pages, editable Word headings, widescreen PPTX with native charts, formatted spreadsheet columns, and independent declared-value checks for bounded local arithmetic/SUM. No arbitrary code evaluation; no visual or semantic quality guarantee.
+- `api/agent_platform/artifacts.py`: Expose richer native document and workbook schemas, fixed safe diagnostics, preserve storage and authority.
+- `api/agent_platform/decision_routing.py`: Update reviewed procedural guidance to match the native authoring schemas.
+- `api/tests/test_shared_artifacts.py`: Test native structure, chart, aspect ratio, number formats and formula-value mismatch.
+- `docs/codebase/FILE_INDEX.md`: Update source descriptions.
+- `docs/codebase/IMPLEMENTATION.md`: Document verification boundaries.
+- `api/agent_platform/README.md`: Explain professional schema and limits.
+
+
 ## 2026-11-29 — P2 automatic capabilities, decision interface and authoring guidance
 
 - `api/agent_platform/first_party_chat.py`: Bind optional isolated compute and media for explicitly automatic first-party requests; no VM or media call until use. Preserve durable request fingerprints, live authority, provider budgets and old client behavior. Voice and scheduled authority remain separate.

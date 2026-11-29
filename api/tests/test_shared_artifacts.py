@@ -176,3 +176,32 @@ def test_renderer_repair_cap_is_per_filename(monkeypatch):
             await document.coroutine(name="other.xlsx",kind="xlsx",specification={})
     asyncio.run(run())
     assert calls==["xlsx","xlsx","xlsx"]
+
+
+def test_structured_reports_and_native_chart():
+    from pypdf import PdfReader
+    from docx import Document
+    from pptx import Presentation
+    report={"title":"Quarterly review","sections":[{"heading":"Financial results","paragraphs":["Revenue increased."],"table":[["Metric","Value"],["Revenue","120"]]}]}
+    doc=Document(BytesIO(render_document("docx",report)))
+    assert doc.tables[0].cell(1,0).text=="Revenue"
+    assert any(p.style.name=="Heading 1" and p.text=="Financial results" for p in doc.paragraphs)
+    pdf=PdfReader(BytesIO(render_document("pdf",report)))
+    content=" ".join(p.extract_text() for p in pdf.pages)
+    assert all(v in content for v in ("Quarterly review","Financial results","Revenue","120"))
+    pptx=Presentation(BytesIO(render_document("pptx",{"slides":[{"title":"Performance","bullets":["Revenue doubled"],"chart":{"categories":["Q1","Q2"],"series":[{"name":"Revenue","values":[10,20]}]}}]})))
+    assert abs(pptx.slide_width/pptx.slide_height-16/9)<.001
+    assert any(shape.has_chart for shape in pptx.slides[0].shapes)
+
+
+def test_workbook_expected_values_and_number_formats():
+    from openpyxl import load_workbook
+    spec={"rows":[["Revenue","Expenses","Profit"],[120,90,None],[155,105,None]],
+          "formulas":{"C2":"=A2-B2","C3":"=A3-B3","C4":"=SUM(C2:C3)"},
+          "expected_values":{"C2":30,"C3":50,"C4":80},
+          "number_formats":{"A":"currency","C":"currency"}}
+    ws=load_workbook(BytesIO(render_document("xlsx",spec))).active
+    assert ws["C4"].value=="=SUM(C2:C3)"
+    assert "$" in ws["C2"].number_format and ws.column_dimensions["A"].width>=12
+    with pytest.raises(ValueError,match="Expected formula value mismatch"):
+        render_document("xlsx",{**spec,"expected_values":{"C2":50}})

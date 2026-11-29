@@ -43,6 +43,15 @@ missing requirements. Missing outputs prevent completed status. This is not
 general intent recognition or semantic content verification. Callback telemetry
 recognizes actual ToolMessage receipts in native LangGraph Command updates.
 
+## P2 structured native authoring
+
+PDF and DOCX share bounded section/table data, PowerPoint supports native
+widescreen charts, and workbook format and expected-value specifications
+are checked independently against the generated workbook. The numeric oracle
+supports only the reviewed local arithmetic/SUM subset; it does not populate
+Excel caches or establish semantic correctness of supplied targets. Actual
+rendered-image review and general sandbox authoring remain distinct work.
+
 ## P2 autonomous capability and authoring foundation
 
 A ledger-backed first-party automatic-tools request can bind available lazy
