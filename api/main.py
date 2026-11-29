@@ -754,7 +754,11 @@ async def inference(prefix: str, request: Request):
                 # Opt-in atomic global admission shared across Railway replicas.
                 # Preserve the existing ceiling and do not silently fall back
                 # to per-process counters when PostgreSQL is unavailable.
-                if agent_protocol and os.getenv("DRAGONZPYDER_SHARED_AGENT_HOURLY_QUOTA") == "1":
+                if agent_protocol and os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production":
+                    # Production agent admission uses monetary budgets and concurrency,
+                    # not an hourly model-call counter. Staging retains its test quota.
+                    admitted = True
+                elif agent_protocol and os.getenv("DRAGONZPYDER_SHARED_AGENT_HOURLY_QUOTA") == "1":
                     hourly_limit = max(1, min(1000, int(os.getenv(
                         "DRAGONZPYDER_RUNTIME_CALLS_PER_HOUR", "120"
                     ))))
