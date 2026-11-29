@@ -176,7 +176,7 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
       }
       if(!closed){
         detector.reset();
-        if(error.voiceDetail?.outcome==="not_submitted"){
+        if(error.voiceDetail?.outcome==="not_submitted" && error.voiceDetail?.code!=="voice_transcription_quota_or_rate_limit"){
           onState(voiceFailureMessage(error.voiceDetail),"listening");
         }else{
           failed=true;onState(voiceFailureMessage(error.voiceDetail),"error");

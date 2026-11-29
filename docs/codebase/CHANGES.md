@@ -1,4 +1,10 @@
 # Codebase change records
+
+## 2026-11-29 — Combined acceptance integration
+
+- `web/frontend/src/openrouter-voice.js`: Stop capture after definitive transcription quota/rate-limit rejection; retain recoverable listening for other confirmed not-submitted errors and existing receipt reconciliation for uncertain turns. Preserve the existing audio lifecycle regression rather than disabling it.
+- `web/frontend/src/admin.jsx`: Reconcile multilingual decision labels with existing oracle; verify actual isolated binary inspection receipts and direct research tool invocation, remove duplicate assertions.
+
 ## 2026-11-29 — Research evidence remediation
 
 - `api/tests/test_harness_tool_acceptance.py`: Make the source-grant fixture match its search topic; retain original readback and tool authorization assertions.

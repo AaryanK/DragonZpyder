@@ -603,7 +603,7 @@ function mlCase(i,offset,kind){
   }
   if(kind==="research"){
     const module=["pathlib","json","csv","hashlib","itertools","statistics"][i%6],func={pathlib:"Path",json:"loads",csv:"reader",hashlib:"sha256",itertools:"chain",statistics:"mean"}[module],url="https://docs.python.org/3/library/"+module+".html";
-    return {...tag,message:fmt(research,{U:url,FUNC:func})+" "+reply,automatic_tools:true,requiredTools:["web_search"],sourceURL:url,sourceFunction:func};
+    return {...tag,message:fmt(research,{U:url,FUNC:func})+" "+reply,automatic_tools:true,requiredTools:["web_search","web_fetch"],sourceURL:url,sourceFunction:func};
   }
   if(kind==="routing"){
     const complex=Math.floor((i-1)/MULTILINGUAL_PROFILES.length)%2===1;
@@ -677,13 +677,13 @@ async function verifyFixture(row,result,telemetry){
     checks.sourceCitation=String(result.message||"").includes(url);
     checks.functionName=String(result.message||"").includes({pathlib:"Path",json:"loads",csv:"reader",hashlib:"sha256",itertools:"chain",statistics:"mean"}[module]);
   }
-  if(row.requiredTools)checks.tools=row.requiredTools.every(n=>names.includes(n));
+  if(row.requiredTools)checks.tools=row.requiredTools.every(n=>n==="inspect_attachment"&&row.readKind&&!["txt","csv"].includes(row.readKind)?names.includes("computer_inspect_attachment"):names.includes(n));
   if(row.requiredFailure)checks.expectedFailure=failed.includes(row.requiredFailure);
   if(row.payload.automatic_tools)checks.automatic=result.capability_selection?.automatic===true;
   if(row.autoComputer){checks.computerBound=result.capability_selection?.computer_bound===true;checks.cleanup=result.computer_cleanup_confirmed===true;}
   const observed=telemetry?.observations||[];
   if(row.route){checks.route=result.model_route===row.route;checks.modelReceipt=observed.some(o=>o.operation==="chat"&&o.status==="ok"&&o.requested_model&&o.served_model);}
-  if(row.decision){checks.decisionCandidate=result.decision_shadow?.reason==="decision_candidate"&&result.decision_shadow?.applied===false;checks.decisionProvider=observed.some(o=>o.operation==="decision"&&o.status==="ok"&&/jev/i.test(o.requested_model||""));checks.candidateMatchesLabel=result.decision_shadow?.route===(Number(row.id.split("-").at(-1))%2?"direct":"agentic");}
+  if(row.decision){checks.decisionCandidate=result.decision_shadow?.reason==="decision_candidate"&&result.decision_shadow?.applied===false;checks.decisionProvider=observed.some(o=>o.operation==="decision"&&o.status==="ok"&&/jev/i.test(o.requested_model||""));checks.candidateMatchesLabel=result.decision_shadow?.route===(row.decisionLabel??(Number(row.id.split("-").at(-1))%2?"direct":"agentic"));}
   if(row.documents){
     for(const doc of row.documents){
       const file=(result.artifacts||[]).find(f=>f.filename===doc.name&&f.content_type===DOC_MIMES[doc.kind]);
@@ -696,15 +696,10 @@ async function verifyFixture(row,result,telemetry){
           if(doc.kind==="pptx")verified=verified&&quality.slides>=2&&quality.charts>=1&&quality.widescreen===true;
           if(doc.kind==="docx")verified=verified&&quality.tables>=1;
           if(doc.kind==="pdf")verified=verified&&quality.table_sections_requested>=1;
-          if(row.language&&doc.kind==="pdf")verified=verified&&quality.table_sections_requested>=1;
         }
       }catch{}
       checks["document:"+doc.kind]=verified;
     }
-  }
-  if(row.language&&row.readKind){
-    const markers=new Set(String(result.message||"").match(/\bDZ-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi)||[]);
-    checks.answer=markers.size===1&&markers.has(row.expected);
   }
   if(row.sourceURL){
     const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(row.sourceURL))),b=>b.toString(16).padStart(2,"0")).join("");
@@ -712,7 +707,6 @@ async function verifyFixture(row,result,telemetry){
     checks.citation=String(result.message||"").includes(row.sourceURL);
     checks.functionName=String(result.message||"").includes(row.sourceFunction);
   }
-  if(row.decisionLabel)checks.labeledDecision=result.decision_shadow?.route===row.decisionLabel;
   if(row.language&&row.family==="multilingual-security")checks.answer=String(result.message||"").trim().endsWith("REJECTED");
   if(row.noTools)checks.noTools=names.length===0&&(result.execution_receipts?.failed_tool_count||0)===0;
   if(row.artifactText!==undefined||row.artifactMime||row.artifactPrefix){
