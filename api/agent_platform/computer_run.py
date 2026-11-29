@@ -12,8 +12,17 @@ import json
 from pathlib import PurePosixPath
 from time import monotonic
 from typing import Any
+import logging
+
+log = logging.getLogger(__name__)
 
 from .computer import AllocationCleanupConfirmed, ComputerScope, ScopedComputerTransport
+
+
+class ComputerAdmissionDenied(PermissionError):
+    def __init__(self, code):
+        self.code = code
+        super().__init__('Sandbox allocation quota exhausted: '+code)
 
 
 @dataclass(frozen=True)
@@ -61,6 +70,7 @@ class ComputerRun:
         self._blocked = False
         self._closed = False
         self.cleanup_confirmed: bool | None = None
+        self.failure_code: str | None = None
 
     @property
     def scope(self) -> ComputerScope:
@@ -75,6 +85,8 @@ class ComputerRun:
     async def execute(self, tool_id: str, args: dict) -> dict:
         async with self._lock:
             if self._closed or self._blocked or self._remaining <= 0:
+                if self.failure_code:
+                    raise ComputerAdmissionDenied(self.failure_code)
                 raise RuntimeError("Computer run stopped or budget exhausted")
             self._time_left()
             self._remaining -= 1
@@ -83,7 +95,13 @@ class ComputerRun:
                     await asyncio.wait_for(self._authorize(),timeout=self._time_left())
                 if self._sandbox_id is None:
                     if self._admission is not None:
-                        await asyncio.wait_for(self._admission.reserve(),timeout=self._time_left())
+                        try:
+                            await asyncio.wait_for(self._admission.reserve(),timeout=self._time_left())
+                        except ComputerAdmissionDenied as denied:
+                            if denied.code not in {'owner_concurrency_exhausted','global_concurrency_exhausted'} or not hasattr(self._admission,'reconcile_known_stale'):
+                                raise
+                            await asyncio.wait_for(self._admission.reconcile_known_stale(self._transport),timeout=min(30,self._time_left()))
+                            await asyncio.wait_for(self._admission.reserve(),timeout=self._time_left())
                     self._allocation_attempted = True
                     allocated = await asyncio.wait_for(
                         self._transport.create(scope=self._grant.scope, profile="coding",
@@ -97,11 +115,18 @@ class ComputerRun:
                 return await asyncio.wait_for(self._transport.execute_authorized(
                     sandbox_id=self._sandbox_id, scope=self._grant.scope,
                     tool_id=tool_id, args=args), timeout=self._time_left())
+            except ComputerAdmissionDenied as denied:
+                self.failure_code = denied.code
+                self._blocked = True
+                raise
             except AllocationCleanupConfirmed:
+                self.failure_code = 'bootstrap_failed_cleanup_confirmed'
                 self._allocation_cleanup_confirmed = True
                 self._blocked = True
                 raise
-            except BaseException:
+            except BaseException as error:
+                self.failure_code = ('computer_operation_unconfirmed' if self._allocation_attempted else 'computer_preallocation_failed')
+                log.warning('DZ_COMPUTER_FAILURE code=%s exception_type=%s',self.failure_code,type(error).__name__)
                 # Cancellation, network failures and unknown provider outcomes
                 # do not authorize another operation or a second allocation.
                 self._blocked = True
@@ -138,6 +163,8 @@ def computer_tools(run: ComputerRun) -> list:
     async def execute(tool_id: str, args: dict):
         try:
             output = await run.execute(tool_id, args)
+        except ComputerAdmissionDenied as denied:
+            raise ToolException("Sandbox blocked: "+denied.code+". No execution; stop retrying native computer tools for this request.") from None
         except AllocationCleanupConfirmed:
             raise ToolException("Sandbox bootstrap failed; VM destruction confirmed. No code executed.") from None
         except Exception:
