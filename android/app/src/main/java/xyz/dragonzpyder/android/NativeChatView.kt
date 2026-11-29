@@ -14,6 +14,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -72,6 +73,12 @@ class NativeChatView(context: Context, private val dark: Boolean, private val ac
     }
 
     data class Message(val role: String, val content: String)
+    data class AttachmentPreview(val receipt:org.json.JSONObject,val thumbnail:android.graphics.Bitmap?)
+    private var attachmentPreviews by mutableStateOf<List<AttachmentPreview>>(emptyList())
+    private var removePreview:java.util.function.IntConsumer?=null
+    fun setAttachmentPreviews(items:List<AttachmentPreview>,remove:java.util.function.IntConsumer){
+        attachmentPreviews=items.take(5).toList();removePreview=remove
+    }
     private val rows = mutableStateListOf<Message>()
     private val presentation=ChatPresentationState()
     private var commands by mutableStateOf<List<CommandItem>?>(null)
@@ -352,15 +359,40 @@ class NativeChatView(context: Context, private val dark: Boolean, private val ac
             }
         }
     }
+    @Composable private fun AttachmentTray(){
+        LazyRow(modifier=Modifier.fillMaxWidth().padding(vertical=4.dp).semantics{contentDescription="Selected attachments";testTag="attachment_tray"},horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            items(attachmentPreviews.size,key={attachmentPreviews[it].receipt.optString("id")}){index->
+                val item=attachmentPreviews[index]
+                val name=item.receipt.optString("filename","Attachment")
+                Surface(color=tokens.chip,shape=RoundedCornerShape(12.dp),border=BorderStroke(1.dp,line),modifier=Modifier.width(104.dp).height(100.dp)){
+                    Box(Modifier.fillMaxSize()){
+                        if(item.thumbnail!=null)Image(item.thumbnail.asImageBitmap(),contentDescription=name,contentScale=ContentScale.Crop,modifier=Modifier.fillMaxSize())
+                        else Column(Modifier.fillMaxSize().padding(start=10.dp,end=10.dp,top=22.dp,bottom=8.dp),verticalArrangement=Arrangement.Center){
+                            NavigationGlyph("attach",muted,24.dp)
+                            Spacer(Modifier.height(4.dp))
+                            Text(name.substringAfterLast('.',"FILE").uppercase().take(6),fontSize=10.sp,color=accent,fontWeight=FontWeight.SemiBold)
+                            Text(name,fontSize=11.sp,maxLines=1,overflow=TextOverflow.Ellipsis,color=ink)
+                        }
+                        Box(Modifier.align(Alignment.TopEnd).size(48.dp),contentAlignment=Alignment.Center){
+                            IconButton(onClick={removePreview?.accept(index)},enabled=!busy,modifier=Modifier.fillMaxSize().semantics{contentDescription="Remove "+name}){
+                                Surface(color=Color(0xE6333333),shape=CircleShape){Box(Modifier.size(27.dp),contentAlignment=Alignment.Center){NavigationGlyph("close",Color.White,17.dp)}}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     @Composable private fun Composer() {
         val keyboard=LocalSoftwareKeyboardController.current
         val focus=LocalFocusManager.current
         fun dismissKeyboard(){focus.clearFocus(force=true);keyboard?.hide()}
         Surface(modifier=Modifier.widthIn(max=DragonSizes.contentMax).fillMaxWidth(),shape=RoundedCornerShape(16.dp),color=panel,border=BorderStroke(1.dp,line),shadowElevation=0.dp) {
             Column(Modifier.padding(horizontal=9.dp,vertical=6.dp)) {
+                if(attachmentPreviews.isNotEmpty())AttachmentTray()
                 BasicTextField(value=draft,onValueChange={draft=it},modifier=Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=5.dp).semantics { contentDescription="Message input"; testTag="message_input" },minLines=1,maxLines=5,textStyle=TextStyle(color=ink,fontSize=16.sp,lineHeight=23.sp),cursorBrush=SolidColor(accent),decorationBox={inner->Box{if(draft.isEmpty())Text("Message DragonZpyder…",color=muted,fontSize=14.sp,lineHeight=23.sp);inner()}})
                 if(draft.length>(if(modeLabel=="AI Mesh") 5000 else 12000)) Text("Message exceeds this mode’s input limit. Shorten it before sending.",color=MaterialTheme.colorScheme.error,fontSize=12.sp,modifier=Modifier.padding(horizontal=8.dp))
-                if(attachmentLabel.isNotBlank()) Surface(color=tokens.chip,shape=RoundedCornerShape(8.dp)){Row(Modifier.padding(start=8.dp),verticalAlignment=Alignment.CenterVertically){NavigationGlyph("attach",muted,18.dp);Text(attachmentLabel,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f).padding(horizontal=6.dp));IconButton(onClick=actions::removeAttachment,enabled=!busy,modifier=Modifier.size(48.dp).semantics{contentDescription="Remove attachment"}){NavigationGlyph("close",muted,18.dp)}}}
+                if(attachmentPreviews.isEmpty()&&attachmentLabel.isNotBlank()) Surface(color=tokens.chip,shape=RoundedCornerShape(8.dp)){Row(Modifier.padding(start=8.dp),verticalAlignment=Alignment.CenterVertically){NavigationGlyph("attach",muted,18.dp);Text(attachmentLabel,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f).padding(horizontal=6.dp));IconButton(onClick=actions::removeAttachment,enabled=!busy,modifier=Modifier.size(48.dp).semantics{contentDescription="Remove attachment"}){NavigationGlyph("close",muted,18.dp)}}}
                 BoxWithConstraints(Modifier.fillMaxWidth()){
                 val compact=maxWidth<300.dp||LocalDensity.current.fontScale>=1.5f
                 Column {
