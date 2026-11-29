@@ -1,4 +1,4 @@
-import React from "react";
+import React, {useEffect, useState} from "react";
 import { RuntimeDot, RuntimeText, RuntimeYear } from "./runtime.jsx";
 
 
@@ -10,10 +10,12 @@ function EditorialDragonMark() {
     alt="" loading="eager" decoding="async"/>;
 }
 function EditorialHeader(){
+  const [profile,setProfile]=useState(null),[avatarFailed,setAvatarFailed]=useState(false);
+  useEffect(()=>{const c=new AbortController();fetch("/dz/identity/v1/me",{credentials:"same-origin",cache:"no-store",signal:c.signal,headers:{Accept:"application/json"}}).then(r=>r.ok?r.json():null).then(p=>{if(!c.signal.aborted&&p&&typeof p.display_name==="string")setProfile(p);}).catch(()=>{});return()=>c.abort();},[]);
   return <header className="dz-topbar" id="topbar"><div className="dz-nav">
     <a className="dz-brand" href="#top" aria-label="DragonZpyder homepage"><img src="/brand-icon.png" className="dz-brand-mark" width="34" height="34" alt=""/>DragonZpyder™</a>
     <nav className="dz-navlinks" aria-label="Main navigation"><a href="#thesis">Product</a><a href="#mesh">AI Mesh</a><a href="#credits">Project IC</a><a href="#ecosystem">Ecosystem</a></nav>
-    <div className="dz-nav-cta"><a className="dz-header-link" href="/login">Sign in</a><a className="dz-btn" href="/app">Open Chat <span aria-hidden="true">↗</span></a></div>
+    <div className="dz-nav-cta">{profile?<a className="dz-home-account" href="/account" aria-label="Your account">{profile.avatar_available&&!avatarFailed?<img src="/dz/identity/v1/avatar" alt="" width="30" height="30" onError={()=>setAvatarFailed(true)}/>:<span aria-hidden="true">{Array.from(profile.display_name.trim()||"A")[0].toUpperCase()}</span>}</a>:<a className="dz-header-link" href="/login">Sign in</a>}<a className="dz-btn" href="/app">Open Chat <span aria-hidden="true">↗</span></a></div>
   </div></header>;
 }
 function EditorialHero(){
@@ -66,7 +68,7 @@ export function HomeTemplate() {
   return (
     <>
 
-  <style>{edCSS + brandStyles + `\n.dz-hero,.dz-stage,.dz-card{min-width:0;max-width:100%;box-sizing:border-box}.dz-stage{overflow:clip}.dz-card-top{flex-wrap:wrap}.dz-process>div,.dz-cap{min-width:0;overflow-wrap:anywhere}.dz-status-strip b{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px}.dz-status-strip b small{display:inline-block;margin:0}.dz-status-strip b small::before{content:"/ ";color:var(--muted)}.dz-model-pills{display:flex;flex-wrap:wrap;gap:8px;margin-top:auto}.dz-model-pills .model-pill{display:inline-flex;align-items:center;margin:0;white-space:normal}html{overflow-x:clip}@media(min-width:901px) and (max-width:1150px){.dz-hero{grid-template-columns:minmax(0,44fr) minmax(0,56fr)}}@media(max-width:600px){.dz-nav{gap:8px}.dz-nav-cta{min-width:0;gap:6px}.dz-brand{font-size:17px}.dz-card-top small{white-space:normal}.dz-sweep{left:auto;right:0}.dz-card-title{overflow-wrap:anywhere}}`}</style>
+  <style>{edCSS + brandStyles + `\n.dz-hero,.dz-stage,.dz-card{min-width:0;max-width:100%;box-sizing:border-box}.dz-stage{overflow:clip}.dz-card-top{flex-wrap:wrap}.dz-process>div,.dz-cap{min-width:0;overflow-wrap:anywhere}.dz-status-strip b{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px}.dz-status-strip b small{display:inline-block;margin:0}.dz-status-strip b small::before{content:"/ ";color:var(--muted)}.dz-model-pills{display:flex;flex-wrap:wrap;gap:8px;margin-top:auto}.dz-model-pills .model-pill{display:inline-flex;align-items:center;margin:0;white-space:normal}html{overflow-x:clip}.dz-home-account{width:34px;height:34px;flex:none;border:1px solid var(--line);border-radius:50%;display:grid;place-items:center;overflow:hidden;font-weight:700;font-size:13px}.dz-home-account img{object-fit:cover;width:100%;height:100%}html[data-workspace-theme="dark"]{color-scheme:dark;--bg:#171717;--surface:#202020;--surface2:#292929;--text:#f3f0eb;--soft:#c8c3bd;--muted:#aca59e;--dim:#a19a91;--line:#3b3835;--accent:#ff8852;--accent-light:#ffc69e}html[data-workspace-theme="dark"] body{background:var(--bg);color:var(--text)}html[data-workspace-theme="dark"] .dz-topbar{background:#171717f5;border-color:var(--line)}html[data-workspace-theme="dark"] .dz-desc,html[data-workspace-theme="dark"] .dz-checks,html[data-workspace-theme="dark"] .dz-status-strip p{color:var(--soft)}html[data-workspace-theme="dark"] .dz-status-strip,html[data-workspace-theme="dark"] .mesh-section{background:var(--surface)}html[data-workspace-theme="dark"] .proof-strip,html[data-workspace-theme="dark"] .section{background:var(--bg);border-color:var(--line)}html[data-workspace-theme="dark"] .mesh-example,html[data-workspace-theme="dark"] .wallet,html[data-workspace-theme="dark"] .product-card{background:var(--surface)!important;color:var(--text)!important;border-color:var(--line)!important}html[data-workspace-theme="dark"] .dz-btn.outline{background:var(--surface);color:var(--text);border-color:var(--line)}html[data-workspace-theme="dark"] .dz-status-strip>div,html[data-workspace-theme="dark"] .proof,html[data-workspace-theme="dark"] .thesis-point+.thesis-point{border-color:var(--line)}html[data-workspace-theme="dark"] .wallet-line,html[data-workspace-theme="dark"] .mesh-row{border-color:var(--line)!important}@media(min-width:901px) and (max-width:1150px){.dz-hero{grid-template-columns:minmax(0,44fr) minmax(0,56fr)}}@media(max-width:600px){.dz-nav{gap:8px}.dz-nav-cta{min-width:0;gap:6px}.dz-brand{font-size:17px}.dz-card-top small{white-space:normal}.dz-sweep{left:auto;right:0}.dz-card-title{overflow-wrap:anywhere}}`}</style>
   <EditorialHeader />
   <main id="top">
   <EditorialHero />
