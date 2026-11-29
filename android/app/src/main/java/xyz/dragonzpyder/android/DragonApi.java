@@ -93,7 +93,7 @@ public final class DragonApi {
             throw failure;
         }
         if(firstParty&&path.equals("/dz/v2/personal/conversations")){if(!(result instanceof JSONObject)||((JSONObject)result).optJSONArray("conversations")==null)throw new IOException("Invalid conversation list");return ((JSONObject)result).getJSONArray("conversations");}
-        if(firstParty&&path.startsWith("/dz/v2/personal/conversations/")&&path.endsWith("/messages")){if(!(result instanceof JSONObject)||((JSONObject)result).optJSONArray("messages")==null)throw new IOException("Invalid conversation history");return result; // Preserve committed artifact metadata alongside restored messages.}
+        if(firstParty&&path.startsWith("/dz/v2/personal/conversations/")&&path.endsWith("/messages")){if(!(result instanceof JSONObject)||((JSONObject)result).optJSONArray("messages")==null)throw new IOException("Invalid conversation history");return result; /* Preserve committed artifact metadata alongside restored messages. */}
         return result;
     }
     private Object request(String path,String method,JSONObject body,boolean discovery) throws Exception {
