@@ -165,3 +165,41 @@ def test_local_arithmetic_formulas_and_indirect_cycles():
                      {"A1":"=B1**2"}):
         with pytest.raises(ValueError):
             render_document("xlsx", {"rows":[[1,2]],"formulas":formulas})
+
+
+def test_workbook_finite_decimal_and_blank_readback():
+    from openpyxl import load_workbook
+    from agent_platform.artifact_formats import _cell_readback_matches
+    value=50000/155000
+    raw=render_document("xlsx",{"rows":[["margin","note"],[value,""],[1.0,None]]})
+    sheet=load_workbook(BytesIO(raw)).active
+    assert _cell_readback_matches(sheet["A2"].value,value)
+    assert _cell_readback_matches(sheet["B2"].value,"")
+    assert not _cell_readback_matches(1,True)
+    assert not _cell_readback_matches("12",12)
+    assert not _cell_readback_matches(0.4,value)
+
+
+def test_renderer_repair_cap_is_per_filename(monkeypatch):
+    import asyncio
+    from uuid import uuid4
+    from langchain_core.tools import ToolException
+    from agent_platform.artifact_formats import render_document as original
+    from agent_platform import artifact_formats
+    calls=[]
+    def render(kind,spec):
+        calls.append(kind)
+        raise ValueError("Circular spreadsheet formula")
+    monkeypatch.setattr(artifact_formats,"render_document",render)
+    tools=artifacts.native_tools(lambda:None,owner="test-owner",allowed_ids=[],run_id=uuid4())
+    document=next(t for t in tools if t.name=="create_document_artifact")
+    async def run():
+        for _ in range(2):
+            with pytest.raises(ToolException,match="Circular spreadsheet formula"):
+                await document.coroutine(name="one.xlsx",kind="xlsx",specification={})
+        with pytest.raises(ToolException,match="ARTIFACT_REPAIR_EXHAUSTED"):
+            await document.coroutine(name="one.xlsx",kind="xlsx",specification={})
+        with pytest.raises(ToolException,match="Circular spreadsheet formula"):
+            await document.coroutine(name="other.xlsx",kind="xlsx",specification={})
+    asyncio.run(run())
+    assert calls==["xlsx","xlsx","xlsx"]
