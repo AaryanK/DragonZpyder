@@ -1,5 +1,16 @@
 # Codebase change records
 
+## 2026-11-29 — Automatic Railway sandbox capacity discovery
+
+- `apps/sandbox_runner/provider_capacity.mjs`: Read the authenticated Railway project subscription limit and paginated active inventory. Deduplicate and validate pages, coalesce concurrent lookups, expose aggregate observations only; missing quota or incomplete inventory remains unknown.
+- `apps/sandbox_runner/server.mjs`: Provide a signed argument-free internal capacity endpoint using existing runner credentials and project/environment context.
+- `apps/sandbox_runner/package.json`: Include provider capacity module in runner syntax checks.
+- `apps/sandbox_runner/scope.test.mjs`: Regress actual quota parsing, pagination, failed VM accounting, coalescing and incomplete inventory.
+- `api/agent_platform/computer.py`: Validate nonce-bound signed capacity receipt without exposing credentials or raw provider payloads.
+- `api/agent_platform/computer_admission.py`: Incorporate live quota and conservative inventory pressure into existing atomic reservation; retain operator caps and budget constraints, never raise them from discovery.
+- `api/main.py`: Expose aggregate provider quota, inventory and observation state in existing authenticated admin status.
+- `api/tests/test_native_harness_extensions.py`: Regress provider headroom and strict signed observation validation. Live read-only probe found Hobby quota 50 and zero active VMs; integrated deployment pending.
+
 ## 2026-11-29 — Acceptance lab V2
 
 - `web/frontend/src/admin.jsx`: Extend the existing authenticated acceptance lab with independent upload fixtures, native artifact checks, automatic capability selection, model routing and Jev shadow receipts, and recovered ledger verification.

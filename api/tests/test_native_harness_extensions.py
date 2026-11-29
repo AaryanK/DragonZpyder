@@ -619,3 +619,32 @@ def test_periodic_sandbox_maintenance_bounded_and_worker_authorized(monkeypatch)
         with pytest.raises(ValueError):
             nw.SandboxMaintenanceInput(sandbox_id="untrusted")
     asyncio.run(scenario())
+
+def test_provider_quota_never_increases_operator_capacity_and_counts_external_pressure():
+    from agent_platform.computer_admission import ComputerAdmissionPolicy,provider_capacity_exhausted
+    policy=ComputerAdmissionPolicy("0.05","1","3",owner_active=4,global_active=8,
+                                  outstanding_only=True,provider_headroom=2)
+    assert not provider_capacity_exhausted(policy,{"state":"unknown","limit":None,"allocated":None},7)
+    assert not provider_capacity_exhausted(policy,{"state":"verified","limit":50,"allocated":40},7)
+    assert provider_capacity_exhausted(policy,{"state":"verified","limit":50,"allocated":41},7)
+    assert provider_capacity_exhausted(policy,{"state":"verified","limit":2,"allocated":0},0)
+    assert provider_capacity_exhausted(policy,{"state":"quota_only","limit":5,"allocated":None},3)
+    assert not provider_capacity_exhausted(policy,{"state":"quota_only","limit":50,"allocated":None},7)
+
+
+def test_signed_provider_capacity_receipt_validation(monkeypatch):
+    from agent_platform.computer import ScopedComputerTransport
+    transport=ScopedComputerTransport(base_url="https://runner.example",token="a"*40,signing_key="b"*40)
+    async def scenario():
+        async def accepted(method,path,payload,**kw):
+            assert method=="POST" and path=="/v2/computer/capacity" and payload=={}
+            return {"state":"verified","provider":"railway","limit":50,"allocated":7,"plan":"hobby","observed_at":"2026-11-29T15:57:00Z","secret":"discarded"}
+        monkeypatch.setattr(transport,"_call",accepted)
+        result=await transport.provider_capacity()
+        assert result["allocated"]==7 and result["limit"]==50 and "secret" not in result
+        async def invalid(*args,**kw):
+            return {"state":"verified","provider":"railway","limit":50,"allocated":False}
+        monkeypatch.setattr(transport,"_call",invalid)
+        with pytest.raises(RuntimeError):
+            await transport.provider_capacity()
+    asyncio.run(scenario())
