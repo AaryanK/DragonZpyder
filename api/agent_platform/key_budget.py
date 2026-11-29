@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation
 import os
+import asyncio
 import httpx
 
 MAX_STAGING_TOTAL_USD = Decimal("0.50")
@@ -66,14 +67,23 @@ async def verify_key_budget(client: httpx.AsyncClient, key: str, *,
                             max_total: Decimal = MAX_STAGING_TOTAL_USD) -> dict:
     if not isinstance(key, str) or len(key) < 20:
         return {"approved": False, "reason": "provider_key_unavailable"}
-    try:
-        response = await client.get(
-            "https://openrouter.ai/api/v1/key",
-            headers={"Authorization": "Bearer " + key},
-            timeout=9,
-        )
-        if response.status_code != 200:
-            return {"approved": False, "reason": "provider_budget_lookup_failed"}
-        return evaluate_key_budget(response.json(), max_total=max_total)
-    except (httpx.HTTPError, ValueError, TypeError):
-        return {"approved": False, "reason": "provider_budget_lookup_failed"}
+    # This is a read-only credential check, not a paid generation. Retry
+    # transient transport/5xx errors once. Never retry credential rejection.
+    for attempt in range(2):
+        try:
+            response = await client.get("https://openrouter.ai/api/v1/key",
+                headers={"Authorization": "Bearer " + key},timeout=5,
+                follow_redirects=False)
+            if response.status_code==200:
+                return evaluate_key_budget(response.json(), max_total=max_total)
+            if response.status_code in (401,403):
+                return {"approved":False,"reason":"provider_key_rejected"}
+            if response.status_code==429:
+                return {"approved":False,"reason":"provider_budget_rate_limited"}
+            if response.status_code<500:
+                return {"approved":False,"reason":"provider_budget_http_rejected"}
+        except (httpx.HTTPError,ValueError,TypeError):
+            pass
+        if attempt==0:
+            await asyncio.sleep(.25)
+    return {"approved":False,"reason":"provider_budget_lookup_failed"}
