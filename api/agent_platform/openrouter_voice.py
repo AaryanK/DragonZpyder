@@ -418,7 +418,7 @@ async def turn_status(session_id:UUID,event_id:UUID,request:Request):
         if row is None:
             return {"event_id":str(event_id),"status":"unknown"}
         if row["status"]!="completed":
-            return {"event_id":str(event_id),"status":"unconfirmed"}
+            return {"event_id":str(event_id),"status":"accepted" if row["status"]=="accepted" else "unconfirmed"}
         result=row["response"]
         if isinstance(result,str):result=json.loads(result)
         await db.execute("""UPDATE dz_native_voice_sessions SET conversation_id=$3
