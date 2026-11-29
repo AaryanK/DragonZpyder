@@ -240,7 +240,12 @@ def media_tools(run):
                 return await run.publish(oid,raw,"generated-speech.mp3","audio/mpeg",receipt)
             except Exception:
                 run.blocked=True
-                raise
+                return {"status":"error","failure_code":"media_publication_failed","provider_returned":True,
+                        "publication_confirmed":False,"receipt":receipt,"objective_verified":False}
+        except ToolExceptionUnavailable:
+            raise ToolException("Artifact storage quota reached; media not dispatched. Free storage before retrying.") from None
+        except MediaAdmissionDenied as exc:
+            raise ToolException("Media admission denied before generation: "+str(exc)) from None
         except PermissionError:
             raise ToolException("Speech admission denied; no new generation authorized.") from None
         except Exception:
