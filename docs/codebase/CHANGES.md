@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-11-29 — Native multi-attachment preview tray
+
+- `android/app/src/main/java/xyz/dragonzpyder/android/NativeChatView.kt`: Add a horizontally scrolling five-item attachment tray above the draft, bounded local image thumbnails, document tiles with extension/name, independent accessible remove controls, and retain single-file Mesh fallback.
+- `android/app/src/main/java/xyz/dragonzpyder/android/AgentFileRepository.kt`: Produce sampled thumbnails from the exact verified upload bytes, with bounded dimensions and non-image fallback. Original bytes are not held by the view.
+- `android/app/src/main/java/xyz/dragonzpyder/android/MainActivity.java`: Native multi-select, max five receipts per turn, per-file upload status and partial-failure feedback, exact receipt IDs in the existing request ledger, no implicit chat send, clear previews at account reset/new conversation/completion and block stale account or conversation completion.
+- `android/app/src/androidTest/java/xyz/dragonzpyder/android/AccountIsolationTest.java`: Ensure a prior account's attachment list is cleared on reset.
+
+No new dependency or backend attachment limit change. Removing an item detaches it from the draft, not from the private Library. The attachment tray is implemented at source level; physical layout/IME behavior, picker, mixed-file upload and exact sent receipts need end-to-end qualification. This branch still requires integration with concurrent production changes.
+
 ## 2026-11-29 — Physical Android screenshot remediation
 
 - `android/app/src/main/java/xyz/dragonzpyder/android/NativeChatView.kt`: Reduce visual density problems, make artifact rows compact and format-specific, use accessible download glyph and compact attachment chip. Clear Compose focus and hide keyboard for navigation, new chat, file selection, dictation, voice and send. Distinct live voice affordance remains visible when unavailable and explains readiness on tap.
