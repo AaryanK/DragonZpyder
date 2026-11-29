@@ -67,9 +67,10 @@ def recovery_middleware(*, initial_model, reasoning_model, max_escalations=1):
     from .tool_outcomes import tool_outcome
 
     escalated=False
+    retried=False
     @wrap_model_call
     async def adaptive_recovery(request, handler):
-        nonlocal escalated
+        nonlocal escalated, retried
         messages=current_turn_messages(request.state.get("messages",[]))
         def recoverable_failure(message):
             if tool_outcome(message)!="failed":
@@ -89,9 +90,19 @@ def recovery_middleware(*, initial_model, reasoning_model, max_escalations=1):
         # users. The escalation is sticky even if upstream compacts messages.
         if failures>=2 and max_escalations==1 and reasoning_model is not initial_model:
             escalated=True
-        if escalated:
-            return await handler(request.override(model=reasoning_model))
-        return await handler(request)
+        selected = request.override(model=reasoning_model) if escalated else request
+        try:
+            return await handler(selected)
+        except Exception as error:
+            from .personal_bridge import inference_failure_code
+            if retried or inference_failure_code(error) != "INFERENCE_PROVIDER_UNAVAILABLE":
+                raise
+            retried = True
+            # Only use the already authorized model clients. A provider failure
+            # does not authorize new tools, another graph or another tool action.
+            alternate = initial_model if escalated else reasoning_model
+            escalated = not escalated
+            return await handler(request.override(model=alternate))
     return adaptive_recovery
 
 
@@ -105,6 +116,9 @@ def routed_model(objective,*,model_factory,has_tools=False,has_attachments=False
     model=model_factory(model_override=route.model,**kwargs)
     middleware=None
     reasoning=os.getenv("DRAGONZPYDER_AGENT_REASONING_MODEL_ID","").strip()
+    if reasoning == route.model:
+        from .runtime import configured_model
+        reasoning = configured_model()
     if reasoning and reasoning!=route.model and os.getenv("DRAGONZPYDER_AGENT_USE_GATEWAY")=="1":
         from .runtime import configured_model
         try:configured_model(reasoning)

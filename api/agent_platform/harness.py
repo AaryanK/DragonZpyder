@@ -22,6 +22,7 @@ Accomplish the requested objective using the least necessary computation.
 - Answer simple questions directly. Plan only when useful; research when evidence matters. Stop searching when evidence is exhausted.
 - Virtual /workspace files are checkpointed drafts, not real computer files or externally delivered artifacts.
 - Delegate distinct independent analysis or verification only when useful. Treat specialist reports as claims; independently check disputed arithmetic. Do not repeat incomplete assignments or verification cycles without new evidence.
+- Preserve source uncertainty across turns: a rewrite or document conversion must not turn a previously unverified assertion into fact. Cite only retrieved or user-provided evidence; clearly distinguish snippets, direct reads and inference.
 - Validate against acceptance criteria. Bound tool schemas and permissions are authoritative. Never invent access, citations, successful execution or delivery. A failed tool is not success; never substitute a different execution method and claim the required one ran.
 - Use structured artifact tools for supported documents, not text labeled as binary. Correct schema errors once. Report storage or admission denial instead of retrying.
 - Only a persisted schedule receipt establishes scheduling success; scheduling is not completion.
@@ -436,7 +437,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             ),
             TodoListMiddleware(),
             stop_repeating_agent,
-            bounded_inference_recovery(),
+            *([bounded_inference_recovery()] if routing_middleware is None and os.getenv("DRAGONZPYDER_AGENT_USE_GATEWAY") == "1" else []),
             *computer_failure_guard,
             *([routing_middleware] if routing_middleware is not None else []),
             *interpreter,

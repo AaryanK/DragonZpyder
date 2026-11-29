@@ -352,3 +352,55 @@ def test_production_compute_uses_outstanding_exposure_only(monkeypatch):
     assert ComputerAdmissionPolicy.from_environment().outstanding_only
     monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","staging")
     assert not ComputerAdmissionPolicy.from_environment().outstanding_only
+
+
+def test_adaptive_provider_fallback_is_one_model_only_retry():
+    from agent_platform.adaptive_routing import recovery_middleware
+    class OpenAITimeoutError(Exception):
+        __module__ = "openai._exceptions"
+    first, alternate = object(), object()
+    class Request:
+        state = {"messages":[]}
+        def __init__(self, model):
+            self.model=model
+        def override(self, **kwargs):
+            return Request(kwargs.get("model",self.model))
+    async def run():
+        calls=[]
+        async def handler(request):
+            calls.append(request.model)
+            if len(calls)==1:
+                raise OpenAITimeoutError("timeout")
+            return "recovered"
+        middleware=recovery_middleware(initial_model=first,reasoning_model=alternate)
+        assert await middleware.awrap_model_call(Request(first),handler)=="recovered"
+        assert calls==[first,alternate]
+        async def fail(request):
+            calls.append(request.model)
+            raise OpenAITimeoutError("timeout")
+        with pytest.raises(OpenAITimeoutError):
+            await middleware.awrap_model_call(Request(first),fail)
+        assert calls==[first,alternate,alternate]
+    asyncio.run(run())
+
+
+def test_undispatched_reservation_reconciles_after_reserve_timeout():
+    from agent_platform.computer import ComputerScope
+    from agent_platform.computer_run import ComputerRun, ComputerRunGrant
+    class Admission:
+        released=False
+        async def reserve(self):
+            raise TimeoutError("database response lost")
+        async def release_undispatched(self):
+            self.released=True
+    class Transport:
+        async def create(self,**kwargs):
+            raise AssertionError("No allocation should be dispatched")
+    async def run():
+        admission=Admission()
+        computer=ComputerRun(Transport(),ComputerRunGrant(ComputerScope("personal","owner","session-123")),admission=admission)
+        with pytest.raises(TimeoutError):
+            await computer.execute("python.exec",{})
+        assert await computer.close()
+        assert admission.released
+    asyncio.run(run())

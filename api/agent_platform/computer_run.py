@@ -65,6 +65,7 @@ class ComputerRun:
         self._remaining = grant.max_calls
         self._lock = asyncio.Lock()
         self._sandbox_id: str | None = None
+        self._reservation_attempted = False
         self._allocation_attempted = False
         self._allocation_cleanup_confirmed = False
         self._blocked = False
@@ -96,9 +97,12 @@ class ComputerRun:
                     await asyncio.wait_for(self._authorize(),timeout=self._time_left())
                 if self._sandbox_id is None:
                     if self._admission is not None:
+                        self._reservation_attempted = True
                         try:
                             await asyncio.wait_for(self._admission.reserve(),timeout=self._time_left())
                         except ComputerAdmissionDenied as denied:
+                            if denied.code == "duplicate_allocation":
+                                self._reservation_attempted = False
                             if denied.code not in {'owner_concurrency_exhausted','global_concurrency_exhausted','owner_spend_reservation_exhausted','global_spend_reservation_exhausted'} or not hasattr(self._admission,'reconcile_known_stale'):
                                 raise
                             # Cleanup does not release today's financial hold. Avoid
@@ -109,11 +113,12 @@ class ComputerRun:
                                 log.warning("DZ_COMPUTER_RECONCILIATION_DEFERRED")
                                 raise denied
                             await asyncio.wait_for(self._admission.reserve(),timeout=self._time_left())
+                    remaining = self._time_left()
                     self._allocation_attempted = True
                     allocated = await asyncio.wait_for(
                         self._transport.create(scope=self._grant.scope, profile="coding",
                             ttl_seconds=max(60, min(1800, self._grant.deadline_seconds + 120))),
-                        timeout=self._time_left())
+                        timeout=remaining)
                     self._sandbox_id = allocated["id"]
                     if self._admission is not None:
                         await asyncio.wait_for(self._admission.allocated(self._sandbox_id),timeout=self._time_left())
@@ -123,6 +128,8 @@ class ComputerRun:
                     sandbox_id=self._sandbox_id, scope=self._grant.scope,
                     tool_id=tool_id, args=args), timeout=self._time_left())
             except ComputerAdmissionDenied as denied:
+                if denied.code == "duplicate_allocation":
+                    self._reservation_attempted = False
                 self.failure_code = denied.code
                 self._blocked = True
                 raise
@@ -164,6 +171,13 @@ class ComputerRun:
                 try:
                     await asyncio.wait_for(self._admission.finish(
                         attempted=True,confirmed=confirmed,sandbox_id=self._sandbox_id),timeout=10)
+                except Exception:
+                    confirmed=False
+            if (self._admission is not None and self._reservation_attempted
+                    and not self._allocation_attempted
+                    and hasattr(self._admission, "release_undispatched")):
+                try:
+                    await asyncio.wait_for(self._admission.release_undispatched(),timeout=10)
                 except Exception:
                     confirmed=False
             self.cleanup_confirmed=confirmed

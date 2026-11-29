@@ -1,5 +1,18 @@
 # Codebase change records
 
+## 2026-11-29 — Cross-capability timeout recovery and reservation reconciliation
+
+- `api/agent_platform/adaptive_routing.py`: One alternate authorized model invocation after a classified transient provider failure; no tool replay.
+- `api/agent_platform/harness.py`: Avoid stacked retry middleware; preserve source uncertainty across rewrites.
+- `api/agent_platform/runtime.py`: Classify exhausted provider and gateway failures for exact-turn partial recovery.
+- `api/agent_platform/workspace_bridge.py`: Recover bounded timeout/provider failures from exact persisted workspace turn.
+- `api/agent_platform/first_party_chat.py`: Include artifact capability in routing and report observed provider ledger subtotal, not settled total.
+- `api/agent_platform/computer_run.py`: Track reservation attempt separately from remote allocation; reconcile undispatched reservation on cleanup.
+- `api/agent_platform/computer_admission.py`: Release only owner/run-scoped reserved rows with no VM identifier when transport was never dispatched; preserve ambiguous remote allocations.
+- `api/tests/test_native_harness_extensions.py`: Exercise one alternate-model retry and undispatched reservation timeout cleanup.
+- `docs/codebase/FILE_INDEX.md`: Update changed path descriptions.
+- `docs/codebase/IMPLEMENTATION.md`: Document retry and reservation boundaries.
+
 ## 2026-11-29 — Native PDF and XLSX reliability
 
 - `api/agent_platform/artifact_formats.py`: Embed available Unicode font, reject uncovered glyphs, accept longer bounded document blocks, validate local arithmetic and SUM dependency cycles.
