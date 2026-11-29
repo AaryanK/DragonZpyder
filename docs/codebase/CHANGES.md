@@ -1,5 +1,24 @@
 # Codebase change records
 
+## 2026-11-29 — Native Android V3 direct-release candidate 0.9.3
+
+- `android/app/build.gradle`: Increment native application version to 14/0.9.3, allow a validated ABI filter when building device-specific signed APKs. Preserve universal default and native WebRTC/math dependencies. No unqualified R8 change.
+- `android/app/src/main/AndroidManifest.xml`: Use generated adaptive launcher artwork and declare network-state and explicit install-source permission for the direct updater. Android's installer and user authorization remain authoritative.
+- `android/app/src/main/res/xml/camera_paths.xml`: Add only the private verified-update cache subtree to the existing non-exported FileProvider.
+- `android/prepare-brand.sh`: Generate adaptive launcher and themed monogram resources from the existing shared DZ vector; no large additional raster assets.
+- `android/.gitignore`: Ignore generated adaptive icon files, as with existing generated monogram.
+- `android/app/src/main/java/xyz/dragonzpyder/android/AppUpdate.java`: Anonymous bounded release discovery, exact HTTPS asset and redirect allowlist, ABI selection, SHA-256 and size validation, version/package and installed signer checks, private cache staging and Android installer handoff. No downgrade or silent installation.
+- `android/app/src/main/java/xyz/dragonzpyder/android/MainActivity.java`: Daily foreground update discovery and manual settings action, optional unmetered download, user-confirmed installer and permission flow, no interruption of active request/voice. Native file source editor and immutable revision confirmation, recorded phase/wake detail and explicit workflow resume. Preserve WebRTC, dictation and speech playback.
+- `android/app/src/main/java/xyz/dragonzpyder/android/ApiRoutePolicy.java`: Allow only precise first-party file pagination/source/revision and workflow resume routes. Existing authenticated API and server owner authority retained.
+- `android/app/src/main/java/xyz/dragonzpyder/android/AgentFileRepository.kt`: Bounded deduplicated inventory pagination and verified UTF-8/structured source operations with immutable server revision receipts, original preserved, no automatic replay.
+- `android/app/src/main/java/xyz/dragonzpyder/android/NativeChatView.kt`: Present recorded workflow wake targets, file lineage and source availability in native inventory; expose file actions.
+- `android/tests/ApiRoutePolicyTest.java`: Assert exact new paths and rejection of unauthorized legacy, extra path and owner query forms.
+- `android/app/src/androidTest/java/xyz/dragonzpyder/android/AccountIsolationTest.java`: Correct obsolete default profile initial expectation to anonymous question mark while keeping all prior private state reset assertions.
+- `android/app/src/androidTest/java/xyz/dragonzpyder/android/AppUpdateTest.java`: Synthetic release manifest tests for ABI preference, downgrade prevention, unsafe destinations, invalid package and oversized download.
+- `.github/workflows/android-release.yml`: Require successful exact-commit Android CI and protected signing environment; produce universal and per-ABI signed APKs, AAB, size/digest manifest and checksum inventory. Validate signature continuity, monotonically increasing version and native alignment before optional versioned release publication; no debug release masquerading as signed stable distribution.
+
+Qualification remains pending: emulator CI, signed release environment, real-device voice and native editor tests, actual APK size measurement, physical same-signer N-to-N+1 install and Play review. Existing debug beta cannot be assumed to share the stable signing key. No deployment or release claim.
+
 ## 2026-11-29 — P2 integration on React V3
 
 - `api/agent_platform/first_party_chat.py`: Advertise automatic ordinary tool support explicitly so mixed-version clients do not send an unsupported request field.
