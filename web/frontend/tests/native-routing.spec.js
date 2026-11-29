@@ -401,6 +401,7 @@ test("execution progress displays only real tool and artifact events",async({pag
   const artifact={id,filename:"report.pdf",size:1234};
   await page.route("**/dz/v2/personal/chat/stream",r=>r.fulfill({contentType:"text/event-stream",body:[
     {type:"phase",message:"Executing request"},
+    {type:"plan_status",sequence:1,items:[{id:"0",title:"Prepare the report",status:"in_progress"}]},
     {type:"tool_status",id:"call-1",name:"create_document_artifact",status:"dispatched"},
     {type:"tool_status",id:"call-1",name:"create_document_artifact",status:"returned",elapsed_ms:200},
     {type:"artifact_status",artifact,status:"integrity_verified"},
@@ -411,8 +412,128 @@ test("execution progress displays only real tool and artifact events",async({pag
   await page.locator("#composer").evaluate(form=>form.requestSubmit());
   const panel=page.getByRole("region",{name:"Execution progress"});
   await expect(panel.getByText("Integrity verified",{exact:true})).toBeVisible();
+  await expect(panel.getByText("Prepare the report",{exact:true})).toBeVisible();
+  await expect(panel.getByText("In progress",{exact:true})).toBeVisible();
   await expect(panel.getByText("Not confirmed",{exact:true})).toBeVisible();
   await expect(panel.getByText("create_document_artifact",{exact:true})).toBeVisible();
   await expect(panel.getByRole("link",{name:"Download report.pdf"})).toHaveCount(1);
   await expect(panel.getByText(/Execution incomplete/)).toBeVisible();
+});
+
+
+test("refresh recovers accepted execution metadata without resubmission",async({page})=>{
+  const id="00000000-0000-4000-8000-000000000098";
+  await page.addInitScript(requestId=>sessionStorage.setItem("dz-v3-active-request",requestId),id);
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,agent_stream_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Test User"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  let sends=0;
+  await page.route("**/dz/v2/personal/chat*",r=>{sends++;return r.fulfill({status:500,body:"unexpected"});});
+  await page.route("**/dz/v2/personal/requests/"+id,r=>r.fulfill({json:{request_id:id,status:"accepted",progress_available:true,progress_events:[{type:"tool_status",sequence:1,id:"call-1",name:"create_document_artifact",status:"returned",elapsed_ms:100}]}}));
+  await page.goto("/app");
+  const panel=page.getByRole("region",{name:"Execution progress"});
+  await expect(panel.getByText("create_document_artifact",{exact:true})).toBeVisible();
+  await expect(page.getByRole("button",{name:"Check request status",exact:true})).toBeVisible();
+  expect(sends).toBe(0);
+});
+
+
+test("structured document edits create an immutable linked revision",async({page})=>{
+  const id="00000000-0000-4000-8000-000000000093",revision="00000000-0000-4000-8000-000000000094";
+  const files=[{id,filename:"report.docx",direction:"generated",size:1234,editable_source:true}];
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"synthetic-native-csrf",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{artifacts_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Test User"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/files",r=>r.fulfill({json:{files,next_offset:null}}));
+  await page.route("**/dz/v2/personal/files/"+id+"/editor",r=>r.fulfill({json:{kind:"docx",specification:{title:"Original title",paragraphs:["Original paragraph"]}}}));
+  let edits=0;
+  await page.route("**/dz/v2/personal/files/"+id+"/revisions",r=>{
+    edits++;
+    const body=r.request().postDataJSON();
+    expect(body.specification.title).toBe("New title");
+    expect(body.specification.paragraphs).toEqual(["Original paragraph"]);
+    expect(r.request().headers()["x-dz-csrf"]).toBe("synthetic-native-csrf");
+    const item={id:revision,filename:body.filename,direction:"upload",size:1300,editable_source:true,parent_artifact_id:id,integrity_verified:true};
+    files.push(item);
+    return r.fulfill({json:item});
+  });
+  await page.goto("/app");
+  await page.locator(".sidebar").getByRole("button",{name:"Library"}).click();
+  const dialog=page.getByRole("dialog",{name:"DragonZpyder file library"});
+  await dialog.getByRole("button",{name:"Preview",exact:true}).click();
+  await dialog.getByRole("button",{name:"Edit document",exact:true}).click();
+  await dialog.getByLabel("Title",{exact:true}).fill("New title");
+  await dialog.getByRole("button",{name:"Save edited document"}).click();
+  await expect(dialog.getByText(/Saved a separate copy/)).toBeVisible();
+  await expect(dialog.getByText("Revision of report.docx",{exact:true})).toBeVisible();
+  await expect(dialog.getByRole("link",{name:"Download report.docx",exact:true})).toHaveCount(1);
+  expect(edits).toBe(1);
+});
+
+
+test("React account profile loads only after session confirmation and preserves native CSRF",async({page})=>{
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"account-test-csrf",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+  const updates=[];let displayName="Original name";
+  await page.route("**/dz/recovery/status",r=>r.fulfill({json:{enabled:false}}));
+  await page.route("**/dz/identity/v1/me",r=>{
+    if(r.request().method()==="PATCH"){
+      expect(r.request().headers()["x-dz-csrf"]).toBe("account-test-csrf");
+      expect(r.request().headers()["x-csrf-token"]).toBeUndefined();
+      updates.push(r.request().postDataJSON());
+      displayName=updates.at(-1).display_name;
+      return r.fulfill({json:{id:"account-test",display_name:displayName}});
+    }
+    return r.fulfill({json:{id:"account-test",display_name:displayName,email:"synthetic@example.test",identity_origin:"operly_import"}});
+  });
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{native_chat_enabled:true}}));
+  await page.route("**/dz/v2/personal/notifications/push",r=>r.fulfill({json:{available:false}}));
+  await page.goto("/account");
+  await expect(page.locator("#profile-panel")).toBeVisible();
+  await expect(page.locator("#login-panel")).toBeHidden();
+  await expect(page.getByText("Imported from Operly",{exact:true})).toBeVisible();
+  await page.locator("#profile-name").fill("Updated name");
+  await page.locator("#profile-form").getByRole("button",{name:"Save changes"}).click();
+  await expect(page.getByText("Your account has been updated.",{exact:true})).toBeVisible();
+  expect(updates).toEqual([{display_name:"Updated name"}]);
+  await expect(page.locator("#profile-name")).toHaveValue("Updated name");
+});
+
+test("React account session connectivity error never exposes sign-in or settings",async({page})=>{
+  await page.route("**/dz/recovery/status",r=>r.fulfill({json:{enabled:false}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({status:503,json:{detail:"Unavailable"}}));
+  await page.goto("/account");
+  await expect(page.getByText("Unable to check your session. Refresh this page to try again.")).toBeVisible();
+  await expect(page.locator("#login-panel")).toBeHidden();
+  await expect(page.locator("#profile-panel")).toBeHidden();
+  await expect(page).toHaveURL(/\/account$/);
+});
+
+
+test("native React transcript clears selection and does not retain another chat's artifacts",async({page})=>{
+  const a="00000000-0000-4000-8000-000000000101",b="00000000-0000-4000-8000-000000000102",file="00000000-0000-4000-8000-000000000103";
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Test"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:a,title:"First conversation"},{id:b,title:"Second conversation"}]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/conversations/"+a+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"First answer"}],artifacts:[{id:file,filename:"first.pdf",size:100}]}}));
+  await page.route("**/dz/v2/personal/conversations/"+b+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"Second answer"}],artifacts:[]}}));
+  await page.goto("/app");
+  await expect(page.getByText("First answer",{exact:true})).toBeVisible();
+  await expect(page.getByRole("link",{name:"Download first.pdf"})).toBeVisible();
+  await page.getByRole("button",{name:"Second conversation",exact:true}).click();
+  await expect(page.getByText("Second answer",{exact:true})).toBeVisible();
+  await expect(page.getByText("First answer",{exact:true})).toHaveCount(0);
+  await expect(page.getByRole("link",{name:"Download first.pdf"})).toHaveCount(0);
+  await page.locator("#new-chat").click();
+  await expect(page.locator("#messages .message")).toHaveCount(0);
+  await expect(page.getByRole("heading",{name:"What shall we work on?"})).toBeVisible();
 });

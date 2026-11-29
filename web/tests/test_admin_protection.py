@@ -120,9 +120,9 @@ def test_unavailable_identity_service_cannot_authorize_admin(monkeypatch):
 
 
 def test_account_redirect_only_allows_admin_return():
-    script = (Path(__file__).resolve().parents[1] / "account.js").read_text()
+    script = (Path(__file__).resolve().parents[1] / "frontend" / "src" / "AccountTemplate.jsx").read_text()
     assert 'get("next")==="/admin"' in script
-    assert 'window.location.replace(adminReturnRequested()?"/admin":"/app")' in script
+    assert 'location.replace(adminNext()?"/admin":"/app")' in script
 
 
 def test_operations_denies_unverified_and_legacy_only_sessions(monkeypatch):

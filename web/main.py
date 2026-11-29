@@ -26,7 +26,7 @@ PUBLIC_PAGES = {"/": "/index.html", "/app": "/app.html", "/account": "/account.h
 LEGACY_PAGE_ROUTES = {"/app.html": "/app", "/account.html": "/account"}
 STATIC = {
     "/", "/index.html", "/app.html", "/account.html", "/account.css",
-    "/account.js", "/app.css", "/app.js", "/companion.js", "/dictation.js",
+    "/app.css", "/companion.js", "/dictation.js",
     "/mesh.js", "/mesh.css", "/workspace.css", "/ui-v1.css", "/chat.html", "/privacy.html",
     "/terms.html", "/robots.txt", "/sitemap.xml", "/script.js",
     "/app.webmanifest", "/app-icon-192.png", "/app-icon-512.png",
@@ -123,6 +123,13 @@ async def proxy(request: Request, destination: str, rewrite_origin=False, upstre
         async for chunk in request.stream():
             if len(data)+len(chunk)>7_700_000:
                 return JSONResponse({"detail":"Voice utterance exceeds bound"},status_code=413,headers={"Cache-Control":"no-store"})
+            data.extend(chunk)
+        body=bytes(data)
+    elif upstream_path and re.fullmatch(r"/v2/personal/files/[0-9a-f-]{36}/revisions",upstream_path) and request.method=="POST":
+        data=bytearray()
+        async for chunk in request.stream():
+            if len(data)+len(chunk)>700000:
+                return JSONResponse({"detail":"Revision request exceeds bounds"},status_code=413)
             data.extend(chunk)
         body=bytes(data)
     elif upstream_path == "/v2/personal/files" and request.method == "POST":
@@ -1162,6 +1169,10 @@ async def dispatch(path: str, request: Request):
             pass
         return HTMLResponse("<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>DragonZpyder</title><style>*{box-sizing:border-box}body{margin:0;background:#131313;color:#f8f4ed;font-family:system-ui,sans-serif;min-height:100vh;display:grid;place-items:center}main{width:100%;max-width:1800px;padding:6vw;text-align:center}h1{font-weight:500;letter-spacing:-.04em;font-size:clamp(42px,6vw,128px);line-height:1.08;margin:0 0 1rem}strong{color:#ffc78f;font-weight:650}p{font-size:clamp(19px,2.3vw,42px);margin:0 0 1rem;color:#d8d2c9}.display{display:grid;grid-template-columns:1.5fr 1fr;align-items:center;gap:5vw;text-align:left}.qr{text-align:center}.qr svg{width:min(34vw,62vh);max-width:100%;border-radius:12px;display:block;margin:0 auto 1rem}.qr p{font-size:clamp(18px,2vw,42px);margin:0}.choices{max-width:470px}.choices h1{font-size:44px;margin-bottom:2rem}.choice{display:flex;align-items:center;gap:18px;text-align:left;text-decoration:none;color:#f8f4ed;padding:22px;border:1px solid #49433e;border-radius:12px;margin:12px 0;font-size:23px;font-weight:600}.choice:hover,.choice:focus-visible{border-color:#ffc78f}.choice svg{width:38px;height:38px;flex:none}.small{font-size:16px;color:#aaa}.small a{color:#ffc78f}@media(max-width:700px){.display{grid-template-columns:1fr;text-align:center;gap:36px}.qr svg{width:min(70vw,360px)}main{padding:8vw}}</style><body><main class=\"choices\"><h1>Android download</h1><p class=\"small\">No public APK is available from the official release feed right now.</p><a class=\"choice\" href=\"https://github.com/AaryanK/DragonZpyder/releases\">Check official releases</a><a class=\"choice\" href=\"/\">Open website</a></main></body></html>", status_code=503, headers={"Cache-Control": "no-store"})
 
+    if route=="/push-sw.js" and request.method in ("GET","HEAD"):
+        return Response("""self.addEventListener('push',event=>{event.waitUntil(self.registration.showNotification('DragonZpyder', {body:'Scheduled work has a recorded update. Open your workspace to check.',icon:'/app-icon-192.png',tag:'dz-workflow-update',data:{path:'/app'}}));});
+self.addEventListener('notificationclick',event=>{event.notification.close();event.waitUntil((async()=>{const windows=await self.clients.matchAll({type:'window',includeUncontrolled:true});for(const client of windows){if(new URL(client.url).origin===self.location.origin&&new URL(client.url).pathname==='/app'){await client.focus();return;}}await self.clients.openWindow('/app');})());});""",media_type="text/javascript",headers={"Cache-Control":"no-store","Service-Worker-Allowed":"/"})
+
     file_route = PUBLIC_PAGES.get(route, route)
     if request.method in ("GET", "HEAD") and route.startswith("/assets/"):
         # Only serve hashed assets emitted by Vite, never arbitrary files.
@@ -1187,4 +1198,6 @@ async def dispatch(path: str, request: Request):
             return FileResponse(target, media_type=media_types.get(target.suffix),
                                 headers={"cache-control": "no-store" if target.suffix in
                                          (".html", ".js", ".css") else "public, max-age=300"})
+    if request.method in ("GET","HEAD") and not route.startswith(("/api/","/dz/","/internal/","/mesh/","/assets/")) and "text/html" in request.headers.get("accept",""):
+        return HTMLResponse("""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Page not found · DragonZpyder</title><style>body{font:16px system-ui,sans-serif;margin:0;min-height:100vh;display:grid;place-items:center;background:#171717;color:#f6f3ef}main{max-width:480px;padding:32px}img{width:48px;height:48px}h1{font-size:38px;letter-spacing:-.04em;margin:24px 0 12px}p{color:#c5c0bc;line-height:1.6}a{display:inline-block;color:#ffc69e;margin:12px 16px 0 0}a:focus-visible{outline:2px solid #ffc69e;outline-offset:4px}@media(prefers-color-scheme:light){body{background:#faf8f5;color:#222}p{color:#57504b}a{color:#a53708}}</style></head><body><main><img src="/brand-icon.png" alt="DragonZpyder"><p>404 · Page not found</p><h1>This page isn't available.</h1><p>The address may have changed or the page no longer exists.</p><a href="/">Home</a><a href="/app">Open workspace</a></main></body></html>""",status_code=404,headers={"Cache-Control":"no-store"})
     return JSONResponse({"detail": {"code": "NOT_FOUND", "message": "Page not found."}}, status_code=404)

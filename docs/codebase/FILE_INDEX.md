@@ -510,9 +510,7 @@ FastAPI web gateway, styles and compatibility JavaScript; React source in fronte
 | [`Procfile`](../../web/Procfile) | Navigation hint: Procfile; source behavior not independently reviewed. | Indexed |
 | [`README.md`](../../web/README.md) | Documentation: README; check date and canonical status. | Indexed |
 | [`account.css`](../../web/account.css) | Stylesheet: account; inspect selectors and importing page. | Indexed |
-| [`account.js`](../../web/account.js) | Navigation hint: account; source behavior not independently reviewed. | Indexed |
 | [`app.css`](../../web/app.css) | Stylesheet: app; inspect selectors and importing page. | Indexed |
-| [`app.js`](../../web/app.js) | Transitional Personal chat controller: sessions, conversations, request sending, approval UI and runtime status. | Reviewed |
 | [`chat.html`](../../web/chat.html) | Navigation hint: chat; source behavior not independently reviewed. | Indexed |
 | [`companion.js`](../../web/companion.js) | Navigation hint: companion; source behavior not independently reviewed. | Indexed |
 | [`dictation.js`](../../web/dictation.js) | Navigation hint: dictation; source behavior not independently reviewed. | Indexed |
@@ -604,7 +602,8 @@ React source, UI components, runtime context, markdown and voice renderer.
 | [`main.jsx`](../../web/frontend/src/main.jsx) | React mount/hydrate entrypoint selecting page by route. | Reviewed |
 | [`markdown.js`](../../web/frontend/src/markdown.js) | Navigation hint: markdown; source behavior not independently reviewed. | Indexed |
 | [`pages.jsx`](../../web/frontend/src/pages.jsx) | React page selection and compatibility-adapter orchestration. | Reviewed |
-| [`runtime.jsx`](../../web/frontend/src/runtime.jsx) | Navigation hint: runtime; source behavior not independently reviewed. | Indexed |
+| [`runtime.jsx`](../../web/frontend/src/runtime.jsx) | Shared transport, immutable workspace state and request consent. | Reviewed |
+| [`workspace-controller.js`](../../web/frontend/src/workspace-controller.js) | Lifecycle-owned native request orchestration, recovery and compatibility bridges. | Reviewed |
 | [`voice-canvas-renderer.js`](../../web/frontend/src/voice-canvas-renderer.js) | Navigation hint: voice canvas renderer; source behavior not independently reviewed. | Indexed |
 | [`voice-orb.css`](../../web/frontend/src/voice-orb.css) | Stylesheet: voice orb; inspect selectors and importing page. | Indexed |
 | [`workspace-center.css`](../../web/frontend/src/workspace-center.css) | Stylesheet: workspace center; inspect selectors and importing page. | Indexed |

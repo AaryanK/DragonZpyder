@@ -12,7 +12,7 @@ from main import app
 def test_static_pages_and_source_not_exposed():
     with TestClient(app) as client:
         assert client.get("/healthz").json() == {"status": "ok", "service": "dragonzpyder-web"}
-        for path in ("/app.js", "/mesh.js", "/app.css", "/account.css", "/workspace.css"):
+        for path in ("/mesh.js", "/app.css", "/account.css", "/workspace.css"):
             response = client.get(path)
             assert response.status_code == 200, path
         workspace = client.get("/workspace.css")
@@ -23,7 +23,9 @@ def test_static_pages_and_source_not_exposed():
         for path in ("/", "/index.html", "/app", "/account"):
             response = client.get(path)
             assert response.status_code in (200, 503), path
-        for path in ("/server.mjs", "/home.js", "/main.py", "/backend/security.py", "/package.json", "/random"):
+        for path in ("/app.js", "/account.js", "/frontend/src/workspace-controller.js",
+                     "/frontend/src/runtime.jsx", "/server.mjs", "/home.js", "/main.py",
+                     "/backend/security.py", "/package.json", "/random"):
             assert client.get(path).status_code == 404
 
 

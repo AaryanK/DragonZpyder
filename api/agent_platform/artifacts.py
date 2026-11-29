@@ -83,6 +83,29 @@ def metadata(row):
             "download_path":"/v2/personal/files/"+str(row["id"])}
 
 
+def editor_aad(owner,file_id,digest):
+    return json.dumps(["dz-editor-source-v1",owner,str(file_id),digest],separators=(",",":")).encode()
+
+def seal_editor_source(owner,file_id,digest,kind,spec):
+    raw=json.dumps({"kind":kind,"specification":spec},ensure_ascii=False,allow_nan=False).encode()
+    if len(raw)>110000:
+        raise ValueError("Editor source too large")
+    nonce=os.urandom(12)
+    return nonce+cipher().encrypt(nonce,raw,editor_aad(owner,file_id,digest))
+
+def open_editor_source(owner,file_id,digest,sealed):
+    raw=cipher().decrypt(bytes(sealed[:12]),bytes(sealed[12:]),editor_aad(owner,file_id,digest))
+    return json.loads(raw)
+
+async def save_editor_metadata(db,*,owner,info,kind=None,spec=None,parent=None):
+    # Original bytes and their AAD remain immutable. Editor source is separately
+    # encrypted and bound to the same owner, file ID and content digest.
+    sealed=seal_editor_source(owner,info["id"],info["sha256"],kind,spec) if kind else None
+    await db.execute("""UPDATE dz_agent_artifacts SET editor_source=COALESCE(editor_source,$3),
+        parent_artifact_id=COALESCE(parent_artifact_id,$4)
+        WHERE owner_id=$1 AND id=$2 AND storage_state='ready'""",
+        owner,UUID(info["id"]),sealed,parent)
+
 def _storage_backend():
     value=os.getenv("DRAGONZPYDER_ARTIFACT_STORAGE_BACKEND","postgres")
     if value not in ("postgres","s3"):
@@ -348,6 +371,12 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None):
             _,readback=await get(db,owner=owner,file_id=UUID(info["id"]))
             if readback!=data:
                 raise RuntimeError("Artifact readback mismatch")
+            try:
+                await save_editor_metadata(db,owner=owner,info=info,kind=kind,spec=specification)
+            except Exception:
+                # Older deployments may not yet have the additive editor schema.
+                # The independently verified file still exists.
+                pass
         return json.dumps(info)
 
     @tool

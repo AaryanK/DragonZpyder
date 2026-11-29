@@ -163,6 +163,16 @@ def personal_goal_tools(*, user_id: str, session_id: str, conversation_id: str,
                            updated_at=now() WHERE goal_id=$1 AND state='preparing'""",
                         goal_id,
                     )
+                    # All scheduler submissions were acknowledged. Preserve
+                    # their actual requested UTC times, not inferred delays.
+                    try:
+                        await con.execute("""UPDATE dz_personal_mcp_goals SET scheduled_wakes_at=$2::jsonb
+                            WHERE goal_id=$1""",goal_id,json.dumps([
+                            (base+timedelta(minutes=seq*interval_minutes)).isoformat()
+                            for seq in range(accepted)]))
+                    except Exception:
+                        # Metadata is optional on an older deployment.
+                        pass
             except Exception:
                 # Fail closed: already-accepted tasks observe a non-active
                 # state and will not call Operly. Do not pretend all dispatched.

@@ -6,7 +6,7 @@ Source baseline: [d38aa819af86](https://github.com/AaryanK/DragonZpyder/tree/d38
 
 ## 1. Process and trust boundaries
 
-- [web/Dockerfile](../../web/Dockerfile) builds and tests React/Vite with Node 22, then serves it through Python FastAPI. [web/main.py](../../web/main.py) owns dispatch, security headers, native API forwarding, compatibility Operly forwarding and admin access. [web/frontend/src/main.jsx](../../web/frontend/src/main.jsx) hydrates or mounts the React app; [pages.jsx](../../web/frontend/src/pages.jsx) selects page and compatibility controllers. [web/app.js](../../web/app.js) still owns important transitional chat state and request logic.
+- [web/Dockerfile](../../web/Dockerfile) builds and tests React/Vite with Node 22, then serves it through Python FastAPI. [web/main.py](../../web/main.py) owns dispatch, security headers, native API forwarding, compatibility Operly forwarding and admin access. [web/frontend/src/main.jsx](../../web/frontend/src/main.jsx) hydrates or mounts the React app; [pages.jsx](../../web/frontend/src/pages.jsx) selects page and compatibility controllers. [workspace-controller.js](../../web/frontend/src/workspace-controller.js) owns transport orchestration, while React and the shared workspace store own presentation state.
 - [api/Dockerfile](../../api/Dockerfile) starts the non-root Uvicorn service. [api/main.py](../../api/main.py) registers identity, first-party chat/history/voice, MCP and Operly bridge routers. Its lifespan owns service state, including gated runtime and MCP manager initialization. [provider_gateway.py](../../api/provider_gateway.py) handles provider transport; the gateway is not a client-side agent.
 - [worker.py](../../api/agent_platform/worker.py) is a separate Hatchet process. It checks enablement and worker approval, registers ping and bounded job tasks, plus conditional monitor, Personal wake, execution graph, native canary, goal controller and Operly dispatch tasks. Import/registration does not create a user schedule.
 - [src/dragonzpyder](../../src/dragonzpyder/) is a thin packaged CLI/client, not the FastAPI harness. The root pyproject registers its CLI. No Android source tree appears in this baseline; do not assume its implementation is here.
@@ -14,7 +14,7 @@ Source baseline: [d38aa819af86](https://github.com/AaryanK/DragonZpyder/tree/d38
 ## 2. Personal chat, from request to result
 
 ```text
-React page / compatibility controller (web/app.js)
+React page / workspace request service
   -> web/main.py native API proxy
   -> api/main.py registered first-party router
   -> first_party_chat.py: chat / chat_stream
@@ -130,7 +130,7 @@ The checkout-specific generated directory contains an index, a page for every tr
 
 ## Frontend V2 foundation
 
-`web/frontend/src/dz-mark.svg` is the local brand master. `web/frontend/scripts/prepare-desktop.mjs` produces web/installation rasters; `android/prepare-brand.sh` produces the native vector. The Personal React shell uses `UiIcon.jsx` and V2 semantic shell tokens in `web/ui-v1.css`. The existing `web/app.js` adapter requests authenticated `/dz/identity/v1/me` for optional display name metadata and never uses it to grant authorization. Native chat capability remains backend-owned; unavailable chat retains drafts and disables send. No provider avatar claim, runtime flag changes or deployment implied.
+`web/frontend/src/dz-mark.svg` is the local brand master. `web/frontend/scripts/prepare-desktop.mjs` produces web/installation rasters; `android/prepare-brand.sh` produces the native vector. The Personal React shell uses `UiIcon.jsx` and V2 semantic shell tokens in `web/ui-v1.css`. The existing workspace request adapter requests authenticated `/dz/identity/v1/me` for optional display name metadata and never uses it to grant authorization. Native chat capability remains backend-owned; unavailable chat retains drafts and disables send. No provider avatar claim, runtime flag changes or deployment implied.
 
 ## Integrated V4 candidate paths
 
@@ -275,3 +275,7 @@ Before provider allocation, `ComputerRun` retries only definitive atomic admissi
 ### Stale sandbox allocation recovery
 
 Global admission pressure can now trigger one atomic stale-known-VM cleanup claim through `ComputerAdmission`; owner pressure can also resolve a lost ID from exact scoped inventory. PostgreSQL claims use SKIP LOCKED, preserve uncertain exposure, and fence cleanup receipt updates by the claim timestamp. Active/reserved rows must be older than 30 minutes with no recent update; uncertain rows must be created at least 30 minutes earlier and not updated for two minutes. Every destroy reconstructs the original owner/session scope, never takes a model-supplied ID, and must return a signed confirmed receipt. Unknown global IDs, missing provider receipts, process-local runner replay/session locks, and periodic durable cleanup remain unresolved. Integration test added; no production acceptance.
+
+### V3 native React ownership
+
+Both legacy `web/app.js` and `web/account.js` entrypoints have been deleted. Account, native transcript, composer, consent, navigation, approvals, profile, runtime notices and file presentation use React state. The lifecycle-owned workspace controller retains existing transport, recovery, cancellation and voice/Mesh bridges. The independent voice/Media SDK and legacy direct-model adapters require separate qualification; no runtime authority change is implied.

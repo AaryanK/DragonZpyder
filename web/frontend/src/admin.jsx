@@ -11,10 +11,15 @@ function formatUsd(value) {
 }
 
 function OpsTable({ title, rows, columns }) {
-  return <section className="table-box"><h2>{title}</h2><div className="table-scroll">
-    <table><thead><tr>{columns.map(([key,label]) => <th key={key}>{label}</th>)}</tr></thead>
-      <tbody>{rows.map((row,i) => <tr key={i}>{columns.map(([key]) => <td key={key}>{row[key] == null ? "Unknown" : String(row[key])}</td>)}</tr>)}
-        {!rows.length && <tr><td colSpan={columns.length}>No records returned.</td></tr>}</tbody></table></div></section>;
+  const [query,setQuery]=useState(""),[page,setPage]=useState(0),[sort,setSort]=useState(null);
+  const values=Array.isArray(rows)?rows:[];
+  const filtered=values.filter(row=>columns.some(([key])=>String(row[key]??"").toLowerCase().includes(query.trim().toLowerCase())));
+  if(sort)filtered.sort((a,b)=>{const x=a[sort.key],y=b[sort.key];if(x==null)return y==null?0:1;if(y==null)return -1;return (typeof x==="number"&&typeof y==="number"?x-y:String(x).localeCompare(String(y),undefined,{numeric:true}))*sort.direction;});
+  const pageCount=Math.max(1,Math.ceil(filtered.length/25)),current=Math.min(page,pageCount-1);
+  return <section className="table-box"><h2>{title}</h2>{values.length>5&&<div className="ops-table-toolbar"><label>Filter <input type="search" aria-label={"Filter "+title} value={query} onChange={e=>{setQuery(e.target.value);setPage(0);}} placeholder="Search returned records"/></label><small>{filtered.length} of {values.length} returned records</small></div>}<div className="table-scroll">
+    <table><thead><tr>{columns.map(([key,label]) => <th key={key} aria-sort={sort?.key===key?(sort.direction===1?"ascending":"descending"):"none"}><button className="ops-sort" onClick={()=>{setSort(s=>({key,direction:s?.key===key?-s.direction:1}));setPage(0);}}>{label}{sort?.key===key?(sort.direction===1?" ↑":" ↓"):""}</button></th>)}</tr></thead>
+      <tbody>{filtered.slice(current*25,current*25+25).map((row,i) => <tr key={i}>{columns.map(([key]) => <td key={key}>{row[key] == null ? "Unknown" : String(row[key])}</td>)}</tr>)}
+        {!filtered.length && <tr><td colSpan={columns.length}>{values.length?"No matching records.":"No records returned."}</td></tr>}</tbody></table></div>{pageCount>1&&<div className="ops-table-toolbar"><button disabled={current===0} onClick={()=>setPage(current-1)}>Previous</button><span>Page {current+1} of {pageCount}</span><button disabled={current===pageCount-1} onClick={()=>setPage(current+1)}>Next</button></div>}</section>;
 }
 function Distribution({title, values}) {
   const entries = Object.entries(values || {}).sort((a,b)=>b[1]-a[1]);
@@ -149,7 +154,7 @@ function Overview({checks}) {
 
 function Operations({source}) {
   const [data,setData] = useState(null), [error,setError] = useState(""), [loading,setLoading] = useState(true);
-  const [revision,setRevision] = useState(0);
+  const [revision,setRevision] = useState(0),[autoRefresh,setAutoRefresh]=useState(false);
   const [period,setPeriod] = useState(source==="activity"?30:1), [project,setProject] = useState("DragonZpyder"), [trafficService,setTrafficService] = useState("DragonZpyder Web"), [traceInput,setTraceInput] = useState(""), [trace,setTrace] = useState(""), [cursor,setCursor] = useState("");
   useEffect(()=>{
     const controller = new AbortController();
@@ -161,10 +166,11 @@ function Operations({source}) {
       .finally(()=>{if(!controller.signal.aborted)setLoading(false);});
     return ()=>controller.abort();
   },[source,revision,period,project,trafficService,trace,cursor]);
+  useEffect(()=>{if(!autoRefresh||source==="configuration")return;const timer=setInterval(()=>{if(document.visibilityState==="visible")setRevision(v=>v+1);},60000);return()=>clearInterval(timer);},[autoRefresh,source]);
   const t=data?.traffic;
   return <section>
     <div className="ops-heading"><p className="data-note">{data ? "Retrieved " + new Date(data.retrieved_at).toLocaleString() : "Live provider data; no simulated metrics."}</p>
-      <button onClick={()=>setRevision(v=>v+1)} disabled={loading}>Refresh</button></div>
+      <div className="ops-refresh-actions">{source!=="configuration"&&<label><input type="checkbox" checked={autoRefresh} onChange={e=>setAutoRefresh(e.target.checked)}/> Refresh every minute</label>}<button onClick={()=>setRevision(v=>v+1)} disabled={loading}>Refresh</button></div></div>
     {["activity","resources","traffic_history"].includes(source) && <label className="data-note">Period <select value={period} onChange={e=>setPeriod(Number(e.target.value))}><option value={1}>24 hours</option><option value={7}>7 days</option><option value={30}>30 days</option>{source==="activity"&&<option value={90}>90 days</option>}</select></label>}
     {["resources","traffic_history","traffic"].includes(source)&&<label className="data-note"> Project <select value={project} onChange={e=>{setProject(e.target.value);setTrafficService(e.target.value==="Operly"?"Operly":"DragonZpyder Web");}}><option>DragonZpyder</option><option>Operly</option></select></label>}
     {source==="traffic"&&<label className="data-note"> Service <select value={trafficService} onChange={e=>setTrafficService(e.target.value)}>{(project==="Operly"?["Operly"]:["DragonZpyder Web","DragonZpyder API"]).map(s=><option key={s}>{s}</option>)}</select></label>}
@@ -212,7 +218,9 @@ function ObservationPanel(){
   </section>
 }
 function AdminPage() {
-  const [tab, setTab] = useState("overview");
+  const sections=[["overview","Overview"],["activity","Product & harness"],["usage","Model usage"],["observations","Inference calls"],["configuration","Configuration"],["railway","Infrastructure"],["resources","Resources"],["traffic_history","Traffic history"],["traffic","Recent traffic"],["github","Engineering"],["repository","Repository"],["langfuse","Traces"]];
+  const [tab,setTab]=useState(()=>sections.some(([key])=>key===location.hash.slice(1))?location.hash.slice(1):"overview");
+  const choose=key=>{setTab(key);history.replaceState(null,"","#"+key);};
   const [days, setDays] = useState(30);
   const [filter, setFilter] = useState("");
   const [applied, setApplied] = useState("");
@@ -252,7 +260,7 @@ function AdminPage() {
           <p>Production inventory, traffic samples, engineering activity and AI observability.</p></div>
         <a href="/account" className="account-link">Account ↗</a>
       </header>
-      <div className="ops-shell"><nav className="ops-tabs" aria-label="Operations sections">{[["overview","Overview"],["activity","Product & harness"],["usage","Model usage"],["observations","Inference calls"],["configuration","Configuration"],["railway","Infrastructure"],["resources","Resources"],["traffic_history","Traffic history"],["traffic","Recent traffic"],["github","Engineering"],["repository","Repository"],["langfuse","Traces"]].map(([key,label])=><button key={key} aria-pressed={tab===key} onClick={()=>setTab(key)}>{label}</button>)}</nav><div className="ops-content">
+      <div className="ops-shell"><nav className="ops-tabs" aria-label="Operations sections">{sections.map(([key,label])=><button key={key} aria-pressed={tab===key} onClick={()=>choose(key)}>{label}</button>)}</nav><div className="ops-content"><h2 className="ops-page-title">{sections.find(([key])=>key===tab)?.[1]}</h2>
       {tab==="observations" ? <ObservationPanel/> : tab!=="usage" ? <Operations key={tab} source={tab}/> : <>
       <form className="toolbar" onSubmit={e => {
         e.preventDefault();

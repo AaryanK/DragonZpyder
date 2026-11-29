@@ -20,3 +20,78 @@ export function RuntimeYear() {
   const { year } = useContext(RuntimeContext);
   return <span id="year">{year}</span>;
 }
+
+
+// Shared transport for first-party and temporarily retained compatibility adapters.
+// Never retry mutations; the request ledger remains the authority for recovery.
+export class ApiError extends Error {
+  constructor(message,{status=0,code="REQUEST_FAILED",retryable=false,details={}}={}){
+    super(message);this.name="ApiError";this.status=status;this.code=code;this.retryable=retryable;this.details=details||{};
+  }
+}
+export function getCookie(name){
+  const prefix=name+"=";
+  for(const part of document.cookie.split(";")){const value=part.trim();if(value.startsWith(prefix))return decodeURIComponent(value.slice(prefix.length));}
+  return null;
+}
+export function errorDetail(payload,status){
+  const detail=payload&&typeof payload==="object"?payload.detail:null;
+  if(detail&&typeof detail==="object")return new ApiError(String(detail.message||detail.code||"Request failed ("+status+")"),{status,code:String(detail.code||"HTTP_"+status),retryable:Boolean(detail.retryable),details:detail.details&&typeof detail.details==="object"?detail.details:{}});
+  return new ApiError(typeof detail==="string"?detail:"Request failed ("+status+")",{status,code:"HTTP_"+status,retryable:status>=500});
+}
+export async function requestJson(path,{method="GET",body,csrf=true,csrfToken=null,firstParty=true,allowMissingCsrf=false,signal}={}){
+  if(typeof path!=="string"||!path.startsWith("/")||path.startsWith("//")||path.includes("\\"))throw new ApiError("Invalid same-origin API path");
+  const upper=method.toUpperCase(),headers={Accept:"application/json"};
+  if(body!==undefined)headers["Content-Type"]="application/json";
+  if(!["GET","HEAD","OPTIONS"].includes(upper)&&csrf){
+    const token=csrfToken||(firstParty?getCookie("__Host-dz_csrf"):getCookie("__Host-operly_csrf")||getCookie("operly_csrf"));
+    if(!token&&!allowMissingCsrf)throw new ApiError("Secure session token is missing. Sign in again.",{code:"CSRF_TOKEN_MISSING",status:401});
+    headers[firstParty&&path.startsWith("/dz/")?"X-DZ-CSRF":"X-CSRF-Token"]=token||"";
+  }
+  let response;
+  try{response=await fetch(path,{method:upper,headers,body:body===undefined?undefined:JSON.stringify(body),credentials:"same-origin",redirect:"error",cache:"no-store",signal});}
+  catch(error){if(error.name==="AbortError")throw error;throw new ApiError("Could not reach DragonZpyder: "+error.message,{code:"NETWORK_ERROR",retryable:true});}
+  const raw=await response.text();let payload={};
+  if(raw){try{payload=JSON.parse(raw);}catch{payload={detail:raw};}}
+  if(!response.ok)throw errorDetail(payload,response.status);
+  return payload;
+}
+export function identityRequest(path,options={}){
+  // Pre-authentication requests have no CSRF cookie yet. The server enforces
+  // the corresponding identity endpoint's own origin/challenge requirements.
+  return requestJson(path,{...options,firstParty:true,allowMissingCsrf:true});
+}
+
+
+// Single browser workspace snapshot. The network controller can update this
+// store but cannot render or replace React-owned UI. The server snapshot is
+// intentionally anonymous, so prerendering cannot expose account data.
+const initialWorkspace=Object.freeze({
+  session:null,profile:null,firstParty:false,routingResolved:false,
+  selectedMcpConnections:[],nativeCapabilities:{},agentFiles:[],
+  conversationId:null,archiveSelected:false,selectionVersion:0,
+  conversations:[],historyState:"loading",approvals:[],sending:false,lastRequestId:null,
+  runtime:{mode:null,text:"Checking runtime…"},authError:"",toast:"",
+  draft:"",consent:{computer:false,media:false,durable:false},
+  meshBusy:false,meshAttachments:false,approvalOpen:false,approvalBusy:null,
+  openConversation:null,removeAttachment:null,approve:null,reject:null
+});
+export let workspaceState=initialWorkspace;
+const workspaceListeners=new Set();
+const subscribeWorkspace=fn=>{workspaceListeners.add(fn);return()=>workspaceListeners.delete(fn);};
+export function patchWorkspace(patch){
+  workspaceState=Object.freeze({...workspaceState,...patch});
+  workspaceListeners.forEach(fn=>fn());
+  return workspaceState;
+}
+export function useWorkspaceState(){
+  return React.useSyncExternalStore(subscribeWorkspace,()=>workspaceState,()=>initialWorkspace);
+}
+export function setWorkspaceDraft(value){patchWorkspace({draft:String(value??"").slice(0,12000)});}
+export function clearWorkspaceConsent(){patchWorkspace({consent:{computer:false,media:false,durable:false}});}
+export function setWorkspaceConsent(key,value){
+  const capability={computer:"computer_enabled",media:"media_enabled",durable:"durable_workflows_enabled"}[key];
+  const s=workspaceState;
+  if(!capability||s.nativeCapabilities[capability]!==true||!s.firstParty||!s.session||s.archiveSelected||s.sending)return;
+  patchWorkspace({consent:{...s.consent,[key]:Boolean(value)}});
+}
