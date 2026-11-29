@@ -91,3 +91,5 @@ PersonalTemplate and app.js expose advertised native capabilities and fixed test
 The acceptance lab interleaves case families in All mode: the first 12 cases contain one of each family, and the batch preview shows exactly how many cases of each family will be selected. Single-family filters retain ascending case order.
 
 Acceptance lab fixtures use numeric expected markers, required successful/failed tool names, and authenticated file readback with SHA-256. These assertions are not general objective verification; spreadsheet/media checks currently establish byte integrity and declared format only. The selected operations must be advertised by the API.
+
+Workbook acceptance checks exact Data!A1, A2 and A3 formula against a bounded owner-scoped readback in addition to downloadable byte integrity. Native computer failures include a typed admission/execution category; the fixture cannot substitute a different runtime.
