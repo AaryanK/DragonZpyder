@@ -30,6 +30,10 @@ class ToolExceptionUnavailable(PermissionError):
     pass
 
 
+class MediaAdmissionDenied(PermissionError):
+    pass
+
+
 class MediaRun:
     def __init__(self,*,owner,run_id,allowed_ids,db_factory,authorize,http):
         if not enabled() or not isinstance(run_id,UUID) or not isinstance(owner,str) or not owner:
@@ -111,6 +115,11 @@ class MediaRun:
                 response=await self.http.post(self._base+"/media"+path,json=payload,
                     headers={"Authorization":"Bearer "+self._token,**origin_headers(self.owner,self.run_id,role="media")},timeout=100,
                     follow_redirects=False)
+                if response.status_code==503 and response.headers.get("x-dragonzpyder-media-dispatched")=="false":
+                    reason=response.json().get("error",{}).get("code","media_admission_denied")
+                    allowed={"provider_key_rejected","provider_budget_rate_limited","provider_budget_http_rejected","provider_budget_lookup_failed","key_budget_exhausted","key_has_no_verified_hard_cap","key_hard_cap_exceeds_approved_total","resettable_key_cap_not_permitted","invalid_remaining_budget","media_credential_or_ledger_unavailable","production_audio_admission_unavailable"}
+                    self.denied_kinds.add(kind)
+                    raise MediaAdmissionDenied(reason if reason in allowed else "media_admission_denied")
                 if (response.status_code!=200 or response.headers.get("x-dragonzpyder-audit")!="persisted"
                         or len(response.content)>8*1024*1024):
                     raise RuntimeError("Media gateway outcome unconfirmed")
@@ -138,6 +147,8 @@ class MediaRun:
                     if updated!=oid:
                         raise RuntimeError("Media receipt not persisted")
                 return oid,value,receipt
+            except MediaAdmissionDenied:
+                raise
             except BaseException:
                 self.blocked=True
                 # A reserved row is deliberately retained on cancellation or
@@ -208,6 +219,8 @@ def media_tools(run):
                         "publication_confirmed":False,"receipt":receipt,"objective_verified":False}
         except ToolExceptionUnavailable:
             raise ToolException("Artifact storage quota reached; media not dispatched. Free storage before retrying.") from None
+        except MediaAdmissionDenied as exc:
+            raise ToolException("Media admission denied before generation: "+str(exc)) from None
         except PermissionError:
             raise ToolException("Image admission denied; no new generation authorized.") from None
         except Exception:
