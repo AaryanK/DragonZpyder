@@ -1,5 +1,24 @@
 # Codebase change records
 
+## 2026-11-29 — V3 durable progress, scheduler metadata, native activity and file copies
+
+- `api/agent_platform/first_party_chat.py`: Bind a 512-event sequence to an accepted owner/request ledger row, periodically persist the public projection, flush before terminal settlement and expose it on authenticated status readback. Project only the current turn's explicit Deep Agents task plan after its planning tool returns; reported plan completion is not independent verification. Commit bounded artifact integrity readback before settlement. Optional startup DDL adds progress and scheduler metadata without changing execution admission; missing storage degrades replay or schedule display, not chat.
+- `api/agent_platform/migrations/20261125_first_party_request_ledger.sql`: Add the optional JSONB public progress projection to the existing ledger schema; no new worker, credential or provider.
+- `api/main.py`: Prepare additive execution metadata independently of voice at API startup with bounded attempts.
+- `api/agent_platform/native_workflows.py`: Expose bounded phase plans and the first scheduler target after confirmed submission, preserving plan digest, phase receipt integrity, and ownership. Intermediate phases run within the worker rather than separately timed wakes.
+- `api/agent_platform/personal_goal_tools.py`: Persist the actual acknowledged recurring wake timestamps after all schedule submissions; if optional metadata is unavailable the previous authorized scheduling path is unchanged.
+- `api/tests/test_first_party_agent_stream.py`: Assert bounded sequence projection, exclusion of streamed text and historical plan, explicit current plan, and next wake target from stored schedule only.
+- `web/app.js`: Replay status metadata without another chat POST, track one request ID per browser tab, expose manual status/dismiss controls, display reported plan and terminal integrity receipts, and notify visible signed-in clients when observed workflow/goal states change. Polling is not OS push and does not guarantee offline delivery.
+- `web/frontend/src/NativeGoals.jsx`: Show recorded wake targets, phase plans and acceptance receipts; request scheduler resume only with explicit confirmation through the existing owner-checked route. No inferred scheduler times.
+- `web/frontend/src/NativeMcpCenter.jsx`: Preview bounded raster images through revoked object URLs and inert text; edit a small complete text file and publish a separate user-uploaded copy with CSRF and digest receipt checks. Original bytes are unchanged. No binary Office/PDF editor or stored parent-version relationship yet.
+- `web/frontend/tests/native-routing.spec.js`: Assert explicit task plan in streamed progress and refresh recovery from accepted ledger events without resubmission.
+- `android/app/src/main/java/xyz/dragonzpyder/android/DragonApi.java`: Forward public tool, plan and artifact event envelopes on the existing authenticated stream and normalize the malformed MIME character class; no new execution authority.
+- `android/app/src/main/java/xyz/dragonzpyder/android/AgentRequestViewModel.java`: Retain a bounded activity list and current reported task plan across Activity recreation, show observed artifact integrity and event-relative elapsed time.
+- `android/app/src/main/java/xyz/dragonzpyder/android/MainActivity.java`: Bind request activity to native chat presentation without modifying native voice or cancellation.
+- `android/app/src/main/java/xyz/dragonzpyder/android/NativeChatView.kt`: Render the native execution activity card within the current Compose workspace.
+
+CI and production/device verification pending. Schema provisioning may require the existing migration owner if the runtime role cannot alter tables. Event storage is bounded and best-effort; older requests and offline notifications are not backfilled. Full React ownership, binary editors, persistent artifact version lineage, and remaining settings/admin/Querypedia audit issues are not complete.
+
 ## 2026-11-29 — V3 live execution and Library lifecycle
 
 - `api/agent_platform/first_party_chat.py`: Project bounded tool dispatch/result events from the exact current human turn, without arguments or tool contents; observe authenticated owner/run-scoped ready artifacts through readback and reconcile late outputs before the terminal stream event. The observer is best-effort and is cancelled at task completion. A returned tool is not evidence of objective success; stream events are not yet durably replayable.
