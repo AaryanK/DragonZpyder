@@ -108,7 +108,7 @@ Reviewed entries are source-inspected summaries; indexed entries are navigation 
 - [computer_acceptance.py](computer_acceptance.py): Verify isolated computation via exact file bytes, storage readback and cleanup; scripted transport tests are not live VM proof.
 - [computer_admission.py](computer_admission.py): Transactional per-owner/global VM exposure holds and unresolved cleanup fences.
 - [computer_artifacts.py](computer_artifacts.py): Import selected authorized files and publish verified VM exports to immutable storage.
-- [computer_run.py](computer_run.py): Lazy scoped VM allocation, per-call authority, deadlines, serialization and cleanup receipts.
+- [computer_run.py](computer_run.py): Lazy scoped VM allocation, bounded pre-dispatch capacity wait, per-call authority, deadlines, serialization and cleanup receipts.
 - [decision_routing.py](decision_routing.py): Offline calibrated decision-provider request and validation foundation; live integration absent.
 - [execution_contract.py](execution_contract.py): Shared bounded execution and exact current-turn checkpoint identification.
 - [first_party_chat.py](first_party_chat.py): Bind native chat request ledger to selected MCP, artifact, computer, media and workflow capabilities, adaptive routing and exact recovery while preserving login independence.
