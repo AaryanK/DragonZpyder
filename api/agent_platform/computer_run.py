@@ -16,7 +16,7 @@ import logging
 
 log = logging.getLogger(__name__)
 
-from .computer import AllocationCleanupConfirmed, ComputerScope, ScopedComputerTransport
+from .computer import AllocationCleanupConfirmed, AllocationCleanupUnconfirmed, ComputerScope, ScopedComputerTransport
 
 
 class ComputerAdmissionDenied(PermissionError):
@@ -71,6 +71,7 @@ class ComputerRun:
         self._closed = False
         self.cleanup_confirmed: bool | None = None
         self.failure_code: str | None = None
+        self.bootstrap_exit_code: int | None = None
 
     @property
     def scope(self) -> ComputerScope:
@@ -98,7 +99,7 @@ class ComputerRun:
                         try:
                             await asyncio.wait_for(self._admission.reserve(),timeout=self._time_left())
                         except ComputerAdmissionDenied as denied:
-                            if denied.code not in {'owner_concurrency_exhausted','global_concurrency_exhausted'} or not hasattr(self._admission,'reconcile_known_stale'):
+                            if denied.code not in {'owner_concurrency_exhausted','global_concurrency_exhausted','owner_spend_reservation_exhausted','global_spend_reservation_exhausted'} or not hasattr(self._admission,'reconcile_known_stale'):
                                 raise
                             await asyncio.wait_for(self._admission.reconcile_known_stale(self._transport),timeout=min(30,self._time_left()))
                             await asyncio.wait_for(self._admission.reserve(),timeout=self._time_left())
@@ -119,7 +120,14 @@ class ComputerRun:
                 self.failure_code = denied.code
                 self._blocked = True
                 raise
-            except AllocationCleanupConfirmed:
+            except AllocationCleanupUnconfirmed as error:
+                self._sandbox_id=error.sandbox_id
+                self.bootstrap_exit_code=error.exit_code if type(error.exit_code) is int else None
+                self.failure_code='bootstrap_cleanup_unconfirmed'
+                self._blocked=True
+                raise
+            except AllocationCleanupConfirmed as error:
+                self.bootstrap_exit_code=getattr(error,"exit_code",None) if type(getattr(error,"exit_code",None)) is int else None
                 self.failure_code = 'bootstrap_failed_cleanup_confirmed'
                 self._allocation_cleanup_confirmed = True
                 self._blocked = True
