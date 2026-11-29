@@ -60,6 +60,11 @@ def test_parallel_inference_parent_is_reserved_and_settled_at_real_gateway_route
     monkeypatch.delenv("DRAGONZPYDER_AGENT_PAID_TEST_MAX_KEY_LIMIT_USD",raising=False)
     monkeypatch.delenv("DRAGONZPYDER_STAGING_PAID_TEST_CAP_USD",raising=False)
     monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME",environment)
+    monkeypatch.delenv("DRAGONZPYDER_SHARED_AGENT_HOURLY_QUOTA", raising=False)
+    if environment == "production":
+        async def exhausted_hour():
+            pytest.fail("Production must not consult the hourly call quota")
+        monkeypatch.setattr(runtime, "charge", exhausted_hour)
 
     class Ledger:
         available=True
