@@ -84,6 +84,7 @@ def verified_model_profiles(records):
     from collections import defaultdict
     groups=defaultdict(list)
     seen=set()
+    incomplete=set()
     for record in records:
         if not isinstance(record,dict) or record.get("evaluation_class") not in {"independent-oracle","human-reviewed"}:
             continue
@@ -98,13 +99,18 @@ def verified_model_profiles(records):
             raise ValueError("Missing independent verdict")
         cost,latency=(record.get(k) for k in ("cost_usd","latency_ms"))
         if any(type(v) not in (int,float) or not math.isfinite(v) or v<0 for v in (cost,latency)):
+            incomplete.add((tier,model))
             continue
         groups[(tier,model)].append((record["passed"],cost,latency))
     profiles=[]
     for (tier,model),items in sorted(groups.items()):
+        if (tier,model) in incomplete:
+            continue
         n=len(items)
         wins=sum(x[0] for x in items)
         # Do not infer a quality estimate from string/tool smoke checks.
+        if not wins:
+            continue
         p=wins/n
         z=1.96
         lower=(p+z*z/(2*n)-z*math.sqrt((p*(1-p)+z*z/(4*n))/n))/(1+z*z/n)

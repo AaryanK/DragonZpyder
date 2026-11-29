@@ -50,6 +50,15 @@ authorized isolated run without publishing previews. Visual observations
 are not objective verification. Rendering coverage and automatic quality
 repair need live validation.
 
+## P2 artifact quality evidence
+
+The native renderer inspects its own bytes for bounded structural metrics and
+checks explicitly requested measurable quality requirements before publishing.
+First-party responses expose structural evidence by artifact ID. It does not
+claim visual appearance, factual accuracy or comprehensive semantic success.
+A model profile with missing cost or latency is excluded, not ranked using
+a selected subset of successful calls.
+
 ## P2 performance-informed selection
 
 The adaptive router can use operator-reviewed independent benchmark profiles

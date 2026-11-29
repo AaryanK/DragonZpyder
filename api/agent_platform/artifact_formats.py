@@ -546,3 +546,88 @@ def verify_workbook_fixture(data, first_value):
                 and cells[2].data_type=="f" and cells[2].value=="=SUM(A1:A2)")
     finally:
         book.close()
+
+
+def native_quality_evidence(kind, data, spec):
+    """Inspect bytes produced by this trusted native renderer, not uploads.
+
+    Structural metrics and explicit numeric/length requirements are separate
+    from subjective visual review and factual accuracy.
+    """
+    evidence={"format":kind,"structural_readback":True,"visual_reviewed":False,
+              "semantic_verified":False}
+    warnings=[]
+    text=[]
+    if kind=="pdf":
+        from pypdf import PdfReader
+        reader=PdfReader(BytesIO(data))
+        evidence["pages"]=len(reader.pages)
+        text=[p.extract_text() or "" for p in reader.pages]
+        evidence["table_sections_requested"]=sum("table" in s for s in spec.get("sections",[]))
+        if not any(t.strip() for t in text):
+            warnings.append("no_extractable_text")
+    elif kind=="docx":
+        from docx import Document
+        doc=Document(BytesIO(data))
+        evidence["tables"]=len(doc.tables)
+        evidence["sections"]=sum(p.style.name.startswith("Heading ") for p in doc.paragraphs)
+        text=[p.text for p in doc.paragraphs]
+        text.extend(cell.text for t in doc.tables for row in t.rows for cell in row.cells)
+    elif kind=="pptx":
+        from pptx import Presentation
+        deck=Presentation(BytesIO(data))
+        evidence["slides"]=len(deck.slides)
+        evidence["charts"]=sum(shape.has_chart for slide in deck.slides for shape in slide.shapes)
+        for slide in deck.slides:
+            for shape in slide.shapes:
+                if shape.has_text_frame:
+                    text.append(shape.text)
+                if (shape.left<0 or shape.top<0 or shape.left+shape.width>deck.slide_width+100
+                        or shape.top+shape.height>deck.slide_height+100):
+                    warnings.append("shape_outside_canvas")
+        evidence["widescreen"]=abs(deck.slide_width/deck.slide_height-16/9)<.001
+    elif kind=="xlsx":
+        from openpyxl import load_workbook
+        book=load_workbook(BytesIO(data),read_only=False,keep_links=False)
+        try:
+            ws=book["Data"]
+            formulas={cell.coordinate for row in ws.iter_rows() for cell in row if cell.data_type=="f"}
+            checked=set(spec.get("expected_values",{}))
+            evidence.update(rows=ws.max_row,columns=ws.max_column,formulas=len(formulas),
+                expected_values_checked=len(checked & formulas),
+                all_formula_values_checked=bool(formulas) and formulas<=checked)
+            if formulas and formulas-checked:
+                warnings.append("formula_values_not_all_checked")
+        finally:
+            book.close()
+    else:
+        raise ValueError("Unsupported quality inspection")
+    if text:
+        content="\n".join(text)
+        evidence["words"]=len(re.findall(r"\b[\w][\w'-]*\b",content))
+        if re.search(r"(?m)^\s*\|.+\|.+\|\s*$",content):
+            warnings.append("literal_markdown_table")
+        title=spec.get("title","")
+        if kind in ("pdf","docx") and title and sum(t.strip()==title for t in content.splitlines())>1:
+            warnings.append("duplicate_title")
+    requested=spec.get("quality_requirements",{})
+    metrics={"min_words":"words","min_tables":"tables","min_sections":"sections",
+             "min_slides":"slides","min_charts":"charts"}
+    if not isinstance(requested,dict) or set(requested)-set(metrics)-{"all_formula_values_checked"}:
+        raise ValueError("Invalid quality requirements")
+    missing=[]
+    for criterion,metric in metrics.items():
+        if criterion not in requested:
+            continue
+        target=requested[criterion]
+        if type(target) is not int or not 1<=target<=30000 or metric not in evidence:
+            raise ValueError("Invalid quality requirements")
+        if evidence[metric]<target:
+            missing.append(criterion)
+    if "all_formula_values_checked" in requested:
+        if type(requested["all_formula_values_checked"]) is not bool or kind!="xlsx":
+            raise ValueError("Invalid quality requirements")
+        if requested["all_formula_values_checked"] and not evidence["all_formula_values_checked"]:
+            missing.append("all_formula_values_checked")
+    evidence.update(warnings=sorted(set(warnings)),requirements_missing=missing)
+    return evidence

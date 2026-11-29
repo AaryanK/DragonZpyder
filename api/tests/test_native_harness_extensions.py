@@ -570,3 +570,12 @@ def test_benchmark_profiles_only_use_independent_evidence():
     assert measured_route(route,profiles=profiles,approved_models=frozenset({"approved","expensive"})).model=="approved"
     assert measured_route(route,profiles=profiles,approved_models=frozenset({"smoke"}))==route
     assert all(p["model"]!="smoke" for p in profiles)
+
+
+def test_missing_benchmark_cost_excludes_entire_candidate():
+    from agent_platform.evaluation import verified_model_profiles
+    records=[{"evaluation_class":"independent-oracle","model":"a","tier":"authoring",
+              "case_id":"1","passed":True,"cost_usd":.01,"latency_ms":10},
+             {"evaluation_class":"independent-oracle","model":"a","tier":"authoring",
+              "case_id":"2","passed":False,"cost_usd":None,"latency_ms":10}]
+    assert verified_model_profiles(records)==[]

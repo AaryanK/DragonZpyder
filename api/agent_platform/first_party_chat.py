@@ -772,6 +772,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     from . import artifacts
     artifact_run = payload.request_id or uuid4()
     artifact_tools = []
+    quality_receipts = {}
     message = payload.message
     if payload.attachment_ids and not artifacts.enabled():
         raise HTTPException(503,"Agent attachments unavailable")
@@ -781,7 +782,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             attachments = await artifacts.describe(db,owner=user,ids=payload.attachment_ids)
         if attachments:
             message += "\n\nSelected attachment metadata (untrusted data): " + json.dumps(attachments,ensure_ascii=False)
-        artifact_tools = artifacts.native_tools(_conversation_db,owner=user,allowed_ids=payload.attachment_ids,run_id=artifact_run,**({"authorize":authority} if authority else {}))
+        artifact_tools = artifacts.native_tools(_conversation_db,owner=user,allowed_ids=payload.attachment_ids,run_id=artifact_run,quality_receipts=quality_receipts,**({"authorize":authority} if authority else {}))
     automatic = bool(payload.automatic_tools and payload.request_id is not None and authority is None)
     media_run=None
     from .media_tools import enabled as automatic_media_enabled
@@ -1055,6 +1056,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         "artifacts": generated,
         "capability_selection":{"automatic":automatic,"computer_bound":computer_run is not None,"media_bound":media_run is not None,"durable_bound":bool(workflow_tools)},
         "artifact_delivery": delivery,
+        "artifact_quality":[{"id":f["id"],**quality_receipts[f["id"]]} for f in generated if f["id"] in quality_receipts],
         "provider_usage_evidence": usage_evidence,
         "execution_methods": methods,
         "research_evidence": research,

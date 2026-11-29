@@ -205,3 +205,17 @@ def test_workbook_expected_values_and_number_formats():
     assert "$" in ws["C2"].number_format and ws.column_dimensions["A"].width>=12
     with pytest.raises(ValueError,match="Expected formula value mismatch"):
         render_document("xlsx",{**spec,"expected_values":{"C2":50}})
+
+
+def test_native_quality_metrics_and_explicit_length():
+    from agent_platform.artifact_formats import native_quality_evidence
+    spec={"title":"Review","paragraphs":["Short report."],"quality_requirements":{"min_words":100}}
+    evidence=native_quality_evidence("pdf",render_document("pdf",spec),spec)
+    assert evidence["requirements_missing"]==["min_words"]
+    assert not evidence["visual_reviewed"] and not evidence["semantic_verified"]
+    spec={"title":"Report","sections":[{"heading":"Results","table":[["Metric","Value"],["Profit","30"]]}],
+          "quality_requirements":{"min_tables":1,"min_sections":1}}
+    evidence=native_quality_evidence("docx",render_document("docx",spec),spec)
+    assert evidence["tables"]==1 and evidence["requirements_missing"]==[]
+    spec={"rows":[[1],[2]],"formulas":{"A3":"=SUM(A1:A2)"},"quality_requirements":{"all_formula_values_checked":True}}
+    assert native_quality_evidence("xlsx",render_document("xlsx",spec),spec)["requirements_missing"]==["all_formula_values_checked"]

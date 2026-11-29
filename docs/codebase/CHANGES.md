@@ -1,5 +1,20 @@
 # Codebase change records
 
+## 2026-11-29 — P2 structural quality receipts and evidence integrity
+
+- `api/agent_platform/artifact_formats.py`: Inspect trusted native renderer output for actual structural metrics and explicit quality requirements; keep visual and semantic verification separate.
+- `api/agent_platform/artifacts.py`: Reject unmet explicit native quality requirements before publication; return structural evidence after readback.
+- `api/agent_platform/first_party_chat.py`: Expose current-run native quality receipts in final response.
+- `api/agent_platform/evaluation.py`: Exclude an entire model/tier profile when observed cost or latency is missing; omit zero-success profiles.
+- `api/agent_platform/adaptive_routing.py`: Keep explicit tool-use paths conservative.
+- `api/agent_platform/runtime.py`: Preflight only eligible reviewed candidates.
+- `api/agent_platform/harness.py`: Use quality warnings and suppress visual review after vision denial.
+- `api/tests/test_shared_artifacts.py`: Check explicit structural requirements and quality boundaries.
+- `api/tests/test_native_harness_extensions.py`: Test missing-cost exclusion.
+- `docs/codebase/FILE_INDEX.md`: Update path descriptions.
+- `docs/codebase/IMPLEMENTATION.md`: Document receipt and validation limits.
+
+
 ## 2026-11-29 — P2 performance-informed routing and local decision prototype
 
 - `api/agent_platform/adaptive_routing.py`: Consume operator-reviewed benchmark aggregates only; filter by approved models, minimum sample count and conservative quality floor before cost/latency ranking.

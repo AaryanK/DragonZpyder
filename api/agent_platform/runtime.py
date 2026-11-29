@@ -359,7 +359,8 @@ class AgentRuntime:
             raise RuntimeError("Agent runtime feature flag is disabled")
         model_client()  # Validate the model and gateway credentials at startup.
         from .adaptive_routing import reviewed_profiles
-        benchmark_models={p["model"] for p in reviewed_profiles()}
+        approved={x.strip() for x in os.getenv("DRAGONZPYDER_RUNTIME_ALLOWED_MODELS","openai/gpt-oss-120b").split(",")}
+        benchmark_models={p["model"] for p in reviewed_profiles() if p["model"] in approved and p["samples"]>=30 and p["quality_lower_bound"]>=.80}
         if os.getenv("DRAGONZPYDER_AGENT_REQUIRE_MODEL_PREFLIGHT") == "1" or benchmark_models:
             # Operator-enabled fail-closed catalog preflight BEFORE opening a
             # checkpoint or paying for inference. This only checks advertised

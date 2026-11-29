@@ -104,7 +104,7 @@ def select_model(objective: str, *, has_tools=False, has_attachments=False,
         builder_model=os.getenv("DRAGONZPYDER_AGENT_BUILDER_MODEL_ID"),
         approved_models=approved,has_tools=has_tools,has_attachments=has_attachments,
         durable=durable,tool_failures=tool_failures)
-    if has_attachments or durable or tool_failures>=2:
+    if has_tools or has_attachments or durable or tool_failures>=2:
         return route
     return measured_route(route,profiles=reviewed_profiles(),approved_models=approved)
 
