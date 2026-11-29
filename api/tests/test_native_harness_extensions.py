@@ -292,3 +292,34 @@ def test_key_verification_distinguishes_revocation_and_transient_errors():
             report=await verify_key_budget(client,"synthetic-"+("x"*32))
         assert report["approved"] and len(calls)==2
     asyncio.run(run())
+
+
+def test_production_images_share_inference_credential_and_approved_cap(monkeypatch):
+    from agent_platform.media_policy import media_provider_key,media_key_ceiling
+    from decimal import Decimal
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","production")
+    monkeypatch.setenv("OPENROUTER_API_KEY","shared-test")
+    monkeypatch.setenv("DRAGONZPYDER_IMAGE_OPENROUTER_API_KEY","old-test")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_MEDIA_OPENROUTER_API_KEY","dedicated-test")
+    assert media_provider_key("image")==("shared-test",False)
+    assert media_key_ceiling("image")==Decimal("3.00")
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","staging")
+    assert media_provider_key("image")==("dedicated-test",False)
+    assert media_key_ceiling("image")==Decimal("0.50")
+
+def test_sandbox_launch_allowance_preserves_session_hold_and_existing_higher_limit(monkeypatch):
+    from agent_platform.computer_admission import ComputerAdmissionPolicy
+    for key,value in {
+        "RAILWAY_ENVIRONMENT_NAME":"production",
+        "DRAGONZPYDER_COMPUTER_MAX_SESSION_USD":"0.05",
+        "DRAGONZPYDER_COMPUTER_OWNER_DAILY_USD":"0.10",
+        "DRAGONZPYDER_COMPUTER_GLOBAL_DAILY_USD":"0.20",
+        "DRAGONZPYDER_COMPUTER_OWNER_DAILY_FLOOR_USD":"1.00",
+        "DRAGONZPYDER_COMPUTER_GLOBAL_DAILY_FLOOR_USD":"3.00",
+    }.items():monkeypatch.setenv(key,value)
+    policy=ComputerAdmissionPolicy.from_environment()
+    assert (policy.maximum_session_usd,policy.owner_daily_usd,policy.global_daily_usd)==("0.05","1.00","3.00")
+    monkeypatch.setenv("DRAGONZPYDER_COMPUTER_GLOBAL_DAILY_USD","4.00")
+    assert ComputerAdmissionPolicy.from_environment().global_daily_usd=="4.00"
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","staging")
+    assert ComputerAdmissionPolicy.from_environment().owner_daily_usd=="0.10"
