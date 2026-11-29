@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Sandbox } from "railway";
 import { openCoordination, coordinationScopeHash } from "./coordination.mjs";
+import { createProviderCapacity } from "./provider_capacity.mjs";
 import { SCOPED_TOOLS, parseCreate, parseScope, verifyScope, parseToolArguments, bootstrapFailure } from "./scope.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -13,6 +14,7 @@ const PORT = Math.max(1, Math.min(Number(process.env.PORT || 3000), 65535));
 const RUNNER_TOKEN = String(process.env.DRAGONZPYDER_RUNNER_TOKEN || "").trim();
 const RUNNER_SIGNING_KEY = String(process.env.DRAGONZPYDER_RUNNER_SIGNING_KEY || "").trim();
 const ENVIRONMENT_ID = String(process.env.RAILWAY_ENVIRONMENT_ID || "").trim();
+const providerCapacity = createProviderCapacity({projectId:process.env.RAILWAY_PROJECT_ID,environmentId:ENVIRONMENT_ID,token:process.env.RAILWAY_TOKEN});
 const MAX_REQUEST_BYTES = 30 * 1024 * 1024;
 const MAX_RESPONSE_BYTES = 25 * 1024 * 1024;
 const MAX_CLOCK_SKEW_MS = Math.max(10000, Math.min(Number(process.env.DRAGONZPYDER_RUNNER_MAX_CLOCK_SKEW_MS || 120000), 300000));
@@ -530,6 +532,10 @@ const server = http.createServer(async (req, res) => {
     await authenticate(req, pathname, raw);
     res.dzNonce = String(req.headers["x-operly-nonce"]).trim();
     const payload = parseJson(raw);
+    if (pathname === "/v2/computer/capacity" && req.method === "POST") {
+      if (Object.keys(payload).length) return sendJson(res,422,{detail:"Capacity query accepts no arguments"});
+      return sendJson(res,200,await providerCapacity());
+    }
     if (pathname === "/v2/computer/sessions" && req.method === "POST") return sendJson(res, 201, await coordinatedCreate(payload));
     if (pathname === "/v2/computer/reconcile" && req.method === "POST") return sendJson(res,200,await findScopedAllocation(payload.scope));
     const statusMatch = pathname.match(/^\/v2\/computer\/sessions\/([^/]+)\/status$/);

@@ -74,3 +74,31 @@ test("shared coordination rejects replay and conflicting operations across clien
     await assert.rejects(b.claim(createKey,scope,"create"),{statusCode:409});
   } finally { await Promise.all([a.close(),b.close()]); }
 });
+
+test("provider capacity uses actual limit and complete paginated inventory", async()=>{
+  const {createProviderCapacity}=await import("./provider_capacity.mjs");
+  let calls=0;
+  const capacity=createProviderCapacity({projectId:"p",environmentId:"e",token:"secret",fetchImpl:async(_url,options)=>{
+    calls++;
+    assert.equal(options.headers["Project-Access-Token"],"secret");
+    const vars=JSON.parse(options.body).variables;
+    assert.equal(vars.environment,"e");
+    return {ok:true,json:async()=>({data:{project:{subscriptionType:"hobby",subscriptionPlanLimit:{sandboxes:{maxRunningPerEnvironment:50}}},
+      sandboxes:{edges:[{node:{id:"vm"+calls,status:"FAILED"}}],pageInfo:{hasNextPage:calls===1,endCursor:"next"}}}})};
+  }});
+  const [a,b]=await Promise.all([capacity(),capacity()]);
+  assert.equal(a.state,"verified");assert.equal(a.limit,50);assert.equal(a.allocated,2);assert.deepEqual(a,b);assert.equal(calls,2);
+  assert.equal(JSON.stringify(a).includes("vm1"),false);
+  await capacity();assert.equal(calls,2);
+});
+
+test("provider capacity does not invent quota or treat truncated inventory as empty",async()=>{
+  const {createProviderCapacity}=await import("./provider_capacity.mjs");
+  const unknown=await createProviderCapacity({})();
+  assert.equal(unknown.state,"unknown");assert.equal(unknown.limit,null);
+  const cap=createProviderCapacity({projectId:"p",environmentId:"e",token:"t",fetchImpl:async()=>({ok:true,json:async()=>({data:{
+    project:{subscriptionPlanLimit:{sandboxes:{maxRunningPerEnvironment:50}}},
+    sandboxes:{edges:[],pageInfo:{hasNextPage:true,endCursor:"repeated"}}}})})});
+  const value=await cap();
+  assert.equal(value.state,"quota_only");assert.equal(value.limit,50);assert.equal(value.allocated,null);
+});

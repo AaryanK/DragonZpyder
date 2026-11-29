@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from decimal import Decimal
 import logging
+import asyncio
 import os
 from uuid import UUID
 
@@ -29,6 +30,7 @@ class ComputerAdmissionPolicy:
     owner_active: int = 1
     global_active: int = 4
     outstanding_only: bool = False
+    provider_headroom: int = 2
 
     @classmethod
     def from_environment(cls):
@@ -56,12 +58,13 @@ class ComputerAdmissionPolicy:
             raise ValueError("Invalid configured sandbox capacity")
         effective_global=min(configured_global,provider_limit-headroom) if provider_limit else configured_global
         return cls(str(one),str(owner),str(global_limit),owner_active=min(configured_owner,effective_global),
-                   global_active=effective_global,outstanding_only=production)
+                   global_active=effective_global,outstanding_only=production,provider_headroom=headroom)
 
     def __post_init__(self):
         one, owner, global_limit=map(amount,(self.maximum_session_usd,self.owner_daily_usd,self.global_daily_usd))
         if (one>owner or owner>global_limit or type(self.owner_active) is not int
                 or type(self.global_active) is not int or type(self.outstanding_only) is not bool
+                or type(self.provider_headroom) is not int or not 0<=self.provider_headroom<=100
                 or not 1<=self.owner_active<=self.global_active<=100):
             raise ValueError("Invalid sandbox admission policy")
 
@@ -128,8 +131,24 @@ async def reconcile_stale_allocations(db_factory, transport, *, owner_id=None):
     return {"claimed":len(rows), "confirmed":confirmed}
 
 
+def provider_capacity_exhausted(policy, observation, held):
+    """Conservative bound: held rows may overlap provider inventory.
+
+    Counting both can defer early, but cannot assume an external VM belongs to
+    our ledger. No provider reading increases operator-approved limits.
+    """
+    limit=observation.get("limit")
+    if type(limit) is not int or limit<1:
+        return False
+    available=max(0,limit-policy.provider_headroom)
+    if held>=available:
+        return True
+    allocated=observation.get("allocated")
+    return observation.get("state")=="verified" and type(allocated) is int and allocated>=0 and allocated+held>=available
+
+
 class ComputerAdmission:
-    def __init__(self, db_factory, *, scope, run_id, policy):
+    def __init__(self, db_factory, *, scope, run_id, policy, transport=None):
         if (not isinstance(scope,ComputerScope) or scope.kind!="personal"
                 or not isinstance(run_id,UUID) or not isinstance(policy,ComputerAdmissionPolicy)):
             raise ValueError("Trusted Personal computer admission required")
@@ -137,6 +156,7 @@ class ComputerAdmission:
         self.scope=scope
         self.run_id=run_id
         self.policy=policy
+        self.transport=transport
 
     async def reconcile_known_stale(self, transport):
         """Recover old allocations for this trusted principal, including lost IDs."""
@@ -155,6 +175,15 @@ class ComputerAdmission:
         return await reconcile_stale_allocations(self.db_factory, transport, owner_id=owner_id)
 
     async def reserve(self):
+        # Provider observation is fetched outside the admission transaction.
+        # Unknown discovery never raises operator limits; retain existing local
+        # policy. The provider is still the final authority over actual VM creation.
+        observation={}
+        if self.transport is not None and hasattr(self.transport,"provider_capacity"):
+            try:
+                observation=await asyncio.wait_for(self.transport.provider_capacity(),timeout=7)
+            except Exception:
+                log.warning("DZ_SANDBOX_PROVIDER_CAPACITY unavailable")
         # One global lock serializes both global and owner limits across
         # API replicas. This is an allocation path, not a per-token hot path.
         async with self.db_factory() as db:
@@ -180,6 +209,9 @@ class ComputerAdmission:
                     reason = "owner_concurrency_exhausted"
                 elif totals["active"]>=self.policy.global_active:
                     reason = "global_concurrency_exhausted"
+                elif provider_capacity_exhausted(self.policy,observation,totals["active"]):
+                    reason = "global_concurrency_exhausted"
+                    log.info("DZ_SANDBOX_PROVIDER_CAPACITY pressure limit=%s allocated=%s",observation.get("limit"),observation.get("allocated"))
                 elif totals["owner_exposure"]+hold>amount(self.policy.owner_daily_usd):
                     reason = "owner_spend_reservation_exhausted"
                 elif totals["exposure"]+hold>amount(self.policy.global_daily_usd):
@@ -234,6 +266,6 @@ class ComputerAdmission:
 def admitted_run(*, db_factory, owner, run_id, policy, transport,
                  deadline_seconds=180, max_calls=16, authorize=None):
     scope=ComputerScope("personal",owner,str(run_id))
-    admission=ComputerAdmission(db_factory,scope=scope,run_id=run_id,policy=policy)
+    admission=ComputerAdmission(db_factory,scope=scope,run_id=run_id,policy=policy,transport=transport)
     return ComputerRun(transport,ComputerRunGrant(scope,max_calls=max_calls,
                        deadline_seconds=deadline_seconds),admission=admission,authorize=authorize)
