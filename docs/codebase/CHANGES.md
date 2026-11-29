@@ -1,5 +1,17 @@
 # Codebase change records
 
+## 2026-11-29 — Frontend V3 remediation and CI correction (PR #212 follow-up)
+
+- `api/agent_platform/first_party_chat.py`: Return the originating conversation title for scheduled goals through an owner-scoped left join; preserve authorization and existing goal state, and avoid inventing objectives for legacy goals. API CI passed for PR #212; production goal readback remains unverified.
+- `web/account.js`: Distinguish missing sessions from connectivity failures, redirect unauthenticated account visits to login, and label imported identities. Existing session and CSRF boundaries remain unchanged.
+- `web/frontend/src/AccountTemplate.jsx`: Render session-check progress before the sign-in form, retain the account controller's DOM hooks, and stack service actions on narrow screens.
+- `web/frontend/src/HomeTemplate.jsx`: Preserve explicit heading word boundaries, group status and model labels with responsive spacing, and contain decorative card overflow. P1 browser regression passed in the previous run.
+- `web/frontend/src/NativeGoals.jsx`: Prefer meaningful objective/title or owner-scoped conversation context, omit raw identifier placeholders, and describe unverified execution without claiming success. Preserve server receipts and cancellation semantics.
+- `web/frontend/src/NativeMcpCenter.jsx`: Paginate the existing owner-scoped artifact list, add newest-first sorting where timestamps are available, and link to the existing memory panel. No new artifact persistence or authority is introduced.
+- `web/frontend/src/PersonalTemplate.jsx`: Use a neutral initial avatar icon, remove an unanchored welcome arrow, clarify cancellation, and expose the existing memory panel for dialog navigation.
+- `web/frontend/src/workspace-center.css`: Constrain library controls and long names using the existing workspace theme tokens and responsive layout.
+- `web/frontend/tests/native-routing.spec.js`: Preserve two-goal regression coverage for P5 and scope Details and Cancel actions to the named goal row. Keep P1 wrapping assertions and the existing no-legacy-execution checks; rerun Linux and Windows Chromium suites. Prior results were 42/43 on each platform; follow-up CI and live visual verification are pending.
+
 ## 2026-11-29 — Acceptance recovery
 
 - `api/agent_platform/computer.py`: Accept confirmed cleanup only in authenticated signed allocation failure responses.
@@ -684,7 +696,6 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `apps/sandbox_runner/server.mjs`: build dependencies with the system Python version and validate trusted directories, retain UID/GID drop, no-network policy and mandatory bootstrap.
 - `.github/workflows/scoped-sandbox-runner.yml`: install production package list, run exact launcher as UID/GID 10001, verify isolation and actual Python and shell output.
 
-
 ## 2026-11-29 — P0 admission and durable phase reliability
 
 - `api/agent_platform/computer_admission.py`: production caps outstanding exposure rather than summing estimates for destroyed VMs; original estimates and uncertain holds retained; no billing migration required.
@@ -698,4 +709,3 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `api/tests/test_shared_artifacts_postgres.py`: exercise destroyed reservation release, unknown holds and nonproduction accounting against PostgreSQL.
 - `docs/codebase/IMPLEMENTATION.md`: describe policy and live verification limits.
 
-- `web/frontend/tests/native-routing.spec.js`: select the specific active goal row for receipt and cancellation checks when multiple goals are listed.
