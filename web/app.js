@@ -282,7 +282,7 @@ async function bootstrapAuth() {
     setRuntimeStatus("online", "Personal runtime connected");
     await Promise.all([loadConversations({ restoreLatest: true }), refreshApprovals()]);
     if(state.firstParty&&state.nativeCapabilities.request_ledger_enabled===true)void restoreTrackedExecution();
-    if(state.firstParty)startWorkflowWatch();
+    if(state.firstParty&&(state.nativeCapabilities.goal_management_enabled===true||state.nativeCapabilities.durable_workflows_enabled===true))startWorkflowWatch();
   } catch (error) {
     setSession(null);
     if (error instanceof ApiError && [401, 403, 404].includes(error.status)) {
@@ -849,9 +849,9 @@ let workflowWatchTimer=null;
 function startWorkflowWatch(){
   if(workflowWatchTimer)clearInterval(workflowWatchTimer);
   const session=state.session;
-  let baseline=null,busy=false;
+  let baseline=null,busy=false,timer=null;
   const poll=async()=>{
-    if(state.session!==session||!session||!state.firstParty){clearInterval(workflowWatchTimer);workflowWatchTimer=null;return;}
+    if(state.session!==session||!session||!state.firstParty){if(timer)clearInterval(timer);if(workflowWatchTimer===timer)workflowWatchTimer=null;return;}
     if(busy||document.visibilityState!=="visible")return;
     busy=true;
     try{
@@ -869,7 +869,7 @@ function startWorkflowWatch(){
       baseline=next;
     }catch{}finally{busy=false;}
   };
-  void poll();workflowWatchTimer=setInterval(poll,15000);
+  timer=setInterval(poll,15000);workflowWatchTimer=timer;void poll();
 }
 async function recoverNativeRequest(requestId,onEvent){
   const session=state.session,deadline=Date.now()+30000;
