@@ -1,5 +1,5 @@
 import {ApiError,getCookie,errorDetail,requestJson} from "./frontend/src/runtime.jsx";
-import { createExecutionProgress, publishConversationList, clearTranscript, setTranscriptVisibility, setTranscriptFiles, setTranscriptNotice, addTranscriptRow } from "./frontend/src/PersonalTemplate.jsx";
+import { createExecutionProgress, publishConversationList, clearTranscript, setTranscriptVisibility, setTranscriptFiles, setTranscriptNotice, addTranscriptRow, publishAttachments } from "./frontend/src/PersonalTemplate.jsx";
 const state = {
   session: null,
   firstParty: false,
@@ -431,24 +431,10 @@ function runtimeMessage(result) {
 }
 
 function renderAgentFiles(){
-  if(!state.firstParty)return;
-  const preview=$("mesh-attachments");
-  if(!preview)return;
-  preview.replaceChildren();
-  preview.hidden=!state.agentFiles.length;
-  for(const file of state.agentFiles){
-    const chip=document.createElement("span");
-    chip.className="mesh-file-chip";
-    const name=document.createElement("span");
-    name.textContent=file.name;
-    const remove=document.createElement("button");
-    remove.type="button";remove.textContent="×";remove.disabled=state.sending;
-    remove.setAttribute("aria-label","Remove "+file.name);
-    remove.addEventListener("click",()=>{
-      state.agentFiles=state.agentFiles.filter(x=>x!==file);renderAgentFiles();
-    });
-    chip.append(name,remove);preview.append(chip);
-  }
+  publishAttachments({files:state.firstParty?state.agentFiles:[],busy:state.sending,remove:file=>{
+    if(state.sending)return;
+    state.agentFiles=state.agentFiles.filter(x=>x!==file);renderAgentFiles();
+  }});
   syncComposerAction();
 }
 window.dragonzpyderQueueAgentFiles=(files)=>{
@@ -646,6 +632,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
     return;
   }
   state.sending = true;
+  renderAgentFiles();
   sendButton.disabled = true;
   // The accepted prompt now lives in the conversation, not in the editor.
   // Clear synchronously before awaiting the agent, and preserve unrelated drafts
@@ -720,6 +707,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
     if (companion) throw error;
   } finally {
     state.sending = false;
+    renderAgentFiles();
     syncHarnessRequestControls();
     sendButton.disabled = false;
     messageInput.disabled = false;
