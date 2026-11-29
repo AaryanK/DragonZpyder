@@ -59,11 +59,14 @@ export function AccountTemplate() {
 <section id="profile-panel" className="account-panel dz-account-dashboard" hidden>
 <div className="dz-account-heading"><h2>Settings</h2></div>
 <nav className="dz-account-shortcuts" aria-label="Account sections">
-<a href="#dz-profile">Profile</a><a href="#dz-appearance">Appearance</a><a href="#dz-identities">Sign-in methods</a><a href="#dz-connections">Connections</a><a href="#dz-workspaces">Workspaces</a>
+<a href="#dz-profile">Profile</a><a href="#dz-appearance">Appearance</a><a href="#dz-identities">Sign-in methods</a><a href="#dz-connections">Connections</a><a href="#dz-workspaces">Workspaces</a><a href="#dz-capabilities">Capabilities</a><a href="#dz-notifications">Notifications</a><a href="#dz-data">Data &amp; privacy</a>
 </nav>
 <section className="dz-account-group" id="dz-profile"><div className="dz-account-group-heading"><div><h3>Profile</h3><p id="profile-email" className="muted small"></p></div><span className="dz-account-symbol dz-account-avatar"><span id="account-profile-fallback"><UiIcon name="user"/></span><img id="account-profile-avatar" alt="" hidden referrerPolicy="no-referrer"/></span></div>
 <form id="profile-form" className="dz-account-form"><label htmlFor="profile-name">Display name</label><input id="profile-name" required maxLength="200" autoComplete="name"/><button className="submit" type="submit">Save changes</button></form></section>
 <AppearanceSettings/>
+<CapabilitySettings/>
+<NotificationSettings/>
+<section className="dz-account-group" id="dz-data"><div className="dz-account-group-heading"><div><h3>Data &amp; privacy</h3><p className="muted small">Manage your stored work and explicitly saved memories.</p></div><span className="dz-account-symbol"><UiIcon name="shield"/></span></div><div className="dz-account-resource-list"><div className="dz-account-resource"><span className="dz-account-resource-mark"><UiIcon name="file"/></span><div><strong>Files and revisions</strong><small>Read and download your generated and uploaded artifacts.</small></div><button type="button" className="dz-account-resource-action" onClick={()=>window.dispatchEvent(new CustomEvent("dragonzpyder:center-open",{detail:{page:"library"}}))}>Open library ↗</button></div><div className="dz-account-resource"><span className="dz-account-resource-mark"><UiIcon name="idea"/></span><div><strong>Personal memory</strong><small>Review or remove stored memories and recall consent.</small></div><a href="/app?panel=memory">Manage memory ↗</a></div></div><p className="footnote"><a href="/privacy.html">Privacy notice</a> · <a href="/terms.html">Terms of use</a></p></section>
 <section className="dz-account-group" id="dz-identities"><div className="dz-account-group-heading"><div><h3>Sign-in methods</h3></div><span className="dz-account-symbol"><UiIcon name="shield"/></span></div>
 <div id="linked-identities" className="identity-list"></div><p className="footnote">Google sign-in does not automatically grant Gmail or Calendar access. Connected services require separate authorization.</p></section>
 <section className="dz-account-group" id="dz-connections"><div className="dz-account-group-heading"><div><h3>Connections &amp; tools</h3></div><span className="dz-account-symbol"><UiIcon name="plug"/></span></div>
@@ -82,4 +85,46 @@ export function AccountTemplate() {
 
     </>
   );
+}
+
+
+const capabilityLabels={native_chat_enabled:"Personal chat",agent_stream_enabled:"Live execution stream",request_ledger_enabled:"Request recovery",artifacts_enabled:"Files and documents",computer_enabled:"Isolated computer",web_search_enabled:"Web search",media_enabled:"Media generation",voice_enabled:"Native voice",modular_voice_enabled:"Modular voice",openrouter_voice_enabled:"OpenRouter voice",durable_workflows_enabled:"Persistent workflows",goal_management_enabled:"Scheduled goals"};
+function CapabilitySettings(){
+  const [data,setData]=useState(null),[error,setError]=useState(""),[revision,refresh]=useState(0);
+  React.useEffect(()=>{const c=new AbortController();setError("");setData(null);fetch("/dz/v2/personal/status",{credentials:"same-origin",cache:"no-store",signal:c.signal}).then(r=>{if(!r.ok)throw Error("Capability status unavailable");return r.json();}).then(v=>{if(!c.signal.aborted)setData(v);}).catch(e=>{if(!c.signal.aborted)setError(e.message);});return()=>c.abort();},[revision]);
+  return <section className="dz-account-group" id="dz-capabilities"><div className="dz-account-group-heading"><div><h3>Agent capabilities</h3><p className="muted small">Actual server-advertised configuration, not proof of successful execution.</p></div><button type="button" className="dz-account-resource-action" onClick={()=>refresh(x=>x+1)}>Refresh</button></div>{error?<p role="alert">{error}</p>:!data?<p role="status">Checking capabilities…</p>:<div className="dz-preference-grid">{Object.entries(capabilityLabels).map(([key,label])=><div className="dz-capability-status" key={key}><strong>{label}</strong><span>{data[key]===true?"Available":data[key]===false?"Unavailable":"Not reported"}</span></div>)}</div>}<p className="footnote">Computer, media and scheduled work still require the appropriate request-level consent.</p></section>;
+}
+function NotificationSettings(){
+  const [cap,setCap]=useState(null),[permission,setPermission]=useState(()=>typeof Notification==="undefined"?"unsupported":Notification.permission),[busy,setBusy]=useState(false),[message,setMessage]=useState("");
+  const supported=typeof window!=="undefined"&&"serviceWorker" in navigator&&"PushManager" in window&&typeof Notification!=="undefined";
+  const read=async()=>{const r=await fetch("/dz/v2/personal/notifications/push",{credentials:"same-origin",cache:"no-store",redirect:"error"});if(!r.ok)throw Error("Notification configuration unavailable.");const v=await r.json();setCap(v);return v;};
+  React.useEffect(()=>{if(supported)read().catch(()=>setCap({available:false}));},[supported]);
+  const csrf=()=>{const value=document.cookie.split(";").map(s=>s.trim()).find(s=>s.startsWith("__Host-dz_csrf="));if(!value)throw Error("Sign in again.");return decodeURIComponent(value.slice("__Host-dz_csrf=".length));};
+  const enable=async()=>{
+    if(busy||!supported||!cap?.available)return;
+    setBusy(true);setMessage("");
+    try{
+      const p=await Notification.requestPermission();setPermission(p);
+      if(p!=="granted")throw Error("Notification permission not granted.");
+      const key=Uint8Array.from(atob(cap.public_key.replace(/-/g,"+").replace(/_/g,"/")+"=".repeat((4-cap.public_key.length%4)%4)),c=>c.charCodeAt(0));
+      const registration=await navigator.serviceWorker.register("/push-sw.js",{scope:"/"});
+      const ready=await navigator.serviceWorker.ready;
+      if(ready.scope!==registration.scope)throw Error("Unexpected service worker scope.");
+      let subscription=await ready.pushManager.getSubscription();
+      if(!subscription)subscription=await ready.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key});
+      const r=await fetch("/dz/v2/personal/notifications/push",{method:"POST",credentials:"same-origin",redirect:"error",headers:{"Content-Type":"application/json","X-DZ-CSRF":csrf()},body:JSON.stringify(subscription.toJSON())});
+      if(!r.ok||!(await r.json()).registered)throw Error("Server did not confirm registration.");
+      setMessage("This browser is registered. Delivery is subject to browser and operating-system settings.");await read();
+    }catch(e){setMessage(e.message);}finally{setBusy(false);}
+  };
+  const disable=async()=>{
+    if(busy||!supported)return;setBusy(true);setMessage("");
+    try{
+      const r=await fetch("/dz/v2/personal/notifications/push",{method:"DELETE",credentials:"same-origin",redirect:"error",headers:{"X-DZ-CSRF":csrf()}});
+      if(!r.ok)throw Error("Server revocation not confirmed.");
+      const registration=await navigator.serviceWorker.getRegistration("/");const subscription=await registration?.pushManager.getSubscription();await subscription?.unsubscribe();
+      setMessage("All browser push registrations revoked for this account.");await read();
+    }catch(e){setMessage(e.message);}finally{setBusy(false);}
+  };
+  return <section className="dz-account-group" id="dz-notifications"><div className="dz-account-group-heading"><div><h3>Notifications</h3><p className="muted small">Generic scheduled-work updates, with no conversation content in push messages.</p></div><span className="dz-account-symbol"><UiIcon name="tasks"/></span></div><p>{!supported?"This browser does not support Web Push.":!cap?"Checking notification service…":cap.available?"Browser permission: "+permission+" · Registered devices: "+cap.registered_devices:"Offline push is not configured on this deployment."}</p><div className="dz-preference-footer"><button type="button" className="dz-account-resource-action" disabled={!supported||!cap?.available||permission==="denied"||busy} onClick={enable}>Enable on this browser</button><button type="button" className="dz-account-resource-action" disabled={!supported||!cap?.available||busy} onClick={disable}>Disable on all browsers</button></div><p role="status">{message}</p><button type="button" className="dz-account-resource-action" onClick={()=>window.dispatchEvent(new CustomEvent("dragonzpyder:center-open",{detail:{page:"tasks"}}))}>View recorded activity ↗</button><p className="footnote">Task outcomes remain in the Activity Center when notification delivery is unavailable.</p></section>;
 }
