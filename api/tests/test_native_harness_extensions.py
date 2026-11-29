@@ -420,6 +420,8 @@ def test_computer_capacity_waits_then_allocates_once(monkeypatch):
             if self.attempts < 4:
                 raise module.ComputerAdmissionDenied("global_concurrency_exhausted")
         async def reconcile_known_stale(self, transport):
+            raise AssertionError("Global pressure must select global maintenance")
+        async def reconcile_global_stale(self, transport):
             self.reconciliations += 1
         async def allocated(self, sandbox_id):
             assert sandbox_id == "sandbox-test"

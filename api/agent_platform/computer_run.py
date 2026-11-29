@@ -125,11 +125,14 @@ class ComputerRun:
                     raise
                 if denied.code not in _CONCURRENCY_DENIALS | _EXPOSURE_DENIALS:
                     raise
-                if not reconciled and hasattr(self._admission, "reconcile_known_stale"):
+                reconcile = getattr(self._admission, "reconcile_known_stale", None)
+                if denied.code in {"global_concurrency_exhausted", "global_spend_reservation_exhausted"}:
+                    reconcile = getattr(self._admission, "reconcile_global_stale", reconcile)
+                if not reconciled and reconcile is not None:
                     reconciled = True
                     try:
                         await asyncio.wait_for(
-                            self._admission.reconcile_known_stale(self._transport),
+                            reconcile(self._transport),
                             timeout=min(3, self._time_left()),
                         )
                     except TimeoutError:
