@@ -200,6 +200,7 @@ def summarize_checkpoint_evidence(values: Any, *, termination_reason: str) -> di
     from .progress_guard import current_turn_messages
     messages = current_turn_messages(messages)
     successful: list[str] = []
+    failed_names = []
     failed = 0
     from .tool_outcomes import tool_outcome
     for msg in messages:
@@ -207,6 +208,7 @@ def summarize_checkpoint_evidence(values: Any, *, termination_reason: str) -> di
             continue
         if tool_outcome(msg) != "returned":
             failed += 1
+            failed_names.append(getattr(msg,"name","") or "unknown")
         else:
             name = getattr(msg, "name", "")
             if isinstance(name, str) and name:
@@ -221,6 +223,7 @@ def summarize_checkpoint_evidence(values: Any, *, termination_reason: str) -> di
         "termination_reason": termination_reason,
         "successful_tools": successful[:80],
         "failed_tool_count": failed,
+        "failed_tool_names": failed_names[:80],
         "virtual_artifact_paths": list(files.keys())[:30],
         "artifact_readback_paths": readbacks,
         "objective_verified": False,
@@ -259,6 +262,7 @@ def summarize_agent_result(result: dict) -> dict:
     from .progress_guard import current_turn_messages
     turn_messages = current_turn_messages(messages)
     successful = []
+    failed_names = []
     failures = 0
     from .tool_outcomes import tool_outcome, unresolved_external_control
     external_blocker = unresolved_external_control(turn_messages)
@@ -273,6 +277,7 @@ def summarize_agent_result(result: dict) -> dict:
             continue
         if tool_outcome(message) != "returned":
             failures += 1
+            failed_names.append(getattr(message,"name","") or "unknown")
             continue
         name = getattr(message, "name", "")
         if isinstance(name, str) and name:
@@ -294,6 +299,7 @@ def summarize_agent_result(result: dict) -> dict:
         ),
         "successful_tools": successful[:80],
         "failed_tool_count": failures,
+        "failed_tool_names": failed_names[:80],
         "virtual_artifact_paths": artifacts,
         "artifact_readback_paths": readback_paths,
         "todos": todos,
