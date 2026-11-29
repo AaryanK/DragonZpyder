@@ -258,7 +258,8 @@ async def voice_owner(request,session_id):
 def segments(answer):
     # Use only the committed canonical answer. Do not accept arbitrary speech
     # text from the client. Limit total speech; the complete answer stays in chat.
-    remaining=" ".join(answer.split())
+    from .voice_presentation import spoken_text
+    remaining=spoken_text(answer)
     out=[]
     for i in range(MAX_SEGMENTS):
         if not remaining:break
@@ -394,7 +395,7 @@ async def turn(session_id:UUID,payload:Utterance,request:Request):
             if isinstance(choices,str):choices=json.loads(choices)
             async def reauthorize():await authority(owner,session_id)
             try:
-                result=await _chat_owned(ChatInput(message=transcript,request_id=rid,conversation_id=row["conversation_id"],
+                result=await _chat_owned(ChatInput(message=transcript,interaction_modality="voice",request_id=rid,conversation_id=row["conversation_id"],
                     mcp_connection_ids=choices),request,owner,authority=reauthorize)
             except HTTPException as exc:
                 log.warning("Voice canonical chat rejected status=%s outcome=unconfirmed",exc.status_code)
@@ -404,6 +405,26 @@ async def turn(session_id:UUID,payload:Utterance,request:Request):
                 WHERE owner_id=$1 AND session_id=$2 AND state='active'""",owner,session_id,UUID(result["conversation_id"]))
             return {**result,"transcript":transcript,"event_id":str(payload.event_id),"speech_segments":len(segments(result["message"]))}
         finally:await db.execute("SELECT pg_advisory_unlock(hashtextextended($1,0))",key)
+
+@router.get("/v2/personal/voice/sessions/{session_id}/turn/{event_id}")
+async def turn_status(session_id:UUID,event_id:UUID,request:Request):
+    """Read-only reconciliation: never replay transcription or agent tools."""
+    owner=await voice_owner(request,session_id)
+    await authority(owner,session_id)
+    async with _conversation_db() as db:
+        row=await db.fetchrow("""SELECT c.status,c.response FROM dz_openrouter_voice_turns v
+            LEFT JOIN dz_first_party_chat_requests c ON c.owner_id=v.owner_id AND c.request_id=v.request_id
+            WHERE v.owner_id=$1 AND v.session_id=$2 AND v.event_id=$3""",owner,session_id,event_id)
+        if row is None:
+            return {"event_id":str(event_id),"status":"unknown"}
+        if row["status"]!="completed":
+            return {"event_id":str(event_id),"status":"accepted" if row["status"]=="accepted" else "unconfirmed"}
+        result=row["response"]
+        if isinstance(result,str):result=json.loads(result)
+        await db.execute("""UPDATE dz_native_voice_sessions SET conversation_id=$3
+            WHERE owner_id=$1 AND session_id=$2 AND state='active'""",owner,session_id,UUID(result["conversation_id"]))
+        return {**result,"event_id":str(event_id),"speech_segments":len(segments(result["message"]))}
+
 
 @router.post("/v2/personal/voice/sessions/{session_id}/speech/{event_id}/{index}")
 @router.post("/v2/personal/voice/openrouter/{session_id}/speech/{event_id}/{index}",include_in_schema=False)
