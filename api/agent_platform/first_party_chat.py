@@ -392,7 +392,13 @@ async def prepare_execution_progress():
     for statement in (
         "ALTER TABLE IF EXISTS dz_native_workflows ADD COLUMN IF NOT EXISTS scheduled_wake_at timestamptz",
         "ALTER TABLE IF EXISTS dz_personal_mcp_goals ADD COLUMN IF NOT EXISTS scheduled_wakes_at jsonb",
-        "ALTER TABLE IF EXISTS dz_agent_artifacts ADD COLUMN IF NOT EXISTS editor_source bytea, ADD COLUMN IF NOT EXISTS parent_artifact_id uuid"):
+        "ALTER TABLE IF EXISTS dz_agent_artifacts ADD COLUMN IF NOT EXISTS editor_source bytea, ADD COLUMN IF NOT EXISTS parent_artifact_id uuid",
+        """CREATE TABLE IF NOT EXISTS dz_browser_push_subscriptions (
+            owner_id text NOT NULL, endpoint_hash text PRIMARY KEY, encrypted_subscription bytea NOT NULL,
+            created_at timestamptz NOT NULL DEFAULT now(), last_seen_at timestamptz NOT NULL DEFAULT now())""",
+        """CREATE TABLE IF NOT EXISTS dz_browser_push_receipts (
+            owner_id text NOT NULL, event_key text NOT NULL, endpoint_hash text NOT NULL,
+            created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(owner_id,event_key,endpoint_hash))"""):
         try:
             async with asyncio.timeout(6):
                 async with _conversation_db() as db:
@@ -1162,3 +1168,157 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         "thread_checkpointed": True,
         "objective_verified": False,
     }
+
+
+# Browser push is opt-in, owner-bound and generic. No conversation text, title,
+# identifiers or model output are delivered to a third-party push service.
+def _push_key():
+    import base64
+    import re
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    private = os.getenv("DRAGONZPYDER_WEB_PUSH_VAPID_PRIVATE_KEY","")
+    subject = os.getenv("DRAGONZPYDER_WEB_PUSH_SUBJECT","")
+    if not re.fullmatch(r"mailto:[^@\s]+@[^@\s]+",subject):
+        return None
+    try:
+        raw = base64.urlsafe_b64decode(private+"="*((-len(private))%4))
+        if len(raw)!=32:
+            return None
+        public = ec.derive_private_key(int.from_bytes(raw,"big"),ec.SECP256R1()).public_key().public_bytes(Encoding.X962,PublicFormat.UncompressedPoint)
+        from .artifacts import cipher
+        cipher()
+        return base64.urlsafe_b64encode(public).decode().rstrip("=")
+    except Exception:
+        return None
+
+def _validated_push_subscription(payload):
+    import base64
+    import re
+    from urllib.parse import urlsplit
+    if not isinstance(payload,dict) or not isinstance(payload.get("endpoint"),str):
+        raise HTTPException(422,"Invalid push subscription")
+    endpoint=payload["endpoint"]
+    try:
+        uri=urlsplit(endpoint)
+        # Exact, reviewed vendor endpoints only; no custom hosts, ports, userinfo
+        # or redirects. Avoid turning the sender into a general HTTP client.
+        hosts={"fcm.googleapis.com","updates.push.services.mozilla.com","web.push.apple.com"}
+        if (len(endpoint)>2048 or uri.scheme!="https" or uri.hostname not in hosts
+                or uri.port not in (None,443) or uri.username or uri.password or uri.fragment or uri.query
+                or not re.fullmatch(r"/[A-Za-z0-9_./:=-]{8,1800}",uri.path)
+                or ".." in uri.path.split("/")):
+            raise ValueError()
+        keys=payload.get("keys",{})
+        clean={}
+        for key,size in (("p256dh",65),("auth",16)):
+            value=keys[key]
+            if not isinstance(value,str) or not re.fullmatch(r"[A-Za-z0-9_-]{20,100}",value):
+                raise ValueError()
+            decoded=base64.urlsafe_b64decode(value+"="*((-len(value))%4))
+            if len(decoded)!=size or (key=="p256dh" and decoded[0]!=4):
+                raise ValueError()
+            clean[key]=value
+        return {"endpoint":endpoint,"keys":clean}
+    except (ValueError,TypeError,KeyError,AttributeError):
+        raise HTTPException(422,"Unsupported browser push subscription") from None
+
+def _push_aad(owner,digest):
+    return json.dumps(["dz-push-v1",owner,digest],separators=(",",":")).encode()
+
+@router.get("/notifications/push")
+async def push_capability(request:Request):
+    owner=await _owner(request,changing=False)
+    key=_push_key()
+    if not key:
+        return {"available":False}
+    try:
+        async with _conversation_db() as db:
+            count=await db.fetchval("SELECT count(*) FROM dz_browser_push_subscriptions WHERE owner_id=$1",owner)
+        return {"available":True,"public_key":key,"registered_devices":count}
+    except Exception:
+        return {"available":False}
+
+@router.post("/notifications/push")
+async def register_browser_push(request:Request):
+    owner=await _owner(request,changing=True)
+    if not _push_key():
+        raise HTTPException(503,"Browser push is not configured")
+    raw=bytearray()
+    async for chunk in request.stream():
+        if len(raw)+len(chunk)>4096:
+            raise HTTPException(413,"Subscription too large")
+        raw.extend(chunk)
+    try:
+        payload=json.loads(raw)
+    except ValueError:
+        raise HTTPException(422,"Invalid subscription") from None
+    data=_validated_push_subscription(payload)
+    digest=hashlib.sha256(data["endpoint"].encode()).hexdigest()
+    from .artifacts import cipher
+    nonce=os.urandom(12)
+    sealed=nonce+cipher().encrypt(nonce,json.dumps(data).encode(),_push_aad(owner,digest))
+    async with _conversation_db() as db:
+        async with db.transaction():
+            await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1,0))","dz-push:"+owner)
+            count=await db.fetchval("SELECT count(*) FROM dz_browser_push_subscriptions WHERE owner_id=$1 AND endpoint_hash<>$2",owner,digest)
+            if count>=10:
+                raise HTTPException(429,"Maximum ten browser subscriptions")
+            await db.execute("""INSERT INTO dz_browser_push_subscriptions(owner_id,endpoint_hash,encrypted_subscription)
+                VALUES($1,$2,$3) ON CONFLICT(endpoint_hash) DO UPDATE SET owner_id=EXCLUDED.owner_id,
+                encrypted_subscription=EXCLUDED.encrypted_subscription,last_seen_at=now()""",owner,digest,sealed)
+    return {"registered":True}
+
+@router.delete("/notifications/push")
+async def unregister_browser_push(request:Request):
+    owner=await _owner(request,changing=True)
+    # Explicit disable revokes all of this user's browser subscriptions.
+    async with _conversation_db() as db:
+        await db.execute("DELETE FROM dz_browser_push_subscriptions WHERE owner_id=$1",owner)
+    return {"registered":False}
+
+def _send_web_push(data):
+    import requests
+    from pywebpush import webpush
+    class StrictSession(requests.Session):
+        def request(self,*args,**kwargs):
+            kwargs["allow_redirects"]=False
+            return super().request(*args,**kwargs)
+    with StrictSession() as http:
+        http.trust_env=False
+        response=webpush(subscription_info=data,data=json.dumps({"kind":"workflow-update"}),
+            vapid_private_key=os.environ["DRAGONZPYDER_WEB_PUSH_VAPID_PRIVATE_KEY"],
+            vapid_claims={"sub":os.environ["DRAGONZPYDER_WEB_PUSH_SUBJECT"]},
+            ttl=86400,timeout=5,requests_session=http)
+        if not 200<=response.status_code<300:
+            raise RuntimeError("Push delivery not accepted")
+
+async def publish_workflow_push(owner,event_key):
+    """Best-effort, at-most-one attempt per endpoint and recorded transition.
+    Failure never changes workflow state or retries the underlying agent work."""
+    if not _push_key():
+        return
+    try:
+        from .artifacts import cipher
+        from pywebpush import WebPushException
+        async with asyncio.timeout(12):
+            async with _conversation_db() as db:
+                rows=await db.fetch("""SELECT endpoint_hash,encrypted_subscription FROM dz_browser_push_subscriptions
+                    WHERE owner_id=$1 AND last_seen_at>now()-interval '90 days' LIMIT 10""",owner)
+                for row in rows:
+                    digest=row["endpoint_hash"]
+                    claimed=await db.fetchval("""INSERT INTO dz_browser_push_receipts(owner_id,event_key,endpoint_hash)
+                        VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING endpoint_hash""",owner,event_key,digest)
+                    if not claimed:
+                        continue
+                    try:
+                        sealed=bytes(row["encrypted_subscription"])
+                        data=_validated_push_subscription(json.loads(cipher().decrypt(sealed[:12],sealed[12:],_push_aad(owner,digest))))
+                        await asyncio.to_thread(_send_web_push,data)
+                    except WebPushException as error:
+                        if getattr(error.response,"status_code",None) in (404,410):
+                            await db.execute("DELETE FROM dz_browser_push_subscriptions WHERE owner_id=$1 AND endpoint_hash=$2",owner,digest)
+                    except Exception:
+                        pass
+    except Exception:
+        pass
