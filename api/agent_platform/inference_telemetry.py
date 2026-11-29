@@ -6,6 +6,7 @@ from uuid import UUID
 
 origin_context = ContextVar("dz_origin_context", default=None)
 role_context = ContextVar("dz_agent_role", default="supervisor")
+modality_context = ContextVar("dz_interaction_modality", default="text")
 ROLES = frozenset({"supervisor","analyst","researcher","builder","verifier","media"})
 OPERATIONS = frozenset({"chat","image","speech","transcription","vision","decision"})
 
@@ -27,7 +28,10 @@ def model_headers():
     if context is None:
         return {}
     owner, request_id, phase=context
-    return origin_headers(owner,request_id,role=role_context.get(),phase=phase)
+    headers=origin_headers(owner,request_id,role=role_context.get(),phase=phase)
+    if modality_context.get()=="voice":
+        headers["X-DZ-Interaction-Modality"]="voice"
+    return headers
 
 def read_correlation(headers, *, trusted=False, operation="chat"):
     """Only call with trusted=True after private agent gateway authentication."""
