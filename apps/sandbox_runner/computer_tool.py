@@ -23,7 +23,6 @@ from urllib.parse import urljoin, urlparse
 ROOT = Path('/workspace/work').resolve()
 STATE = Path('/workspace/.operly').resolve()
 PYTHON = '/usr/bin/python3'
-PACKAGE_ROOT = '/opt/operly-py/lib'
 
 # The application uses the verified system binary, not the copied venv binary.
 # -I -S bypass environment, user-site and automatic .pth/sitecustomize startup.
@@ -795,6 +794,9 @@ import importlib.util
 for name in ('numpy','openpyxl','requests'):
     if importlib.util.find_spec(name) is None:
         raise SystemExit(103)
+import numpy, openpyxl, requests
+assert int(numpy.array([2,3]).sum()) == 5
+assert openpyxl.Workbook().active is not None
 print('DZ_APPLICATION_PROBE_PASS')
 """),stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
         timeout=7,check=False)
@@ -802,7 +804,7 @@ print('DZ_APPLICATION_PROBE_PASS')
         raise RuntimeError("Application package directory invalid")
     if application.returncode==103:
         raise RuntimeError("Application packages missing")
-    if application.returncode!=0 or application.stdout!=b"DZ_APPLICATION_PROBE_PASS\\n":
+    if application.returncode!=0 or application.stdout!=b"DZ_APPLICATION_PROBE_PASS\n":
         if b"AssertionError" in application.stderr or b"unexpectedly allowed" in application.stderr:
             raise RuntimeError("Application socket verification failed")
         if b"ModuleNotFoundError" in application.stderr or b"ImportError" in application.stderr:
