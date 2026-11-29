@@ -394,7 +394,7 @@ async def turn(session_id:UUID,payload:Utterance,request:Request):
             if isinstance(choices,str):choices=json.loads(choices)
             async def reauthorize():await authority(owner,session_id)
             try:
-                result=await _chat_owned(ChatInput(message=transcript,request_id=rid,conversation_id=row["conversation_id"],
+                result=await _chat_owned(ChatInput(message=transcript,interaction_modality="voice",request_id=rid,conversation_id=row["conversation_id"],
                     mcp_connection_ids=choices),request,owner,authority=reauthorize)
             except HTTPException as exc:
                 log.warning("Voice canonical chat rejected status=%s outcome=unconfirmed",exc.status_code)
