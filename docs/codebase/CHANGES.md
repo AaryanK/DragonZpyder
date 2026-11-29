@@ -2,6 +2,8 @@
 
 ## 2026-11-29 — Acceptance lab V2
 
+- `web/frontend/src/admin.jsx`: Extend the existing authenticated acceptance lab with independent upload fixtures, native artifact checks, automatic capability selection, model routing and Jev shadow receipts, and recovered ledger verification.
+
 Acceptance lab V2: 30 families × 200 = 6,000 cases. First batch defaults to one per category. Adds independent randomized text/CSV/PDF/DOCX/XLSX/ZIP uploads, exact secret readback with inspect_attachment, automatic Python and text artifact fixtures, native PDF/DOCX/PPTX and four-format artifact pack checks (authenticated download SHA-256 plus native structural receipts), reasoning/authoring route tier and actual gateway model receipts, and Jev shadow candidate plus metered decision receipt checks. No applied Jev claim, cross-document semantic or visual quality claim, or live qualification. Uploaded fixtures are retained and count against storage; use a dedicated account. Ledger recovery verifies completed responses without resubmission.
 
 
