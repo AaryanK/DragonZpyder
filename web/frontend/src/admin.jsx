@@ -456,7 +456,8 @@ function TestSuite(){
         }catch(e){
           // Read ledger once, never resubmit an uncertain paid operation.
           let ledger=null;try{const r=await fetch("/dz/v2/personal/requests/"+encodeURIComponent(row.requestId),{credentials:"same-origin",cache:"no-store"});if(r.ok)ledger=await r.json()}catch{}
-          update(row.id,{state:ledger?.status==="completed"&&ledger.response?"returned":"error",error:e.message,events,ledger,result:ledger?.response||null,elapsedMs:Date.now()-started});
+          update(row.id,{state:scheduled?"pending":ledger?.status==="completed"&&ledger.response?"returned":"error",error:e.message,events,ledger,result:ledger?.response||null,elapsedMs:Date.now()-started});
+          if(scheduled)return;
         }
       }
     }
