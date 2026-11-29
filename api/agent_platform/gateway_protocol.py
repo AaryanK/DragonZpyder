@@ -108,7 +108,7 @@ def validate_agent_body(value: Any, allowed_models: list[str]) -> dict:
     if not isinstance(model, str) or model not in allowed_models:
         _reject("Model is not in the agent gateway allowlist", 403)
     messages = value.get("messages")
-    if not isinstance(messages, list) or not 1 <= len(messages) <= 60:
+    if not isinstance(messages, list) or not 1 <= len(messages) <= 2048:
         _reject("Invalid message count")
     sanitized = []
     total = 0

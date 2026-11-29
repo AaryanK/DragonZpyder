@@ -236,3 +236,41 @@ def compact_research_messages(messages):
                 seen.add(key)
         result.append(message)
     return result
+
+
+def compact_model_history(messages, *, target_count=160, target_chars=85000):
+    """Compact previous complete turns in the inference view, never the checkpoint.
+
+    Retain the original user and final assistant messages where possible;
+    remove whole earlier tool-call/result groups, never individual tool IDs.
+    The active turn is kept intact, even when it exceeds the target.
+    """
+    def cost(items):
+        return sum(len(str(getattr(m,"content","")))+
+                   len(str(getattr(m,"tool_calls",[]))) for m in items)
+    if len(messages)<=target_count and cost(messages)<=target_chars:
+        return messages
+    starts=[i for i,m in enumerate(messages) if getattr(m,"type",None)=="human"]
+    if len(starts)<2:
+        return messages
+    prefix=list(messages[:starts[0]])
+    current=list(messages[starts[-1]:])
+    older=[]
+    for left,right in zip(starts[:-1],starts[1:]):
+        group=list(messages[left:right])
+        last=group[-1]
+        if (getattr(last,"type",None)=="ai"
+                and not getattr(last,"tool_calls",None)
+                and getattr(last,"content",None)):
+            older.append([group[0],last])
+        else:
+            # An incomplete previous turn is not a completed answer.
+            # Do not summarize or remove its potentially unresolved tools.
+            older.append(group)
+    retained=list(current)
+    for group in reversed(older):
+        candidate=prefix+group+retained
+        if len(candidate)>target_count or cost(candidate)>target_chars:
+            break
+        retained=group+retained
+    return prefix+retained

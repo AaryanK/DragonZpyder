@@ -1092,7 +1092,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void showVoice(){
         if(!signedIn||busy||!api.supportsVoice()){setStatus("Live voice is unavailable for this session.");return;}
         new android.app.AlertDialog.Builder(this).setTitle("Live voice")
-            .setMessage("Microphone audio is sent to the realtime voice provider. This session is audio-only, has no external tool access, and closes when you leave the app.")
+            .setMessage("Microphone audio is sent to the realtime voice provider. Your transcript is sent to the DragonZpyder harness using your current conversation and selected connections. Audio closes when you leave the app.")
             .setNegativeButton("Cancel",null).setPositiveButton("Start",(d,w)->{
                 if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
                     voicePermissionPending=true;requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},79);
@@ -1128,7 +1128,16 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         dialog.setOnDismissListener(d->{if(voiceDialog==dialog)closeVoice();});
         dialog.show();
         if(dialog.getWindow()!=null)dialog.getWindow().setLayout(-1,-1);
-        nativeVoice=new NativeVoiceSession(this,api,value->{if(!isDestroyed()&&voiceDialog==dialog)screen.setStatus(value);});
+        nativeVoice=new NativeVoiceSession(this,api,conversation,new JSONArray(selectedMcpConnections),new NativeVoiceSession.Listener(){
+            public void status(String value){if(!isDestroyed()&&voiceDialog==dialog)screen.setStatus(value);}
+            public void result(String spoken,JSONObject response){
+                if(isDestroyed()||voiceDialog!=dialog||!signedIn)return;
+                conversation=response.optString("conversation_id",conversation);
+                lastAnswer=response.optString("message");
+                append("user",spoken);append("assistant",lastAnswer);
+                appendGeneratedFiles(response);appendExecutionReceipt(response);
+            }
+        });
         nativeVoice.start();
     }
     private void closeVoice(){

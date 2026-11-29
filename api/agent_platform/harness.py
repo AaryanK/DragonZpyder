@@ -144,10 +144,10 @@ def specialist_specs(models: dict | None = None, search_tools=None) -> list[dict
 def compact_duplicate_research():
     """Compact exact duplicate source responses for inference only."""
     from langchain.agents.middleware import wrap_model_call
-    from .progress_guard import compact_research_messages
+    from .progress_guard import compact_research_messages, compact_model_history
     @wrap_model_call
     async def compact(request, handler):
-        messages = compact_research_messages(request.messages)
+        messages = compact_model_history(compact_research_messages(request.messages))
         return await handler(request.override(messages=messages))
     return compact
 
@@ -177,7 +177,7 @@ def bounded_inference_recovery():
     return retry_provider_failure
 
 
-def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthetic_tools=None, delegated_tools=None, computer_run=None, computer_artifacts=None, artifact_tools=None, media_run=None, workflow_tools=None, memory_tools=None, routing_middleware=None, product_surface="dragonzpyder"):
+def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthetic_tools=None, delegated_tools=None, computer_run=None, computer_artifacts=None, artifact_tools=None, media_run=None, workflow_tools=None, memory_tools=None, routing_middleware=None, product_surface="dragonzpyder", interaction_modality="text"):
     """Compose real LangChain primitives without making a provider request."""
     virtual_state = StateBackend()
     # Explicit staging/test injection only. Never enable synthetic business tools
@@ -196,6 +196,19 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
     if product_surface not in ("dragonzpyder", "operly"):
         raise ValueError("Unknown agent product surface")
     prompt = SUPERVISOR_PROMPT
+    if interaction_modality not in ("text", "voice"):
+        raise ValueError("Unknown interaction modality")
+    if interaction_modality == "voice":
+        prompt += (
+            "\nLIVE VOICE: You are speaking directly to the user in a real-time conversation. "
+            "Use natural spoken language and default to one to three short sentences. "
+            "For casual questions, answer directly without listing tools, implementation details or capabilities unless asked. "
+            "Use longer explanations only when requested or essential. Do not read Markdown, URLs, "
+            "citation identifiers, tool names or internal execution metadata aloud. "
+            "Preserve supporting evidence and artifacts for the written interface. "
+            "Do not announce success before execution evidence confirms it. "
+            "Respect interruptions and corrections; do not assume that stopping audio cancels a task."
+        )
     if product_surface == "operly":
         # Branding changes wording ONLY. Identity, model, tools, and trust
         # boundaries remain the single DragonZpyder core harness.
