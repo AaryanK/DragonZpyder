@@ -7,7 +7,7 @@ import java.util.*;
 import org.json.*;
 
 /** Native, first-party session client. No WebView, browser or service credentials. */
-final class DragonApi {
+public final class DragonApi {
     private static final URI ORIGIN = URI.create("https://dragonzpyder.xyz");
     private SessionCookies cookies = new SessionCookies();
     private volatile boolean firstParty=true;
@@ -153,7 +153,7 @@ final class DragonApi {
             return payload;
         } finally { connection.disconnect(); }
     }
-    synchronized JSONObject uploadFile(String name,String mime,byte[] bytes) throws Exception {
+    public synchronized JSONObject uploadFile(String name,String mime,byte[] bytes) throws Exception {
         if(!supportsFiles()||!authenticated)throw unsupported();
         if(bytes.length<1||bytes.length>10*1024*1024)throw new IOException("File must be 1 byte to 10 MiB");
         HttpURLConnection c=(HttpURLConnection)ORIGIN.resolve("/dz/v2/personal/files?filename="+segment(name)).toURL().openConnection();
@@ -171,7 +171,7 @@ final class DragonApi {
             return metadata;
         }finally{c.disconnect();}
     }
-    synchronized byte[] downloadFile(String id,String digest) throws Exception {
+    public synchronized byte[] downloadFile(String id,String digest) throws Exception {
         if(!supportsFiles()||!authenticated)throw unsupported();
         if(!id.matches("[0-9a-f-]{36}")||!digest.matches("[0-9a-f]{64}"))throw new IOException("Invalid file receipt");
         HttpURLConnection c=(HttpURLConnection)ORIGIN.resolve("/dz/v2/personal/files/"+id).toURL().openConnection();
