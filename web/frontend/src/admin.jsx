@@ -365,7 +365,7 @@ async function uploadReadingFixture(row,csrf){
   if(typeof info.id!=="string"||!/^[a-f0-9-]{36}$/i.test(info.id))throw Error("Invalid fixture upload receipt");
   return {id:info.id,marker,filename};
 }
-const readCase=kind=>({message:kind==="zip"?"Inspect the attached ZIP inventory without extracting it. Return the filename beginning DZ- without its .txt extension.":kind==="xlsx"?"Inspect the attached workbook and return the exact value in Data!A1.":"Inspect the attached file and return the exact fixture secret (not the decoy).",automatic_tools:true,requiredTools:["inspect_attachment"],readKind:kind});
+const readCase=kind=>({message:kind==="zip"?"Inspect the attached ZIP inventory without extracting it. Return the filename beginning DZ- without its .txt extension.":kind==="xlsx"?"Inspect the attached workbook and return the exact value in Data!A1.":"Inspect the attached file and return the exact fixture secret (not the decoy).",automatic_tools:true,requiredTools:["txt","csv"].includes(kind)?["inspect_attachment"]:["computer_inspect_attachment"],readKind:kind});
 const docCase=(kind,i)=>({message:"Create and deliver a downloadable "+kind.toUpperCase()+" named acceptance-"+i+"."+kind+". Include title Acceptance "+i+" and a numeric table with rows Apples "+i+", Pears "+(i+1)+". "+(kind==="pptx"?"Use at least two slides and a native chart.":"Use at least one section and a real table."),automatic_tools:true,documents:[{kind,name:"acceptance-"+i+"."+kind}]});
 const TEST_FAMILIES = [
  ["read-txt",()=>readCase("txt")],["read-csv",()=>readCase("csv")],["read-pdf",()=>readCase("pdf")],["read-docx",()=>readCase("docx")],["read-xlsx",()=>readCase("xlsx")],["read-zip",()=>readCase("zip")],
@@ -426,7 +426,7 @@ async function verifyFixture(row,result,telemetry){
   if(row.autoComputer){checks.computerBound=result.capability_selection?.computer_bound===true;checks.cleanup=result.computer_cleanup_confirmed===true;}
   const observed=telemetry?.observations||[];
   if(row.route){checks.route=result.model_route===row.route;checks.modelReceipt=observed.some(o=>o.operation==="chat"&&o.status==="ok"&&o.requested_model&&o.served_model);}
-  if(row.decision){checks.decisionCandidate=result.decision_shadow?.reason==="decision_candidate"&&result.decision_shadow?.applied===false&&result.decision_shadow?.route===(row.id.endsWith("-1")||Number(row.id.split("-").at(-1))%2?"direct":"agentic");checks.decisionProvider=observed.some(o=>o.operation==="decision"&&o.status==="ok"&&/jev/i.test(o.requested_model||""));}
+  if(row.decision){checks.decisionCandidate=result.decision_shadow?.reason==="decision_candidate"&&result.decision_shadow?.applied===false&&result.decision_shadow?.route===(Number(row.id.split("-").at(-1))%2?"direct":"agentic");checks.decisionProvider=observed.some(o=>o.operation==="decision"&&o.status==="ok"&&/jev/i.test(o.requested_model||""));}
   if(row.documents){
     for(const doc of row.documents){
       const file=(result.artifacts||[]).find(f=>f.filename===doc.name&&f.content_type===DOC_MIMES[doc.kind]);
