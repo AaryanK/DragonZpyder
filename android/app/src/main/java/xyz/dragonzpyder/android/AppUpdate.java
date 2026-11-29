@@ -102,7 +102,7 @@ final class AppUpdate {
     File download(Context context)throws Exception{
         File dir=new File(context.getCacheDir(),"verified-update");
         if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("Update cache unavailable");
-        File temp=new File(dir,"candidate.part"),apk=new File(dir,"candidate.apk");
+        File temp=new File(dir,"candidate.partial.apk"),apk=new File(dir,"candidate.apk");
         if(apk.isFile())apk.delete();
         if(temp.isFile())temp.delete();
         MessageDigest digest=MessageDigest.getInstance("SHA-256");
