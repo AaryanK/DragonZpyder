@@ -43,6 +43,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private boolean voiceStartOnResume;
     private boolean voicePermissionPending;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
+    private final ExecutorService updates=Executors.newSingleThreadExecutor();
+    private boolean updateChecking,updateDownloading;
+    private AppUpdate availableUpdate;
+    private java.io.File verifiedUpdate;
     private LinearLayout root;
     private TextView status;
     private JSONObject attachment;
@@ -341,6 +345,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             public void copy(String value){android.content.ClipboardManager cb=(android.content.ClipboardManager)getSystemService(Context.CLIPBOARD_SERVICE);cb.setPrimaryClip(android.content.ClipData.newPlainText("DragonZpyder",value));}
             public void speak(String value){if(speechReady)tts.speak(value,TextToSpeech.QUEUE_FLUSH,null,"response");else setStatus("Speech engine unavailable");}
         });
+        if(signedIn&&!busy)checkAppUpdate(false);
         chatUi.setDraft(draft);chatUi.setModeLabel(meshMode?"AI Mesh":"Agent");chatUi.setModelLabel(model);chatUi.setAttachmentLabel(attachmentName);chatUi.setProfileInitial(profileInitial);chatUi.setProfileName(profileName);chatUi.setProfilePhoto(profilePhoto);chatUi.setBusy(busy);chatUi.setVoiceAvailable(api.supportsVoice());chatUi.setFilesAvailable(api.supportsFiles());chatUi.setGoalsAvailable(true);chatUi.setLegacyActionsAvailable(!api.isFirstParty());
         for(String[] item:transcript)chatUi.append(item[0],item[1]);
         root.addView(chatUi.getView(),new LinearLayout.LayoutParams(-1,0,1));
@@ -416,6 +421,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(api.isFirstParty())sessions.addView(text("This device has a verified Personal session. Full session inventory is not yet exposed.",13,MUTED));JSONArray list=p.optJSONArray("native_sessions");if(list!=null)for(int i=0;i<list.length();i++){JSONObject item=list.optJSONObject(i);if(item==null)continue;sessions.addView(text(item.optString("device","Session")+(item.optBoolean("current")?" · This device":""),14,TEXT));sessions.addView(text(item.optString("scope",""),12,MUTED));gap(sessions,12);}
         gap(accountPage,14);LinearLayout spaces=accountCard();sectionLabel(spaces,"04 / SCOPE");spaces.addView(heading("Your workspaces",21));gap(spaces,8);
         JSONArray work=p.optJSONArray("native_workspaces");if(p.optBoolean("workspaces_unavailable"))spaces.addView(text("Workspace information is unavailable.",13,MUTED));else if(work==null||work.length()==0)spaces.addView(text("No business workspaces attached to this account.",13,MUTED));else for(int i=0;i<work.length();i++){JSONObject w=work.optJSONObject(i);if(w!=null){spaces.addView(text(w.optString("name")+" · "+w.optString("role"),14,TEXT));gap(spaces,8);}}
+        gap(accountPage,14);LinearLayout release=accountCard();sectionLabel(release,"05 / APPLICATION");release.addView(heading("App updates",21));
+        try{release.addView(text("Version "+getPackageManager().getPackageInfo(getPackageName(),0).versionName,13,MUTED));}catch(Exception ignored){}
+        release.addView(text(AppUpdate.fromPlay(this)?"Updates are managed by Google Play.":"Automatically checks for signed releases. Android confirms installation.",13,MUTED));
+        release.addView(button("Check for updates",()->checkAppUpdate(true)));
         gap(accountPage,14);accountPage.addView(button("Manage connections & tools",this::showConnections));gap(accountPage,14);Button out=button("Sign out",this::confirmSignOut);out.setTextColor(dark?0xffffa59a:0xffb6382b);accountPage.addView(out);gap(accountPage,10);accountPage.addView(text("Signs out this device and clears its local conversation view. Your server conversations are retained.",12,MUTED));
     }
     private void confirmSignOut(){alert().setTitle("Sign out of DragonZpyder?").setMessage("You’ll need to sign in again to access your Personal workspace on this device.").setNegativeButton("Cancel",null).setPositiveButton("Sign out",(d,i)->signOut()).show();}
@@ -424,6 +433,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         ArrayList<String> availableNames=new ArrayList<>(),availableIcons=new ArrayList<>();ArrayList<Runnable> availableActions=new ArrayList<>();
         // Primary navigation lives in the drawer, not in a duplicate command list.
         if(!api.isFirstParty()){availableNames.add("Switch mode");availableIcons.add("more");availableActions.add(this::showModes);}
+        availableNames.add("Check for updates");availableIcons.add("more");availableActions.add(()->checkAppUpdate(true));
         availableNames.add("Dictate a message");availableIcons.add("mic");availableActions.add(this::dictate);
         if(api.supportsVoice()){availableNames.add("Live voice");availableIcons.add("voice");availableActions.add(this::showVoice);}
         if(!api.isFirstParty()){availableNames.add("AI Mesh media");availableIcons.add("attach");availableActions.add(this::showMedia);}
@@ -1112,6 +1122,66 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     @Override protected void onPostResume(){
         super.onPostResume();
         if(voiceStartOnResume){voiceStartOnResume=false;startVoice();}
+        if(signedIn&&!busy&&nativeVoice==null)checkAppUpdate(false);
+    }
+    // App updates use a separate executor and never send account cookies.
+    // A new version never interrupts live voice, a request or an approval.
+    private void checkAppUpdate(boolean manual){
+        if(isDestroyed()||isFinishing()||updateChecking||updateDownloading)return;
+        if(AppUpdate.fromPlay(this)){
+            if(manual)try{startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("market://details?id="+getPackageName())));}catch(Exception e){setStatus("Open Google Play to manage updates.");}
+            return;
+        }
+        if(manual&&availableUpdate!=null&&verifiedUpdate!=null&&verifiedUpdate.isFile()){offerInstall();return;}
+        long now=System.currentTimeMillis();
+        long last=getPreferences(MODE_PRIVATE).getLong("update_check_at",0);
+        if(!manual&&(now>=last&&now-last<24L*60*60*1000))return;
+        getPreferences(MODE_PRIVATE).edit().putLong("update_check_at",now).apply();
+        updateChecking=true;
+        if(manual)setStatus("Checking signed releases…");
+        updates.execute(()->{
+            AppUpdate found=null;Exception failure=null;
+            try{found=AppUpdate.check(getApplicationContext());}catch(Exception e){failure=e;}
+            final AppUpdate candidate=found;final Exception error=failure;
+            runOnUiThread(()->{
+                updateChecking=false;if(isDestroyed()||isFinishing())return;
+                if(candidate==null){if(manual)setStatus(error==null?"No newer compatible release.":"Release check unavailable.");return;}
+                availableUpdate=candidate;verifiedUpdate=null;
+                if(busy||nativeVoice!=null||!getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))return;
+                alert().setTitle("DragonZpyder "+candidate.version+" available")
+                    .setMessage("Download the signed "+candidate.abi+" update ("+String.format(Locale.ROOT,"%.1f",candidate.size/1048576.0)+" MB). Your account and conversations are retained if the signing certificate matches. Android will confirm installation.")
+                    .setNegativeButton("Later",null).setPositiveButton("Download update",(d,i)->downloadUpdate(candidate)).show();
+            });
+        });
+    }
+    private void downloadUpdate(AppUpdate candidate){
+        if(updateDownloading||isDestroyed())return;updateDownloading=true;setStatus("Downloading verified update…");
+        updates.execute(()->{
+            java.io.File file=null;Exception failure=null;
+            try{file=candidate.download(getApplicationContext());}catch(Exception e){failure=e;}
+            final java.io.File ready=file;final Exception error=failure;
+            runOnUiThread(()->{
+                updateDownloading=false;if(isDestroyed()||isFinishing())return;
+                if(error!=null||ready==null){setStatus(error==null?"Update download failed.":error.getMessage());return;}
+                availableUpdate=candidate;verifiedUpdate=ready;
+                setStatus("Signed update verified. Ready to install.");
+                if(!busy&&nativeVoice==null&&getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))offerInstall();
+            });
+        });
+    }
+    private void offerInstall(){
+        if(availableUpdate==null||verifiedUpdate==null||busy||nativeVoice!=null)return;
+        if(!getPackageManager().canRequestPackageInstalls()){
+            alert().setTitle("Allow app updates").setMessage("Android requires permission for DragonZpyder to open its verified APK in the system installer. After granting permission, return to Settings and choose Check for updates.")
+                .setNegativeButton("Later",null).setPositiveButton("Android settings",(d,i)->{
+                    try{startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,android.net.Uri.parse("package:"+getPackageName())));}catch(Exception e){setStatus("Installation permission settings unavailable.");}
+                }).show();return;
+        }
+        alert().setTitle("Install verified update?").setMessage("Android will ask you to confirm the installation. Finish any active work first.")
+            .setNegativeButton("Later",null).setPositiveButton("Install",(d,i)->{
+                if(busy||nativeVoice!=null)return;
+                try{availableUpdate.install(this,verifiedUpdate);}catch(Exception e){setStatus(e.getMessage()==null?"Update could not be opened.":e.getMessage());}
+            }).show();
     }
     private void startVoice(){
         if(!signedIn||busy||!api.supportsVoice()||nativeVoice!=null||isFinishing())return;
@@ -1149,5 +1219,5 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==47){if(signedIn&&result==RESULT_OK&&data!=null&&data.getData()!=null)uploadAgentAttachment(data.getData());return;}if(request==48){JSONObject file=pendingFileDownload;pendingFileDownload=null;if(signedIn&&result==RESULT_OK&&data!=null&&data.getData()!=null)saveAgentFile(data.getData(),file);return;}if(request==45){if(signedIn&&meshMode&&result==RESULT_OK)attachCameraCapture();else discardCamera();return;}if(request==44){if(signedIn&&result==RESULT_OK&&data!=null&&data.getData()!=null)transcribeAudio(data.getData());else transcriptionModel="";return;}if(request==43&&signedIn&&meshMode&&result==RESULT_OK&&data!=null&&data.getData()!=null){readAttachment(data.getData());return;}if(request==42&&signedIn&&result==RESULT_OK&&data!=null&&chatUi!=null){ArrayList<String> words=data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);if(words!=null&&!words.isEmpty()){String draft=chatUi.getDraft();chatUi.setDraft(draft+(draft.isEmpty()?"":" ")+words.get(0));}}}
     @Override public void onBackPressed(){if(busy)return;if(accountOpen){accountOpen=false;chatScreen();}else if(!signedIn&&!"login".equals(authMode))authScreen("login","");else super.onBackPressed();}
     private void signOut(){submit("Signing out…",()->{try{api.logout();return Boolean.TRUE;}catch(Exception failure){api.clear();return Boolean.FALSE;}},r->{clearAccountView();loginScreen(Boolean.TRUE.equals(r)?"":"Signed out locally. Server sign-out could not be confirmed; revoke this session from another device if needed.");},true);}
-    @Override protected void onDestroy(){closeVoice();discardCamera();stopMedia();api.cancelStream();worker.shutdownNow();if(tts!=null)tts.shutdown();super.onDestroy();}
+    @Override protected void onDestroy(){closeVoice();discardCamera();stopMedia();api.cancelStream();worker.shutdownNow();updates.shutdownNow();if(tts!=null)tts.shutdown();super.onDestroy();}
 }
