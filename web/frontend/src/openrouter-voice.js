@@ -158,7 +158,27 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
       // Keep capture paused through agent execution and playback. A speaker
       // echo must never become a new paid agent request.
       void speak(data);
-    }catch(error){if(!closed){failed=true;detector.reset();onState(voiceFailureMessage(error.voiceDetail),"error");}}
+     }catch(error){
+      if(!closed && error.voiceDetail?.outcome!=="not_submitted"){
+        try{
+          const receipt=await fetch(root+"/turn/"+id,{credentials:"same-origin",cache:"no-store",redirect:"error",signal:life.signal});
+          if(receipt.ok){
+            const data=await receipt.json();
+            if(!closed && data.event_id===id && typeof data.message==="string" && typeof data.conversation_id==="string"){
+              onData(data);void speak(data);return;
+            }
+          }
+        }catch{}
+      }
+      if(!closed){
+        detector.reset();
+        if(error.voiceDetail?.outcome==="not_submitted"){
+          onState(voiceFailureMessage(error.voiceDetail),"listening");
+        }else{
+          failed=true;onState(voiceFailureMessage(error.voiceDetail),"error");
+        }
+      }
+    }
     finally{busy=false;}
   }
   const detector=new UtteranceDetector(()=>{
