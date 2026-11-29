@@ -11,7 +11,7 @@ import math
 import os
 import re
 import time
-from uuid import uuid4
+from uuid import UUID, uuid4
 from contextlib import asynccontextmanager, nullcontext
 from typing import Any
 
@@ -993,6 +993,11 @@ async def inference(prefix: str, request: Request):
                                    ("total_tokens", "dragonzpyder.usage.total_tokens")):
                 if usage[key] is not None:
                     span.set_attribute(attribute, usage[key])
+            for field in ("cache_read_tokens","reasoning_tokens","provider_cost_usd"):
+                if usage[field] is not None:
+                    span.set_attribute("dragonzpyder."+field,str(usage[field]) if field=="provider_cost_usd" else usage[field])
+            if isinstance(provider_response,dict) and isinstance(provider_response.get("provider"),str):
+                span.set_attribute("dragonzpyder.served_provider",provider_response["provider"][:100])
             if failure_code:
                 span.set_attribute("dragonzpyder.failure_code", failure_code)
             try:
