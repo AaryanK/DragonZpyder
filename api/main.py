@@ -539,6 +539,29 @@ async def admin_platform_activity(request: Request, days: int):
 
 @app.api_route("/{prefix:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"])
 async def inference(prefix: str, request: Request):
+    if (prefix.strip("/")=="internal/agent/v1/chat/completions"
+            and request.method=="POST"
+            and caller_identity(request)=="agent-runtime"
+            and request.headers.get("x-dz-interaction-modality")=="voice"
+            and not request.headers.get("x-dragonzpyder-parent-job-id")):
+        # Bound the body before inspecting the requested SDK transport mode.
+        raw_length=request.headers.get("content-length","")
+        if raw_length.isdigit() and int(raw_length)<=MAX_BYTES:
+            raw=await request.body()
+            if len(raw)<=MAX_BYTES:
+                try:decoded=json.loads(raw)
+                except (ValueError,UnicodeDecodeError):decoded=None
+                if isinstance(decoded,dict) and decoded.get("stream") is True:
+                    from fastapi.responses import StreamingResponse
+                    from agent_platform.gateway_stream import sdk_events
+                    return StreamingResponse(
+                        sdk_events(lambda sink: _inference(prefix,request,stream_sink=sink)),
+                        media_type="text/event-stream",
+                        headers={"Cache-Control":"no-store","X-Accel-Buffering":"no"})
+    return await _inference(prefix,request)
+
+
+async def _inference(prefix: str, request: Request, stream_sink=None):
     path = "/" + prefix
     # Admin accounting is a distinct service-to-service scope; the inference
     # token must NEVER confer admin privileges.
@@ -738,7 +761,7 @@ async def inference(prefix: str, request: Request):
                     decoded = json.loads(raw)
                     if agent_protocol:
                         try:
-                            body = validate_agent_body(decoded, models())
+                            body = validate_agent_body({**decoded,"stream":False} if stream_sink is not None else decoded, models())
                         except AgentProtocolError as error:
                             # Diagnostics contain only roles and value TYPES, never text.
                             safe_roles = {"system", "developer", "user", "assistant", "tool"}
@@ -886,12 +909,26 @@ async def inference(prefix: str, request: Request):
                     # One upstream request per attempt; never automatically
                     # retry ambiguous HTTP timeouts or network failures.
                     async with (agent_pacer.slot() if agent_protocol else nullcontext()):
-                        upstream = await request.app.state.http.post(
-                            OPENROUTER_URL, json=body,
-                            headers={"authorization": "Bearer " + os.environ["OPENROUTER_API_KEY"],
-                                     "HTTP-Referer": "https://dragonzpyder.xyz",
-                                     "X-Title": "DragonZpyder Runtime",
-                                     "X-DragonZpyder-Request-Id": request_id})
+                        upstream_headers={"authorization": "Bearer " + os.environ["OPENROUTER_API_KEY"],
+                                          "HTTP-Referer": "https://dragonzpyder.xyz",
+                                          "X-Title": "DragonZpyder Runtime",
+                                          "X-DragonZpyder-Request-Id": request_id}
+                        streamed_response=None
+                        if (agent_protocol and app_id=="agent-runtime"
+                                and request.headers.get("x-dz-interaction-modality")=="voice"
+                                and parent_job_id is None):
+                            # The internal SDK response remains atomic until tool
+                            # validation and usage persistence finish. This first
+                            # stage consumes upstream SSE without a second call.
+                            from agent_platform.gateway_stream import read_completion_stream
+                            stream_body={**body,"stream":True,"usage":{"include":True}}
+                            async with request.app.state.http.stream(
+                                    "POST",OPENROUTER_URL,json=stream_body,headers=upstream_headers) as upstream:
+                                if upstream.status_code==200:
+                                    streamed_response=await read_completion_stream(upstream,on_text=stream_sink)
+                        else:
+                            upstream = await request.app.state.http.post(
+                                OPENROUTER_URL,json=body,headers=upstream_headers)
                 except httpx.HTTPError:
                     raise GatewayError(502, "Inference service unavailable")
                 if upstream.status_code != 200:
@@ -915,7 +952,7 @@ async def inference(prefix: str, request: Request):
                         retry_after=delay,
                     )
                 try:
-                    provider_response = upstream.json()
+                    provider_response = streamed_response if streamed_response is not None else upstream.json()
                     if isinstance(provider_response,dict):
                         raw_generation=provider_response.get("id")
                         if isinstance(raw_generation,str) and re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}",raw_generation):

@@ -1204,7 +1204,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(!api.supportsVoice()){submit("Checking voice availability…",()->{api.refreshAuthenticationMode();return api.supportsVoice();},r->{if(chatUi!=null)chatUi.setVoiceAvailable(api.supportsVoice());if(Boolean.TRUE.equals(r))showVoice();else alert().setTitle("Live voice unavailable").setMessage("The production API did not advertise an available voice transport.").setPositiveButton("Close",null).show();},true);return;}
         dictationMode=false;
         new android.app.AlertDialog.Builder(this).setTitle("Live voice")
-            .setMessage("Microphone audio is sent through DragonZpyder for speech processing. When harness voice is available, spoken turns are submitted to your personal agent and responses are spoken aloud. The session closes when you leave the app.")
+            .setMessage("Microphone audio is sent through DragonZpyder for speech processing. Spoken turns are submitted to your personal agent using the current conversation and selected connections, and responses are spoken aloud. The session closes when you leave the app.")
             .setNegativeButton("Cancel",null).setPositiveButton("Start",(d,w)->{
                 if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
                     voicePermissionPending=true;requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},79);
@@ -1323,7 +1323,17 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 harnessVoice.start();
             }catch(Exception error){screen.setStatus("Voice could not start.");}
         }else if(!dictationMode){
-            nativeVoice=new NativeVoiceSession(this,api,value->{if(!isDestroyed()&&voiceDialog==dialog)screen.setStatus(value);});
+            final String binding=api.pendingRequestBinding();
+            nativeVoice=new NativeVoiceSession(this,api,conversation,new JSONArray(selectedMcpConnections),new NativeVoiceSession.Listener(){
+                public void status(String value){if(!isDestroyed()&&voiceDialog==dialog)screen.setStatus(value);}
+                public void result(String spoken,JSONObject response){
+                    if(isDestroyed()||voiceDialog!=dialog||!signedIn||!binding.equals(api.pendingRequestBinding()))return;
+                    conversation=response.optString("conversation_id",conversation);
+                    lastAnswer=response.optString("message");
+                    append("user",spoken);append("assistant",lastAnswer);
+                    appendGeneratedFiles(response);appendExecutionReceipt(response);
+                }
+            });
             nativeVoice.start();
         }else screen.setStatus("Harness dictation unavailable.");
     }

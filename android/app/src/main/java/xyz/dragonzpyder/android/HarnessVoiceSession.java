@@ -1,6 +1,8 @@
 package xyz.dragonzpyder.android;
 
+import android.Manifest;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.media.AudioRecord;
 import android.media.AudioFormat;
 import android.media.MediaRecorder;
@@ -42,6 +44,8 @@ final class HarnessVoiceSession {
     private void run(){
         boolean attempted=false;
         try{
+            if(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)
+                throw new SecurityException("Microphone permission not granted");
             status("Connecting to DragonZpyder…");
             attempted=true;
             JSONObject grant=(JSONObject)api.call("/dz/v2/personal/voice/sessions",offer);
@@ -75,7 +79,8 @@ final class HarnessVoiceSession {
                 Thread.sleep(350);
             }
             status("Voice session ended.");
-        }catch(Exception|LinkageError e){status("Voice unavailable or outcome unconfirmed. Check chat before repeating.");}
+        }catch(SecurityException e){status("Microphone permission unavailable. Grant microphone permission before restarting voice.");}
+        catch(Exception|LinkageError e){status("Voice unavailable or outcome unconfirmed. Check chat before repeating.");}
         finally{
             if(attempted)try{api.call("/dz/v2/personal/voice/sessions/"+id+"/end",new JSONObject());}catch(Exception ignored){}
             io.shutdown();
@@ -84,6 +89,8 @@ final class HarnessVoiceSession {
     private byte[] capture()throws Exception{
         int min=AudioRecord.getMinBufferSize(16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);
         if(min<1)throw new IOException("Microphone format unavailable");
+        if(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)
+            throw new SecurityException("Microphone permission not granted");
         AudioRecord r=new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(min,6400));
         recording=r;
         try{

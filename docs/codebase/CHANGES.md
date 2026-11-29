@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-11-29 — Android microphone lint and concurrent voice integration
+
+- `android/app/src/main/java/xyz/dragonzpyder/android/HarnessVoiceSession.java`: Check runtime microphone permission before session admission and again before recorder construction; handle revocation without suppressing Android lint.
+- `android/app/src/main/java/xyz/dragonzpyder/android/MainActivity.java`: Retain native dictation and integrate the current develop realtime voice listener with account binding checks.
+- `api/agent_platform/openrouter_voice.py`: Preserve draft-only dictation alongside develop voice presentation, interaction modality and turn reconciliation.
+
+CI and physical-device verification remain pending.
+
 ## 2026-11-29 — Native multi-attachment preview tray
 
 - `android/app/src/main/java/xyz/dragonzpyder/android/NativeChatView.kt`: Add a horizontally scrolling five-item attachment tray above the draft, bounded local image thumbnails, document tiles with extension/name, independent accessible remove controls, and retain single-file Mesh fallback.
@@ -47,6 +55,35 @@ The prior release candidate passed CI, but this larger physical-device remediati
 - `.github/workflows/android-release.yml`: Require successful exact-commit Android CI and protected signing environment; produce universal and per-ABI signed APKs, AAB, size/digest manifest and checksum inventory. Validate signature continuity, monotonically increasing version and native alignment before optional versioned release publication; no debug release masquerading as signed stable distribution.
 
 Qualification remains pending: emulator CI, signed release environment, real-device voice and native editor tests, actual APK size measurement, physical same-signer N-to-N+1 install and Play review. Existing debug beta cannot be assumed to share the stable signing key. No deployment or release claim.
+
+## 2026-11-29 — Unified voice streaming and native client integration
+
+- `android/app/src/main/java/xyz/dragonzpyder/android/MainActivity.java`: Binds native voice to active conversation and selected MCP accounts; inserts canonical chat receipts into the native message view.
+- `android/app/src/main/java/xyz/dragonzpyder/android/NativeVoiceSession.java`: Uses existing authenticated native WebRTC agent mode, queues final transcripts, and speaks committed results; no independent agent.
+- `api/Dockerfile.voice`: Packages shared speech presentation code.
+- `api/agent_platform/first_party_chat.py`: Propagates modality in canonical requests, fingerprints and inference scope.
+- `api/agent_platform/first_party_voice.py`: Submits voice modality and returns separate speech-safe text.
+- `api/agent_platform/gateway_protocol.py`: Raises structural message ceiling; retains aggregate and tool-pair checks.
+- `api/agent_platform/gateway_stream.py`: Bounded OpenRouter SSE assembly and authenticated SDK streaming bridge; final tool calls/usage await validation and accounting.
+- `api/agent_platform/harness.py`: Voice-specific response instructions and inference-view history compaction.
+- `api/agent_platform/inference_telemetry.py`: Server-scoped modality header.
+- `api/agent_platform/modular_voice.py`: Authenticated LiveKit event stream with progress, provisional text and canonical receipt.
+- `api/agent_platform/openrouter_voice.py`: Voice modality, speech projection, owner-scoped readback and accepted status reconciliation.
+- `api/agent_platform/progress_guard.py`: Compacts older completed tool traces without changing current turn or persisted state.
+- `api/agent_platform/runtime.py`: Enables SDK streaming for voice-only non-parent inference.
+- `api/agent_platform/voice_presentation.py`: Speech-only formatting, phrase segmentation and narrow social-turn preview policy.
+- `api/main.py`: Routes scoped voice SSE through existing admission, validation and ledger pipeline.
+- `api/tests/test_gateway_stream.py`: Offline SSE and tool-call regression contracts.
+- `api/tests/test_voice_presentation.py`: Offline speech, fingerprint, incremental phrase and history compaction tests.
+- `api/voice_worker.py`: Continuous LiveKit transcripts, queued turns, progress acknowledgments and interruptible streaming speech.
+- `web/companion.js`: Voice transcript, progress and provisional answer event forwarding.
+- `web/frontend/src/openrouter-voice.js`: Polls accepted receipts and avoids replay of uncertain requests.
+- `docs/codebase/FILE_INDEX.md`: Indexes added source and test files.
+- `api/agent_platform/CODE_MAP.md`: Documents new voice modules.
+- `api/tests/README.md`: Indexes new tests.
+- `docs/codebase/IMPLEMENTATION.md`: Documents current architecture and release limits.
+
+All changes are on the voice feature branch; the full integration, client builds, provider compatibility, deployment, latency and real-device tests are not yet verified. The LiveKit path supports narrow provisional social speech; other answers wait for the canonical receipt. Existing OpenRouter utterance and native WebRTC paths remain compatibility transports. No production quota or credential changes.
 
 ## 2026-11-29 — Acceptance lab V2
 
@@ -1124,3 +1161,7 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `web/tests/test_native_first_party_proxy.py`: synthetic regression for callback routing, cookie forwarding and origin rejection.
 - `api/identity/MOBILE_OAUTH_RELEASE.md`: record production browser redirect and Android configuration boundaries.
 - Verification: source changes and regression tests; actual provider-console registration, authenticated browser/device acceptance, and deployed commit verification remain required. Discord new-account registration needs a separate reviewed identity schema and role-policy migration.
+
+### 2026-11-29 — Google registration diagnostics
+- `api/identity/native_signup.py`: log fixed categorical denial reasons (configuration, verified proof, provider or email collision, unique/check constraint), never identifiers, tokens or DB exception contents. Authorization and collision rejection are unchanged.
+- `api/tests/test_identity_native_signup.py`: assert distinct collision reasons and absence of provider subject/email in log output. CI and production retry required.

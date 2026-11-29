@@ -9,6 +9,8 @@ Read [repository instructions](../../AGENTS.md) and [codebase navigation](../../
 | [`gateway.test.mjs`](gateway.test.mjs) | Test target: gateway.test; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_agent_evaluation.py`](test_agent_evaluation.py) | Test target: agent evaluation; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_agent_gateway_protocol.py`](test_agent_gateway_protocol.py) | Test target: agent gateway protocol; inspect assertions and fixtures for the exact contract. | Indexed |
+| [`test_voice_presentation.py`](test_voice_presentation.py) | Offline speech projection, modality fingerprint, phrase buffer and context preservation regression contracts. | Implemented; verification pending |
+| [`test_gateway_stream.py`](test_gateway_stream.py) | Offline fragmented-tool, usage, malformed/truncated SSE regression contracts. | Implemented; verification pending |
 | [`test_agent_platform_contract.py`](test_agent_platform_contract.py) | Test target: agent platform contract; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_agent_stack_integration.py`](test_agent_stack_integration.py) | Test target: agent stack integration; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_agent_web_monitor.py`](test_agent_web_monitor.py) | Test target: agent web monitor; inspect assertions and fixtures for the exact contract. | Indexed |

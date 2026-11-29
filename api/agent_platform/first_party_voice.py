@@ -176,7 +176,7 @@ async def turn(session_id: UUID, payload: VoiceTurn, request: Request):
                 choices=row["mcp_connection_ids"]
                 choices=json.loads(choices) if isinstance(choices,str) else choices
                 for cid in (None,previous["conversation_id"]):
-                    candidate=ChatInput(message=payload.transcript,request_id=request_id,
+                    candidate=ChatInput(message=payload.transcript,interaction_modality="voice",request_id=request_id,
                         conversation_id=cid,mcp_connection_ids=choices)
                     if _fingerprint(candidate)==previous["fingerprint"]:
                         if previous["status"]!="completed":
@@ -191,12 +191,13 @@ async def turn(session_id: UUID, payload: VoiceTurn, request: Request):
             else:
                 choices=row["mcp_connection_ids"]
                 choices=json.loads(choices) if isinstance(choices,str) else choices
-                result=await _chat_owned(ChatInput(message=payload.transcript,request_id=request_id,
+                result=await _chat_owned(ChatInput(message=payload.transcript,interaction_modality="voice",request_id=request_id,
                     conversation_id=row["conversation_id"],mcp_connection_ids=choices),request,owner)
             await db.execute("""UPDATE dz_native_voice_sessions SET conversation_id=$3,updated_at=now()
                 WHERE owner_id=$1 AND session_id=$2 AND state='active'""",
                 owner,session_id,UUID(result["conversation_id"]))
-            return result
+            from .voice_presentation import spoken_text
+            return {**result,"spoken_message":spoken_text(result["message"])}
         finally:
             await db.execute("SELECT pg_advisory_unlock(hashtextextended($1,0))",lock_key)
 
