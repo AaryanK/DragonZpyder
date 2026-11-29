@@ -4,6 +4,7 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Sandbox } from "railway";
+import { openCoordination, coordinationScopeHash } from "./coordination.mjs";
 import { SCOPED_TOOLS, parseCreate, parseScope, verifyScope, parseToolArguments, bootstrapFailure } from "./scope.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -28,6 +29,8 @@ const EXEC_PROXY_NOT_READY = "tcp-proxy exec WebSocket connection failed.";
 const TOOL_IDS = SCOPED_TOOLS;
 const TOOL_SET = new Set(TOOL_IDS);
 const replayNonces = new Map();
+const coordinationDsn = String(process.env.DRAGONZPYDER_RUNNER_COORDINATION_DSN || "").trim();
+const coordination = coordinationDsn ? openCoordination(coordinationDsn) : null;
 
 let cachedTemplate = null;
 let templateWarmPromise = null;
@@ -131,7 +134,7 @@ async function readBody(req, limit = MAX_REQUEST_BYTES) {
   return Buffer.concat(chunks);
 }
 
-function authenticate(req, pathname, raw) {
+async function authenticate(req, pathname, raw) {
   if (!RUNNER_TOKEN || !RUNNER_SIGNING_KEY) throw Object.assign(new Error("runner authentication is not configured"), { statusCode: 503 });
   const auth = String(req.headers.authorization || "");
   if (!safeEqual(auth, `Bearer ${RUNNER_TOKEN}`)) throw Object.assign(new Error("invalid runner authorization"), { statusCode: 401 });
@@ -151,6 +154,10 @@ function authenticate(req, pathname, raw) {
   const expected = hmac(canonical(req.method || "GET", pathname, timestamp, nonce, raw));
   if (!supplied || !safeEqual(supplied, expected)) throw Object.assign(new Error("invalid runner request signature"), { statusCode: 401 });
 
+  if (coordination) {
+    await coordination.claimNonce(nonce, REPLAY_TTL_MS + 10000);
+    return;
+  }
   pruneReplayNonces(now);
   if (replayNonces.has(nonce)) {
     throw Object.assign(new Error("runner request replay detected"), { statusCode: 409 });
@@ -442,6 +449,51 @@ async function executeTool(runtimeId, toolId, scope, rawArgs) {
   }
 }
 
+// Coordinate only after signed authentication and original VM scope verification.
+async function coordinatedCreate(payload) {
+  if (!coordination) return createSession(payload);
+  const scopeHash = coordinationScopeHash(parseCreate(payload).scope);
+  const key = "create:" + scopeHash;
+  const token = await coordination.claim(key, scopeHash, "create");
+  let result;
+  try {
+    result = await createSession(payload);
+    await coordination.finish(key, token, "create", true);
+    return result;
+  } catch (error) {
+    try { await coordination.finish(key, token, "create", error?.allocationCleanupConfirmed === true); }
+    catch { console.warn("DZ_RUNNER_CREATE_CLAIM_UNCONFIRMED"); }
+    if (result?.id && SESSION_RE.test(result.id)) {
+      throw Object.assign(new Error("Allocation coordination outcome unconfirmed"), {statusCode:503,allocationId:result.id});
+    }
+    throw error;
+  }
+}
+
+async function coordinatedSession(id, rawScope, kind, action) {
+  if (!coordination) return action();
+  id = cleanId(id);
+  const scope = parseScope(rawScope);
+  const scopeHash = coordinationScopeHash(scope);
+  const key = "vm:" + id;
+  // Receipt readback is allowed only for the exact original scope.
+  if (kind === "destroy" && await coordination.destroyed(key, scopeHash)) {
+    return {id,state:"stopped",destroyed:true};
+  }
+  // Never allow a request for another principal to reserve a VM lock.
+  await scopedBox(id, scope, kind === "destroy");
+  const token = await coordination.claim(key, scopeHash, kind);
+  try {
+    const result = await action();
+    await coordination.finish(key, token, kind, kind !== "destroy" || result?.destroyed === true);
+    return result;
+  } catch (error) {
+    try { await coordination.finish(key, token, kind, false); }
+    catch { console.warn("DZ_RUNNER_SESSION_CLAIM_UNCONFIRMED"); }
+    throw error;
+  }
+}
+
 function parseJson(raw) {
   if (!raw.length) return {};
   try {
@@ -456,6 +508,8 @@ const server = http.createServer(async (req, res) => {
   let pathname = "/";
   try { pathname = new URL(req.url || "/", "http://runner.invalid").pathname; } catch {}
   if (pathname === "/health" && req.method === "GET") {
+    try { if (coordination) await coordination.ping(); }
+    catch { return sendJson(res,503,{ok:false,coordination:"unavailable"},{signed:false}); }
     return sendJson(res, 200, {
       ok: true,
       service: "dragonzpyder-sandbox-runner",
@@ -464,6 +518,7 @@ const server = http.createServer(async (req, res) => {
       isolation: "railway-sandbox",
       private_network_default: false,
       replay_protection: true,
+      coordination: coordination ? "postgres" : "single-process",
       split_authentication_secrets: true,
       tools: TOOL_IDS.length,
       computer_template: templateWarmStatus(),
@@ -472,17 +527,17 @@ const server = http.createServer(async (req, res) => {
   if (!pathname.startsWith("/v2/computer/")) return sendJson(res, 404, { detail: "Not found" }, { signed: false });
   try {
     const raw = await readBody(req);
-    authenticate(req, pathname, raw);
+    await authenticate(req, pathname, raw);
     res.dzNonce = String(req.headers["x-operly-nonce"]).trim();
     const payload = parseJson(raw);
-    if (pathname === "/v2/computer/sessions" && req.method === "POST") return sendJson(res, 201, await createSession(payload));
+    if (pathname === "/v2/computer/sessions" && req.method === "POST") return sendJson(res, 201, await coordinatedCreate(payload));
     if (pathname === "/v2/computer/reconcile" && req.method === "POST") return sendJson(res,200,await findScopedAllocation(payload.scope));
     const statusMatch = pathname.match(/^\/v2\/computer\/sessions\/([^/]+)\/status$/);
     if (statusMatch && req.method === "POST") return sendJson(res, 200, await statusSession(statusMatch[1], payload.scope));
     const destroyMatch = pathname.match(/^\/v2\/computer\/sessions\/([^/]+)\/destroy$/);
-    if (destroyMatch && req.method === "POST") return sendJson(res, 200, await destroySession(destroyMatch[1], payload.scope));
+    if (destroyMatch && req.method === "POST") return sendJson(res, 200, await coordinatedSession(destroyMatch[1], payload.scope, "destroy", () => destroySession(destroyMatch[1], payload.scope)));
     const toolMatch = pathname.match(/^\/v2\/computer\/sessions\/([^/]+)\/tools\/([^/]+)$/);
-    if (toolMatch && req.method === "POST") return sendJson(res, 200, await executeTool(toolMatch[1], decodeURIComponent(toolMatch[2]), payload.scope, payload.arguments));
+    if (toolMatch && req.method === "POST") return sendJson(res, 200, await coordinatedSession(toolMatch[1], payload.scope, "tool", () => executeTool(toolMatch[1], decodeURIComponent(toolMatch[2]), payload.scope, payload.arguments)));
     return sendJson(res, 404, { detail: "Computer endpoint not found" });
   } catch (error) {
     const suppliedStatus = Number(error?.statusCode || 503);
@@ -501,6 +556,10 @@ if (!RUNNER_TOKEN) { console.error("DRAGONZPYDER_RUNNER_TOKEN is required"); pro
 if (!RUNNER_SIGNING_KEY) { console.error("DRAGONZPYDER_RUNNER_SIGNING_KEY is required"); process.exit(1); }
 if (safeEqual(RUNNER_TOKEN, RUNNER_SIGNING_KEY)) { console.error("DRAGONZPYDER_RUNNER_TOKEN and DRAGONZPYDER_RUNNER_SIGNING_KEY must be different"); process.exit(1); }
 if (!ENVIRONMENT_ID) { console.error("RAILWAY_ENVIRONMENT_ID is required"); process.exit(1); }
+if (coordination) {
+  try { await coordination.init(); }
+  catch { console.error("Runner shared coordination initialization failed"); process.exit(1); }
+} else { console.warn("Runner uses process-local coordination: keep exactly one replica"); }
 server.listen(PORT, "0.0.0.0", () => {
   console.log(`DragonZpyder Sandbox Runner listening on :${PORT}`);
   void ensureComputerTemplateWarm().catch(() => {});

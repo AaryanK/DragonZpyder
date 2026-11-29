@@ -29,6 +29,32 @@
 
 All changes are on the voice feature branch; the full integration, client builds, provider compatibility, deployment, latency and real-device tests are not yet verified. The LiveKit path supports narrow provisional social speech; other answers wait for the canonical receipt. Existing OpenRouter utterance and native WebRTC paths remain compatibility transports. No production quota or credential changes.
 
+## 2026-11-29 — Acceptance lab V2
+
+- `web/frontend/src/admin.jsx`: Extend the existing authenticated acceptance lab with independent upload fixtures, native artifact checks, automatic capability selection, model routing and Jev shadow receipts, and recovered ledger verification.
+
+Acceptance lab V2: 30 families × 200 = 6,000 cases. First batch defaults to one per category. Adds independent randomized text/CSV/PDF/DOCX/XLSX/ZIP uploads, exact secret readback with inspect_attachment, automatic Python and text artifact fixtures, native PDF/DOCX/PPTX and four-format artifact pack checks (authenticated download SHA-256 plus native structural receipts), reasoning/authoring route tier and actual gateway model receipts, and Jev shadow candidate plus metered decision receipt checks. No applied Jev claim, cross-document semantic or visual quality claim, or live qualification. Uploaded fixtures are retained and count against storage; use a dedicated account. Ledger recovery verifies completed responses without resubmission.
+
+
+## 2026-11-29 — Periodic sandbox maintenance and capacity configuration
+
+- `api/agent_platform/computer_admission.py`: Extract original-scope reconciliation for trusted maintenance, report bounded claim/confirmation counts, and support operator-configured capacity ceilings with provider headroom. No automatic provider quota discovery or increased default.
+- `api/agent_platform/native_workflows.py`: Register two-minute Hatchet maintenance task, call dedicated authenticated API endpoint, reconcile at most four stale known IDs per invocation, reject user-selected IDs. Existing signed destruction receipts remain mandatory.
+- `api/agent_platform/worker.py`: Register maintenance task on the existing native durable worker alongside workflow dispatch.
+- `api/tests/test_native_harness_extensions.py`: Regress capacity headroom, bounded cleanup and unauthenticated maintenance denial; actual Hatchet wake and provider recovery pending.
+
+## 2026-11-29 — P0 shared runner coordination
+
+- `apps/sandbox_runner/coordination.mjs`: PostgreSQL-backed nonce uniqueness and persistent scoped operation claims with token-fenced completion; exact-scope destruction receipts. Unknown execution is not reclaimed for more execution. Only destruction may take over stale claims. Dedicated least-privilege coordination database required. No production connection or replica changes in this PR.
+- `apps/sandbox_runner/server.mjs`: Apply shared nonce and lifecycle coordination when configured; fail closed on configured database outage; expose coordination mode in health. Authenticate and verify original VM scope before claims. Preserve single-process mode for current single replica.
+- `apps/sandbox_runner/server_ready.mjs`: Preserve actual signed confirmed cleanup or known allocation ID on readiness failure.
+- `apps/sandbox_runner/package.json`: Pin postgres client and include coordination syntax check.
+- `apps/sandbox_runner/package-lock.json`: Lock the PostgreSQL client dependency.
+- `apps/sandbox_runner/scope.test.mjs`: Exercise independent database clients, replay across restart, exclusion, scope isolation, ambiguous operation and stale-token rejection using disposable PostgreSQL.
+- `.github/workflows/scoped-sandbox-runner.yml`: Provision disposable PostgreSQL and install pinned dependencies for coordination regression. Live qualification pending.
+- `docs/codebase/FILE_INDEX.md`, `docs/codebase/IMPLEMENTATION.md`, `apps/sandbox_runner/README.md`, `CODEBASE.md`: Document new coordination mode and remaining limitations.
+
+
 ## 2026-11-29 — P2 integration on React V3
 
 - `api/agent_platform/first_party_chat.py`: Advertise automatic ordinary tool support explicitly so mixed-version clients do not send an unsupported request field.
@@ -1069,3 +1095,17 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `api/tests/test_shared_artifacts_postgres.py`: exercise destroyed reservation release, unknown holds and nonproduction accounting against PostgreSQL.
 - `docs/codebase/IMPLEMENTATION.md`: describe policy and live verification limits.
 
+
+
+### 2026-11-29 — First-party Discord browser login and OAuth routing
+- `api/identity/provider_http.py`: browser Discord OAuth returns through the canonical web origin, with a separate browser-bound challenge cookie and fixed success/error redirects; existing eligible provider subject lookup is preserved. Google validation runs off the event loop and denial logs identify the stage without logging credentials. No new Discord registration or email merging.
+- `web/main.py`: allow the exact first-party Discord browser start/callback routes and preserve mobile/Discord challenge cookies in the first-party proxy; legacy cookies remain excluded.
+- `web/frontend/src/AccountTemplate.jsx`: add Discord login initiation from the canonical web origin, validate the returned Discord authorization URL, and navigate only to the expected provider.
+- `api/tests/test_identity_provider_http.py`: synthetic regression for browser callback, challenge binding, existing account session and replay rejection.
+- `web/tests/test_native_first_party_proxy.py`: synthetic regression for callback routing, cookie forwarding and origin rejection.
+- `api/identity/MOBILE_OAUTH_RELEASE.md`: record production browser redirect and Android configuration boundaries.
+- Verification: source changes and regression tests; actual provider-console registration, authenticated browser/device acceptance, and deployed commit verification remain required. Discord new-account registration needs a separate reviewed identity schema and role-policy migration.
+
+### 2026-11-29 — Google registration diagnostics
+- `api/identity/native_signup.py`: log fixed categorical denial reasons (configuration, verified proof, provider or email collision, unique/check constraint), never identifiers, tokens or DB exception contents. Authorization and collision rejection are unchanged.
+- `api/tests/test_identity_native_signup.py`: assert distinct collision reasons and absence of provider subject/email in log output. CI and production retry required.

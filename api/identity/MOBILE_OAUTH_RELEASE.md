@@ -24,3 +24,10 @@ Apply `schema_mobile_provider_manual.sql` with the authorized migration role. Ve
 6. Verify rate limits at public edge, expiry cleanup, audit events without credentials and production identity permissions. The global pending-attempt cap is not a substitute for per-client abuse protection.
 
 Do not label OAuth fixed until these tests pass against deployed production configuration.
+
+
+### Browser Discord login
+- Register `https://dragonzpyder.xyz/dz/identity/v1/provider/discord/callback` in the same Discord OAuth application used by the API identity provider. Configure `DRAGONZPYDER_IDENTITY_DISCORD_REDIRECT_URI` to that exact URI. Keep the separate mobile callback registered.
+- The browser callback is same-origin and uses an isolated one-time challenge cookie; it creates a session only for an existing login-eligible Discord provider subject. A Discord connector link is not a login credential. New Discord registrations require verified-email proof and a separate reviewed schema and role-policy migration.
+- Google browser and Android Credential Manager ID-token proof require the identity Google client ID, not a client secret. New Google account creation additionally requires `DRAGONZPYDER_NATIVE_GOOGLE_SIGNUP_ENABLED=1` and the reviewed signup schema/role grants. The optional mobile Google authorization-code exchange uses its own matching identity client secret.
+- End-to-end acceptance requires a real provider account, canonical browser origin and the production-signed Android app; a successful deployment or synthetic test is insufficient.

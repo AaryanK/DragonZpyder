@@ -27,7 +27,7 @@ export function AccountTemplate() {
 <a className="dz-auth-brand" href="/" aria-label="DragonZpyder home"><img src="/brand-icon.png" alt="" width="48" height="48"/><span>DragonZpyder</span></a>
 <div className={"message"+(notice.error?" error":"")} id="account-message" role="status" aria-live="polite" hidden={!notice.text}>{notice.text}</div>
 <div id="account-session-loading" role="status" aria-live="polite" className="dz-session-loading" hidden={!loading}><p>Checking your session…</p><progress aria-label="Checking session"/></div>
-<section id="login-panel" className="account-panel" hidden={loading||mode!=="login"}><h2>Sign in</h2><GoogleProvider {...googleProps} active={loginGoogle&&!loading} hostId="google-provider" label="Google sign-in"/><div className="divider">or use your email</div><form id="login-form" onSubmit={e=>submit(e,"login")}>
+<section id="login-panel" className="account-panel" hidden={loading||mode!=="login"}><h2>Sign in</h2><GoogleProvider {...googleProps} active={loginGoogle&&!loading} hostId="google-provider" label="Google sign-in"/><button className="submit" type="button" disabled={busy} onClick={auth.discordLogin}>Continue with Discord</button><div className="divider">or use your email</div><form id="login-form" onSubmit={e=>submit(e,"login")}>
 <label htmlFor="login-email">Email address</label><input id="login-email" type="email" required autoComplete="username"/>
 <label htmlFor="login-password">Password</label><div className="dz-password-field"><input id="login-password" value={loginPassword} onChange={e=>setLoginPassword(e.target.value)} type={passwordVisible?"text":"password"} required autoComplete="current-password"/><button type="button" className="dz-password-toggle" aria-controls="login-password" aria-label={passwordVisible?"Hide password":"Show password"} onClick={()=>setPasswordVisible(v=>!v)}>{passwordVisible?"Hide":"Show"}</button></div>
 <button className="submit" type="submit" disabled={busy}>Sign in</button></form><p className="links"><button type="button" data-mode="forgot" hidden={!activeRecovery} onClick={()=>show("forgot")}>Forgot password?</button></p></section>
@@ -220,8 +220,15 @@ function useAccountController(){
       }catch(error){setGoogleRevision(v=>v+1);throw error;}
     });
   },[]);
+  const discordLogin=()=>{if(currentMode.current!=="login"||lock.current)return;void run(async()=>{
+    if(location.origin!=="https://dragonzpyder.xyz"){location.replace("https://dragonzpyder.xyz/login");return;}
+    const data=await request("/dz/identity/v1/provider/discord/start",{method:"POST"});
+    const url=new URL(data.authorization_url);
+    if(url.origin!=="https://discord.com"||url.pathname!=="/oauth2/authorize")throw Error("Invalid Discord authorization URL.");
+    location.assign(url.href);
+  });};
   const action=kind=>{if(kind==="logout"&&mode==="profile")void run(async()=>{await request("/dz/identity/v1/logout",{method:"POST",body:{}});location.replace("/login");});};
-  return {mode,busy,profile,notice,loading,show,submit,action,googleRevision,googleCredential,activeRecovery,migrationRecovery,profileName,setProfileName,loginPassword,setLoginPassword,resetEmail,setResetEmail,recoveryEmail};
+  return {mode,busy,profile,notice,loading,show,submit,action,googleRevision,googleCredential,discordLogin,activeRecovery,migrationRecovery,profileName,setProfileName,loginPassword,setLoginPassword,resetEmail,setResetEmail,recoveryEmail};
 }
 
 let googleScriptPromise;

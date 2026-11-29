@@ -55,3 +55,7 @@ The API-side `ComputerRun` uses the existing database admission transaction with
 ## P0 stale allocation recovery — 2026-11-29
 
 The API admission ledger can claim one stale allocation atomically; global pressure only considers known VM IDs, while owner-scoped maintenance can recover exact inventory matches. Original scope is reconstructed from trusted ledger data; unconfirmed or missing destruction keeps the hold. Recovery is pressure-driven and bounded, not a periodic durable Hatchet job. Runner replica count and protocol remain unchanged. PostgreSQL regression added; CI and live recovery validation pending.
+
+## P0 shared coordination candidate — 2026-11-29
+
+`DRAGONZPYDER_RUNNER_COORDINATION_DSN` selects a dedicated private PostgreSQL database/role for runner-only nonce and operation tables. The role needs table/index creation rights within that dedicated database; do not reuse broad application or admin credentials. Start one replica, verify `/health` reports `coordination: postgres`, test across process restarts and exact-scope destruction readback before scaling. Configured database errors fail closed; absence of the DSN retains the original one-replica mode. All replicas must share the same ledger; a mixed rollout is not safe for scaling. Persistent create claims and destruction receipts are retained; no automatic uncertain execution replay, no provider-level fencing guarantee, and no periodic cleanup or durable queue yet. CI tests use disposable PostgreSQL without VM creation. Live qualification pending.
