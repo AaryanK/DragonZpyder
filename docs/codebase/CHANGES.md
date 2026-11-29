@@ -1,5 +1,25 @@
 # Codebase change records
 
+## 2026-11-29 — Physical Android screenshot remediation
+
+- `android/app/src/main/java/xyz/dragonzpyder/android/NativeChatView.kt`: Reduce visual density problems, make artifact rows compact and format-specific, use accessible download glyph and compact attachment chip. Clear Compose focus and hide keyboard for navigation, new chat, file selection, dictation, voice and send. Distinct live voice affordance remains visible when unavailable and explains readiness on tap.
+- `android/app/src/main/java/xyz/dragonzpyder/android/DragonNavigationRow.kt`: Compact spacing, retain 48dp minimum action target and ellipsize long history titles.
+- `android/app/src/main/java/xyz/dragonzpyder/android/NavigationGlyph.kt`: Draw a native download icon rather than generic paperclip.
+- `android/app/src/main/java/xyz/dragonzpyder/android/AgentFileRepository.kt`: Verify bytes before publishing to MediaStore Downloads/DragonZpyder on Android 10+, remove incomplete pending item on failure, retain older-system destination picker.
+- `android/app/src/main/java/xyz/dragonzpyder/android/MainActivity.java`: One-tap download with completion feedback, remove external Google speech activity, refresh voice capabilities if unavailable, use existing authenticated OpenRouter voice sessions for live speech and draft-only dictation, close microphone on foreground exit and account reset.
+- `android/app/src/main/java/xyz/dragonzpyder/android/DragonApi.java`: Discover OpenRouter capability independently of legacy WebRTC and read bounded owner-authenticated MP3 responses.
+- `android/app/src/main/java/xyz/dragonzpyder/android/ApiRoutePolicy.java`: Exact session, turn, dictate and end path authorization with no compatibility fallback.
+- `android/app/src/main/java/xyz/dragonzpyder/android/HarnessVoiceSession.java`: Native bounded PCM capture with silence segmentation, canonical agent turn API, serial TTS playback and microphone paused during playback, no automatic paid turn retry. Dictation invokes transcription-only endpoint; live voice is half-duplex, not full streaming/barge-in.
+- `android/app/src/main/java/xyz/dragonzpyder/android/NativeVoiceView.kt`: Label branded orb as draft dictation or canonical agent voice; retain legacy audio-only UI when explicitly available.
+- `android/tests/ApiRoutePolicyTest.java`: Cover strict voice route boundaries and rejection of extra owner query.
+- `api/agent_platform/openrouter_voice.py`: Add transcription-only session endpoint with existing authenticated authority, speech budget path, per-session lock and duplicate fence; no canonical chat submission for dictation.
+- `api/tests/test_openrouter_voice.py`: Test no agent submission and rejection of a duplicate dictation event.
+- `web/main.py`: Apply the existing bounded audio proxy policy to the dictation endpoint.
+- `android/app/src/main/java/xyz/dragonzpyder/android/CODE_MAP.md`: Index new native voice transport.
+- `docs/codebase/FILE_INDEX.md`: Register native voice transport.
+
+The prior release candidate passed CI, but this larger physical-device remediation requires a new CI run, deployed backend and real-device microphone/playback/keyboard/download tests. Screenshot confirms a crash notification but does not provide a stack trace; crash root cause remains unknown. No production or signed APK release claim.
+
 ## 2026-11-29 — Native Android V3 direct-release candidate 0.9.3
 
 - `android/app/build.gradle`: Increment native application version to 14/0.9.3, allow a validated ABI filter when building device-specific signed APKs. Preserve universal default and native WebRTC/math dependencies. No unqualified R8 change.
