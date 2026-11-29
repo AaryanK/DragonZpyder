@@ -212,6 +212,10 @@ async def authorize(scope:WorkerScope,request:Request):
 
 @router.post("/internal/agents/voice/modular/turn")
 async def turn(payload:WorkerTurn,request:Request):
+    return await execute_turn(payload, request)
+
+
+async def execute_turn(payload:WorkerTurn,request:Request,emit=None):
     row=await worker_row(payload,request)
     owner=row["owner_id"]
     request_id=uuid5(payload.session_id,payload.event_id)
@@ -241,12 +245,56 @@ async def turn(payload:WorkerTurn,request:Request):
                     await worker_row(payload,request)
                 result=await _chat_owned(ChatInput(message=payload.transcript,interaction_modality="voice",request_id=request_id,
                     conversation_id=row["conversation_id"],mcp_connection_ids=choices),request,owner,
-                    authority=reauthorize)
+                    emit=emit,authority=reauthorize)
             await db.execute("""UPDATE dz_native_voice_sessions SET conversation_id=$3,updated_at=now()
                 WHERE owner_id=$1 AND session_id=$2 AND state='active'""",owner,payload.session_id,UUID(result["conversation_id"]))
             return result
         finally:
             await db.execute("SELECT pg_advisory_unlock(hashtextextended($1,0))",key)
+
+
+@router.post("/internal/agents/voice/modular/turn/stream")
+async def turn_stream(payload:WorkerTurn,request:Request):
+    """Authenticated graph event stream; execution receipts remain canonical."""
+    from fastapi.responses import StreamingResponse
+    await worker_row(payload,request)
+    queue=asyncio.Queue(maxsize=128)
+    def emit(event):
+        # Do not expose model deliberation, unverified text or tool payloads.
+        kind=event.get("type")
+        if kind not in ("phase","tool_status","plan_status"):
+            return
+        safe={"type":"progress","phase":"working"}
+        if kind=="tool_status":
+            safe["phase"]="tool_"+str(event.get("status","working"))
+        try:queue.put_nowait(safe)
+        except asyncio.QueueFull:pass
+    async def events():
+        task=asyncio.create_task(execute_turn(payload,request,emit))
+        # Retain ownership of accepted work on disconnect. Authority is
+        # rechecked by execute_turn while the canonical request is running.
+        tasks=getattr(request.app.state,"native_stream_tasks",None)
+        if tasks is None:
+            tasks=set()
+            request.app.state.native_stream_tasks=tasks
+        tasks.add(task)
+        def cleanup(done):
+            tasks.discard(done)
+            if not done.cancelled():done.exception()
+        task.add_done_callback(cleanup)
+        def encode(value):
+            return "data: "+json.dumps(value,ensure_ascii=False)+"\n\n"
+        yield encode({"type":"progress","phase":"accepted"})
+        while not task.done():
+            try:yield encode(await asyncio.wait_for(queue.get(),timeout=2))
+            except asyncio.TimeoutError:yield ": heartbeat\n\n"
+        while not queue.empty():yield encode(queue.get_nowait())
+        try:result=task.result()
+        except (Exception,asyncio.CancelledError):
+            yield encode({"type":"uncertain"})
+        else:yield encode({"type":"done","response":result})
+    return StreamingResponse(events(),media_type="text/event-stream",
+        headers={"Cache-Control":"no-store","X-Accel-Buffering":"no"})
 
 
 @router.post("/v2/personal/voice/modular/{session_id}/end")
