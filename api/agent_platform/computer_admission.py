@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from decimal import Decimal
 import logging
+import os
 from uuid import UUID
 
 from .budget_reservations import amount
@@ -25,6 +26,23 @@ class ComputerAdmissionPolicy:
     global_daily_usd: str
     owner_active: int = 1
     global_active: int = 4
+
+    @classmethod
+    def from_environment(cls):
+        one=amount(os.environ["DRAGONZPYDER_COMPUTER_MAX_SESSION_USD"])
+        owner=amount(os.environ["DRAGONZPYDER_COMPUTER_OWNER_DAILY_USD"])
+        global_limit=amount(os.environ["DRAGONZPYDER_COMPUTER_GLOBAL_DAILY_USD"])
+        # Optional explicitly configured launch allowances raise the daily
+        # ceiling only; they never reduce the existing hold or erase history.
+        if os.getenv("RAILWAY_ENVIRONMENT_NAME")=="production":
+            if os.getenv("DRAGONZPYDER_COMPUTER_OWNER_DAILY_FLOOR_USD"):
+                owner=max(owner,amount(os.environ["DRAGONZPYDER_COMPUTER_OWNER_DAILY_FLOOR_USD"]))
+            if os.getenv("DRAGONZPYDER_COMPUTER_GLOBAL_DAILY_FLOOR_USD"):
+                global_limit=max(global_limit,amount(os.environ["DRAGONZPYDER_COMPUTER_GLOBAL_DAILY_FLOOR_USD"]))
+            global_limit=max(global_limit,owner)
+        production=os.getenv("RAILWAY_ENVIRONMENT_NAME")=="production"
+        return cls(str(one),str(owner),str(global_limit),owner_active=4 if production else 1,
+                   global_active=8 if production else 4)
 
     def __post_init__(self):
         one, owner, global_limit=map(amount,(self.maximum_session_usd,self.owner_daily_usd,self.global_daily_usd))
@@ -113,6 +131,7 @@ class ComputerAdmission:
                 if reason:
                     log.warning("DZ_COMPUTER_ADMISSION_DENIED reason=%s owner_active=%s global_active=%s owner_uncertain=%s owner_unknown_id=%s",
                         reason,totals["owner_active"],totals["active"],totals["owner_uncertain"],totals["owner_unknown_id"])
+                    log.info('DZ_COMPUTER_EXPOSURE owner_held_usd=%s global_held_usd=%s session_hold_usd=%s owner_cap_usd=%s global_cap_usd=%s',totals['owner_exposure'],totals['exposure'],hold,self.policy.owner_daily_usd,self.policy.global_daily_usd)
                     raise ComputerAdmissionDenied(reason)
                 await db.execute("""INSERT INTO dz_computer_allocations
                     (run_id,owner_id,client_session_id,held_usd,state)
