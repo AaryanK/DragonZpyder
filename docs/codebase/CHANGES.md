@@ -1,5 +1,34 @@
 # Codebase change records
 
+## 2026-11-29 — Unified voice streaming and native client integration
+
+- `android/app/src/main/java/xyz/dragonzpyder/android/MainActivity.java`: Binds native voice to active conversation and selected MCP accounts; inserts canonical chat receipts into the native message view.
+- `android/app/src/main/java/xyz/dragonzpyder/android/NativeVoiceSession.java`: Uses existing authenticated native WebRTC agent mode, queues final transcripts, and speaks committed results; no independent agent.
+- `api/Dockerfile.voice`: Packages shared speech presentation code.
+- `api/agent_platform/first_party_chat.py`: Propagates modality in canonical requests, fingerprints and inference scope.
+- `api/agent_platform/first_party_voice.py`: Submits voice modality and returns separate speech-safe text.
+- `api/agent_platform/gateway_protocol.py`: Raises structural message ceiling; retains aggregate and tool-pair checks.
+- `api/agent_platform/gateway_stream.py`: Bounded OpenRouter SSE assembly and authenticated SDK streaming bridge; final tool calls/usage await validation and accounting.
+- `api/agent_platform/harness.py`: Voice-specific response instructions and inference-view history compaction.
+- `api/agent_platform/inference_telemetry.py`: Server-scoped modality header.
+- `api/agent_platform/modular_voice.py`: Authenticated LiveKit event stream with progress, provisional text and canonical receipt.
+- `api/agent_platform/openrouter_voice.py`: Voice modality, speech projection, owner-scoped readback and accepted status reconciliation.
+- `api/agent_platform/progress_guard.py`: Compacts older completed tool traces without changing current turn or persisted state.
+- `api/agent_platform/runtime.py`: Enables SDK streaming for voice-only non-parent inference.
+- `api/agent_platform/voice_presentation.py`: Speech-only formatting, phrase segmentation and narrow social-turn preview policy.
+- `api/main.py`: Routes scoped voice SSE through existing admission, validation and ledger pipeline.
+- `api/tests/test_gateway_stream.py`: Offline SSE and tool-call regression contracts.
+- `api/tests/test_voice_presentation.py`: Offline speech, fingerprint, incremental phrase and history compaction tests.
+- `api/voice_worker.py`: Continuous LiveKit transcripts, queued turns, progress acknowledgments and interruptible streaming speech.
+- `web/companion.js`: Voice transcript, progress and provisional answer event forwarding.
+- `web/frontend/src/openrouter-voice.js`: Polls accepted receipts and avoids replay of uncertain requests.
+- `docs/codebase/FILE_INDEX.md`: Indexes added source and test files.
+- `api/agent_platform/CODE_MAP.md`: Documents new voice modules.
+- `api/tests/README.md`: Indexes new tests.
+- `docs/codebase/IMPLEMENTATION.md`: Documents current architecture and release limits.
+
+All changes are on the voice feature branch; the full integration, client builds, provider compatibility, deployment, latency and real-device tests are not yet verified. The LiveKit path supports narrow provisional social speech; other answers wait for the canonical receipt. Existing OpenRouter utterance and native WebRTC paths remain compatibility transports. No production quota or credential changes.
+
 ## 2026-11-29 — P2 integration on React V3
 
 - `api/agent_platform/first_party_chat.py`: Advertise automatic ordinary tool support explicitly so mixed-version clients do not send an unsupported request field.
