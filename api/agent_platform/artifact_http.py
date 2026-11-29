@@ -53,3 +53,21 @@ async def delete(file_id: UUID,request: Request):
     async with _conversation_db() as db:
         await artifacts.delete(db,owner=owner,file_id=file_id)
     return {"deleted":str(file_id)}
+
+
+@router.get("/{file_id}/xlsx-fixture")
+async def verify_xlsx_fixture(file_id: UUID, request: Request, first_value: int):
+    """Owner-scoped readback of the acceptance lab's three-cell workbook."""
+    import asyncio
+    from .artifact_formats import MIME, verify_workbook_fixture
+    owner=await _owner(request,changing=False)
+    if not 1<=first_value<=200:
+        raise HTTPException(422,"Invalid fixture")
+    async with _conversation_db() as db:
+        info,data=await artifacts.get(db,owner=owner,file_id=file_id)
+    if info["direction"]!="generated" or info["content_type"]!=MIME["xlsx"]:
+        return {"verified":False}
+    try:
+        return {"verified":await asyncio.to_thread(verify_workbook_fixture,data,first_value)}
+    except Exception:
+        return {"verified":False}

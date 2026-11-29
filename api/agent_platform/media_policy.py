@@ -15,6 +15,21 @@ AUDIO_FORMATS={"audio/wav":"wav","audio/x-wav":"wav","audio/mpeg":"mp3",
 MAX_INPUT_BYTES=3*1024*1024
 MAX_OUTPUT_BYTES=5*1024*1024
 
+def media_provider_key(kind):
+    # Dedicated capped media credential remains preferred. The existing image
+    # credential is the production image fallback; audio shares the metered
+    # production voice account only for the reviewed speech operations.
+    dedicated=os.getenv("DRAGONZPYDER_AGENT_MEDIA_OPENROUTER_API_KEY","")
+    if dedicated:
+        return dedicated,False
+    if os.getenv("RAILWAY_ENVIRONMENT_NAME")=="production":
+        if kind=="image":
+            return os.getenv("DRAGONZPYDER_IMAGE_OPENROUTER_API_KEY",""),False
+        if kind in {"speech","transcribe"}:
+            return os.getenv("OPENROUTER_API_KEY",""),True
+    return "",False
+
+
 def configured_operations():
     result={}
     for kind,(path,env) in OPERATIONS.items():
@@ -85,6 +100,6 @@ def validate_media_payload(path,body):
         if set(body)-{"model","input","response_format","voice"} or body.get("response_format")!="mp3":
             raise ValueError("Unsupported speech format")
         bounded_text(body.get("input"),1200)
-        if "voice" in body and (not model.startswith("openai/") or body["voice"]!="alloy"):
+        if "voice" in body and not ((model.startswith("openai/") and body["voice"]=="alloy") or (model=="hexgrad/kokoro-82m" and body["voice"]=="af_alloy")):
             raise ValueError("Unsupported speech voice")
     return kind

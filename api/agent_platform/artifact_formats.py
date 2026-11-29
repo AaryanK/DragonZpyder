@@ -2,6 +2,7 @@
 from io import BytesIO
 import json
 import zipfile
+import re
 
 
 MIME = {
@@ -59,6 +60,9 @@ def render_document(kind: str, spec: dict) -> bytes:
         rows=spec.get("rows",[])
         if not isinstance(rows,list) or not rows or len(rows)>500:
             raise ValueError("Expected 1-500 spreadsheet rows")
+        formulas=spec.get("formulas",{})
+        if not isinstance(formulas,dict) or len(formulas)>100:
+            raise ValueError("Invalid explicit formulas")
         book=Workbook()
         ws=book.active
         ws.title="Data"
@@ -77,12 +81,39 @@ def render_document(kind: str, spec: dict) -> bytes:
                 if i==1:
                     cell.font=Font(bold=True,color="FFFFFF")
                     cell.fill=PatternFill("solid",fgColor="263746")
+        # Only explicit, bounded, same-sheet SUM ranges. Strings in rows stay literal.
+        for address,formula in formulas.items():
+            from openpyxl.utils.cell import coordinate_to_tuple
+            if not isinstance(address,str) or not re.fullmatch(r"[A-Z]{1,2}[1-9][0-9]{0,2}",address) or not isinstance(formula,str):
+                raise ValueError("Invalid formula cell")
+            match=re.fullmatch(r"=SUM\(([A-Z]{1,2}[1-9][0-9]{0,2}):([A-Z]{1,2}[1-9][0-9]{0,2})\)",formula)
+            if not match:
+                raise ValueError("Only explicit local SUM ranges supported")
+            coords=[coordinate_to_tuple(x) for x in (address,*match.groups())]
+            if any(r>500 or c>40 for r,c in coords):
+                raise ValueError("Formula outside spreadsheet bounds")
+            (r,c),(r1,c1),(r2,c2)=coords
+            if r1>r2 or c1>c2 or (r1<=r<=r2 and c1<=c<=c2):
+                raise ValueError("Invalid or circular SUM range")
+            ws[address]=formula
         ws.freeze_panes="A2"
         book.save(out)
         readback=load_workbook(BytesIO(out.getvalue()),read_only=True)
         try:
             if "Data" not in readback.sheetnames:
                 raise ValueError("XLSX readback failed")
+            from openpyxl.utils import get_column_letter
+            actual = {(get_column_letter(j)+str(i)):cell for i,row in enumerate(readback["Data"].iter_rows(),1) for j,cell in enumerate(row,1)}
+            for i,row in enumerate(rows,1):
+                for j,expected in enumerate(row,1):
+                    address=get_column_letter(j)+str(i)
+                    cell=actual.get(address)
+                    if address not in formulas and (cell.value if cell else None) != expected:
+                        raise ValueError("XLSX cell readback mismatch")
+            for address,formula in formulas.items():
+                cell=actual.get(address)
+                if cell is None or cell.value != formula or cell.data_type!="f":
+                    raise ValueError("XLSX formula readback mismatch")
         finally:
             readback.close()
     else:
@@ -118,3 +149,52 @@ def render_document(kind: str, spec: dict) -> bytes:
             if archive.testzip() is not None:
                 raise ValueError("Corrupt document container")
     return data
+
+
+def validate_generated_format(name, mime, data):
+    """Bound container validation; never execute or extract archive members."""
+    suffix = name.rsplit(".",1)[-1].lower()
+    kind = next((k for k,v in MIME.items() if mime==v), None)
+    if suffix in MIME or kind:
+        if suffix != kind:
+            raise ValueError("Document filename and MIME mismatch")
+        if kind=="pdf":
+            if not data.startswith(b"%PDF-") or b"%%EOF" not in data[-2048:]:
+                raise ValueError("Invalid PDF header or trailer")
+            return
+        required={"xlsx":"xl/workbook.xml","docx":"word/document.xml","pptx":"ppt/presentation.xml"}[kind]
+        with zipfile.ZipFile(BytesIO(data)) as archive:
+            members=archive.infolist()
+            names={m.filename for m in members}
+            if len(members)>5000 or len(names)!=len(members) or sum(m.file_size for m in members)>64*1024*1024:
+                raise ValueError("Document container exceeds bounds")
+            if not {"[Content_Types].xml",required} <= names or archive.testzip() is not None:
+                raise ValueError("Invalid document container")
+
+
+def verify_workbook_fixture(data, first_value):
+    """Read only bounded generated workbook fixtures; no formula evaluation."""
+    validate_generated_format("fixture.xlsx", MIME["xlsx"], data)
+    with zipfile.ZipFile(BytesIO(data)) as archive:
+        members=archive.infolist()
+        if len(members)>128 or sum(m.file_size for m in members)>2*1024*1024:
+            raise ValueError("Workbook fixture exceeds parser bounds")
+        for member in members:
+            if member.filename.startswith("xl/externalLinks/") or "vbaProject" in member.filename:
+                raise ValueError("External or macro workbook not allowed")
+            if member.filename.endswith((".xml",".rels")):
+                raw=archive.read(member)
+                if b"<!DOCTYPE" in raw.upper() or b"<!ENTITY" in raw.upper():
+                    raise ValueError("XML declarations not allowed")
+    from openpyxl import load_workbook
+    book=load_workbook(BytesIO(data),read_only=True,data_only=False,keep_links=False)
+    try:
+        if "Data" not in book.sheetnames:
+            return False
+        ws=book["Data"]
+        cells=[r[0] for r in ws.iter_rows(min_row=1,max_row=3,min_col=1,max_col=1)]
+        return (len(cells)==3 and type(cells[0].value) is int and cells[0].value==first_value
+                and type(cells[1].value) is int and cells[1].value==first_value+1
+                and cells[2].data_type=="f" and cells[2].value=="=SUM(A1:A2)")
+    finally:
+        book.close()

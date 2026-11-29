@@ -48,6 +48,7 @@ Operating discipline:
 - A tool error is not a successful execution. If the user requires a specific
   execution method, do not substitute mental arithmetic or another runtime and
   claim the required method ran. Report the actual failure and stop if blocked.
+- For structured Office/PDF outputs prefer create_document_artifact when it supports the requested layout. Never create binary documents using create_text_artifact. Correct an invalid specification once; if no progress, report the limitation.
 - Do not request user passwords, keys, or unneeded personal information.
 - Stop on a genuine blocker, exhausted budget, or fulfilled objective.
 - Return the actual result and verification status succinctly.
@@ -291,6 +292,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
                        "tool receipt or independent readback. Never request wider "
                        "authorization or claim outcomes without evidence.")
     native_computer_tools = []
+    computer_failure_guard = []
     if computer_run is not None:
         from .computer_run import ComputerRun, computer_tools
         if not isinstance(computer_run, ComputerRun):
@@ -298,6 +300,14 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         # The trusted caller must authorize and reserve the run before
         # constructing this object; there is no public chat or model switch.
         native_computer_tools = computer_tools(computer_run)
+        from langchain.agents.middleware import wrap_model_call
+        @wrap_model_call
+        async def stop_blocked_computer_retries(request, handler):
+            if computer_run.failure_code:
+                available = [t for t in request.tools if not getattr(t,"name","").startswith("computer_")]
+                return await handler(request.override(tools=available))
+            return await handler(request)
+        computer_failure_guard.append(stop_blocked_computer_retries)
         prompt += (
             "\nThe computer_shell, computer_python and computer_* file tools "
             "operate on a real isolated task VM with networking disabled. Use "
@@ -415,6 +425,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             ),
             TodoListMiddleware(),
             stop_repeating_agent,
+            *computer_failure_guard,
             *([routing_middleware] if routing_middleware is not None else []),
             *interpreter,
             # This is *per agent*; global/account cost ceilings remain a

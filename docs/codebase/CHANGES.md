@@ -550,3 +550,19 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `web/account.js`: rejects stale cross-mode Google challenge responses, clears password when switching modes, handles unavailable Google signup without suggesting unsupported email signup.
 - `web/frontend/tests/native-routing.spec.js`: adds mobile password visibility, signup failure/retry and layout regression coverage; CI pending.
 - `web/frontend/src/PersonalTemplate.jsx`, `web/ui-v1.css`, `web/frontend/src/HomeTemplate.jsx`: restored to PR base; unrelated chat and marketing changes removed at user clarification. No voice changes.
+
+
+## 2026-11-29 — Native execution and artifact integrity
+
+- `api/agent_platform/computer_admission.py`: Classify owner/global concurrency and spend denials, log bounded counts and reconcile owner-scoped stale known VM IDs only after authenticated destruction.
+- `api/agent_platform/computer_run.py`: Preserve typed fatal failure codes and distinguish Python command failures from allocation failures; never retry an uncertain allocation.
+- `api/agent_platform/first_party_chat.py`: Increase bounded production allocation concurrency to four per owner/eight globally without changing spend reservations; expose failure code.
+- `api/agent_platform/artifact_formats.py`: Support explicit local SUM formulas; reopen generated cells and formulas; validate bounded document container and workbook fixture.
+- `api/agent_platform/artifacts.py`: Reject binary names/types from text generation; classify invalid document specs as tool errors; validate generated document containers before publication.
+- `api/agent_platform/artifact_http.py`: Expose owner-authenticated read-only generated workbook fixture verification.
+- `web/frontend/src/admin.jsx`: Require actual workbook cell/formula fixture readback after downloaded digest checks.
+- `api/agent_platform/harness.py`: Avoid repeated unavailable native computer calls and guide structured binary generation.
+- `api/agent_platform/media_policy.py`: Select existing production image credential or metered reviewed audio key; preserve dedicated key preference; allow reviewed Kokoro voice.
+- `api/agent_platform/media_tools.py`: Use reviewed Kokoro voice identifier in the agent speech tool.
+- `api/provider_gateway.py`: Maintain separate capped image/media key validation; reuse accounted production speech admission for audio only.
+- `api/tests/test_shared_artifacts.py`: Exercise explicit SUM fixture and mislabeled document rejection.

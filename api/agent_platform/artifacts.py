@@ -95,6 +95,13 @@ async def put(db, *, owner, name, mime, data, direction="upload", run_id=None, a
         raise HTTPException(413,"Artifact size must be 1 byte to 10 MiB")
     if direction not in ("upload","generated") or (direction=="generated" and not isinstance(run_id,UUID)):
         raise ValueError("Invalid artifact provenance")
+    if direction=="generated":
+        import asyncio
+        from .artifact_formats import validate_generated_format
+        try:
+            await asyncio.to_thread(validate_generated_format,name,mime,data)
+        except Exception:
+            raise HTTPException(422,"Generated artifact format invalid") from None
     digest=hashlib.sha256(data).hexdigest()
     if artifact_id is not None and (direction != "generated" or not isinstance(artifact_id,UUID)):
         raise ValueError("Invalid generated artifact identity")
@@ -213,7 +220,7 @@ async def describe(db, *, owner, ids):
 
 def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None):
     """No model-selected owner, arbitrary path, network or execution authority."""
-    from langchain_core.tools import tool
+    from langchain_core.tools import tool, ToolException
     allowed=set(allowed_ids)
 
     async def check_authority():
@@ -252,9 +259,13 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None):
     @tool
     async def create_text_artifact(name: str, content: str, content_type: str="text/plain") -> str:
         """Create a downloadable UTF-8 file, e.g. TXT, Markdown, CSV, JSON, HTML or source. Does not execute content or create Office/PDF binaries."""
+        from .artifact_formats import MIME
+        suffix=name.rsplit(".",1)[-1].lower()
+        if suffix in {*MIME,"png","jpg","jpeg","webp","gif","mp3","wav","mp4","zip"} or media_type(content_type) in MIME.values() or media_type(content_type).startswith(("image/","audio/","video/")):
+            raise ToolException("Binary formats require create_document_artifact, authorized media, or computer_publish_file. Text cannot be labeled as binary.")
         data=content.encode("utf-8")
         if len(data)>256*1024:
-            return "Text generation limit exceeded."
+            raise ToolException("Text generation limit exceeded.")
         await check_authority()
         fid=uuid5(run_id,hashlib.sha256(data).hexdigest()+"\x00"+name+"\x00"+content_type)
         async with db_factory() as db:
@@ -268,16 +279,16 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None):
     @tool
     async def create_document_artifact(name: str, kind: str, specification: dict) -> str:
         """Create a real PDF, DOCX, XLSX or PPTX. For PDF/DOCX use title and paragraphs;
-        XLSX uses rows of scalar cells; PPTX uses slides with title and bullets.
+        XLSX uses rows of scalar cells and optional formulas mapping (e.g. {"A3":"=SUM(A1:A2)"}); PPTX uses slides with title and bullets.
         Output is deterministic, bounded and format-checked before delivery."""
         import asyncio
         from .artifact_formats import MIME, render_document
         if kind not in MIME or not name.lower().endswith("."+kind):
-            return "Filename must match the supported format (pdf/docx/xlsx/pptx)."
+            raise ToolException("Filename must match the supported format (pdf/docx/xlsx/pptx).")
         try:
             data=await asyncio.to_thread(render_document,kind,specification)
         except (ValueError, TypeError, UnicodeError, OverflowError):
-            return "Invalid or unsupported document specification."
+            raise ToolException("Invalid or unsupported document specification. Check the tool schema; do not repeat unchanged.")
         await check_authority()
         fid=uuid5(run_id,hashlib.sha256(data).hexdigest()+"\x00"+name+"\x00"+MIME[kind])
         async with db_factory() as db:
@@ -287,4 +298,6 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None):
                 raise RuntimeError("Artifact readback mismatch")
         return json.dumps(info)
 
+    for item in (create_text_artifact,create_document_artifact):
+        item.handle_tool_error=True
     return [inspect_attachment,create_text_artifact,create_document_artifact]

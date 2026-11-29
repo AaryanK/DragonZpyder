@@ -74,3 +74,14 @@ def test_s3_object_store_uses_conditional_put_bounded_read_and_private_keys():
             await s.read(key,31)
         await s.delete(key)
     asyncio.run(run())
+
+
+def test_workbook_formula_fixture_and_mislabeled_binary():
+    from agent_platform.artifact_formats import MIME, validate_generated_format, verify_workbook_fixture
+    raw=render_document("xlsx",{"rows":[[17],[18]],"formulas":{"A3":"=SUM(A1:A2)"}})
+    assert verify_workbook_fixture(raw,17) is True
+    assert verify_workbook_fixture(raw,18) is False
+    with pytest.raises(ValueError):
+        render_document("xlsx",{"rows":[[1]],"formulas":{"A2":"=WEBSERVICE(\"https://example.com\")"}})
+    with pytest.raises(Exception):
+        validate_generated_format("fixture.xlsx",MIME["xlsx"],b"not a spreadsheet")

@@ -8,11 +8,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from decimal import Decimal
+import logging
 from uuid import UUID
 
 from .budget_reservations import amount
 from .computer import ComputerScope, ScopedComputerTransport
-from .computer_run import ComputerRun, ComputerRunGrant
+from .computer_run import ComputerRun, ComputerRunGrant, ComputerAdmissionDenied
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -40,6 +43,27 @@ class ComputerAdmission:
         self.run_id=run_id
         self.policy=policy
 
+    async def reconcile_known_stale(self, transport):
+        # Only reconcile owner-scoped old uncertain VMs with a known ID.
+        # A timeout, missing ID or unsigned failure is never proof of destruction.
+        async with self.db_factory() as db:
+            rows = await db.fetch("""SELECT run_id,client_session_id,sandbox_id FROM dz_computer_allocations
+                WHERE owner_id=$1 AND state='uncertain' AND sandbox_id IS NOT NULL
+                AND updated_at < now()-interval '30 minutes' ORDER BY updated_at LIMIT 4""", self.scope.principal_id)
+        for row in rows:
+            scope = ComputerScope('personal',self.scope.principal_id,row['client_session_id'])
+            try:
+                result = await transport.destroy_authorized(row['sandbox_id'],scope=scope)
+                if result.get('destroyed') is not True:
+                    continue
+                async with self.db_factory() as db:
+                    await db.execute("""UPDATE dz_computer_allocations SET state='destroyed',updated_at=now()
+                        WHERE run_id=$1 AND owner_id=$2 AND state='uncertain' AND sandbox_id=$3""",
+                        row['run_id'],self.scope.principal_id,row['sandbox_id'])
+                log.info('DZ_COMPUTER_RECONCILED confirmed_destroy')
+            except Exception:
+                log.warning('DZ_COMPUTER_RECONCILIATION_UNCONFIRMED')
+
     async def reserve(self):
         # One global lock serializes both global and owner limits across
         # API replicas. This is an allocation path, not a per-token hot path.
@@ -49,9 +73,11 @@ class ComputerAdmission:
                                  "dragonzpyder-computer-admission-v1")
                 previous=await db.fetchrow("SELECT state FROM dz_computer_allocations WHERE run_id=$1",self.run_id)
                 if previous is not None:
-                    raise PermissionError("Computer allocation already reserved; reconcile before retry")
+                    raise ComputerAdmissionDenied("duplicate_allocation")
                 totals=await db.fetchrow("""SELECT
                     COUNT(*) FILTER (WHERE state IN ('reserved','active','uncertain')) AS active,
+                    COUNT(*) FILTER (WHERE owner_id=$1 AND state='uncertain') AS owner_uncertain,
+                    COUNT(*) FILTER (WHERE owner_id=$1 AND state='uncertain' AND sandbox_id IS NULL) AS owner_unknown_id,
                     COUNT(*) FILTER (WHERE owner_id=$1 AND state IN ('reserved','active','uncertain')) AS owner_active,
                     COALESCE(SUM(held_usd) FILTER (WHERE quota_day=(now() AT TIME ZONE 'UTC')::date
                         OR state IN ('reserved','active','uncertain')),0) AS exposure,
@@ -59,10 +85,19 @@ class ComputerAdmission:
                         (quota_day=(now() AT TIME ZONE 'UTC')::date OR state IN ('reserved','active','uncertain'))),0) AS owner_exposure
                     FROM dz_computer_allocations""",self.scope.principal_id)
                 hold=amount(self.policy.maximum_session_usd)
-                if (totals["active"]>=self.policy.global_active or totals["owner_active"]>=self.policy.owner_active
-                        or totals["exposure"]+hold>amount(self.policy.global_daily_usd)
-                        or totals["owner_exposure"]+hold>amount(self.policy.owner_daily_usd)):
-                    raise PermissionError("Sandbox allocation quota exhausted")
+                reason = None
+                if totals["owner_active"]>=self.policy.owner_active:
+                    reason = "owner_concurrency_exhausted"
+                elif totals["active"]>=self.policy.global_active:
+                    reason = "global_concurrency_exhausted"
+                elif totals["owner_exposure"]+hold>amount(self.policy.owner_daily_usd):
+                    reason = "owner_spend_reservation_exhausted"
+                elif totals["exposure"]+hold>amount(self.policy.global_daily_usd):
+                    reason = "global_spend_reservation_exhausted"
+                if reason:
+                    log.warning("DZ_COMPUTER_ADMISSION_DENIED reason=%s owner_active=%s global_active=%s owner_uncertain=%s owner_unknown_id=%s",
+                        reason,totals["owner_active"],totals["active"],totals["owner_uncertain"],totals["owner_unknown_id"])
+                    raise ComputerAdmissionDenied(reason)
                 await db.execute("""INSERT INTO dz_computer_allocations
                     (run_id,owner_id,client_session_id,held_usd,state)
                     VALUES($1,$2,$3,$4,'reserved')""",
