@@ -135,3 +135,16 @@ html .dz-center-shell :is(button,a,input):focus-visible {outline:2px solid var(-
 html .dz-center-section-header button {color:var(--center-accent);min-height:44px}
 html .dz-center-shell button:disabled {opacity:.5;cursor:not-allowed}
 @media(max-width:700px){html .dz-center-shell,html[data-workspace-theme] .dz-center-shell{border-radius:0}html .dz-center-rail{padding:10px 12px}html .dz-center-rail nav{margin-top:6px}html .dz-center-body{padding:16px 16px max(20px,env(safe-area-inset-bottom))}html .dz-center-row-actions{padding-left:0}}
+
+/* V3 capability surfaces: human-readable work and file rows, consistent scale. */
+html[data-workspace-theme] .dz-center-intro h2{font-size:clamp(25px,3vw,32px);letter-spacing:-.035em;font-weight:650}
+html[data-workspace-theme] .dz-center-intro p{font-size:14px;line-height:1.6}
+html[data-workspace-theme] .dz-center-row-body strong{font-size:14px;line-height:1.45;overflow-wrap:anywhere}
+html[data-workspace-theme] .dz-center-row-body small,html[data-workspace-theme] .dz-center-row-body p{font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+html[data-workspace-theme] .dz-center-row-body progress{display:block;width:100%;height:5px;margin:10px 0 6px;accent-color:var(--dz-shell-accent)}
+html[data-workspace-theme] .dz-center-row-actions button,html[data-workspace-theme] .dz-center-small-button{min-height:44px;font-size:13px}
+html[data-workspace-theme] .dz-library-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+html[data-workspace-theme] .dz-library-filters{display:flex;gap:4px;flex-wrap:wrap}
+html[data-workspace-theme] .dz-library-filters button{min-height:40px;padding:0 12px;border:1px solid transparent;background:transparent;color:var(--dz-shell-muted);border-radius:8px;cursor:pointer;font-size:13px}
+html[data-workspace-theme] .dz-library-filters button[aria-pressed="true"]{background:var(--dz-shell-raised);border-color:var(--dz-shell-line);color:var(--dz-shell-text)}
+@media(max-width:600px){html[data-workspace-theme] .dz-center-row{flex-wrap:wrap;gap:10px}html[data-workspace-theme] .dz-center-row-actions{width:100%;justify-content:flex-end}}

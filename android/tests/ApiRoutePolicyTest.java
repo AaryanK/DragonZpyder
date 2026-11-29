@@ -40,6 +40,15 @@ public final class ApiRoutePolicyTest {
         require(ApiRoutePolicy.route(true,"/dz/identity/v1/mobile/unknown/redeem")==null);
         require(ApiRoutePolicy.route(true,"/dz/identity/v1/mobile/google/%72edeem")==null);
         require(ApiRoutePolicy.route(true,"//evil.example/dz/identity/v1/mobile/google/redeem")==null);
+        String workflows="/dz/v2/personal/workflows";
+        require(workflows.equals(ApiRoutePolicy.route(true,workflows)));
+        String detail=workflows+"/00000000-0000-0000-0000-000000000001";
+        require(detail.equals(ApiRoutePolicy.route(true,detail)));
+        require((detail+"/cancel").equals(ApiRoutePolicy.route(true,detail+"/cancel")));
+        require(ApiRoutePolicy.route(true,detail+"/resume")==null);
+        require(ApiRoutePolicy.route(true,detail+"?x=1")==null);
+        require(ApiRoutePolicy.route(false,detail)==null);
+        require(!ApiRoutePolicy.nativePreauth(true,detail));
         System.out.println("Identity route contract passed");
     }
 }

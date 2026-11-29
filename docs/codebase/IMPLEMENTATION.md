@@ -188,6 +188,16 @@ Reuse model_usage_events and the existing Langfuse OTLP exporter. Internal model
 
 The trusted offline helper uses system Python without site startup, retains non-root UID/GID and inherited seccomp restrictions, and tests both application Python and shell. Signed bootstrap failures can preserve known VM IDs for destruction reconciliation. Existing unknown-ID or unverified monetary holds remain fail-closed. Admin activity distinguishes held reservation exposure from actual billing. Workflow preflight rejects invalid plans with fixed codes and permits one correction before dispatch; uncertain dispatch is not retried. Structured XLSX has a typed native tool; benchmark verifies numeric cells and formula. Media retains per-run bound and uses separate per-modality daily bounds; no change to provider hard-key caps. Known admission denials do not cause costly model escalation. Live native computer, media and durable workflow completion still require verification.
 
+### V3 work output foundation
+
+Conversation history filters intermediate AI tool-call messages and reads ready generated output metadata from committed owner-scoped request ledger rows; no download path is inferred from model text. Existing chat cancellation is exposed as a request, not a confirmed stop. Connection and Google rejection handling retain authentication and approval boundaries. No new flags.
+
+Native workflows are listed from the existing owner-scoped durable workflow table through GET `/v2/personal/workflows`; `NativeGoals.jsx` reads this and the existing detail/cancel routes, retaining legacy goal management separately. Exact future wake timestamps remain unavailable. No second scheduler introduced.
+
+The native Library uses GET `/v2/personal/files` with the existing authenticated download path. It does not expose inline active content or create another storage system. Settings use a separate signed-in layout width.
+
+Android V3 consumes the same owner-scoped workflow list/detail/cancel and file metadata as web. The native Compose inventory uses persisted states and phase counts rather than inferred wakes; the Java host still mediates authenticated API calls and platform file saving. No voice transport or orb changes.
+
 
 ## Launch readiness P0/P1 follow-up
 

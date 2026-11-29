@@ -105,3 +105,32 @@ def test_identity_session_independent_of_native_chat_gate(monkeypatch):
     assert result["native_chat_enabled"] is False
     assert result["voice_enabled"] is False
     resolver.assert_awaited_once()
+
+def test_history_filters_internal_messages_and_restores_owner_outputs(monkeypatch):
+    from agent_platform import runtime
+    cid,aid=uuid4(),uuid4()
+    class DB:
+        async def fetch(self,query,owner,conversation):
+            assert owner=="owner-a" and conversation==cid
+            assert "a.owner_id=r.owner_id" in query and "a.storage_state='ready'" in query
+            return [dict(id=aid,filename="report.pdf",content_type="application/pdf",
+                         byte_count=1234,sha256="a"*64,direction="generated")]
+    @asynccontextmanager
+    async def db():
+        yield DB()
+    monkeypatch.setattr(native,"_conversation_db",db)
+    monkeypatch.setattr(native,"_owner",AsyncMock(return_value="owner-a"))
+    monkeypatch.setattr(native,"_require_conversation",AsyncMock())
+    monkeypatch.setenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED","1")
+    rows=[SimpleNamespace(type="human",content="Create report"),
+          SimpleNamespace(type="ai",content="Working",tool_calls=[{"name":"create_document_artifact"}]),
+          SimpleNamespace(type="ai",content=""),
+          SimpleNamespace(type="ai",content="Report created.")]
+    agent=SimpleNamespace(aget_state=AsyncMock(return_value=SimpleNamespace(values={"messages":rows})))
+    monkeypatch.setattr(runtime,"build_agent",lambda *args:agent)
+    monkeypatch.setattr(runtime,"model_client",lambda:object())
+    request=SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(agent_runtime=SimpleNamespace(_checkpointer=object()))))
+    result=asyncio.run(native.messages(cid,request))
+    assert result["messages"]==[{"role":"user","content":"Create report"},{"role":"assistant","content":"Report created."}]
+    assert result["artifacts_available"] is True
+    assert result["artifacts"][0]["id"]==str(aid)

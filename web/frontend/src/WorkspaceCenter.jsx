@@ -111,7 +111,7 @@ export function WorkspaceCenter() {
   useEffect(() => {
     const show = event => {
       const requested = event.detail?.page;
-      setPage(pages.some(item => item.id === requested) ? requested : "connections");
+      setPage(requested==="library"&&window.dragonzpyderNativeMode?"library":pages.some(item => item.id === requested) ? requested : "connections");
       setOpen(true);
     };
     window.addEventListener("dragonzpyder:center-open", show);

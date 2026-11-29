@@ -100,4 +100,10 @@ The acceptance lab exports per-origin gateway observations and shows actual mode
 
 The acceptance lab adds a separate native shell family (3,000 total fixtures, 15 families), and uses typed spreadsheet generation without unnecessary VM opt-in for its supported XLSX fixture. Admin Product & harness shows current sandbox hold exposure, unknown-ID count and configured limits. This is reservation exposure, not provider billing.
 
+V3 foundation: `PersonalTemplate.jsx` and `web/app.js` expose compact tools, independent voice and request cancellation plus trusted output cards. `NativeMcpCenter.jsx` displays connection service errors without enabling or impersonating providers. UI remains backed by owner-scoped APIs.
+
+`NativeGoals.jsx` now renders native workflow activity from the owner-scoped list and existing phase receipts in addition to scheduled goals; a 15-second visible-view refresh does not dispatch work.
+
+`NativeMcpCenter.jsx` adds a read-only Library view (search, generated/uploaded filter, authenticated downloads). `WorkspaceCenter.jsx` routes native library navigation without introducing new backend storage.
+
 Test account storage shows owner file count and byte quota, paginated ready files, downloads and explicit selected generated-file deletion. No automatic cleanup; deleting a file removes binary readback while historical receipts remain. Persistent fixtures supply explicit schema fields and distinguish known failed scheduling from uncertain pending work. Admin Product & harness shows live image-key admission without generating images.

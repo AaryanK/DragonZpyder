@@ -341,7 +341,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             public void copy(String value){android.content.ClipboardManager cb=(android.content.ClipboardManager)getSystemService(Context.CLIPBOARD_SERVICE);cb.setPrimaryClip(android.content.ClipData.newPlainText("DragonZpyder",value));}
             public void speak(String value){if(speechReady)tts.speak(value,TextToSpeech.QUEUE_FLUSH,null,"response");else setStatus("Speech engine unavailable");}
         });
-        chatUi.setDraft(draft);chatUi.setModeLabel(meshMode?"AI Mesh":"Agent");chatUi.setModelLabel(model);chatUi.setAttachmentLabel(attachmentName);chatUi.setProfileInitial(profileInitial);chatUi.setProfileName(profileName);chatUi.setProfilePhoto(profilePhoto);chatUi.setBusy(busy);chatUi.setVoiceAvailable(api.supportsVoice());chatUi.setFilesAvailable(api.supportsFiles());chatUi.setGoalsAvailable(!api.isFirstParty()||api.supportsGoals());chatUi.setLegacyActionsAvailable(!api.isFirstParty());
+        chatUi.setDraft(draft);chatUi.setModeLabel(meshMode?"AI Mesh":"Agent");chatUi.setModelLabel(model);chatUi.setAttachmentLabel(attachmentName);chatUi.setProfileInitial(profileInitial);chatUi.setProfileName(profileName);chatUi.setProfilePhoto(profilePhoto);chatUi.setBusy(busy);chatUi.setVoiceAvailable(api.supportsVoice());chatUi.setFilesAvailable(api.supportsFiles());chatUi.setGoalsAvailable(true);chatUi.setLegacyActionsAvailable(!api.isFirstParty());
         for(String[] item:transcript)chatUi.append(item[0],item[1]);
         root.addView(chatUi.getView(),new LinearLayout.LayoutParams(-1,0,1));
         loadProfileIdentity();
@@ -457,11 +457,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(!signedIn||!api.supportsFiles()){setStatus("Shared file storage is not enabled for this session.");return;}
         submit("Loading files…",()->fileRepository.inventory(),r->{
             @SuppressWarnings("unchecked") List<JSONObject> valid=(List<JSONObject>)r;
-            if(valid.isEmpty()){alert().setTitle("Your files").setMessage("No files uploaded or generated yet.").setPositiveButton("Close",null).show();return;}
-            ArrayList<String> labels=new ArrayList<>();
-            for(JSONObject file:valid)labels.add(file.optString("filename")+" · "+Math.max(1,(file.optInt("size")+1023)/1024)+" KB");
-            alert().setTitle("Your files").setItems(labels.toArray(new String[0]),(d,i)->chooseFileDestination(valid.get(i))).setNegativeButton("Close",null).show();
+            showFileInventory(valid);
         },true);
+    }
+    private void showFileInventory(List<JSONObject> files){
+        NativeChatView.WorkInventory view=new NativeChatView.WorkInventory(this,dark,new JSONArray(files),false,value->{try{chooseFileDestination(new JSONObject(value));}catch(Exception invalid){setStatus("Invalid file receipt.");}});
+        AlertDialog dialog=alert().setTitle("Library").setView(view.getView()).setNegativeButton("Close",null).create();
+        view.setDismissAction(dialog::dismiss);dialog.show();
     }
     private void chooseFileDestination(JSONObject file){
         if(busy||!signedIn||!api.supportsFiles())return;
@@ -842,8 +844,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void open(String id){
         if(busy||id.isEmpty())return;
         submit("Loading chat…",()->api.call("/api/personal-agent/conversations/"+DragonApi.segment(id)+"/messages",null),r->{
-            meshMode=false;model="";modelAcceptsImages=false;attachment=null;attachmentName="";conversation=id;transcript.clear();if(chatUi!=null){chatUi.clearMessages();chatUi.setModeLabel("Agent");chatUi.setAttachmentLabel("");chatUi.setDraft("");}JSONArray rows=(JSONArray)r;
-            for(int i=0;i<rows.length();i++){JSONObject item=rows.optJSONObject(i);if(item!=null&&Arrays.asList("user","assistant").contains(item.optString("role")))append(item.optString("role"),item.optString("content"));}
+            meshMode=false;model="";modelAcceptsImages=false;attachment=null;attachmentName="";conversation=id;transcript.clear();if(chatUi!=null){chatUi.clearMessages();chatUi.setModeLabel("Agent");chatUi.setAttachmentLabel("");chatUi.setDraft("");}JSONArray rows=r instanceof JSONObject?((JSONObject)r).getJSONArray("messages"):(JSONArray)r;
+            for(int i=0;i<rows.length();i++){JSONObject item=rows.optJSONObject(i);if(item!=null&&Arrays.asList("user","assistant").contains(item.optString("role"))&&!item.optString("content").trim().isEmpty())append(item.optString("role"),item.optString("content"));}
+            if(r instanceof JSONObject)appendGeneratedFiles((JSONObject)r);
             applyRestoredDraft();
         },true);
     }
@@ -1018,6 +1021,35 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(!result.optBoolean("done",false)||"failed".equals(result.optString("status")))throw new Exception("Unable to read workflow record.");
         JSONObject payload=result.optJSONObject("result");if(payload==null)throw new Exception("Workflow response was incomplete.");JSONObject value=payload.optJSONObject("value");return value==null?payload:value;
     }
+    // Read native durable workflow records without inferring live execution or wake times.
+    private void showNativeActivity(){
+        if(!signedIn||busy)return;
+        submit("Loading activity…",()->api.call("/dz/v2/personal/workflows",null),r->{
+            JSONArray rows=((JSONObject)r).getJSONArray("workflows");
+            NativeChatView.WorkInventory view=new NativeChatView.WorkInventory(this,dark,rows,true,value->showNativeWorkflow(value));
+            AlertDialog dialog=alert().setTitle("Activity").setView(view.getView()).setPositiveButton("Refresh",(d,i)->showNativeActivity()).setNegativeButton("Close",null).setNeutralButton("Scheduled goals",(d,i)->{if(api.supportsGoals())showFirstPartyGoals();else setStatus("Scheduled goals are unavailable.");}).create();
+            view.setDismissAction(dialog::dismiss);dialog.show();
+        },true);
+    }
+    private void showNativeWorkflow(String id){
+        if(!signedIn||busy)return;
+        final String path="/dz/v2/personal/workflows/"+DragonApi.segment(id);
+        submit("Loading workflow receipts…",()->api.call(path,null),r->{
+            JSONObject data=(JSONObject)r;
+            if(!id.equals(data.optString("goal_id")))throw new Exception("Workflow response mismatch");
+            String state=data.optString("state");
+            StringBuilder details=new StringBuilder(NativeChatView.WorkInventory.stateLabel(state)).append("\n").append(data.optInt("completed_phases")).append(" of ").append(data.optInt("total_phases")).append(" phases recorded");
+            if(!data.isNull("blocked_reason")&&!data.optString("blocked_reason").isEmpty())details.append("\n").append(data.optString("blocked_reason"));
+            details.append(data.optBoolean("acceptance_verified")?"\nPhase acceptance checks passed":"\nPhase acceptance not confirmed");
+            details.append(data.optBoolean("objective_verified")?"\nObjective verified":"\nObjective not independently verified");
+            JSONArray receipts=data.getJSONArray("phase_receipts");ArrayList<JSONObject> outputs=new ArrayList<>();
+            for(int i=0;i<receipts.length();i++){JSONObject item=receipts.optJSONObject(i);if(item==null)continue;details.append("\n\n").append(item.optString("phase_id")).append(" · ").append(item.optString("created_at"));JSONObject report=item.optJSONObject("report");if(report!=null){details.append("\n").append(report.optString("answer"));JSONArray files=report.optJSONArray("artifacts");if(files!=null)for(int j=0;j<files.length();j++){JSONObject f=files.optJSONObject(j);if(f!=null&&AgentFileRepository.validReceipt(f))outputs.add(f);}}}
+            AlertDialog.Builder panel=alert().setTitle("Workflow details").setMessage(details.toString()).setPositiveButton("Refresh",(d,i)->showNativeWorkflow(id)).setNegativeButton("Close",null);
+            if(Arrays.asList("active","inflight","preparing").contains(state))panel.setNeutralButton("Stop workflow",(d,i)->alert().setTitle("Stop workflow?").setMessage("Completed actions and files are not undone.").setNegativeButton("Keep workflow",null).setPositiveButton("Confirm stop",(dd,j)->submit("Requesting cancellation…",()->api.call(path+"/cancel",new JSONObject()),result->{JSONObject cancelled=(JSONObject)result;if(!id.equals(cancelled.optString("goal_id"))||!cancelled.optBoolean("cancel_requested"))throw new Exception("Cancellation not confirmed");alert().setTitle("Workflow cancellation").setMessage("cancelled".equals(cancelled.optString("state"))?"Cancellation confirmed.":"Stop requested; execution has not yet settled.").setPositiveButton("View workflow",(ddd,k)->showNativeWorkflow(id)).show();},true)).show());
+            else if(!outputs.isEmpty())panel.setNeutralButton("Files",(d,i)->showFileInventory(outputs));
+            panel.show();
+        },true);
+    }
     private void showFirstPartyGoals(){
         submit("Loading persistent goals…",()->api.call("/dz/v2/personal/goals",null),r->{
             JSONArray goals=((JSONObject)r).optJSONArray("goals");if(goals==null)throw new Exception("Invalid goal catalog");
@@ -1043,7 +1075,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         },true);
     }
     private void showTasks(){
-        if(api.isFirstParty()){if(api.supportsGoals())showFirstPartyGoals();else setStatus("Persistent goals are not enabled for this session.");return;}
+        if(api.isFirstParty()){showNativeActivity();return;}
         submit("Loading Personal workflows…",()->{
             JSONObject catalog=(JSONObject)api.call("/api/personal-tools?query=workflow&limit=100",null);
             JSONArray rows=catalog.optJSONArray("tools");HashSet<String> ids=new HashSet<>();if(rows!=null)for(int i=0;i<rows.length();i++){JSONObject t=rows.optJSONObject(i);if(t!=null)ids.add(t.optString("id"));}
