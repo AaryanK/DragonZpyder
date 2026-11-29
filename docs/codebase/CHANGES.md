@@ -588,3 +588,22 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `web/frontend/src/admin.jsx`: Show per-case actual inference receipts, model mix and known costs; admin call-level table and export.
 - `api/tests/test_native_harness_extensions.py`: Regression test correlation boundaries and request owner separation.
 - `docs/codebase/FILE_INDEX.md`: Index new telemetry module.
+
+
+## 2026-11-29 — Execution reliability P0/P1
+
+- `apps/sandbox_runner/server.mjs`: Use system Python without site startup for trusted helper; retain privilege drop and offline filter; return nonce-bound bootstrap exit and known allocation ID only to authenticated control plane.
+- `apps/sandbox_runner/computer_tool.py`: Probe both system and application Python under inherited syscall filter and check bounded shell execution.
+- `api/agent_platform/computer.py`: Decode signed known-VM cleanup uncertainty and bootstrap exit codes.
+- `api/agent_platform/computer_run.py`: Preserve VM identity for cleanup, reconcile known stale allocations on concurrency or spend denial, expose fixed bootstrap exit.
+- `api/agent_platform/first_party_chat.py`: Return bootstrap exit metadata without VM ID.
+- `api/agent_platform/native_workflows.py`: Type pre-dispatch validation failures, validate artifact dependencies, allow at most one corrected plan and prevent replay of uncertain dispatch.
+- `api/agent_platform/artifacts.py`: Add typed spreadsheet generation with explicit numeric cells and formula map.
+- `api/agent_platform/media_tools.py`: Partition daily modality allowances to prevent image failures starving speech; retain per-run limit and remove denied modalities.
+- `api/agent_platform/harness.py`: Prefer native spreadsheet generation for supported documents and remove denied media tools.
+- `api/agent_platform/adaptive_routing.py`: Avoid expensive recovery escalation on known terminal admission denials.
+- `api/main.py`: Add bounded sandbox reservation aggregate and configured monetary limits to admin activity.
+- `web/frontend/src/admin.jsx`: Show reservation exposure; use explicit native spreadsheet schema and add 200 shell cases with required execution receipts.
+- `api/tests/test_harness_tool_acceptance.py`: Check bootstrap known-ID cleanup and no replay.
+- `api/tests/test_shared_artifacts.py`: Check typed spreadsheet schema and numeric cell verification.
+- `api/tests/test_native_harness_extensions.py`: Check typed workflow plan validation.
