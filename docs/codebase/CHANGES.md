@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-11-29 — V3 retired entrypoint regression correction
+
+- `web/tests/test_fastapi_web.py`: Assert HTTP 404 for both intentionally deleted legacy entrypoints and internal workspace service source paths; retain successful requests for supported static assets, compiled React pages, and existing proxy/security tests. The previous Web CI reported 43 passing tests and one stale `/app.js` HTTP 200 expectation. Fresh CI required; no application routing or Android code changed.
+
 ## 2026-11-29 — V3 shared React state and legacy chat entrypoint retirement
 
 - `web/frontend/src/runtime.jsx`: Add immutable workspace snapshots, SSR-safe subscription, controlled draft and explicit capability consent actions. No credentials persisted or authority inferred from UI.
