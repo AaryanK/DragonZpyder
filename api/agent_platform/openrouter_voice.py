@@ -258,7 +258,8 @@ async def voice_owner(request,session_id):
 def segments(answer):
     # Use only the committed canonical answer. Do not accept arbitrary speech
     # text from the client. Limit total speech; the complete answer stays in chat.
-    remaining=" ".join(answer.split())
+    from .voice_presentation import spoken_text
+    remaining=spoken_text(answer)
     out=[]
     for i in range(MAX_SEGMENTS):
         if not remaining:break
