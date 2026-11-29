@@ -1,3 +1,4 @@
+import {setTranscriptMesh} from "./frontend/src/PersonalTemplate.jsx";
 import { renderMarkdown } from "./frontend/src/markdown.js";
 import { formatImageWait, formatImageDuration } from "./image-progress.mjs";
 // AI Mesh is deliberately separate from the existing permissioned Operly Agent.
@@ -5,7 +6,7 @@ import { formatImageWait, formatImageDuration } from "./image-progress.mjs";
 const el=id=>document.getElementById(id);
 const switcher=el("mesh-switch"),controls=el("mesh-controls"),task=el("mesh-task"),model=el("mesh-model");
 const upload=el("mesh-upload"),fileLabel=el("mesh-file-label"),preview=el("mesh-attachments"),status=el("mesh-status");
-const field=el("message-input"),chat=el("messages"),empty=el("empty-state"),scroller=el("chat-main");
+const field=el("message-input"),chat=el("mesh-messages"),empty=el("empty-state"),scroller=el("chat-main");
 const send=el("send-button"),conversationList=el("conversation-list"),composer=el("composer");
 let enabled=false,loading=false,models=null,assets=[],payloadHistory=[],polling=false;
 const allTasks={chat:"Text & vision",image:"Create image",transcribe:"Transcribe audio",speech:"Create speech",video:"Create video"};
@@ -269,7 +270,7 @@ function clear(){
 function setActive(value,{preserveDraft=false}={}){
  const draft=preserveDraft?field.value:"";
  if(loading)return;
- enabled=Boolean(value);switcher.setAttribute("aria-pressed",String(enabled));switcher.innerHTML=enabled?"<span>✦</span> AI Mesh":"<span>✦</span> Agent";
+ enabled=Boolean(value);setTranscriptMesh(enabled);chat.hidden=!enabled;switcher.setAttribute("aria-pressed",String(enabled));switcher.innerHTML=enabled?"<span>✦</span> AI Mesh":"<span>✦</span> Agent";
  controls.hidden=!enabled;
  if(enabled){
    // Distinct conversational state from Operly Agent; switching starts a clean view.
