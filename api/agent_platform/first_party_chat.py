@@ -890,6 +890,7 @@ async def _run_checkpointed_turn(agent, prompt, config, db, user, request_id, em
                 "INFERENCE_LIMIT_REACHED": "inference_limit_reached",
                 "INFERENCE_OUTPUT_LIMIT_REACHED": "inference_output_limit_reached",
                 "INFERENCE_TOOL_SELECTION_REJECTED": "inference_tool_selection_rejected",
+                "INFERENCE_PROVIDER_UNAVAILABLE": "inference_provider_unavailable",
             }.get(inference_failure_code(error))
         if reason is None:
             raise HTTPException(503, "DragonZpyder agent execution unavailable; outcome unconfirmed") from None
@@ -1130,29 +1131,53 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         report["answer"]="Native computer execution was blocked or could not be confirmed ("+computer_run.failure_code+"). Any completed output is listed separately; do not treat this as successful execution."
         if emit is not None:
             emit({"type":"reset"})
+    from .execution_contract import (
+        explicit_artifact_requirements, artifact_matches, artifact_delivery_evidence,
+    )
+    requirements = explicit_artifact_requirements(payload.message)
+    verified_outputs = []
     generated = []
     if artifact_tools:
         async with _conversation_db() as db:
             files = await db.fetch("SELECT id,filename,content_type,byte_count,sha256,direction FROM dz_agent_artifacts WHERE owner_id=$1 AND run_id=$2 AND direction=\'generated\' AND storage_state='ready' ORDER BY created_at",user,artifact_run)
             generated = [artifacts.metadata(row) for row in files]
-            if emit is not None and generated:
-                # Final bounded readback runs before the response is committed.
-                # A format or integrity check is not semantic acceptance.
+            if (requirements or emit is not None) and generated:
+                # Shared readback for the delivery contract and public events.
                 try:
-                    async with asyncio.timeout(8):
-                        for item in generated[:100]:
+                    async with asyncio.timeout(10):
+                        for info in generated[:100]:
+                            required = any(artifact_matches(req, info) for req in requirements)
+                            if not required and emit is None:
+                                continue
                             try:
-                                await artifacts.get(db, owner=user, file_id=UUID(item["id"]))
+                                checked, _ = await artifacts.get(db, owner=user, file_id=UUID(info["id"]))
+                                valid = checked == info
                             except Exception:
-                                item["integrity_verified"] = False
-                                emit({"type":"artifact_status","id":item["id"],"status":"readback_unconfirmed"})
-                            else:
-                                item["integrity_verified"] = True
-                                emit({"type":"artifact_status","artifact":item,"status":"integrity_verified"})
+                                valid = False
+                            if valid and required:
+                                verified_outputs.append(checked)
+                            info["integrity_verified"] = valid
+                            if emit is not None:
+                                if valid:
+                                    emit({"type":"artifact_status","artifact":info,"status":"integrity_verified"})
+                                else:
+                                    emit({"type":"artifact_status","id":info["id"],"status":"readback_unconfirmed"})
                 except TimeoutError:
                     pass
+    delivery = artifact_delivery_evidence(requirements, verified_outputs)
+    if delivery["missing"] and report["status"] == "completed":
+        report["status"] = "incomplete"
+        report["termination_reason"] = "artifact_requirements_unmet"
+        missing = ", ".join(req.get("filename", req.get("format", "file"))
+                            for req in delivery["missing"])
+        report["answer"] = ("Requested downloadable output was not fully verified. "
+                            "Missing or unconfirmed: " + missing +
+                            ". Any published files are listed separately.")
+        if emit is not None:
+            emit({"type":"reset"})
     return {
         "artifacts": generated,
+        "artifact_delivery": delivery,
         "workflow":workflow,
         "computer_cleanup_confirmed": computer_run.cleanup_confirmed if computer_run else None,
         "computer_failure_code": computer_run.failure_code if computer_run else None,
