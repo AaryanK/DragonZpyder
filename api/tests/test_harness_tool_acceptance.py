@@ -711,7 +711,7 @@ def test_real_graph_reads_only_search_granted_source(monkeypatch):
     monkeypatch.setenv("DRAGONZPYDER_AGENT_QUICKJS_ENABLED","0")
     url="https://example.org/source"
     calls=[]
-    async def search(query,**kwargs):return {"results":[{"url":url,"title":"Synthetic source"}]}
+    async def search(query,**kwargs):return {"results":[{"url":url,"title":"Synthetic evidence source"}]}
     async def fetch(value):calls.append(value);return {"ok":True,"url":value,"text":"Synthetic fact 391"}
     monkeypatch.setattr(w,"search_sources",search);monkeypatch.setattr(w,"fetch_source",fetch)
     model=ToolScript(responses=[scripted_call("web_search",{"query":"synthetic evidence"}),scripted_call("web_fetch",{"url":url}),AIMessage(content="The source reports 391.")])
