@@ -26,8 +26,11 @@ async function nativeRequest(path, options = {}) {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw Error(
+    res.status===404?"Connected apps are not available on this deployment yet. Core chat is still available.":
+    res.status===401?"Your session expired. Sign in again to manage connected apps.":
+    res.status===503?"Connected apps are temporarily unavailable. Try refreshing.":
     typeof data.detail === "string" ? data.detail
-      : data.detail?.message || "MCP request was rejected (" + res.status + ")"
+      : data.detail?.message || "Connection request failed (" + res.status + ")"
   );
   return data;
 }
@@ -71,6 +74,7 @@ export function NativeMcpCenter({ onClose, page = "connections" }) {
         return checked;
       });
     } catch (e) {
+      setProviders([]);setConnections([]);setSelection([]);broadcast([]);
       setError(e.message || "Could not read DragonZpyder connections.");
     } finally { setBusy(false); }
   }, []);
@@ -122,15 +126,14 @@ export function NativeMcpCenter({ onClose, page = "connections" }) {
       <div className="dz-center-content">
         <header className="dz-center-top"><strong>{activePage==="tasks"?"Tasks & goals":"Connections & tools"}</strong><button type="button" onClick={onClose} aria-label="Close capability center"><UiIcon name="close"/> Close</button></header>
         <div className="dz-center-body">
-          {activePage==="tasks"?<NativeGoals/>:<div className="dz-center-stack"><div className="dz-center-intro"><h2>Connections</h2><p>DragonZpyder owns this Agent session. Connect providers individually,
-            then choose which accounts the Agent may use for this conversation.</p></div>
+          {activePage==="tasks"?<NativeGoals/>:<div className="dz-center-stack"><div className="dz-center-intro"><h2>Connected apps</h2><p>Connect an app, then choose which accounts DragonZpyder may use in this conversation.</p></div>
           {error && <div className="dz-center-error" role="alert">{error}</div>}
           {success && <p role="status">{success}</p>}
           {!["connections","tasks"].includes(page) && <p>Other legacy workspace controls are not
             available in first-party mode. Business operations remain inside
             the linked provider's explicit MCP permissions.</p>}
           <div className="dz-center-section-header">
-            <h3>Your authorized MCP accounts</h3>
+            <h3>Your accounts</h3>
             <button type="button" disabled={busy} onClick={() => void refresh()}>Refresh</button>
           </div>
           {busy&&<p role="status">Checking connections…</p>}{!busy&&!error&&connections.length === 0 && <p>No connected MCP accounts. You can still

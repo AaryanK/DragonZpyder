@@ -187,3 +187,7 @@ Reuse model_usage_events and the existing Langfuse OTLP exporter. Internal model
 ## Execution reliability P0/P1
 
 The trusted offline helper uses system Python without site startup, retains non-root UID/GID and inherited seccomp restrictions, and tests both application Python and shell. Signed bootstrap failures can preserve known VM IDs for destruction reconciliation. Existing unknown-ID or unverified monetary holds remain fail-closed. Admin activity distinguishes held reservation exposure from actual billing. Workflow preflight rejects invalid plans with fixed codes and permits one correction before dispatch; uncertain dispatch is not retried. Structured XLSX has a typed native tool; benchmark verifies numeric cells and formula. Media retains per-run bound and uses separate per-modality daily bounds; no change to provider hard-key caps. Known admission denials do not cause costly model escalation. Live native computer, media and durable workflow completion still require verification.
+
+### V3 work output foundation
+
+Conversation history filters intermediate AI tool-call messages and reads ready generated output metadata from committed owner-scoped request ledger rows; no download path is inferred from model text. Existing chat cancellation is exposed as a request, not a confirmed stop. Connection and Google rejection handling retain authentication and approval boundaries. No new flags.

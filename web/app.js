@@ -40,7 +40,15 @@ const messageInput = $("message-input");
 const sendButton = $("send-button");
 const computerConsent = $("native-computer-consent");
 const mediaConsent=$("native-media-consent"),durableConsent=$("native-durable-consent");
-function clearCapabilityConsent(){for(const item of [computerConsent,mediaConsent,durableConsent])if(item)item.checked=false;}
+function syncToolMenu(){
+  const menu=$("dz-tools-menu");if(!menu)return;
+  const items=[computerConsent,mediaConsent,durableConsent].filter(x=>x&&!x.closest("label").hidden);
+  menu.hidden=!state.firstParty||!state.session||state.archiveSelected||!items.length;
+  const n=items.filter(x=>x.checked).length;
+  $("dz-tools-label").textContent=n?"Tools · "+n:"Tools";
+  if(menu.hidden)menu.open=false;
+}
+function clearCapabilityConsent(){for(const item of [computerConsent,mediaConsent,durableConsent])if(item)item.checked=false;const menu=$("dz-tools-menu");if(menu)menu.open=false;syncToolMenu();}
 const statusDot = $("status-dot");
 const statusText = $("status-text");
 const approvalCount = $("approval-count");
@@ -607,7 +615,13 @@ async function openConversation(id, { archived = false } = {}) {
     const history = state.firstParty ? rows.messages : rows;
     for (const row of Array.isArray(history) ? history : []) {
       if (row.role !== "user" && row.role !== "assistant") continue;
-      appendMessage(row.role === "user" ? "user" : "assistant", row.content || "", { restoring: true });
+      if(typeof row.content!=="string"||!row.content.trim())continue;
+      appendMessage(row.role === "user" ? "user" : "assistant", row.content, { restoring: true });
+    }
+    if(state.firstParty&&Array.isArray(rows.artifacts)&&rows.artifacts.length){
+      const outputs=document.createElement("section");outputs.className="dz-conversation-outputs";
+      const heading=document.createElement("h3");heading.textContent="Files from this conversation";
+      outputs.append(heading);appendGeneratedFiles(outputs,rows.artifacts);messages.append(outputs);
     }
     renderConversations();
     scrollToBottom(true);
@@ -687,11 +701,20 @@ function appendGeneratedFiles(parent,files){
   for(const info of files.slice(0,100)){
     if(!info||typeof info.id!=="string"||!/^[a-f0-9-]{36}$/.test(info.id)||
        typeof info.filename!=="string")continue;
-    const item=document.createElement("div");item.className="message-meta";
-    const link=document.createElement("a");
+    const item=document.createElement("div");item.className="dz-artifact-card";
+    const kind=document.createElement("span");kind.className="dz-artifact-kind";
+    const ext=info.filename.split(".").pop().toLowerCase();
+    kind.textContent=/^[a-z0-9]{1,5}$/.test(ext)?ext.toUpperCase():"FILE";
+    const details=document.createElement("div");details.className="dz-artifact-details";
+    const name=document.createElement("strong");name.textContent=info.filename;
+    const size=document.createElement("small");
+    const bytes=Number.isSafeInteger(info.size)&&info.size>=0?info.size:null;
+    size.textContent=bytes===null?"Generated file":bytes<1024?bytes+" B":bytes<1048576?(bytes/1024).toFixed(1)+" KB":(bytes/1048576).toFixed(1)+" MB";
+    details.append(name,size);
+    const link=document.createElement("a");link.className="dz-artifact-download";
     link.href="/dz/v2/personal/files/"+encodeURIComponent(info.id);
-    link.textContent="Download "+info.filename;link.download=info.filename;
-    item.append(link);parent.append(item);
+    link.textContent="Download";link.setAttribute("aria-label","Download "+info.filename);link.download=info.filename;
+    item.append(kind,details,link);parent.append(item);
   }
 }
 
@@ -803,6 +826,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
   const requestId = crypto.randomUUID();
   state.lastRequestId = requestId;
   syncHarnessRequestControls();
+  syncComposerAction();
 
   try {
     let preview="";
@@ -1240,14 +1264,16 @@ function syncHarnessRequestControls() {
   const check = $("native-harness-request-status"), cancel = $("native-harness-cancel");
   if(check) check.disabled = !ledger;
   if(cancel) cancel.disabled = !ledger || !state.sending;
+  const stop=$("dz-stop-request");if(stop){stop.hidden=!ledger||!state.sending;stop.disabled=!ledger||!state.sending;}
 }
 function renderHarnessTests() {
   const panel = $("native-harness-tests"), list = $("native-harness-catalog");
   if (!panel || !list) return;
-  panel.hidden = !state.firstParty || !state.session;
+  panel.hidden = true; // Engineering presets belong in /tests.
   for (const [control,key] of [[computerConsent,"computer_enabled"],[mediaConsent,"media_enabled"],[durableConsent,"durable_workflows_enabled"]]) {
     if(control) { const available = state.nativeCapabilities[key] === true; control.closest("label").hidden = !available; if(!available) control.checked=false; }
   }
+  syncToolMenu();
   list.replaceChildren();
   for (const [label,key,prompt,consent] of harnessTests) {
     const available = state.nativeCapabilities[key] === true;
@@ -1286,7 +1312,8 @@ async function inspectHarnessRequest(cancel=false){
     const result=await api("/dz/v2/personal/requests/"+encodeURIComponent(id)+(cancel?"/cancel":""),cancel?{method:"POST"}:{csrf:false});
     if(state.lastRequestId!==id || !state.session)return;
     out.textContent="Request "+id+": "+String(result.status||"unknown")+(result.cancel_requested?" — cancellation requested":"");
-  }catch(error){if(state.lastRequestId===id&&state.session)out.textContent=error.message||"Request status unavailable";}
+    if(cancel)showToast(result.cancel_requested?"Stop requested. Waiting for execution to settle.":"Request is no longer cancellable.");
+  }catch(error){if(state.lastRequestId===id&&state.session){out.textContent=error.message||"Request status unavailable";if(cancel)showToast("Stop could not be confirmed. Check request status.");}}
 }
 $("native-harness-request-status")?.addEventListener("click",()=>inspectHarnessRequest());
 $("native-harness-cancel")?.addEventListener("click",()=>{if(state.sending)inspectHarnessRequest(true);});
@@ -1298,11 +1325,14 @@ function syncComposerAction() {
     Boolean(window.dragonzpyderMesh?.hasAttachments?.()) || state.agentFiles.length>0;
   const voice = $("companion-open");
   const available = Boolean(state.session) && (!state.firstParty || state.session.voiceEnabled === true);
-  voice.hidden = !available || pending || state.archiveSelected;
+  syncToolMenu();
+  voice.hidden = !available || state.archiveSelected;
   voice.disabled = !available || state.archiveSelected || state.sending || Boolean(window.dragonzpyderMesh?.isBusy?.());
-  sendButton.hidden = state.archiveSelected || !pending;
+  sendButton.hidden = state.archiveSelected || !pending || (state.sending&&state.firstParty&&state.nativeCapabilities.request_ledger_enabled===true);
   sendButton.disabled = state.archiveSelected || state.sending || (state.firstParty && state.session?.nativeChatEnabled === false);
 }
+$("dz-stop-request")?.addEventListener("click",()=>{if(state.sending)void inspectHarnessRequest(true);});
+for(const item of [computerConsent,mediaConsent,durableConsent])item?.addEventListener("change",syncToolMenu);
 window.dragonzpyderComposerSync = syncComposerAction;
 // UI visibility is advisory; native API independently verifies owner, CSRF,
 // provider allowance and feature gate. Keyboard shortcuts use the same check.

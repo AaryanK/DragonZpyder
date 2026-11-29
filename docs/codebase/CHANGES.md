@@ -609,3 +609,14 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `api/tests/test_native_harness_extensions.py`: Check typed workflow plan validation.
 
 - `.github/workflows/scoped-sandbox-runner.yml`: Provision the production application interpreter path in CI, so the mandatory two-interpreter offline probe tests both interpreters rather than failing because the test fixture is absent.
+
+## 2026-11-29 — V3 screenshot-driven work-output foundation
+
+- `api/agent_platform/first_party_chat.py`: Filters checkpoint tool-call/empty AI messages; restores actual ready artifacts referenced by committed owner-scoped ledger rows. CI and production acceptance pending.
+- `web/app.js`: Renders artifact cards and restored conversation outputs; hides diagnostic presets; compact tools; independent voice; visible cancellation request. CI and production acceptance pending.
+- `web/frontend/src/PersonalTemplate.jsx`: Compact composer controls and consistent account menu copy; original voice artwork preserved. CI and production acceptance pending.
+- `web/ui-v1.css`: Responsive artifact and tools styling with explicit hidden states. CI and production acceptance pending.
+- `web/frontend/src/NativeMcpCenter.jsx`: Distinguishes disabled/expired/unavailable connections and clears stale selection on failure; no gate changes. CI and production acceptance pending.
+- `web/account.js`: Invalidates consumed Google challenge, exposes signup retry and rejects stale render callbacks; no identity rule changes. CI and production acceptance pending.
+- `web/frontend/tests/native-routing.spec.js`: Browser regression for restored outputs and blank rows. CI and production acceptance pending.
+- `api/tests/test_first_party_chat.py`: Mocked owner-scoped history and artifact metadata regression. CI and production acceptance pending.
