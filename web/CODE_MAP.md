@@ -18,7 +18,6 @@ Start at [CODEBASE.md](../CODEBASE.md), [file inventory](../docs/codebase/FILE_I
 | [`Procfile`](Procfile) | Navigation hint: Procfile; source behavior not independently reviewed. | Indexed |
 | [`README.md`](README.md) | Documentation: README; check date and canonical status. | Indexed |
 | [`account.css`](account.css) | Stylesheet: account; inspect selectors and importing page. | Indexed |
-| [`account.js`](account.js) | Navigation hint: account; source behavior not independently reviewed. | Indexed |
 | [`app.css`](app.css) | Stylesheet: app; inspect selectors and importing page. | Indexed |
 | [`app.js`](app.js) | Transitional Personal chat controller: sessions, conversations, request sending, approval UI and runtime status. | Reviewed |
 | [`chat.html`](chat.html) | Navigation hint: chat; source behavior not independently reviewed. | Indexed |
