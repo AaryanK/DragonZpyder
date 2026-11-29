@@ -697,7 +697,7 @@ async def execute_phase(goal_id,app_state):
     from . import artifacts
     from .runtime import model_client,summarize_agent_result
     from .runtime import build_agent
-    from .execution_contract import exact_turn_state
+    from .execution_contract import exact_turn_state, graph_superstep_limit
     from .personal_bridge import personal_thread
     from .adaptive_routing import routed_model
     async with _conversation_db() as db:
@@ -804,7 +804,7 @@ async def execute_phase(goal_id,app_state):
             from .run_telemetry import RunTelemetry
             run_telemetry=RunTelemetry()
             config={"configurable":{"thread_id":personal_thread(owner,str(run_id))},
-                    "recursion_limit":128,"callbacks":[run_telemetry]}
+                    "recursion_limit":graph_superstep_limit(),"callbacks":[run_telemetry]}
             runtime=getattr(app_state,"agent_runtime",None)
             if runtime is None or runtime._checkpointer is None:
                 return await stop("checkpoint_service_unavailable")
