@@ -38,9 +38,8 @@ function HomePage() {
 function CompatibilityAdapters({ page }) {
   useEffect(() => {
     applyUiPreferences(readUiPreferences());
-    // Auth, chat, approvals, voice and Mesh still have carefully permissioned
-    // imperative controllers. Initialise only AFTER the JSX page has mounted,
-    // then migrate each feature to dedicated hooks/components in later changes.
+    // Account authentication is owned by React. Remaining chat, approvals,
+    // voice and Mesh adapters initialise after the workspace mounts.
     const initialise = async () => {
       if (page === "app") {
         await import("../../app.js");
@@ -48,8 +47,6 @@ function CompatibilityAdapters({ page }) {
         await import("../../dictation.js");
         await import("../../mesh.js");
         await import("../../mesh-picker.js");
-      } else if (page === "account") {
-        await import("../../account.js");
       }
     };
     initialise().catch(error => console.error("DragonZpyder initialisation failed", error));
