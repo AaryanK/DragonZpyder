@@ -1051,3 +1051,6 @@ html[data-workspace-theme] .dz-tools-popover .native-consent:not([hidden]){displ
 html[data-workspace-theme] .dz-tools-popover .native-consent[hidden]{display:none!important}
 html[data-workspace-theme] .dz-tools-popover input{accent-color:var(--dz-shell-accent)}
 @media(max-width:480px){html[data-workspace-theme] .composer-voice span:last-child{display:none}html[data-workspace-theme] .composer-toolbar{gap:4px}html[data-workspace-theme] .dz-artifact-card{gap:8px;padding:9px}}
+
+/* V3 execution status: indeterminate until real evidence arrives. */
+.dz-live-execution{border:1px solid currentColor;border-color:var(--dz-shell-line,#8885);border-radius:14px;padding:14px;margin:8px 0 14px;min-width:0;display:grid;gap:9px}.dz-live-execution>strong{font-size:14px}.dz-execution-status{font-size:12px;opacity:.8;margin:0}.dz-live-execution progress{width:100%;height:8px;accent-color:#f45612}.dz-execution-row,.dz-execution-tools li{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;padding:6px 0;font-size:13px;overflow-wrap:anywhere}.dz-execution-row small,.dz-execution-tools small{font-size:11px;opacity:.85}.dz-execution-tools{list-style:none;padding:8px 0 0;margin:0;border-top:1px solid var(--dz-shell-line,#8885)}.dz-live-execution [hidden]{display:none!important}.dz-live-execution .dz-artifact-card{margin:0}
