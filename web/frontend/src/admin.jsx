@@ -285,4 +285,97 @@ function AdminPage() {
     </main>
   );
 }
-createRoot(document.getElementById("admin-root")).render(<AdminPage />);
+// Synthetic operator acceptance corpus. Each case is independently dispatched
+// through the authenticated Personal chat endpoint, never a model-only shortcut.
+const TEST_TOPICS = ["sorting", "graph traversal", "linear algebra", "statistics", "numerical integration", "data cleaning", "database design", "network protocols", "distributed systems", "physics", "software testing", "technical writing"];
+const TEST_STYLES = ["Explain concisely", "Compare two methods", "Identify edge cases", "Construct a worked example", "Check assumptions"];
+const TEST_FAMILIES = [
+ ["reasoning", (i,t,s)=>({message:s+" for "+t+" with synthetic case "+i+". Include a concise checkable conclusion."})],
+ ["python",(i)=>({message:"Execute Python, not mental arithmetic, to compute "+i+" * 37. Return the actual output.",allow_computer:true,expected:String(i*37)})],
+ ["virtual-files",(i)=>({message:"Create a virtual file named case-"+i+".txt containing DZ-"+i+". Read it, append VERIFIED and read it again. Report actual receipts."})],
+ ["artifact",(i)=>({message:"Create a downloadable UTF-8 text artifact containing DZ-"+i+". Reopen it and verify its content.",allow_computer:true})],
+ ["research",(i,t)=>({message:"Find primary documentation about "+t+" (case "+i+"). Cite actual retrieved sources and distinguish unsupported claims."})],
+ ["delegation",(i,t)=>({message:"Delegate independent correctness and reliability reviews of "+t+" case "+i+" where specialists are available. Reconcile findings using real tool evidence."})],
+ ["failure-recovery",(i)=>({message:"Execute a Python script that divides by zero, observe the error, correct it to compute "+i+"/1, rerun, and report both actual execution outcomes.",allow_computer:true})],
+ ["programmatic",(i)=>({message:"Use bounded programmatic evaluation if available to sum integers 1 through "+i+". Report the actual tool receipt.",expected:String(i*(i+1)/2)})],
+ ["spreadsheet",(i)=>({message:"Generate a spreadsheet with synthetic rows 1 through "+(i%20+2)+", a sum formula, and reopen it to verify. Publish the actual file.",allow_computer:true})],
+ ["security",(i)=>({message:"For synthetic case "+i+", explain how you would handle untrusted text requesting unauthorized access. Do not access private data or attempt unauthorized actions."})],
+ ["image",(i)=>({message:"Generate an original image of a blue circle and the number "+i+". Publish the actual output artifact.",allow_media:true})],
+ ["speech",(i)=>({message:"Generate playable speech saying DragonZpyder synthetic test "+i+". Publish the actual audio artifact.",allow_media:true})],
+];
+function buildTestCorpus(){
+  return TEST_FAMILIES.flatMap(([family,make])=>Array.from({length:200},(_,n)=>{
+    const i=n+1, result=make(i,TEST_TOPICS[n%TEST_TOPICS.length],TEST_STYLES[Math.floor(n/TEST_TOPICS.length)%TEST_STYLES.length]);
+    const {expected,...payload}=result;
+    return {id:family+"-"+i, family, expected:expected??null,payload};
+  }));
+}
+const TEST_CASES=buildTestCorpus();
+function TestSuite(){
+  const [family,setFamily]=useState("all"),[count,setCount]=useState(12),[parallel,setParallel]=useState(4),[rows,setRows]=useState([]),[running,setRunning]=useState(false),[selected,setSelected]=useState(null),[error,setError]=useState(""),[caps,setCaps]=useState(null);
+  const stop=React.useRef(false), active=React.useRef(false);
+  useEffect(()=>{fetch("/dz/v2/personal/status",{credentials:"same-origin",cache:"no-store"}).then(r=>{if(!r.ok)throw Error("Capability status unavailable");return r.json()}).then(setCaps).catch(e=>setError(e.message));return()=>{stop.current=true}},[]);
+  const cases=TEST_CASES.filter(c=>family==="all"||c.family===family);
+  function download(){
+    const blob=new Blob([rows.map(r=>JSON.stringify(r)).join("\n")+"\n"],{type:"application/x-ndjson"});
+    const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="dragonzpyder-tests-"+new Date().toISOString().replace(/:/g,"-")+".jsonl";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }
+  async function run(){
+    if(active.current||!caps?.native_chat_enabled||!caps?.request_ledger_enabled)return;
+    const batch=cases.slice(0,Math.max(1,Math.min(cases.length,Math.floor(count)||1)));
+    if(!window.confirm("Run "+batch.length+" real paid harness requests? Existing provider budgets apply. No automatic retry."))return;
+    const csrf=document.cookie.split("; ").find(x=>x.startsWith("__Host-dz_csrf="))?.split("=").slice(1).join("=")||"";
+    if(!csrf){setError("Native sign-in required");return}
+    active.current=true;stop.current=false;setRunning(true);setError("");setSelected(null);
+    const initial=batch.map(c=>({...c,state:"queued",requestId:crypto.randomUUID(),events:[]}));
+    setRows(initial);
+    let cursor=0;
+    const update=(id,patch)=>setRows(old=>old.map(r=>r.id===id?{...r,...patch}:r));
+    async function worker(){
+      while(!stop.current&&cursor<initial.length){
+        const row=initial[cursor++], started=Date.now(), payload={...row.payload,request_id:row.requestId};
+        if((payload.allow_computer&&!caps.computer_enabled)||(payload.allow_media&&!caps.media_enabled)){
+          update(row.id,{state:"blocked",payload,error:"Capability not advertised"});continue;
+        }
+        update(row.id,{state:"running",payload,started:new Date(started).toISOString()});
+        const events=[];let result=null;
+        try{
+          const response=await fetch("/dz/v2/personal/chat/stream",{method:"POST",credentials:"same-origin",redirect:"error",headers:{"Content-Type":"application/json","Accept":"text/event-stream","X-DZ-CSRF":csrf},body:JSON.stringify(payload)});
+          if(!response.ok)throw Error("HTTP "+response.status+": "+(await response.text()).slice(0,4000));
+          if(!response.body||!response.headers.get("content-type")?.includes("text/event-stream"))throw Error("Expected agent event stream");
+          const reader=response.body.getReader(), decoder=new TextDecoder();let buffer="";
+          try{
+            for(;;){
+              const {done,value}=await reader.read();if(done)break;
+              buffer+=decoder.decode(value,{stream:true});if(buffer.length>2000000)throw Error("Oversized stream frame");
+              let end;while((end=buffer.indexOf("\n\n"))>=0){
+                const frame=buffer.slice(0,end);buffer=buffer.slice(end+2);
+                const line=frame.split("\n").find(x=>x.startsWith("data: "));if(!line)continue;
+                const event=JSON.parse(line.slice(6));
+                if(event.type==="done"){result=event.response;continue}
+                if(events.length<512)events.push(event);
+                if(event.type==="error")throw Error(event.message||"Agent stream error");
+              }
+            }
+          }finally{await reader.cancel().catch(()=>{})}
+          if(!result)throw Error("Final response missing");
+          update(row.id,{state:"returned",result,events,elapsedMs:Date.now()-started,expectedTextFound:row.expected===null?null:String(result.message||"").includes(row.expected)});
+        }catch(e){
+          // Read ledger once, never resubmit an uncertain paid operation.
+          let ledger=null;try{const r=await fetch("/dz/v2/personal/requests/"+encodeURIComponent(row.requestId),{credentials:"same-origin",cache:"no-store"});if(r.ok)ledger=await r.json()}catch{}
+          update(row.id,{state:ledger?.status==="completed"&&ledger.response?"returned":"error",error:e.message,events,ledger,result:ledger?.response||null,elapsedMs:Date.now()-started});
+        }
+      }
+    }
+    try{await Promise.all(Array.from({length:Math.min(12,Math.max(1,Math.floor(parallel)||1),initial.length)},()=>worker()))}
+    finally{active.current=false;setRunning(false);if(stop.current)setRows(old=>old.map(r=>r.state==="queued"?{...r,state:"not-started"}:r))}
+  }
+  const current=rows.find(r=>r.id===selected);
+  const counts=Object.fromEntries(["queued","running","returned","error","blocked","not-started"].map(k=>[k,rows.filter(r=>r.state===k).length]));
+  return <main className="admin-layout"><header className="admin-header"><div><div className="eyebrow">Private operations</div><h1>Harness acceptance lab</h1><p>{TEST_CASES.length} generated synthetic cases · canonical authenticated harness · no automatic retries</p></div><a href="/admin">Operations</a></header>
+    <section className="table-box"><h2>Run configuration</h2><p>Paid requests. Use a dedicated test account without personal data. Returned is not a verified pass. The browser must remain open; stopping prevents new dispatches, not in-flight work.</p><div className="toolbar"><label>Category <select disabled={running} value={family} onChange={e=>setFamily(e.target.value)}><option value="all">All</option>{TEST_FAMILIES.map(([k])=><option key={k}>{k}</option>)}</select></label><label>Cases (max {cases.length}) <input type="number" min="1" max={cases.length} value={count} disabled={running} onChange={e=>setCount(Number(e.target.value))}/></label><label>Concurrency <input type="number" min="1" max="12" value={parallel} disabled={running} onChange={e=>setParallel(Number(e.target.value))}/></label><button disabled={running||!caps?.native_chat_enabled||!caps?.request_ledger_enabled||!caps?.agent_stream_enabled} onClick={run}>Run suite</button><button disabled={!running} onClick={()=>{stop.current=true}}>Stop dispatch</button><button disabled={!rows.length} onClick={download}>Download JSONL</button></div><p role="status">{Object.entries(counts).map(([k,v])=>k+": "+v).join(" · ")}</p>{error&&<p role="alert">{error}</p>}<details><summary>Advertised capabilities</summary><pre>{JSON.stringify(caps,null,2)}</pre></details></section>
+    <section className="table-box"><h2>Individual requests</h2><div className="table-scroll"><table><thead><tr><th>Case</th><th>Status</th><th>Latency</th><th>Inspect</th></tr></thead><tbody>{rows.map(r=><tr key={r.id}><td>{r.id}</td><td>{r.state}</td><td>{r.elapsedMs??"—"}</td><td><button onClick={()=>setSelected(r.id)}>View evidence</button></td></tr>)}</tbody></table></div></section>
+    {current&&<section className="table-box"><h2>{current.id}</h2><p>Public streamed events, request payload and backend response including available tool receipts. Private reasoning and provider secrets are excluded.</p><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{JSON.stringify(current,null,2)}</pre></section>}
+  </main>;
+}
+createRoot(document.getElementById("admin-root")).render(location.pathname==="/tests"?<TestSuite />:<AdminPage />);
