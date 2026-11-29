@@ -666,3 +666,13 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `web/frontend/src/admin.jsx`: Explicit owner-selected generated-file cleanup, exact workflow fixture arguments, terminal known scheduling failure, image admission panel.
 - `api/tests/test_native_harness_extensions.py`: Regression tests for required phase schema, false completion and read-only credential checks.
 - `api/tests/test_shared_artifacts.py`: Production storage policy regression.
+
+
+### Shared image credential and production compute allowance
+
+- `api/agent_platform/media_policy.py`: use existing production OpenRouter inference credential for images; retain the existing approved production hard-key ceiling.
+- `api/provider_gateway.py`: validate shared image key using the same approved production ceiling as native parent jobs.
+- `api/main.py`: display effective sandbox admission ceilings and verify actual image credential policy.
+- `api/agent_platform/computer_admission.py`: optional explicit production daily ceiling floors; retain per-session holds and all unresolved allocation accounting; log numeric exposure on denial.
+- `api/agent_platform/first_party_chat.py` and `api/agent_platform/native_workflows.py`: use common environment-derived compute policy.
+- `api/tests/test_native_harness_extensions.py`: test shared credential and production allowance isolation.
