@@ -59,10 +59,13 @@ def test_native_account_registration_uses_random_identity_not_operly_uuid(monkey
 
 
 @pytest.mark.parametrize("linked,email_bound", [(True, False), (False, True)])
-def test_existing_provider_or_email_never_automatically_merges(monkeypatch, linked, email_bound):
+def test_existing_provider_or_email_never_automatically_merges(monkeypatch, linked, email_bound, caplog):
     monkeypatch.setenv("DRAGONZPYDER_NATIVE_GOOGLE_SIGNUP_ENABLED", "1")
     db = FakeDB(linked=linked, email_bound=email_bound)
     with pytest.raises(ProviderProofDenied):
         asyncio.run(register_native_google_account(
             db, ProviderProof("google", "subject-123", "verified@example.com")))
     assert len(db.ops) == 1  # only the advisory-lock attempt
+    assert ("provider_subject_conflict" if linked else "verified_email_conflict") in caplog.text
+    assert "verified@example.com" not in caplog.text
+    assert "subject-123" not in caplog.text
