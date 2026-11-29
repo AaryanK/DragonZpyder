@@ -886,12 +886,26 @@ async def inference(prefix: str, request: Request):
                     # One upstream request per attempt; never automatically
                     # retry ambiguous HTTP timeouts or network failures.
                     async with (agent_pacer.slot() if agent_protocol else nullcontext()):
-                        upstream = await request.app.state.http.post(
-                            OPENROUTER_URL, json=body,
-                            headers={"authorization": "Bearer " + os.environ["OPENROUTER_API_KEY"],
-                                     "HTTP-Referer": "https://dragonzpyder.xyz",
-                                     "X-Title": "DragonZpyder Runtime",
-                                     "X-DragonZpyder-Request-Id": request_id})
+                        upstream_headers={"authorization": "Bearer " + os.environ["OPENROUTER_API_KEY"],
+                                          "HTTP-Referer": "https://dragonzpyder.xyz",
+                                          "X-Title": "DragonZpyder Runtime",
+                                          "X-DragonZpyder-Request-Id": request_id}
+                        streamed_response=None
+                        if (agent_protocol and app_id=="agent-runtime"
+                                and request.headers.get("x-dz-interaction-modality")=="voice"
+                                and parent_job_id is None):
+                            # The internal SDK response remains atomic until tool
+                            # validation and usage persistence finish. This first
+                            # stage consumes upstream SSE without a second call.
+                            from agent_platform.gateway_stream import read_completion_stream
+                            stream_body={**body,"stream":True,"usage":{"include":True}}
+                            async with request.app.state.http.stream(
+                                    "POST",OPENROUTER_URL,json=stream_body,headers=upstream_headers) as upstream:
+                                if upstream.status_code==200:
+                                    streamed_response=await read_completion_stream(upstream)
+                        else:
+                            upstream = await request.app.state.http.post(
+                                OPENROUTER_URL,json=body,headers=upstream_headers)
                 except httpx.HTTPError:
                     raise GatewayError(502, "Inference service unavailable")
                 if upstream.status_code != 200:
@@ -915,7 +929,7 @@ async def inference(prefix: str, request: Request):
                         retry_after=delay,
                     )
                 try:
-                    provider_response = upstream.json()
+                    provider_response = streamed_response if streamed_response is not None else upstream.json()
                     if isinstance(provider_response,dict):
                         raw_generation=provider_response.get("id")
                         if isinstance(raw_generation,str) and re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}",raw_generation):
