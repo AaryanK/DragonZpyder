@@ -338,3 +338,7 @@ Global admission pressure can now trigger one atomic stale-known-VM cleanup clai
 ### V3 native React ownership
 
 Both legacy `web/app.js` and `web/account.js` entrypoints have been deleted. Account, native transcript, composer, consent, navigation, approvals, profile, runtime notices and file presentation use React state. The lifecycle-owned workspace controller retains existing transport, recovery, cancellation and voice/Mesh bridges. The independent voice/Media SDK and legacy direct-model adapters require separate qualification; no runtime authority change is implied.
+
+### Shared runner coordination candidate
+
+When `DRAGONZPYDER_RUNNER_COORDINATION_DSN` points to a dedicated least-privilege coordination database, the runner atomically consumes nonce hashes, persists one-shot creation claims per exact scope, claims mutating VM operations by ID and original scope hash, and fences completion by claim token. Unknown tool outcomes cannot be replayed; verified scoped destruction can cancel uncertain or sufficiently stale operations and persist a receipt. A configured database outage fails closed. No DSN means existing single-process mode. Keep exactly one replica until a coordinated rollout, provider destruction and multi-replica acceptance are verified. The database retains creation and destruction tombstones; retention, provider fencing under partitions, periodic orphan recovery and durable dispatch remain separate work.
