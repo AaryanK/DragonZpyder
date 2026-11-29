@@ -8,6 +8,13 @@ authorization, approvals and workspace-specific capabilities.**
 
 The original integration slice below was staging-only. Later first-party chat, voice, identity, MCP and goal paths exist in source; verify current deployment and gates rather than inferring rollout from these historical notes.
 
+## Native renderer reliability
+
+PDF embeds a Unicode font where installed, rejects missing glyphs and accepts
+longer bounded document blocks. XLSX validates same-sheet arithmetic and SUM
+formulas and their dependency graph. Complex-script shaping and actual formula
+evaluation are outside this native renderer.
+
 ## Explicit artifact delivery
 
 Explicit named downloadable output lists and direct format requests are checked

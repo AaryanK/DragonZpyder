@@ -3,6 +3,10 @@ from io import BytesIO
 import json
 import zipfile
 import re
+import ast
+import math
+from pathlib import Path
+from threading import Lock
 
 
 MIME = {
@@ -11,6 +15,102 @@ MIME = {
     "xlsx":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     "pptx":"application/vnd.openxmlformats-officedocument.presentationml.presentation",
 }
+
+
+class PdfGlyphUnsupported(ValueError):
+    """Installed font cannot render the requested text faithfully."""
+
+
+_FONT_LOCK = Lock()
+_PDF_FONT = "DZDocumentSans"
+
+
+def _pdf_font():
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+    import reportlab
+    with _FONT_LOCK:
+        if _PDF_FONT not in pdfmetrics.getRegisteredFontNames():
+            font_path = Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
+            if not font_path.is_file():
+                font_path = Path(reportlab.__file__).parent / "fonts" / "Vera.ttf"
+            pdfmetrics.registerFont(TTFont(_PDF_FONT, str(font_path)))
+        return pdfmetrics.getFont(_PDF_FONT)
+
+
+def _check_pdf_glyphs(font, values):
+    supported = font.face.charToGlyph
+    for value in values:
+        if any(ord(ch) not in supported or supported[ord(ch)] == 0
+               for ch in value if ch not in "\n\r\t"):
+            raise PdfGlyphUnsupported("Installed PDF font does not cover the requested text")
+
+
+_CELL = re.compile(r"[A-Z]{1,2}[1-9][0-9]{0,2}\Z")
+
+
+def _formula_dependencies(address, formula):
+    """Validate local Excel expressions without executing or evaluating them."""
+    from openpyxl.utils.cell import coordinate_to_tuple
+
+    def coordinate(ref):
+        if not isinstance(ref, str) or not _CELL.fullmatch(ref):
+            raise ValueError("Invalid local spreadsheet reference")
+        row, col = coordinate_to_tuple(ref)
+        if row > 500 or col > 40:
+            raise ValueError("Formula outside spreadsheet bounds")
+        return row, col
+
+    target = coordinate(address)
+    if not isinstance(formula, str) or len(formula) > 256 or not formula.startswith("="):
+        raise ValueError("Invalid formula")
+    summed = re.fullmatch(r"=SUM\(([A-Z]{1,2}[1-9][0-9]{0,2}):([A-Z]{1,2}[1-9][0-9]{0,2})\)", formula)
+    if summed:
+        (r1, c1), (r2, c2) = [coordinate(ref) for ref in summed.groups()]
+        if r1 > r2 or c1 > c2:
+            raise ValueError("Invalid SUM range")
+        deps = {(r, c) for r in range(r1, r2+1) for c in range(c1, c2+1)}
+    else:
+        expr = formula[1:]
+        if not re.fullmatch(r"[A-Z0-9 .()+*/-]+", expr):
+            raise ValueError("Only local SUM or arithmetic formulas supported")
+        try:
+            tree = ast.parse(expr.strip(), mode="eval")
+        except (SyntaxError, ValueError, RecursionError):
+            raise ValueError("Invalid arithmetic formula") from None
+        deps = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name):
+                deps.add(coordinate(node.id))
+            elif isinstance(node, ast.Constant):
+                if type(node.value) not in (int, float) or not math.isfinite(node.value):
+                    raise ValueError("Invalid numeric formula literal")
+            elif not isinstance(node, (ast.Expression, ast.BinOp, ast.UnaryOp, ast.Load,
+                                       ast.Add, ast.Sub, ast.Mult, ast.Div, ast.UAdd, ast.USub)):
+                raise ValueError("Unsupported arithmetic formula")
+    if target in deps:
+        raise ValueError("Circular spreadsheet formula")
+    return target, deps
+
+
+def _validate_formulas(formulas):
+    graph = dict(_formula_dependencies(address, formula) for address, formula in formulas.items())
+    active, done = set(), set()
+
+    def visit(cell):
+        if cell in active:
+            raise ValueError("Circular spreadsheet formula")
+        if cell in done:
+            return
+        active.add(cell)
+        for dep in graph[cell]:
+            if dep in graph:
+                visit(dep)
+        active.remove(cell)
+        done.add(cell)
+
+    for cell in graph:
+        visit(cell)
 
 
 def render_document(kind: str, spec: dict) -> bytes:
@@ -23,8 +123,8 @@ def render_document(kind: str, spec: dict) -> bytes:
     if not isinstance(title,str) or len(title)>200:
         raise ValueError("Invalid title")
 
-    def strings(value,limit):
-        if not isinstance(value,list) or len(value)>limit or any(not isinstance(x,str) or len(x)>3000 for x in value):
+    def strings(value,limit,max_chars=3000):
+        if not isinstance(value,list) or len(value)>limit or any(not isinstance(x,str) or len(x)>max_chars for x in value):
             raise ValueError("Invalid text blocks")
         return value
 
@@ -34,11 +134,10 @@ def render_document(kind: str, spec: dict) -> bytes:
         from xml.sax.saxutils import escape
         from pypdf import PdfReader
         style=getSampleStyleSheet()
-        paragraphs=strings(spec.get("paragraphs",[]),100)
-        # Base14 fonts are not general Unicode fonts. Fail rather than silently
-        # replacing unsupported characters; font embedding is a separate step.
-        for value in [title,*paragraphs]:
-            value.encode("cp1252")
+        paragraphs=strings(spec.get("paragraphs",[]),100,30_000)
+        font = _pdf_font()
+        _check_pdf_glyphs(font, [title,*paragraphs])
+        style["Title"].fontName = style["BodyText"].fontName = _PDF_FONT
         story=[Paragraph(escape(title),style["Title"])]
         for paragraph in paragraphs:
             story.extend([Paragraph(escape(paragraph).replace("\n","<br/>"),style["BodyText"]),Spacer(1,8)])
@@ -49,7 +148,7 @@ def render_document(kind: str, spec: dict) -> bytes:
         from docx import Document
         doc=Document()
         doc.add_heading(title,0)
-        for paragraph in strings(spec.get("paragraphs",[]),100):
+        for paragraph in strings(spec.get("paragraphs",[]),100,30_000):
             doc.add_paragraph(paragraph)
         doc.save(out)
         if not Document(BytesIO(out.getvalue())).paragraphs:
@@ -81,20 +180,10 @@ def render_document(kind: str, spec: dict) -> bytes:
                 if i==1:
                     cell.font=Font(bold=True,color="FFFFFF")
                     cell.fill=PatternFill("solid",fgColor="263746")
-        # Only explicit, bounded, same-sheet SUM ranges. Strings in rows stay literal.
+        # Only bounded local SUM ranges and arithmetic; strings remain literal.
+        # Validate all dependencies before inserting any formula.
+        _validate_formulas(formulas)
         for address,formula in formulas.items():
-            from openpyxl.utils.cell import coordinate_to_tuple
-            if not isinstance(address,str) or not re.fullmatch(r"[A-Z]{1,2}[1-9][0-9]{0,2}",address) or not isinstance(formula,str):
-                raise ValueError("Invalid formula cell")
-            match=re.fullmatch(r"=SUM\(([A-Z]{1,2}[1-9][0-9]{0,2}):([A-Z]{1,2}[1-9][0-9]{0,2})\)",formula)
-            if not match:
-                raise ValueError("Only explicit local SUM ranges supported")
-            coords=[coordinate_to_tuple(x) for x in (address,*match.groups())]
-            if any(r>500 or c>40 for r,c in coords):
-                raise ValueError("Formula outside spreadsheet bounds")
-            (r,c),(r1,c1),(r2,c2)=coords
-            if r1>r2 or c1>c2 or (r1<=r<=r2 and c1<=c<=c2):
-                raise ValueError("Invalid or circular SUM range")
             ws[address]=formula
         ws.freeze_panes="A2"
         book.save(out)

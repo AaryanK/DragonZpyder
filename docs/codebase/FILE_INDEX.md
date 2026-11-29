@@ -42,10 +42,10 @@ FastAPI inference/API composition, provider transport, ledgers, service images, 
 
 | File | Purpose / navigation | Evidence |
 | --- | --- | --- |
-| [`Dockerfile`](../../api/Dockerfile) | Non-root Python 3.12 FastAPI service image and Uvicorn entrypoint. | Reviewed |
+| [`Dockerfile`](../../api/Dockerfile) | Non-root Python 3.12 FastAPI service image and Uvicorn entrypoint. Install DejaVu fonts. | Reviewed |
 | [`Dockerfile.business-canary`](../../api/Dockerfile.business-canary) | Navigation hint: Dockerfile; source behavior not independently reviewed. | Indexed |
 | [`Dockerfile.personal`](../../api/Dockerfile.personal) | Navigation hint: Dockerfile; source behavior not independently reviewed. | Indexed |
-| [`Dockerfile.staging`](../../api/Dockerfile.staging) | Navigation hint: Dockerfile; source behavior not independently reviewed. | Indexed |
+| [`Dockerfile.staging`](../../api/Dockerfile.staging) | Navigation hint: Dockerfile; source behavior not independently reviewed. Install DejaVu fonts. | Indexed |
 | [`inference.mjs`](../../api/inference.mjs) | Legacy Node private inference handler with backend bearer, model allowlist, bounded parsing and per-hour admission. | Reviewed |
 | [`main.py`](../../api/main.py) | FastAPI gateway composition root, lifespan, caller auth, inference dispatch and bounded admin native activity aggregates. | Reviewed |
 | [`observability.py`](../../api/observability.py) | Configures OpenTelemetry/Langfuse OTLP export and redacted inference spans; full encrypted payload storage is separate. | Reviewed |
@@ -805,10 +805,10 @@ These entries reconcile paths added after the documented baseline; Indexed descr
 | --- | --- | --- |
 | [`.github/workflows/scoped-sandbox-runner.yml`](../../.github/workflows/scoped-sandbox-runner.yml) | Check Node runner syntax and scoped protocol tests without allocating live VMs. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/adaptive_routing.py`](../../api/agent_platform/adaptive_routing.py) | Conservative fast/default/reasoning selection and sticky escalation after observed failures, through the approved model gateway. | Reviewed source; pending integrated validation |
-| [`api/agent_platform/artifact_formats.py`](../../api/agent_platform/artifact_formats.py) | Render bounded PDF, DOCX, XLSX and PPTX outputs from validated structured data. | Reviewed source; pending integrated validation |
+| [`api/agent_platform/artifact_formats.py`](../../api/agent_platform/artifact_formats.py) | Render bounded PDF, DOCX, XLSX and PPTX outputs from validated structured data. Embedded Unicode font, bounded local formulas and cycle checking. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/artifact_http.py`](../../api/agent_platform/artifact_http.py) | Authenticated owner-scoped upload, list, download and deletion; only committed artifacts visible. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/artifact_object_store.py`](../../api/agent_platform/artifact_object_store.py) | Private encrypted S3-compatible bytes, conditional immutable writes and bounded reads. | Reviewed source; pending integrated validation |
-| [`api/agent_platform/artifacts.py`](../../api/agent_platform/artifacts.py) | Owner-bound encrypted metadata/bytes, quotas, pending reconciliation, independent readback and idempotent publication. | Reviewed source; pending integrated validation |
+| [`api/agent_platform/artifacts.py`](../../api/agent_platform/artifacts.py) | Owner-bound encrypted metadata/bytes, quotas, pending reconciliation, independent readback and idempotent publication. Safe renderer error codes. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/computer_acceptance.py`](../../api/agent_platform/computer_acceptance.py) | Verify isolated computation via exact file bytes, storage readback and cleanup; scripted transport tests are not live VM proof. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/computer_admission.py`](../../api/agent_platform/computer_admission.py) | Transactional per-owner/global VM exposure holds and unresolved cleanup fences. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/computer_artifacts.py`](../../api/agent_platform/computer_artifacts.py) | Import selected authorized files and publish verified VM exports to immutable storage. | Reviewed source; pending integrated validation |
@@ -828,7 +828,7 @@ These entries reconcile paths added after the documented baseline; Indexed descr
 | [`api/tests/test_decision_routing.py`](../../api/tests/test_decision_routing.py) | Test offline decision route validation and conservative fallback. | Reviewed source; pending integrated validation |
 | [`api/tests/test_native_harness_extensions.py`](../../api/tests/test_native_harness_extensions.py) | Exercise voice event idempotency, model escalation, media schema and generic workflow plan checks. | Reviewed source; pending integrated validation |
 | [`api/tests/test_native_workflows_postgres.py`](../../api/tests/test_native_workflows_postgres.py) | Test workflow phase recovery and media artifact readback using real PostgreSQL and scripted providers. | Reviewed source; pending integrated validation |
-| [`api/tests/test_shared_artifacts.py`](../../api/tests/test_shared_artifacts.py) | Test deterministic document rendering, encrypted storage policy and object transport. | Reviewed source; pending integrated validation |
+| [`api/tests/test_shared_artifacts.py`](../../api/tests/test_shared_artifacts.py) | Test deterministic document rendering, encrypted storage policy and object transport. Tests Unicode typography and local arithmetic. | Reviewed source; pending integrated validation |
 | [`api/tests/test_shared_artifacts_postgres.py`](../../api/tests/test_shared_artifacts_postgres.py) | Test real PostgreSQL isolation, immutable publication, object reconciliation and VM admission using simulated external services. | Reviewed source; pending integrated validation |
 | [`apps/sandbox_runner/README.md`](../../apps/sandbox_runner/README.md) | Navigation guide for isolated execution service and its gated protocol. | Reviewed source; pending integrated validation |
 | [`apps/sandbox_runner/computer_tool.py`](../../apps/sandbox_runner/computer_tool.py) | Bound VM shell/Python output, file reads and exports; reject symlink traversal and clean process groups. | Reviewed source; pending integrated validation |

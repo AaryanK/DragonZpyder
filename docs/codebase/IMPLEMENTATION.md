@@ -26,6 +26,14 @@ React page / compatibility controller (web/app.js)
 
 Start at [first_party_chat.py](../../api/agent_platform/first_party_chat.py): `ChatInput`, `_owner`, `_require_conversation`, `_fingerprint`, `_chat_owned`, `_execute_chat`, `_invoke_cancellable`, `_stream_agent`. Exposed route decorators cover status/session, goals, conversation messages, request status/cancel, chat and chat/stream. Ledger enablement and checkpoint availability are distinct gates. [request ledger migration](../../api/agent_platform/migrations/20261125_first_party_request_ledger.sql) and [ledger tests](../../api/tests/test_first_party_request_ledger.py) are the next stops. [personal_history_http.py](../../api/agent_platform/personal_history_http.py) is the separate history surface; inspect it for archived history changes. Do not route new Personal work through legacy Operly authentication merely because compatibility paths remain.
 
+## Native renderer reliability
+
+PDF embeds DejaVu where installed and explicitly rejects uncovered glyphs;
+longer document blocks remain subject to the bounded specification limit.
+XLSX accepts local arithmetic and SUM formulas, rejects dependency cycles and
+unapproved expressions, and verifies stored formula text. It does not
+recalculate formulas server-side or guarantee complete language/font coverage.
+
 ## Explicit artifact delivery evidence
 
 First-party chat derives a limited contract from explicit named downloadable

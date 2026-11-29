@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-11-29 — Native PDF and XLSX reliability
+
+- `api/agent_platform/artifact_formats.py`: Embed available Unicode font, reject uncovered glyphs, accept longer bounded document blocks, validate local arithmetic and SUM dependency cycles.
+- `api/agent_platform/artifacts.py`: Distinguish unsupported glyphs from invalid specification with safe codes; advertise supported local arithmetic.
+- `api/Dockerfile`, `api/Dockerfile.staging`: Install DejaVu fonts for native PDF output.
+- `api/tests/test_shared_artifacts.py`: Cover typography, longer blocks, local arithmetic, invalid expressions and circular dependencies.
+- `api/agent_platform/README.md`, `docs/codebase/IMPLEMENTATION.md`, `docs/codebase/FILE_INDEX.md`, `docs/codebase/CHANGES.md`: Document implementation and remaining limits. Complex-script shaping, semantic document verification, formula recalculation and production tests remain outstanding.
+
 ## 2026-11-29 — Explicit artifact delivery and native callback receipts
 
 - `api/agent_platform/execution_contract.py`: Conservative explicit named-output and direct-format requirements; compare only verified current-run artifacts.
