@@ -45,7 +45,15 @@ Sandbox.create = async (...args) => {
     let cleanup="unconfirmed";
     try { await box.destroy(); cleanup="confirmed"; } catch {}
     console.warn("DZ_VM_BOOTSTRAP_FAILURE "+JSON.stringify(bootstrapFailure("sdk-ready",error,cleanup)));
-    throw error;
+    // The outer server signs only this authenticated create response.
+    // Preserve the provider outcome so the API can release a confirmed hold
+    // or retain the exact known ID when cleanup is uncertain.
+    const id=String(box?.id||"");
+    throw Object.assign(new Error("Sandbox readiness failed"), {
+      statusCode:503,
+      ...(cleanup==="confirmed" ? {allocationCleanupConfirmed:true}
+        : (/^[A-Za-z0-9_-]{4,160}$/.test(id) ? {allocationId:id} : {})),
+    });
   }
 };
 
