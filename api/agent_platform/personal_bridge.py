@@ -75,6 +75,7 @@ def execution_receipt_report(report: dict) -> dict:
     return {
         "tool_names": names,
         "failed_tool_count": min(100, failures),
+        **({"failed_tool_names": [n for n in report["failed_tool_names"] if isinstance(n,str) and 1 <= len(n) <= 80 and n.replace("_","").replace("-","").isalnum()][:40]} if report.get("failed_tool_names") else {}),
         "artifact_readback_count": (
             min(30, len(readbacks))
             if isinstance(readbacks, list)

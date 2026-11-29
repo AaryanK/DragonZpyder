@@ -143,6 +143,8 @@ async def status():
                and os.getenv("DRAGONZPYDER_AGENTS_ENABLED") == "1")
     from .modular_voice import enabled as modular_voice_enabled
     from .openrouter_voice import enabled as openrouter_voice_enabled
+    from .media_tools import enabled as media_ready
+    from .media_policy import configured_operations
     return {"native_chat_enabled": enabled,
             "web_search_enabled": enabled and os.getenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED") == "1",
             "modular_voice_enabled": enabled and modular_voice_enabled(),
@@ -157,7 +159,8 @@ async def status():
                 "DRAGONZPYDER_COMPUTER_RUNNER_SIGNING_KEY","DRAGONZPYDER_ARTIFACT_KEY_B64")),
             "voice_enabled": enabled and os.getenv("DRAGONZPYDER_NATIVE_VOICE_ENABLED") == "1" and bool(os.getenv("DRAGONZPYDER_NATIVE_VOICE_API_KEY")),
             "durable_workflows_enabled": enabled and all(os.getenv(x)=="1" for x in ("DRAGONZPYDER_NATIVE_DURABLE_WORKFLOWS_ENABLED","DRAGONZPYDER_AGENT_USE_GATEWAY","DRAGONZPYDER_AGENT_PARALLEL_GATEWAY_ENABLED","DRAGONZPYDER_AGENT_ARTIFACTS_ENABLED","DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED")) and bool(os.getenv("DRAGONZPYDER_NATIVE_DURABLE_MAX_USD")),
-            "media_enabled": enabled and os.getenv("DRAGONZPYDER_AGENT_MEDIA_ENABLED")=="1" and os.getenv("DRAGONZPYDER_AGENT_USE_GATEWAY")=="1" and os.getenv("DRAGONZPYDER_AGENT_ARTIFACTS_ENABLED")=="1" and bool(os.getenv("DRAGONZPYDER_ARTIFACT_KEY_B64")) and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED")=="1",
+            "media_enabled": enabled and media_ready() and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED")=="1",
+            "media_operations": sorted(configured_operations()) if enabled and media_ready() else [],
             "voice_agent_enabled": enabled and os.getenv("DRAGONZPYDER_NATIVE_VOICE_AGENT_ENABLED")=="1" and os.getenv("DRAGONZPYDER_NATIVE_VOICE_ENABLED")=="1" and bool(os.getenv("DRAGONZPYDER_NATIVE_VOICE_API_KEY")) and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED")=="1",
             "request_ledger_enabled": enabled and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") == "1",
             "agent_stream_enabled": enabled and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") == "1" and os.getenv("DRAGONZPYDER_FIRST_PARTY_STREAM_ENABLED") == "1",
@@ -557,7 +560,9 @@ async def _invoke_cancellable(agent, inputs, config, db, user, request_id, emit)
         emit({"type":"phase","message":"Agent running"})
     work = asyncio.create_task(_stream_agent(agent,inputs,config,emit) if emit is not None
                                else agent.ainvoke(inputs,config=config))
-    deadline = asyncio.get_running_loop().time() + (180 if config.get("metadata",{}).get("native_computer") is True else 90)
+    native = config.get("metadata",{}).get("native_computer") is True
+    production = os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production"
+    deadline = asyncio.get_running_loop().time() + ((360 if native else 300) if production else (180 if native else 90))
     try:
         while True:
             done, _ = await asyncio.wait({work}, timeout=1)
@@ -688,7 +693,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 os.environ["DRAGONZPYDER_COMPUTER_GLOBAL_DAILY_USD"])
             computer_run=admitted_run(db_factory=_conversation_db,owner=user,
                 run_id=payload.request_id,policy=policy,
-                transport=ScopedComputerTransport.from_environment(),authorize=authorize_computer)
+                transport=ScopedComputerTransport.from_environment(),authorize=authorize_computer,
+                deadline_seconds=360 if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else 180)
             computer_artifacts=ComputerArtifacts(run=computer_run,db_factory=_conversation_db,
                 owner=user,run_id=artifact_run,allowed_ids=payload.attachment_ids)
         except (KeyError,ValueError,RuntimeError):

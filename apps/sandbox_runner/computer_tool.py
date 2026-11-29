@@ -19,7 +19,6 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlparse
 
-import requests
 
 ROOT = Path('/workspace/work').resolve()
 STATE = Path('/workspace/.operly').resolve()
@@ -413,6 +412,7 @@ def public_url(raw: str) -> str:
 def public_request(method: str, url: str, timeout: int = 30) -> requests.Response:
     network_allowed()
     current = public_url(url)
+    import requests  # Optional web-only dependency; offline startup must not import it.
     session = requests.Session()
     request_method = method.upper()
     for redirect_count in range(MAX_REDIRECTS + 1):
@@ -776,9 +776,14 @@ def main() -> int:
             offline_probe()
             print("DZ_OFFLINE_KERNEL_PROBE_PASS")
             return 0
-    except Exception:
+    except Exception as error:
+        # Only fixed diagnostic categories, never arbitrary exception strings.
+        stage = {"Cannot enforce no_new_privs": 91, "Cannot create offline syscall policy": 92,
+                 "Cannot enforce native syscall architecture": 93, "Offline syscall policy not supported": 94,
+                 "Cannot add offline syscall rule": 95, "Cannot load offline syscall policy": 96,
+                 "No-new-privileges verification failed": 97, "Descendant offline policy failed": 98}.get(str(error), 99)
         emit({"ok":False,"error":"Offline isolation not established","error_type":"IsolationError"})
-        return 2
+        return stage
     if len(sys.argv) != 3:
         emit({'ok': False, 'error': 'usage: computer_tool.py TOOL REQUEST_JSON'})
         return 2

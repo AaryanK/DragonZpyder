@@ -13,7 +13,7 @@ from pathlib import PurePosixPath
 from time import monotonic
 from typing import Any
 
-from .computer import ComputerScope, ScopedComputerTransport
+from .computer import AllocationCleanupConfirmed, ComputerScope, ScopedComputerTransport
 
 
 @dataclass(frozen=True)
@@ -57,6 +57,7 @@ class ComputerRun:
         self._lock = asyncio.Lock()
         self._sandbox_id: str | None = None
         self._allocation_attempted = False
+        self._allocation_cleanup_confirmed = False
         self._blocked = False
         self._closed = False
         self.cleanup_confirmed: bool | None = None
@@ -96,6 +97,10 @@ class ComputerRun:
                 return await asyncio.wait_for(self._transport.execute_authorized(
                     sandbox_id=self._sandbox_id, scope=self._grant.scope,
                     tool_id=tool_id, args=args), timeout=self._time_left())
+            except AllocationCleanupConfirmed:
+                self._allocation_cleanup_confirmed = True
+                self._blocked = True
+                raise
             except BaseException:
                 # Cancellation, network failures and unknown provider outcomes
                 # do not authorize another operation or a second allocation.
@@ -108,7 +113,7 @@ class ComputerRun:
                 return self.cleanup_confirmed is True
             self._closed = True
             if self._sandbox_id is None:
-                confirmed = not self._allocation_attempted
+                confirmed = not self._allocation_attempted or self._allocation_cleanup_confirmed
             else:
                 try:
                     result = await asyncio.wait_for(self._transport.destroy_authorized(
@@ -133,6 +138,8 @@ def computer_tools(run: ComputerRun) -> list:
     async def execute(tool_id: str, args: dict):
         try:
             output = await run.execute(tool_id, args)
+        except AllocationCleanupConfirmed:
+            raise ToolException("Sandbox bootstrap failed; VM destruction confirmed. No code executed.") from None
         except Exception:
             raise ToolException("Computer operation unavailable or unconfirmed; do not replay blindly") from None
         # Preserve useful stdout/stderr for repair while bounding model context.

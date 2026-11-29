@@ -25,6 +25,10 @@ def canonical(method: str, path: str, timestamp: str, nonce: str, body: bytes) -
     return (f"{method.upper()}\n{path}\n{timestamp}\n{nonce}\n").encode() + body
 
 
+class AllocationCleanupConfirmed(RuntimeError):
+    """A nonce-bound signed runner response attested destruction after bootstrap failure."""
+
+
 class ComputerTransport:
     def __init__(self, *, base_url: str, token: str, signing_key: str):
         url = urlsplit(base_url)
@@ -78,6 +82,13 @@ class ComputerTransport:
         actual = response.headers.get("X-Operly-Signature", "")
         if not hmac.compare_digest(expected, actual):
             raise RuntimeError("Runner response failed signature verification")
+        if method == "POST" and path == "/v2/computer/sessions" and response.status_code == 503:
+            try:
+                failure = response.json()
+            except ValueError:
+                failure = None
+            if isinstance(failure, dict) and failure.get("allocation_cleanup_confirmed") is True:
+                raise AllocationCleanupConfirmed("Sandbox bootstrap failed; cleanup confirmed")
         response.raise_for_status()
         result = response.json()
         if not isinstance(result, dict):

@@ -1,5 +1,22 @@
 # Codebase change records
 
+## 2026-11-29 — Acceptance recovery
+
+- `api/agent_platform/computer.py`: Accept confirmed cleanup only in authenticated signed allocation failure responses.
+- `api/agent_platform/computer_run.py`: Reconcile confirmed failed-allocation destruction; preserve unknown holds and report actual bootstrap failure.
+- `api/agent_platform/first_party_chat.py`: Align bounded production graph and computer deadlines; advertise configured media operations.
+- `api/agent_platform/harness.py`: Explicitly require the requested execution method and truthful failure reporting.
+- `api/agent_platform/personal_bridge.py`: Include bounded failed tool names in execution receipts.
+- `api/agent_platform/runtime.py`: Collect failed tool names from current-turn checkpoint evidence.
+- `api/main.py`: Increase production provider pacing concurrency to eight slots.
+- `apps/sandbox_runner/computer_tool.py`: Defer web-only import and distinguish isolation bootstrap failure stages.
+- `apps/sandbox_runner/server.mjs`: Sign confirmed failed-allocation destruction responses without weakening isolation.
+- `web/frontend/src/admin.jsx`: Replace vague test prompts and verify fixture receipts and artifact readback.
+
+- Runner: defer web-only dependency imports for offline execution, emit bounded isolation failure stage codes, and return a signed cleanup confirmation only after failed allocation destruction. API consumes that receipt to avoid an indefinite active hold; daily exposure remains reserved for reconciliation. Keep network isolation and seccomp fail-closed.
+- API: eight production provider slots, bounded 300/360-second personal execution deadlines, matching computer lease deadline, failed tool names, explicit execution-method instructions, and operation-specific media advertisement. No provider credentials or approval checks removed.
+- Web acceptance lab: deterministic replacement prompts, successful/failed tool requirements, exact numerical markers and authenticated artifact bytes/hash readback. Spreadsheet/media checks establish integrity/type only, not semantic correctness. Live acceptance and media provisioning remain pending.
+
 ## 2026-11-29 — Balanced acceptance batches
 
 - `web/frontend/src/admin.jsx`: Interleave the 12 test families before taking the selected batch, preserve single-category ordering and display planned category counts before dispatch. No paid requests executed as part of this change.
