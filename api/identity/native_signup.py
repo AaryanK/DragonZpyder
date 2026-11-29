@@ -8,18 +8,23 @@ validated in provider_http BEFORE calling this method.
 from __future__ import annotations
 
 import os
+import logging
 from uuid import uuid4
 
 import asyncpg
 
 from .providers import ProviderProof, ProviderProofDenied
 
+logger = logging.getLogger(__name__)
+
 
 async def register_native_google_account(conn, proof: ProviderProof) -> str:
     if os.getenv("DRAGONZPYDER_NATIVE_GOOGLE_SIGNUP_ENABLED") != "1":
+        logger.warning("Google signup denied reason=registration_disabled")
         raise ProviderProofDenied("Native account registration disabled")
     if (proof.provider != "google" or not proof.provider_subject
             or not proof.verified_email):
+        logger.warning("Google signup denied reason=invalid_verified_proof")
         raise ProviderProofDenied("Verified Google identity required")
     new_subject = str(uuid4())
     # Serializable identity uniqueness across replicas: both provider and
@@ -37,12 +42,14 @@ async def register_native_google_account(conn, proof: ProviderProof) -> str:
                 proof.provider_subject,
             )
             if linked is not None:
+                logger.warning("Google signup denied reason=provider_subject_conflict")
                 raise ProviderProofDenied("Google identity already registered")
             email_bound = await conn.fetchval(
                 "SELECT 1 FROM identity_accounts WHERE email=$1",
                 proof.verified_email,
             )
             if email_bound is not None:
+                logger.warning("Google signup denied reason=verified_email_conflict")
                 raise ProviderProofDenied("Verified email already registered")
             await conn.execute(
                 """INSERT INTO identity_accounts
@@ -60,5 +67,6 @@ async def register_native_google_account(conn, proof: ProviderProof) -> str:
                 new_subject, proof.provider_subject,
             )
     except (asyncpg.UniqueViolationError, asyncpg.CheckViolationError) as error:
+        logger.warning("Google signup denied reason=%s", "unique_constraint" if isinstance(error, asyncpg.UniqueViolationError) else "check_constraint")
         raise ProviderProofDenied("Native registration rejected") from error
     return new_subject
