@@ -316,7 +316,7 @@ const TEST_CASES=buildTestCorpus();
 async function verifyFixture(row,result){
   const names=result.execution_receipts?.tool_names||[], failed=result.execution_receipts?.failed_tool_names||[], checks={};
   checks.completed=result.status==="completed";
-  if(row.expected!==null)checks.answer=String(result.message||"").includes(row.expected);
+  if(row.expected!==null){const answer=String(result.message||"");checks.answer=row.expected.startsWith("FINAL=")?answer.match(/FINAL=([0-9]+)/)?.[0]===row.expected:answer.includes(row.expected);}
   if(row.requiredTools)checks.tools=row.requiredTools.every(n=>names.includes(n));
   if(row.requiredFailure)checks.expectedFailure=failed.includes(row.requiredFailure);
   if(row.noTools)checks.noTools=names.length===0&&(result.execution_receipts?.failed_tool_count||0)===0;
@@ -329,7 +329,7 @@ async function verifyFixture(row,result){
         const res=await fetch("/dz/v2/personal/files/"+encodeURIComponent(file.id),{credentials:"same-origin",cache:"no-store",redirect:"error"});
         if(!res.ok)continue;
         const bytes=await res.arrayBuffer();
-        if(bytes.byteLength!==file.byte_count&&bytes.byteLength!==file.size_bytes)continue;
+        if(bytes.byteLength!==file.size)continue;
         const sha=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
         if(sha!==file.sha256)continue;
         if(row.artifactText!==undefined&&new TextDecoder().decode(bytes)!==row.artifactText)continue;
@@ -337,7 +337,7 @@ async function verifyFixture(row,result){
       }catch{}
     }
   }
-  return {checks,verdict:Object.values(checks).every(Boolean)?"pass":"fail",scope:"fixture assertions only; not general objective verification"};
+  return {checks,verdict:Object.values(checks).every(Boolean)?"pass":"fail",scope:row.artifactMime||row.artifactPrefix?"artifact integrity/type only; semantic content not independently checked":"fixture assertions only; not general objective verification"};
 }
 function TestSuite(){
   const [family,setFamily]=useState("all"),[count,setCount]=useState(12),[parallel,setParallel]=useState(4),[rows,setRows]=useState([]),[running,setRunning]=useState(false),[selected,setSelected]=useState(null),[error,setError]=useState(""),[caps,setCaps]=useState(null);
@@ -364,7 +364,7 @@ function TestSuite(){
     async function worker(){
       while(!stop.current&&cursor<initial.length){
         const row=initial[cursor++], started=Date.now(), payload={...row.payload,request_id:row.requestId};
-        if((payload.allow_computer&&!caps.computer_enabled)||(payload.allow_media&&!caps.media_enabled)){
+        if((payload.allow_computer&&!caps.computer_enabled)||(payload.allow_media&&(!caps.media_enabled||!caps.media_operations?.includes(row.family==="image"?"image":"speech")))){
           update(row.id,{state:"blocked",payload,error:"Capability not advertised"});continue;
         }
         update(row.id,{state:"running",payload,started:new Date(started).toISOString()});
