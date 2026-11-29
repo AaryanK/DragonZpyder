@@ -148,3 +148,9 @@ html[data-workspace-theme] .dz-library-filters{display:flex;gap:4px;flex-wrap:wr
 html[data-workspace-theme] .dz-library-filters button{min-height:40px;padding:0 12px;border:1px solid transparent;background:transparent;color:var(--dz-shell-muted);border-radius:8px;cursor:pointer;font-size:13px}
 html[data-workspace-theme] .dz-library-filters button[aria-pressed="true"]{background:var(--dz-shell-raised);border-color:var(--dz-shell-line);color:var(--dz-shell-text)}
 @media(max-width:600px){html[data-workspace-theme] .dz-center-row{flex-wrap:wrap;gap:10px}html[data-workspace-theme] .dz-center-row-actions{width:100%;justify-content:flex-end}}
+
+/* Meta Muse remediation: bounded library controls and long file names. */
+html[data-workspace-theme] .dz-library-sort{display:flex;align-items:center;gap:8px;min-width:0;color:var(--dz-shell-muted);font-size:13px}
+html[data-workspace-theme] .dz-library-sort select{min-height:44px;max-width:100%;padding:6px 10px;border:1px solid var(--dz-shell-line);border-radius:8px;background:var(--dz-shell-surface);color:var(--dz-shell-text);font:inherit}
+html[data-workspace-theme] :is(.dz-center-content,.dz-center-body,.dz-center-stack,.dz-center-row-body,.dz-library-toolbar){min-width:0;max-width:100%;box-sizing:border-box}
+@media(max-width:480px){html[data-workspace-theme] .dz-library-toolbar{align-items:stretch}html[data-workspace-theme] .dz-library-sort{flex:1 1 100%}html[data-workspace-theme] .dz-library-sort select{flex:1;min-width:0}}
