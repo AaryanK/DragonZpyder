@@ -152,3 +152,8 @@ PersonalTemplate exposes a capability disclosure consumed by app.js using existi
 ## Production agent admission
 
 Authenticated internal agent protocol in Railway production no longer consumes or rejects on the hourly test call counter. Existing monetary reservations, provider limits, concurrency and authorization still apply. Staging and non-agent requests retain their existing quotas. This is not evidence of successful execution.
+
+
+## Production admission cleanup
+
+Production Personal chat no longer rejects on the daily request count; authenticated agent media and voice bypass hourly process counters and speech uses accounting readiness instead of an hourly count. Nonproduction quotas remain. Production harness has higher finite model/tool ceilings and default-on QuickJS with only reviewed bound MCP reads. Existing provider budgets, authority, deadlines, concurrency and sandbox limits remain. Media provider configuration and native MCP initialization are separate dependencies; this change does not assert their readiness. No live acceptance yet.
