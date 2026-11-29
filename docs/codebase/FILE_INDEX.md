@@ -707,7 +707,8 @@ These entries reconcile paths added after the documented baseline; Indexed descr
 - [`android/app/src/androidTest/java/CODE_MAP.md`](../../android/app/src/androidTest/java/CODE_MAP.md) — Indexed; inspect source or directory guide.
 - [`android/app/src/androidTest/java/xyz/CODE_MAP.md`](../../android/app/src/androidTest/java/xyz/CODE_MAP.md) — Indexed; inspect source or directory guide.
 - [`android/app/src/androidTest/java/xyz/dragonzpyder/CODE_MAP.md`](../../android/app/src/androidTest/java/xyz/dragonzpyder/CODE_MAP.md) — Indexed; inspect source or directory guide.
-- [`android/app/src/androidTest/java/xyz/dragonzpyder/android/AccountIsolationTest.java`](../../android/app/src/androidTest/java/xyz/dragonzpyder/android/AccountIsolationTest.java) — Indexed; inspect source or directory guide.
+- [`android/app/src/androidTest/java/xyz/dragonzpyder/android/AccountIsolationTest.java`](../../android/app/src/androidTest/java/xyz/dragonzpyder/android/AccountIsolationTest.java) — Account reset isolation.
+- [`android/app/src/androidTest/java/xyz/dragonzpyder/android/AppUpdateTest.java`](../../android/app/src/androidTest/java/xyz/dragonzpyder/android/AppUpdateTest.java) — Update manifest selection and rejection tests.
 - [`android/app/src/androidTest/java/xyz/dragonzpyder/android/AgentRequestLifecycleTest.java`](../../android/app/src/androidTest/java/xyz/dragonzpyder/android/AgentRequestLifecycleTest.java) — Indexed; inspect source or directory guide.
 - [`android/app/src/androidTest/java/xyz/dragonzpyder/android/CODE_MAP.md`](../../android/app/src/androidTest/java/xyz/dragonzpyder/android/CODE_MAP.md) — Indexed; inspect source or directory guide.
 - [`android/app/src/androidTest/java/xyz/dragonzpyder/android/MarkdownRendererTest.kt`](../../android/app/src/androidTest/java/xyz/dragonzpyder/android/MarkdownRendererTest.kt) — Indexed; inspect source or directory guide.
@@ -732,7 +733,8 @@ These entries reconcile paths added after the documented baseline; Indexed descr
 - [`android/app/src/main/java/CODE_MAP.md`](../../android/app/src/main/java/CODE_MAP.md) — Indexed; inspect source or directory guide.
 - [`android/app/src/main/java/xyz/CODE_MAP.md`](../../android/app/src/main/java/xyz/CODE_MAP.md) — Indexed; inspect source or directory guide.
 - [`android/app/src/main/java/xyz/dragonzpyder/CODE_MAP.md`](../../android/app/src/main/java/xyz/dragonzpyder/CODE_MAP.md) — Indexed; inspect source or directory guide.
-- [`android/app/src/main/java/xyz/dragonzpyder/android/AgentFileRepository.kt`](../../android/app/src/main/java/xyz/dragonzpyder/android/AgentFileRepository.kt) — Indexed; inspect source or directory guide.
+- [`android/app/src/main/java/xyz/dragonzpyder/android/AgentFileRepository.kt`](../../android/app/src/main/java/xyz/dragonzpyder/android/AgentFileRepository.kt) — Owner-scoped file inventory, revision and verified transfer.
+- [`android/app/src/main/java/xyz/dragonzpyder/android/AppUpdate.java`](../../android/app/src/main/java/xyz/dragonzpyder/android/AppUpdate.java) — Secure direct APK update selection, verification and installer handoff.
 - [`android/app/src/main/java/xyz/dragonzpyder/android/AgentRequestViewModel.java`](../../android/app/src/main/java/xyz/dragonzpyder/android/AgentRequestViewModel.java) — Indexed; inspect source or directory guide.
 - [`android/app/src/main/java/xyz/dragonzpyder/android/ApiRoutePolicy.java`](../../android/app/src/main/java/xyz/dragonzpyder/android/ApiRoutePolicy.java) — Indexed; inspect source or directory guide.
 - [`android/app/src/main/java/xyz/dragonzpyder/android/CODE_MAP.md`](../../android/app/src/main/java/xyz/dragonzpyder/android/CODE_MAP.md) — Indexed; inspect source or directory guide.
@@ -741,6 +743,7 @@ These entries reconcile paths added after the documented baseline; Indexed descr
 - [`android/app/src/main/java/xyz/dragonzpyder/android/DragonDesignTokens.kt`](../../android/app/src/main/java/xyz/dragonzpyder/android/DragonDesignTokens.kt) — Indexed; inspect source or directory guide.
 - [`android/app/src/main/java/xyz/dragonzpyder/android/DragonNavigationRow.kt`](../../android/app/src/main/java/xyz/dragonzpyder/android/DragonNavigationRow.kt) — Indexed; inspect source or directory guide.
 - [`android/app/src/main/java/xyz/dragonzpyder/android/GoogleCredentialLogin.java`](../../android/app/src/main/java/xyz/dragonzpyder/android/GoogleCredentialLogin.java) — Indexed; inspect source or directory guide.
+- [`android/app/src/main/java/xyz/dragonzpyder/android/HarnessVoiceSession.java`](../../android/app/src/main/java/xyz/dragonzpyder/android/HarnessVoiceSession.java) — Native bounded speech capture, agent voice and draft-only dictation.
 - [`android/app/src/main/java/xyz/dragonzpyder/android/MainActivity.java`](../../android/app/src/main/java/xyz/dragonzpyder/android/MainActivity.java) — Indexed; inspect source or directory guide.
 - [`android/app/src/main/java/xyz/dragonzpyder/android/MarkdownDocument.java`](../../android/app/src/main/java/xyz/dragonzpyder/android/MarkdownDocument.java) — Indexed; inspect source or directory guide.
 - [`android/app/src/main/java/xyz/dragonzpyder/android/MarkdownRenderer.kt`](../../android/app/src/main/java/xyz/dragonzpyder/android/MarkdownRenderer.kt) — Indexed; inspect source or directory guide.

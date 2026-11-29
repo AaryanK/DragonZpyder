@@ -45,10 +45,21 @@ public final class ApiRoutePolicyTest {
         String detail=workflows+"/00000000-0000-0000-0000-000000000001";
         require(detail.equals(ApiRoutePolicy.route(true,detail)));
         require((detail+"/cancel").equals(ApiRoutePolicy.route(true,detail+"/cancel")));
-        require(ApiRoutePolicy.route(true,detail+"/resume")==null);
+        require((detail+"/resume").equals(ApiRoutePolicy.route(true,detail+"/resume")));
+        String files="/dz/v2/personal/files";
+        require((files+"?offset=100").equals(ApiRoutePolicy.route(true,files+"?offset=100")));
+        require(ApiRoutePolicy.route(true,files+"?offset=100&owner=other")==null);
+        String source=files+"/00000000-0000-0000-0000-000000000001/editor";
+        require(source.equals(ApiRoutePolicy.route(true,source)));
+        require(ApiRoutePolicy.route(false,source)==null);
+        require(ApiRoutePolicy.route(true,source+"/extra")==null);
         require(ApiRoutePolicy.route(true,detail+"?x=1")==null);
         require(ApiRoutePolicy.route(false,detail)==null);
         require(!ApiRoutePolicy.nativePreauth(true,detail));
+        String voice="/dz/v2/personal/voice/sessions/00000000-0000-0000-0000-000000000001";
+        for(String op:new String[]{"/turn","/dictate","/end"}){require((voice+op).equals(ApiRoutePolicy.route(true,voice+op)));require(ApiRoutePolicy.route(false,voice+op)==null);}
+        require(ApiRoutePolicy.route(true,voice+"/dictate?owner=other")==null);
+        require(ApiRoutePolicy.route(true,voice+"/unknown")==null);
         System.out.println("Identity route contract passed");
     }
 }

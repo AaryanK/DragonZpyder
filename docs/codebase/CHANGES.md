@@ -1,5 +1,70 @@
 # Codebase change records
 
+## 2026-11-29 — Production voice admission and Android drawer repair
+
+- `api/agent_platform/openrouter_voice.py`: Retain owner-exclusive session admission and metered accounting; remove staging-only cumulative and global limits from production, return explicit safe denial codes.
+- `api/tests/test_openrouter_voice.py`: Verify production and staging policies and owner exclusivity.
+- `android/app/src/main/java/xyz/dragonzpyder/android/HarnessVoiceSession.java`: Report failure phase, avoid ending a session explicitly rejected at admission, distinguish transcription-only failure from unconfirmed agent outcome.
+- `android/app/src/main/java/xyz/dragonzpyder/android/NativeChatView.kt`: Wider adaptive navigation drawer, compact search, full clickable aligned account row and persistent branded new-chat action.
+
+Production deployment, new CI and device verification remain pending.
+
+## 2026-11-29 — Android microphone lint and concurrent voice integration
+
+- `android/app/src/main/java/xyz/dragonzpyder/android/HarnessVoiceSession.java`: Check runtime microphone permission before session admission and again before recorder construction; handle revocation without suppressing Android lint.
+- `android/app/src/main/java/xyz/dragonzpyder/android/MainActivity.java`: Retain native dictation and integrate the current develop realtime voice listener with account binding checks.
+- `api/agent_platform/openrouter_voice.py`: Preserve draft-only dictation alongside develop voice presentation, interaction modality and turn reconciliation.
+
+CI and physical-device verification remain pending.
+
+## 2026-11-29 — Native multi-attachment preview tray
+
+- `android/app/src/main/java/xyz/dragonzpyder/android/NativeChatView.kt`: Add a horizontally scrolling five-item attachment tray above the draft, bounded local image thumbnails, document tiles with extension/name, independent accessible remove controls, and retain single-file Mesh fallback.
+- `android/app/src/main/java/xyz/dragonzpyder/android/AgentFileRepository.kt`: Produce sampled thumbnails from the exact verified upload bytes, with bounded dimensions and non-image fallback. Original bytes are not held by the view.
+- `android/app/src/main/java/xyz/dragonzpyder/android/MainActivity.java`: Native multi-select, max five receipts per turn, per-file upload status and partial-failure feedback, exact receipt IDs in the existing request ledger, no implicit chat send, clear previews at account reset/new conversation/completion and block stale account or conversation completion.
+- `android/app/src/androidTest/java/xyz/dragonzpyder/android/AccountIsolationTest.java`: Ensure a prior account's attachment list is cleared on reset.
+
+No new dependency or backend attachment limit change. Removing an item detaches it from the draft, not from the private Library. The attachment tray is implemented at source level; physical layout/IME behavior, picker, mixed-file upload and exact sent receipts need end-to-end qualification. This branch still requires integration with concurrent production changes.
+
+## 2026-11-29 — Physical Android screenshot remediation
+
+- `android/app/src/main/java/xyz/dragonzpyder/android/NativeChatView.kt`: Reduce visual density problems, make artifact rows compact and format-specific, use accessible download glyph and compact attachment chip. Clear Compose focus and hide keyboard for navigation, new chat, file selection, dictation, voice and send. Distinct live voice affordance remains visible when unavailable and explains readiness on tap.
+- `android/app/src/main/java/xyz/dragonzpyder/android/DragonNavigationRow.kt`: Compact spacing, retain 48dp minimum action target and ellipsize long history titles.
+- `android/app/src/main/java/xyz/dragonzpyder/android/NavigationGlyph.kt`: Draw a native download icon rather than generic paperclip.
+- `android/app/src/main/java/xyz/dragonzpyder/android/AgentFileRepository.kt`: Verify bytes before publishing to MediaStore Downloads/DragonZpyder on Android 10+, remove incomplete pending item on failure, retain older-system destination picker.
+- `android/app/src/main/java/xyz/dragonzpyder/android/MainActivity.java`: One-tap download with completion feedback, remove external Google speech activity, refresh voice capabilities if unavailable, use existing authenticated OpenRouter voice sessions for live speech and draft-only dictation, close microphone on foreground exit and account reset.
+- `android/app/src/main/java/xyz/dragonzpyder/android/DragonApi.java`: Discover OpenRouter capability independently of legacy WebRTC and read bounded owner-authenticated MP3 responses.
+- `android/app/src/main/java/xyz/dragonzpyder/android/ApiRoutePolicy.java`: Exact session, turn, dictate and end path authorization with no compatibility fallback.
+- `android/app/src/main/java/xyz/dragonzpyder/android/HarnessVoiceSession.java`: Native bounded PCM capture with silence segmentation, canonical agent turn API, serial TTS playback and microphone paused during playback, no automatic paid turn retry. Dictation invokes transcription-only endpoint; live voice is half-duplex, not full streaming/barge-in.
+- `android/app/src/main/java/xyz/dragonzpyder/android/NativeVoiceView.kt`: Label branded orb as draft dictation or canonical agent voice; retain legacy audio-only UI when explicitly available.
+- `android/tests/ApiRoutePolicyTest.java`: Cover strict voice route boundaries and rejection of extra owner query.
+- `api/agent_platform/openrouter_voice.py`: Add transcription-only session endpoint with existing authenticated authority, speech budget path, per-session lock and duplicate fence; no canonical chat submission for dictation.
+- `api/tests/test_openrouter_voice.py`: Test no agent submission and rejection of a duplicate dictation event.
+- `web/main.py`: Apply the existing bounded audio proxy policy to the dictation endpoint.
+- `android/app/src/main/java/xyz/dragonzpyder/android/CODE_MAP.md`: Index new native voice transport.
+- `docs/codebase/FILE_INDEX.md`: Register native voice transport.
+
+The prior release candidate passed CI, but this larger physical-device remediation requires a new CI run, deployed backend and real-device microphone/playback/keyboard/download tests. Screenshot confirms a crash notification but does not provide a stack trace; crash root cause remains unknown. No production or signed APK release claim.
+
+## 2026-11-29 — Native Android V3 direct-release candidate 0.9.3
+
+- `android/app/build.gradle`: Increment native application version to 14/0.9.3, allow a validated ABI filter when building device-specific signed APKs. Preserve universal default and native WebRTC/math dependencies. No unqualified R8 change.
+- `android/app/src/main/AndroidManifest.xml`: Use generated adaptive launcher artwork and declare network-state and explicit install-source permission for the direct updater. Android's installer and user authorization remain authoritative.
+- `android/app/src/main/res/xml/camera_paths.xml`: Add only the private verified-update cache subtree to the existing non-exported FileProvider.
+- `android/prepare-brand.sh`: Generate adaptive launcher and themed monogram resources from the existing shared DZ vector; no large additional raster assets.
+- `android/.gitignore`: Ignore generated adaptive icon files, as with existing generated monogram.
+- `android/app/src/main/java/xyz/dragonzpyder/android/AppUpdate.java`: Anonymous bounded release discovery, exact HTTPS asset and redirect allowlist, ABI selection, SHA-256 and size validation, version/package and installed signer checks, private cache staging and Android installer handoff. No downgrade or silent installation.
+- `android/app/src/main/java/xyz/dragonzpyder/android/MainActivity.java`: Daily foreground update discovery and manual settings action, optional unmetered download, user-confirmed installer and permission flow, no interruption of active request/voice. Native file source editor and immutable revision confirmation, recorded phase/wake detail and explicit workflow resume. Preserve WebRTC, dictation and speech playback.
+- `android/app/src/main/java/xyz/dragonzpyder/android/ApiRoutePolicy.java`: Allow only precise first-party file pagination/source/revision and workflow resume routes. Existing authenticated API and server owner authority retained.
+- `android/app/src/main/java/xyz/dragonzpyder/android/AgentFileRepository.kt`: Bounded deduplicated inventory pagination and verified UTF-8/structured source operations with immutable server revision receipts, original preserved, no automatic replay.
+- `android/app/src/main/java/xyz/dragonzpyder/android/NativeChatView.kt`: Present recorded workflow wake targets, file lineage and source availability in native inventory; expose file actions.
+- `android/tests/ApiRoutePolicyTest.java`: Assert exact new paths and rejection of unauthorized legacy, extra path and owner query forms.
+- `android/app/src/androidTest/java/xyz/dragonzpyder/android/AccountIsolationTest.java`: Correct obsolete default profile initial expectation to anonymous question mark while keeping all prior private state reset assertions.
+- `android/app/src/androidTest/java/xyz/dragonzpyder/android/AppUpdateTest.java`: Synthetic release manifest tests for ABI preference, downgrade prevention, unsafe destinations, invalid package and oversized download.
+- `.github/workflows/android-release.yml`: Require successful exact-commit Android CI and protected signing environment; produce universal and per-ABI signed APKs, AAB, size/digest manifest and checksum inventory. Validate signature continuity, monotonically increasing version and native alignment before optional versioned release publication; no debug release masquerading as signed stable distribution.
+
+Qualification remains pending: emulator CI, signed release environment, real-device voice and native editor tests, actual APK size measurement, physical same-signer N-to-N+1 install and Play review. Existing debug beta cannot be assumed to share the stable signing key. No deployment or release claim.
+
 ## 2026-11-29 — Unified voice streaming and native client integration
 
 - `android/app/src/main/java/xyz/dragonzpyder/android/MainActivity.java`: Binds native voice to active conversation and selected MCP accounts; inserts canonical chat receipts into the native message view.

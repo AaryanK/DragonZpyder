@@ -2,7 +2,8 @@
 
 Android source or build/test directory. Read `android/AGENTS.md` and root `AGENTS.md` before editing. These entries are path-based navigation, not verified behavior or deployment.
 
-- [`AccountIsolationTest.java`](AccountIsolationTest.java) — inspect source for its contract.
+- [`AccountIsolationTest.java`](AccountIsolationTest.java) — account reset clears prior private data and uses anonymous profile placeholder.
+- [`AppUpdateTest.java`](AppUpdateTest.java) — local manifest selection and unsafe asset rejection tests.
 - [`AgentRequestLifecycleTest.java`](AgentRequestLifecycleTest.java) — inspect source for its contract.
 - [`MarkdownRendererTest.kt`](MarkdownRendererTest.kt) — inspect source for its contract.
 - [`MediaPayloadTest.java`](MediaPayloadTest.java) — inspect source for its contract.

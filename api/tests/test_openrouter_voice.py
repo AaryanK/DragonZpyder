@@ -331,3 +331,53 @@ def test_gateway_reports_safe_voice_failure_phase(monkeypatch,path,status,outcom
     with pytest.raises(HTTPException) as failure:
         asyncio.run(voice.gateway(request,path,body))
     assert failure.value.detail=={"code":code,"outcome":outcome}
+
+
+def test_dictation_is_transcription_only_and_duplicate_fenced(monkeypatch):
+    from fastapi.responses import JSONResponse
+    sid,event=uuid4(),uuid4()
+    calls=[];attempts=set()
+    class DB:
+        async def fetchval(self,sql,*args):
+            if "pg_try_advisory_lock" in sql:return True
+            if "count(*)" in sql:return len(attempts)
+            if "INSERT INTO dz_openrouter_voice_turns" in sql:
+                if args[2] in attempts:return None
+                attempts.add(args[2]);return args[2]
+            raise AssertionError(sql)
+        async def execute(self,sql,*args):
+            assert "pg_advisory_unlock" in sql
+    @asynccontextmanager
+    async def db():yield DB()
+    async def owner(request,session):
+        assert session==sid
+        return "owner"
+    async def authority(owner,session):
+        assert owner=="owner" and session==sid
+    async def gateway(request,path,payload):
+        calls.append(path)
+        return JSONResponse({"text":"Editable draft"})
+    async def no_chat(*args,**kwargs):pytest.fail("Dictation must never run the agent")
+    monkeypatch.setattr(voice,"_conversation_db",db)
+    monkeypatch.setattr(voice,"voice_owner",owner)
+    monkeypatch.setattr(voice,"authority",authority)
+    monkeypatch.setattr(voice,"gateway",gateway)
+    monkeypatch.setattr(voice,"_chat_owned",no_chat)
+    async def run():
+        payload=voice.Utterance(event_id=event,audio=fixture_audio())
+        result=await voice.dictate(sid,payload,SimpleNamespace())
+        assert result=={"event_id":str(event),"transcript":"Editable draft","status":"transcribed"}
+        with pytest.raises(HTTPException) as replay:
+            await voice.dictate(sid,payload,SimpleNamespace())
+        assert replay.value.status_code==409
+    asyncio.run(run())
+    assert calls==["/audio/transcriptions"]
+
+
+def test_production_voice_session_admission_ignores_staging_totals():
+    counts={"active":0,"global_active":2,"daily":3,"global_daily":12}
+    assert voice.session_denial(counts,True) is None
+    assert voice.session_denial(counts,False)=="voice_staging_capacity"
+    assert voice.session_denial({**counts,"global_active":0},False)=="voice_staging_daily_allowance"
+    for production in (True,False):
+        assert voice.session_denial({**counts,"active":1},production)=="voice_session_already_active"

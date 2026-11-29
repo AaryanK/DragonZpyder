@@ -26,16 +26,16 @@ import androidx.compose.ui.unit.dp
             if(selected)this.selected=true
         }
     ){
-        Row(Modifier.padding(horizontal=12.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
+        Row(Modifier.padding(horizontal=12.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically){
             if(icon!=null){
-                Box(Modifier.width(32.dp),contentAlignment=Alignment.CenterStart){
+                Box(Modifier.width(24.dp),contentAlignment=Alignment.CenterStart){
                     NavigationGlyph(icon,if(enabled)t.ink else t.muted,DragonSizes.icon)
                 }
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(8.dp))
             }
             Text(label,style=MaterialTheme.typography.bodyMedium,
                 fontWeight=if(selected)FontWeight.SemiBold else FontWeight.Normal,
-                maxLines=3,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
+                maxLines=if(icon==null)1 else 2,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
         }
     }
 }

@@ -38,3 +38,7 @@ the protected GitHub environment `android-release` with
 Require deployment reviewers and access restricted to develop. After verified
 merge and qualification, manually run Android Signed Release on develop.
 The workflow builds and verifies the APK/AAB; publication is separately controlled.
+
+## Direct release update acceptance
+
+Require same application ID and release certificate on installed and downloaded packages, increasing versionCode, validated manifest/asset host and SHA-256, ABI variant install, denied installation permission, offline/error behavior, no automatic replay or interrupted voice/request, opt-in unmetered download and installer confirmation. Test real signed version N to N+1 on a physical ARM64 device. Debug signing is not a stable upgrade path. Do not use the public beta publisher for stable releases. The protected release workflow can publish the APK/AAB only after exact-commit CI and reviewer/device qualification. A Play distribution needs its own policy and signing verification, including self-update permission review.

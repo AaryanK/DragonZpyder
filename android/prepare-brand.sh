@@ -26,4 +26,20 @@ for path in paths:
     assert re.fullmatch(r"[MLZ0-9. -]+",data)
     ET.SubElement(vector,"path",attrs(fillColor=color,fillType="evenOdd",pathData=data))
 ET.ElementTree(vector).write(sys.argv[1],encoding="utf-8",xml_declaration=True)
+# Adaptive launcher uses the exact shared DZ monogram with safe inset and
+# a dark brand-neutral background. No raster assets or duplicate logo.
+from pathlib import Path
+resources=Path(sys.argv[1]).parent.parent
+drawable=resources/"drawable"
+drawable.mkdir(exist_ok=True)
+adaptive=ET.Element("adaptive-icon")
+ET.SubElement(adaptive,"background",attrs(drawable="@android:color/black"))
+foreground=ET.Element("vector",attrs(width="108dp",height="108dp",viewportWidth="108",viewportHeight="108"))
+group=ET.SubElement(foreground,"group",attrs(scaleX="0.95",scaleY="0.95",translateX="23.6",translateY="23.6"))
+for path in paths:
+    ET.SubElement(group,"path",attrs(fillColor=color,fillType="evenOdd",pathData=path.get("d")))
+ET.ElementTree(foreground).write(drawable/"brand_launcher_foreground.xml",encoding="utf-8",xml_declaration=True)
+ET.SubElement(adaptive,"foreground",attrs(drawable="@drawable/brand_launcher_foreground"))
+ET.SubElement(adaptive,"monochrome",attrs(drawable="@drawable/brand_launcher_foreground"))
+ET.ElementTree(adaptive).write(drawable/"brand_launcher.xml",encoding="utf-8",xml_declaration=True)
 PY

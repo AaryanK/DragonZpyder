@@ -1,8 +1,15 @@
 name: Android Signed Release
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish immutable signed direct APK release after qualification
+        required: true
+        type: boolean
+        default: false
 permissions:
-  contents: read
+  contents: write
+  actions: read
 concurrency:
   group: android-signed-release
   cancel-in-progress: false
@@ -26,6 +33,13 @@ jobs:
           packages: 'platform-tools'
       - run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
       - run: bash android/prepare-brand.sh
+      - name: Confirm Android CI passed for exact release commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh run list --workflow android-apk.yml --branch develop --commit "$GITHUB_SHA" --status success --limit 10 --json headSha,event --jq '.[] | select(.event == "push" or .event == "workflow_dispatch") | .headSha' | grep -Fx "$GITHUB_SHA"
       - name: Verify and build production APK and AAB
         working-directory: android
         env:
@@ -58,14 +72,75 @@ jobs:
           actual_bundle=$(sed -n 's/^[[:space:]]*SHA256: //p' "$RUNNER_TEMP/aab-cert.txt" | head -1 | tr -d ':' | tr '[:upper:]' '[:lower:]')
           test "$actual_bundle" = "$expected"
           sha256sum "$apk" "$aab" > "$RUNNER_TEMP/dragonzpyder-release-sha256.txt"
-      - name: Upload verified signed artifacts (no Play publication)
+          mkdir -p "$RUNNER_TEMP/dz-release"
+          cp "$apk" "$RUNNER_TEMP/dz-release/DragonZpyder-universal.apk"
+          cp "$aab" "$RUNNER_TEMP/dz-release/DragonZpyder.aab"
+          for abi in arm64-v8a x86_64; do
+            gradle --no-daemon -PdzReleaseAbi="$abi" :app:assembleRelease
+            output="$RUNNER_TEMP/dz-release/DragonZpyder-$abi.apk"
+            cp "$apk" "$output"
+            "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 -v 4 "$output"
+            python tests/check_native_alignment.py "$output" --report "$RUNNER_TEMP/$abi-native-alignment.json"
+            signer=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$output" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+            test "$signer" = "$expected"
+            unzip -Z1 "$output" | grep "^lib/$abi/.*\\.so$"
+            if unzip -Z1 "$output" | awk -F/ '$1=="lib" && NF>2 {print $2}' | sort -u | grep -vx "$abi"; then exit 1; fi
+          done
+          export VERIFIED_SIGNER_SHA256="$expected"
+          python - <<'PY'
+          import hashlib, json, os, pathlib, re, subprocess
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"dz-release"
+          aapt=pathlib.Path(os.environ["ANDROID_HOME"])/"build-tools/36.0.0/aapt"
+          records=[]
+          version=None
+          for apk in sorted(root.glob("*.apk")):
+              line=subprocess.check_output([str(aapt),"dump","badging",str(apk)],text=True).splitlines()[0]
+              match=re.search(r"package: name='xyz\.dragonzpyder\.android' versionCode='(\d+)' versionName='(\d+\.\d+\.\d+)'",line)
+              if not match: raise SystemExit("APK package/version mismatch")
+              code,name=int(match[1]),match[2]
+              if version and version!=(code,name): raise SystemExit("APK variants have different versions")
+              version=(code,name)
+              size=apk.stat().st_size
+              if not 0<size<=120*1024*1024: raise SystemExit("APK size outside updater bounds")
+              records.append({"abi":apk.stem.removeprefix("DragonZpyder-"),"url":f"https://github.com/AaryanK/DragonZpyder/releases/download/android-v{name}/{apk.name}","sha256":hashlib.file_digest(apk.open("rb"),"sha256").hexdigest(),"size":size})
+          if len(records)!=3 or not version: raise SystemExit("Incomplete APK set")
+          code,name=version
+          (root/"dragonzpyder-android.json").write_text(json.dumps({"schema":1,"package":"xyz.dragonzpyder.android","version_code":code,"version_name":name,"commit":os.environ["GITHUB_SHA"],"signer_sha256":os.environ["VERIFIED_SIGNER_SHA256"],"apks":records},indent=2)+"\n")
+          with (root/"SHA256SUMS").open("w") as out:
+              for file in sorted(root.glob("*")):
+                  if file.name!="SHA256SUMS": print(hashlib.file_digest(file.open("rb"),"sha256").hexdigest(),file.name,file=out)
+          print(json.dumps(records,indent=2))
+          PY
+      - name: Upload verified signed artifacts
         uses: actions/upload-artifact@v4
         with:
           name: DragonZpyder-signed-release
           path: |
-            android/app/build/outputs/apk/release/app-release.apk
-            android/app/build/outputs/bundle/release/app-release.aab
+            ${{ runner.temp }}/dz-release/*
             ${{ runner.temp }}/dragonzpyder-release-sha256.txt
             ${{ runner.temp }}/apk-native-alignment.json
             ${{ runner.temp }}/aab-native-alignment.json
           if-no-files-found: error
+      - name: Publish signed release atomically from draft
+        if: inputs.publish == true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/dz-release"
+          version=$(jq -r .version_name dragonzpyder-android.json)
+          code=$(jq -r .version_code dragonzpyder-android.json)
+          tag="android-v$version"
+          if gh release view "$tag" >/dev/null 2>&1; then echo "Version already exists; increment the version."; exit 1; fi
+          previous=$(gh release list --exclude-drafts --exclude-pre-releases --limit 100 --json tagName --jq '[.[] | .tagName | select(startswith("android-v"))][0] // ""')
+          if [ -n "$previous" ]; then
+            mkdir -p "$RUNNER_TEMP/previous-android"
+            gh release download "$previous" --pattern dragonzpyder-android.json --dir "$RUNNER_TEMP/previous-android"
+            old="$RUNNER_TEMP/previous-android/dragonzpyder-android.json"
+            test "$(jq -r .version_code "$old")" -lt "$code"
+            test "$(jq -r .signer_sha256 "$old")" = "$(jq -r .signer_sha256 dragonzpyder-android.json)"
+          fi
+          gh release create "$tag" --draft --target "$GITHUB_SHA" --title "DragonZpyder Android $version" --notes "Signed Android release, version code $code, commit $GITHUB_SHA. Direct APK updates use certificate continuity and Android installer confirmation. No Play Store publication."
+          gh release upload "$tag" ./*.apk ./*.aab dragonzpyder-android.json SHA256SUMS
+          gh release edit "$tag" --draft=false --latest

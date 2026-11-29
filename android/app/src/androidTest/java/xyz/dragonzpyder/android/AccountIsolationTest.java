@@ -24,6 +24,8 @@ public final class AccountIsolationTest {
                     for(String key:new String[]{"conversation","pendingPrompt","lastAnswer","model","authEmail","challengeId","restoredDraft","restoredConversation","attachmentName","transcriptionModel"})
                         field(key).set(activity,"previous-user");
                     field("profileInitial").set(activity,"X");
+                    @SuppressWarnings("unchecked") java.util.List<NativeChatView.AttachmentPreview> files=(java.util.List<NativeChatView.AttachmentPreview>)field("agentAttachments").get(activity);
+                    files.add(new NativeChatView.AttachmentPreview(new org.json.JSONObject().put("id","00000000-0000-0000-0000-000000000001").put("filename","private.png"),null));
                     field("history").set(activity,new JSONArray().put("private-history"));
                     field("meshMessages").set(activity,new JSONArray().put("private-chat"));
                     field("restorePending").setBoolean(activity,true);
@@ -33,7 +35,9 @@ public final class AccountIsolationTest {
                     reset.setAccessible(true);reset.invoke(activity);
                     for(String key:new String[]{"conversation","pendingPrompt","lastAnswer","model","authEmail","challengeId","restoredDraft","restoredConversation","attachmentName","transcriptionModel"})
                         assertEquals(key,"",field(key).get(activity));
-                    assertEquals("D",field("profileInitial").get(activity));
+                    // Anonymous placeholder must not expose a prior account initial.
+                    assertEquals("?",field("profileInitial").get(activity));
+                    assertTrue("Previous account attachments must be cleared",files.isEmpty());
                     assertEquals(0,((JSONArray)field("history").get(activity)).length());
                     assertEquals(0,((JSONArray)field("meshMessages").get(activity)).length());
                     assertFalse(field("restorePending").getBoolean(activity));

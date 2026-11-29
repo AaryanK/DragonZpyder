@@ -6,7 +6,6 @@ import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.speech.RecognizerIntent;
 import android.speech.tts.TextToSpeech;
 import android.view.*;
 import android.view.inputmethod.InputMethodManager;
@@ -39,13 +38,20 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private static final DragonApi api=new DragonApi();
     private AgentFileRepository fileRepository;
     private NativeVoiceSession nativeVoice;
+    private HarnessVoiceSession harnessVoice;
+    private boolean dictationMode;
     private android.app.Dialog voiceDialog;
     private boolean voiceStartOnResume;
     private boolean voicePermissionPending;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
+    private final ExecutorService updates=Executors.newSingleThreadExecutor();
+    private boolean updateChecking,updateDownloading;
+    private AppUpdate availableUpdate;
+    private java.io.File verifiedUpdate;
     private LinearLayout root;
     private TextView status;
-    private JSONObject attachment;
+    private JSONObject attachment; // legacy Mesh only
+    private final ArrayList<NativeChatView.AttachmentPreview> agentAttachments=new ArrayList<>();
     private JSONObject pendingFileDownload;
     private String attachmentName="";
     private java.io.File cameraCapture;
@@ -132,8 +138,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private boolean six(String code){if(!code.matches("[0-9]{6}")){setStatus("Enter the six-digit code.");return false;}return true;}
     private void clearAccountView(){
         closeVoice();
+        closeVoice();
         activeRequestId="";if(agentRequests!=null)agentRequests.reset();
-        conversation="";pendingPrompt="";attachment=null;pendingFileDownload=null;attachmentName="";transcript.clear();
+        conversation="";pendingPrompt="";attachment=null;agentAttachments.clear();pendingFileDownload=null;attachmentName="";transcript.clear();
         meshMode=false;model="";modelAcceptsImages=false;restoredMesh=false;restoredModel="";restoredModelAcceptsImages=false;lastAnswer="";meshMessages=new JSONArray();history=new JSONArray();
         profileInitial="?";profileName="";profileLoadedFor="";profilePhoto=null;authEmail="";challengeId="";restoredDraft="";restoredConversation="";selectedMcpConnections.clear();
         restorePending=false;interruptedRequest=false;transcriptionModel="";queuedOAuthIntent=null;googleSignInPending=false;googleAttempt++;
@@ -328,7 +335,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             public void openConversation(String id){open(id);}
             public void voice(){showVoice();}
             public void files(){showFiles();}
-            public void saveArtifact(String metadata){try{chooseFileDestination(new JSONObject(metadata));}catch(Exception invalid){setStatus("Invalid file receipt.");}}
+            public void saveArtifact(String metadata){try{downloadArtifact(new JSONObject(metadata));}catch(Exception invalid){setStatus("Invalid file receipt.");}}
             public void commands(){showCommands();}
             public void theme(){toggleTheme();}
             public void account(){showAccount();}
@@ -337,11 +344,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             public void dictate(){MainActivity.this.dictate();}
             public void send(){MainActivity.this.send();}
             public void stop(){if(!activeRequestId.isEmpty())cancelActiveAgent();else{api.cancelStream();setStatus("Stopping reply…");}}
-            public void removeAttachment(){if(!busy){attachment=null;attachmentName="";chatUi.setAttachmentLabel("");}}
+            public void removeAttachment(){if(!busy&&activeRequestId.isEmpty()){attachment=null;attachmentName="";agentAttachments.clear();refreshAttachmentTray();}}
             public void copy(String value){android.content.ClipboardManager cb=(android.content.ClipboardManager)getSystemService(Context.CLIPBOARD_SERVICE);cb.setPrimaryClip(android.content.ClipData.newPlainText("DragonZpyder",value));}
             public void speak(String value){if(speechReady)tts.speak(value,TextToSpeech.QUEUE_FLUSH,null,"response");else setStatus("Speech engine unavailable");}
         });
-        chatUi.setDraft(draft);chatUi.setModeLabel(meshMode?"AI Mesh":"Agent");chatUi.setModelLabel(model);chatUi.setAttachmentLabel(attachmentName);chatUi.setProfileInitial(profileInitial);chatUi.setProfileName(profileName);chatUi.setProfilePhoto(profilePhoto);chatUi.setBusy(busy);chatUi.setVoiceAvailable(api.supportsVoice());chatUi.setFilesAvailable(api.supportsFiles());chatUi.setGoalsAvailable(true);chatUi.setLegacyActionsAvailable(!api.isFirstParty());
+        if(signedIn&&!busy)checkAppUpdate(false);
+        chatUi.setDraft(draft);chatUi.setModeLabel(meshMode?"AI Mesh":"Agent");chatUi.setModelLabel(model);refreshAttachmentTray();chatUi.setProfileInitial(profileInitial);chatUi.setProfileName(profileName);chatUi.setProfilePhoto(profilePhoto);chatUi.setBusy(busy);chatUi.setVoiceAvailable(api.supportsVoice());chatUi.setFilesAvailable(api.supportsFiles());chatUi.setGoalsAvailable(true);chatUi.setLegacyActionsAvailable(!api.isFirstParty());
         for(String[] item:transcript)chatUi.append(item[0],item[1]);
         root.addView(chatUi.getView(),new LinearLayout.LayoutParams(-1,0,1));
         loadProfileIdentity();
@@ -416,6 +424,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(api.isFirstParty())sessions.addView(text("This device has a verified Personal session. Full session inventory is not yet exposed.",13,MUTED));JSONArray list=p.optJSONArray("native_sessions");if(list!=null)for(int i=0;i<list.length();i++){JSONObject item=list.optJSONObject(i);if(item==null)continue;sessions.addView(text(item.optString("device","Session")+(item.optBoolean("current")?" · This device":""),14,TEXT));sessions.addView(text(item.optString("scope",""),12,MUTED));gap(sessions,12);}
         gap(accountPage,14);LinearLayout spaces=accountCard();sectionLabel(spaces,"04 / SCOPE");spaces.addView(heading("Your workspaces",21));gap(spaces,8);
         JSONArray work=p.optJSONArray("native_workspaces");if(p.optBoolean("workspaces_unavailable"))spaces.addView(text("Workspace information is unavailable.",13,MUTED));else if(work==null||work.length()==0)spaces.addView(text("No business workspaces attached to this account.",13,MUTED));else for(int i=0;i<work.length();i++){JSONObject w=work.optJSONObject(i);if(w!=null){spaces.addView(text(w.optString("name")+" · "+w.optString("role"),14,TEXT));gap(spaces,8);}}
+        gap(accountPage,14);LinearLayout release=accountCard();sectionLabel(release,"05 / APPLICATION");release.addView(heading("App updates",21));
+        try{release.addView(text("Version "+getPackageManager().getPackageInfo(getPackageName(),0).versionName,13,MUTED));}catch(Exception ignored){}
+        release.addView(text(AppUpdate.fromPlay(this)?"Updates are managed by Google Play.":"Automatically checks for signed releases. Android confirms installation.",13,MUTED));
+        if(!AppUpdate.fromPlay(this)){
+            Switch auto=new Switch(this);auto.setText("Automatically download on unmetered networks");auto.setTextColor(TEXT);auto.setChecked(getPreferences(MODE_PRIVATE).getBoolean("auto_update_download",false));
+            auto.setOnCheckedChangeListener((v,enabled)->getPreferences(MODE_PRIVATE).edit().putBoolean("auto_update_download",enabled).apply());release.addView(auto);
+        }
+        release.addView(button("Check for updates",()->checkAppUpdate(true)));
         gap(accountPage,14);accountPage.addView(button("Manage connections & tools",this::showConnections));gap(accountPage,14);Button out=button("Sign out",this::confirmSignOut);out.setTextColor(dark?0xffffa59a:0xffb6382b);accountPage.addView(out);gap(accountPage,10);accountPage.addView(text("Signs out this device and clears its local conversation view. Your server conversations are retained.",12,MUTED));
     }
     private void confirmSignOut(){alert().setTitle("Sign out of DragonZpyder?").setMessage("You’ll need to sign in again to access your Personal workspace on this device.").setNegativeButton("Cancel",null).setPositiveButton("Sign out",(d,i)->signOut()).show();}
@@ -424,6 +440,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         ArrayList<String> availableNames=new ArrayList<>(),availableIcons=new ArrayList<>();ArrayList<Runnable> availableActions=new ArrayList<>();
         // Primary navigation lives in the drawer, not in a duplicate command list.
         if(!api.isFirstParty()){availableNames.add("Switch mode");availableIcons.add("more");availableActions.add(this::showModes);}
+        availableNames.add("Check for updates");availableIcons.add("more");availableActions.add(()->checkAppUpdate(true));
         availableNames.add("Dictate a message");availableIcons.add("mic");availableActions.add(this::dictate);
         if(api.supportsVoice()){availableNames.add("Live voice");availableIcons.add("voice");availableActions.add(this::showVoice);}
         if(!api.isFirstParty()){availableNames.add("AI Mesh media");availableIcons.add("attach");availableActions.add(this::showMedia);}
@@ -433,9 +450,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void showAdd(){
         if(api.isFirstParty()){
             if(!api.supportsFiles()){setStatus("First-party Agent file uploads are not enabled for this session.");return;}
-            alert().setTitle("Attach a file").setMessage("The selected file will be uploaded to your private encrypted file storage. The Agent receives it only when you send a message. Maximum 10 MiB.")
+            if(agentAttachments.size()>=5){setStatus("Maximum five attachments per message.");return;}
+            alert().setTitle("Attach files").setMessage("Select up to "+(5-agentAttachments.size())+" more files or photos, each up to 10 MiB. They are uploaded to private storage; the agent receives them only when you send.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Choose file",(d,i)->{
-                    Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT);picker.setType("*/*");picker.addCategory(Intent.CATEGORY_OPENABLE);picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT);picker.setType("*/*");picker.addCategory(Intent.CATEGORY_OPENABLE);picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);picker.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
                     try{startActivityForResult(picker,47);}catch(android.content.ActivityNotFoundException e){setStatus("No file picker available.");}
                 }).show();return;
         }
@@ -449,9 +467,50 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             try{startActivityForResult(picker,43);}catch(android.content.ActivityNotFoundException e){setStatus("No file picker available.");}
         }).setNegativeButton("Close",null).show();
     }
-    private void uploadAgentAttachment(android.net.Uri uri){
-        if(busy||!signedIn||!api.supportsFiles())return;
-        submit("Uploading private attachment…",()->fileRepository.upload(uri),r->{JSONObject receipt=(JSONObject)r;attachment=receipt;attachmentName=receipt.getString("filename");if(chatUi!=null)chatUi.setAttachmentLabel(attachmentName);setStatus("File attached · send to include it in your request");},true);
+    private void refreshAttachmentTray(){
+        if(!meshMode){
+            ArrayList<String> names=new ArrayList<>();
+            for(NativeChatView.AttachmentPreview item:agentAttachments)names.add(item.getReceipt().optString("filename"));
+            attachmentName=String.join(", ",names);
+        }
+        if(chatUi!=null){
+            chatUi.setAttachmentLabel(attachmentName);
+            chatUi.setAttachmentPreviews(meshMode?Collections.emptyList():new ArrayList<>(agentAttachments),index->{
+                if(!busy&&activeRequestId.isEmpty()&&index>=0&&index<agentAttachments.size()){
+                    agentAttachments.remove(index);refreshAttachmentTray();
+                }
+            });
+        }
+    }
+    private void uploadAgentAttachments(List<android.net.Uri> selected){
+        if(busy||!signedIn||!api.supportsFiles()||!activeRequestId.isEmpty())return;
+        final int remaining=5-agentAttachments.size();
+        if(remaining<=0){setStatus("Maximum five attachments per message.");return;}
+        final ArrayList<android.net.Uri> uris=new ArrayList<>(new LinkedHashSet<>(selected));
+        if(uris.size()>remaining){setStatus("Select at most "+remaining+" additional files.");return;}
+        if(uris.isEmpty())return;
+        final String binding=api.pendingRequestBinding();
+        final String selectedConversation=conversation;
+        final ArrayList<String> failed=new ArrayList<>();
+        submit("Uploading "+uris.size()+" private attachment(s)…",()->{
+            ArrayList<NativeChatView.AttachmentPreview> uploaded=new ArrayList<>();
+            for(android.net.Uri uri:uris){
+                if(!binding.equals(api.pendingRequestBinding()))break;
+                final int ordinal=uploaded.size()+failed.size()+1;
+                runOnUiThread(()->{if(!isDestroyed()&&signedIn&&binding.equals(api.pendingRequestBinding()))setStatus("Uploading file "+ordinal+" of "+uris.size()+"…");});
+                try{uploaded.add(fileRepository.uploadPreview(uri));}
+                catch(Exception error){failed.add("File "+(uploaded.size()+failed.size()+1));if(error instanceof DragonApi.ApiError&&((DragonApi.ApiError)error).status==401)throw error;}
+            }
+            return uploaded;
+        },result->{
+            if(!signedIn||meshMode||!binding.equals(api.pendingRequestBinding())||!selectedConversation.equals(conversation))return;
+            for(Object obj:(List<?>)result){
+                NativeChatView.AttachmentPreview item=(NativeChatView.AttachmentPreview)obj;
+                if(agentAttachments.size()<5&&agentAttachments.stream().noneMatch(existing->existing.getReceipt().optString("id").equals(item.getReceipt().optString("id"))))agentAttachments.add(item);
+            }
+            refreshAttachmentTray();
+            setStatus(failed.isEmpty()?agentAttachments.size()+" file(s) attached · ready to send":failed.size()+" upload(s) failed · select failed files again");
+        },true);
     }
     private void showFiles(){
         if(!signedIn||!api.supportsFiles()){setStatus("Shared file storage is not enabled for this session.");return;}
@@ -461,9 +520,53 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         },true);
     }
     private void showFileInventory(List<JSONObject> files){
-        NativeChatView.WorkInventory view=new NativeChatView.WorkInventory(this,dark,new JSONArray(files),false,value->{try{chooseFileDestination(new JSONObject(value));}catch(Exception invalid){setStatus("Invalid file receipt.");}});
+        NativeChatView.WorkInventory view=new NativeChatView.WorkInventory(this,dark,new JSONArray(files),false,value->{try{showArtifactActions(new JSONObject(value));}catch(Exception invalid){setStatus("Invalid file receipt.");}});
         AlertDialog dialog=alert().setTitle("Library").setView(view.getView()).setNegativeButton("Close",null).create();
         view.setDismissAction(dialog::dismiss);dialog.show();
+    }
+    private void showArtifactActions(JSONObject file){
+        if(!signedIn||busy||!AgentFileRepository.validReceipt(file))return;
+        String filename=file.optString("filename");
+        String ext=filename.substring(filename.lastIndexOf('.')+1).toLowerCase(Locale.ROOT);
+        boolean editable=file.optBoolean("editable_source")||Arrays.asList("txt","md","csv","json","py","js","ts","log","yaml","yml","xml","html","css").contains(ext);
+        String details=filename+"\n"+file.optLong("size",0)+" bytes";
+        if(!file.optString("parent_artifact_id").isEmpty()&&!file.isNull("parent_artifact_id"))details+="\nSaved revision · original preserved";
+        AlertDialog.Builder panel=alert().setTitle("File details").setMessage(details).setPositiveButton("Download",(d,i)->downloadArtifact(file)).setNegativeButton("Close",null);
+        if(editable)panel.setNeutralButton("Preview & edit",(d,i)->openArtifactSource(file));
+        panel.show();
+    }
+    private void openArtifactSource(JSONObject file){
+        final String binding=api.pendingRequestBinding();
+        submit("Loading verified source…",()->fileRepository.source(file),r->{
+            if(!signedIn||!binding.equals(api.pendingRequestBinding()))return;
+            JSONObject source=(JSONObject)r;
+            boolean structured=source.has("specification");
+            String initial=structured?source.getJSONObject("specification").toString(2):source.getString("text");
+            EditText editor=new EditText(this);editor.setTextColor(TEXT);editor.setTextSize(14);
+            editor.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            editor.setTypeface(android.graphics.Typeface.MONOSPACE);editor.setGravity(Gravity.TOP);
+            editor.setMinLines(8);editor.setMaxLines(16);editor.setText(initial);editor.setContentDescription(structured?"Structured document source":"File text");
+            LinearLayout layout=column();layout.setPadding(dp(14),dp(8),dp(14),dp(8));
+            layout.addView(text(structured?"Edit the retained JSON source. The server regenerates the document. Original file stays unchanged.":"Edit UTF-8 text. Saving creates a verified separate revision.",13,MUTED));layout.addView(editor);
+            AlertDialog panel=alert().setTitle(file.optString("filename")).setView(layout).setNegativeButton("Close",null).setPositiveButton("Save revision",null).create();
+            panel.setOnShowListener(d->panel.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+                if(!signedIn||busy||!binding.equals(api.pendingRequestBinding())){panel.dismiss();return;}
+                String edited=editor.getText().toString();
+                if(edited.equals(initial)){setStatus("No changes to save.");return;}
+                if(structured){try{new JSONObject(edited);}catch(JSONException invalid){editor.setError("Enter valid JSON document source.");return;}}
+                panel.dismiss();alert().setTitle("Create a separate revision?").setMessage("The original remains unchanged. If publication is unconfirmed, refresh Library before retrying.").setNegativeButton("Cancel",null)
+                    .setPositiveButton("Save",(dd,j)->{if(signedIn&&binding.equals(api.pendingRequestBinding()))submit("Creating verified revision…",()->fileRepository.revision(file,source,edited),result->{if(signedIn&&binding.equals(api.pendingRequestBinding()))showArtifactActions((JSONObject)result);},true);}).show();
+            }));
+            panel.show();
+        },true);
+    }
+    private void downloadArtifact(JSONObject file){
+        if(!signedIn||busy||!AgentFileRepository.validReceipt(file))return;
+        if(android.os.Build.VERSION.SDK_INT<29){chooseFileDestination(file);return;}
+        submit("Downloading verified file…",()->fileRepository.downloadToDownloads(file),r->{
+            setStatus("Downloaded to Downloads / DragonZpyder");
+            Toast.makeText(this,"Downloaded to Downloads / DragonZpyder",Toast.LENGTH_LONG).show();
+        },true);
     }
     private void chooseFileDestination(JSONObject file){
         if(busy||!signedIn||!api.supportsFiles())return;
@@ -667,17 +770,17 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void switchMode(boolean mesh,String nextModel,boolean acceptsImages){
         String draft=chatUi==null?"":chatUi.getDraft();
         Runnable change=()->{meshMode=mesh;model=nextModel;modelAcceptsImages=acceptsImages;newChat();if(chatUi!=null)chatUi.setDraft(draft);};
-        if(!transcript.isEmpty()||attachment!=null)alert().setTitle("Start a new conversation?").setMessage("Switching modes starts a new conversation. Your draft text is retained, but any attachment and the current local context are cleared.").setNegativeButton("Cancel",null).setPositiveButton("Switch",(d,i)->change.run()).show();else change.run();
+        if(!transcript.isEmpty()||attachment!=null||!agentAttachments.isEmpty())alert().setTitle("Start a new conversation?").setMessage("Switching modes starts a new conversation. Your draft text is retained, but any attachment and the current local context are cleared.").setNegativeButton("Cancel",null).setPositiveButton("Switch",(d,i)->change.run()).show();else change.run();
     }
     private void newChat(){
-        if(busy)return;restorePending=false;restoredDraft="";restoredConversation="";transcript.clear();pendingPrompt="";attachment=null;attachmentName="";conversation="";meshMessages=new JSONArray();lastAnswer="";
-        if(chatUi!=null){chatUi.clearMessages();chatUi.setDraft("");chatUi.setAttachmentLabel("");chatUi.setModeLabel(meshMode?"AI Mesh":"Agent");chatUi.setModelLabel(model);}
+        if(busy)return;restorePending=false;restoredDraft="";restoredConversation="";transcript.clear();pendingPrompt="";attachment=null;agentAttachments.clear();attachmentName="";conversation="";meshMessages=new JSONArray();lastAnswer="";
+        if(chatUi!=null){chatUi.clearMessages();chatUi.setDraft("");refreshAttachmentTray();chatUi.setModeLabel(meshMode?"AI Mesh":"Agent");chatUi.setModelLabel(model);}
         setStatus(meshMode?"AI Mesh · "+model:"Personal agent");
     }
     private void send(){
         if(busy||!signedIn||chatUi==null)return;
         if(!activeRequestId.isEmpty()){showUnresolvedAgentRequest();return;}
-        String prompt=chatUi.getDraft().trim();if(prompt.isEmpty()&&attachment==null)return;
+        String prompt=chatUi.getDraft().trim();if(prompt.isEmpty()&&attachment==null&&agentAttachments.isEmpty())return;
         if(prompt.length()>(meshMode?5000:12000)){setStatus("Message is too long for this mode.");return;}
         View focused=getCurrentFocus();if(focused!=null)hideKeyboard(focused);chatUi.setDraft("");pendingPrompt=prompt.isEmpty()?"[Attachment]":prompt;
         if(meshMode){
@@ -692,15 +795,15 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 pendingPrompt="";target.setPartialReply("");String previousAttachment=attachmentName;attachment=null;attachmentName="";if(chatUi!=null)chatUi.setAttachmentLabel("");meshMessages=next;meshMessages.put(meshMessages.length()-1,new JSONObject().put("role","user").put("content",prompt+(previousAttachment.isEmpty()?"":" [Prior attachment omitted; reattach to inspect it again.]")));if(!previousAttachment.isEmpty())append("system","Attachment was sent for this turn only. Reattach it if a later question needs its original contents.");meshMessages.put(new JSONObject().put("role","assistant").put("content",value.length()>5000?value.substring(0,5000):value));lastAnswer=value;append("assistant",value);
             },true);return;
         }
-        final JSONObject selectedAttachment=attachment;
-        if(selectedAttachment!=null&&!api.supportsFiles()){chatUi.setDraft(prompt);pendingPrompt="";setStatus("Agent attachments unavailable.");return;}
+        final JSONArray selectedAttachmentIds=new JSONArray();for(NativeChatView.AttachmentPreview item:agentAttachments)selectedAttachmentIds.put(item.getReceipt().optString("id"));
+        if(selectedAttachmentIds.length()>0&&(!api.supportsFiles()||!api.supportsRequestLedger())){chatUi.setDraft(prompt);pendingPrompt="";setStatus("Agent attachments unavailable.");return;}
         append("user",prompt+(attachmentName.isEmpty()?"":"\n[Attachment: "+attachmentName+"]"));
         final String id=conversation;
         if(api.supportsRequestLedger()){
             try{
                 final JSONObject body=DragonApi.object("message",prompt);if(!id.isEmpty())body.put("conversation_id",id);
                 if(!selectedMcpConnections.isEmpty())body.put("mcp_connection_ids",new JSONArray(selectedMcpConnections));
-                if(selectedAttachment!=null)body.put("attachment_ids",new JSONArray().put(selectedAttachment.getString("id")));
+                if(selectedAttachmentIds.length()>0)body.put("attachment_ids",selectedAttachmentIds);
                 activeRequestId=UUID.randomUUID().toString();body.put("request_id",activeRequestId);
                 if(!pendingAgentStore.save(api.pendingRequestBinding(),activeRequestId)){
                     activeRequestId="";pendingPrompt="";chatUi.setDraft(prompt);
@@ -736,7 +839,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(answer==null||!activeRequestId.equals(answer.optString("request_id"))||answer.optString("conversation_id").isEmpty()||answer.optString("message").isEmpty()){
             pendingPrompt="";if(restorePending)applyRestoredDraft();setStatus("Response incomplete. Check request status.");return;
         }
-        clearTrackedRequest();pendingPrompt="";attachment=null;attachmentName="";if(chatUi!=null)chatUi.setAttachmentLabel("");
+        clearTrackedRequest();pendingPrompt="";attachment=null;agentAttachments.clear();refreshAttachmentTray();
         String completedConversation=answer.optString("conversation_id");
         if(restorePending){interruptedRequest=false;open(completedConversation);return;}
         conversation=completedConversation;lastAnswer=answer.optString("message");append("assistant",lastAnswer);appendGeneratedFiles(answer);appendExecutionReceipt(answer);setStatus("Personal agent");
@@ -844,7 +947,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void open(String id){
         if(busy||id.isEmpty())return;
         submit("Loading chat…",()->api.call("/api/personal-agent/conversations/"+DragonApi.segment(id)+"/messages",null),r->{
-            meshMode=false;model="";modelAcceptsImages=false;attachment=null;attachmentName="";conversation=id;transcript.clear();if(chatUi!=null){chatUi.clearMessages();chatUi.setModeLabel("Agent");chatUi.setAttachmentLabel("");chatUi.setDraft("");}JSONArray rows=r instanceof JSONObject?((JSONObject)r).getJSONArray("messages"):(JSONArray)r;
+            meshMode=false;model="";modelAcceptsImages=false;attachment=null;agentAttachments.clear();attachmentName="";conversation=id;transcript.clear();if(chatUi!=null){chatUi.clearMessages();chatUi.setModeLabel("Agent");refreshAttachmentTray();chatUi.setDraft("");}JSONArray rows=r instanceof JSONObject?((JSONObject)r).getJSONArray("messages"):(JSONArray)r;
             for(int i=0;i<rows.length();i++){JSONObject item=rows.optJSONObject(i);if(item!=null&&Arrays.asList("user","assistant").contains(item.optString("role"))&&!item.optString("content").trim().isEmpty())append(item.optString("role"),item.optString("content"));}
             if(r instanceof JSONObject)appendGeneratedFiles((JSONObject)r);
             applyRestoredDraft();
@@ -1040,13 +1143,20 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             String state=data.optString("state");
             StringBuilder details=new StringBuilder(NativeChatView.WorkInventory.stateLabel(state)).append("\n").append(data.optInt("completed_phases")).append(" of ").append(data.optInt("total_phases")).append(" phases recorded");
             if(!data.isNull("blocked_reason")&&!data.optString("blocked_reason").isEmpty())details.append("\n").append(data.optString("blocked_reason"));
+            if(!data.isNull("scheduled_wake_at"))details.append("\nRecorded wake: ").append(data.optString("scheduled_wake_at"));
+            JSONArray plan=data.optJSONArray("phase_plan");if(plan!=null)for(int i=0;i<Math.min(plan.length(),40);i++){JSONObject p=plan.optJSONObject(i);if(p!=null)details.append("\n").append(i+1).append(". ").append(p.optString("title",p.optString("id")));}
             details.append(data.optBoolean("acceptance_verified")?"\nPhase acceptance checks passed":"\nPhase acceptance not confirmed");
             details.append(data.optBoolean("objective_verified")?"\nObjective verified":"\nObjective not independently verified");
             JSONArray receipts=data.getJSONArray("phase_receipts");ArrayList<JSONObject> outputs=new ArrayList<>();
             for(int i=0;i<receipts.length();i++){JSONObject item=receipts.optJSONObject(i);if(item==null)continue;details.append("\n\n").append(item.optString("phase_id")).append(" · ").append(item.optString("created_at"));JSONObject report=item.optJSONObject("report");if(report!=null){details.append("\n").append(report.optString("answer"));JSONArray files=report.optJSONArray("artifacts");if(files!=null)for(int j=0;j<files.length();j++){JSONObject f=files.optJSONObject(j);if(f!=null&&AgentFileRepository.validReceipt(f))outputs.add(f);}}}
             AlertDialog.Builder panel=alert().setTitle("Workflow details").setMessage(details.toString()).setPositiveButton("Refresh",(d,i)->showNativeWorkflow(id)).setNegativeButton("Close",null);
-            if(Arrays.asList("active","inflight","preparing").contains(state))panel.setNeutralButton("Stop workflow",(d,i)->alert().setTitle("Stop workflow?").setMessage("Completed actions and files are not undone.").setNegativeButton("Keep workflow",null).setPositiveButton("Confirm stop",(dd,j)->submit("Requesting cancellation…",()->api.call(path+"/cancel",new JSONObject()),result->{JSONObject cancelled=(JSONObject)result;if(!id.equals(cancelled.optString("goal_id"))||!cancelled.optBoolean("cancel_requested"))throw new Exception("Cancellation not confirmed");alert().setTitle("Workflow cancellation").setMessage("cancelled".equals(cancelled.optString("state"))?"Cancellation confirmed.":"Stop requested; execution has not yet settled.").setPositiveButton("View workflow",(ddd,k)->showNativeWorkflow(id)).show();},true)).show());
-            else if(!outputs.isEmpty())panel.setNeutralButton("Files",(d,i)->showFileInventory(outputs));
+            final boolean cancellable=Arrays.asList("active","inflight","preparing").contains(state)&&!data.optBoolean("cancel_requested");
+            final boolean resumable=("active".equals(state)||"inflight".equals(state))&&!data.optBoolean("cancel_requested");
+            ArrayList<String> actions=new ArrayList<>();ArrayList<Runnable> handlers=new ArrayList<>();
+            if(cancellable){actions.add("Stop workflow");handlers.add(()->alert().setTitle("Stop workflow?").setMessage("Completed actions and files are not undone.").setNegativeButton("Keep workflow",null).setPositiveButton("Confirm stop",(dd,j)->submit("Requesting cancellation…",()->api.call(path+"/cancel",new JSONObject()),result->{JSONObject cancelled=(JSONObject)result;if(!id.equals(cancelled.optString("goal_id"))||!cancelled.optBoolean("cancel_requested"))throw new Exception("Cancellation not confirmed");alert().setTitle("Workflow cancellation").setMessage("cancelled".equals(cancelled.optString("state"))?"Cancellation confirmed.":"Stop requested; execution has not yet settled.").setPositiveButton("View workflow",(ddd,k)->showNativeWorkflow(id)).show();},true)).show());}
+            if(resumable){actions.add("Request scheduler resume");handlers.add(()->alert().setTitle("Request workflow resume?").setMessage("The server checks whether the recorded workflow can safely resume. This does not replay completed phases.").setNegativeButton("Cancel",null).setPositiveButton("Resume",(dd,j)->submit("Requesting resume…",()->api.call(path+"/resume",new JSONObject()),result->{JSONObject receipt=(JSONObject)result;if(!id.equals(receipt.optString("goal_id"))||!"resume_dispatched".equals(receipt.optString("state")))throw new Exception("Resume was not confirmed.");setStatus("Resume dispatched · check workflow status");showNativeWorkflow(id);},true)).show());}
+            if(!outputs.isEmpty()){actions.add("Files");handlers.add(()->showFileInventory(outputs));}
+            if(!actions.isEmpty())panel.setNeutralButton("Actions",(d,i)->alert().setTitle("Workflow actions").setItems(actions.toArray(new String[0]),(dd,j)->handlers.get(j).run()).setNegativeButton("Close",null).show());
             panel.show();
         },true);
     }
@@ -1090,9 +1200,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         },true);
     }
     private void showVoice(){
-        if(!signedIn||busy||!api.supportsVoice()){setStatus("Live voice is unavailable for this session.");return;}
+        if(!signedIn||busy||!activeRequestId.isEmpty()){setStatus("Finish or reconcile the current request before starting voice.");return;}
+        if(!api.supportsVoice()){submit("Checking voice availability…",()->{api.refreshAuthenticationMode();return api.supportsVoice();},r->{if(chatUi!=null)chatUi.setVoiceAvailable(api.supportsVoice());if(Boolean.TRUE.equals(r))showVoice();else alert().setTitle("Live voice unavailable").setMessage("The production API did not advertise an available voice transport.").setPositiveButton("Close",null).show();},true);return;}
+        dictationMode=false;
         new android.app.AlertDialog.Builder(this).setTitle("Live voice")
-            .setMessage("Microphone audio is sent to the realtime voice provider. Your transcript is sent to the DragonZpyder harness using your current conversation and selected connections. Audio closes when you leave the app.")
+            .setMessage("Microphone audio is sent through DragonZpyder for speech processing. Spoken turns are submitted to your personal agent using the current conversation and selected connections, and responses are spoken aloud. The session closes when you leave the app.")
             .setNegativeButton("Cancel",null).setPositiveButton("Start",(d,w)->{
                 if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
                     voicePermissionPending=true;requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},79);
@@ -1112,12 +1224,79 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     @Override protected void onPostResume(){
         super.onPostResume();
         if(voiceStartOnResume){voiceStartOnResume=false;startVoice();}
+        if(signedIn&&!busy&&nativeVoice==null&&harnessVoice==null)checkAppUpdate(false);
+    }
+    // App updates use a separate executor and never send account cookies.
+    // A new version never interrupts live voice, a request or an approval.
+    private void checkAppUpdate(boolean manual){
+        if(isDestroyed()||isFinishing()||updateChecking||updateDownloading)return;
+        if(AppUpdate.fromPlay(this)){
+            if(manual)try{startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("market://details?id="+getPackageName())));}catch(Exception e){setStatus("Open Google Play to manage updates.");}
+            return;
+        }
+        if(manual&&availableUpdate!=null&&verifiedUpdate!=null&&verifiedUpdate.isFile()){offerInstall();return;}
+        long now=System.currentTimeMillis();
+        long last=getPreferences(MODE_PRIVATE).getLong("update_check_at",0);
+        if(!manual&&(now>=last&&now-last<24L*60*60*1000))return;
+        getPreferences(MODE_PRIVATE).edit().putLong("update_check_at",now).apply();
+        updateChecking=true;
+        if(manual)setStatus("Checking signed releases…");
+        updates.execute(()->{
+            AppUpdate found=null;Exception failure=null;
+            try{found=AppUpdate.check(getApplicationContext());}catch(Exception e){failure=e;}
+            final AppUpdate candidate=found;final Exception error=failure;
+            runOnUiThread(()->{
+                updateChecking=false;if(isDestroyed()||isFinishing())return;
+                if(candidate==null){if(manual)setStatus(error==null?"No newer compatible release.":"Release check unavailable.");return;}
+                availableUpdate=candidate;verifiedUpdate=null;
+                if(busy||nativeVoice!=null||harnessVoice!=null||!getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))return;
+                if(!manual&&getPreferences(MODE_PRIVATE).getBoolean("auto_update_download",false)&&unmeteredNetwork()){downloadUpdate(candidate);return;}
+                alert().setTitle("DragonZpyder "+candidate.version+" available")
+                    .setMessage("Download the signed "+candidate.abi+" update ("+String.format(Locale.ROOT,"%.1f",candidate.size/1048576.0)+" MB). Your account and conversations are retained if the signing certificate matches. Android will confirm installation.")
+                    .setNegativeButton("Later",null).setPositiveButton("Download update",(d,i)->downloadUpdate(candidate)).show();
+            });
+        });
+    }
+    private boolean unmeteredNetwork(){
+        android.net.ConnectivityManager cm=(android.net.ConnectivityManager)getSystemService(Context.CONNECTIVITY_SERVICE);
+        if(cm==null)return false;
+        android.net.NetworkCapabilities caps=cm.getNetworkCapabilities(cm.getActiveNetwork());
+        return caps!=null&&caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)&&caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
+    }
+    private void downloadUpdate(AppUpdate candidate){
+        if(updateDownloading||isDestroyed())return;updateDownloading=true;setStatus("Downloading verified update…");
+        updates.execute(()->{
+            java.io.File file=null;Exception failure=null;
+            try{file=candidate.download(getApplicationContext());}catch(Exception e){failure=e;}
+            final java.io.File ready=file;final Exception error=failure;
+            runOnUiThread(()->{
+                updateDownloading=false;if(isDestroyed()||isFinishing())return;
+                if(error!=null||ready==null){setStatus(error==null?"Update download failed.":error.getMessage());return;}
+                availableUpdate=candidate;verifiedUpdate=ready;
+                setStatus("Signed update verified. Ready to install.");
+                if(!busy&&nativeVoice==null&&harnessVoice==null&&getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))offerInstall();
+            });
+        });
+    }
+    private void offerInstall(){
+        if(availableUpdate==null||verifiedUpdate==null||busy||nativeVoice!=null||harnessVoice!=null)return;
+        if(!getPackageManager().canRequestPackageInstalls()){
+            alert().setTitle("Allow app updates").setMessage("Android requires permission for DragonZpyder to open its verified APK in the system installer. After granting permission, return to Settings and choose Check for updates.")
+                .setNegativeButton("Later",null).setPositiveButton("Android settings",(d,i)->{
+                    try{startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,android.net.Uri.parse("package:"+getPackageName())));}catch(Exception e){setStatus("Installation permission settings unavailable.");}
+                }).show();return;
+        }
+        alert().setTitle("Install verified update?").setMessage("Android will ask you to confirm the installation. Finish any active work first.")
+            .setNegativeButton("Later",null).setPositiveButton("Install",(d,i)->{
+                if(busy||nativeVoice!=null||harnessVoice!=null)return;
+                try{availableUpdate.install(this,verifiedUpdate);}catch(Exception e){setStatus(e.getMessage()==null?"Update could not be opened.":e.getMessage());}
+            }).show();
     }
     private void startVoice(){
-        if(!signedIn||busy||!api.supportsVoice()||nativeVoice!=null||isFinishing())return;
+        if(!signedIn||busy||!api.supportsVoice()||nativeVoice!=null||harnessVoice!=null||isFinishing())return;
         final android.app.Dialog dialog=new android.app.Dialog(this,android.R.style.Theme_Material_NoActionBar);
         final NativeVoiceView screen=new NativeVoiceView(this,new NativeVoiceView.Actions(){
-            public void mute(boolean muted){if(nativeVoice!=null)nativeVoice.mute(muted);}
+            public void mute(boolean muted){if(nativeVoice!=null)nativeVoice.mute(muted);if(harnessVoice!=null)harnessVoice.mute(muted);}
             public void end(){closeVoice();}
         });
         voiceDialog=dialog;
@@ -1128,20 +1307,39 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         dialog.setOnDismissListener(d->{if(voiceDialog==dialog)closeVoice();});
         dialog.show();
         if(dialog.getWindow()!=null)dialog.getWindow().setLayout(-1,-1);
-        nativeVoice=new NativeVoiceSession(this,api,conversation,new JSONArray(selectedMcpConnections),new NativeVoiceSession.Listener(){
-            public void status(String value){if(!isDestroyed()&&voiceDialog==dialog)screen.setStatus(value);}
-            public void result(String spoken,JSONObject response){
-                if(isDestroyed()||voiceDialog!=dialog||!signedIn)return;
-                conversation=response.optString("conversation_id",conversation);
-                lastAnswer=response.optString("message");
-                append("user",spoken);append("assistant",lastAnswer);
-                appendGeneratedFiles(response);appendExecutionReceipt(response);
-            }
-        });
-        nativeVoice.start();
+        if(api.supportsHarnessVoice()){
+            final boolean draftOnly=dictationMode;
+            final String binding=api.pendingRequestBinding();
+            screen.setHarnessMode(true);screen.setDictationMode(draftOnly);
+            try{
+                harnessVoice=new HarnessVoiceSession(this,api,conversation,selectedMcpConnections,draftOnly,new HarnessVoiceSession.Listener(){
+                    public void status(String value){if(!isDestroyed()&&voiceDialog==dialog)screen.setStatus(value);}
+                    public void result(JSONObject data){
+                        if(isDestroyed()||voiceDialog!=dialog||!signedIn||!binding.equals(api.pendingRequestBinding()))return;
+                        if(draftOnly){String said=data.optString("transcript");if(chatUi!=null&&!said.isEmpty()){String draft=chatUi.getDraft();chatUi.setDraft((draft+(draft.isEmpty()?"":" ")+said).substring(0,Math.min(12000,draft.length()+(draft.isEmpty()?0:1)+said.length())));}closeVoice();setStatus("Dictation ready · review and send");return;}
+                        conversation=data.optString("conversation_id");append("user",data.optString("transcript"));lastAnswer=data.optString("message");append("assistant",lastAnswer);appendGeneratedFiles(data);appendExecutionReceipt(data);
+                    }
+                });
+                harnessVoice.start();
+            }catch(Exception error){screen.setStatus("Voice could not start.");}
+        }else if(!dictationMode){
+            final String binding=api.pendingRequestBinding();
+            nativeVoice=new NativeVoiceSession(this,api,conversation,new JSONArray(selectedMcpConnections),new NativeVoiceSession.Listener(){
+                public void status(String value){if(!isDestroyed()&&voiceDialog==dialog)screen.setStatus(value);}
+                public void result(String spoken,JSONObject response){
+                    if(isDestroyed()||voiceDialog!=dialog||!signedIn||!binding.equals(api.pendingRequestBinding()))return;
+                    conversation=response.optString("conversation_id",conversation);
+                    lastAnswer=response.optString("message");
+                    append("user",spoken);append("assistant",lastAnswer);
+                    appendGeneratedFiles(response);appendExecutionReceipt(response);
+                }
+            });
+            nativeVoice.start();
+        }else screen.setStatus("Harness dictation unavailable.");
     }
     private void closeVoice(){
         voiceStartOnResume=false;
+        HarnessVoiceSession harness=harnessVoice;harnessVoice=null;if(harness!=null)harness.close();
         NativeVoiceSession session=nativeVoice;nativeVoice=null;
         if(session!=null)session.close();
         android.app.Dialog dialog=voiceDialog;voiceDialog=null;
@@ -1149,14 +1347,15 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     @Override protected void onStop(){closeVoice();super.onStop();}
     private void dictate(){
-        Intent intent=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-        intent.putExtra(RecognizerIntent.EXTRA_PROMPT,"Speak to DragonZpyder");
-        try{startActivityForResult(intent,42);}
-        catch(android.content.ActivityNotFoundException e){setStatus("No speech recognition service available.");}
+        if(!signedIn||busy||!activeRequestId.isEmpty())return;
+        if(!api.supportsHarnessVoice()){submit("Checking dictation availability…",()->{api.refreshAuthenticationMode();return api.supportsHarnessVoice();},r->{if(Boolean.TRUE.equals(r))dictate();else alert().setTitle("Dictation unavailable").setMessage("DragonZpyder speech transcription is not currently available. No external speech app was opened.").setPositiveButton("Close",null).show();},true);return;}
+        dictationMode=true;
+        alert().setTitle("Dictate message").setMessage("DragonZpyder transcribes your microphone audio into an editable draft. It will not send a chat request automatically.").setNegativeButton("Cancel",null).setPositiveButton("Start",(d,i)->{
+            if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED){voicePermissionPending=true;requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},79);}else startVoice();
+        }).show();
     }
-    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==47){if(signedIn&&result==RESULT_OK&&data!=null&&data.getData()!=null)uploadAgentAttachment(data.getData());return;}if(request==48){JSONObject file=pendingFileDownload;pendingFileDownload=null;if(signedIn&&result==RESULT_OK&&data!=null&&data.getData()!=null)saveAgentFile(data.getData(),file);return;}if(request==45){if(signedIn&&meshMode&&result==RESULT_OK)attachCameraCapture();else discardCamera();return;}if(request==44){if(signedIn&&result==RESULT_OK&&data!=null&&data.getData()!=null)transcribeAudio(data.getData());else transcriptionModel="";return;}if(request==43&&signedIn&&meshMode&&result==RESULT_OK&&data!=null&&data.getData()!=null){readAttachment(data.getData());return;}if(request==42&&signedIn&&result==RESULT_OK&&data!=null&&chatUi!=null){ArrayList<String> words=data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);if(words!=null&&!words.isEmpty()){String draft=chatUi.getDraft();chatUi.setDraft(draft+(draft.isEmpty()?"":" ")+words.get(0));}}}
+    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==47){if(signedIn&&result==RESULT_OK&&data!=null){ArrayList<android.net.Uri> selected=new ArrayList<>();android.content.ClipData clips=data.getClipData();if(clips!=null){for(int i=0;i<Math.min(clips.getItemCount(),6);i++){android.net.Uri uri=clips.getItemAt(i).getUri();if(uri!=null)selected.add(uri);}}else if(data.getData()!=null)selected.add(data.getData());uploadAgentAttachments(selected);}return;}if(request==48){JSONObject file=pendingFileDownload;pendingFileDownload=null;if(signedIn&&result==RESULT_OK&&data!=null&&data.getData()!=null)saveAgentFile(data.getData(),file);return;}if(request==45){if(signedIn&&meshMode&&result==RESULT_OK)attachCameraCapture();else discardCamera();return;}if(request==44){if(signedIn&&result==RESULT_OK&&data!=null&&data.getData()!=null)transcribeAudio(data.getData());else transcriptionModel="";return;}if(request==43&&signedIn&&meshMode&&result==RESULT_OK&&data!=null&&data.getData()!=null){readAttachment(data.getData());return;}}
     @Override public void onBackPressed(){if(busy)return;if(accountOpen){accountOpen=false;chatScreen();}else if(!signedIn&&!"login".equals(authMode))authScreen("login","");else super.onBackPressed();}
     private void signOut(){submit("Signing out…",()->{try{api.logout();return Boolean.TRUE;}catch(Exception failure){api.clear();return Boolean.FALSE;}},r->{clearAccountView();loginScreen(Boolean.TRUE.equals(r)?"":"Signed out locally. Server sign-out could not be confirmed; revoke this session from another device if needed.");},true);}
-    @Override protected void onDestroy(){closeVoice();discardCamera();stopMedia();api.cancelStream();worker.shutdownNow();if(tts!=null)tts.shutdown();super.onDestroy();}
+    @Override protected void onDestroy(){closeVoice();discardCamera();stopMedia();api.cancelStream();worker.shutdownNow();updates.shutdownNow();if(tts!=null)tts.shutdown();super.onDestroy();}
 }
