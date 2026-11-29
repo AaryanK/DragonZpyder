@@ -728,6 +728,7 @@ def test_real_graph_reads_only_search_granted_source(monkeypatch):
 
 
 def test_bootstrap_failure_preserves_vm_for_cleanup_and_does_not_replay():
+    import pytest
     from agent_platform.computer import AllocationCleanupUnconfirmed, ComputerScope
     from agent_platform.computer_run import ComputerRun,ComputerRunGrant
     class Transport:
