@@ -76,10 +76,10 @@ class MediaRun:
                     await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1,0))","dz-media:"+self.owner)
                     counts=await db.fetchrow("""SELECT
                         count(*) FILTER (WHERE run_id=$2) AS run_calls,
-                        count(*) FILTER (WHERE created_at>=date_trunc('day',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS daily_calls
-                        FROM dz_agent_media_attempts WHERE owner_id=$1""",self.owner,self.run_id)
+                        count(*) FILTER (WHERE kind=$3 AND created_at>=date_trunc('day',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS daily_calls
+                        FROM dz_agent_media_attempts WHERE owner_id=$1""",self.owner,self.run_id,kind)
                     if counts["run_calls"]>=4 or counts["daily_calls"]>=12:
-                        raise PermissionError("Media call allowance exhausted")
+                        raise PermissionError("Media call allowance exhausted for "+kind)
                     inserted=await db.fetchval("""INSERT INTO dz_agent_media_attempts
                         (owner_id,run_id,operation_id,kind,request_sha256,state)
                         VALUES($1,$2,$3,$4,$5,'reserved') ON CONFLICT DO NOTHING RETURNING operation_id""",
@@ -185,6 +185,8 @@ def media_tools(run):
             except Exception:
                 run.blocked=True
                 raise
+        except PermissionError:
+            raise ToolException("Image admission denied; no new generation authorized.") from None
         except Exception:
             if run.blocked:
                 return {"status":"outcome_unconfirmed","objective_verified":False}
@@ -203,6 +205,8 @@ def media_tools(run):
             except Exception:
                 run.blocked=True
                 raise
+        except PermissionError:
+            raise ToolException("Speech admission denied; no new generation authorized.") from None
         except Exception:
             if run.blocked:
                 return {"status":"outcome_unconfirmed","objective_verified":False}
