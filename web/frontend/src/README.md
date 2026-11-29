@@ -77,3 +77,8 @@ Expand historic and recent HTTP analytics to selected public services in both Dr
 `AccountTemplate.jsx` and `web/account.js` present one DragonZpyder identity flow for both account entry URLs. The chat and marketing visual changes were reverted to the PR base; visual changes are limited to the account interface. Legacy active runtime compatibility is separate from credential collection.
 
 The auth-only layout uses `AccountTemplate.jsx` and `web/account.css`; password reveal is React-owned, Google signup availability remains controlled by the identity endpoint.
+
+
+### Universal client capability negotiation
+
+`web/app.js` consumes the existing Personal status response as client contract v1 (legacy unversioned responses remain compatible). Unsupported versions and malformed capability values cannot enable optional actions. This is not an authority grant; all existing server checks remain. Android adoption and typed event parity remain pending.
