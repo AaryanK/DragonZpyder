@@ -339,3 +339,16 @@ def test_media_daily_limits_preserve_staging_and_bounded_production(monkeypatch)
     assert media_daily_limit()==12
     monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","production")
     assert media_daily_limit()==60
+
+
+def test_production_compute_uses_outstanding_exposure_only(monkeypatch):
+    from agent_platform.computer_admission import ComputerAdmissionPolicy
+    for key,value in {
+        "DRAGONZPYDER_COMPUTER_MAX_SESSION_USD":"0.05",
+        "DRAGONZPYDER_COMPUTER_OWNER_DAILY_USD":"0.10",
+        "DRAGONZPYDER_COMPUTER_GLOBAL_DAILY_USD":"0.20",
+    }.items():monkeypatch.setenv(key,value)
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","production")
+    assert ComputerAdmissionPolicy.from_environment().outstanding_only
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","staging")
+    assert not ComputerAdmissionPolicy.from_environment().outstanding_only

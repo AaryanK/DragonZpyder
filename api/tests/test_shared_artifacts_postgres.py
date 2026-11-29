@@ -317,35 +317,45 @@ def test_computer_admission_enforces_atomic_quota_and_revocation(monkeypatch):
     asyncio.run(exercise())
 
 
-def test_computer_billing_settlement_retains_original_hold_and_rejects_unknown():
+def test_production_compute_releases_destroyed_reservations_but_counts_uncertain():
+    from contextlib import asynccontextmanager
+    from agent_platform.computer_admission import ComputerAdmissionPolicy,ComputerAdmission
+    from agent_platform.computer import ComputerScope
     from decimal import Decimal
     dsn=os.environ.get("DRAGONZPYDER_BUDGET_TEST_DSN")
     if not dsn:
         pytest.skip("PostgreSQL integration DSN required")
-    async def exercise():
+    owner="outstanding-"+uuid4().hex
+    @asynccontextmanager
+    async def db_factory():
         db=await asyncpg.connect(dsn)
-        root=Path(__file__).resolve().parents[1]/"agent_platform/migrations"
-        owner="settlement-"+uuid4().hex
-        run_id,unknown=uuid4(),uuid4()
-        ref="receipt-"+uuid4().hex
+        try:yield db
+        finally:await db.close()
+    async def exercise():
+        async with db_factory() as db:
+            await db.execute((Path(__file__).resolve().parents[1]/"agent_platform/migrations/20261126_computer_admission.sql").read_text())
+            for state in ("destroyed","destroyed","uncertain"):
+                rid=uuid4()
+                await db.execute("""INSERT INTO dz_computer_allocations
+                    (run_id,owner_id,client_session_id,held_usd,state)
+                    VALUES($1,$2,$3,0.10,$4)""",rid,owner,str(rid),state)
+        def admission(policy):
+            rid=uuid4()
+            return ComputerAdmission(db_factory,scope=ComputerScope("personal",owner,str(rid)),run_id=rid,policy=policy)
         try:
-            await db.execute((root/"20261126_computer_admission.sql").read_text())
-            await db.execute((root/"20261129_computer_settlement.sql").read_text())
-            await db.execute("""INSERT INTO dz_computer_allocations
-                (run_id,owner_id,client_session_id,held_usd,state,sandbox_id)
-                VALUES($1,$2,$3,0.10,'destroyed','verified-vm'),
-                      ($4,$2,$5,0.10,'uncertain',NULL)""",run_id,owner,str(run_id),unknown,str(unknown))
-            async def settle(rid,amount,receipt):
-                return await db.fetchval("SELECT dz_settle_destroyed_computer_allocation($1,$2,$3)",rid,Decimal(amount),receipt)
-            assert await settle(unknown,"0",ref)=="not_eligible"
-            assert await settle(run_id,"0.02",ref)=="settled"
-            assert await settle(run_id,"0.02",ref)=="already_settled"
-            assert await settle(run_id,"0.01",ref)=="conflict"
-            assert await db.fetchval("SELECT held_usd FROM dz_computer_allocations WHERE run_id=$1",run_id)==Decimal("0.02")
-            assert await db.fetchval("SELECT previous_hold_usd FROM dz_computer_settlements WHERE run_id=$1",run_id)==Decimal("0.10")
-            assert await db.fetchval("SELECT held_usd FROM dz_computer_allocations WHERE run_id=$1",unknown)==Decimal("0.10")
+            staging=ComputerAdmissionPolicy("0.10","0.20","0.30",owner_active=4,global_active=8)
+            with pytest.raises(PermissionError):
+                await admission(staging).reserve()
+            production=ComputerAdmissionPolicy("0.10","0.20","0.30",owner_active=4,global_active=8,outstanding_only=True)
+            first=admission(production)
+            await first.reserve()
+            with pytest.raises(PermissionError):
+                await admission(production).reserve()
+            await first.finish(attempted=True,confirmed=True,sandbox_id="verified-vm")
+            await admission(production).reserve()
+            async with db_factory() as db:
+                assert await db.fetchval("SELECT sum(held_usd) FROM dz_computer_allocations WHERE owner_id=$1",owner)==Decimal("0.50")
         finally:
-            await db.execute("DELETE FROM dz_computer_settlements WHERE run_id=$1",run_id)
-            await db.execute("DELETE FROM dz_computer_allocations WHERE owner_id=$1",owner)
-            await db.close()
+            async with db_factory() as db:
+                await db.execute("DELETE FROM dz_computer_allocations WHERE owner_id=$1",owner)
     asyncio.run(exercise())

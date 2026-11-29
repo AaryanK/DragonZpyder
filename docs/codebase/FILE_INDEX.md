@@ -889,5 +889,3 @@ Expand historic and recent HTTP analytics to selected public services in both Dr
 | File | Responsibility | Status |
 |---|---|---|
 | [`api/agent_platform/inference_telemetry.py`](../../api/agent_platform/inference_telemetry.py) | Server-derived request correlation, model role/phase metadata and authenticated gateway trace attributes. | Implemented; live validation pending |
-
-| [`api/agent_platform/migrations/20261129_computer_settlement.sql`](../../api/agent_platform/migrations/20261129_computer_settlement.sql) | Atomic operator-attested known-VM actual billing settlement and immutable audit; manual migration. | Pending live validation |
