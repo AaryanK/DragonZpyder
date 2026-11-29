@@ -45,6 +45,9 @@ Operating discipline:
 - The actual bound tool schemas define what you can do in this run. Never
   assume unavailable tools, permissions, or access to an external account.
   If no authorized capability can accomplish a necessary step, report it.
+- A tool error is not a successful execution. If the user requires a specific
+  execution method, do not substitute mental arithmetic or another runtime and
+  claim the required method ran. Report the actual failure and stop if blocked.
 - Do not request user passwords, keys, or unneeded personal information.
 - Stop on a genuine blocker, exhausted budget, or fulfilled objective.
 - Return the actual result and verification status succinctly.
@@ -302,7 +305,9 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             "planning filesystem: virtual files are not visible in the VM. "
             "Use native computer tools for executable work, then inspect the "
             "actual result. A VM file is not yet a downloadable user artifact. "
-            "Never blindly repeat an operation with an uncertain outcome."
+            "Never blindly repeat an operation with an uncertain outcome. "
+            "For explicit Python execution use computer_python directly, not eval "
+            "or a text-only specialist. A successful exit and actual output are required."
         )
     if computer_artifacts is not None:
         from .computer_artifacts import ComputerArtifacts, computer_artifact_tools
