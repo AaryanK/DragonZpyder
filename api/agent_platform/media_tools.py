@@ -87,8 +87,9 @@ class MediaRun:
                     if inserted!=oid:
                         raise PermissionError("Media attempt already exists; do not replay")
             try:
+                from .inference_telemetry import origin_headers
                 response=await self.http.post(self._base+"/media"+path,json=payload,
-                    headers={"Authorization":"Bearer "+self._token},timeout=100,
+                    headers={"Authorization":"Bearer "+self._token,**origin_headers(self.owner,self.run_id,role="media")},timeout=100,
                     follow_redirects=False)
                 if (response.status_code!=200 or response.headers.get("x-dragonzpyder-audit")!="persisted"
                         or len(response.content)>8*1024*1024):
