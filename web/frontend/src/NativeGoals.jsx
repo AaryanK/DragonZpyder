@@ -18,7 +18,7 @@ async function requestGoal(id=null,cancel=false,signal) {
   return result;
 }
 const stamp=v=>typeof v==="string"&&Number.isFinite(Date.parse(v))?new Date(v).toLocaleString():"Time unavailable";
-const label=v=>typeof v==="string"&&v?v.replace(/_/g," "):"Unknown";
+const label=v=>v==="uncertain"?"Result not yet verified":typeof v==="string"&&v?v.replace(/_/g," "):"Unknown";
 async function requestWorkflow(id=null,signal,stop=false){
   if(id!==null&&!validId(id))throw Error("Invalid workflow identifier.");
   const headers={Accept:"application/json"};
@@ -57,7 +57,7 @@ function NativeWorkflowActivity(){
     }catch(e){if(mounted.current)setNotice(e.message);}
     finally{if(mounted.current)setBusy(false);}
   }
-  const stateName=x=>x.cancel_requested&&["active","inflight","preparing"].includes(x.state)?"Stop requested":({active:"Scheduled / between phases",inflight:"In flight (last recorded)",uncertain:"Outcome unconfirmed",preparing:"Preparing",blocked:"Blocked",completed:"Completed",cancelled:"Cancelled"}[x.state]||"Unknown");
+  const stateName=x=>x.cancel_requested&&["active","inflight","preparing"].includes(x.state)?"Stop requested":({active:"Scheduled / between phases",inflight:"In flight (last recorded)",uncertain:"Result not yet verified",preparing:"Preparing",blocked:"Blocked",completed:"Completed",cancelled:"Cancelled"}[x.state]||"Unknown");
   return <section className="dz-center-stack" aria-label="Native workflows">
     <div className="dz-center-section-header"><h3>Workflows</h3><button type="button" onClick={()=>void refresh()}>Refresh workflows</button></div>
     {loading&&<p role="status">Loading workflows…</p>}
