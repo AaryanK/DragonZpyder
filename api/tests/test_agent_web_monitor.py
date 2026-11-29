@@ -314,7 +314,7 @@ def test_research_retries_and_reports_engine_errors(monkeypatch):
     monkeypatch.delenv("DRAGONZPYDER_SEARXNG_ORIGIN",raising=False)
     report = asyncio.run(w.research_sources("latest Google Gemini news",provider="searxng",limit=5))
     assert report["evidence_status"] == "insufficient"
-    assert report["results"] == [] and len(calls) == 2
+    assert report["results"] == [] and len(calls) == 3
     assert report["search_attempts"][0]["upstream_errors"] == [["brave","rate limited"]]
 
 
