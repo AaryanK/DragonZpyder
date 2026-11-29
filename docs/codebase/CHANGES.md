@@ -1080,3 +1080,11 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 ### 2026-11-29 — Google registration diagnostics
 - `api/identity/native_signup.py`: log fixed categorical denial reasons (configuration, verified proof, provider or email collision, unique/check constraint), never identifiers, tokens or DB exception contents. Authorization and collision rejection are unchanged.
 - `api/tests/test_identity_native_signup.py`: assert distinct collision reasons and absence of provider subject/email in log output. CI and production retry required.
+
+
+### 2026-11-29 — Unified Google account resolution
+- `api/identity/provider_http.py`: both existing Google completion routes now resolve an active exact provider subject first, falling back to collision-checked native registration. A concurrent registration denial may retry exact provider resolution only. Existing registration enablement, nonce/state/cookie validation and generic public rejection are retained. No email-based authentication, auto-linking or inactive-account activation.
+- `api/identity/mobile_provider.py`: Google browser-code callback shares the same resolution function; Discord remains existing-link-only. Native Android Credential Manager already uses the common provider HTTP endpoints.
+- `api/identity/native_signup.py`: document the shared verified-proof boundary; retain existing registration checks and categorical diagnostics.
+- `api/tests/test_identity_provider_http.py`: exercise both public Google entry points and existing identity, rejected collision/disabled registration and concurrent signup cases.
+- Verification: CI and live provider acceptance pending. Existing unlinked or inactive identities still require separately verified account ownership and reviewed linking/migration policies; no database changes in this PR.
