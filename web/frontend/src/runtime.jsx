@@ -61,3 +61,37 @@ export function identityRequest(path,options={}){
   // the corresponding identity endpoint's own origin/challenge requirements.
   return requestJson(path,{...options,firstParty:true,allowMissingCsrf:true});
 }
+
+
+// Single browser workspace snapshot. The network controller can update this
+// store but cannot render or replace React-owned UI. The server snapshot is
+// intentionally anonymous, so prerendering cannot expose account data.
+const initialWorkspace=Object.freeze({
+  session:null,profile:null,firstParty:false,routingResolved:false,
+  selectedMcpConnections:[],nativeCapabilities:{},agentFiles:[],
+  conversationId:null,archiveSelected:false,selectionVersion:0,
+  conversations:[],historyState:"loading",approvals:[],sending:false,lastRequestId:null,
+  runtime:{mode:null,text:"Checking runtime…"},authError:"",toast:"",
+  draft:"",consent:{computer:false,media:false,durable:false},
+  meshBusy:false,meshAttachments:false,approvalOpen:false,approvalBusy:null,
+  openConversation:null,removeAttachment:null,approve:null,reject:null
+});
+export let workspaceState=initialWorkspace;
+const workspaceListeners=new Set();
+const subscribeWorkspace=fn=>{workspaceListeners.add(fn);return()=>workspaceListeners.delete(fn);};
+export function patchWorkspace(patch){
+  workspaceState=Object.freeze({...workspaceState,...patch});
+  workspaceListeners.forEach(fn=>fn());
+  return workspaceState;
+}
+export function useWorkspaceState(){
+  return React.useSyncExternalStore(subscribeWorkspace,()=>workspaceState,()=>initialWorkspace);
+}
+export function setWorkspaceDraft(value){patchWorkspace({draft:String(value??"").slice(0,12000)});}
+export function clearWorkspaceConsent(){patchWorkspace({consent:{computer:false,media:false,durable:false}});}
+export function setWorkspaceConsent(key,value){
+  const capability={computer:"computer_enabled",media:"media_enabled",durable:"durable_workflows_enabled"}[key];
+  const s=workspaceState;
+  if(!capability||s.nativeCapabilities[capability]!==true||!s.firstParty||!s.session||s.archiveSelected||s.sending)return;
+  patchWorkspace({consent:{...s.consent,[key]:Boolean(value)}});
+}
