@@ -30,6 +30,7 @@ final class ApiRoutePolicy {
         if(value.matches("/dz/v2/personal/conversations/[0-9a-fA-F-]{36}/messages"))return value;
         if(value.matches("/dz/v2/personal/requests/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"))return value;
         if(value.matches("/dz/v2/personal/voice/[0-9a-fA-F-]{36}/end"))return value;
+        if(value.equals("/dz/v2/personal/voice/sessions")||value.matches("/dz/v2/personal/voice/sessions/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/(turn|dictate|end)"))return value;
         if(value.matches("/dz/v2/personal/workflows/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(/cancel|/resume)?"))return value;
         if(value.matches("/dz/v2/personal/goals/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(/cancel)?"))return value;
         if(value.matches("/dz/internal/mcp/connections/c[a-f0-9]{30}"))return value;
