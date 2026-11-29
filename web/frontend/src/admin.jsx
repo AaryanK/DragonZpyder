@@ -324,7 +324,12 @@ const TEST_FAMILIES = [
  ["speech",(i)=>({message:"Use generate_speech to synthesize the exact sentence DragonZpyder fixture "+i+". Publish actual playable audio.",allow_media:true,requiredTools:["generate_speech"],artifactPrefix:"audio/"})],
  ["workflow",(i)=>({message:"Execute this immediate workflow, with a real tool call for each step: write /workspace/flow-"+i+".txt with "+i+" and "+(i+11)+" as two numbers, read the file, use eval to sum those numbers, then publish flow-"+i+".txt as a downloadable text artifact containing exactly FLOW-"+(2*i+11)+". Return FINAL="+(2*i+11)+" only after publication.",expected:"FINAL="+(2*i+11),requiredTools:["write_file","read_file","eval","create_text_artifact"],artifactText:"FLOW-"+(2*i+11)})],
  ["shell",(i)=>({message:"Use computer_shell directly to run: printf 'FINAL=%s\\n' $(( "+i+" * 23 + 9 )) . Use actual shell stdout, not mental arithmetic or eval. Return FINAL=<integer>.",allow_computer:true,expected:"FINAL="+(i*23+9),requiredTools:["computer_shell"]})],
- ["persistent-workflow",(i)=>({message:"Schedule a real native persistent workflow using schedule_workflow, starting after exactly one minute. Do not perform the phases now. Use these exact phase IDs and requirements. Phase produce: publish persist-"+i+".txt containing exactly PERSIST-"+(i*31+7)+" (no newline) with create_text_artifact, required_artifact_names=[\"persist-"+i+".txt\"], expected_answer=\"PRODUCED-"+i+"\". Phase consume: depends_on=[\"produce\"], required_input_artifact_names=[\"persist-"+i+".txt\"]. Use inspect_attachment to read the actual dependency artifact, then return exactly PERSIST-"+(i*31+7)+" as expected_answer. Do not recreate the input. Call schedule_workflow once and return the real schedule acknowledgment, not a claim of completion.",allow_durable:true,requiredTools:["schedule_workflow"],workflowFixture:i})],
+ ["persistent-workflow",(i)=>{
+   const name="persist-"+i+".txt", content="PERSIST-"+(i*31+7);
+   const phases=[{id:"produce",objective:"Publish "+name+" with exact content "+content+" (no newline) using create_text_artifact, then return PRODUCED-"+i+".",depends_on:[],required_artifact_names:[name],expected_answer:"PRODUCED-"+i,required_input_artifact_names:[],required_workspace_paths:[]},{id:"consume",objective:"Use inspect_attachment to read the actual dependency artifact and return its exact text; do not recreate it.",depends_on:["produce"],required_artifact_names:[],expected_answer:content,required_input_artifact_names:[name],required_workspace_paths:[]}];
+   return {message:"Schedule a real native persistent workflow, starting after exactly one minute. Do not perform phases now. Pass this exact structured plan to schedule_workflow: "+JSON.stringify({objective:"Publish and independently read "+name,phases,start_after_minutes:1})+". Return the persisted schedule acknowledgment only; a failed call is not a successful schedule.",allow_durable:true,requiredTools:["schedule_workflow"],workflowFixture:i};
+ }],
+
 ];
 function buildTestCorpus(){
   // Round-robin by case index: every complete group covers every family.
@@ -403,6 +408,32 @@ async function fetchInferenceTelemetry(requestId){
     return await res.json();
   }catch{return {source:"gateway_usage_ledger",unavailable:true}}
 }
+function TestStorage({running}){
+  const [page,setPage]=useState(null),[offset,setOffset]=useState(0),[selected,setSelected]=useState([]),[busy,setBusy]=useState(false),[error,setError]=useState("");
+  async function load(next=0){
+    setBusy(true);setError("");
+    try{const r=await fetch("/dz/v2/personal/files?limit=100&offset="+next,{credentials:"same-origin",cache:"no-store",redirect:"error"});if(!r.ok)throw Error("Storage lookup HTTP "+r.status);setPage(await r.json());setOffset(next);setSelected([]);}
+    catch(e){setError(e.message)}finally{setBusy(false)}
+  }
+  async function remove(){
+    if(running||busy||!selected.length)return;
+    const files=page.files.filter(f=>selected.includes(f.id)&&f.direction==="generated");
+    if(!files.length||!window.confirm("Permanently delete these "+files.length+" selected generated artifacts? Download needed files first. Old test receipts will remain, but their binary readback will no longer be available."))return;
+    const csrf=document.cookie.split("; ").find(x=>x.startsWith("__Host-dz_csrf="))?.split("=").slice(1).join("=")||"";
+    if(!csrf){setError("Native sign-in required");return}
+    setBusy(true);setError("");
+    let removed=0;
+    try{for(const f of files){const r=await fetch("/dz/v2/personal/files/"+encodeURIComponent(f.id),{method:"DELETE",credentials:"same-origin",redirect:"error",headers:{"X-DZ-CSRF":csrf}});if(!r.ok)throw Error("Deletion stopped at "+f.filename+" (HTTP "+r.status+") after "+removed+" confirmed deletions.");removed++;}}
+    catch(e){setError(e.message);setBusy(false);return}
+    await load(0);
+  }
+  useEffect(()=>{load(0)},[]);
+  return <section className="table-box"><h2>Test account storage</h2><p>Owner-scoped file count and bytes. Only explicitly selected generated files can be deleted here; uploads and pending writes are not deleted. Use a dedicated benchmark account and preserve files needed by active workflows.</p>
+  {page?.usage&&<p>{page.usage.files} / {page.usage.file_limit} files · {(page.usage.bytes/1048576).toFixed(2)} / {(page.usage.byte_limit/1048576).toFixed(0)} MiB</p>}
+  <div className="toolbar"><button disabled={busy||running} onClick={()=>load(0)}>Refresh storage</button><button disabled={busy||running||!selected.length} onClick={remove}>Delete selected generated files ({selected.length})</button><button disabled={busy||!offset} onClick={()=>load(Math.max(0,offset-100))}>Previous page</button><button disabled={busy||page?.next_offset==null} onClick={()=>load(page.next_offset)}>Next page</button></div>
+  {error&&<p role="alert">{error}</p>}{page&&<details><summary>Inspect stored files</summary><div className="table-scroll"><table><thead><tr><th>Select</th><th>Filename</th><th>Direction</th><th>Bytes</th><th>Download</th></tr></thead><tbody>{page.files.map(f=><tr key={f.id}><td><input type="checkbox" disabled={busy||running||f.direction!=="generated"} checked={selected.includes(f.id)} onChange={e=>setSelected(old=>e.target.checked?[...old,f.id]:old.filter(x=>x!==f.id))}/></td><td>{f.filename}</td><td>{f.direction}</td><td>{f.size}</td><td><a href={"/dz/v2/personal/files/"+encodeURIComponent(f.id)}>Download</a></td></tr>)}</tbody></table></div></details>}
+  </section>
+}
 function TestSuite(){
   const [family,setFamily]=useState("all"),[count,setCount]=useState(12),[parallel,setParallel]=useState(4),[rows,setRows]=useState([]),[running,setRunning]=useState(false),[selected,setSelected]=useState(null),[error,setError]=useState(""),[caps,setCaps]=useState(null);
   const stop=React.useRef(false), active=React.useRef(false);
@@ -460,6 +491,7 @@ function TestSuite(){
           let verification=await verifyFixture(row,result);
           update(row.id,{inferenceTelemetry:await fetchInferenceTelemetry(row.requestId)});
           if(scheduled){
+            if(result.workflow?.state==="not_scheduled"){update(row.id,{state:"returned",result,events,verification:{verdict:"fail",checks:{scheduleTool:false,originCompleted:false}},elapsedMs:Date.now()-started,error:"Persisted workflow was not scheduled"});continue;}
             const scheduling=verification;
             update(row.id,{state:"waiting",result,events,verification:null,elapsedMs:Date.now()-started});
             const deadline=Date.now()+6*60*1000, workflowHistory=[];
@@ -505,6 +537,7 @@ function TestSuite(){
   const counts=Object.fromEntries(["queued","running","waiting","pending","returned","error","blocked","not-started"].map(k=>[k,rows.filter(r=>r.state===k).length]));
   return <main className="admin-layout"><header className="admin-header"><div><div className="eyebrow">Private operations</div><h1>Harness acceptance lab</h1><p>{TEST_CASES.length} generated synthetic cases · canonical authenticated harness · no automatic retries</p></div><a href="/admin">Operations</a></header>
     <section className="table-box"><h2>Run configuration</h2><p>Paid requests. Use a dedicated test account without personal data. Returned is not a verified pass. Keep this page open to collect results. Scheduled goals continue independently; stopping dispatch does not cancel a goal. Persistent tests use one serial lane and stop on uncertain status.</p><div className="toolbar"><label>Category <select disabled={running} value={family} onChange={e=>setFamily(e.target.value)}><option value="all">All</option>{TEST_FAMILIES.map(([k])=><option key={k}>{k}</option>)}</select></label><label>Cases (max {cases.length}) <input type="number" min="1" max={cases.length} value={count} disabled={running} onChange={e=>setCount(Number(e.target.value))}/></label><label>Concurrency <input type="number" min="1" max="12" value={parallel} disabled={running} onChange={e=>setParallel(Number(e.target.value))}/></label><button disabled={running||!caps?.native_chat_enabled||!caps?.request_ledger_enabled||!caps?.agent_stream_enabled} onClick={run}>Run suite</button><button disabled={!running} onClick={()=>{stop.current=true}}>Stop dispatch</button><button disabled={!rows.length} onClick={download}>Download JSONL</button></div><p>Selected batch: {Object.entries(distribution).filter(([,v])=>v>0).map(([k,v])=>k+": "+v).join(" · ")}</p><p role="status">{Object.entries(counts).map(([k,v])=>k+": "+v).join(" · ")}</p>{error&&<p role="alert">{error}</p>}<details><summary>Advertised capabilities</summary><pre>{JSON.stringify(caps,null,2)}</pre></details></section>
+    <TestStorage running={running}/>
     <section className="table-box"><h2>Persistent workflow lookup</h2><p>Recheck any scheduled test by its exported origin request ID, including after refreshing this page. This reads persisted receipts without scheduling another run.</p><div className="toolbar"><input value={lookupId} onChange={e=>setLookupId(e.target.value)} placeholder="Origin request UUID"/><button disabled={!/^[0-9a-f-]{36}$/i.test(lookupId.trim())} onClick={lookupWorkflow}>Read workflow receipts</button></div>{lookupError&&<p role="alert">{lookupError}</p>}{lookupResult&&<pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{JSON.stringify(lookupResult,null,2)}</pre>}</section>
     <section className="table-box"><h2>Inference telemetry</h2><p>Recorded calls: {observations.length} · Cases with telemetry: {rows.filter(r=>r.inferenceTelemetry&&!r.inferenceTelemetry.unavailable).length} · Known cost: {formatUsd(knownCost)} · Missing cost: {observations.length-knownCosts.length} · Missing tokens: {observations.filter(o=>o.total_tokens==null).length}. Counts are a lower bound if a receipt is missing or truncated.</p><Distribution title="Calls by model" values={modelCounts}/></section>
     <section className="table-box"><h2>Individual requests</h2><div className="table-scroll"><table><thead><tr><th>Case</th><th>Status</th><th>Fixture</th><th>Latency</th><th>Model calls</th><th>Known USD</th><th>Inspect</th></tr></thead><tbody>{rows.map(r=><tr key={r.id}><td>{r.id}</td><td>{r.state}</td><td>{r.verification?.verdict??"—"}</td><td>{r.elapsedMs??"—"}</td><td>{r.inferenceTelemetry?.recorded_calls??"—"}</td><td>{formatUsd(r.inferenceTelemetry?.provider_cost_usd)}</td><td><button onClick={()=>setSelected(r.id)}>View evidence</button></td></tr>)}</tbody></table></div></section>
