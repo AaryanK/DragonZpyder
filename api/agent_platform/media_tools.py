@@ -9,6 +9,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import logging
 import os
 from urllib.parse import urlsplit
 from uuid import UUID,uuid5
@@ -24,6 +25,14 @@ def enabled():
     return (os.getenv("DRAGONZPYDER_AGENT_MEDIA_ENABLED")=="1"
             and os.getenv("DRAGONZPYDER_AGENT_USE_GATEWAY")=="1"
             and artifacts.enabled() and bool(configured_operations()))
+
+
+log=logging.getLogger(__name__)
+
+
+def media_daily_limit():
+    # A bounded count throttle is separate from the unchanged provider USD cap.
+    return 60 if os.getenv("RAILWAY_ENVIRONMENT_NAME")=="production" else 12
 
 
 class ToolExceptionUnavailable(PermissionError):
@@ -91,6 +100,7 @@ class MediaRun:
                     except HTTPException as exc:
                         if exc.status_code!=429: raise
                         self.denied_kinds.add(kind)
+                        log.warning("DZ_MEDIA_DENIED kind=%s reason=artifact_storage_quota",kind)
                         raise ToolExceptionUnavailable("Artifact storage quota reached before media dispatch") from None
             # Durable call allowance, not invented USD. The separate provider
             # key has an upstream non-resetting cap verified by the gateway.
@@ -101,9 +111,11 @@ class MediaRun:
                         count(*) FILTER (WHERE run_id=$2) AS run_calls,
                         count(*) FILTER (WHERE kind=$3 AND created_at>=date_trunc('day',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS daily_calls
                         FROM dz_agent_media_attempts WHERE owner_id=$1""",self.owner,self.run_id,kind)
-                    if counts["run_calls"]>=4 or counts["daily_calls"]>=12:
+                    if counts["run_calls"]>=4 or counts["daily_calls"]>=media_daily_limit():
                         self.denied_kinds.update(self.operations if counts["run_calls"]>=4 else [kind])
-                        raise PermissionError("Media call allowance exhausted for "+kind)
+                        reason="run_call_allowance_exhausted" if counts["run_calls"]>=4 else "daily_call_allowance_exhausted"
+                        log.warning("DZ_MEDIA_DENIED kind=%s reason=%s run_calls=%s daily_calls=%s daily_limit=%s",kind,reason,counts["run_calls"],counts["daily_calls"],media_daily_limit())
+                        raise MediaAdmissionDenied(reason)
                     inserted=await db.fetchval("""INSERT INTO dz_agent_media_attempts
                         (owner_id,run_id,operation_id,kind,request_sha256,state)
                         VALUES($1,$2,$3,$4,$5,'reserved') ON CONFLICT DO NOTHING RETURNING operation_id""",
@@ -119,9 +131,20 @@ class MediaRun:
                     reason=response.json().get("error",{}).get("code","media_admission_denied")
                     allowed={"provider_key_rejected","provider_budget_rate_limited","provider_budget_http_rejected","provider_budget_lookup_failed","key_budget_exhausted","key_has_no_verified_hard_cap","key_hard_cap_exceeds_approved_total","resettable_key_cap_not_permitted","invalid_remaining_budget","media_credential_or_ledger_unavailable","production_audio_admission_unavailable"}
                     self.denied_kinds.add(kind)
-                    raise MediaAdmissionDenied(reason if reason in allowed else "media_admission_denied")
+                    reason=reason if reason in allowed else "media_admission_denied"
+                    # Explicit private-gateway no-dispatch receipt: no paid call
+                    # occurred. Release only this exact pending count reservation.
+                    # Gateway admission telemetry remains the audit evidence.
+                    async with self.db_factory() as db:
+                        await db.execute("""DELETE FROM dz_agent_media_attempts
+                            WHERE owner_id=$1 AND run_id=$2 AND operation_id=$3
+                            AND state='reserved' AND gateway_request_id IS NULL AND trace_id IS NULL""",
+                            self.owner,self.run_id,oid)
+                    log.warning("DZ_MEDIA_DENIED kind=%s reason=%s dispatch=false",kind,reason)
+                    raise MediaAdmissionDenied(reason)
                 if (response.status_code!=200 or response.headers.get("x-dragonzpyder-audit")!="persisted"
                         or len(response.content)>8*1024*1024):
+                    log.warning("DZ_MEDIA_OUTCOME_UNCONFIRMED kind=%s status=%s",kind,response.status_code)
                     raise RuntimeError("Media gateway outcome unconfirmed")
                 receipt={"gateway_request_id":response.headers.get("x-dragonzpyder-request-id"),
                          "trace_id":response.headers.get("x-dragonzpyder-trace-id"),
