@@ -554,3 +554,19 @@ def test_visual_review_requires_same_owner_and_run():
     media.run_id=uuid4()
     with pytest.raises(ValueError,match="Same-run"):
         computer_visual_review_tool(binding,media)
+
+
+def test_benchmark_profiles_only_use_independent_evidence():
+    from agent_platform.evaluation import verified_model_profiles
+    from agent_platform.adaptive_routing import measured_route, Route
+    records=[]
+    for model,cost in (("approved",.02),("unapproved",.001),("expensive",.04)):
+        records.extend({"evaluation_class":"independent-oracle","model":model,"tier":"authoring",
+            "case_id":str(i),"passed":True,"cost_usd":cost,"latency_ms":100} for i in range(40))
+    records.extend({"evaluation_class":"heuristic-smoke-only","model":"smoke","tier":"authoring",
+        "case_id":str(i),"passed":True,"cost_usd":.0001,"latency_ms":1} for i in range(40))
+    profiles=verified_model_profiles(records)
+    route=Route("authoring","expensive","default")
+    assert measured_route(route,profiles=profiles,approved_models=frozenset({"approved","expensive"})).model=="approved"
+    assert measured_route(route,profiles=profiles,approved_models=frozenset({"smoke"}))==route
+    assert all(p["model"]!="smoke" for p in profiles)

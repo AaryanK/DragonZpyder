@@ -50,6 +50,15 @@ authorized isolated run without publishing previews. Visual observations
 are not objective verification. Rendering coverage and automatic quality
 repair need live validation.
 
+## P2 performance-informed selection
+
+The adaptive router can use operator-reviewed independent benchmark profiles
+with an explicit minimum sample and quality floor. Provider cost per success
+and p95 latency rank only approved candidates; attachment and durable paths
+retain conservative routing. Local decision inference is an offline classifier
+prototype with typed abstention, not a trained production neural model.
+No benchmark results or active model assignments are invented.
+
 ## P2 decision transport
 
 The private Decisions adapter accepts a fixed routing descriptor rather than

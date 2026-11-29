@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import os
 import re
+import json
+import math
 from dataclasses import dataclass
 
 from .execution_contract import explicit_artifact_requirements
@@ -46,6 +48,47 @@ def choose_route(*, objective: str, default_model: str, cheap_model: str | None,
     return Route("default",default_model,"conservative_default")
 
 
+def reviewed_profiles():
+    """Load operator-reviewed aggregates, never model-generated routing flags."""
+    raw=os.getenv("DRAGONZPYDER_REVIEWED_MODEL_PROFILES","")
+    if not raw or len(raw)>32000:
+        return []
+    try:
+        profiles=json.loads(raw)
+        if not isinstance(profiles,list) or len(profiles)>80:
+            return []
+        valid=[]
+        for p in profiles:
+            if not isinstance(p,dict) or set(p)!={"tier","model","samples","successes","quality_lower_bound","cost_per_success","p95_latency_ms"}:
+                return []
+            if p["tier"] not in {"fast","default","reasoning","authoring"} or not isinstance(p["model"],str):
+                return []
+            if type(p["samples"]) is not int or type(p["successes"]) is not int or not 0<=p["successes"]<=p["samples"]:
+                return []
+            if any(type(p[k]) not in (int,float) or not math.isfinite(p[k]) or p[k]<0 for k in ("quality_lower_bound","cost_per_success","p95_latency_ms")):
+                return []
+            if p["quality_lower_bound"]>1 or p["quality_lower_bound"]>p["successes"]/max(1,p["samples"]):
+                return []
+            valid.append(p)
+        return valid
+    except (ValueError,TypeError,OverflowError):
+        return []
+
+
+def measured_route(route, *, profiles, approved_models, quality_floor=.80):
+    """Select only adequately evaluated, approved candidates for this tier."""
+    candidates=[p for p in profiles if p["tier"]==route.tier and p["model"] in approved_models
+                and p["samples"]>=30 and p["quality_lower_bound"]>=quality_floor]
+    if not candidates:
+        return route
+    # Cost per independently successful task, not price per token.
+    # For a fast reply, latency is prioritized after the quality floor.
+    key=(lambda p:(p["p95_latency_ms"],p["cost_per_success"],p["model"])) if route.tier=="fast" else (
+        lambda p:(p["cost_per_success"],p["p95_latency_ms"],p["model"]))
+    winner=min(candidates,key=key)
+    return Route(route.tier,winner["model"],"reviewed_benchmark_profile")
+
+
 def select_model(objective: str, *, has_tools=False, has_attachments=False,
                  durable=False, tool_failures=0):
     from .runtime import configured_model
@@ -55,12 +98,15 @@ def select_model(objective: str, *, has_tools=False, has_attachments=False,
         return Route("default",default,"routing_disabled")
     approved=frozenset(x.strip() for x in os.getenv(
         "DRAGONZPYDER_RUNTIME_ALLOWED_MODELS","openai/gpt-oss-120b").split(",") if x.strip())
-    return choose_route(objective=objective,default_model=default,
+    route=choose_route(objective=objective,default_model=default,
         cheap_model=os.getenv("DRAGONZPYDER_AGENT_FAST_MODEL_ID"),
         reasoning_model=os.getenv("DRAGONZPYDER_AGENT_REASONING_MODEL_ID"),
         builder_model=os.getenv("DRAGONZPYDER_AGENT_BUILDER_MODEL_ID"),
         approved_models=approved,has_tools=has_tools,has_attachments=has_attachments,
         durable=durable,tool_failures=tool_failures)
+    if has_attachments or durable or tool_failures>=2:
+        return route
+    return measured_route(route,profiles=reviewed_profiles(),approved_models=approved)
 
 
 def recovery_middleware(*, initial_model, reasoning_model, max_escalations=1):

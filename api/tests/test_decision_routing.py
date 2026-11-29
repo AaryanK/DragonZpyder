@@ -122,3 +122,12 @@ def test_gateway_shadow_uses_private_fixed_descriptor_and_metered_receipt(monkey
     assert http.calls==[("https://gateway.example/internal/agent/v1/decisions",{"descriptor":"short self-contained conversational request"})]
     assert asyncio.run(gateway_shadow_decision(http,objective="private",durable=True)) is None
     assert len(http.calls)==1
+
+
+def test_local_decision_model_abstains_on_unknown_input():
+    from agent_platform.decision_routing import LocalDecisionModel
+    model=LocalDecisionModel().fit([("hello greeting direct conversation","direct")]*20+
+        [("generate professional report artifact file","agentic")]*20)
+    assert model.predict("unseen vocabulary",eligible_routes=ALLOWED).reason=="decision_unavailable"
+    assert model.predict("generate professional report artifact file",eligible_routes=ALLOWED).route=="agentic"
+    assert model.predict("hello greeting direct conversation",eligible_routes=frozenset({"agentic"})).route=="agentic"

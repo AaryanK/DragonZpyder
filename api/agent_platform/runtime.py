@@ -358,12 +358,14 @@ class AgentRuntime:
         if os.getenv("DRAGONZPYDER_AGENTS_ENABLED") != "1":
             raise RuntimeError("Agent runtime feature flag is disabled")
         model_client()  # Validate the model and gateway credentials at startup.
-        if os.getenv("DRAGONZPYDER_AGENT_REQUIRE_MODEL_PREFLIGHT") == "1":
+        from .adaptive_routing import reviewed_profiles
+        benchmark_models={p["model"] for p in reviewed_profiles()}
+        if os.getenv("DRAGONZPYDER_AGENT_REQUIRE_MODEL_PREFLIGHT") == "1" or benchmark_models:
             # Operator-enabled fail-closed catalog preflight BEFORE opening a
             # checkpoint or paying for inference. This only checks advertised
             # capabilities; an actual model tool loop must still be smoke-tested.
             from .model_capabilities import preflight_tool_model
-            selected = {configured_model()}
+            selected = {configured_model(),*(configured_model(m) for m in benchmark_models)}
             roles = ["analyst", "verifier", "researcher", "builder"]
             if os.getenv("DRAGONZPYDER_ADAPTIVE_ROUTING_ENABLED") == "1":
                 roles.extend(("fast", "reasoning"))

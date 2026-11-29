@@ -1,5 +1,21 @@
 # Codebase change records
 
+## 2026-11-29 — P2 performance-informed routing and local decision prototype
+
+- `api/agent_platform/adaptive_routing.py`: Consume operator-reviewed benchmark aggregates only; filter by approved models, minimum sample count and conservative quality floor before cost/latency ranking.
+- `api/agent_platform/evaluation.py`: Aggregate independent benchmark verdicts, observed cost per success, p95 latency and Wilson quality bound; exclude heuristic smoke results.
+- `api/agent_platform/decision_routing.py`: Add small offline local classifier with typed abstention; no training on production data or live control.
+- `api/agent_platform/first_party_chat.py`: Avoid treating merely bound ordinary capabilities as explicit tool intent for fast routing.
+- `api/agent_platform/runtime.py`: Require catalog preflight for reviewed benchmark candidates.
+- `api/tests/test_decision_routing.py`: Test local classifier abstention and eligibility.
+- `api/tests/test_native_harness_extensions.py`: Test independent benchmark aggregation and candidate approval.
+- `docs/codebase/FILE_INDEX.md`: Update source descriptions.
+- `docs/codebase/IMPLEMENTATION.md`: Document calibration boundary.
+- `api/agent_platform/README.md`: Update provider integration status.
+
+Live benchmark profiles, actual local-model quality, provider configuration and promotion remain outstanding.
+
+
 ## 2026-11-29 — P2 skill schema import repair
 
 - `api/agent_platform/decision_routing.py`: Resolve Literal at module scope so LangChain can build the skill schema in chat and workflow graphs.

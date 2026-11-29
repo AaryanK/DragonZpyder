@@ -900,7 +900,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 decision=await gateway_shadow_decision(request.app.state.http,objective=payload.message,
                     durable=payload.allow_durable,has_attachments=bool(payload.attachment_ids))
             selected_model,routing,route_middleware=routed_model(payload.message,
-                model_factory=model_client,has_tools=bool(tools or artifact_tools or computer_run or media_run or payload.allow_durable),
+                model_factory=model_client,has_tools=bool(tools or payload.allow_computer or payload.allow_media or payload.allow_durable),
                 has_attachments=bool(payload.attachment_ids),durable=payload.allow_durable,
                 parent_job_id=str(origin_budget[0]) if origin_budget else None)
             memory_tools=[]
