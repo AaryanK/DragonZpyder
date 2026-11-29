@@ -89,7 +89,7 @@ _FILE_LIST_ENTRY = re.compile(
     + r"))(?=\*\*|\x60|\s*(?:—|–|:|$))", re.I)
 _FORMAT_WORD = r"(?:" + _ARTIFACT_FORMATS + r"|word document|excel workbook|powerpoint presentation)"
 _MODIFIERS = r"(?:(?:a|an|me|the|new|actual|real|professional|professionally|well|well-formatted|formatted|downloadable|editable)\s+){0,6}"
-_DIRECT_FORMAT = re.compile(_PREFIX + _CREATE + r"\s+" + _MODIFIERS + r"(" + _FORMAT_WORD + r")\b", re.I)
+_DIRECT_FORMAT = re.compile(_PREFIX + _CREATE + r"(?:\s+and\s+" + _CREATE + r")?\s+" + _MODIFIERS + r"(" + _FORMAT_WORD + r")\b", re.I)
 _CONVERSION_FORMAT = re.compile(r"\b(?:into|as|to|in)\s+" + _MODIFIERS + r"(" + _FORMAT_WORD + r")\b", re.I)
 
 
@@ -112,9 +112,13 @@ def explicit_artifact_requirements(prompt: str) -> list[dict[str, str]]:
                     names.append(name)
         if names:
             return [{"filename": name} for name in names[:30]]
-    clause = re.split(r"[.!?\n]", prompt, maxsplit=1)[0]
+    # Inline named output lists need to survive dots inside filenames.
+    clause = re.split(r"[.!?](?=\s|$)|\n", prompt, maxsplit=1)[0][:2000]
     if re.search(r"\b(?:not|never|without|instead of)\b", clause, re.I):
         return []
+    named = re.findall(r"(?<![\w./])([A-Za-z0-9][A-Za-z0-9_-]{0,100}\.(?:"+_ARTIFACT_FORMATS+r"))(?=$|[\s,.;\x60])", clause, re.I)
+    if named and re.search(r"\b(?:named|called|all\s+(?:four|three|two|\d+)\s+files|(?:downloadable|output)\s+files)\b", clause, re.I):
+        return [{"filename": name} for name in dict.fromkeys(named[:30])]
     match = _DIRECT_FORMAT.match(clause) or _CONVERSION_FORMAT.search(clause)
     if not match:
         return []
@@ -136,6 +140,52 @@ def artifact_delivery_evidence(requirements: list[dict], verified_files: list[di
     verified = [req for req in requirements if any(artifact_matches(req, file) for file in verified_files)]
     return {"expected": requirements, "verified": verified,
             "missing": [req for req in requirements if req not in verified]}
+
+
+def explicit_native_structure(prompt: str, requirements: list[dict]) -> dict:
+    """Bounded explicit native structural requirements, not visual validation."""
+    if not requirements or not isinstance(prompt, str):
+        return {}
+    kinds = {req.get("format") or req.get("filename", "").rsplit(".", 1)[-1].lower()
+             for req in requirements}
+    text = prompt[:16000]
+    if re.search(r"\b(?:no|without|exclude|do not include)\s+(?:a\s+|any\s+)?(?:tables?|charts?|slides?)\b",text,re.I):
+        return {}
+    result = {}
+    for kind in kinds & {"pdf","docx"}:
+        if re.search(r"\b(?:include|use|with|containing)\b[^.!?\n]{0,120}\b(?:real |numeric |native |structured )?tables?\b",text,re.I):
+            result[kind] = {"table_sections_requested" if kind=="pdf" else "tables":1}
+    if "pptx" in kinds:
+        metrics={}
+        if re.search(r"\bnative\s+charts?\b",text,re.I):
+            metrics["charts"]=1
+        count=re.search(r"\b(?:at least\s+)?(\d{1,2}|two|three|four|five|six|seven|eight|nine|ten)\s+(?:widescreen\s+)?slides?\b",text,re.I)
+        if count:
+            words={"two":2,"three":3,"four":4,"five":5,"six":6,"seven":7,"eight":8,"nine":9,"ten":10}
+            value=count.group(1).lower()
+            metrics["slides"]=int(value) if value.isdigit() else words[value]
+        if re.search(r"\bwidescreen\b",text,re.I):
+            metrics["widescreen"]=True
+        if metrics: result["pptx"]=metrics
+    return result
+
+
+def native_structure_evidence(prompt, requirements, verified_files, quality_receipts):
+    expected=explicit_native_structure(prompt,requirements)
+    missing=[]
+    for req in requirements:
+        kind=req.get("format") or req.get("filename","").rsplit(".",1)[-1].lower()
+        metrics=expected.get(kind,{})
+        if not metrics: continue
+        matches=[f for f in verified_files if artifact_matches(req,f)]
+        for metric,target in metrics.items():
+            def meets(f):
+                q=quality_receipts.get(f.get("id"),{})
+                observed=q.get(metric)
+                return q.get("structural_readback") is True and (observed is True if target is True else type(observed) is int and observed>=target)
+            if not any(meets(f) for f in matches):
+                missing.append({"output":req.get("filename",kind),"metric":metric,"minimum":target})
+    return {"expected":expected,"missing":missing}
 
 
 # Narrow explicit execution-method requirements. A tool receipt establishes
