@@ -739,6 +739,7 @@ These entries reconcile paths added after the documented baseline; Indexed descr
 - [`android/app/src/main/java/xyz/dragonzpyder/android/DragonDesignTokens.kt`](../../android/app/src/main/java/xyz/dragonzpyder/android/DragonDesignTokens.kt) — Indexed; inspect source or directory guide.
 - [`android/app/src/main/java/xyz/dragonzpyder/android/DragonNavigationRow.kt`](../../android/app/src/main/java/xyz/dragonzpyder/android/DragonNavigationRow.kt) — Indexed; inspect source or directory guide.
 - [`android/app/src/main/java/xyz/dragonzpyder/android/GoogleCredentialLogin.java`](../../android/app/src/main/java/xyz/dragonzpyder/android/GoogleCredentialLogin.java) — Indexed; inspect source or directory guide.
+- [`android/app/src/main/java/xyz/dragonzpyder/android/HarnessVoiceSession.java`](../../android/app/src/main/java/xyz/dragonzpyder/android/HarnessVoiceSession.java) — Native bounded speech capture, agent voice and draft-only dictation.
 - [`android/app/src/main/java/xyz/dragonzpyder/android/MainActivity.java`](../../android/app/src/main/java/xyz/dragonzpyder/android/MainActivity.java) — Indexed; inspect source or directory guide.
 - [`android/app/src/main/java/xyz/dragonzpyder/android/MarkdownDocument.java`](../../android/app/src/main/java/xyz/dragonzpyder/android/MarkdownDocument.java) — Indexed; inspect source or directory guide.
 - [`android/app/src/main/java/xyz/dragonzpyder/android/MarkdownRenderer.kt`](../../android/app/src/main/java/xyz/dragonzpyder/android/MarkdownRenderer.kt) — Indexed; inspect source or directory guide.
