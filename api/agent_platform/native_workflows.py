@@ -811,10 +811,7 @@ async def execute_phase(goal_id,app_state):
                         from .computer import ScopedComputerTransport
                         from .computer_admission import admitted_run,ComputerAdmissionPolicy
                         from .computer_artifacts import ComputerArtifacts
-                        policy=ComputerAdmissionPolicy(
-                            os.environ["DRAGONZPYDER_COMPUTER_MAX_SESSION_USD"],
-                            os.environ["DRAGONZPYDER_COMPUTER_OWNER_DAILY_USD"],
-                            os.environ["DRAGONZPYDER_COMPUTER_GLOBAL_DAILY_USD"])
+                        policy=ComputerAdmissionPolicy.from_environment()
                         run=admitted_run(db_factory=_conversation_db,owner=owner,run_id=run_id,
                             policy=policy,transport=ScopedComputerTransport.from_environment(),authorize=authorize)
                         computer_binding=ComputerArtifacts(run=run,db_factory=_conversation_db,
