@@ -1,5 +1,24 @@
 # Codebase change records
 
+## 2026-11-29 — V3 web presentation ownership, notifications, account and operations
+
+- `web/frontend/src/PersonalTemplate.jsx`: React owns execution progress snapshots and sidebar conversation list presentation using external-store adapters. Existing authorized request, voice, and approval controllers are retained; full controller migration remains separate.
+- `web/app.js`: Remove imperative progress/sidebar markup creation and publish immutable state to the React components; existing request admission and cancellation remain authoritative.
+- `api/requirements.txt`: Add server-side Web Push client.
+- `api/agent_platform/first_party_chat.py`: Add encrypted owner-bound push subscription storage, bounded browser registration and revocation, strict vendor endpoint validation, and per-transition dispatch deduplication. No model or conversation contents in push payloads. VAPID and schema readiness must be verified.
+- `api/agent_platform/native_workflows.py`: Publish opt-in generic notifications after persisted terminal workflow state, without altering workflow result if delivery fails.
+- `api/agent_platform/personal_wake.py`: Publish opt-in terminal scheduled goal updates through the same notification adapter; no extra worker.
+- `web/main.py`: Serve a notification-only service worker, no cache of authenticated responses, preserve existing proxy access controls.
+- `web/frontend/src/AccountTemplate.jsx`: Add live capability configuration readback, browser notification permission/registration/revocation, and links to memory, file, and activity management. No change to runtime permissions.
+- `web/frontend/src/admin.jsx`: Add filtering, sorting and pagination for returned operational records, deep-linked navigation and opt-in read-only periodic refresh.
+- `web/frontend/src/admin.css`: Responsive table/filter/refresh controls, keyboard-visible sorting.
+- `web/frontend/src/workspace-center.css`: Responsive account capability/status panels.
+- `web/frontend/src/HomeTemplate.jsx`: Honor saved appearance and display authenticated account avatar/fallback.
+- `web/frontend/index.html`, `web/frontend/app.html`, `web/frontend/account.html`: Apply validated browser-local appearance before React mount.
+- `api/tests/test_first_party_agent_stream.py`: Check reviewed push endpoint allowlist and reject unsafe destinations.
+
+Verification: source changes committed; integrated CI, live database migration, VAPID configuration, real closed-browser delivery, full visual checks and device qualification pending. Browser push is best effort and Activity Center retains recorded outcomes. No raw user data is exported. No claim of full React controller migration or complete mobile parity.
+
 ## 2026-11-29 — V3 structured editors, revisions, navigation and Android repair
 
 - `api/agent_platform/first_party_chat.py`: Add optional editor metadata columns to the existing artifact schema through bounded startup preparation; no role escalation.
