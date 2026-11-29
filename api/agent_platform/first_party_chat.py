@@ -690,7 +690,9 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             policy = ComputerAdmissionPolicy(
                 os.environ["DRAGONZPYDER_COMPUTER_MAX_SESSION_USD"],
                 os.environ["DRAGONZPYDER_COMPUTER_OWNER_DAILY_USD"],
-                os.environ["DRAGONZPYDER_COMPUTER_GLOBAL_DAILY_USD"])
+                os.environ["DRAGONZPYDER_COMPUTER_GLOBAL_DAILY_USD"],
+                owner_active=4 if os.getenv("RAILWAY_ENVIRONMENT_NAME")=="production" else 1,
+                global_active=8 if os.getenv("RAILWAY_ENVIRONMENT_NAME")=="production" else 4)
             computer_run=admitted_run(db_factory=_conversation_db,owner=user,
                 run_id=payload.request_id,policy=policy,
                 transport=ScopedComputerTransport.from_environment(),authorize=authorize_computer,
@@ -831,6 +833,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     return {
         "artifacts": generated,
         "computer_cleanup_confirmed": computer_run.cleanup_confirmed if computer_run else None,
+        "computer_failure_code": computer_run.failure_code if computer_run else None,
         "conversation_id": str(conversation_id),
         "message": report["answer"][:16000],
         "dispatch": "dragonzpyder_first_party",
