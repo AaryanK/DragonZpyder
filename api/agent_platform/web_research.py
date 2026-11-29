@@ -121,6 +121,8 @@ def _brave_results(payload: dict, limit: int):
             "url": item["url"],
             "snippet": normalize_excerpt(item.get("description") or ""),
             "provider": "brave",
+            "published_at": item.get("page_age"),
+            "engine": "brave",
         })
         if len(results) >= limit:
             break
@@ -165,6 +167,9 @@ def _searxng_results(payload: dict, limit: int):
             "url": item["url"],
             "snippet": normalize_excerpt(item.get("content") or ""),
             "provider": "searxng",
+            "published_at": item.get("publishedDate") or item.get("published_date"),
+            "engines": [str(e)[:50] for e in (item.get("engines") or [])[:12]] if isinstance(item.get("engines"), list) else [],
+            "engine": normalize_excerpt(item.get("engine"), 50),
         })
         if len(out) >= limit:
             break
@@ -223,6 +228,9 @@ async def search_sources(query: str, *, provider: str = "wikipedia",
         return {
             "query": query, "provider": provider, "results": results,
             "fetched_at": datetime.now(timezone.utc).isoformat(),
+            "upstream_errors": [[normalize_excerpt(str(v), 200) for v in entry[:2]]
+                                for entry in (payload.get("unresponsive_engines") or [])[:20]
+                                if isinstance(entry, (list, tuple))] if isinstance(payload.get("unresponsive_engines"), list) else [],
             "source_scope": (
                 "encyclopedia-only" if provider == "wikipedia" else "general-web"
             ),
@@ -233,6 +241,85 @@ async def search_sources(query: str, *, provider: str = "wikipedia",
     finally:
         if owned:
             await client.aclose()
+
+
+_QUERY_NOISE = frozenset("a an the of for in on at to by and or with what when where who how why is are was were be been latest recent current today news breaking search web find about developments announcement announcements released release model models".split())
+_MONTHS = frozenset("january february march april may june july august september october november december".split())
+_FRESH = re.compile(r"\b(latest|recent|current|today|breaking|this week|this month|past \d+ days)\b", re.I)
+
+
+def query_terms(value: str) -> set[str]:
+    return {token for token in re.findall(r"[^\W_]+", value.casefold())
+            if len(token) >= 2 and token not in _QUERY_NOISE and
+            token not in _MONTHS and not token.isdecimal()}
+
+
+def rank_sources(query: str, results: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Conservative lexical screening, not a factual or semantic verifier."""
+    terms = query_terms(query)
+    accepted, rejected = [], []
+    for item in results:
+        title = query_terms(str(item.get("title", "")))
+        body = query_terms(str(item.get("snippet", "")) + " " + str(item.get("url", "")))
+        overlap = terms & (title | body)
+        threshold = min(2, len(terms))
+        parsed = urlsplit(str(item.get("url", "")))
+        home = parsed.path in ("", "/")
+        score = len(terms & title) * 3 + len(terms & body)
+        result = dict(item, relevance_score=score, matched_terms=sorted(overlap))
+        if len(overlap) < threshold or (_FRESH.search(query) and home):
+            result["rejection_reason"] = "insufficient topic overlap or generic homepage"
+            rejected.append(result)
+        else:
+            accepted.append(result)
+    accepted.sort(key=lambda item: item["relevance_score"], reverse=True)
+    return accepted, rejected
+
+
+def research_variants(query: str) -> list[str]:
+    # Preserve original meaning and any explicit historical period.
+    tokens = re.findall(r"[^\W_]+", query)
+    focused = " ".join(t for t in tokens if t.casefold() not in
+                       {"what", "is", "are", "the", "search", "web", "find", "about"})
+    return list(dict.fromkeys(q for q in (query, focused) if 3 <= len(q) <= 240))
+
+
+async def research_sources(query: str, *, provider: str, limit: int) -> dict:
+    """Bounded quality-aware retries and transparent provider diagnostics."""
+    primary = resolve_provider(provider)
+    providers = [primary]
+    if os.getenv("DRAGONZPYDER_BRAVE_SEARCH_API_KEY") and "brave" not in providers:
+        providers.append("brave")
+    if os.getenv("DRAGONZPYDER_SEARXNG_ORIGIN") and "searxng" not in providers:
+        providers.append("searxng")
+    variants = research_variants(query)
+    attempts, rejected, selected = [], [], {}
+    candidates = [(primary, q) for q in variants[:2]]
+    candidates.extend((p, query) for p in providers[1:])
+    last = {}
+    for p, q in candidates[:3]:
+        try:
+            report = await search_sources(q, provider=p, limit=limit)
+        except (SearchUnavailable, ValueError) as exc:
+            attempts.append({"provider": p, "query": q, "error": str(exc)})
+            continue
+        last = report
+        good, bad = rank_sources(query, report.get("results", []))
+        if _FRESH.search(query) and p == "wikipedia":
+            bad.extend(dict(item, rejection_reason="encyclopedia-only for current query") for item in good)
+            good = []
+        rejected.extend(bad)
+        for item in good:
+            selected.setdefault(item["url"], item)
+        attempts.append({"provider": p, "query": q, "relevant_count": len(good),
+                         "rejected_count": len(bad), "upstream_errors": report.get("upstream_errors", [])})
+        if len(selected) >= min(2, limit):
+            break
+    return {**last, "query": query, "provider": last.get("provider", primary),
+            "results": sorted(selected.values(), key=lambda x: x["relevance_score"], reverse=True)[:limit],
+            "rejected_results": rejected[:10], "search_attempts": attempts,
+            "evidence_status": "candidate_sources" if selected else "insufficient",
+            "warning": "Candidate relevance is not factual verification. Check source dates and claims; if insufficient, do not present current facts as verified."}
 
 
 @tool("web_search")
@@ -246,7 +333,7 @@ async def web_search(query: str) -> str:
         return json.dumps({"error": "Web search is disabled in this agent environment"})
     provider = os.getenv("DRAGONZPYDER_AGENT_SEARCH_PROVIDER", "auto")
     try:
-        report = await search_sources(query, provider=provider, limit=3)
+        report = await research_sources(query, provider=provider, limit=3)
     except (SearchUnavailable, ValueError):
         return json.dumps({"error": "Web search unavailable; do not invent sources"})
     return json.dumps(report, ensure_ascii=False, separators=(",", ":"))
@@ -415,7 +502,7 @@ def scoped_research_tools():
         if os.getenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED")!="1":
             return json.dumps({"error":"Search disabled"})
         try:
-            report=await search_sources(query,provider=os.getenv("DRAGONZPYDER_AGENT_SEARCH_PROVIDER","auto"),limit=5)
+            report=await research_sources(query,provider=os.getenv("DRAGONZPYDER_AGENT_SEARCH_PROVIDER","auto"),limit=5)
         except (SearchUnavailable,ValueError):
             return json.dumps({"error":"Search unavailable; do not invent sources"})
         urls=[]
