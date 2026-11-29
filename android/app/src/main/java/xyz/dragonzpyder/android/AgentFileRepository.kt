@@ -92,6 +92,26 @@ internal class AgentFileRepository(private val resolver:ContentResolver,private 
     }
 
     @Throws(Exception::class)
+    fun downloadToDownloads(file:JSONObject):Uri{
+        if(android.os.Build.VERSION.SDK_INT<29)throw IOException("Choose a destination on this Android version")
+        if(!validReceipt(file))throw IOException("Invalid file receipt")
+        val bytes=api.downloadFile(file.getString("id"),file.getString("sha256"))
+        val values=android.content.ContentValues().apply{
+            put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME,file.getString("filename"))
+            put(android.provider.MediaStore.MediaColumns.MIME_TYPE,file.optString("mime","application/octet-stream"))
+            put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH,android.os.Environment.DIRECTORY_DOWNLOADS+"/DragonZpyder")
+            put(android.provider.MediaStore.MediaColumns.IS_PENDING,1)
+        }
+        val uri=resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,values)?:throw IOException("Downloads unavailable")
+        try{
+            resolver.openOutputStream(uri,"w")?.use{it.write(bytes)}?:throw IOException("Cannot write download")
+            val published=android.content.ContentValues().apply{put(android.provider.MediaStore.MediaColumns.IS_PENDING,0)}
+            if(resolver.update(uri,published,null,null)!=1)throw IOException("Download publication not confirmed")
+            return uri
+        }catch(e:Exception){resolver.delete(uri,null,null);throw e}
+    }
+
+    @Throws(Exception::class)
     fun save(uri:Uri,file:JSONObject){
         if(!validReceipt(file))throw IOException("Invalid file receipt")
         val data=api.downloadFile(file.getString("id"),file.getString("sha256"))
