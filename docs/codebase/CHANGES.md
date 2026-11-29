@@ -1,5 +1,10 @@
 # Codebase change records
 
+## 2026-11-29 — Voice recovery admission fix
+
+- `web/frontend/src/openrouter-voice.js`: Resume listening only after a definitive transient transcription-provider failure before agent submission. Quota, invalid audio, accounting and uncertain outcomes stop capture; uncertain outcomes retain read-only reconciliation.
+- `web/frontend/scripts/test-openrouter-voice.mjs`: Preserve existing quota-halt lifecycle regression and add transient recovery and allowlist assertions. CI and production deployment qualification pending.
+
 ## 2026-11-29 — Unified voice streaming and native client integration
 
 - `android/app/src/main/java/xyz/dragonzpyder/android/MainActivity.java`: Binds native voice to active conversation and selected MCP accounts; inserts canonical chat receipts into the native message view.
