@@ -101,6 +101,7 @@ Reviewed entries are source-inspected summaries; indexed entries are navigation 
 
 - [adaptive_routing.py](adaptive_routing.py): Conservative fast/default/reasoning selection and sticky escalation after observed failures, through the approved model gateway.
 - [artifact_formats.py](artifact_formats.py): Render bounded PDF, DOCX, XLSX and PPTX outputs from validated structured data.
+- [file_skills.py](file_skills.py): Format-aware processing profiles and trusted fixed isolated parser program; bounded source-located extraction.
 - [artifact_http.py](artifact_http.py): Authenticated owner-scoped upload, list, download and deletion; only committed artifacts visible.
 - [artifact_object_store.py](artifact_object_store.py): Private encrypted S3-compatible bytes, conditional immutable writes and bounded reads.
 - [artifacts.py](artifacts.py): Owner-bound encrypted metadata/bytes, quotas, pending reconciliation, independent readback and idempotent publication.

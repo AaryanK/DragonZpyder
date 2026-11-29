@@ -1,5 +1,17 @@
 # Codebase change records
 
+## 2026-11-29 — Unified file processing and generation skill foundation
+
+- `api/agent_platform/file_skills.py`: Reviewed format profiles for common text, document, media, archive and data formats; fixed bounded parser program for selected PDFs, Office, images, ZIP inventories and Parquet schemas; no untrusted binary parsing in API.
+- `api/agent_platform/artifacts.py`: Return format-aware processing guidance on attachment inspection and honest unsupported-format status.
+- `api/agent_platform/computer_artifacts.py`: Bind owner-selected attachment inspection to the existing metered computer, verified import and exact source identity; return bounded page/slide/sheet/block metadata and extraction limitations.
+- `api/agent_platform/harness.py`: Discover and use scoped format-aware processing for reading, analysis and generation; do not claim unread content.
+- `api/tests/test_shared_artifacts.py`: Test document block and workbook extraction, source identity, coordinate fidelity and path validation.
+- `docs/codebase/FILE_INDEX.md`: Index file skill and inspection source.
+- `docs/codebase/IMPLEMENTATION.md`: Document supported inspection and limitations.
+- `api/agent_platform/CODE_MAP.md`: Map file skill registry.
+
+
 ## 2026-11-29 — P2 integration on React V3
 
 - `api/agent_platform/first_party_chat.py`: Advertise automatic ordinary tool support explicitly so mixed-version clients do not send an unsupported request field.

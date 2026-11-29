@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 from uuid import UUID, uuid5
 
 from . import artifacts
@@ -95,6 +96,38 @@ def computer_artifact_tools(binding):
             raise ToolException("Attachment import denied or unconfirmed") from None
 
     @tool
+    async def computer_inspect_attachment(file_id: str, unit: int=1, offset: int=0) -> dict:
+        """Inspect selected PDF pages, Word body blocks, Excel sheets (cell offset), slides, image metadata, ZIP inventory or Parquet schema. Units start at one. Follow next_offset and total_units; limitations distinguish extraction from full visual understanding."""
+        from .file_skills import file_profile, inspection_program
+        try:
+            fid=UUID(file_id)
+            if fid not in binding.allowed_ids:
+                raise PermissionError("Attachment not selected")
+            async with binding.db_factory() as db:
+                infos=await artifacts.describe(db,owner=binding.owner,ids=[fid])
+            info=infos[0]
+            profile=file_profile(info["filename"])
+            if not profile["bounded_inspection"]:
+                return {"status":"specialized_processing_required","processing":profile}
+            path="input-"+str(fid)+"."+profile["format_hint"]
+            code=inspection_program(path=path,kind=profile["format_hint"],unit=unit,offset=offset,digest=info["sha256"])
+            imported=await binding.import_selected(fid,path)
+            if imported["sha256"]!=info["sha256"]:
+                raise ValueError("Input identity mismatch")
+            receipt=await binding.run.execute("python.exec",{"code":code,"cwd":".","timeout_seconds":30})
+            if receipt.get("exit_code")!=0 or receipt.get("timed_out") or receipt.get("stdout_truncated"):
+                raise ValueError("Parser execution unconfirmed")
+            raw=receipt.get("stdout","")
+            if not isinstance(raw,str) or len(raw)>24000:
+                raise ValueError("Parser response outside bounds")
+            parsed=json.loads(raw)
+            if not isinstance(parsed,dict) or parsed.get("format")!=profile["format_hint"] or parsed.get("unit")!=unit or parsed.get("offset")!=offset:
+                raise ValueError("Parser response identity mismatch")
+            return {"status":"extracted","attachment_id":file_id,"source_sha256":info["sha256"],"processing":profile,"extraction":parsed}
+        except Exception:
+            raise ToolException("Selected attachment inspection denied, unsupported or unconfirmed; do not claim to have read it.") from None
+
+    @tool
     async def computer_publish_file(path: str, filename: str, content_type: str="application/octet-stream") -> dict:
         """Export a completed VM file into authenticated downloadable artifact storage. Returns only verified metadata, not file bytes."""
         try:
@@ -102,7 +135,7 @@ def computer_artifact_tools(binding):
         except Exception:
             raise ToolException("Artifact publication unconfirmed; do not claim delivery") from None
 
-    result=[computer_import_attachment,computer_publish_file]
+    result=[computer_import_attachment,computer_inspect_attachment,computer_publish_file]
     for item in result:
         item.handle_tool_error=True
         item.handle_validation_error="Invalid artifact transfer arguments."

@@ -246,3 +246,38 @@ def test_native_quality_metrics_and_explicit_length():
     assert evidence["tables"]==1 and evidence["requirements_missing"]==[]
     spec={"rows":[[1],[2]],"formulas":{"A3":"=SUM(A1:A2)"},"quality_requirements":{"all_formula_values_checked":True}}
     assert native_quality_evidence("xlsx",render_document("xlsx",spec),spec)["requirements_missing"]==["all_formula_values_checked"]
+
+
+def test_format_profiles_and_isolated_inspection_program(tmp_path,monkeypatch,capsys):
+    import hashlib,json
+    from agent_platform.file_skills import file_profile,inspection_program
+    from uuid import uuid4
+    path="input-"+str(uuid4())+".docx"
+    data=render_document("docx",{"title":"Source","sections":[{"heading":"Results","table":[["Metric","Value"],["Profit","30"]]}]})
+    (tmp_path/path).write_bytes(data)
+    monkeypatch.chdir(tmp_path)
+    digest=hashlib.sha256(data).hexdigest()
+    exec(inspection_program(path=path,kind="docx",unit=3,offset=0,digest=digest),{})
+    observed=json.loads(capsys.readouterr().out)
+    assert observed["unit_type"]=="block" and "Profit" in observed["text"]
+    assert "30" in observed["text"] and observed["next_offset"] is None
+    assert file_profile("study.PDF")["bounded_inspection"]
+    assert file_profile("data.csv")["unit"]=="text"
+    assert not file_profile("unknown.bin")["bounded_inspection"]
+    with pytest.raises(ValueError):
+        inspection_program(path="../../evil.pdf",kind="pdf",unit=1,offset=0,digest=digest)
+    with pytest.raises(ValueError,match="Input identity mismatch"):
+        exec(inspection_program(path=path,kind="docx",unit=1,offset=0,digest="0"*64),{})
+
+
+def test_isolated_workbook_inspection_preserves_formula_and_coordinates(tmp_path,monkeypatch,capsys):
+    import hashlib,json
+    from uuid import uuid4
+    from agent_platform.file_skills import inspection_program
+    name="input-"+str(uuid4())+".xlsx"
+    data=render_document("xlsx",{"rows":[[120,90,None]],"formulas":{"C1":"=A1-B1"}})
+    (tmp_path/name).write_bytes(data)
+    monkeypatch.chdir(tmp_path)
+    exec(inspection_program(path=name,kind="xlsx",unit=1,offset=0,digest=hashlib.sha256(data).hexdigest()),{})
+    cells=json.loads(capsys.readouterr().out)["cells"]
+    assert cells[2]=={"row":1,"column":3,"value":"=A1-B1","cached_value":None,"formula":True}

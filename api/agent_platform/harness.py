@@ -336,7 +336,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         if not isinstance(computer_artifacts, ComputerArtifacts) or computer_artifacts.run is not computer_run:
             raise ValueError("Artifact binding must belong to the authorized computer run")
         native_computer_tools.extend(computer_artifact_tools(computer_artifacts))
-        prompt += "\nUse computer_import_attachment for selected input files and computer_publish_file for completed downloadable outputs. Inspect and verify output content before publishing."
+        prompt += "\nUse computer_inspect_attachment for bounded format-aware reading of selected PDFs, Office documents, images, ZIP inventories and Parquet schemas. Follow source locations and pagination; distinguish extraction from visual review and do not infer unread pages or cells. When specialized extraction is needed, use computer_import_attachment and the reviewed format guidance to process the actual input in the isolated VM. Use computer_publish_file for completed downloadable outputs. Inspect and verify output content before publishing."
     artifact_tools = list(artifact_tools or [])
     if artifact_tools:
         from .decision_routing import authoring_skill_tool
