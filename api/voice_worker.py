@@ -55,6 +55,9 @@ async def entrypoint(ctx: JobContext):
         stopped = asyncio.Event()
         active = None
         seen = set()
+        pending = asyncio.Queue(maxsize=8)
+        transcript_task = None
+        latest_transcript = None
 
         async def notify(data):
             if not stopped.is_set():
@@ -75,7 +78,7 @@ async def entrypoint(ctx: JobContext):
                     event=json.loads(line[6:])
                     if event.get("type")=="progress":
                         await notify({"type":"progress","event_id":event_id,"phase":event.get("phase")})
-                        if not acknowledged and event.get("phase")=="tool_dispatched":
+                        if not acknowledged and event.get("phase")=="tool_dispatched" and pending.empty():
                             acknowledged=True
                             session.say("I'm working on that.",allow_interruptions=True,add_to_chat_ctx=False)
                     elif event.get("type")=="done":
@@ -95,7 +98,7 @@ async def entrypoint(ctx: JobContext):
                 await notify({"type":"result","event_id":event_id,"transcript":transcript,
                               "conversation_id":result["conversation_id"],"message":text,
                               "status":result.get("status")})
-                if not stopped.is_set() and text:
+                if not stopped.is_set() and text and pending.empty():
                     from agent_platform.voice_presentation import spoken_text
                     spoken = spoken_text(text)
                     if len(spoken)>4000:
@@ -113,6 +116,28 @@ async def entrypoint(ctx: JobContext):
                 except Exception:
                     pass
 
+        async def flush_transcripts():
+            nonlocal latest_transcript
+            while not stopped.is_set():
+                value=latest_transcript
+                latest_transcript=None
+                if value is not None:
+                    await notify(value)
+                await asyncio.sleep(.15)
+
+        @session.on("user_input_transcribed")
+        def transcription(ev):
+            nonlocal latest_transcript
+            latest_transcript={"type":"transcript","event_id":"live-transcript",
+                "text":str(ev.transcript)[:12000],"final":bool(ev.is_final)}
+
+        async def drain_turns():
+            while not stopped.is_set():
+                try:event_id,transcript=pending.get_nowait()
+                except asyncio.QueueEmpty:return
+                try:await execute(event_id,transcript)
+                finally:pending.task_done()
+
         class TransportAgent(Agent):
             async def on_user_turn_completed(self, turn_ctx, new_message):
                 nonlocal active
@@ -120,13 +145,17 @@ async def entrypoint(ctx: JobContext):
                 event_id = hashlib.sha256(str(new_message.id).encode()).hexdigest()
                 if not transcript or event_id in seen or stopped.is_set():
                     raise StopResponse()
-                if active is not None and not active.done():
-                    session.say("Your previous request is still running.", allow_interruptions=True, add_to_chat_ctx=False)
+                if len(transcript)>12000:
                     raise StopResponse()
-                if len(transcript)>12000 or len(seen)>=100:
+                if pending.full():
+                    session.say("There are several requests waiting. Please wait before adding another.",allow_interruptions=True,add_to_chat_ctx=False)
                     raise StopResponse()
                 seen.add(event_id)
-                active = asyncio.create_task(execute(event_id, transcript))
+                pending.put_nowait((event_id,transcript))
+                if active is None or active.done():
+                    active=asyncio.create_task(drain_turns())
+                else:
+                    await notify({"type":"progress","event_id":event_id,"phase":"queued"})
                 # No local LLM or preemptive tool execution. Playback cancellation
                 # does not cancel or automatically replay the canonical request.
                 raise StopResponse()
@@ -138,6 +167,7 @@ async def entrypoint(ctx: JobContext):
 
         await session.start(agent=TransportAgent(instructions="Transport only; no independent reasoning."),
                             room=ctx.room, room_options=room_io.RoomOptions(participant_identity=identity))
+        transcript_task=asyncio.create_task(flush_transcripts())
         try:
             while not stopped.is_set() and datetime.now(timezone.utc)<expiry:
                 try:
@@ -146,6 +176,9 @@ async def entrypoint(ctx: JobContext):
                     await call("authorize",scope,10)
         finally:
             stopped.set()
+            if transcript_task is not None:
+                transcript_task.cancel()
+                await asyncio.gather(transcript_task,return_exceptions=True)
             if active and not active.done():
                 active.cancel()
                 await asyncio.gather(active, return_exceptions=True)
