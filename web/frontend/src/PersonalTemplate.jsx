@@ -185,7 +185,7 @@ export function PersonalTemplate() {
         <button className="icon-btn mobile-only" id="close-sidebar" aria-label="Close sidebar"><UiIcon name="close"/></button>
       </div>
       <button className="new-chat" id="new-chat"><UiIcon name="edit"/> New chat</button>
-      <div className="sidebar-search-wrap"><UiIcon name="search"/><input type="search" id="conversation-search" placeholder="Search chats" aria-label="Find conversations" autoComplete="off"/></div>
+      <div className="sidebar-search-wrap"><UiIcon name="search"/><input type="search" id="conversation-search" value={state.conversationQuery||""} onChange={e=>patchWorkspace({conversationQuery:e.target.value})} placeholder="Search chats" aria-label="Find conversations" autoComplete="off"/></div>
       <div className="sidebar-navigation" aria-label="Navigation">
         <button type="button" className="nav-link dz-center-nav-link" onClick={() => window.dispatchEvent(new CustomEvent("dragonzpyder:center-open", { detail: { page: "connections" } }))}><span className="nav-glyph"><UiIcon name="plug"/></span> Connections &amp; tools</button>
         <button type="button" className="nav-link dz-center-nav-link" onClick={() => window.dispatchEvent(new CustomEvent("dragonzpyder:center-open", { detail: { page: "tasks" } }))}><span className="nav-glyph"><UiIcon name="tasks"/></span> Tasks &amp; goals</button>
@@ -328,16 +328,10 @@ export function createExecutionProgress(prompt){
 }
 
 
-const conversationListeners=new Set();
-const initialConversationSnapshot={items:[],selected:null,archived:false,status:"loading",query:"",open:null};
-let conversationSnapshot=initialConversationSnapshot;
-export function publishConversationList(snapshot){
-  conversationSnapshot={...snapshot,items:[...snapshot.items]};
-  conversationListeners.forEach(fn=>fn());
-}
 function ConversationList(){
-  const data=React.useSyncExternalStore(fn=>{conversationListeners.add(fn);return()=>conversationListeners.delete(fn);},()=>conversationSnapshot,()=>initialConversationSnapshot);
-  const filtered=data.items.filter(x=>(x.title||"Conversation").toLocaleLowerCase().includes(data.query));
+  const state=useWorkspaceState();
+  const data={items:state.conversations,selected:state.conversationId,archived:state.archiveSelected,status:state.historyState,open:state.openConversation};
+  const filtered=data.items.filter(x=>(x.title||"Conversation").toLocaleLowerCase().includes((state.conversationQuery||"").trim().toLocaleLowerCase()));
   const now=new Date();const today=new Date(now.getFullYear(),now.getMonth(),now.getDate());
   function group(item){
     const date=new Date(item.updated_at||item.created_at||"");
@@ -422,15 +416,8 @@ function NativeTranscript(){
 }
 
 
-const initialAttachments={files:[],busy:false,remove:null};
-let attachmentSnapshot=initialAttachments;
-const attachmentListeners=new Set();
-const subscribeAttachments=fn=>{attachmentListeners.add(fn);return()=>attachmentListeners.delete(fn);};
-export function publishAttachments({files,busy,remove}){
-  attachmentSnapshot={files:[...files],busy:Boolean(busy),remove};
-  attachmentListeners.forEach(fn=>fn());
-}
 function NativeAttachmentChips(){
-  const data=React.useSyncExternalStore(subscribeAttachments,()=>attachmentSnapshot,()=>initialAttachments);
+  const state=useWorkspaceState();
+  const data={files:state.firstParty?state.agentFiles:[],busy:state.sending,remove:state.removeAttachment};
   return <div id="native-attachments" className="mesh-attachments" hidden={!data.files.length}>{data.files.map((file,i)=><span key={i} className="mesh-file-chip"><span>{file.name}</span><button type="button" disabled={data.busy} aria-label={"Remove "+file.name} onClick={()=>data.remove?.(file)}>×</button></span>)}</div>;
 }
