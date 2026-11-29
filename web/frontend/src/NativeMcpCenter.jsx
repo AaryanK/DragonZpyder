@@ -48,12 +48,16 @@ function NativeFileLibrary(){
   const request=useRef(null);
   const [truncated,setTruncated]=useState(false);
   const [preview,setPreview]=useState(null),[previewError,setPreviewError]=useState("");
-  const previewRequest=useRef(null);
-  const closePreview=()=>{previewRequest.current?.abort();setPreview(null);setPreviewError("");};
-  useEffect(()=>()=>previewRequest.current?.abort(),[]);
+  const previewRequest=useRef(null),previewUrl=useRef(null);
+  const [editing,setEditing]=useState(false),[draft,setDraft]=useState(""),[saving,setSaving]=useState(false),[saveNotice,setSaveNotice]=useState("");
+  const revokePreview=()=>{if(previewUrl.current){URL.revokeObjectURL(previewUrl.current);previewUrl.current=null;}};
+  const closePreview=()=>{previewRequest.current?.abort();revokePreview();setPreview(null);setPreviewError("");setEditing(false);setDraft("");setSaveNotice("");};
+  useEffect(()=>()=>{previewRequest.current?.abort();revokePreview();},[]);
+  const imageMime=f=>({"png":"image/png","jpg":"image/jpeg","jpeg":"image/jpeg","webp":"image/webp","gif":"image/gif"})[f.filename.split(".").pop().toLowerCase()];
+  const textPreview=f=>/\.(txt|md|csv|json|py|js|ts|log|yaml|yml|xml|html|css)$/i.test(f.filename);
   const previewFile=async file=>{
-    previewRequest.current?.abort();const c=new AbortController();previewRequest.current=c;
-    setPreview({file,loading:true});setPreviewError("");
+    previewRequest.current?.abort();revokePreview();const c=new AbortController();previewRequest.current=c;
+    setPreview({file,loading:true});setPreviewError("");setEditing(false);setDraft("");setSaveNotice("");
     try{
       const res=await fetch("/dz/v2/personal/files/"+encodeURIComponent(file.id),{credentials:"same-origin",cache:"no-store",redirect:"error",signal:c.signal});
       if(!res.ok)throw Error("File readback failed.");
@@ -62,10 +66,35 @@ function NativeFileLibrary(){
         const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
         if(digest!==file.sha256.toLowerCase())throw Error("File integrity check failed.");
       }
-      if(!c.signal.aborted)setPreview({file,text:new TextDecoder("utf-8",{fatal:true}).decode(bytes.slice(0,65536)),truncated:bytes.byteLength>65536});
+      if(c.signal.aborted)return;
+      if(imageMime(file)){
+        const url=URL.createObjectURL(new Blob([bytes],{type:imageMime(file)}));previewUrl.current=url;setPreview({file,url});
+      }else{
+        const truncated=bytes.byteLength>65536;
+        const text=new TextDecoder("utf-8",{fatal:!truncated}).decode(bytes.slice(0,65536));
+        setPreview({file,text,truncated});
+      }
     }catch(e){if(!c.signal.aborted){setPreview({file});setPreviewError(e.message||"Preview unavailable.");}}
   };
-  const textPreview=f=>/\.(txt|md|csv|json|py|js|ts|log|yaml|yml|xml|html|css)$/i.test(f.filename);
+  const saveCopy=async()=>{
+    if(saving||!preview||preview.truncated||typeof preview.text!=="string")return;
+    const bytes=new TextEncoder().encode(draft);
+    if(!bytes.length||bytes.length>65536){setSaveNotice("Text copy must be 1 byte to 64 KiB.");return;}
+    const cookie=document.cookie.split(";").map(s=>s.trim()).find(s=>s.startsWith("__Host-dz_csrf="));
+    if(!cookie){setSaveNotice("Secure session missing. Sign in again.");return;}
+    const source=preview.file.filename;
+    const dot=source.lastIndexOf(".");
+    const name=(dot>0?source.slice(0,dot):source).slice(0,90)+"-edited-"+Date.now()+(dot>0?source.slice(dot):"");
+    setSaving(true);setSaveNotice("");
+    try{
+      const res=await fetch("/dz/v2/personal/files?filename="+encodeURIComponent(name),{method:"POST",credentials:"same-origin",redirect:"error",headers:{"Content-Type":"text/plain","X-DZ-CSRF":decodeURIComponent(cookie.slice("__Host-dz_csrf=".length))},body:bytes});
+      if(!res.ok)throw Error("Copy publication not confirmed.");
+      const info=await res.json();
+      const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
+      if(typeof info.id!=="string"||info.sha256!==digest||info.size!==bytes.length)throw Error("Copy integrity receipt not confirmed.");
+      setEditing(false);setSaveNotice("Saved a separate copy: "+info.filename);await refresh();
+    }catch(e){setSaveNotice(e.message||"Copy publication not confirmed.");}finally{setSaving(false);}
+  };
   const refresh=useCallback(async()=>{
     request.current?.abort();const c=new AbortController();request.current=c;setLoading(true);setError("");
     try{
@@ -98,8 +127,8 @@ function NativeFileLibrary(){
     <div className="dz-library-toolbar"><div className="dz-library-filters" role="group" aria-label="File type">{[["all","All files"],["generated","Generated"],["upload","Uploaded"]].map(([value,title])=><button type="button" key={value} aria-pressed={filter===value} onClick={()=>setFilter(value)}>{title}</button>)}</div><label className="dz-library-sort">Sort <select aria-label="Sort files" value={sort} onChange={e=>setSort(e.target.value)}><option value="newest">Newest first</option><option value="name">Name A–Z</option><option value="reverse">Name Z–A</option><option value="size">Largest first</option></select></label><button type="button" className="dz-center-small-button" disabled={loading} onClick={()=>void refresh()}>Refresh files</button></div><p role="status">{!loading&&!error?`${shown.length} of ${files.length} files${truncated?" (listing limit reached)":""}`:""}</p>
     {loading&&<p role="status">Loading files…</p>}{error&&<p className="dz-center-error" role="alert">{error}</p>}
     {!loading&&!error&&!shown.length&&<div className="dz-center-empty"><strong>{files.length?"No matching files":"Your library is empty"}</strong><p>{files.length?"Try another search or filter.":"Generated files and uploads will appear here."}</p></div>}
-    {!!shown.length&&<div className="dz-center-list">{shown.slice(currentPage*pageSize,(currentPage+1)*pageSize).map(f=><article className="dz-center-row" key={f.id}><span className="dz-center-provider"><UiIcon name="file"/></span><div className="dz-center-row-body"><strong>{f.filename}</strong><small>{f.direction==="generated"?"Generated":"Uploaded"} · {size(f.size)}</small></div><div className="dz-center-row-actions">{textPreview(f)&&<button type="button" onClick={()=>void previewFile(f)}>Preview</button>}<a className="dz-center-small-button" aria-label={"Download "+f.filename} href={"/dz/v2/personal/files/"+encodeURIComponent(f.id)} download={f.filename}>Download</a></div></article>)}</div>}
-    {preview&&<section className="dz-center-detail" aria-label="File preview"><div className="dz-center-section-header"><h3>{preview.file.filename}</h3><button type="button" onClick={closePreview}>Close preview</button></div>{preview.loading&&<p role="status">Reading file…</p>}{previewError&&<p role="alert">{previewError}</p>}{typeof preview.text==="string"&&<><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:"45vh",overflow:"auto"}}>{preview.text}</pre>{preview.truncated&&<p>First 64 KiB shown. Download the complete file.</p>}</>}</section>}
+    {!!shown.length&&<div className="dz-center-list">{shown.slice(currentPage*pageSize,(currentPage+1)*pageSize).map(f=><article className="dz-center-row" key={f.id}><span className="dz-center-provider"><UiIcon name="file"/></span><div className="dz-center-row-body"><strong>{f.filename}</strong><small>{f.direction==="generated"?"Generated":"Uploaded"} · {size(f.size)}</small></div><div className="dz-center-row-actions">{(textPreview(f)||imageMime(f))&&<button type="button" onClick={()=>void previewFile(f)}>Preview</button>}<a className="dz-center-small-button" aria-label={"Download "+f.filename} href={"/dz/v2/personal/files/"+encodeURIComponent(f.id)} download={f.filename}>Download</a></div></article>)}</div>}
+    {preview&&<section className="dz-center-detail" aria-label="File preview"><div className="dz-center-section-header"><h3>{preview.file.filename}</h3><button type="button" disabled={saving} onClick={closePreview}>Close preview</button></div>{preview.loading&&<p role="status">Reading file…</p>}{previewError&&<p role="alert">{previewError}</p>}{preview.url&&<img src={preview.url} alt={preview.file.filename} style={{maxWidth:"100%",maxHeight:"50vh",objectFit:"contain"}}/>}{typeof preview.text==="string"&&<>{editing?<textarea aria-label="Edit text copy" rows={12} value={draft} disabled={saving} onChange={e=>setDraft(e.target.value)} style={{width:"100%",boxSizing:"border-box"}}/>:<pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:"45vh",overflow:"auto"}}>{preview.text}</pre>}{preview.truncated?<p>First 64 KiB shown. Download the complete file.</p>:<div className="dz-center-row-actions">{editing?<><button type="button" disabled={saving} onClick={()=>void saveCopy()}>Save edited copy</button><button type="button" disabled={saving} onClick={()=>setEditing(false)}>Cancel edit</button></>:<button type="button" onClick={()=>{setDraft(preview.text);setEditing(true);setSaveNotice("");}}>Edit a copy</button>}</div>}{saveNotice&&<p role="status">{saveNotice}</p>}</>}</section>}
     {shown.length>pageSize&&<div className="dz-center-row-actions" aria-label="File pages"><button type="button" disabled={currentPage===0} onClick={()=>setPageIndex(currentPage-1)}>Previous</button><span role="status">Page {currentPage+1} of {lastPage+1}</span><button type="button" disabled={currentPage===lastPage} onClick={()=>setPageIndex(currentPage+1)}>Next</button></div>}
   </div>;
 }
