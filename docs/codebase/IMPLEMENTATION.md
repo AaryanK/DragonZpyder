@@ -43,6 +43,16 @@ missing requirements. Missing outputs prevent completed status. This is not
 general intent recognition or semantic content verification. Callback telemetry
 recognizes actual ToolMessage receipts in native LangGraph Command updates.
 
+## Format-specific processing and scanned PDF pages
+
+The shared harness loads reviewed format procedures for reading, transformation,
+generation and verification. Source-bound VM imports are reused only after a
+confirmed transfer and each parser rechecks the digest. Selected PDF pages can
+be rasterized, optionally transcribed with local English Tesseract, and inspected
+by the same-run metered vision tool. Visual observations and OCR are approximate,
+not semantic correctness or proof of whole-document coverage. The coding template
+must be rebuilt and live-tested; no unsupported format is claimed as complete.
+
 ## Unified file processing
 
 Selected binary files remain in the existing authorized isolated computer.

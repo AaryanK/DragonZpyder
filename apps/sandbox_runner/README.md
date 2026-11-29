@@ -11,6 +11,10 @@ Source migration from Operly's apps/sandbox_runner, adapted to DragonZpyder's sc
 - ComputerRun lazily allocates once, serializes calls, enforces a finite run call/deadline grant and explicitly destroys known sessions. Ambiguous operations block further execution; a lost allocation can remain until provider TTL. A signed destroy response is required for a cleanup claim.
 - Native tools expose shell/Python/file list/read/write/search and preserve bounded outputs. Files are task-VM data, not user-downloadable artifacts or durable storage.
 
+## File processing image
+
+The coding template includes local English Tesseract OCR alongside PyMuPDF and Poppler. OCR is scoped to rendered pages and remains bounded by existing process and VM deadlines. No automatic network access, macro execution or archive extraction is introduced. Rebuilt template availability must be verified before claiming live OCR.
+
 ## Configuration (not applied by this PR)
 
 Runner: DRAGONZPYDER_RUNNER_TOKEN, DRAGONZPYDER_RUNNER_SIGNING_KEY (different), RAILWAY_ENVIRONMENT_ID, Railway SDK authentication. Control plane: DRAGONZPYDER_COMPUTER_RUNNER_URL, DRAGONZPYDER_COMPUTER_RUNNER_TOKEN, DRAGONZPYDER_COMPUTER_RUNNER_SIGNING_KEY. Use private networking and new service secrets. Do not share Operly's credentials. Configure one replica and monitor actual template/VM readiness.

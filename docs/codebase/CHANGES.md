@@ -1,5 +1,20 @@
 # Codebase change records
 
+## 2026-11-29 — Format-specific procedures and scanned PDF processing
+
+- `api/agent_platform/file_skills.py`: Add read/transform/generate/verify procedures; fixed digest-bound PDF page rasterization and bounded English OCR.
+- `api/agent_platform/computer_artifacts.py`: Reuse verified run-local imports with source digest checks, expose page rendering/OCR and optional same-run vision with image integrity evidence.
+- `api/agent_platform/harness.py`: Discover format skills and scoped PDF visual reading; preserve existing media denial suppression.
+- `apps/sandbox_runner/server.mjs`: Include local English Tesseract in the coding template.
+- `api/tests/test_shared_artifacts.py`: Validate skill selection, fixed parser arguments and rendered page identity when PyMuPDF is installed.
+- `apps/sandbox_runner/README.md`: Document OCR package and live acceptance limits.
+- `docs/codebase/FILE_INDEX.md`: Update source descriptions.
+- `docs/codebase/IMPLEMENTATION.md`: Document format skills and PDF coverage limitations.
+- `api/agent_platform/CODE_MAP.md`: Update file processing map.
+
+Live template rebuild, OCR accuracy, vision provider receipt, and full-document coverage require acceptance testing.
+
+
 ## 2026-11-29 — Unified file processing and generation skill foundation
 
 - `api/agent_platform/file_skills.py`: Reviewed format profiles for common text, document, media, archive and data formats; fixed bounded parser program for selected PDFs, Office, images, ZIP inventories and Parquet schemas; no untrusted binary parsing in API.

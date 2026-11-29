@@ -341,6 +341,9 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
     if artifact_tools:
         from .decision_routing import authoring_skill_tool
         artifact_tools.append(authoring_skill_tool())
+        from .file_skills import file_skill_tool
+        artifact_tools.append(file_skill_tool())
+        prompt += "\nUse load_file_skill for the actual format and operation (read, transform, generate, verify). For scanned PDF pages use computer_read_pdf_page with OCR; for figures and equations use computer_inspect_pdf_visual when authorized. Preserve page references and report partial coverage. Never infer unread content."
         if os.getenv("DRAGONZPYDER_AGENT_ARTIFACTS_ENABLED") != "1":
             raise ValueError("Artifact tools disabled")
         prompt += "\nBound artifact tools operate on selected attachments and authenticated user-owned output storage; only claim delivery from a successful artifact receipt. For straightforward XLSX use create_spreadsheet_artifact with numeric JSON cells and explicit formulas. Do not allocate a VM for a document already supported by native artifact tools. Correct schema errors once, not by repeating the same call. Publish independent requested deliverables as soon as ready, before unrelated computer work. Batch independent artifact tool calls when safe; a single brief plan is sufficient, avoid a separate todo update after each file. If a native renderer rejects a filename twice, continue with other files or an authorized alternative. Do not repeat a published filename unless the user requires a revision. Load the reviewed authoring skill for complex or professional output before creating it. Use create_document_artifact for PDF/DOCX/PPTX, create_spreadsheet_artifact for simple XLSX and create_text_artifact for CSV/JSON/source files. For requirements beyond native schema, use the authorized isolated computer and verify rendered results. Derive related artifacts from a shared verified dataset, not independently invented values. Pass relevant explicit quality_requirements to native document tools; inspect returned structural warnings, fix material defects before claiming success, and never treat structural evidence as visual or semantic approval. Do not claim professional quality or visual review unless supported by actual evidence. Successful eval or virtual writes are not publication receipts. Preserve and report delivered files even when another capability fails."
@@ -378,8 +381,9 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             raise ValueError("Trusted media run required")
         native_media_tools=media_tools(media_run)
         if computer_artifacts is not None and "vision" in media_run.operations:
-            from .computer_artifacts import computer_visual_review_tool
+            from .computer_artifacts import computer_visual_review_tool,computer_pdf_vision_tool
             native_computer_tools.append(computer_visual_review_tool(computer_artifacts,media_run))
+            native_computer_tools.append(computer_pdf_vision_tool(computer_artifacts,media_run))
             prompt += "\nFor professional artifacts produced in the VM, render actual pages or slides to images and call computer_review_render on representative pages (all when feasible). Correct observed defects before publication; never claim comprehensive visual approval from a partial review."
         from langchain.agents.middleware import wrap_model_call
         @wrap_model_call
@@ -389,7 +393,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             if media_run.blocked:
                 denied.update(names.values())
             if "inspect_image" in denied:
-                denied.add("computer_review_render")
+                denied.update({"computer_review_render","computer_inspect_pdf_visual"})
             if denied:
                 return await handler(request.override(tools=[t for t in request.tools if getattr(t,"name",None) not in denied]))
             return await handler(request)

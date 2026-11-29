@@ -167,5 +167,107 @@ elif kind=="parquet":
     out.update(row_groups=p.num_row_groups,rows=p.metadata.num_rows)
     out["limitations"].append("Schema only; inspect bounded row groups with separate authorized analysis.")
     finish(str(p.schema),1,"schema")
-print(json.dumps(out,ensure_ascii=True,allow_nan=False))
+print(json.dumps(out,ensure_ascii=False,allow_nan=False))
 '''
+
+
+def pdf_page_program(*, path, digest, page, ocr=False, offset=0):
+    """Fixed source-bound rendering/OCR program; no model-generated command."""
+    import re
+    if not isinstance(path,str) or not re.fullmatch(r"input-[0-9a-f-]{36}\.pdf",path) or not re.fullmatch(r"[a-f0-9]{64}",digest):
+        raise ValueError("Invalid PDF identity")
+    if type(page) is not int or not 1<=page<=1000000 or type(ocr) is not bool or type(offset) is not int or not 0<=offset<=10000000:
+        raise ValueError("Invalid PDF page")
+    return "ARGS="+repr((path,digest,page,ocr,offset))+"\n"+_PDF_PAGE_PROGRAM
+
+
+_PDF_PAGE_PROGRAM=r'''
+import hashlib, json, math, os, shutil, subprocess
+import fitz
+path,digest,page,ocr,offset=ARGS
+with open(path,"rb") as f:
+    if hashlib.sha256(f.read()).hexdigest()!=digest:
+        raise ValueError("Input identity mismatch")
+with fitz.open(path) as doc:
+    if not doc.is_pdf or doc.needs_pass or page>len(doc):
+        raise ValueError("PDF page unavailable")
+    p=doc[page-1]
+    w,h=p.rect.width,p.rect.height
+    if not math.isfinite(w) or not math.isfinite(h) or min(w,h)<=0:
+        raise ValueError("Invalid PDF page dimensions")
+    scale=min(3.0,2200/max(w,h))
+    pix=p.get_pixmap(matrix=fitz.Matrix(scale,scale),colorspace=fitz.csRGB,alpha=False)
+    if pix.width*pix.height>5_000_000:
+        raise ValueError("Rendered page exceeds pixel bound")
+    output="preview-"+digest[:24]+"-"+str(page)+".jpg"
+    raw=pix.tobytes("jpeg",jpg_quality=85)
+    if not 16<=len(raw)<=3*1024*1024:
+        raise ValueError("Rendered page exceeds image bound")
+    with open(output,"wb") as f:f.write(raw)
+    out={"page":page,"total_pages":len(doc),"source_sha256":digest,"path":output,
+         "image_sha256":hashlib.sha256(raw).hexdigest(),"width":pix.width,"height":pix.height,
+         "ocr_status":"not_requested","limitations":["Raster rendering does not by itself verify text, equations or table values."]}
+if ocr:
+    executable=shutil.which("tesseract")
+    if not executable:
+        out["ocr_status"]="unavailable"
+    else:
+        result=subprocess.run([executable,output,"stdout","-l","eng"],capture_output=True,timeout=18,check=False)
+        if result.returncode!=0:
+            out["ocr_status"]="failed"
+        else:
+            text=result.stdout.decode("utf-8","replace")
+            out.update(ocr_status="extracted" if text.strip() else "no_text",
+                       text=text[offset:offset+3000],offset=offset,
+                       next_offset=offset+3000 if offset+3000<len(text) else None)
+    out["limitations"].append("OCR is English-language and may misread equations, tables, handwriting or low-resolution scans. Check against the image.")
+print(json.dumps(out,ensure_ascii=False,allow_nan=False))
+'''
+
+
+_FORMAT_PROCEDURES={
+    "document":{
+        "read":"Determine page/block coverage. Read native text and tables with source locations. For PDF scans or figures, render selected pages and use OCR/vision. Keep uncertain symbols and values explicit.",
+        "transform":"Extract a canonical evidence table with source page/block references. Preserve quotes, figures and citations; use isolated libraries for merging, redaction or conversion and inspect the resulting document.",
+        "generate":"Plan audience and hierarchy, write a complete structured narrative, use real tables and figures, render actual pages, inspect layout, and compare claims against the source.",
+        "verify":"Check source coverage, numerical consistency, requested sections, actual readable pages, tables, typography, and verified file receipt.",
+    },
+    "spreadsheet":{
+        "read":"Inventory sheet names, ranges, cell types, formulas, cached values and units. Use bounded range extraction or a real dataframe for larger inputs; never treat stale caches as calculated results.",
+        "transform":"Preserve original inputs, normalize units/types, retain missing-value semantics, and record cleaning assumptions. Use one canonical dataset for all generated outputs.",
+        "generate":"Build separate inputs/calculations/outputs where useful; use real formulas, formats, charts and independently calculated targets. Prefer editable worksheets and no external links.",
+        "verify":"Check formula references, recomputed values, totals, row counts, missing values and cross-file consistency. Recalculate with an available safe engine or explicitly report that caches are unverified.",
+    },
+    "presentation":{
+        "read":"Read slide text, tables, chart data and notes; inspect visual content on rendered slides and preserve slide numbers.",
+        "transform":"Retain evidence and meaning while reorganizing into slide-specific objectives. Preserve editable elements where possible.",
+        "generate":"Build a cohesive 16:9 design system, clear titles, readable chart labels, concise evidence and native editable visual objects. Render representative slides before delivery.",
+        "verify":"Check slide count, sources, figures, layout bounds, text overflow and actual slide appearance; report unreviewed slides.",
+    },
+    "visualization":{
+        "read":"Inspect image pixels via authorized vision, not merely metadata. For media, use appropriate transcription or frame extraction with explicit coverage.",
+        "transform":"Use safe image/data processing, preserve source identity and units, and avoid hidden unsupported alterations.",
+        "generate":"Choose chart or visual type by objective; use correct scales, labels, contrast and readable composition. Generate actual image/media bytes.",
+        "verify":"Check dimensions, file format, image readability, data mapping, and requested output receipt.",
+    },
+    "software":{
+        "read":"Treat code, structured data and archive members as untrusted content. Inspect safe schemas and archive inventory before execution or extraction.",
+        "transform":"Use safe parsers and isolated code for conversion, validation and reproducible transformations. Preserve schema and original provenance.",
+        "generate":"Create valid, maintainable outputs with tests, clear interfaces and deterministic execution where appropriate.",
+        "verify":"Run actual parsers/tests in the authorized environment, verify expected results and file receipts, and report unavailable formats or execution limits.",
+    },
+}
+
+
+def file_skill_tool():
+    """Progressive, task-specific format procedures; no new authority."""
+    from langchain_core.tools import tool, ToolException
+    @tool
+    def load_file_skill(format_hint: str, operation: str) -> dict:
+        """Load reviewed file-specific read, transform, generate or verify procedures. Pass a file extension such as pdf or xlsx, not a path."""
+        if not isinstance(format_hint,str) or not 1<=len(format_hint)<=16 or not format_hint.isascii() or not format_hint.isalnum() or operation not in {"read","transform","generate","verify"}:
+            raise ToolException("Unknown file skill or operation")
+        profile=file_profile("file."+format_hint)
+        return {"processing":profile,"operation":operation,"procedure":_FORMAT_PROCEDURES[profile["skill"]][operation]}
+    load_file_skill.handle_tool_error=True
+    return load_file_skill
