@@ -1,3 +1,4 @@
+import { mountExecutionProgress as executionProgress } from "./frontend/src/PersonalTemplate.jsx";
 import { renderMarkdown } from "./frontend/src/markdown.js";
 const state = {
   session: null,
@@ -719,86 +720,6 @@ function appendGeneratedFiles(parent,files){
     link.textContent="Download";link.setAttribute("aria-label","Download "+info.filename);link.download=info.filename;
     item.append(kind,details,link);parent.append(item);
   }
-}
-
-// Execution evidence comes from authenticated server events, never model prose.
-function executionProgress(parent, prompt, requestId) {
-  const root=document.createElement("section");root.className="dz-live-execution";
-  root.setAttribute("aria-label","Execution progress");
-  const heading=document.createElement("strong");heading.textContent="Working on your request";
-  const status=document.createElement("p");status.className="dz-execution-status";status.setAttribute("role","status");
-  const bar=document.createElement("progress");bar.setAttribute("aria-label","Detected requested file formats published");
-  const outputs=document.createElement("div"),tools=document.createElement("ol"),plan=document.createElement("div");
-  plan.className="dz-execution-plan";plan.hidden=true;
-  tools.className="dz-execution-tools";tools.setAttribute("aria-label","Recorded tool activity");
-  const requested=[
-    ["PDF report",/\bpdf\b/i,["pdf"]],["Word document",/\b(docx|word document)\b/i,["docx"]],
-    ["Excel workbook",/\b(xlsx|excel|spreadsheet)\b/i,["xlsx"]],["PowerPoint presentation",/\b(pptx|powerpoint)\b/i,["pptx"]],
-    ["CSV dataset",/\bcsv\b/i,["csv"]],["JSON dataset",/\bjson\b/i,["json"]],
-    ["Visualization",/\b(visualization|visualisation|png|chart image)\b/i,["png","jpg","jpeg","webp"]],
-    ["Python script",/\b(python script|\.py file)\b/i,["py"]]
-  ].filter(([,pattern])=>pattern.test(prompt));
-  const files=new Map(),steps=new Map(),start=performance.now();
-  let phase="Waiting for execution",finished=false,planItems=[],lastSequence=0;
-  const elapsed=()=>Math.floor((performance.now()-start)/1000);
-  const formatTime=s=>Math.floor(s/60)+"m "+String(s%60).padStart(2,"0")+"s";
-  const updateClock=()=>{status.textContent=phase+" · "+formatTime(elapsed())+" elapsed";};
-  const validFile=f=>f&&typeof f.id==="string"&&/^[a-f0-9-]{36}$/i.test(f.id)&&typeof f.filename==="string";
-  const ext=f=>f.filename.split(".").pop().toLowerCase();
-  function render(){
-    outputs.replaceChildren();
-    let count=0;
-    for(const [name,,extensions] of requested){
-      const matching=[...files.values()].filter(f=>extensions.includes(ext(f.info)));
-      const verified=matching.find(f=>f.verified),published=verified||matching[0];
-      if(published)count++;
-      const row=document.createElement("div");row.className="dz-execution-row";
-      const label=document.createElement("span");label.textContent=name;
-      const state=document.createElement("small");state.textContent=published?(verified?"Integrity verified":"Published; integrity not confirmed"):(finished?"Not confirmed":"Awaiting evidence");
-      row.append(label,state);outputs.append(row);
-    }
-    bar.hidden=!requested.length;
-    if(requested.length){bar.max=requested.length;bar.value=count;}
-    tools.replaceChildren();
-    for(const item of steps.values()){
-      const li=document.createElement("li");const name=document.createElement("span");name.textContent=item.name;
-      const state=document.createElement("small");state.textContent=({dispatched:"Dispatched",returned:"Returned",failed:"Failed",unconfirmed:"Unconfirmed"})[item.status]+(Number.isFinite(item.elapsed_ms)?" · "+(item.elapsed_ms/1000).toFixed(1)+"s":"");
-      li.append(name,state);tools.append(li);
-    }
-    tools.hidden=!steps.size;
-    plan.replaceChildren();plan.hidden=!planItems.length;
-    if(planItems.length){const title=document.createElement("strong");title.textContent="Agent task plan (reported, not independently verified)";plan.append(title);for(const item of planItems){const row=document.createElement("div");row.className="dz-execution-row";const name=document.createElement("span");name.textContent=item.title;const state=document.createElement("small");state.textContent=({pending:"Pending",in_progress:"In progress",completed:"Reported complete"})[item.status];row.append(name,state);plan.append(row);}}
-  }
-  const model=document.createElement("small");model.hidden=true;
-  const explanation=document.createElement("small");explanation.textContent="Detected file formats from your request. File integrity is not content or objective verification.";explanation.hidden=!requested.length;
-  root.append(heading,status,model,explanation,bar,outputs,plan,tools);parent.prepend(root);updateClock();render();
-  const timer=setInterval(updateClock,1000);
-  const addFile=(info,verified=false)=>{
-    if(!validFile(info))return;
-    const existing=files.get(info.id);
-    files.set(info.id,{info,verified:verified||existing?.verified===true});
-    if(!existing)appendGeneratedFiles(root,[info]);
-  };
-  return {
-    event(event){
-      if(finished)return;
-      if(Number.isInteger(event.sequence)){if(event.sequence<=lastSequence)return;lastSequence=event.sequence;}
-      if(event.type==="plan_status"&&Array.isArray(event.items))planItems=event.items.filter(item=>item&&typeof item.title==="string"&&["pending","in_progress","completed"].includes(item.status)).slice(0,40);
-      if(event.type==="phase"&&typeof event.message==="string")phase=event.message.slice(0,180);
-      if(event.type==="tool_status"&&typeof event.id==="string"&&typeof event.name==="string"&&["dispatched","returned","failed"].includes(event.status)&&steps.size<201)steps.set(event.id,event);
-      if(event.type==="artifact_status"&&event.status==="integrity_verified")addFile(event.artifact,true);
-      if(event.type==="artifact_status"&&event.status==="readback_unconfirmed")phase="File readback not confirmed";
-      updateClock();render();
-    },
-    finish(result,error){
-      if(finished)return;finished=true;clearInterval(timer);
-      for(const info of Array.isArray(result?.artifacts)?result.artifacts:[])addFile(info,info.integrity_verified===true);
-      if(typeof result?.model_route==="string"){model.textContent="Reported routing tier: "+result.model_route.slice(0,100);model.hidden=false;}
-      for(const [id,step] of steps)if(step.status==="dispatched")steps.set(id,{...step,status:"unconfirmed"});
-      phase=error?"Execution outcome not confirmed":result?.status==="completed"?"Execution returned":result?.status==="incomplete"?"Execution incomplete":"Execution ended";
-      updateClock();render();
-    }
-  };
 }
 
 const trackedExecutionKey="dz-v3-active-request";
