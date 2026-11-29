@@ -16,7 +16,7 @@ permissions:
 jobs:
   offline-runner-contract:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: apps/sandbox_runner
@@ -27,6 +27,27 @@ jobs:
           node-version: '22'
       - run: npm test
       - run: python3 -m py_compile computer_tool.py
-      - name: Provision the same application interpreter path as production
-        run: sudo python3 -m venv --copies /opt/operly-py
-      - run: python3 -I -B -S computer_tool.py --offline-probe
+      - name: Provision production packages and root-owned guest assets
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y python3-venv libseccomp2
+          sudo /usr/bin/python3 -m venv --copies /opt/operly-py
+          sudo /opt/operly-py/bin/pip install --no-cache-dir beautifulsoup4 duckdb httpx imageio lxml matplotlib numpy odfpy openpyxl pandas Pillow playwright polars pyarrow PyMuPDF pypdf python-docx python-pptx PyYAML reportlab requests scipy soundfile
+          getent passwd 10001 >/dev/null || sudo useradd -m -u 10001 -s /bin/bash operly
+          sudo mkdir -p /workspace/work /workspace/.operly /opt/dz-computer-requests
+          sudo chown -R 10001:10001 /workspace
+          sudo install -o root -g root -m 0555 computer_tool.py /opt/operly-computer-tool.py
+          sudo chown -R root:root /opt/operly-py
+          sudo chmod -R a+rX,go-w /opt/operly-py
+          sudo chmod a+x,go-w /opt
+      - name: Exercise exact production UID drop, isolated interpreter, packages and execution
+        run: |
+          launcher="$(node --input-type=module -e 'import fs from "node:fs"; const s=fs.readFileSync("server.mjs","utf8"); const match=s.match(/const OFFLINE_LAUNCHER = (".*");/); if (!match) process.exit(1); process.stdout.write(JSON.parse(match[1]));')"
+          run_guest() { sudo /usr/bin/env -i PATH=/usr/bin:/bin LANG=C.UTF-8 /usr/bin/python3 -I -B -S -c "$launcher" "$@"; }
+          run_guest --offline-probe
+          printf '%s\n' '{"code":"import numpy, pandas, scipy, openpyxl, docx, pptx; import os; assert os.getuid()==10001; print(int(numpy.arange(5).sum()))"}' | sudo tee /opt/dz-computer-requests/python.json >/dev/null
+          sudo chmod 0444 /opt/dz-computer-requests/python.json
+          run_guest python.exec /opt/dz-computer-requests/python.json | /usr/bin/python3 -c 'import json,sys; p=json.load(sys.stdin); assert p["ok"] and p["result"]["exit_code"]==0 and p["result"]["stdout"].strip()=="10",p'
+          printf '%s\n' '{"command":"printf DZ_SHELL_OK"}' | sudo tee /opt/dz-computer-requests/shell.json >/dev/null
+          sudo chmod 0444 /opt/dz-computer-requests/shell.json
+          run_guest terminal.exec /opt/dz-computer-requests/shell.json | /usr/bin/python3 -c 'import json,sys; p=json.load(sys.stdin); assert p["ok"] and p["result"]["exit_code"]==0 and p["result"]["stdout"]=="DZ_SHELL_OK",p'
