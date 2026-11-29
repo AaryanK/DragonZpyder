@@ -2,6 +2,7 @@
 from io import BytesIO
 import json
 import zipfile
+import re
 
 
 MIME = {
@@ -59,6 +60,9 @@ def render_document(kind: str, spec: dict) -> bytes:
         rows=spec.get("rows",[])
         if not isinstance(rows,list) or not rows or len(rows)>500:
             raise ValueError("Expected 1-500 spreadsheet rows")
+        formulas=spec.get("formulas",{})
+        if not isinstance(formulas,dict) or len(formulas)>100:
+            raise ValueError("Invalid explicit formulas")
         book=Workbook()
         ws=book.active
         ws.title="Data"
@@ -77,12 +81,35 @@ def render_document(kind: str, spec: dict) -> bytes:
                 if i==1:
                     cell.font=Font(bold=True,color="FFFFFF")
                     cell.fill=PatternFill("solid",fgColor="263746")
+        # Only explicit, bounded, same-sheet SUM ranges. Strings in rows stay literal.
+        for address,formula in formulas.items():
+            from openpyxl.utils.cell import coordinate_to_tuple
+            if not isinstance(address,str) or not re.fullmatch(r"[A-Z]{1,2}[1-9][0-9]{0,2}",address) or not isinstance(formula,str):
+                raise ValueError("Invalid formula cell")
+            match=re.fullmatch(r"=SUM\(([A-Z]{1,2}[1-9][0-9]{0,2}):([A-Z]{1,2}[1-9][0-9]{0,2})\)",formula)
+            if not match:
+                raise ValueError("Only explicit local SUM ranges supported")
+            coords=[coordinate_to_tuple(x) for x in (address,*match.groups())]
+            if any(r>500 or c>40 for r,c in coords):
+                raise ValueError("Formula outside spreadsheet bounds")
+            (r,c),(r1,c1),(r2,c2)=coords
+            if r1>r2 or c1>c2 or (r1<=r<=r2 and c1<=c<=c2):
+                raise ValueError("Invalid or circular SUM range")
+            ws[address]=formula
         ws.freeze_panes="A2"
         book.save(out)
         readback=load_workbook(BytesIO(out.getvalue()),read_only=True)
         try:
             if "Data" not in readback.sheetnames:
                 raise ValueError("XLSX readback failed")
+            for i,row in enumerate(rows,1):
+                for j,expected in enumerate(row,1):
+                    cell=readback["Data"].cell(i,j)
+                    if cell.coordinate not in formulas and cell.value != expected:
+                        raise ValueError("XLSX cell readback mismatch")
+            for address,formula in formulas.items():
+                if readback["Data"][address].value != formula or readback["Data"][address].data_type!="f":
+                    raise ValueError("XLSX formula readback mismatch")
         finally:
             readback.close()
     else:
