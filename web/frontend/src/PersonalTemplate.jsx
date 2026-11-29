@@ -172,6 +172,7 @@ export function PersonalTemplate() {
       <div className="sidebar-navigation" aria-label="Navigation">
         <button type="button" className="nav-link dz-center-nav-link" onClick={() => window.dispatchEvent(new CustomEvent("dragonzpyder:center-open", { detail: { page: "connections" } }))}><span className="nav-glyph"><UiIcon name="plug"/></span> Connections &amp; tools</button>
         <button type="button" className="nav-link dz-center-nav-link" onClick={() => window.dispatchEvent(new CustomEvent("dragonzpyder:center-open", { detail: { page: "tasks" } }))}><span className="nav-glyph"><UiIcon name="tasks"/></span> Tasks &amp; goals</button>
+        <button type="button" className="nav-link dz-center-nav-link" onClick={()=>window.dispatchEvent(new CustomEvent("dragonzpyder:center-open",{detail:{page:"library"}}))}><span className="nav-glyph"><UiIcon name="file"/></span> Library</button>
         <PersonalMemoryPanel />
       </div>
       <div className="sidebar-label">Chats</div>

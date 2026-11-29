@@ -172,3 +172,13 @@ html[data-workspace-theme] :is(.dz-signup-status,.dz-auth-retry)[hidden]{display
 html[data-workspace-theme] body:has(#profile-panel[hidden]) footer{width:100%;max-width:none;margin:0 auto;padding:16px 24px max(20px,env(safe-area-inset-bottom));font-size:12px}
 @media(max-width:600px){html[data-workspace-theme] body:has(#profile-panel[hidden]) main{align-items:flex-start;padding:clamp(28px,8dvh,64px) 24px 24px}html[data-workspace-theme] body:has(#profile-panel[hidden]) .dz-auth-brand{margin-bottom:24px}}
 @media(max-height:620px){html[data-workspace-theme] body:has(#profile-panel[hidden]) main{padding-top:20px;align-items:flex-start}html[data-workspace-theme] body:has(#profile-panel[hidden]) .dz-auth-brand{margin-bottom:18px}}
+
+/* Settings must use available desktop space, not the narrow sign-in column. */
+html[data-workspace-theme] body:has(#profile-panel:not([hidden])) main{display:block;width:min(100%,920px);max-width:920px}
+html[data-workspace-theme] body:has(#profile-panel:not([hidden])) .account-card{width:100%;max-width:none;padding:0;border:0;box-shadow:none;background:transparent}
+html[data-workspace-theme] .dz-account-dashboard{width:100%;max-width:820px}
+html[data-workspace-theme] .dz-account-heading h2{font-size:30px}
+html[data-workspace-theme] .dz-account-group-heading h3{font-size:18px}
+html[data-workspace-theme] .dz-account-dashboard :is(label,p,button,a,select,input){font-size:14px}
+html[data-workspace-theme] .dz-account-dashboard :is(button,a,select,input):focus-visible{outline:2px solid var(--copper);outline-offset:2px}
+html[data-workspace-theme] #account-logout{min-height:44px;border:1px solid var(--line);border-radius:8px;padding:0 16px;color:var(--text);background:var(--surface);cursor:pointer}

@@ -103,3 +103,5 @@ The acceptance lab adds a separate native shell family (3,000 total fixtures, 15
 V3 foundation: `PersonalTemplate.jsx` and `web/app.js` expose compact tools, independent voice and request cancellation plus trusted output cards. `NativeMcpCenter.jsx` displays connection service errors without enabling or impersonating providers. UI remains backed by owner-scoped APIs.
 
 `NativeGoals.jsx` now renders native workflow activity from the owner-scoped list and existing phase receipts in addition to scheduled goals; a 15-second visible-view refresh does not dispatch work.
+
+`NativeMcpCenter.jsx` adds a read-only Library view (search, generated/uploaded filter, authenticated downloads). `WorkspaceCenter.jsx` routes native library navigation without introducing new backend storage.

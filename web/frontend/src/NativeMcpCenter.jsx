@@ -42,11 +42,37 @@ function broadcast(ids) {
   window.dispatchEvent(new CustomEvent("dragonzpyder:mcp-selection", { detail: { ids: safe } }));
 }
 
+// The library uses the same encrypted, owner-scoped artifact store as chat.
+function NativeFileLibrary(){
+  const [files,setFiles]=useState([]),[query,setQuery]=useState(""),[filter,setFilter]=useState("all"),[loading,setLoading]=useState(true),[error,setError]=useState("");
+  const request=useRef(null);
+  const refresh=useCallback(async()=>{
+    request.current?.abort();const c=new AbortController();request.current=c;setLoading(true);setError("");
+    try{
+      const res=await fetch("/dz/v2/personal/files",{credentials:"same-origin",redirect:"error",cache:"no-store",signal:c.signal,headers:{Accept:"application/json"}});
+      if(!res.ok)throw Error("Files are unavailable right now. Try refreshing.");
+      const data=await res.json();
+      if(!Array.isArray(data.files))throw Error("The file list could not be read.");
+      if(!c.signal.aborted)setFiles(data.files.filter(f=>typeof f.id==="string"&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(f.id)&&typeof f.filename==="string"&&["generated","upload"].includes(f.direction)));
+    }catch(e){if(!c.signal.aborted){setFiles([]);setError(e.message);}}
+    finally{if(!c.signal.aborted)setLoading(false);}
+  },[]);
+  useEffect(()=>{void refresh();return()=>request.current?.abort();},[refresh]);
+  const shown=files.filter(f=>(filter==="all"||f.direction===filter)&&f.filename.toLowerCase().includes(query.trim().toLowerCase()));
+  const size=n=>!Number.isSafeInteger(n)||n<0?"Size unavailable":n<1024?n+" B":n<1048576?(n/1024).toFixed(1)+" KB":(n/1048576).toFixed(1)+" MB";
+  return <div className="dz-center-stack"><div className="dz-center-intro"><h2>Library</h2><p>Files you've uploaded and work DragonZpyder has produced.</p></div>
+    <div className="dz-center-search"><UiIcon name="search"/><input type="search" aria-label="Search files" placeholder="Search files" value={query} onChange={e=>setQuery(e.target.value)}/></div>
+    <div className="dz-library-toolbar"><div className="dz-library-filters" role="group" aria-label="File type">{[["all","All files"],["generated","Generated"],["upload","Uploaded"]].map(([value,title])=><button type="button" key={value} aria-pressed={filter===value} onClick={()=>setFilter(value)}>{title}</button>)}</div><button type="button" className="dz-center-small-button" disabled={loading} onClick={()=>void refresh()}>Refresh files</button></div>
+    {loading&&<p role="status">Loading files…</p>}{error&&<p className="dz-center-error" role="alert">{error}</p>}
+    {!loading&&!error&&!shown.length&&<div className="dz-center-empty"><strong>{files.length?"No matching files":"Your library is empty"}</strong><p>{files.length?"Try another search or filter.":"Generated files and uploads will appear here."}</p></div>}
+    {!!shown.length&&<div className="dz-center-list">{shown.map(f=><article className="dz-center-row" key={f.id}><span className="dz-center-provider"><UiIcon name="file"/></span><div className="dz-center-row-body"><strong>{f.filename}</strong><small>{f.direction==="generated"?"Generated":"Uploaded"} · {size(f.size)}</small></div><a className="dz-center-small-button" aria-label={"Download "+f.filename} href={"/dz/v2/personal/files/"+encodeURIComponent(f.id)} download={f.filename}>Download</a></article>)}</div>}
+  </div>;
+}
 export function NativeMcpCenter({ onClose, page = "connections" }) {
-  const [activePage,setActivePage]=useState(page==="tasks"?"tasks":"connections");
+  const [activePage,setActivePage]=useState(["tasks","library"].includes(page)?page:"connections");
   const dialogRef=useRef(null);
   useModalFocus(dialogRef,true);
-  useEffect(()=>setActivePage(page==="tasks"?"tasks":"connections"),[page]);
+  useEffect(()=>setActivePage(["tasks","library"].includes(page)?page:"connections"),[page]);
   const [providers, setProviders] = useState([]);
   const [connections, setConnections] = useState([]);
   const [selection, setSelection] = useState(
@@ -116,20 +142,20 @@ export function NativeMcpCenter({ onClose, page = "connections" }) {
     if (e.target === e.currentTarget) onClose();
   }}>
     <section ref={dialogRef} className="dz-center-shell" role="dialog" aria-modal="true"
-      aria-label={activePage==="tasks"?"DragonZpyder Personal goals":"DragonZpyder MCP connections"}>
+      aria-label={activePage==="library"?"DragonZpyder file library":activePage==="tasks"?"DragonZpyder Personal goals":"DragonZpyder MCP connections"}>
       <aside className="dz-center-rail">
         <div className="dz-center-brand"><img src="/brand-icon.png" alt="" width="32" height="32"/><strong>DragonZpyder</strong></div>
         <p className="dz-center-rail-caption">PERSONAL WORKSPACE</p>
-        <nav aria-label="Personal capabilities"><button className={activePage==="connections"?"selected":""} aria-current={activePage==="connections"?"page":undefined} type="button" onClick={()=>setActivePage("connections")}><UiIcon name="plug"/> Connected tools</button><button className={activePage==="tasks"?"selected":""} aria-current={activePage==="tasks"?"page":undefined} type="button" onClick={()=>setActivePage("tasks")}><UiIcon name="tasks"/> Tasks &amp; goals</button><a href="/account"><UiIcon name="user"/> Account</a></nav>
+        <nav aria-label="Personal capabilities"><button className={activePage==="connections"?"selected":""} aria-current={activePage==="connections"?"page":undefined} type="button" onClick={()=>setActivePage("connections")}><UiIcon name="plug"/> Connected tools</button><button className={activePage==="tasks"?"selected":""} aria-current={activePage==="tasks"?"page":undefined} type="button" onClick={()=>setActivePage("tasks")}><UiIcon name="tasks"/> Tasks &amp; goals</button><button className={activePage==="library"?"selected":""} aria-current={activePage==="library"?"page":undefined} type="button" onClick={()=>setActivePage("library")}><UiIcon name="file"/> Library</button><a href="/account"><UiIcon name="user"/> Settings</a></nav>
         <div className="dz-center-rail-foot">External services are optional.</div>
       </aside>
       <div className="dz-center-content">
-        <header className="dz-center-top"><strong>{activePage==="tasks"?"Tasks & goals":"Connections & tools"}</strong><button type="button" onClick={onClose} aria-label="Close capability center"><UiIcon name="close"/> Close</button></header>
+        <header className="dz-center-top"><strong>{activePage==="library"?"Library":activePage==="tasks"?"Activity":"Connections & tools"}</strong><button type="button" onClick={onClose} aria-label="Close capability center"><UiIcon name="close"/> Close</button></header>
         <div className="dz-center-body">
-          {activePage==="tasks"?<NativeGoals/>:<div className="dz-center-stack"><div className="dz-center-intro"><h2>Connected apps</h2><p>Connect an app, then choose which accounts DragonZpyder may use in this conversation.</p></div>
+          {activePage==="library"?<NativeFileLibrary/>:activePage==="tasks"?<NativeGoals/>:<div className="dz-center-stack"><div className="dz-center-intro"><h2>Connected apps</h2><p>Connect an app, then choose which accounts DragonZpyder may use in this conversation.</p></div>
           {error && <div className="dz-center-error" role="alert">{error}</div>}
           {success && <p role="status">{success}</p>}
-          {!["connections","tasks"].includes(page) && <p>Other legacy workspace controls are not
+          {!["connections","tasks","library"].includes(page) && <p>Other legacy workspace controls are not
             available in first-party mode. Business operations remain inside
             the linked provider's explicit MCP permissions.</p>}
           <div className="dz-center-section-header">

@@ -346,3 +346,21 @@ test("Activity presents native workflow receipts and distinguishes requested can
   await expect(activity.getByRole("button",{name:"Confirm stop"})).toBeVisible();
   await activity.getByRole("button",{name:"Keep workflow"}).click();
 });
+
+test("Library lists authenticated files with real download destinations and filters",async({page})=>{
+  const id="00000000-0000-4000-8000-000000000043";
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Test User"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/files",r=>r.fulfill({json:{files:[{id,filename:"report.pdf",direction:"generated",size:1234},{id:"00000000-0000-4000-8000-000000000044",filename:"notes.txt",direction:"upload",size:80}]}}));
+  await page.goto("/app");
+  await page.locator(".sidebar").getByRole("button",{name:"Library"}).click();
+  const dialog=page.getByRole("dialog",{name:"DragonZpyder file library"});
+  await expect(dialog.getByRole("link",{name:"Download report.pdf"})).toHaveAttribute("href","/dz/v2/personal/files/"+id);
+  await dialog.getByRole("button",{name:"Generated",exact:true}).click();
+  await expect(dialog.getByText("notes.txt")).toHaveCount(0);
+  await dialog.getByRole("searchbox",{name:"Search files"}).fill("missing");
+  await expect(dialog.getByText("No matching files")).toBeVisible();
+});

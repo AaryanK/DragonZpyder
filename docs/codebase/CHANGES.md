@@ -624,3 +624,11 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `api/agent_platform/native_workflows.py`: adds authenticated native workflow listing with bounded owner-scoped records; no scheduler or wake-time invention. CI pending.
 - `web/frontend/src/NativeGoals.jsx`: presents native work alongside existing goals, refreshes the list every 15 seconds while visible, reads actual phase receipts and downloadable outputs; requests cancellation and distinguishes confirmation. CI pending.
 - `web/frontend/tests/native-routing.spec.js`: tests workflow list/detail and cancellation confirmation interface without paid inference. CI pending.
+
+- `web/frontend/src/NativeMcpCenter.jsx`: Adds native file library using existing authenticated list and download routes; supports filtering and search, no active-content inline rendering. CI and rendered verification pending.
+- `web/frontend/src/WorkspaceCenter.jsx`: Routes library open events to the native capability center only. CI and rendered verification pending.
+- `web/frontend/src/PersonalTemplate.jsx`: Adds Library navigation alongside personal capabilities. CI and rendered verification pending.
+- `web/frontend/src/UiIcon.jsx`: Adds consistent outline file glyph. CI and rendered verification pending.
+- `web/frontend/src/workspace-center.css`: Refines capability center typography, progress, file filters and touch targets. CI and rendered verification pending.
+- `web/account.css`: Removes auth-width constraints from signed-in settings and improves form readability; authentication dimensions remain unchanged. CI and rendered verification pending.
+- `web/frontend/tests/native-routing.spec.js`: Adds library filtering and download-route browser regression. CI and rendered verification pending.
