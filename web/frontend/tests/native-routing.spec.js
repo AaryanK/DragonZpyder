@@ -364,3 +364,21 @@ test("Library lists authenticated files with real download destinations and filt
   await dialog.getByRole("searchbox",{name:"Search files"}).fill("missing");
   await expect(dialog.getByText("No matching files")).toBeVisible();
 });
+
+test("React composer tool choices are explicit and reset for a new chat",async({page})=>{
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{computer_enabled:true,media_enabled:true,durable_workflows_enabled:false,request_ledger_enabled:true,agent_stream_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Test User"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.goto("/app");
+  await page.locator("#dz-tools-menu summary").click();
+  await expect(page.locator("#native-computer-consent")).not.toBeChecked();
+  await expect(page.locator("#native-durable-consent")).toBeHidden();
+  await page.locator("#native-computer-consent").check();
+  await expect(page.locator("#dz-tools-label")).toHaveText("Tools · 1");
+  await page.locator("#new-chat").evaluate(el=>el.click());
+  await expect(page.locator("#dz-tools-label")).toHaveText("Tools");
+  await expect(page.locator("#native-computer-consent")).not.toBeChecked();
+});

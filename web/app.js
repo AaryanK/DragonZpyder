@@ -38,17 +38,23 @@ const composer = $("composer");
 const composerWrap = document.querySelector(".composer-wrap");
 const messageInput = $("message-input");
 const sendButton = $("send-button");
-const computerConsent = $("native-computer-consent");
-const mediaConsent=$("native-media-consent"),durableConsent=$("native-durable-consent");
+// React owns the UI selections. The existing request adapter consumes a
+// snapshot; server authorization remains independent.
+let toolSelection={};
+window.addEventListener("dragonzpyder:composer-tools-selection",event=>{
+  const value=event.detail||{};
+  toolSelection={computer:value.computer===true,media:value.media===true,durable:value.durable===true};
+});
 function syncToolMenu(){
-  const menu=$("dz-tools-menu");if(!menu)return;
-  const items=[computerConsent,mediaConsent,durableConsent].filter(x=>x&&!x.closest("label").hidden);
-  menu.hidden=!state.firstParty||!state.session||state.archiveSelected||!items.length;
-  const n=items.filter(x=>x.checked).length;
-  $("dz-tools-label").textContent=n?"Tools · "+n:"Tools";
-  if(menu.hidden)menu.open=false;
+  const enabled=Boolean(state.firstParty&&state.session&&!state.archiveSelected);
+  const next={computer:enabled&&state.nativeCapabilities.computer_enabled===true,
+    media:enabled&&state.nativeCapabilities.media_enabled===true,
+    durable:enabled&&state.nativeCapabilities.durable_workflows_enabled===true};
+  for(const key of Object.keys(next))if(!next[key])toolSelection[key]=false;
+  window.dispatchEvent(new CustomEvent("dragonzpyder:composer-tools-availability",{detail:next}));
 }
-function clearCapabilityConsent(){for(const item of [computerConsent,mediaConsent,durableConsent])if(item)item.checked=false;const menu=$("dz-tools-menu");if(menu)menu.open=false;syncToolMenu();}
+function clearCapabilityConsent(){toolSelection={};window.dispatchEvent(new Event("dragonzpyder:composer-tools-reset"));syncToolMenu();}
+window.addEventListener("dragonzpyder:composer-tools-ready",syncToolMenu);
 const statusDot = $("status-dot");
 const statusText = $("status-text");
 const approvalCount = $("approval-count");
@@ -799,9 +805,9 @@ async function submitViaClientAdapter(message,requestId,{files=[],allowComputer=
 async function sendMessage(message, { companion = false, fromComposer = false, voiceTurn=null } = {}) {
   if (state.archiveSelected) { showToast("Start a new chat to continue.", 4000); return; }
   const selectedFiles=state.firstParty&&fromComposer?[...state.agentFiles]:[];
-  const allowComputer=Boolean(state.firstParty&&fromComposer&&computerConsent?.checked);
-  const allowMedia=Boolean(state.firstParty&&fromComposer&&mediaConsent?.checked);
-  const allowDurable=Boolean(state.firstParty&&fromComposer&&durableConsent?.checked);
+  const allowComputer=Boolean(state.firstParty&&fromComposer&&toolSelection.computer);
+  const allowMedia=Boolean(state.firstParty&&fromComposer&&toolSelection.media);
+  const allowDurable=Boolean(state.firstParty&&fromComposer&&toolSelection.durable);
   const clean = String(message || "").trim() || (selectedFiles.length?"Inspect the attached files.":"");
   if (!clean || state.sending) { if (companion) throw Error("Personal agent is busy"); return; }
   if (!state.session) { showAuth(); if (companion) throw Error("Sign in first"); return; }
@@ -1270,9 +1276,6 @@ function renderHarnessTests() {
   const panel = $("native-harness-tests"), list = $("native-harness-catalog");
   if (!panel || !list) return;
   panel.hidden = true; // Engineering presets belong in /tests.
-  for (const [control,key] of [[computerConsent,"computer_enabled"],[mediaConsent,"media_enabled"],[durableConsent,"durable_workflows_enabled"]]) {
-    if(control) { const available = state.nativeCapabilities[key] === true; control.closest("label").hidden = !available; if(!available) control.checked=false; }
-  }
   syncToolMenu();
   list.replaceChildren();
   for (const [label,key,prompt,consent] of harnessTests) {
@@ -1332,7 +1335,6 @@ function syncComposerAction() {
   sendButton.disabled = state.archiveSelected || state.sending || (state.firstParty && state.session?.nativeChatEnabled === false);
 }
 $("dz-stop-request")?.addEventListener("click",()=>{if(state.sending)void inspectHarnessRequest(true);});
-for(const item of [computerConsent,mediaConsent,durableConsent])item?.addEventListener("change",syncToolMenu);
 window.dragonzpyderComposerSync = syncComposerAction;
 // UI visibility is advisory; native API independently verifies owner, CSRF,
 // provider allowance and feature gate. Keyboard shortcuts use the same check.

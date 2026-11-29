@@ -160,7 +160,7 @@ final class DragonApi {
         try{
             c.setInstanceFollowRedirects(false);c.setConnectTimeout(15000);c.setReadTimeout(90000);
             c.setRequestMethod("POST");c.setDoOutput(true);c.setFixedLengthStreamingMode(bytes.length);
-            c.setRequestProperty("Content-Type",mime!=null&&mime.matches("[A-Za-z0-9!#    interface Delta^_.+-]{1,80}/[A-Za-z0-9!#    interface Delta^_.+-]{1,80}")?mime:"application/octet-stream");
+            c.setRequestProperty("Content-Type",mime!=null&&mime.matches("[A-Za-z0-9][A-Za-z0-9.+_-]{0,79}/[A-Za-z0-9][A-Za-z0-9.+_-]{0,79}")?mime:"application/octet-stream");
             c.setRequestProperty("Cookie",cookies.header());c.setRequestProperty("Origin",ORIGIN.toString());c.setRequestProperty("X-DZ-CSRF",csrf(ORIGIN));
             try(OutputStream out=c.getOutputStream()){out.write(bytes);}
             int status=c.getResponseCode();if(status!=200){if(status==401)clear();throw new ApiError(status,"File upload failed ("+status+").");}
@@ -171,7 +171,8 @@ final class DragonApi {
             return metadata;
         }finally{c.disconnect();}
     }
-    synchronized byte[] downloadFile(String id,String digest) throws Exception {
+    /** Download an owner-scoped artifact and validate its digest before returning bytes. */
+    public synchronized byte[] downloadVerifiedArtifact(String id,String digest) throws Exception {
         if(!supportsFiles()||!authenticated)throw unsupported();
         if(!id.matches("[0-9a-f-]{36}")||!digest.matches("[0-9a-f]{64}"))throw new IOException("Invalid file receipt");
         HttpURLConnection c=(HttpURLConnection)ORIGIN.resolve("/dz/v2/personal/files/"+id).toURL().openConnection();
