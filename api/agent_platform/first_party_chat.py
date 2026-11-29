@@ -448,6 +448,7 @@ async def request_status(request_id: UUID, request: Request):
     if row is None:
         raise HTTPException(404, "Request not found")
     result = _ledger_response(row)
+    result["progress_available"] = False
     if _progress_ready:
         try:
             async with _conversation_db() as db:
@@ -1098,6 +1099,22 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         async with _conversation_db() as db:
             files = await db.fetch("SELECT id,filename,content_type,byte_count,sha256,direction FROM dz_agent_artifacts WHERE owner_id=$1 AND run_id=$2 AND direction=\'generated\' AND storage_state='ready' ORDER BY created_at",user,artifact_run)
             generated = [artifacts.metadata(row) for row in files]
+            if emit is not None and generated:
+                # Final bounded readback runs before the response is committed.
+                # A format or integrity check is not semantic acceptance.
+                try:
+                    async with asyncio.timeout(8):
+                        for item in generated[:100]:
+                            try:
+                                await artifacts.get(db, owner=user, file_id=UUID(item["id"]))
+                            except Exception:
+                                item["integrity_verified"] = False
+                                emit({"type":"artifact_status","id":item["id"],"status":"readback_unconfirmed"})
+                            else:
+                                item["integrity_verified"] = True
+                                emit({"type":"artifact_status","artifact":item,"status":"integrity_verified"})
+                except TimeoutError:
+                    pass
     return {
         "artifacts": generated,
         "workflow":workflow,
