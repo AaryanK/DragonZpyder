@@ -59,3 +59,7 @@ The API admission ledger can claim one stale allocation atomically; global press
 ## P0 shared coordination candidate — 2026-11-29
 
 `DRAGONZPYDER_RUNNER_COORDINATION_DSN` selects a dedicated private PostgreSQL database/role for runner-only nonce and operation tables. The role needs table/index creation rights within that dedicated database; do not reuse broad application or admin credentials. Start one replica, verify `/health` reports `coordination: postgres`, test across process restarts and exact-scope destruction readback before scaling. Configured database errors fail closed; absence of the DSN retains the original one-replica mode. All replicas must share the same ledger; a mixed rollout is not safe for scaling. Persistent create claims and destruction receipts are retained; no automatic uncertain execution replay, no provider-level fencing guarantee, and no periodic cleanup or durable queue yet. CI tests use disposable PostgreSQL without VM creation. Live qualification pending.
+
+## Format-aware inspection
+
+The existing isolated VM template includes local Tesseract English OCR for bounded, source-verified PDF page extraction. Binary parsers run only in the existing authorized VM, not in the API. OCR and visual quality remain separate from parser success. Production VM template rebuild and live qualification are required.
