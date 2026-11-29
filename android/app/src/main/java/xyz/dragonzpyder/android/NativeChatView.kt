@@ -130,6 +130,7 @@ class NativeChatView(context: Context, private val dark: Boolean, private val ac
     var profileInitial:String
         get()=presentation.snapshot.profileInitial
         set(value){presentation.update{it.copy(profileInitial=value)}}
+    var executionActivity by mutableStateOf("")
     var profileName by mutableStateOf("")
     var profilePhoto by mutableStateOf<android.graphics.Bitmap?>(null)
     private val tokens=DragonDesignTokens.of(dark)
@@ -179,7 +180,7 @@ class NativeChatView(context: Context, private val dark: Boolean, private val ac
                             if(scrolling)followLatest=!hasMore
                         }
                     }
-                    LaunchedEffect(rows.size,busy,partialReply.length) {
+                    LaunchedEffect(rows.size,busy,partialReply.length,executionActivity.length) {
                         if(followLatest && state.layoutInfo.totalItemsCount>0)
                             state.scrollToItem(state.layoutInfo.totalItemsCount-1)
                     }
@@ -193,6 +194,12 @@ class NativeChatView(context: Context, private val dark: Boolean, private val ac
                         items(rows){ message-> MessageRow(message) }
                         if(busy && rows.isNotEmpty())item {
                             Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                                if(executionActivity.isNotBlank())Surface(shape=RoundedCornerShape(14.dp),color=panel,border=BorderStroke(1.dp,line),modifier=Modifier.fillMaxWidth()){
+                                    Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
+                                        Text("Execution activity",fontSize=14.sp,fontWeight=FontWeight.SemiBold,color=ink)
+                                        Text(executionActivity,color=muted,fontSize=12.sp,modifier=Modifier.semantics{liveRegion=LiveRegionMode.Polite})
+                                    }
+                                }
                                 if(partialReply.isNotEmpty())MessageRow(Message("assistant",partialReply),ongoing=true)
                                 Row(verticalAlignment=Alignment.CenterVertically){
                                     CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=2.dp)

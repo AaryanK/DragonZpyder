@@ -100,6 +100,45 @@ Rendering availability, live provider execution and comprehensive visual review 
 No production rollout or live Jev/model comparison is established by this slice.
 
 
+
+## 2026-11-29 — V3 retired entrypoint regression correction
+
+- `web/tests/test_fastapi_web.py`: Assert HTTP 404 for both intentionally deleted legacy entrypoints and internal workspace service source paths; retain successful requests for supported static assets, compiled React pages, and existing proxy/security tests. The previous Web CI reported 43 passing tests and one stale `/app.js` HTTP 200 expectation. Fresh CI required; no application routing or Android code changed.
+
+## 2026-11-29 — V3 shared React state and legacy chat entrypoint retirement
+
+- `web/frontend/src/runtime.jsx`: Add immutable workspace snapshots, SSR-safe subscription, controlled draft and explicit capability consent actions. No credentials persisted or authority inferred from UI.
+- `web/frontend/src/PersonalTemplate.jsx`: React owns native messages, file chips, history, composer, tool consent, approvals, profile menu, sidebar, runtime state, theme, and request status. Retain safe Markdown renderer and existing control IDs.
+- `web/frontend/src/workspace-controller.js`: Lifecycle-started request orchestration service with existing first-party and compatibility routing, streaming, bounded recovery, cancellation, approval contracts, and workflow polling. Cleanup removes registered listeners, resize observer and timers. Browser focus, measurements and voice/Mesh bridges remain.
+- `web/app.js`: Delete superseded imperative chat entrypoint after UI/state migration.
+- `web/frontend/src/pages.jsx`: Start and stop the workspace service from React effect; retain independently qualified voice and Mesh adapters.
+- `web/mesh.js`: Share controlled draft and busy/attachment state, isolate ephemeral direct-model transcript, publish welcome state; no change to execution authority.
+- `web/dictation.js`: Publish dictated text to the same controlled draft without mutating textarea state.
+- `web/main.py`: Remove superseded static chat entrypoint; leave demo chat and native API proxy routing intact.
+- `web/server.mjs`: Remove equivalent development static route.
+- `.github/workflows/web.yml`: Preserve governed frontend boundary, syntax and endpoint checks against new request service and require absence of both old entrypoints.
+- `.github/workflows/ai-mesh.yml`: Preserve regression triggers for the replacement controller and shared store.
+- `CODEBASE.md`: Link active workspace request service.
+- `web/CODE_MAP.md`: Remove old script and point to active service.
+- `web/frontend/src/README.md`: Inventory shared state and request service.
+- `docs/codebase/FILE_INDEX.md`: Replace retired script with tracked service and update runtime description.
+- `docs/codebase/IMPLEMENTATION.md`: Record implemented ownership boundary and remaining compatibility qualification.
+
+Verification: integrated pre-shared-store commit c48bf0a passed Web, API, core, documentation, MCP security, Mesh and Android benchmark CI. New shared-state and entrypoint retirement changes require fresh CI. Android APK qualification, direct-model/voice adapter migration, offline push deployment configuration and authenticated live acceptance remain separate.
+
+## 2026-11-29 — Retire duplicate account controller
+
+- `web/account.js`: Remove superseded imperative account script after React account lifecycle migration.
+- `web/main.py`: Remove legacy account script from production static route allowlist.
+- `web/server.mjs`: Remove matching development static route.
+- `web/tests/test_admin_protection.py`: Preserve exact admin return-path allowlist regression against active React account controller.
+- `web/CODE_MAP.md`: Remove deleted controller from web navigation inventory.
+- `web/frontend/src/README.md`: Identify React account owner.
+- `docs/codebase/FILE_INDEX.md`: Remove retired file and preserve current production inventory.
+- `docs/codebase/IMPLEMENTATION.md`: Document account retirement and outstanding chat/voice adapter boundaries.
+
+Verification: code retirement and tests updated; CI and live account qualification pending.
+
 ## 2026-11-29 — P0 stale sandbox recovery
 
 - `api/agent_platform/computer_admission.py`: Atomic stale allocation claim across concurrent reconcilers using PostgreSQL SKIP LOCKED, one row per invocation, original trusted scope reconstruction, and timestamp-fenced destruction receipt. Old reserved/active rows become uncertain rather than free capacity; unknown IDs are resolved only by the owner-scoped inventory path. Global pressure may reclaim stale known IDs. Failed or ambiguous destruction retains its hold; retry after cooldown. No additional provider privilege or scheduler.
@@ -113,6 +152,26 @@ No production rollout or live Jev/model comparison is established by this slice.
 - `api/agent_platform/computer_run.py`: Wait at most 30 seconds (within the existing run deadline) on definitive pre-allocation capacity rejection with jittered retries of the existing atomic reservation, one stale-reconciliation attempt and fresh authority checks. Outstanding-only exposure can recover; cumulative spend ceilings, duplicate IDs and ambiguous allocation/tool outcomes are not replayed. No new queue or provider limit change.
 - `api/tests/test_native_harness_extensions.py`: Add offline regressions for capacity release, deadline, cumulative exposure rejection, duplicate reservation protection and revoked authority while waiting. Source candidate; CI and live load validation pending.
 - `docs/codebase/IMPLEMENTATION.md`, `docs/codebase/FILE_INDEX.md`, `api/agent_platform/CODE_MAP.md`, `apps/sandbox_runner/README.md`: Document the bounded in-request wait, retained single-runner restriction and remaining durable dispatch work.
+
+## 2026-11-29 — V3 React transcript ownership and attachment isolation
+
+- `web/frontend/src/PersonalTemplate.jsx`: Native transcript rows, streaming text, safe Markdown, evidence and recovery controls, restored artifacts and native attachment chips are React-owned. Use stable external-store server snapshots and a separate AI Mesh surface. Execution progress is attached to a row rather than a separately mounted DOM root.
+- `web/app.js`: Replace native transcript DOM construction, pending reply mutation, archive restoration, copy actions, artifact cards and recovery UI with immutable row operations. Keep existing authorized transport, cancellation and request-ledger logic. Native attachment list is published as React state rather than imperatively constructed. The controller still owns network orchestration and remaining composer/session controls.
+- `web/mesh.js`: Give the legacy direct-model renderer its own message surface and keep it isolated from React native transcript ownership; no changes to model authority or paid requests.
+- `web/frontend/tests/native-routing.spec.js`: Cover conversation switching, clearing native artifacts and opening a clean new conversation. Existing archive, SSE, cancellation and auth regressions remain.
+
+Integration: preserve concurrent develop graph limits, per-file artifact repair, renderer and related regression changes. CI and production acceptance pending.
+
+## 2026-11-29 — V3 React ownership P0/P1: shared request transport and account lifecycle
+
+- `web/frontend/src/runtime.jsx`: Centralize same-origin JSON request transport, typed API errors, native versus legacy CSRF selection, abort handling and explicit pre-authentication exception. Never auto-retry mutations.
+- `web/app.js`: Delegate JSON transport and error classification to the shared module. Retain the current chat orchestration, SSE, request ledger recovery and voice contracts.
+- `web/frontend/src/AccountTemplate.jsx`: React owns session loading, login/signup modes, Google challenge lifecycle, existing-account migration proof, recovery, profile and logout; a synchronous mutation lock prevents double submission. Google SDK may mutate only its ref-bound button host. Account-only capability and notification requests wait until profile confirmation. Sensitive inputs are cleared on submit; no new stored credentials or authorization.
+- `web/frontend/src/pages.jsx`: Remove the dynamic import of the old account controller. The legacy source remains tracked during transition but does not initialize on the React account route.
+- `web/frontend/src/PersonalTemplate.jsx`: Supply a stable server-side external-store snapshot for conversation navigation, correcting the observed V3 prerender error.
+- `web/frontend/tests/native-routing.spec.js`: Add account profile readback, native-only CSRF and session-connectivity regression fixtures. Retain existing login, recovery, archive and chat tests.
+
+Verification: committed changes pending fresh integration CI. No new state-library dependency or lockfile change; React state and external-store primitives provide the initial shared contract. Chat orchestration, other imperative workspace adapters, and physical removal of unused legacy account source remain outstanding. No production deployment or Android work in this batch.
 
 ## 2026-11-29 — Live multi-artifact partial-delivery follow-up
 
@@ -186,6 +245,68 @@ No production rollout or live Jev/model comparison is established by this slice.
 - `api/agent_platform/run_telemetry.py`: Preserve inference termination codes and classify native artifact callbacks separately.
 - `api/tests/test_first_party_agent_stream.py`: Regression tests for timeout checkpoint recovery and bounded model retry; no live provider calls.
 - `api/agent_platform/README.md`, `docs/codebase/IMPLEMENTATION.md`, `docs/codebase/FILE_INDEX.md`, `docs/codebase/CHANGES.md`: Document recovery scope and affected paths. Production verification remains outstanding.
+
+## 2026-11-29 — V3 web presentation ownership, notifications, account and operations
+
+- `web/frontend/src/PersonalTemplate.jsx`: React owns execution progress snapshots and sidebar conversation list presentation using external-store adapters. Existing authorized request, voice, and approval controllers are retained; full controller migration remains separate.
+- `web/app.js`: Remove imperative progress/sidebar markup creation and publish immutable state to the React components; existing request admission and cancellation remain authoritative.
+- `api/requirements.txt`: Add server-side Web Push client.
+- `api/agent_platform/first_party_chat.py`: Add encrypted owner-bound push subscription storage, bounded browser registration and revocation, strict vendor endpoint validation, and per-transition dispatch deduplication. No model or conversation contents in push payloads. VAPID and schema readiness must be verified.
+- `api/agent_platform/native_workflows.py`: Publish opt-in generic notifications after persisted terminal workflow state, without altering workflow result if delivery fails.
+- `api/agent_platform/personal_wake.py`: Publish opt-in terminal scheduled goal updates through the same notification adapter; no extra worker.
+- `web/main.py`: Serve a notification-only service worker, no cache of authenticated responses, preserve existing proxy access controls.
+- `web/frontend/src/AccountTemplate.jsx`: Add live capability configuration readback, browser notification permission/registration/revocation, and links to memory, file, and activity management. No change to runtime permissions.
+- `web/frontend/src/admin.jsx`: Add filtering, sorting and pagination for returned operational records, deep-linked navigation and opt-in read-only periodic refresh.
+- `web/frontend/src/admin.css`: Responsive table/filter/refresh controls, keyboard-visible sorting.
+- `web/frontend/src/workspace-center.css`: Responsive account capability/status panels.
+- `web/frontend/src/HomeTemplate.jsx`: Honor saved appearance and display authenticated account avatar/fallback.
+- `web/frontend/index.html`: Apply the saved appearance before the homepage React mount.
+- `web/frontend/app.html`: Apply the saved appearance before the workspace React mount.
+- `web/frontend/account.html`: Apply the saved appearance before the settings React mount.
+- `api/tests/test_first_party_agent_stream.py`: Check reviewed push endpoint allowlist and reject unsafe destinations.
+
+Verification: source changes committed; integrated CI, live database migration, VAPID configuration, real closed-browser delivery, full visual checks and device qualification pending. Browser push is best effort and Activity Center retains recorded outcomes. No raw user data is exported. No claim of full React controller migration or complete mobile parity.
+
+## 2026-11-29 — V3 structured editors, revisions, navigation and Android repair
+
+- `api/agent_platform/first_party_chat.py`: Add optional editor metadata columns to the existing artifact schema through bounded startup preparation; no role escalation.
+- `api/agent_platform/artifacts.py`: Seal retained document specifications with AES-GCM, separate purpose-specific AAD bound to owner, artifact identity and digest; persist editor metadata only after file integrity readback. Existing binaries without retained source are not retrospectively editable.
+- `api/agent_platform/artifact_http.py`: Add owner-scoped source retrieval and bounded revision creation. Re-render supported PDF/DOCX/XLSX/PPTX source or UTF-8 text into a distinct file, verify bytes and link to parent. Preserve original artifact. Inventory projects metadata without reading ciphertext. Older deployments may lack the additive editor schema.
+- `api/tests/test_shared_artifacts.py`: Assert encrypted source isolation by owner, ID and digest; validate actual rendered binary formats.
+- `web/main.py`: Bound revision proxy body and return branded HTML 404 for browser navigation, retaining JSON errors for API/asset requests.
+- `web/frontend/src/NativeMcpCenter.jsx`: Introduce structured paragraph, spreadsheet-cell/formula and slide editors; preserve source and publish immutable linked revisions. No arbitrary binary parser or layout-preserving editor for externally uploaded files.
+- `web/frontend/src/workspace-center.css`: Style document editing fields, bounded grid and responsive slides in existing theme.
+- `web/frontend/tests/native-routing.spec.js`: Exercise source-backed document editing, authenticated revision request, original retention and parent linkage.
+- `android/app/src/main/java/xyz/dragonzpyder/android/DragonApi.java`: Expose existing file transfer methods and class publicly for Kotlin interop after APK and benchmark compilation reported unresolved references. Fresh Android CI required.
+
+Verification: regression fixtures added; CI, production schema and live UI acceptance pending. Querypedia reader remediation is tracked separately in AaryanK/querypedia PR #2. Full React ownership, offline push notifications, complete administration and settings redesign, arbitrary existing Office/PDF editing, and native device parity remain outstanding.
+
+## 2026-11-29 — V3 binary source revisions and Android compilation correction
+
+- `api/agent_platform/artifact_http.py`: Owner-authorized editor source retrieval and immutable revision publication, bounded request size, original readback and new digest checks; list lineage metadata when available. Linkage failures remain explicit.
+- `api/agent_platform/artifacts.py`: Encrypt structured generation source and bind it to owner, artifact identity and digest; preserve revision parent metadata using existing storage.
+- `web/frontend/src/workspace-center.css`: Style source-based document and spreadsheet editor controls and revision display using existing workspace tokens.
+- `web/main.py`: Retain first-party proxy routing for editor/revision operations and return branded HTML for public missing pages.
+- `android/app/src/main/java/xyz/dragonzpyder/android/DragonApi.java`: Close conversation history branch outside a line comment; public upload and digest-verified download methods must be visible to Kotlin. Prior APK and benchmark Kotlin compilation failed on both references. Fresh CI required.
+
+## 2026-11-29 — V3 durable progress, scheduler metadata, native activity and file copies
+
+- `api/agent_platform/first_party_chat.py`: Bind a 512-event sequence to an accepted owner/request ledger row, periodically persist the public projection, flush before terminal settlement and expose it on authenticated status readback. Project only the current turn's explicit Deep Agents task plan after its planning tool returns; reported plan completion is not independent verification. Commit bounded artifact integrity readback before settlement. Optional startup DDL adds progress and scheduler metadata without changing execution admission; missing storage degrades replay or schedule display, not chat.
+- `api/agent_platform/migrations/20261125_first_party_request_ledger.sql`: Add the optional JSONB public progress projection to the existing ledger schema; no new worker, credential or provider.
+- `api/main.py`: Prepare additive execution metadata independently of voice at API startup with bounded attempts.
+- `api/agent_platform/native_workflows.py`: Expose bounded phase plans and the first scheduler target after confirmed submission, preserving plan digest, phase receipt integrity, and ownership. Intermediate phases run within the worker rather than separately timed wakes.
+- `api/agent_platform/personal_goal_tools.py`: Persist the actual acknowledged recurring wake timestamps after all schedule submissions; if optional metadata is unavailable the previous authorized scheduling path is unchanged.
+- `api/tests/test_first_party_agent_stream.py`: Assert bounded sequence projection, exclusion of streamed text and historical plan, explicit current plan, and next wake target from stored schedule only.
+- `web/app.js`: Replay status metadata without another chat POST, track one request ID per browser tab, expose manual status/dismiss controls, display reported plan and terminal integrity receipts, and notify visible signed-in clients when observed workflow/goal states change. Polling is not OS push and does not guarantee offline delivery.
+- `web/frontend/src/NativeGoals.jsx`: Show recorded wake targets, phase plans and acceptance receipts; request scheduler resume only with explicit confirmation through the existing owner-checked route. No inferred scheduler times.
+- `web/frontend/src/NativeMcpCenter.jsx`: Preview bounded raster images through revoked object URLs and inert text; edit a small complete text file and publish a separate user-uploaded copy with CSRF and digest receipt checks. Original bytes are unchanged. No binary Office/PDF editor or stored parent-version relationship yet.
+- `web/frontend/tests/native-routing.spec.js`: Assert explicit task plan in streamed progress and refresh recovery from accepted ledger events without resubmission.
+- `android/app/src/main/java/xyz/dragonzpyder/android/DragonApi.java`: Forward public tool, plan and artifact event envelopes on the existing authenticated stream and normalize the malformed MIME character class; no new execution authority.
+- `android/app/src/main/java/xyz/dragonzpyder/android/AgentRequestViewModel.java`: Retain a bounded activity list and current reported task plan across Activity recreation, show observed artifact integrity and event-relative elapsed time.
+- `android/app/src/main/java/xyz/dragonzpyder/android/MainActivity.java`: Bind request activity to native chat presentation without modifying native voice or cancellation.
+- `android/app/src/main/java/xyz/dragonzpyder/android/NativeChatView.kt`: Render the native execution activity card within the current Compose workspace.
+
+CI and production/device verification pending. Schema provisioning may require the existing migration owner if the runtime role cannot alter tables. Event storage is bounded and best-effort; older requests and offline notifications are not backfilled. Full React ownership, binary editors, persistent artifact version lineage, and remaining settings/admin/Querypedia audit issues are not complete.
 
 ## 2026-11-29 — V3 live execution and Library lifecycle
 

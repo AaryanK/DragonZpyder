@@ -110,6 +110,33 @@ def test_production_small_file_count_limit_keeps_byte_budget(monkeypatch):
     assert storage_limits()==(100,OWNER_QUOTA)
 
 
+def test_editor_source_is_encrypted_and_bound_to_file_owner_and_digest(monkeypatch):
+    from uuid import uuid4
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_ARTIFACTS_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_ARTIFACT_KEY_B64",base64.b64encode(os.urandom(32)).decode())
+    fid=uuid4()
+    spec={"title":"Private report","paragraphs":["Private text"]}
+    sealed=artifacts.seal_editor_source("owner-A",fid,"a"*64,"docx",spec)
+    assert b"Private text" not in sealed
+    assert artifacts.open_editor_source("owner-A",fid,"a"*64,sealed)=={"kind":"docx","specification":spec}
+    for owner,file_id,digest in [("owner-B",fid,"a"*64),("owner-A",uuid4(),"a"*64),("owner-A",fid,"b"*64)]:
+        with pytest.raises(Exception):
+            artifacts.open_editor_source(owner,file_id,digest,sealed)
+
+
+@pytest.mark.parametrize("kind,spec",[
+    ("pdf",{"title":"Edited","paragraphs":["New report"]}),
+    ("docx",{"title":"Edited","paragraphs":["New report"]}),
+    ("xlsx",{"rows":[[4],[5]],"formulas":{"A3":"=SUM(A1:A2)"}}),
+    ("pptx",{"title":"Edited","slides":[{"title":"New slide","bullets":["Updated"]}]})
+])
+def test_revision_renderer_produces_real_supported_format(kind,spec):
+    from agent_platform.artifact_formats import MIME,validate_generated_format
+    raw=render_document(kind,spec)
+    validate_generated_format("edited."+kind,MIME[kind],raw)
+    assert len(raw)>100
+
+
 def test_pdf_unicode_typography_and_long_document_blocks():
     from pathlib import Path
     from pypdf import PdfReader

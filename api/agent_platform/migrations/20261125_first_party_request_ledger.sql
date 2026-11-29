@@ -19,3 +19,6 @@ CREATE INDEX IF NOT EXISTS dz_first_party_chat_requests_owner_updated
 -- uncertain entries or reuse a request ID to execute a second time.
 
 ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS cancel_requested boolean NOT NULL DEFAULT false;
+
+-- Optional public execution projection. No model text, arguments or private tool payloads.
+ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS progress_events jsonb NOT NULL DEFAULT '[]'::jsonb;

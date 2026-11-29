@@ -18,7 +18,8 @@ Read [repository instructions](../../../AGENTS.md) and [codebase navigation](../
 | [`main.jsx`](main.jsx) | React mount/hydrate entrypoint selecting page by route. | Reviewed |
 | [`markdown.js`](markdown.js) | Navigation hint: markdown; source behavior not independently reviewed. | Indexed |
 | [`pages.jsx`](pages.jsx) | React page selection and compatibility-adapter orchestration. | Reviewed |
-| [`runtime.jsx`](runtime.jsx) | Navigation hint: runtime; source behavior not independently reviewed. | Indexed |
+| [`runtime.jsx`](runtime.jsx) | Shared JSON transport, immutable workspace store and request consent. | Reviewed |
+| [`workspace-controller.js`](workspace-controller.js) | Lifecycle-owned transport, request ledger, workflow watch and compatibility bridges. | Reviewed |
 | [`voice-canvas-renderer.js`](voice-canvas-renderer.js) | Navigation hint: voice canvas renderer; source behavior not independently reviewed. | Indexed |
 | [`voice-orb.css`](voice-orb.css) | Stylesheet: voice orb; inspect selectors and importing page. | Indexed |
 | [`workspace-center.css`](workspace-center.css) | Stylesheet: workspace center; inspect selectors and importing page. | Indexed |
@@ -27,13 +28,13 @@ Read [repository instructions](../../../AGENTS.md) and [codebase navigation](../
 
 - `dz-mark.svg`: canonical monogram consumed by the desktop asset build and Android resource generation.
 - `UiIcon.jsx`: outline icon geometry, used by the Personal shell and workspace controls.
-- `PersonalTemplate.jsx`: compact shell; preserves controller IDs. `web/app.js` still owns identity and chat capability presentation.
+- `PersonalTemplate.jsx`: compact shell; preserves controller IDs. React owns identity and chat capability presentation; the workspace controller owns request transport.
 
 `NativeGoals.jsx` renders first-party goal list, wake counts, receipts and explicit cancellation through the existing owner-scoped API. `NativeMcpCenter.jsx` provides the native connections/goals navigation; no legacy execution fallback.
 
 V2 shared tokens live in `design-tokens.css`; `ui-preferences.js` defines a versioned allowlisted browser-local presentation contract and `AppearanceSettings.jsx` is its user-facing editor. Account synchronization and agent-mediated updates require a separate authenticated API, preview/approval and rollback contract.
 
-The chat no longer owns a duplicate credential form. `web/app.js` redirects known signed-out sessions to the canonical account entrypoint and shows a retry state for connection failures. `AccountTemplate.jsx` uses compact utility layouts; the sidebar prioritizes chat and capability navigation.
+The chat no longer owns a duplicate credential form. `workspace-controller.js` redirects known signed-out sessions to the canonical account entrypoint and shows a retry state for connection failures. `AccountTemplate.jsx` uses compact utility layouts; the sidebar prioritizes chat and capability navigation.
 
 ## Modular streaming voice
 
@@ -74,14 +75,14 @@ Add a first-page coverage overview with independent provider checks, GitHub deve
 
 Expand historic and recent HTTP analytics to selected public services in both DragonZpyder and Operly; fixed project/service allowlist, no arbitrary provider targets. Overview checks history separately for each. Tests cover rejection of unknown project and private service selections. Production verification pending.
 
-`AccountTemplate.jsx` and `web/account.js` present one DragonZpyder identity flow for both account entry URLs. The chat and marketing visual changes were reverted to the PR base; visual changes are limited to the account interface. Legacy active runtime compatibility is separate from credential collection.
+`AccountTemplate.jsx` owns the React DragonZpyder identity flow for both account entry URLs. The chat and marketing visual changes were reverted to the PR base; visual changes are limited to the account interface. Legacy active runtime compatibility is separate from credential collection.
 
 The auth-only layout uses `AccountTemplate.jsx` and `web/account.css`; password reveal is React-owned, Google signup availability remains controlled by the identity endpoint.
 
 
 ### Harness test surface
 
-PersonalTemplate and app.js expose advertised native capabilities and fixed test drafts, refresh status, check last request and request cancellation. The user explicitly sends drafts and grants existing per-request consent; no synthetic tools, alternate runtime or flag changes. Browser tests and live acceptance pending.
+PersonalTemplate and the workspace controller expose native capabilities and request cancellation; engineering tests live at /tests. The user explicitly sends drafts and grants existing per-request consent; no synthetic tools, alternate runtime or flag changes. Browser tests and live acceptance pending.
 
 
 ### Operator acceptance lab
@@ -100,7 +101,7 @@ The acceptance lab exports per-origin gateway observations and shows actual mode
 
 The acceptance lab adds a separate native shell family (3,000 total fixtures, 15 families), and uses typed spreadsheet generation without unnecessary VM opt-in for its supported XLSX fixture. Admin Product & harness shows current sandbox hold exposure, unknown-ID count and configured limits. This is reservation exposure, not provider billing.
 
-V3 foundation: `PersonalTemplate.jsx` and `web/app.js` expose compact tools, independent voice and request cancellation plus trusted output cards. `NativeMcpCenter.jsx` displays connection service errors without enabling or impersonating providers. UI remains backed by owner-scoped APIs.
+V3 foundation: `PersonalTemplate.jsx` and `workspace-controller.js` expose compact tools, independent voice and request cancellation plus trusted output cards. `NativeMcpCenter.jsx` displays connection service errors without enabling or impersonating providers. UI remains backed by owner-scoped APIs.
 
 `NativeGoals.jsx` now renders native workflow activity from the owner-scoped list and existing phase receipts in addition to scheduled goals; a 15-second visible-view refresh does not dispatch work.
 

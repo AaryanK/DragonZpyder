@@ -723,7 +723,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void handleAgentOutcome(AgentRequestViewModel.Outcome outcome){
         if(outcome==null||activeRequestId.isEmpty()||!activeRequestId.equals(outcome.id)||isDestroyed())return;
-        busy=outcome.running;if(chatUi!=null){chatUi.setBusy(busy);chatUi.setStreaming(outcome.running&&outcome.streaming&&!outcome.phase.isEmpty());chatUi.setPartialReply(outcome.running?outcome.partial:"");}
+        busy=outcome.running;if(chatUi!=null){chatUi.setBusy(busy);chatUi.setStreaming(outcome.running&&outcome.streaming&&!outcome.phase.isEmpty());chatUi.setPartialReply(outcome.running?outcome.partial:"");chatUi.setExecutionActivity(outcome.running?outcome.activity:"");}
         if(outcome.running){setStatus(outcome.phase.isEmpty()?"Working…":outcome.phase+(outcome.partial.isEmpty()?"":" · provisional draft"));return;}
         agentRequests.reset();
         if(outcome.failure!=null){

@@ -386,19 +386,24 @@ async def schedule(*,owner,session_hash,plan,http,origin_budget=None):
             await create_budget(goal_id,ceiling,http)
         from hatchet_sdk import Hatchet
         task=make_native_workflow_task(Hatchet())
-        await task.aio_schedule(run_at=datetime.now(timezone.utc)+timedelta(minutes=plan.start_after_minutes),
+        scheduled_at=datetime.now(timezone.utc)+timedelta(minutes=plan.start_after_minutes)
+        await task.aio_schedule(run_at=scheduled_at,
                                 input=WorkflowWake(goal_id=goal_id))
         async with _conversation_db() as db:
             updated=await db.fetchval("""UPDATE dz_native_workflows SET state='active',updated_at=now()
                 WHERE goal_id=$1 AND state='preparing' RETURNING goal_id""",goal_id)
             if updated!=goal_id:
                 raise RuntimeError("Workflow dispatch not committed")
+            try:
+                await db.execute("UPDATE dz_native_workflows SET scheduled_wake_at=$2 WHERE goal_id=$1 AND state='active'",goal_id,scheduled_at)
+            except Exception:
+                pass
     except Exception:
         async with _conversation_db() as db:
             await db.execute("""UPDATE dz_native_workflows SET state='uncertain',updated_at=now()
                 WHERE goal_id=$1 AND state='preparing'""",goal_id)
         return {"goal_id":str(goal_id),"state":"uncertain","objective_verified":False}
-    return {"goal_id":str(goal_id),"state":"scheduled","phases":len(plan.phases),
+    return {"goal_id":str(goal_id),"state":"scheduled","phases":len(plan.phases),"scheduled_wake_at":scheduled_at.isoformat(),
             "objective_verified":False}
 
 
@@ -425,8 +430,9 @@ async def create_workflow(plan:WorkflowPlan,request:Request):
 
 async def workflow_status(owner,goal_id):
     async with _conversation_db() as db:
-        row=await db.fetchrow("""SELECT goal_id,state,next_sequence,plan,blocked_reason,created_at,updated_at
-            FROM dz_native_workflows WHERE owner_id=$1 AND goal_id=$2""",owner,goal_id)
+        row=await db.fetchrow("""SELECT w.goal_id,w.state,w.next_sequence,w.plan,w.blocked_reason,w.created_at,w.updated_at,
+            to_jsonb(w)->>'scheduled_wake_at' AS scheduled_wake_at
+            FROM dz_native_workflows w WHERE w.owner_id=$1 AND w.goal_id=$2""",owner,goal_id)
         if row is None:
             raise HTTPException(404,"Workflow not found")
         phases=await db.fetch("""SELECT sequence,phase_id,report,report_sha256,created_at
@@ -437,8 +443,12 @@ async def workflow_status(owner,goal_id):
         if plan_digest(report)!=item["report_sha256"]:
             raise HTTPException(503,"Workflow receipt integrity failure")
         results.append({"sequence":item["sequence"],"phase_id":item["phase_id"],"report":report,"created_at":item["created_at"].isoformat()})
+    plan_phases=as_json(row["plan"])["phases"]
     return {"goal_id":str(goal_id),"state":row["state"],"completed_phases":row["next_sequence"],
-            "total_phases":len(as_json(row["plan"])["phases"]),"blocked_reason":row["blocked_reason"],
+            "total_phases":len(plan_phases),"blocked_reason":row["blocked_reason"],
+            "scheduled_wake_at":row.get("scheduled_wake_at") if row["state"]=="active" and row["next_sequence"]==0 else None,
+            "phase_plan":[{"id":p["id"],"title":p["objective"][:400],
+                "required_artifact_names":p.get("required_artifact_names",[])[:20]} for p in plan_phases],
             "phase_receipts":results,"created_at":row["created_at"].isoformat(),"updated_at":row["updated_at"].isoformat(),
             "acceptance_verified":(row["state"]=="completed" and len(results)==len(as_json(row["plan"])["phases"])
                 and all(r["report"].get("acceptance_verified") is True for r in results)),
@@ -457,9 +467,10 @@ async def list_workflows(request:Request):
     """Owner-scoped readback of durable work; no scheduler inference."""
     owner=await _owner(request,changing=False)
     async with _conversation_db() as db:
-        rows=await db.fetch("""SELECT goal_id,conversation_id,state,next_sequence,
-            plan,blocked_reason,cancel_requested,created_at,updated_at
-            FROM dz_native_workflows WHERE owner_id=$1
+        rows=await db.fetch("""SELECT w.goal_id,w.conversation_id,w.state,w.next_sequence,
+            w.plan,w.blocked_reason,w.cancel_requested,w.created_at,w.updated_at,
+            to_jsonb(w)->>'scheduled_wake_at' AS scheduled_wake_at
+            FROM dz_native_workflows w WHERE w.owner_id=$1
             ORDER BY updated_at DESC LIMIT 100""",owner)
     return {"workflows":[{"goal_id":str(r["goal_id"]),
         "conversation_id":str(r["conversation_id"]),
@@ -467,6 +478,7 @@ async def list_workflows(request:Request):
         "state":r["state"],"completed_phases":r["next_sequence"],
         "total_phases":len(as_json(r["plan"])["phases"]),
         "blocked_reason":r["blocked_reason"],"cancel_requested":r["cancel_requested"],
+        "scheduled_wake_at":r.get("scheduled_wake_at") if r["state"]=="active" and r["next_sequence"]==0 else None,
         "created_at":r["created_at"].isoformat(),"updated_at":r["updated_at"].isoformat()}
         for r in rows]}
 
@@ -637,7 +649,17 @@ async def wake(payload:WorkflowWake,request:Request):
     if len(token)<40 or not hmac.compare_digest(bearer,"Bearer "+token):
         raise HTTPException(403,"Dedicated workflow worker required")
     require_gate()
-    return await execute_phase(payload.goal_id,request.app.state)
+    result=await execute_phase(payload.goal_id,request.app.state)
+    if result.get("state") in ("completed","blocked","uncertain","cancelled"):
+        try:
+            from .first_party_chat import publish_workflow_push
+            async with _conversation_db() as db:
+                row=await db.fetchrow("SELECT owner_id,state FROM dz_native_workflows WHERE goal_id=$1",payload.goal_id)
+            if row and row["state"]==result["state"]:
+                await publish_workflow_push(row["owner_id"],"workflow:"+str(payload.goal_id)+":"+row["state"])
+        except Exception:
+            pass
+    return result
 
 def exact_phase_answer(answer,expected):
     """Allow only a single complete formatting wrapper, never extra prose or substring matches."""

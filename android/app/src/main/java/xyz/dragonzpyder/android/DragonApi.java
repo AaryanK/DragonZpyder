@@ -7,7 +7,7 @@ import java.util.*;
 import org.json.*;
 
 /** Native, first-party session client. No WebView, browser or service credentials. */
-final class DragonApi {
+public final class DragonApi {
     private static final URI ORIGIN = URI.create("https://dragonzpyder.xyz");
     private SessionCookies cookies = new SessionCookies();
     private volatile boolean firstParty=true;
@@ -93,7 +93,7 @@ final class DragonApi {
             throw failure;
         }
         if(firstParty&&path.equals("/dz/v2/personal/conversations")){if(!(result instanceof JSONObject)||((JSONObject)result).optJSONArray("conversations")==null)throw new IOException("Invalid conversation list");return ((JSONObject)result).getJSONArray("conversations");}
-        if(firstParty&&path.startsWith("/dz/v2/personal/conversations/")&&path.endsWith("/messages")){if(!(result instanceof JSONObject)||((JSONObject)result).optJSONArray("messages")==null)throw new IOException("Invalid conversation history");return result; // Preserve committed artifact metadata alongside restored messages.}
+        if(firstParty&&path.startsWith("/dz/v2/personal/conversations/")&&path.endsWith("/messages")){if(!(result instanceof JSONObject)||((JSONObject)result).optJSONArray("messages")==null)throw new IOException("Invalid conversation history");return result; /* Preserve committed artifact metadata alongside restored messages. */}
         return result;
     }
     private Object request(String path,String method,JSONObject body,boolean discovery) throws Exception {
@@ -153,14 +153,14 @@ final class DragonApi {
             return payload;
         } finally { connection.disconnect(); }
     }
-    synchronized JSONObject uploadFile(String name,String mime,byte[] bytes) throws Exception {
+    public synchronized JSONObject uploadFile(String name,String mime,byte[] bytes) throws Exception {
         if(!supportsFiles()||!authenticated)throw unsupported();
         if(bytes.length<1||bytes.length>10*1024*1024)throw new IOException("File must be 1 byte to 10 MiB");
         HttpURLConnection c=(HttpURLConnection)ORIGIN.resolve("/dz/v2/personal/files?filename="+segment(name)).toURL().openConnection();
         try{
             c.setInstanceFollowRedirects(false);c.setConnectTimeout(15000);c.setReadTimeout(90000);
             c.setRequestMethod("POST");c.setDoOutput(true);c.setFixedLengthStreamingMode(bytes.length);
-            c.setRequestProperty("Content-Type",mime!=null&&mime.matches("[A-Za-z0-9!#    interface Delta^_.+-]{1,80}/[A-Za-z0-9!#    interface Delta^_.+-]{1,80}")?mime:"application/octet-stream");
+            c.setRequestProperty("Content-Type",mime!=null&&mime.matches("[A-Za-z0-9!#^_.+-]{1,80}/[A-Za-z0-9!#^_.+-]{1,80}")?mime:"application/octet-stream");
             c.setRequestProperty("Cookie",cookies.header());c.setRequestProperty("Origin",ORIGIN.toString());c.setRequestProperty("X-DZ-CSRF",csrf(ORIGIN));
             try(OutputStream out=c.getOutputStream()){out.write(bytes);}
             int status=c.getResponseCode();if(status!=200){if(status==401)clear();throw new ApiError(status,"File upload failed ("+status+").");}
@@ -171,7 +171,7 @@ final class DragonApi {
             return metadata;
         }finally{c.disconnect();}
     }
-    synchronized byte[] downloadFile(String id,String digest) throws Exception {
+    public synchronized byte[] downloadFile(String id,String digest) throws Exception {
         if(!supportsFiles()||!authenticated)throw unsupported();
         if(!id.matches("[0-9a-f-]{36}")||!digest.matches("[0-9a-f]{64}"))throw new IOException("Invalid file receipt");
         HttpURLConnection c=(HttpURLConnection)ORIGIN.resolve("/dz/v2/personal/files/"+id).toURL().openConnection();
@@ -370,6 +370,7 @@ final class DragonApi {
                     if("phase".equals(type))progress.accept(type,event.optString("message"));
                     else if("reset".equals(type))progress.accept(type,"");
                     else if("delta".equals(type))progress.accept(type,event.optString("text"));
+                    else if("tool_status".equals(type)||"artifact_status".equals(type)||"plan_status".equals(type))progress.accept(type,event.toString());
                     else if("error".equals(type))throw new ApiError(event.optInt("status",503),event.optString("message","Agent execution unconfirmed"));
                     else if("done".equals(type)){
                         JSONObject result=event.optJSONObject("response");

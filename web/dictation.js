@@ -1,3 +1,4 @@
+import {workspaceState,setWorkspaceDraft} from "./frontend/src/runtime.jsx";
 // This is composer dictation, not the realtime two-way AI companion.
 // Uses the browser SpeechRecognition API when available. Never sends a chat message.
 const dictateButton = document.getElementById("dictation-toggle");
@@ -67,7 +68,7 @@ function beginDictation() {
   const instance = new SpeechApi();
   recognizer = instance;
   stopping = false;
-  originalDraft = dictationInput.value;
+  originalDraft = workspaceState.draft;
   instance.continuous = true;
   instance.interimResults = true;
   instance.lang = navigator.language || "en-US";
@@ -88,8 +89,7 @@ function beginDictation() {
     if (!said) return;
     const separator = originalDraft && !/\s$/.test(originalDraft) ? " " : "";
     const limit = dictationInput.maxLength > 0 ? dictationInput.maxLength : Infinity;
-    dictationInput.value = (originalDraft + separator + said).slice(0, limit);
-    dictationInput.dispatchEvent(new Event("input", { bubbles: true }));
+    setWorkspaceDraft((originalDraft + separator + said).slice(0, limit));
   };
   instance.onerror = (event) => {
     if (recognizer !== instance) return;

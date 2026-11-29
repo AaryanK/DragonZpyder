@@ -25,7 +25,7 @@ jobs:
       - name: Check JavaScript syntax
         working-directory: web
         run: |
-          node --check app.js
+          node --check frontend/src/workspace-controller.js
           node --check companion.js
           node --check mesh.js
           node --check mesh-picker.js
@@ -34,17 +34,19 @@ jobs:
       - name: Guard governed frontend boundary
         run: |
           # Scan only browser assets; the Python backend owns model calls.
-          ! grep -RniE 'proxy\.runpod\.net|Bearer EMPTY|/v1/chat/completions' -- web/app.js web/mesh.js web/script.js web/frontend/src
+          ! grep -RniE 'proxy\.runpod\.net|Bearer EMPTY|/v1/chat/completions' -- web/frontend/src/workspace-controller.js web/mesh.js web/script.js web/frontend/src
           # The Personal client may use the direct chat adapter or the retry-safe submit adapter.
-          grep -Eq '/api/personal-agent/chat|/api/personal-tools/client/submit' web/app.js
-          grep -q '/api/personal-agent/chat' web/app.js
-          grep -q '/api/auth/personal-scope' web/app.js
-          grep -q '/api/personal-tools/approvals' web/app.js
+          grep -Eq '/api/personal-agent/chat|/api/personal-tools/client/submit' web/frontend/src/workspace-controller.js
+          grep -q '/api/personal-agent/chat' web/frontend/src/workspace-controller.js
+          grep -q '/api/auth/personal-scope' web/frontend/src/workspace-controller.js
+          grep -q '/api/personal-tools/approvals' web/frontend/src/workspace-controller.js
           grep -q 'https://operly.dragonzpyder.xyz' web/server.mjs
       - name: Check retained browser controllers and site content
         run: |
           test -s web/app.css
-          test -s web/app.js
+          test -s web/frontend/src/workspace-controller.js
+          test ! -e web/app.js
+          test ! -e web/account.js
           test -s web/mesh.css
           test -s web/mesh.js
           test -s web/privacy.html

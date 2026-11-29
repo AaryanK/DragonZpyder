@@ -18,9 +18,7 @@ Start at [CODEBASE.md](../CODEBASE.md), [file inventory](../docs/codebase/FILE_I
 | [`Procfile`](Procfile) | Navigation hint: Procfile; source behavior not independently reviewed. | Indexed |
 | [`README.md`](README.md) | Documentation: README; check date and canonical status. | Indexed |
 | [`account.css`](account.css) | Stylesheet: account; inspect selectors and importing page. | Indexed |
-| [`account.js`](account.js) | Navigation hint: account; source behavior not independently reviewed. | Indexed |
 | [`app.css`](app.css) | Stylesheet: app; inspect selectors and importing page. | Indexed |
-| [`app.js`](app.js) | Transitional Personal chat controller: sessions, conversations, request sending, approval UI and runtime status. | Reviewed |
 | [`chat.html`](chat.html) | Navigation hint: chat; source behavior not independently reviewed. | Indexed |
 | [`companion.js`](companion.js) | Navigation hint: companion; source behavior not independently reviewed. | Indexed |
 | [`dictation.js`](dictation.js) | Navigation hint: dictation; source behavior not independently reviewed. | Indexed |
@@ -47,7 +45,7 @@ Reviewed entries are source-inspected summaries; indexed entries are navigation 
 
 ## Integrated harness changes
 
-- [app.js](app.js): Native chat streaming, explicit per-turn consent, file upload/download and voice handoff; preserve native login routing.
+- [workspace-controller.js](frontend/src/workspace-controller.js): Native chat streaming, explicit per-turn consent, file upload/download and voice handoff; preserve native login routing.
 - [companion.js](companion.js): Bridge realtime voice transcript and spoken canonical response without provider tool authority.
 - [main.py](main.py): Register authenticated artifact and durable-workflow routes and scoped metered media dispatch; web proxy preserves native login and limits upload bodies.
 - [mesh.css](mesh.css): Honor hidden capability controls despite switch styling.

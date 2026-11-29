@@ -42,19 +42,56 @@ function broadcast(ids) {
   window.dispatchEvent(new CustomEvent("dragonzpyder:mcp-selection", { detail: { ids: safe } }));
 }
 
+// Editable source is retained by the native document renderer, not inferred
+// by parsing untrusted uploaded Office or PDF binaries.
+function StructuredDocumentEditor({kind,spec,onChange,disabled}){
+  const update=patch=>onChange({...spec,...patch});
+  const [page,setPage]=useState(0),[newCell,setNewCell]=useState("");
+  const title=<label>Title<input disabled={disabled} value={spec.title||""} maxLength={200} onChange={e=>update({title:e.target.value})}/></label>;
+  if(kind==="pdf"||kind==="docx"){
+    const paragraphs=Array.isArray(spec.paragraphs)?spec.paragraphs:[];
+    return <fieldset disabled={disabled} className="dz-editor-fields">{title}{paragraphs.map((p,i)=><div key={i}><label>Paragraph {i+1}<textarea rows={4} maxLength={3000} value={p} onChange={e=>update({paragraphs:paragraphs.map((x,j)=>j===i?e.target.value:x)})}/></label><button type="button" onClick={()=>update({paragraphs:paragraphs.filter((_,j)=>i!==j)})}>Remove paragraph</button></div>)}<button type="button" disabled={paragraphs.length>=100} onClick={()=>update({paragraphs:[...paragraphs,""]})}>Add paragraph</button></fieldset>;
+  }
+  if(kind==="pptx"){
+    const slides=Array.isArray(spec.slides)?spec.slides:[];
+    const patchSlide=(i,patch)=>update({slides:slides.map((slide,j)=>j===i?{...slide,...patch}:slide)});
+    return <fieldset disabled={disabled} className="dz-editor-fields">{title}{slides.map((slide,i)=><section className="dz-editor-slide" key={i}><strong>Slide {i+1}</strong><label>Slide title<input maxLength={100} value={slide.title} onChange={e=>patchSlide(i,{title:e.target.value})}/></label>{(slide.bullets||[]).map((bullet,j)=><label key={j}>Bullet {j+1}<input maxLength={180} value={bullet} onChange={e=>patchSlide(i,{bullets:slide.bullets.map((b,k)=>k===j?e.target.value:b)})}/><button type="button" onClick={()=>patchSlide(i,{bullets:slide.bullets.filter((_,k)=>k!==j)})}>Remove bullet</button></label>)}<button type="button" disabled={(slide.bullets||[]).length>=6} onClick={()=>patchSlide(i,{bullets:[...(slide.bullets||[]),""]})}>Add bullet</button><button type="button" disabled={slides.length===1} onClick={()=>update({slides:slides.filter((_,j)=>i!==j)})}>Remove slide</button></section>)}<button type="button" disabled={slides.length>=30} onClick={()=>update({slides:[...slides,{title:"New slide",bullets:[]}]})}>Add slide</button></fieldset>;
+  }
+  if(kind==="xlsx"){
+    const rows=Array.isArray(spec.rows)?spec.rows:[],cols=Math.max(1,...rows.map(r=>r.length));
+    const current=Math.min(page,Math.max(0,Math.ceil(rows.length/25)-1));
+    const setCell=(i,j,value)=>update({rows:rows.map((row,k)=>{if(k!==i)return row;const next=Array.from({length:Math.max(row.length,j+1)},(_,c)=>row[c]??null);next[j]=value;return next;})});
+    const formulas=Object.entries(spec.formulas||{});
+    return <fieldset disabled={disabled} className="dz-editor-fields"><p>Cells retain explicit text, number, boolean or blank types. Formulas are limited to local SUM ranges; formulas are not evaluated in the preview.</p><div className="dz-editor-grid"><table><thead><tr><th>Row</th>{Array.from({length:cols},(_,j)=><th key={j}>{j<26?String.fromCharCode(65+j):"A"+String.fromCharCode(65+j-26)}</th>)}</tr></thead><tbody>{rows.slice(current*25,current*25+25).map((row,index)=>{const i=current*25+index;return <tr key={i}><th>{i+1}</th>{Array.from({length:cols},(_,j)=><td key={j}><input aria-label={"Row "+(i+1)+", column "+(j+1)} value={row[j]==null?"":String(row[j])} maxLength={3000} onChange={e=>{const v=e.target.value,old=row[j];setCell(i,j,v===""?null:typeof old==="number"&&Number.isFinite(Number(v))?Number(v):typeof old==="boolean"&&/^(true|false)$/.test(v)?v==="true":v);}}/><select aria-label={"Type row "+(i+1)+", column "+(j+1)} value={row[j]==null?"blank":typeof row[j]} onChange={e=>{const t=e.target.value,v=row[j];setCell(i,j,t==="blank"?null:t==="number"?(Number.isFinite(Number(v))?Number(v):0):t==="boolean"?v===true||v==="true":String(v??""));}}>{["blank","string","number","boolean"].map(t=><option key={t}>{t}</option>)}</select></td>)}</tr>})}</tbody></table></div><div className="dz-center-row-actions"><button type="button" disabled={current===0} onClick={()=>setPage(current-1)}>Previous rows</button><span>Rows {rows.length?current*25+1:0}–{Math.min(rows.length,(current+1)*25)} of {rows.length}</span><button type="button" disabled={(current+1)*25>=rows.length} onClick={()=>setPage(current+1)}>Next rows</button><button type="button" disabled={rows.length>=500} onClick={()=>update({rows:[...rows,Array(cols).fill(null)]})}>Add row</button><button type="button" disabled={cols>=40} onClick={()=>update({rows:rows.length?rows.map(r=>[...Array.from({length:cols},(_,j)=>r[j]??null),null]):[Array(cols+1).fill(null)]})}>Add column</button></div><strong>Explicit formulas</strong>{formulas.map(([address,formula])=><label key={address}>{address}<input value={formula} onChange={e=>update({formulas:{...spec.formulas,[address]:e.target.value}})}/><button type="button" onClick={()=>update({formulas:Object.fromEntries(formulas.filter(([a])=>a!==address))})}>Remove formula</button></label>)}<label>New formula cell<input value={newCell} onChange={e=>setNewCell(e.target.value)} placeholder="A3" maxLength={5}/></label><button type="button" disabled={formulas.length>=100} onClick={()=>{const address=newCell.trim().toUpperCase();if(/^[A-Z]{1,2}[1-9][0-9]{0,2}$/.test(address)&&!Object.hasOwn(spec.formulas||{},address)){update({formulas:{...spec.formulas,[address]:"=SUM(A1:A2)"}});setNewCell("");}}}>Add formula</button></fieldset>;
+  }
+  return <p>Unsupported editor format.</p>;
+}
+
 // The library uses the same encrypted, owner-scoped artifact store as chat.
 function NativeFileLibrary(){
   const [files,setFiles]=useState([]),[query,setQuery]=useState(""),[filter,setFilter]=useState("all"),[loading,setLoading]=useState(true),[error,setError]=useState("");
   const request=useRef(null);
   const [truncated,setTruncated]=useState(false);
   const [preview,setPreview]=useState(null),[previewError,setPreviewError]=useState("");
-  const previewRequest=useRef(null);
-  const closePreview=()=>{previewRequest.current?.abort();setPreview(null);setPreviewError("");};
-  useEffect(()=>()=>previewRequest.current?.abort(),[]);
+  const previewRequest=useRef(null),previewUrl=useRef(null);
+  const [editing,setEditing]=useState(false),[draft,setDraft]=useState(""),[documentDraft,setDocumentDraft]=useState(null),[saving,setSaving]=useState(false),[saveNotice,setSaveNotice]=useState("");
+  const revokePreview=()=>{if(previewUrl.current){URL.revokeObjectURL(previewUrl.current);previewUrl.current=null;}};
+  const closePreview=()=>{previewRequest.current?.abort();revokePreview();setPreview(null);setPreviewError("");setEditing(false);setDraft("");setSaveNotice("");};
+  useEffect(()=>()=>{previewRequest.current?.abort();revokePreview();},[]);
+  const imageMime=f=>({"png":"image/png","jpg":"image/jpeg","jpeg":"image/jpeg","webp":"image/webp","gif":"image/gif"})[f.filename.split(".").pop().toLowerCase()];
+  const textPreview=f=>/\.(txt|md|csv|json|py|js|ts|log|yaml|yml|xml|html|css)$/i.test(f.filename);
   const previewFile=async file=>{
-    previewRequest.current?.abort();const c=new AbortController();previewRequest.current=c;
-    setPreview({file,loading:true});setPreviewError("");
+    previewRequest.current?.abort();revokePreview();const c=new AbortController();previewRequest.current=c;
+    setPreview({file,loading:true});setPreviewError("");setEditing(false);setDraft("");setDocumentDraft(null);setSaveNotice("");
     try{
+      if(file.editable_source===true){
+        const response=await fetch("/dz/v2/personal/files/"+encodeURIComponent(file.id)+"/editor",{credentials:"same-origin",cache:"no-store",signal:c.signal,redirect:"error"});
+        if(!response.ok)throw Error("Structured document source unavailable.");
+        const source=await response.json();
+        if(!["pdf","docx","xlsx","pptx"].includes(source.kind)||!source.specification||typeof source.specification!=="object")throw Error("Invalid document source.");
+        if(!c.signal.aborted){setPreview({file,document:source});setDocumentDraft(source.specification);}
+        return;
+      }
       const res=await fetch("/dz/v2/personal/files/"+encodeURIComponent(file.id),{credentials:"same-origin",cache:"no-store",redirect:"error",signal:c.signal});
       if(!res.ok)throw Error("File readback failed.");
       const bytes=await res.arrayBuffer();if(bytes.byteLength>10*1024*1024)throw Error("Preview size limit exceeded.");
@@ -62,10 +99,35 @@ function NativeFileLibrary(){
         const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
         if(digest!==file.sha256.toLowerCase())throw Error("File integrity check failed.");
       }
-      if(!c.signal.aborted)setPreview({file,text:new TextDecoder("utf-8",{fatal:true}).decode(bytes.slice(0,65536)),truncated:bytes.byteLength>65536});
+      if(c.signal.aborted)return;
+      if(imageMime(file)){
+        const url=URL.createObjectURL(new Blob([bytes],{type:imageMime(file)}));previewUrl.current=url;setPreview({file,url});
+      }else{
+        const truncated=bytes.byteLength>65536;
+        const text=new TextDecoder("utf-8",{fatal:!truncated}).decode(bytes.slice(0,65536));
+        setPreview({file,text,truncated});
+      }
     }catch(e){if(!c.signal.aborted){setPreview({file});setPreviewError(e.message||"Preview unavailable.");}}
   };
-  const textPreview=f=>/\.(txt|md|csv|json|py|js|ts|log|yaml|yml|xml|html|css)$/i.test(f.filename);
+  const saveCopy=async()=>{
+    if(saving||!preview||preview.truncated||(!preview.document&&typeof preview.text!=="string"))return;
+    const bytes=new TextEncoder().encode(draft);
+    if(!preview.document&&(!bytes.length||bytes.length>65536)){setSaveNotice("Text copy must be 1 byte to 64 KiB.");return;}
+    const cookie=document.cookie.split(";").map(s=>s.trim()).find(s=>s.startsWith("__Host-dz_csrf="));
+    if(!cookie){setSaveNotice("Secure session missing. Sign in again.");return;}
+    const source=preview.file.filename;
+    const dot=source.lastIndexOf(".");
+    const name=(dot>0?source.slice(0,dot):source).slice(0,90)+"-edited-"+Date.now()+(dot>0?source.slice(dot):"");
+    setSaving(true);setSaveNotice("");
+    try{
+      const res=await fetch("/dz/v2/personal/files/"+encodeURIComponent(preview.file.id)+"/revisions",{method:"POST",credentials:"same-origin",redirect:"error",headers:{"Content-Type":"application/json","X-DZ-CSRF":decodeURIComponent(cookie.slice("__Host-dz_csrf=".length))},body:JSON.stringify({filename:name,...(preview.document?{specification:documentDraft}:{text:draft})})});
+      if(!res.ok){const error=await res.json().catch(()=>({}));throw Error(typeof error.detail==="string"?error.detail:"Copy publication not confirmed.");}
+      const info=await res.json();
+      const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
+      if(typeof info.id!=="string"||info.parent_artifact_id!==preview.file.id||info.integrity_verified!==true||(!preview.document&&(info.sha256!==digest||info.size!==bytes.length)))throw Error("Copy integrity receipt not confirmed.");
+      setEditing(false);setSaveNotice("Saved a separate copy: "+info.filename);await refresh();
+    }catch(e){setSaveNotice(e.message||"Copy publication not confirmed.");}finally{setSaving(false);}
+  };
   const refresh=useCallback(async()=>{
     request.current?.abort();const c=new AbortController();request.current=c;setLoading(true);setError("");
     try{
@@ -98,8 +160,8 @@ function NativeFileLibrary(){
     <div className="dz-library-toolbar"><div className="dz-library-filters" role="group" aria-label="File type">{[["all","All files"],["generated","Generated"],["upload","Uploaded"]].map(([value,title])=><button type="button" key={value} aria-pressed={filter===value} onClick={()=>setFilter(value)}>{title}</button>)}</div><label className="dz-library-sort">Sort <select aria-label="Sort files" value={sort} onChange={e=>setSort(e.target.value)}><option value="newest">Newest first</option><option value="name">Name A–Z</option><option value="reverse">Name Z–A</option><option value="size">Largest first</option></select></label><button type="button" className="dz-center-small-button" disabled={loading} onClick={()=>void refresh()}>Refresh files</button></div><p role="status">{!loading&&!error?`${shown.length} of ${files.length} files${truncated?" (listing limit reached)":""}`:""}</p>
     {loading&&<p role="status">Loading files…</p>}{error&&<p className="dz-center-error" role="alert">{error}</p>}
     {!loading&&!error&&!shown.length&&<div className="dz-center-empty"><strong>{files.length?"No matching files":"Your library is empty"}</strong><p>{files.length?"Try another search or filter.":"Generated files and uploads will appear here."}</p></div>}
-    {!!shown.length&&<div className="dz-center-list">{shown.slice(currentPage*pageSize,(currentPage+1)*pageSize).map(f=><article className="dz-center-row" key={f.id}><span className="dz-center-provider"><UiIcon name="file"/></span><div className="dz-center-row-body"><strong>{f.filename}</strong><small>{f.direction==="generated"?"Generated":"Uploaded"} · {size(f.size)}</small></div><div className="dz-center-row-actions">{textPreview(f)&&<button type="button" onClick={()=>void previewFile(f)}>Preview</button>}<a className="dz-center-small-button" aria-label={"Download "+f.filename} href={"/dz/v2/personal/files/"+encodeURIComponent(f.id)} download={f.filename}>Download</a></div></article>)}</div>}
-    {preview&&<section className="dz-center-detail" aria-label="File preview"><div className="dz-center-section-header"><h3>{preview.file.filename}</h3><button type="button" onClick={closePreview}>Close preview</button></div>{preview.loading&&<p role="status">Reading file…</p>}{previewError&&<p role="alert">{previewError}</p>}{typeof preview.text==="string"&&<><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:"45vh",overflow:"auto"}}>{preview.text}</pre>{preview.truncated&&<p>First 64 KiB shown. Download the complete file.</p>}</>}</section>}
+    {!!shown.length&&<div className="dz-center-list">{shown.slice(currentPage*pageSize,(currentPage+1)*pageSize).map(f=><article className="dz-center-row" key={f.id}><span className="dz-center-provider"><UiIcon name="file"/></span><div className="dz-center-row-body"><strong>{f.filename}</strong><small>{f.direction==="generated"?"Generated":"Uploaded"} · {size(f.size)}</small>{f.parent_artifact_id&&<small>Revision of {files.find(parent=>parent.id===f.parent_artifact_id)?.filename||"earlier file"}</small>}{f.editable_source&&<small>Editable structured document</small>}</div><div className="dz-center-row-actions">{(f.editable_source||textPreview(f)||imageMime(f))&&<button type="button" onClick={()=>void previewFile(f)}>Preview</button>}<a className="dz-center-small-button" aria-label={"Download "+f.filename} href={"/dz/v2/personal/files/"+encodeURIComponent(f.id)} download={f.filename}>Download</a></div></article>)}</div>}
+    {preview&&<section className="dz-center-detail" aria-label="File preview"><div className="dz-center-section-header"><h3>{preview.file.filename}</h3><button type="button" disabled={saving} onClick={closePreview}>Close preview</button></div>{preview.loading&&<p role="status">Reading file…</p>}{previewError&&<p role="alert">{previewError}</p>}{preview.document&&<><p>Structured source preview. Saving renders a new {preview.document.kind.toUpperCase()} file; the original is retained.</p><StructuredDocumentEditor kind={preview.document.kind} spec={documentDraft||preview.document.specification} disabled={saving||!editing} onChange={setDocumentDraft}/><div className="dz-center-row-actions">{editing?<><button type="button" disabled={saving} onClick={()=>void saveCopy()}>Save edited document</button><button type="button" disabled={saving} onClick={()=>{setDocumentDraft(preview.document.specification);setEditing(false);}}>Cancel edit</button></>:<button type="button" onClick={()=>{setDocumentDraft(preview.document.specification);setEditing(true);setSaveNotice("");}}>Edit document</button>}</div>{saveNotice&&<p role="status">{saveNotice}</p>}</>}{preview.url&&<img src={preview.url} alt={preview.file.filename} style={{maxWidth:"100%",maxHeight:"50vh",objectFit:"contain"}}/>}{typeof preview.text==="string"&&<>{editing?<textarea aria-label="Edit text copy" rows={12} value={draft} disabled={saving} onChange={e=>setDraft(e.target.value)} style={{width:"100%",boxSizing:"border-box"}}/>:<pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:"45vh",overflow:"auto"}}>{preview.text}</pre>}{preview.truncated?<p>First 64 KiB shown. Download the complete file.</p>:<div className="dz-center-row-actions">{editing?<><button type="button" disabled={saving} onClick={()=>void saveCopy()}>Save edited copy</button><button type="button" disabled={saving} onClick={()=>setEditing(false)}>Cancel edit</button></>:<button type="button" onClick={()=>{setDraft(preview.text);setEditing(true);setSaveNotice("");}}>Edit a copy</button>}</div>}{saveNotice&&<p role="status">{saveNotice}</p>}</>}</section>}
     {shown.length>pageSize&&<div className="dz-center-row-actions" aria-label="File pages"><button type="button" disabled={currentPage===0} onClick={()=>setPageIndex(currentPage-1)}>Previous</button><span role="status">Page {currentPage+1} of {lastPage+1}</span><button type="button" disabled={currentPage===lastPage} onClick={()=>setPageIndex(currentPage+1)}>Next</button></div>}
   </div>;
 }

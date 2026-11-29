@@ -192,6 +192,18 @@ def _goals_enabled():
         raise HTTPException(503, "First-party goal management unavailable")
 
 
+def _next_scheduled_wake(row):
+    if row["state"] != "active":
+        return None
+    times = row.get("scheduled_wakes_at")
+    try:
+        times = json.loads(times) if isinstance(times,str) else times
+        index = row["next_sequence"]
+        return times[index] if isinstance(times,list) and 0 <= index < len(times) else None
+    except (ValueError,TypeError,IndexError):
+        return None
+
+
 @router.get("/goals")
 async def goals(request: Request):
     user = await _owner(request, changing=False)
@@ -199,7 +211,8 @@ async def goals(request: Request):
     async with _conversation_db() as db:
         rows = await db.fetch(
             """SELECT g.goal_id, g.conversation_id, g.state, g.next_sequence, g.total_wakes,
-                      g.blocked_reason, g.updated_at, c.title AS conversation_title
+                      g.blocked_reason, g.updated_at, c.title AS conversation_title,
+                      to_jsonb(g)->'scheduled_wakes_at' AS scheduled_wakes_at
                FROM dz_personal_mcp_goals g
                LEFT JOIN dz_first_party_conversations c
                  ON c.id::text=g.conversation_id::text AND c.owner_id=g.user_id
@@ -210,6 +223,7 @@ async def goals(request: Request):
          "conversation_title": row["conversation_title"],
          "state": row["state"], "completed_wakes": row["next_sequence"],
          "total_wakes": row["total_wakes"],
+         "next_scheduled_wake": _next_scheduled_wake(row),
          "blocked_reason": row["blocked_reason"] if row["state"] == "blocked" else None,
          "updated_at": row["updated_at"].isoformat()} for row in rows]}
 
@@ -220,8 +234,9 @@ async def goal_detail(goal_id: UUID, request: Request):
     _goals_enabled()
     async with _conversation_db() as db:
         row = await db.fetchrow(
-            """SELECT goal_id, state, next_sequence, total_wakes, blocked_reason
-               FROM dz_personal_mcp_goals WHERE user_id=$1 AND goal_id=$2""",
+            """SELECT g.goal_id, g.state, g.next_sequence, g.total_wakes, g.blocked_reason,
+                      to_jsonb(g)->'scheduled_wakes_at' AS scheduled_wakes_at
+               FROM dz_personal_mcp_goals g WHERE g.user_id=$1 AND g.goal_id=$2""",
             user, str(goal_id))
         if row is None:
             raise HTTPException(404, "Goal not found")
@@ -232,6 +247,7 @@ async def goal_detail(goal_id: UUID, request: Request):
                ORDER BY r.sequence""", user, str(goal_id))
     return {"goal_id": str(goal_id), "state": row["state"],
             "completed_wakes": row["next_sequence"], "total_wakes": row["total_wakes"],
+            "next_scheduled_wake": _next_scheduled_wake(row),
             "blocked_reason": row["blocked_reason"] if row["state"] == "blocked" else None,
             "receipts": [{"sequence": x["sequence"], "status": x["status"],
                           "tool_names": json.loads(x["tool_names"]) if isinstance(x["tool_names"], str) else x["tool_names"],
@@ -350,6 +366,103 @@ def _fingerprint(payload: ChatInput) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+# Progress is an additive, bounded projection of the existing request ledger.
+# A missing migration never changes request admission or executes work twice.
+_progress_ready = False
+
+async def prepare_execution_progress():
+    global _progress_ready
+    _progress_ready = False
+    if os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") != "1":
+        return
+    try:
+        async with asyncio.timeout(10):
+            async with _conversation_db() as db:
+                async with db.transaction():
+                    await db.execute("SET LOCAL lock_timeout = '3s'")
+                    await db.execute("SET LOCAL statement_timeout = '5s'")
+                    await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1,0))","dz-execution-progress-v1")
+                    exists = await db.fetchval("""SELECT EXISTS(SELECT 1 FROM information_schema.columns
+                        WHERE table_schema=current_schema() AND table_name='dz_first_party_chat_requests'
+                        AND column_name='progress_events')""")
+                    if not exists:
+                        await db.execute("ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS progress_events jsonb NOT NULL DEFAULT '[]'::jsonb")
+        _progress_ready = True
+    except Exception:
+        # Ordinary chat remains available. Clients can see replay unavailable.
+        pass
+    # Scheduling metadata is independent of replay readiness. Never bootstrap
+    # a missing scheduler table or modify its authority/dispatch state.
+    for statement in (
+        "ALTER TABLE IF EXISTS dz_native_workflows ADD COLUMN IF NOT EXISTS scheduled_wake_at timestamptz",
+        "ALTER TABLE IF EXISTS dz_personal_mcp_goals ADD COLUMN IF NOT EXISTS scheduled_wakes_at jsonb",
+        "ALTER TABLE IF EXISTS dz_agent_artifacts ADD COLUMN IF NOT EXISTS editor_source bytea, ADD COLUMN IF NOT EXISTS parent_artifact_id uuid",
+        """CREATE TABLE IF NOT EXISTS dz_browser_push_subscriptions (
+            owner_id text NOT NULL, endpoint_hash text PRIMARY KEY, encrypted_subscription bytea NOT NULL,
+            created_at timestamptz NOT NULL DEFAULT now(), last_seen_at timestamptz NOT NULL DEFAULT now())""",
+        """CREATE TABLE IF NOT EXISTS dz_browser_push_receipts (
+            owner_id text NOT NULL, event_key text NOT NULL, endpoint_hash text NOT NULL,
+            created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(owner_id,event_key,endpoint_hash))"""):
+        try:
+            async with asyncio.timeout(6):
+                async with _conversation_db() as db:
+                    async with db.transaction():
+                        await db.execute("SET LOCAL lock_timeout = '2s'")
+                        await db.execute(statement)
+        except Exception:
+            pass
+
+
+class ExecutionProgress:
+    """Bounded public event snapshot, bound only after the ledger accepts a request."""
+    def __init__(self, owner, request_id):
+        self.owner, self.request_id = owner, request_id
+        self.events = []
+        self.active = False
+        self.task = None
+        self.sequence = 0
+
+    def begin(self):
+        self.active = True
+        if _progress_ready:
+            self.task = asyncio.create_task(self._periodic())
+
+    def record(self, event):
+        if not self.active or event.get("type") not in ("phase","tool_status","artifact_status","plan_status"):
+            return event
+        # Only server-authored metadata, never deltas or raw tool results.
+        if len(self.events) >= 512:
+            self.events.pop(0)
+        self.sequence += 1
+        projected = {**event, "sequence": self.sequence}
+        self.events.append(projected)
+        return projected
+
+    async def flush(self):
+        if not _progress_ready or not self.events:
+            return
+        try:
+            async with asyncio.timeout(4):
+                async with _conversation_db() as db:
+                    await db.execute("""UPDATE dz_first_party_chat_requests SET progress_events=$3::jsonb
+                        WHERE owner_id=$1 AND request_id=$2 AND status='accepted'""",
+                        self.owner, self.request_id, json.dumps(self.events))
+        except Exception:
+            pass
+
+    async def _periodic(self):
+        while True:
+            await asyncio.sleep(2)
+            await self.flush()
+
+    async def stop(self):
+        if self.task:
+            self.task.cancel()
+            await asyncio.gather(self.task, return_exceptions=True)
+        await self.flush()
+        self.active = False
+
+
 def _ledger_response(row, fingerprint: str | None = None):
     if fingerprint is not None and row["fingerprint"] != fingerprint:
         raise HTTPException(409, "Request ID is already bound to different input")
@@ -374,7 +487,17 @@ async def request_status(request_id: UUID, request: Request):
             user, request_id)
     if row is None:
         raise HTTPException(404, "Request not found")
-    return _ledger_response(row)
+    result = _ledger_response(row)
+    result["progress_available"] = False
+    if _progress_ready:
+        try:
+            async with _conversation_db() as db:
+                raw = await db.fetchval("SELECT progress_events FROM dz_first_party_chat_requests WHERE owner_id=$1 AND request_id=$2",user,request_id)
+            result["progress_events"] = json.loads(raw) if isinstance(raw,str) else raw or []
+            result["progress_available"] = True
+        except Exception:
+            result["progress_available"] = False
+    return result
 
 
 @router.get("/requests/{request_id}/telemetry")
@@ -428,12 +551,15 @@ async def chat_stream(payload: ChatInput, request: Request):
     if payload.request_id is None or not payload.message.strip():
         raise HTTPException(422, "Streaming requires a request ID and message")
     queue = asyncio.Queue(maxsize=256)
+    progress = ExecutionProgress(user, payload.request_id)
     def emit(event):
+        event = progress.record(event)
         # A disconnected or slow consumer must never block agent execution.
         try:
             queue.put_nowait(event)
         except asyncio.QueueFull:
             pass
+    emit.progress = progress
     def encode(event):
         return "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
     seen_artifacts = set()
@@ -443,6 +569,9 @@ async def chat_stream(payload: ChatInput, request: Request):
         if not artifacts.enabled():
             return
         while True:
+            if not once and not progress.active:
+                await asyncio.sleep(1)
+                continue
             try:
                 async with _conversation_db() as db:
                     rows = await db.fetch("""SELECT id FROM dz_agent_artifacts
@@ -567,6 +696,9 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
                 return saved["response"]
             raise HTTPException(409, detail={"message": "Request already accepted; check request status before sending again",
                                             "code": "REQUEST_ALREADY_ACCEPTED", **saved})
+    progress = getattr(emit, "progress", None)
+    if isinstance(progress, ExecutionProgress):
+        progress.begin()
     # The reservation is committed before execution. A process loss between
     # external side effects and result persistence remains uncertain, never
     # automatically replayed. This is not an exactly-once tool guarantee.
@@ -576,6 +708,9 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
         else:
             result = await (_execute_chat(payload, request, user, conversation_id, emit) if emit is not None else _execute_chat(payload, request, user, conversation_id))
         result["request_id"] = str(request_id)
+        if isinstance(progress, ExecutionProgress):
+            await progress.stop()
+            result["progress_events"] = progress.events
         async with _conversation_db() as db:
             await db.execute(
                 """UPDATE dz_first_party_chat_requests SET status='completed',
@@ -584,6 +719,8 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
                 user, request_id, json.dumps(result))
         return result
     except BaseException:
+        if isinstance(progress, ExecutionProgress) and progress.active:
+            await progress.stop()
         # Best-effort uncertainty marker; if storage is unavailable the durable
         # accepted record still blocks duplicate execution.
         try:
@@ -608,6 +745,8 @@ async def _stream_agent(agent, inputs, config, emit):
     turn_id = turn.get("id") if isinstance(turn, dict) else None
     calls = {}
     settled = set()
+    plan_projection = None
+    plan_written = False
     from time import monotonic
     import re
     async for mode, value in agent.astream(inputs, config=config,
@@ -635,8 +774,24 @@ async def _stream_agent(agent, inputs, config, emit):
                             settled.add(cid)
                             name, started = calls[cid]
                             status = "failed" if getattr(msg, "status", None) == "error" else "returned"
+                            if name == "write_todos" and status == "returned":
+                                plan_written = True
                             emit({"type": "tool_status", "id": cid, "name": name, "status": status,
                                   "elapsed_ms": max(0, round((monotonic()-started)*1000))})
+                # Deep Agents' explicit task list is a plan, not a proof of
+                # completion. Ignore inherited lists until this turn writes one.
+                if plan_written:
+                    todos = value.get("todos")
+                    if isinstance(todos, list):
+                        plan = []
+                        for index, item in enumerate(todos[:40]):
+                            if (isinstance(item, dict) and isinstance(item.get("content"), str)
+                                    and item.get("status") in ("pending","in_progress","completed")):
+                                plan.append({"id":str(index), "title":item["content"][:240],
+                                             "status":item["status"]})
+                        if plan != plan_projection:
+                            plan_projection = plan
+                            emit({"type":"plan_status","items":plan})
             continue
         if mode != "messages":
             continue
@@ -1002,20 +1157,27 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         async with _conversation_db() as db:
             files = await db.fetch("SELECT id,filename,content_type,byte_count,sha256,direction FROM dz_agent_artifacts WHERE owner_id=$1 AND run_id=$2 AND direction=\'generated\' AND storage_state='ready' ORDER BY created_at",user,artifact_run)
             generated = [artifacts.metadata(row) for row in files]
-            if requirements:
-                # Check actual downloadable bytes, not model prose or a row alone.
-                # Readback remains owner/run scoped; bound reconciliation latency.
+            if (requirements or emit is not None) and generated:
+                # Shared readback for the delivery contract and public events.
                 try:
                     async with asyncio.timeout(10):
-                        for info in generated:
-                            if not any(artifact_matches(req, info) for req in requirements):
+                        for info in generated[:100]:
+                            required = any(artifact_matches(req, info) for req in requirements)
+                            if not required and emit is None:
                                 continue
                             try:
                                 checked, _ = await artifacts.get(db, owner=user, file_id=UUID(info["id"]))
+                                valid = checked == info
                             except Exception:
-                                continue
-                            if checked == info:
+                                valid = False
+                            if valid and required:
                                 verified_outputs.append(checked)
+                            info["integrity_verified"] = valid
+                            if emit is not None:
+                                if valid:
+                                    emit({"type":"artifact_status","artifact":info,"status":"integrity_verified"})
+                                else:
+                                    emit({"type":"artifact_status","id":info["id"],"status":"readback_unconfirmed"})
                 except TimeoutError:
                     pass
     delivery = artifact_delivery_evidence(requirements, verified_outputs)
@@ -1076,3 +1238,157 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         "thread_checkpointed": True,
         "objective_verified": False,
     }
+
+
+# Browser push is opt-in, owner-bound and generic. No conversation text, title,
+# identifiers or model output are delivered to a third-party push service.
+def _push_key():
+    import base64
+    import re
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    private = os.getenv("DRAGONZPYDER_WEB_PUSH_VAPID_PRIVATE_KEY","")
+    subject = os.getenv("DRAGONZPYDER_WEB_PUSH_SUBJECT","")
+    if not re.fullmatch(r"mailto:[^@\s]+@[^@\s]+",subject):
+        return None
+    try:
+        raw = base64.urlsafe_b64decode(private+"="*((-len(private))%4))
+        if len(raw)!=32:
+            return None
+        public = ec.derive_private_key(int.from_bytes(raw,"big"),ec.SECP256R1()).public_key().public_bytes(Encoding.X962,PublicFormat.UncompressedPoint)
+        from .artifacts import cipher
+        cipher()
+        return base64.urlsafe_b64encode(public).decode().rstrip("=")
+    except Exception:
+        return None
+
+def _validated_push_subscription(payload):
+    import base64
+    import re
+    from urllib.parse import urlsplit
+    if not isinstance(payload,dict) or not isinstance(payload.get("endpoint"),str):
+        raise HTTPException(422,"Invalid push subscription")
+    endpoint=payload["endpoint"]
+    try:
+        uri=urlsplit(endpoint)
+        # Exact, reviewed vendor endpoints only; no custom hosts, ports, userinfo
+        # or redirects. Avoid turning the sender into a general HTTP client.
+        hosts={"fcm.googleapis.com","updates.push.services.mozilla.com","web.push.apple.com"}
+        if (len(endpoint)>2048 or uri.scheme!="https" or uri.hostname not in hosts
+                or uri.port not in (None,443) or uri.username or uri.password or uri.fragment or uri.query
+                or not re.fullmatch(r"/[A-Za-z0-9_./:=-]{8,1800}",uri.path)
+                or ".." in uri.path.split("/")):
+            raise ValueError()
+        keys=payload.get("keys",{})
+        clean={}
+        for key,size in (("p256dh",65),("auth",16)):
+            value=keys[key]
+            if not isinstance(value,str) or not re.fullmatch(r"[A-Za-z0-9_-]{20,100}",value):
+                raise ValueError()
+            decoded=base64.urlsafe_b64decode(value+"="*((-len(value))%4))
+            if len(decoded)!=size or (key=="p256dh" and decoded[0]!=4):
+                raise ValueError()
+            clean[key]=value
+        return {"endpoint":endpoint,"keys":clean}
+    except (ValueError,TypeError,KeyError,AttributeError):
+        raise HTTPException(422,"Unsupported browser push subscription") from None
+
+def _push_aad(owner,digest):
+    return json.dumps(["dz-push-v1",owner,digest],separators=(",",":")).encode()
+
+@router.get("/notifications/push")
+async def push_capability(request:Request):
+    owner=await _owner(request,changing=False)
+    key=_push_key()
+    if not key:
+        return {"available":False}
+    try:
+        async with _conversation_db() as db:
+            count=await db.fetchval("SELECT count(*) FROM dz_browser_push_subscriptions WHERE owner_id=$1",owner)
+        return {"available":True,"public_key":key,"registered_devices":count}
+    except Exception:
+        return {"available":False}
+
+@router.post("/notifications/push")
+async def register_browser_push(request:Request):
+    owner=await _owner(request,changing=True)
+    if not _push_key():
+        raise HTTPException(503,"Browser push is not configured")
+    raw=bytearray()
+    async for chunk in request.stream():
+        if len(raw)+len(chunk)>4096:
+            raise HTTPException(413,"Subscription too large")
+        raw.extend(chunk)
+    try:
+        payload=json.loads(raw)
+    except ValueError:
+        raise HTTPException(422,"Invalid subscription") from None
+    data=_validated_push_subscription(payload)
+    digest=hashlib.sha256(data["endpoint"].encode()).hexdigest()
+    from .artifacts import cipher
+    nonce=os.urandom(12)
+    sealed=nonce+cipher().encrypt(nonce,json.dumps(data).encode(),_push_aad(owner,digest))
+    async with _conversation_db() as db:
+        async with db.transaction():
+            await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1,0))","dz-push:"+owner)
+            count=await db.fetchval("SELECT count(*) FROM dz_browser_push_subscriptions WHERE owner_id=$1 AND endpoint_hash<>$2",owner,digest)
+            if count>=10:
+                raise HTTPException(429,"Maximum ten browser subscriptions")
+            await db.execute("""INSERT INTO dz_browser_push_subscriptions(owner_id,endpoint_hash,encrypted_subscription)
+                VALUES($1,$2,$3) ON CONFLICT(endpoint_hash) DO UPDATE SET owner_id=EXCLUDED.owner_id,
+                encrypted_subscription=EXCLUDED.encrypted_subscription,last_seen_at=now()""",owner,digest,sealed)
+    return {"registered":True}
+
+@router.delete("/notifications/push")
+async def unregister_browser_push(request:Request):
+    owner=await _owner(request,changing=True)
+    # Explicit disable revokes all of this user's browser subscriptions.
+    async with _conversation_db() as db:
+        await db.execute("DELETE FROM dz_browser_push_subscriptions WHERE owner_id=$1",owner)
+    return {"registered":False}
+
+def _send_web_push(data):
+    import requests
+    from pywebpush import webpush
+    class StrictSession(requests.Session):
+        def request(self,*args,**kwargs):
+            kwargs["allow_redirects"]=False
+            return super().request(*args,**kwargs)
+    with StrictSession() as http:
+        http.trust_env=False
+        response=webpush(subscription_info=data,data=json.dumps({"kind":"workflow-update"}),
+            vapid_private_key=os.environ["DRAGONZPYDER_WEB_PUSH_VAPID_PRIVATE_KEY"],
+            vapid_claims={"sub":os.environ["DRAGONZPYDER_WEB_PUSH_SUBJECT"]},
+            ttl=86400,timeout=5,requests_session=http)
+        if not 200<=response.status_code<300:
+            raise RuntimeError("Push delivery not accepted")
+
+async def publish_workflow_push(owner,event_key):
+    """Best-effort, at-most-one attempt per endpoint and recorded transition.
+    Failure never changes workflow state or retries the underlying agent work."""
+    if not _push_key():
+        return
+    try:
+        from .artifacts import cipher
+        from pywebpush import WebPushException
+        async with asyncio.timeout(12):
+            async with _conversation_db() as db:
+                rows=await db.fetch("""SELECT endpoint_hash,encrypted_subscription FROM dz_browser_push_subscriptions
+                    WHERE owner_id=$1 AND last_seen_at>now()-interval '90 days' LIMIT 10""",owner)
+                for row in rows:
+                    digest=row["endpoint_hash"]
+                    claimed=await db.fetchval("""INSERT INTO dz_browser_push_receipts(owner_id,event_key,endpoint_hash)
+                        VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING endpoint_hash""",owner,event_key,digest)
+                    if not claimed:
+                        continue
+                    try:
+                        sealed=bytes(row["encrypted_subscription"])
+                        data=_validated_push_subscription(json.loads(cipher().decrypt(sealed[:12],sealed[12:],_push_aad(owner,digest))))
+                        await asyncio.to_thread(_send_web_push,data)
+                    except WebPushException as error:
+                        if getattr(error.response,"status_code",None) in (404,410):
+                            await db.execute("DELETE FROM dz_browser_push_subscriptions WHERE owner_id=$1 AND endpoint_hash=$2",owner,digest)
+                    except Exception:
+                        pass
+    except Exception:
+        pass
