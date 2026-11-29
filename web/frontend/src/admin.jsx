@@ -425,7 +425,7 @@ async function verifyFixture(row,result,telemetry){
   if(row.payload.automatic_tools)checks.automatic=result.capability_selection?.automatic===true;
   if(row.autoComputer){checks.computerBound=result.capability_selection?.computer_bound===true;checks.cleanup=result.computer_cleanup_confirmed===true;}
   const observed=telemetry?.observations||[];
-  if(row.route){checks.route=result.model_route===row.route;checks.modelReceipt=observed.some(o=>o.operation==="chat"&&o.status==="ok"&&o.requested_model&&o.served_model);}
+  if(row.route){checks.route=result.model_route===row.route;checks.modelReceipt=typeof result.selected_model==="string"&&observed.some(o=>o.operation==="chat"&&o.agent_role==="supervisor"&&o.status==="ok"&&o.requested_model===result.selected_model&&o.served_model);}
   if(row.decision){checks.decisionCandidate=result.decision_shadow?.reason==="decision_candidate"&&result.decision_shadow?.applied===false&&result.decision_shadow?.route===(Number(row.id.split("-").at(-1))%2?"direct":"agentic");checks.decisionProvider=observed.some(o=>o.operation==="decision"&&o.status==="ok"&&/jev/i.test(o.requested_model||""));}
   if(row.documents){
     for(const doc of row.documents){
