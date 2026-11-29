@@ -572,3 +572,19 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 
 - `api/agent_platform/native_workflows.py`: Add owner-scoped origin-request lookup and persisted goal/phase timestamps for acceptance evidence; no change to scheduler authority or budget.
 - `web/frontend/src/admin.jsx`: Add immediate multi-tool workflow and real two-phase scheduled workflow fixtures (200 each), serial scheduled lane, bounded receipt polling, dependency artifact byte verification, and read-only lookup after refresh. Scheduling acknowledgment is not a pass. Explicit worker restart and cancellation fault-injection remain separate acceptance tasks.
+
+
+## 2026-11-29 — Correlated inference observations
+
+- `api/agent_platform/inference_telemetry.py`: Server-derived owner-scoped request correlation, private gateway headers and trace attributes.
+- `api/usage_ledger.py`: Additive accounting schema with origin, role, phase, operation and served provider; bounded metadata-only observation lookup.
+- `api/agent_platform/runtime.py`: Correlate supervisor and specialist model clients using task-local context.
+- `api/agent_platform/first_party_chat.py`: Attach aggregate callback telemetry and authenticated owner-scoped usage receipt endpoint.
+- `api/agent_platform/native_workflows.py`: Correlate durable phase calls to origin and persist phase callback counts.
+- `api/agent_platform/media_tools.py`: Correlate media gateway requests to origin.
+- `api/main.py`: Record trusted origin and role metadata on gateway spans and ledger; expose admin-only lookup.
+- `api/provider_gateway.py`: Record media model receipts and specific admission rejections; export safe cost and token attributes.
+- `web/main.py`: Proxy fixed admin observation endpoint through existing authenticated allowlist.
+- `web/frontend/src/admin.jsx`: Show per-case actual inference receipts, model mix and known costs; admin call-level table and export.
+- `api/tests/test_native_harness_extensions.py`: Regression test correlation boundaries and request owner separation.
+- `docs/codebase/FILE_INDEX.md`: Index new telemetry module.
