@@ -683,3 +683,14 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `apps/sandbox_runner/computer_tool.py`: use verified system interpreter with `-I -B -S`; explicitly add root-owned, version-matched installed package directory after seccomp. Probe identical execution argv, actual package imports and socket denial; fixed exit categories 102–105 distinguish directory, missing package, socket and import failures.
 - `apps/sandbox_runner/server.mjs`: build dependencies with the system Python version and validate trusted directories, retain UID/GID drop, no-network policy and mandatory bootstrap.
 - `.github/workflows/scoped-sandbox-runner.yml`: install production package list, run exact launcher as UID/GID 10001, verify isolation and actual Python and shell output.
+
+
+## 2026-11-29 — P0 admission and durable phase reliability
+
+- `api/agent_platform/computer_run.py`: bound stale reconciliation to three seconds and preserve admission rejection rather than misreporting it as a preallocation timeout.
+- `api/agent_platform/migrations/20261129_computer_settlement.sql`: manual reviewed migration; atomic operator-attested per-VM actual-cost settlement retains original hold and unique evidence reference. Never settles uncertain or unidentified allocations.
+- `api/main.py`: private authenticated operator-only settlement route; no user/agent access. Does not independently validate external bills.
+- `api/agent_platform/media_tools.py`: production daily call allowance 60 per modality (staging remains 12, per-run 4 and existing provider USD cap unchanged); release exact pending attempt only on trusted gateway predispatch denial; log fixed rejection categories.
+- `api/agent_platform/native_workflows.py`: version-2 phase prompt explicitly requires exact final answer after tool work; accept only whole-answer presentation wrappers, never extra prose or missing artifact evidence; legacy checkpoint prompt stable.
+- `api/tests/test_native_workflows_postgres.py`, `api/tests/test_native_harness_extensions.py`, `api/tests/test_shared_artifacts_postgres.py`: regression coverage for phase plan version, answer formatting, media count bounds and settlement idempotency.
+- `api/agent_platform/migrations/README.md`, `docs/codebase/FILE_INDEX.md`, `docs/codebase/IMPLEMENTATION.md`: migration and operator procedure documentation.
