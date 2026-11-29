@@ -476,3 +476,41 @@ test("structured document edits create an immutable linked revision",async({page
   await expect(dialog.getByRole("link",{name:"Download report.docx",exact:true})).toHaveCount(1);
   expect(edits).toBe(1);
 });
+
+
+test("React account profile loads only after session confirmation and preserves native CSRF",async({page})=>{
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"account-test-csrf",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+  const updates=[];let displayName="Original name";
+  await page.route("**/dz/recovery/status",r=>r.fulfill({json:{enabled:false}}));
+  await page.route("**/dz/identity/v1/me",r=>{
+    if(r.request().method()==="PATCH"){
+      expect(r.request().headers()["x-dz-csrf"]).toBe("account-test-csrf");
+      expect(r.request().headers()["x-csrf-token"]).toBeUndefined();
+      updates.push(r.request().postDataJSON());
+      displayName=updates.at(-1).display_name;
+      return r.fulfill({json:{id:"account-test",display_name:displayName}});
+    }
+    return r.fulfill({json:{id:"account-test",display_name:displayName,email:"synthetic@example.test",identity_origin:"operly_import"}});
+  });
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{native_chat_enabled:true}}));
+  await page.route("**/dz/v2/personal/notifications/push",r=>r.fulfill({json:{available:false}}));
+  await page.goto("/account");
+  await expect(page.locator("#profile-panel")).toBeVisible();
+  await expect(page.locator("#login-panel")).toBeHidden();
+  await expect(page.getByText("Imported from Operly",{exact:true})).toBeVisible();
+  await page.locator("#profile-name").fill("Updated name");
+  await page.locator("#profile-form").getByRole("button",{name:"Save changes"}).click();
+  await expect(page.getByText("Your account has been updated.",{exact:true})).toBeVisible();
+  expect(updates).toEqual([{display_name:"Updated name"}]);
+  await expect(page.locator("#profile-name")).toHaveValue("Updated name");
+});
+
+test("React account session connectivity error never exposes sign-in or settings",async({page})=>{
+  await page.route("**/dz/recovery/status",r=>r.fulfill({json:{enabled:false}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({status:503,json:{detail:"Unavailable"}}));
+  await page.goto("/account");
+  await expect(page.getByText("Unable to check your session. Refresh this page to try again.")).toBeVisible();
+  await expect(page.locator("#login-panel")).toBeHidden();
+  await expect(page.locator("#profile-panel")).toBeHidden();
+  await expect(page).toHaveURL(/\/account$/);
+});
