@@ -5,8 +5,10 @@
 - `apps/sandbox_runner/coordination.mjs`: PostgreSQL-backed nonce uniqueness and persistent scoped operation claims with token-fenced completion; exact-scope destruction receipts. Unknown execution is not reclaimed for more execution. Only destruction may take over stale claims. Dedicated least-privilege coordination database required. No production connection or replica changes in this PR.
 - `apps/sandbox_runner/server.mjs`: Apply shared nonce and lifecycle coordination when configured; fail closed on configured database outage; expose coordination mode in health. Authenticate and verify original VM scope before claims. Preserve single-process mode for current single replica.
 - `apps/sandbox_runner/server_ready.mjs`: Preserve actual signed confirmed cleanup or known allocation ID on readiness failure.
-- `apps/sandbox_runner/package.json`, `apps/sandbox_runner/package-lock.json`: Pin postgres client and include syntax check.
-- `apps/sandbox_runner/scope.test.mjs`, `.github/workflows/scoped-sandbox-runner.yml`: Exercise independent database clients, replay across restart, exclusion, scope isolation, ambiguous operation and stale-token rejection using disposable PostgreSQL. CI and live qualification pending.
+- `apps/sandbox_runner/package.json`: Pin postgres client and include coordination syntax check.
+- `apps/sandbox_runner/package-lock.json`: Lock the PostgreSQL client dependency.
+- `apps/sandbox_runner/scope.test.mjs`: Exercise independent database clients, replay across restart, exclusion, scope isolation, ambiguous operation and stale-token rejection using disposable PostgreSQL.
+- `.github/workflows/scoped-sandbox-runner.yml`: Provision disposable PostgreSQL and install pinned dependencies for coordination regression. Live qualification pending.
 - `docs/codebase/FILE_INDEX.md`, `docs/codebase/IMPLEMENTATION.md`, `apps/sandbox_runner/README.md`, `CODEBASE.md`: Document new coordination mode and remaining limitations.
 
 ## 2026-11-29 — P0 stale sandbox recovery
