@@ -359,6 +359,11 @@ test("Library lists authenticated files with real download destinations and filt
   await page.locator(".sidebar").getByRole("button",{name:"Library"}).click();
   const dialog=page.getByRole("dialog",{name:"DragonZpyder file library"});
   await expect(dialog.getByRole("link",{name:"Download report.pdf"})).toHaveAttribute("href","/dz/v2/personal/files/"+id);
+  await expect(dialog.getByText("2 of 2 files")).toBeVisible();
+  await dialog.getByRole("combobox",{name:"Sort files"}).selectOption("reverse");
+  await expect(dialog.locator(".dz-center-row").first()).toContainText("report.pdf");
+  await dialog.getByRole("combobox",{name:"Sort files"}).selectOption("name");
+  await expect(dialog.locator(".dz-center-row").first()).toContainText("notes.txt");
   await dialog.getByRole("button",{name:"Generated",exact:true}).click();
   await expect(dialog.getByText("notes.txt")).toHaveCount(0);
   await dialog.getByRole("searchbox",{name:"Search files"}).fill("missing");
