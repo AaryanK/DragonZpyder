@@ -22,7 +22,31 @@ from urllib.parse import urljoin, urlparse
 
 ROOT = Path('/workspace/work').resolve()
 STATE = Path('/workspace/.operly').resolve()
-PYTHON = '/opt/operly-py/bin/python'
+PYTHON = '/usr/bin/python3'
+
+# The application uses the verified system binary, not the copied venv binary.
+# -I -S bypass environment, user-site and automatic .pth/sitecustomize startup.
+# Installed packages are added explicitly only AFTER the parent installs seccomp.
+APPLICATION_STARTUP = r'''
+import os, sys, stat
+package_dir = '/opt/operly-py/lib/python%d.%d/site-packages' % sys.version_info[:2]
+for path in ('/opt', '/opt/operly-py', '/opt/operly-py/lib', os.path.dirname(package_dir), package_dir):
+    try:
+        info = os.lstat(path)
+    except OSError:
+        raise SystemExit(102)
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+        raise SystemExit(102)
+sys.path.append(package_dir)
+code = sys.argv[1]
+sys.argv = ['-c', *sys.argv[2:]]
+sys.path.append(os.getcwd())
+exec(compile(code, '<string>', 'exec'), {'__name__':'__main__','__package__':None,'__builtins__':__builtins__})
+'''
+
+
+def application_argv(code: str) -> list[str]:
+    return [PYTHON, '-I', '-B', '-S', '-c', APPLICATION_STARTUP, code]
 MAX_STDIO = 2_000_000
 MAX_FILE_BYTES = 5_000_000
 MAX_ARTIFACT_BYTES = 20_000_000
@@ -206,7 +230,7 @@ def python_exec(args: dict[str, Any]) -> dict[str, Any]:
         raise ValueError('code is required')
     cwd = safe_path(args.get('cwd'))
     timeout = max(1, min(int(args.get('timeout_seconds') or 120), 900))
-    return run_process([PYTHON, '-c', code], cwd=cwd, timeout=timeout)
+    return run_process(application_argv(code), cwd=cwd, timeout=timeout)
 
 
 def files_list(args: dict[str, Any]) -> dict[str, Any]:
@@ -758,14 +782,34 @@ else:
     raise RuntimeError("socketpair unexpectedly allowed")
 """
     exec(compile(snippet, "<offline-probe>", "exec"), {})
-    # Check the same application interpreter used by computer_python, not
-    # merely the trusted system interpreter used by this helper.
-    for interpreter in (sys.executable, PYTHON):
-        child = subprocess.run([interpreter, "-I", "-B", "-c", snippet],
-                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL, timeout=5, check=False)
-        if child.returncode != 0:
-            raise RuntimeError("Application interpreter offline policy failed" if interpreter==PYTHON else "Descendant offline policy failed")
+    # Exercise the exact application argv used by python_exec. No arbitrary
+    # guest stderr or paths are exposed; use fixed diagnostic categories.
+    system = subprocess.run([PYTHON, "-I", "-B", "-S", "-c", snippet],
+                            stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,timeout=5,check=False)
+    if system.returncode != 0:
+        raise RuntimeError("Descendant offline policy failed")
+    application = subprocess.run(application_argv(snippet + """
+import importlib.util
+for name in ('numpy','openpyxl','requests'):
+    if importlib.util.find_spec(name) is None:
+        raise SystemExit(103)
+import numpy, openpyxl, requests
+assert int(numpy.array([2,3]).sum()) == 5
+assert openpyxl.Workbook().active is not None
+print('DZ_APPLICATION_PROBE_PASS')
+"""),stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+        timeout=7,check=False)
+    if application.returncode==102:
+        raise RuntimeError("Application package directory invalid")
+    if application.returncode==103:
+        raise RuntimeError("Application packages missing")
+    if application.returncode!=0 or application.stdout!=b"DZ_APPLICATION_PROBE_PASS\n":
+        if b"AssertionError" in application.stderr or b"unexpectedly allowed" in application.stderr:
+            raise RuntimeError("Application socket verification failed")
+        if b"ModuleNotFoundError" in application.stderr or b"ImportError" in application.stderr:
+            raise RuntimeError("Application import failed")
+        raise RuntimeError("Application interpreter offline policy failed")
     shell = subprocess.run(["/bin/bash","--noprofile","--norc","-c","printf DZ_SHELL_PROBE_PASS"],
                            stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=3,check=False)
     if shell.returncode != 0 or shell.stdout!=b"DZ_SHELL_PROBE_PASS":
@@ -789,7 +833,9 @@ def main() -> int:
                  "Cannot enforce native syscall architecture": 93, "Offline syscall policy not supported": 94,
                  "Cannot add offline syscall rule": 95, "Cannot load offline syscall policy": 96,
                  "No-new-privileges verification failed": 97, "Descendant offline policy failed": 98, "Application interpreter offline policy failed": 100,
-                 "Shell offline policy failed":101}.get(str(error), 99)
+                 "Shell offline policy failed":101, "Application package directory invalid":102,
+                 "Application packages missing":103, "Application socket verification failed":104,
+                 "Application import failed":105}.get(str(error), 99)
         emit({"ok":False,"error":"Offline isolation not established","error_type":"IsolationError"})
         return stage
     if len(sys.argv) != 3:

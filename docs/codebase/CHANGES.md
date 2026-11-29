@@ -676,3 +676,10 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `api/agent_platform/computer_admission.py`: optional explicit production daily ceiling floors; retain per-session holds and all unresolved allocation accounting; log numeric exposure on denial.
 - `api/agent_platform/first_party_chat.py` and `api/agent_platform/native_workflows.py`: use common environment-derived compute policy.
 - `api/tests/test_native_harness_extensions.py`: test shared credential and production allowance isolation.
+
+
+## 2026-11-29 — Repair application Python bootstrap
+
+- `apps/sandbox_runner/computer_tool.py`: use verified system interpreter with `-I -B -S`; explicitly add root-owned, version-matched installed package directory after seccomp. Probe identical execution argv, actual package imports and socket denial; fixed exit categories 102–105 distinguish directory, missing package, socket and import failures.
+- `apps/sandbox_runner/server.mjs`: build dependencies with the system Python version and validate trusted directories, retain UID/GID drop, no-network policy and mandatory bootstrap.
+- `.github/workflows/scoped-sandbox-runner.yml`: install production package list, run exact launcher as UID/GID 10001, verify isolation and actual Python and shell output.
