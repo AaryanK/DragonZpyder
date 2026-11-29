@@ -196,7 +196,8 @@ async def turn(session_id: UUID, payload: VoiceTurn, request: Request):
             await db.execute("""UPDATE dz_native_voice_sessions SET conversation_id=$3,updated_at=now()
                 WHERE owner_id=$1 AND session_id=$2 AND state='active'""",
                 owner,session_id,UUID(result["conversation_id"]))
-            return result
+            from .voice_presentation import spoken_text
+            return {**result,"spoken_message":spoken_text(result["message"])}
         finally:
             await db.execute("SELECT pg_advisory_unlock(hashtextextended($1,0))",lock_key)
 
