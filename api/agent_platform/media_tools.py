@@ -195,6 +195,7 @@ def media_tools(run):
         try:
             payload={"input":bounded_text(text,1200),"response_format":"mp3"}
             if run.operations["speech"][1].startswith("openai/"):payload["voice"]="alloy"
+            elif run.operations["speech"][1]=="hexgrad/kokoro-82m":payload["voice"]="af_alloy"
             oid,raw,receipt=await run.invoke("speech",payload)
             try:
                 return await run.publish(oid,raw,"generated-speech.mp3","audio/mpeg",receipt)
