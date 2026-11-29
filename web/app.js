@@ -1,3 +1,4 @@
+import {ApiError,getCookie,errorDetail,requestJson} from "./frontend/src/runtime.jsx";
 import { mountExecutionProgress as executionProgress, publishConversationList } from "./frontend/src/PersonalTemplate.jsx";
 import { renderMarkdown } from "./frontend/src/markdown.js";
 const state = {
@@ -16,17 +17,6 @@ const state = {
   sending: false,
   lastRequestId: null,
 };
-
-class ApiError extends Error {
-  constructor(message, { status = 0, code = "REQUEST_FAILED", retryable = false, details = {} } = {}) {
-    super(message);
-    this.name = "ApiError";
-    this.status = status;
-    this.code = code;
-    this.retryable = retryable;
-    this.details = details || {};
-  }
-}
 
 const $ = (id) => document.getElementById(id);
 const authModal = $("auth-modal");
@@ -82,75 +72,11 @@ workspaceThemeToggle.addEventListener("click", () => {
 });
 
 
-function getCookie(name) {
-  const prefix = `${name}=`;
-  for (const part of document.cookie.split(";")) {
-    const value = part.trim();
-    if (value.startsWith(prefix)) return decodeURIComponent(value.slice(prefix.length));
-  }
-  return null;
+function sessionCsrf(){
+  return state.firstParty?getCookie("__Host-dz_csrf"):getCookie("__Host-operly_csrf")||getCookie("operly_csrf")||null;
 }
-
-function sessionCsrf() {
-  return state.firstParty
-    ? getCookie("__Host-dz_csrf")
-    : (getCookie("__Host-operly_csrf") || getCookie("operly_csrf") || null);
-}
-
-function errorDetail(payload, status) {
-  const detail = payload && typeof payload === "object" ? payload.detail : null;
-  if (detail && typeof detail === "object") {
-    return new ApiError(String(detail.message || detail.code || `Request failed (${status})`), {
-      status,
-      code: String(detail.code || `HTTP_${status}`),
-      retryable: Boolean(detail.retryable),
-      details: detail.details && typeof detail.details === "object" ? detail.details : {},
-    });
-  }
-  return new ApiError(
-    typeof detail === "string" ? detail : `Request failed (${status})`,
-    { status, code: `HTTP_${status}`, retryable: status >= 500 },
-  );
-}
-
-async function api(path, { method = "GET", body = undefined, csrf = true, csrfToken = null } = {}) {
-  const upper = method.toUpperCase();
-  const headers = { Accept: "application/json" };
-  let requestBody;
-  if (body !== undefined) {
-    headers["Content-Type"] = "application/json";
-    requestBody = JSON.stringify(body);
-  }
-  if (!["GET", "HEAD", "OPTIONS"].includes(upper) && csrf) {
-    const token = csrfToken || sessionCsrf();
-    if (!token) throw new ApiError("Secure session token is missing. Sign in again.", { code: "CSRF_TOKEN_MISSING", status: 401 });
-    // The native identity issuer uses its own anti-CSRF header. Never mix
-    // the legacy Operly CSRF header with first-party DragonZpyder sessions.
-    headers[state.firstParty && path.startsWith("/dz/")
-      ? "X-DZ-CSRF" : "X-CSRF-Token"] = token;
-  }
-
-  let response;
-  try {
-    response = await fetch(path, {
-      method: upper,
-      headers,
-      body: requestBody,
-      credentials: "same-origin",
-      redirect: "error",
-    });
-  } catch (error) {
-    throw new ApiError(`Could not reach DragonZpyder: ${error.message}`, { code: "NETWORK_ERROR", retryable: true });
-  }
-
-  const text = await response.text();
-  let payload = {};
-  if (text) {
-    try { payload = JSON.parse(text); }
-    catch { payload = { detail: text }; }
-  }
-  if (!response.ok) throw errorDetail(payload, response.status);
-  return payload;
+function api(path,options={}){
+  return requestJson(path,{...options,firstParty:state.firstParty});
 }
 
 function setRuntimeStatus(mode, text) {
