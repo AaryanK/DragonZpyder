@@ -71,7 +71,20 @@ def recovery_middleware(*, initial_model, reasoning_model, max_escalations=1):
     async def adaptive_recovery(request, handler):
         nonlocal escalated
         messages=current_turn_messages(request.state.get("messages",[]))
-        failures=sum(tool_outcome(m)=="failed" for m in messages if getattr(m,"type",None)=="tool")
+        def recoverable_failure(message):
+            if tool_outcome(message)!="failed":
+                return False
+            text=getattr(message,"content",None)
+            name=getattr(message,"name","")
+            # Stronger inference cannot repair an authoritative admission denial.
+            if isinstance(text,str) and (name.startswith("computer_") or name in {
+                "generate_image","generate_speech","schedule_workflow","inspect_image","transcribe_audio"}):
+                if text.startswith(("Sandbox blocked:", "Computer run blocked:", "Sandbox bootstrap failed;",
+                                    "Image admission denied;", "Speech admission denied;",
+                                    "Workflow dispatch closed", "Workflow unavailable at ")):
+                    return False
+            return True
+        failures=sum(recoverable_failure(m) for m in messages if getattr(m,"type",None)=="tool")
         # Middleware is created once per graph/request, never shared across
         # users. The escalation is sticky even if upstream compacts messages.
         if failures>=2 and max_escalations==1 and reasoning_model is not initial_model:

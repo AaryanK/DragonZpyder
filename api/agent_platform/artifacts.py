@@ -298,6 +298,15 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None):
                 raise RuntimeError("Artifact readback mismatch")
         return json.dumps(info)
 
-    for item in (create_text_artifact,create_document_artifact):
+    @tool
+    async def create_spreadsheet_artifact(name: str, rows: list[list[int | float | bool | str | None]], formulas: dict[str,str] | None = None) -> str:
+        """Create an XLSX with sheet Data. Pass numbers as JSON numbers, not quoted strings.
+        Example: rows=[[2],[3]], formulas={"A3":"=SUM(A1:A2)"}. Use explicit formula mapping,
+        not formula strings inside rows. Returns authenticated downloadable workbook metadata."""
+        return await create_document_artifact.coroutine(name=name,kind="xlsx",
+            specification={"rows":rows,"formulas":formulas or {}})
+
+    for item in (create_text_artifact,create_document_artifact,create_spreadsheet_artifact):
         item.handle_tool_error=True
-    return [inspect_attachment,create_text_artifact,create_document_artifact]
+        item.handle_validation_error="Invalid artifact arguments; correct the named tool schema once."
+    return [inspect_attachment,create_text_artifact,create_document_artifact,create_spreadsheet_artifact]

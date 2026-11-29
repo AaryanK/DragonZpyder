@@ -240,3 +240,16 @@ def test_inference_correlation_owner_and_trusted_headers():
         role_context.reset(role)
         origin_context.reset(token)
     assert model_headers()=={}
+
+
+def test_workflow_pre_dispatch_rejections_are_typed():
+    from agent_platform.native_workflows import WorkflowPhase,WorkflowPlan,WorkflowPlanRejected,require_acceptance,validate_plan
+    plan=WorkflowPlan(objective="Publish",conversation_id=uuid4(),request_id=uuid4(),
+        phases=[WorkflowPhase(id="first",objective="Publish")])
+    with pytest.raises(WorkflowPlanRejected) as rejected:
+        require_acceptance(plan)
+    assert rejected.value.code=="missing_phase_acceptance"
+    invalid=plan.model_copy(update={"phases":[WorkflowPhase(id="first",objective="Publish",depends_on=["later"],expected_answer="ok")]})
+    with pytest.raises(WorkflowPlanRejected) as rejected:
+        validate_plan(invalid)
+    assert rejected.value.code=="invalid_phase_dependencies"

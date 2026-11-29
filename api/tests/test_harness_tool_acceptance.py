@@ -725,3 +725,30 @@ def test_real_graph_reads_only_search_granted_source(monkeypatch):
         evidence=[json.loads(m.content) for m in state["messages"] if isinstance(m,ToolMessage) and m.name=="web_search"]
         assert evidence[0]["source_reads"][0]["text"]=="Synthetic fact 391"
     asyncio.run(run())
+
+
+def test_bootstrap_failure_preserves_vm_for_cleanup_and_does_not_replay():
+    import pytest
+    from agent_platform.computer import AllocationCleanupUnconfirmed, ComputerScope
+    from agent_platform.computer_run import ComputerRun,ComputerRunGrant
+    class Transport:
+        creates=0
+        destroys=0
+        async def create(self,**kw):
+            self.creates+=1
+            raise AllocationCleanupUnconfirmed("sandbox-test",85)
+        async def destroy_authorized(self,sandbox_id,*,scope):
+            assert sandbox_id=="sandbox-test"
+            self.destroys+=1
+            return {"destroyed":True}
+    async def exercise():
+        transport=Transport()
+        run=ComputerRun(transport,ComputerRunGrant(ComputerScope("personal","owner-test","session-test")))
+        with pytest.raises(AllocationCleanupUnconfirmed):
+            await run.execute("python.exec",{})
+        assert run.bootstrap_exit_code==85
+        with pytest.raises(RuntimeError):
+            await run.execute("python.exec",{})
+        assert await run.close()
+        assert transport.creates==transport.destroys==1
+    asyncio.run(exercise())

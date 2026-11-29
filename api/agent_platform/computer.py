@@ -29,6 +29,14 @@ class AllocationCleanupConfirmed(RuntimeError):
     """A nonce-bound signed runner response attested destruction after bootstrap failure."""
 
 
+class AllocationCleanupUnconfirmed(RuntimeError):
+    """Signed bootstrap failure includes a VM ID that still needs reconciliation."""
+    def __init__(self, sandbox_id, exit_code=None):
+        super().__init__("Sandbox bootstrap cleanup unconfirmed")
+        self.sandbox_id=sandbox_id
+        self.exit_code=exit_code
+
+
 class ComputerTransport:
     def __init__(self, *, base_url: str, token: str, signing_key: str):
         url = urlsplit(base_url)
@@ -88,7 +96,11 @@ class ComputerTransport:
             except ValueError:
                 failure = None
             if isinstance(failure, dict) and failure.get("allocation_cleanup_confirmed") is True:
-                raise AllocationCleanupConfirmed("Sandbox bootstrap failed; cleanup confirmed")
+                error=AllocationCleanupConfirmed("Sandbox bootstrap failed; cleanup confirmed")
+                error.exit_code=failure.get("bootstrap_exit_code")
+                raise error
+            if isinstance(failure,dict) and isinstance(failure.get("allocation_id"),str) and _SAFE_ID.fullmatch(failure["allocation_id"]):
+                raise AllocationCleanupUnconfirmed(failure["allocation_id"],failure.get("bootstrap_exit_code"))
         response.raise_for_status()
         result = response.json()
         if not isinstance(result, dict):

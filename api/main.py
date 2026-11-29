@@ -457,7 +457,7 @@ async def admin_platform_activity(request: Request, days: int):
             return {"state": "unavailable", "rows": []}
 
     # SQL is static and parameters are bounded by the caller. UTC bucketing.
-    requests, daily, conversations, workflows, goals, memory, identity_activity, owners = await asyncio.gather(
+    requests, daily, conversations, workflows, goals, memory, identity_activity, owners, sandbox_allocations = await asyncio.gather(
         query_rows("""SELECT status, COUNT(*)::int AS count,
             COUNT(*) FILTER (WHERE cancel_requested)::int AS cancellation_requested
             FROM dz_first_party_chat_requests
@@ -488,6 +488,13 @@ async def admin_platform_activity(request: Request, days: int):
         admin_identity_activity(days),
         query_rows("""SELECT COUNT(DISTINCT owner_id)::int AS distinct_request_owners
             FROM dz_first_party_chat_requests WHERE created_at >= now() - ($1::int * interval '1 day')""", days),
+        query_rows("""SELECT state,COUNT(*)::int AS count,
+            COUNT(*) FILTER (WHERE sandbox_id IS NULL)::int AS missing_vm_id,
+            COUNT(DISTINCT owner_id)::int AS owners,
+            SUM(held_usd)::text AS held_usd
+            FROM dz_computer_allocations
+            WHERE quota_day=(now() AT TIME ZONE 'UTC')::date OR state IN ('reserved','active','uncertain')
+            GROUP BY state ORDER BY state"""),
     )
     try:
         capabilities = await personal_status()
@@ -496,6 +503,8 @@ async def admin_platform_activity(request: Request, days: int):
     return {"days": days, "requests": requests, "daily": daily,
             "conversations": conversations, "workflows": workflows, "goals": goals,
             "memory": memory, "identity": identity_activity, "request_owners": owners, "capabilities": capabilities,
+            "sandbox_allocations":sandbox_allocations,
+            "sandbox_reservation_policy":{name:os.getenv(env) for name,env in {"maximum_session_usd":"DRAGONZPYDER_COMPUTER_MAX_SESSION_USD","owner_daily_usd":"DRAGONZPYDER_COMPUTER_OWNER_DAILY_USD","global_daily_usd":"DRAGONZPYDER_COMPUTER_GLOBAL_DAILY_USD"}.items()},
             "runtime": {"usage_ledger_ready": bool(ledger.available),
                         "parent_budget_ready": bool(parent_budget.active),
                         "agent_runtime_initialized": getattr(request.app.state, "agent_runtime", None) is not None,

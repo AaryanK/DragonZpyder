@@ -329,7 +329,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
     if artifact_tools:
         if os.getenv("DRAGONZPYDER_AGENT_ARTIFACTS_ENABLED") != "1":
             raise ValueError("Artifact tools disabled")
-        prompt += "\nBound artifact tools operate on selected attachments and authenticated user-owned output storage; only claim delivery from a successful artifact receipt."
+        prompt += "\nBound artifact tools operate on selected attachments and authenticated user-owned output storage; only claim delivery from a successful artifact receipt. For straightforward XLSX use create_spreadsheet_artifact with numeric JSON cells and explicit formulas. Do not allocate a VM for a document already supported by native artifact tools. Correct schema errors once, not by repeating the same call."
     if not native_computer_tools:
         prompt += "\nNo real shell or Python environment is bound for this run."
     stress_mode = all(os.getenv(key) == "1" for key in (
@@ -348,7 +348,8 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
                    "Declare actual input workspace paths for verification; do not substitute unrelated research. "
                    "Finish writing required origin files before scheduling; the scheduler captures that immutable snapshot. "
                    "It runs through Hatchet and this same harness. A schedule receipt is not completion; "
-                   "inspect_workflow reads actual phase receipts, stop_workflow requests cancellation.")
+                   "inspect_workflow reads actual phase receipts, stop_workflow requests cancellation. "
+                   "A pre-dispatch plan rejection allows one corrected attempt; uncertain dispatch or admission failure must not be replayed.")
     memory_tools=list(memory_tools or [])
     if memory_tools:
         if product_surface!="dragonzpyder" or any(getattr(t,"name","")!="memory_search" for t in memory_tools):
@@ -362,6 +363,17 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         if not isinstance(media_run,MediaRun):
             raise ValueError("Trusted media run required")
         native_media_tools=media_tools(media_run)
+        from langchain.agents.middleware import wrap_model_call
+        @wrap_model_call
+        async def stop_denied_media_retries(request,handler):
+            names={"image":"generate_image","speech":"generate_speech","vision":"inspect_image","transcribe":"transcribe_audio"}
+            denied={names[k] for k in media_run.denied_kinds}
+            if media_run.blocked:
+                denied.update(names.values())
+            if denied:
+                return await handler(request.override(tools=[t for t in request.tools if getattr(t,"name",None) not in denied]))
+            return await handler(request)
+        computer_failure_guard.append(stop_denied_media_retries)
         prompt += ("\nUse inspect_image or transcribe_audio on selected attachment IDs when applicable. "
                    "Use generate_image or generate_speech only when the user requests that output. "
                    "These reviewed modalities have independent gateway receipts and bounded media budgets. "

@@ -85,3 +85,18 @@ def test_workbook_formula_fixture_and_mislabeled_binary():
         render_document("xlsx",{"rows":[[1]],"formulas":{"A2":"=WEBSERVICE(\"https://example.com\")"}})
     with pytest.raises(Exception):
         validate_generated_format("fixture.xlsx",MIME["xlsx"],b"not a spreadsheet")
+
+
+def test_typed_spreadsheet_tool_schema_exposes_rows_and_formula_mapping():
+    from agent_platform.artifacts import native_tools
+    from uuid import uuid4
+    tools=native_tools(lambda:None,owner="test-owner",allowed_ids=[],run_id=uuid4())
+    spreadsheet=next(t for t in tools if t.name=="create_spreadsheet_artifact")
+    schema=spreadsheet.args_schema.model_json_schema()
+    assert {"name","rows","formulas"}<=set(schema["properties"])
+    assert schema["properties"]["rows"]["type"]=="array"
+    raw=render_document("xlsx",{"rows":[[5],[6]],"formulas":{"A3":"=SUM(A1:A2)"}})
+    from agent_platform.artifact_formats import verify_workbook_fixture
+    assert verify_workbook_fixture(raw,5)
+    wrong=render_document("xlsx",{"rows":[["5"],["6"]],"formulas":{"A3":"=SUM(A1:A2)"}})
+    assert not verify_workbook_fixture(wrong,5)

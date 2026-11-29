@@ -235,7 +235,7 @@ function requireExecSuccess(result, label) {
 
 async function requiredBootstrapExec(box, label, command) {
   try {
-    const result = await bootstrapOperation(label, () => box.exec(command, { timeoutSec: 10 }));
+    const result = await bootstrapOperation(label, () => box.exec(command, { timeoutSec: 20 }));
     return requireExecSuccess(result, label);
   } catch (error) {
     console.warn("DZ_VM_BOOTSTRAP_FAILURE "+JSON.stringify(bootstrapFailure(label,error)));
@@ -247,12 +247,12 @@ async function requiredBootstrapExec(box, label, command) {
 // provider's isolated VM, but enforce a stricter off policy in the kernel
 // for every trusted helper invocation and every descendant process.
 // Never fall back to an unfiltered command if the kernel probe fails.
-const OFFLINE_LAUNCHER = "# Trusted, constant bootstrap program; never interpolates model-supplied code.\nimport os,sys\nif os.getuid()!=0 or os.geteuid()!=0:\n    raise SystemExit(71)\ntry:\n    os.setgroups([])\n    os.setgid(10001)\n    os.setuid(10001)\n    assert os.getresuid()==(10001,10001,10001) and os.getresgid()==(10001,10001,10001)\nexcept Exception:\n    raise SystemExit(72)\ntry:\n    os.chdir(\"/workspace/work\")\n    executable=\"/opt/operly-py/bin/python\"\n    helper=\"/opt/operly-computer-tool.py\"\n    for i,path in enumerate((\"/\",\"/opt\",\"/opt/operly-py\",\"/opt/operly-py/bin\")):\n        if not os.access(path,os.X_OK):\n            raise SystemExit(81+i)\n    if not os.access(executable,os.X_OK):\n        raise SystemExit(73)\n    if not os.access(helper,os.R_OK):\n        raise SystemExit(77)\n    os.execve(executable,[executable,\"-I\",\"-B\",helper,*sys.argv[1:]],{\n        \"PATH\":\"/usr/local/bin:/usr/bin:/bin\",\"LANG\":\"C.UTF-8\",\"HOME\":\"/workspace/work\"})\nexcept OSError:\n    raise SystemExit(74)";
+const OFFLINE_LAUNCHER = "# Trusted system interpreter, independent of third-party venv startup.\nimport os,sys\nif os.getuid()!=0 or os.geteuid()!=0:\n    raise SystemExit(71)\ntry:\n    os.setgroups([])\n    os.setgid(10001)\n    os.setuid(10001)\n    if os.getresuid()!=(10001,10001,10001) or os.getresgid()!=(10001,10001,10001):\n        raise SystemExit(72)\nexcept Exception:\n    raise SystemExit(72)\ntry:\n    os.chdir(\"/workspace/work\")\n    executable=\"/opt/operly-py/bin/python\"\n    helper=\"/opt/operly-computer-tool.py\"\n    for i,path in enumerate((\"/\", \"/opt\", \"/opt/operly-py\", \"/opt/operly-py/bin\")):\n        if not os.access(path,os.X_OK):\n            raise SystemExit(81+i)\n    if not os.access(executable,os.X_OK):\n        raise SystemExit(73)\n    if not os.access(helper,os.R_OK):\n        raise SystemExit(77)\n    # The helper itself uses only stdlib; application Python remains in the venv.\n    # Avoid sitecustomize and venv startup before the irreversible syscall filter.\n    os.environ[\"HOME\"]=\"/workspace/work\"\n    import runpy\n    sys.argv=[helper,*sys.argv[1:]]\n    try:\n        runpy.run_path(helper,run_name=\"__main__\")\n    except SystemExit:\n        raise\n    except (ImportError,ModuleNotFoundError):\n        raise SystemExit(85)\n    except SyntaxError:\n        raise SystemExit(86)\n    except BaseException:\n        raise SystemExit(87)\nexcept OSError:\n    raise SystemExit(74)";
 
 function offlineInvocation(args) {
   // Fixed system interpreter; clean environment; irreversible UID/GID drop.
   // No su/PAM or login shell, no user-writable interpreter search path.
-  return "/usr/bin/env -i PATH=/usr/bin:/bin LANG=C.UTF-8 /usr/bin/python3 -I -B -c " +
+  return "/usr/bin/env -i PATH=/usr/bin:/bin LANG=C.UTF-8 /usr/bin/python3 -I -B -S -c " +
     shellQuote(OFFLINE_LAUNCHER) + " " + args.map(shellQuote).join(" ");
 }
 
@@ -309,8 +309,10 @@ async function createSession(payload) {
     try { await box.destroy(); cleanup="confirmed"; } catch {}
     console.warn("DZ_VM_BOOTSTRAP_FAILURE "+JSON.stringify(bootstrapFailure(stage,error,cleanup)));
     // Only the authenticated allocation endpoint may attest confirmed destruction.
-    if (cleanup === "confirmed") throw Object.assign(new Error("Sandbox bootstrap failed; VM destroyed"), {statusCode:503, allocationCleanupConfirmed:true});
-    throw error;
+    if (cleanup === "confirmed") throw Object.assign(new Error("Sandbox bootstrap failed; VM destroyed"), {statusCode:503, allocationCleanupConfirmed:true,bootstrapExitCode:error?.bootstrapExitCode});
+    // The caller can persist the actual VM identifier for later scoped cleanup.
+    // This is returned only on the nonce-authenticated allocation endpoint.
+    throw Object.assign(new Error("Sandbox bootstrap cleanup unconfirmed"), {statusCode:503,allocationId:String(box.id||""),bootstrapExitCode:error?.bootstrapExitCode});
   }
 }
 
@@ -473,7 +475,7 @@ const server = http.createServer(async (req, res) => {
       status === 409 ? "Computer request conflict or replay" :
       status === 422 ? "Computer request rejected" : "Sandbox runner operation failed";
     console.error(`Scoped sandbox request failed status=${status}`);
-    return sendJson(res, status, { detail: safeMessage, ...(res.dzNonce && pathname === "/v2/computer/sessions" && error?.allocationCleanupConfirmed === true ? {allocation_cleanup_confirmed:true} : {}) });
+    return sendJson(res, status, { detail: safeMessage, ...(res.dzNonce && pathname === "/v2/computer/sessions" && error?.allocationCleanupConfirmed === true ? {allocation_cleanup_confirmed:true} : {}), ...(res.dzNonce && pathname === "/v2/computer/sessions" && SESSION_RE.test(error?.allocationId||"") ? {allocation_id:error.allocationId} : {}), ...(res.dzNonce && pathname === "/v2/computer/sessions" && Number.isInteger(error?.bootstrapExitCode) && error.bootstrapExitCode>=0 && error.bootstrapExitCode<=255 ? {bootstrap_exit_code:error.bootstrapExitCode} : {}) });
   }
 });
 
