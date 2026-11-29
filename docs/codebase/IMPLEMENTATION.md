@@ -26,6 +26,53 @@ React page / compatibility controller (web/app.js)
 
 Start at [first_party_chat.py](../../api/agent_platform/first_party_chat.py): `ChatInput`, `_owner`, `_require_conversation`, `_fingerprint`, `_chat_owned`, `_execute_chat`, `_invoke_cancellable`, `_stream_agent`. Exposed route decorators cover status/session, goals, conversation messages, request status/cancel, chat and chat/stream. Ledger enablement and checkpoint availability are distinct gates. [request ledger migration](../../api/agent_platform/migrations/20261125_first_party_request_ledger.sql) and [ledger tests](../../api/tests/test_first_party_request_ledger.py) are the next stops. [personal_history_http.py](../../api/agent_platform/personal_history_http.py) is the separate history surface; inspect it for archived history changes. Do not route new Personal work through legacy Operly authentication merely because compatibility paths remain.
 
+## Native renderer reliability
+
+PDF embeds DejaVu where installed and explicitly rejects uncovered glyphs;
+longer document blocks remain subject to the bounded specification limit.
+XLSX accepts local arithmetic and SUM formulas, rejects dependency cycles and
+unapproved expressions, and verifies stored formula text. It does not
+recalculate formulas server-side or guarantee complete language/font coverage.
+
+## Explicit artifact delivery evidence
+
+First-party chat derives a limited contract from explicit named downloadable
+output lists or direct format requests. Terminal readback authenticates matching
+ready artifacts for the current request and records expected, verified and
+missing requirements. Missing outputs prevent completed status. This is not
+general intent recognition or semantic content verification. Callback telemetry
+recognizes actual ToolMessage receipts in native LangGraph Command updates.
+
+## Evidence and context projection
+
+Explicit real execution-method requests require matching observed tools rather
+than text or QuickJS substitution. Research counts actual snippet and direct
+read evidence from root or callback observations without exporting source URLs;
+it does not verify semantic claims. First-party explicit web retrieval without
+source evidence remains incomplete. Identical large web tool responses can be
+compacted in the inference-only view, retaining the first full copy and the
+original persisted checkpoint. Native workflow provider failures retain the
+uncertain phase fence and are not automatically replayed.
+
+## Cross-capability recovery
+
+Adaptive routing can retry a transient model failure once using an existing
+approved alternate client within the original graph and deadline. The standard
+same-model retry is not stacked with adaptive recovery. A computer reservation
+whose response is lost before remote dispatch can be released by owner and run;
+uncertain dispatched allocations retain their hold. First-party usage evidence
+reports the observed gateway subtotal and missing costs, not a settled total.
+
+## Inference failure recovery
+
+The supervisor middleware may retry a classified transient provider invocation
+once under the same gateway identity and deadline, without replaying tools.
+Exhausted first-party provider failures use exact-turn checkpoint recovery,
+returning incomplete evidence when readback succeeds. Missing evidence stays
+uncertain. The native artifact tools should publish independent deliverables
+before unrelated computer work. QuickJS is not Python or artifact publication.
+This slice does not establish universal objective verification or production readiness.
+
 ## 3. Shared intelligence and tools
 
 [harness.py](../../api/agent_platform/harness.py) defines `specialist_specs` and `build_frontier_agent`, Deep Agents virtual filesystem tools, supervisor/specialist instructions and limits. [runtime.py](../../api/agent_platform/runtime.py) defines `model_client`, `build_agent`, `thread_key`, `AgentRuntime`, and result/termination summaries. Check actual caller and tool bindings: there is also a service-only experimental [router.py](../../api/agent_platform/router.py), not a public user endpoint. The virtual filesystem is not an executable computer or durable artifact service. [computer.py](../../api/agent_platform/computer.py) contains the signed runner transport, not a general agent tool. [local_tools.py](../../api/agent_platform/local_tools.py) observes limited worker resources, not a user's laptop.

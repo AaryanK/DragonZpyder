@@ -311,6 +311,23 @@ def summarize_agent_result(result: dict) -> dict:
     readback_paths = artifact_readback_paths(turn_messages, files)
     raw_todos = result.get("todos", [])
     todos = raw_todos[:30] if isinstance(raw_todos, list) else []
+    from .execution_contract import execution_method_evidence, research_receipt
+    human = next((m for m in turn_messages if getattr(m,"type",None)=="human"),None)
+    methods = execution_method_evidence(getattr(human,"content",""), successful)
+    snippets, reads = set(), set()
+    for message in turn_messages:
+        if getattr(message,"type",None)=="tool":
+            a,b = research_receipt(message)
+            snippets.update(a); reads.update(b)
+    # Delegated research evidence may live in a specialist graph; root-only
+    # absence is not proof it did not occur. First-party callback reconciliation
+    # below accounts for that case. For other explicit methods, root tool receipts
+    # are the relevant execution surface.
+    missing = [name for name in methods["missing"] if name!="web_retrieval"]
+    if missing and not incomplete:
+        incomplete=True
+        terminal_failure=("execution_requirements_unmet", "Requested execution method not confirmed: "+", ".join(missing)+".")
+        content=terminal_failure[1]
     return {
         "answer": content,
         "status": "incomplete" if incomplete else "completed",
@@ -324,6 +341,8 @@ def summarize_agent_result(result: dict) -> dict:
         "virtual_artifact_paths": artifacts,
         "artifact_readback_paths": readback_paths,
         "todos": todos,
+        "execution_methods":methods,
+        "research_evidence":{"snippet_sources":len(snippets),"direct_sources":len(reads),"semantic_claims_verified":False},
         # External effects and objective correctness require separate checks.
         "objective_verified": False,
     }
@@ -439,8 +458,10 @@ class AgentRuntime:
             reason = controlled_termination_reason(exc)
             if reason is None:
                 from .personal_bridge import inference_failure_code
-                if inference_failure_code(exc) == "INFERENCE_OUTPUT_LIMIT_REACHED":
-                    reason = "inference_output_limit_reached"
+                reason = {"INFERENCE_OUTPUT_LIMIT_REACHED":"inference_output_limit_reached",
+                          "INFERENCE_PROVIDER_UNAVAILABLE":"inference_provider_unavailable",
+                          "INFERENCE_LIMIT_REACHED":"inference_limit_reached",
+                          "INFERENCE_TOOL_SELECTION_REJECTED":"inference_tool_selection_rejected"}.get(inference_failure_code(exc))
             if isinstance(exc, TimeoutError):
                 reason = "execution_deadline"
             if not recover_partial_on_failure or not reason:

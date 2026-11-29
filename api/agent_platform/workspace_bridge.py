@@ -163,6 +163,14 @@ async def run_workspace(
         # No automatic retries or alternate agents after an ambiguous effect.
         reason = controlled_termination_reason(error)
         if reason is None:
+            from .personal_bridge import inference_failure_code
+            reason = {"INFERENCE_PROVIDER_UNAVAILABLE":"inference_provider_unavailable",
+                      "INFERENCE_LIMIT_REACHED":"inference_limit_reached",
+                      "INFERENCE_OUTPUT_LIMIT_REACHED":"inference_output_limit_reached",
+                      "INFERENCE_TOOL_SELECTION_REJECTED":"inference_tool_selection_rejected"}.get(inference_failure_code(error))
+        if isinstance(error, TimeoutError):
+            reason = "execution_deadline"
+        if reason is None:
             logger.warning("workspace_bridge_failed stage=execution type=%s", type(error).__name__)
             try:
                 failed_checkpoint = await agent.aget_state(config)

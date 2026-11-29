@@ -8,6 +8,29 @@ authorization, approvals and workspace-specific capabilities.**
 
 The original integration slice below was staging-only. Later first-party chat, voice, identity, MCP and goal paths exist in source; verify current deployment and gates rather than inferring rollout from these historical notes.
 
+## Native renderer reliability
+
+PDF embeds a Unicode font where installed, rejects missing glyphs and accepts
+longer bounded document blocks. XLSX validates same-sheet arithmetic and SUM
+formulas and their dependency graph. Complex-script shaping and actual formula
+evaluation are outside this native renderer.
+
+## Explicit artifact delivery
+
+Explicit named downloadable output lists and direct format requests are checked
+against independently read-back current-run artifacts. This limited guard
+prevents a tool-free completion claim for covered requests; it does not establish
+semantic content correctness or production readiness.
+
+## Inference recovery and artifact orchestration
+
+The supervisor retries a classified transient provider failure at most once per
+graph, within the original execution deadline and gateway authority.
+It does not replay tools or retry rate limits and unrelated errors. First-party
+chat can return incomplete exact-turn checkpoint evidence after provider failure.
+Native artifact publication is independent of sandbox execution;
+QuickJS eval is not Python. Production qualification remains outstanding.
+
 ## Six components
 
 1. **Deep Agents + LangGraph:** `runtime.py` creates a bounded, read-only

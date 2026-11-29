@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import os
+import re
 from typing import Any
 
 GRAPH_SUPERSTEPS = 128
@@ -63,3 +64,128 @@ def exact_turn_state(values: Any, *, turn_id: str, prompt: str,
                 or not getattr(last, "content", None)):
             raise ValueError("No final assistant answer")
     return {**values, "messages": tail}
+
+
+# Conservative explicit output guard, not a universal intent classifier.
+_ARTIFACT_FORMATS = r"pdf|docx|xlsx|pptx|csv|json|png|jpe?g|webp|gif|py|txt|md|html|zip|wav|mp3|mp4"
+_FORMAT_ALIASES = {"word document":"docx", "excel workbook":"xlsx", "powerpoint presentation":"pptx"}
+_CREATE = r"(?:create|generate|make|produce|export|convert|turn|deliver|publish|provide|save)"
+_PREFIX = r"^\s*(?:(?:please|can you|could you|would you|i need you to)\s+)?"
+_REQUEST_START = re.compile(_PREFIX + _CREATE + r"\b", re.I)
+_FILE_LIST_HEADER = re.compile(
+    r"\b" + _CREATE + r"\b[^.!?\n]{0,160}\b(?:downloadable|output)\s+files?\b", re.I)
+_FILE_LIST_ENTRY = re.compile(
+    r"^\s*(?:\d+[.)]\s+|[-*]\s+)(?:\*\*|\x60)?"
+    r"([A-Za-z0-9][A-Za-z0-9_. -]{0,168}\.(?:" + _ARTIFACT_FORMATS
+    + r"))(?=\*\*|\x60|\s*(?:—|–|:|$))", re.I)
+_FORMAT_WORD = r"(?:" + _ARTIFACT_FORMATS + r"|word document|excel workbook|powerpoint presentation)"
+_MODIFIERS = r"(?:(?:a|an|me|the|new|actual|real|professional|professionally|well|well-formatted|formatted|downloadable|editable)\s+){0,6}"
+_DIRECT_FORMAT = re.compile(_PREFIX + _CREATE + r"\s+" + _MODIFIERS + r"(" + _FORMAT_WORD + r")\b", re.I)
+_CONVERSION_FORMAT = re.compile(r"\b(?:into|as|to|in)\s+" + _MODIFIERS + r"(" + _FORMAT_WORD + r")\b", re.I)
+
+
+def explicit_artifact_requirements(prompt: str) -> list[dict[str, str]]:
+    """Recognize explicit named output lists or direct format requests.
+
+    Mere format mentions are not output obligations. This limited guard
+    complements (rather than replaces) semantic objective verification.
+    """
+    if not isinstance(prompt, str) or not _REQUEST_START.match(prompt):
+        return []
+    header = _FILE_LIST_HEADER.search(prompt)
+    if header:
+        names = []
+        for line in prompt[header.end():].splitlines():
+            match = _FILE_LIST_ENTRY.match(line)
+            if match:
+                name = match.group(1).strip()
+                if name not in names:
+                    names.append(name)
+        if names:
+            return [{"filename": name} for name in names[:30]]
+    clause = re.split(r"[.!?\n]", prompt, maxsplit=1)[0]
+    if re.search(r"\b(?:not|never|without|instead of)\b", clause, re.I):
+        return []
+    match = _DIRECT_FORMAT.match(clause) or _CONVERSION_FORMAT.search(clause)
+    if not match:
+        return []
+    kind = match.group(1).lower()
+    return [{"format": _FORMAT_ALIASES.get(kind, kind)}]
+
+
+def artifact_matches(requirement: dict[str, str], file: dict) -> bool:
+    name = file.get("filename")
+    if not isinstance(name, str):
+        return False
+    if "filename" in requirement:
+        return name == requirement["filename"]
+    return "." in name and name.rsplit(".", 1)[-1].lower() == requirement.get("format")
+
+
+def artifact_delivery_evidence(requirements: list[dict], verified_files: list[dict]) -> dict:
+    """Compare explicit obligations with independently verified current-run files."""
+    verified = [req for req in requirements if any(artifact_matches(req, file) for file in verified_files)]
+    return {"expected": requirements, "verified": verified,
+            "missing": [req for req in requirements if req not in verified]}
+
+
+# Narrow explicit execution-method requirements. A tool receipt establishes
+# protocol execution, not semantic correctness or an arbitrary external effect.
+_EXECUTION_METHODS = {
+    "python_execution": (r"(?:run|execute)\s+(?:the\s+|this\s+|actual\s+|real\s+)?python\b", "computer_python"),
+    "shell_execution": (r"(?:run|execute)\s+(?:a\s+|the\s+|this\s+|actual\s+|real\s+)?(?:shell|terminal)\s+(?:command|script)\b", "computer_shell"),
+    "audio_transcription": (r"transcribe\s+(?:the\s+|this\s+|an?\s+)?(?:audio|recording|speech)\b", "transcribe_audio"),
+    "speech_generation": (r"generate\s+(?:an?\s+|the\s+)?(?:speech|audio narration|voice recording)\b", "generate_speech"),
+    "image_generation": (r"generate\s+(?:an?\s+|the\s+)?image\b", "generate_image"),
+    "workflow_schedule": (r"schedule\s+(?:an?\s+|the\s+|this\s+)?(?:workflow|recurring task)\b", "schedule_workflow"),
+    "web_retrieval": (r"(?:search|browse)\s+(?:the\s+)?(?:web|internet)\b", "web_search"),
+}
+
+
+def explicit_execution_requirements(prompt: str) -> dict[str, str]:
+    if not isinstance(prompt, str):
+        return {}
+    clause = re.split(r"[.!?\n]", prompt, maxsplit=1)[0]
+    if re.search(r"\b(?:not|never|without|instead of)\b", clause, re.I):
+        return {}
+    return {name:tool for name,(pattern,tool) in _EXECUTION_METHODS.items()
+            if re.match(_PREFIX + pattern, clause, re.I)}
+
+
+def execution_method_evidence(prompt: str, successful_tools: list[str]) -> dict:
+    expected = explicit_execution_requirements(prompt)
+    observed = [name for name,tool in expected.items() if tool in successful_tools]
+    return {"expected":list(expected), "observed":observed,
+            "missing":[name for name in expected if name not in observed],
+            "semantic_objective_verified":False}
+
+
+def research_receipt(message) -> tuple[set[str], set[str]]:
+    """Extract source identifiers from actual web tool envelopes only."""
+    import json
+    from .tool_outcomes import tool_outcome
+    from .web_research import safe_source_url
+    name = getattr(message,"name",None)
+    if name not in {"web_search","web_fetch"} or tool_outcome(message)!="returned":
+        return set(),set()
+    raw = getattr(message,"content",None)
+    if not isinstance(raw,str) or len(raw)>100_000:
+        return set(),set()
+    try:
+        payload=json.loads(raw)
+    except (ValueError,RecursionError):
+        return set(),set()
+    if not isinstance(payload,dict):
+        return set(),set()
+    snippets, reads = set(),set()
+    for item in payload.get("results",[]) if isinstance(payload.get("results"),list) else []:
+        if isinstance(item,dict) and safe_source_url(item.get("url")) and isinstance(item.get("snippet"),str) and item["snippet"].strip():
+            snippets.add(item["url"])
+    source_reads = [payload] if name=="web_fetch" else payload.get("source_reads",[])
+    for item in source_reads if isinstance(source_reads,list) else []:
+        if (isinstance(item,dict) and item.get("ok") is True and safe_source_url(item.get("url"))
+                and isinstance(item.get("text"),str) and item["text"].strip()
+                and isinstance(item.get("source_sha256"),str)
+                and re.fullmatch(r"[0-9a-f]{64}",item["source_sha256"])):
+            reads.add(item["url"])
+    return snippets,reads

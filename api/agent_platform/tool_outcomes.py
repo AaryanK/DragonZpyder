@@ -79,6 +79,13 @@ def tool_outcome(message: Any) -> str:
                 "error:", "permission denied", "file not found", "no files found",
                 "no matches found", "no matching files")):
             return "failed"
+    if name in {"web_search","web_fetch"} and status=="success":
+        try:
+            payload=json.loads(message.content)
+            if isinstance(payload,dict) and ("error" in payload or payload.get("ok") is False):
+                return "failed"
+        except (ValueError,TypeError,AttributeError):
+            pass
     # Native filesystem and compute tools have their own schemas. Restrict
     # structured business-envelope detection to known broker/capability tools.
     structured = (name.startswith("operly_")
