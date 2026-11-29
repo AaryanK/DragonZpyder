@@ -714,22 +714,24 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     async with _conversation_db() as db:
         if payload.conversation_id is not None:
             await _require_conversation(db, user=user, conversation_id=conversation_id)
-        # Atomic per-user daily reservation BEFORE paid inference. Unknown
-        # provider outcomes still consume a request slot; the metered gateway
-        # independently enforces provider/organization spending constraints.
-        daily_limit = max(1, min(250, int(os.getenv(
-            "DRAGONZPYDER_FIRST_PARTY_DAILY_CALLS", "25"))))
-        reserved = await db.fetchval(
-            """INSERT INTO dz_first_party_daily_quota
-                 (owner_id, quota_day, reserved_calls)
-               VALUES ($1, (now() AT TIME ZONE 'UTC')::date, 1)
-               ON CONFLICT (owner_id, quota_day) DO UPDATE
-               SET reserved_calls = dz_first_party_daily_quota.reserved_calls + 1
-               WHERE dz_first_party_daily_quota.reserved_calls < $2
-               RETURNING reserved_calls""", user, daily_limit,
-        )
-        if reserved is None:
-            raise HTTPException(429, "Daily Agent request allowance reached")
+        # Keep the staging request quota; production uses the metered gateway.
+        if os.getenv("RAILWAY_ENVIRONMENT_NAME") != "production":
+            # Atomic per-user daily reservation BEFORE paid inference. Unknown
+            # provider outcomes still consume a request slot; the metered gateway
+            # independently enforces provider/organization spending constraints.
+            daily_limit = max(1, min(250, int(os.getenv(
+                "DRAGONZPYDER_FIRST_PARTY_DAILY_CALLS", "25"))))
+            reserved = await db.fetchval(
+                """INSERT INTO dz_first_party_daily_quota
+                     (owner_id, quota_day, reserved_calls)
+                   VALUES ($1, (now() AT TIME ZONE 'UTC')::date, 1)
+                   ON CONFLICT (owner_id, quota_day) DO UPDATE
+                   SET reserved_calls = dz_first_party_daily_quota.reserved_calls + 1
+                   WHERE dz_first_party_daily_quota.reserved_calls < $2
+                   RETURNING reserved_calls""", user, daily_limit,
+            )
+            if reserved is None:
+                raise HTTPException(429, "Daily Agent request allowance reached")
         if payload.conversation_id is None:
             await db.execute(
                 """INSERT INTO dz_first_party_conversations
