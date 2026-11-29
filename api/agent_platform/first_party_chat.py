@@ -1240,6 +1240,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         "message": report["answer"][:16000],
         "dispatch": "dragonzpyder_first_party",
         "model_route": routing.tier if routing else "default",
+        "selected_model": routing.model if routing else getattr(selected_model,"model_name",None),
         "decision_shadow": {"route":decision.route,"reason":decision.reason,"confidence":decision.confidence,"proposed_route":decision.proposed_route,"proposed_probability":decision.proposed_probability,"margin":decision.margin,"applied":False} if decision else None,
         "execution_telemetry":run_telemetry.snapshot(status=report["status"],termination_reason=report.get("termination_reason")),
         "status": report["status"],
