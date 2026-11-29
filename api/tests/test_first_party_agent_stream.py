@@ -154,3 +154,32 @@ def test_live_tool_events_are_current_turn_only_and_do_not_expose_payloads():
         ("create_document_artifact","dispatched"),("create_document_artifact","failed")]
     assert events[-1]["elapsed_ms"] >= 0
     assert "private" not in str(events) and "old_tool" not in str(events)
+
+
+def test_transient_model_retry_is_bounded_and_never_retries_quota():
+    import httpx
+    from openai import APITimeoutError, RateLimitError
+    from agent_platform.harness import transient_inference_recovery
+
+    request = httpx.Request("POST", "https://example.invalid")
+    timeout = APITimeoutError(request=request)
+    quota = RateLimitError("quota", response=httpx.Response(429, request=request), body=None)
+
+    async def run():
+        recovery = transient_inference_recovery()
+        handler = AsyncMock(side_effect=[timeout, "model result"])
+        assert await recovery.awrap_model_call(object(), handler) == "model result"
+        assert handler.await_count == 2
+
+        # The same graph has spent its one retry; another failure propagates.
+        handler = AsyncMock(side_effect=timeout)
+        with pytest.raises(APITimeoutError):
+            await recovery.awrap_model_call(object(), handler)
+        assert handler.await_count == 1
+
+        handler = AsyncMock(side_effect=quota)
+        with pytest.raises(RateLimitError):
+            await transient_inference_recovery().awrap_model_call(object(), handler)
+        assert handler.await_count == 1
+
+    asyncio.run(run())
