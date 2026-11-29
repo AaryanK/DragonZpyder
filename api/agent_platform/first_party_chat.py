@@ -346,6 +346,83 @@ def _fingerprint(payload: ChatInput) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+# Progress is an additive, bounded projection of the existing request ledger.
+# A missing migration never changes request admission or executes work twice.
+_progress_ready = False
+
+async def prepare_execution_progress():
+    global _progress_ready
+    _progress_ready = False
+    if os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") != "1":
+        return
+    try:
+        async with asyncio.timeout(10):
+            async with _conversation_db() as db:
+                async with db.transaction():
+                    await db.execute("SET LOCAL lock_timeout = '3s'")
+                    await db.execute("SET LOCAL statement_timeout = '5s'")
+                    await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1,0))","dz-execution-progress-v1")
+                    exists = await db.fetchval("""SELECT EXISTS(SELECT 1 FROM information_schema.columns
+                        WHERE table_schema=current_schema() AND table_name='dz_first_party_chat_requests'
+                        AND column_name='progress_events')""")
+                    if not exists:
+                        await db.execute("ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS progress_events jsonb NOT NULL DEFAULT '[]'::jsonb")
+        _progress_ready = True
+    except Exception:
+        # Ordinary chat remains available. Clients can see replay unavailable.
+        return
+
+
+class ExecutionProgress:
+    """Bounded public event snapshot, bound only after the ledger accepts a request."""
+    def __init__(self, owner, request_id):
+        self.owner, self.request_id = owner, request_id
+        self.events = []
+        self.active = False
+        self.task = None
+        self.saved = 0
+
+    def begin(self):
+        self.active = True
+        if _progress_ready:
+            self.task = asyncio.create_task(self._periodic())
+
+    def record(self, event):
+        if not self.active or event.get("type") not in ("phase","tool_status","artifact_status","plan_status"):
+            return
+        # Only server-authored metadata, never deltas or raw tool results.
+        if len(self.events) >= 512:
+            self.events.pop(0)
+        self.events.append({**event, "sequence": self.saved + len(self.events) + 1})
+        # Sequence is monotonic even after the rolling limit is reached.
+        if len(self.events) == 512:
+            self.saved += 1
+
+    async def flush(self):
+        if not _progress_ready or not self.events:
+            return
+        try:
+            async with asyncio.timeout(4):
+                async with _conversation_db() as db:
+                    await db.execute("""UPDATE dz_first_party_chat_requests SET progress_events=$3::jsonb
+                        WHERE owner_id=$1 AND request_id=$2 AND status='accepted'""",
+                        self.owner, self.request_id, json.dumps(self.events))
+        except Exception:
+            pass
+
+    async def _periodic(self):
+        while True:
+            await asyncio.sleep(2)
+            await self.flush()
+
+    async def stop(self):
+        if self.task:
+            self.task.cancel()
+            await asyncio.gather(self.task, return_exceptions=True)
+        await self.flush()
+        self.active = False
+
+
 def _ledger_response(row, fingerprint: str | None = None):
     if fingerprint is not None and row["fingerprint"] != fingerprint:
         raise HTTPException(409, "Request ID is already bound to different input")
@@ -370,7 +447,16 @@ async def request_status(request_id: UUID, request: Request):
             user, request_id)
     if row is None:
         raise HTTPException(404, "Request not found")
-    return _ledger_response(row)
+    result = _ledger_response(row)
+    if _progress_ready:
+        try:
+            async with _conversation_db() as db:
+                raw = await db.fetchval("SELECT progress_events FROM dz_first_party_chat_requests WHERE owner_id=$1 AND request_id=$2",user,request_id)
+            result["progress_events"] = json.loads(raw) if isinstance(raw,str) else raw or []
+            result["progress_available"] = True
+        except Exception:
+            result["progress_available"] = False
+    return result
 
 
 @router.get("/requests/{request_id}/telemetry")
@@ -424,12 +510,15 @@ async def chat_stream(payload: ChatInput, request: Request):
     if payload.request_id is None or not payload.message.strip():
         raise HTTPException(422, "Streaming requires a request ID and message")
     queue = asyncio.Queue(maxsize=256)
+    progress = ExecutionProgress(user, payload.request_id)
     def emit(event):
+        progress.record(event)
         # A disconnected or slow consumer must never block agent execution.
         try:
             queue.put_nowait(event)
         except asyncio.QueueFull:
             pass
+    emit.progress = progress
     def encode(event):
         return "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
     seen_artifacts = set()
@@ -563,6 +652,9 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
                 return saved["response"]
             raise HTTPException(409, detail={"message": "Request already accepted; check request status before sending again",
                                             "code": "REQUEST_ALREADY_ACCEPTED", **saved})
+    progress = getattr(emit, "progress", None)
+    if isinstance(progress, ExecutionProgress):
+        progress.begin()
     # The reservation is committed before execution. A process loss between
     # external side effects and result persistence remains uncertain, never
     # automatically replayed. This is not an exactly-once tool guarantee.
@@ -572,6 +664,9 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
         else:
             result = await (_execute_chat(payload, request, user, conversation_id, emit) if emit is not None else _execute_chat(payload, request, user, conversation_id))
         result["request_id"] = str(request_id)
+        if isinstance(progress, ExecutionProgress):
+            await progress.stop()
+            result["progress_events"] = progress.events
         async with _conversation_db() as db:
             await db.execute(
                 """UPDATE dz_first_party_chat_requests SET status='completed',
@@ -580,6 +675,8 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
                 user, request_id, json.dumps(result))
         return result
     except BaseException:
+        if isinstance(progress, ExecutionProgress) and progress.active:
+            await progress.stop()
         # Best-effort uncertainty marker; if storage is unavailable the durable
         # accepted record still blocks duplicate execution.
         try:
