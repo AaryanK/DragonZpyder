@@ -379,9 +379,21 @@ async def fetch_source(url: str, *, resolver=None, client=None) -> dict:
             await client.aclose()
 
 
-def scoped_research_tools():
+def explicit_source_urls(prompt):
+    """Grant only bounded HTTPS URLs in an explicit user retrieval request."""
+    if not isinstance(prompt,str) or not re.match(r"^\s*(?:please\s+)?(?:retrieve|read|fetch|open|visit)\b",prompt,re.I):
+        return ()
+    urls=[]
+    for value in re.findall(r"https?://[^\s<>\x60\"']+",prompt[:16000])[:20]:
+        url=value.rstrip(".,;:!?)]}")
+        if safe_source_url(url) and url not in urls:
+            urls.append(url)
+    return tuple(urls)
+
+
+def scoped_research_tools(*, explicit_urls=()):
     """Per-graph source grants, automatic reads, and shared bounded cache."""
-    allowed=set()
+    allowed={url for url in tuple(explicit_urls)[:20] if safe_source_url(url)}
     attempts={}
     lock=asyncio.Lock()
     slots=asyncio.Semaphore(3)
@@ -440,7 +452,7 @@ def scoped_research_tools():
 
     @tool("web_fetch")
     async def fetch(url: str) -> str:
-        """Read detailed text of an exact search-returned source. Reuse cached bytes and digest; never re-fetch an already attempted URL."""
+        """Read detailed text of an exact search-returned or explicitly user-requested source. Reuse cached bytes and digest; never re-fetch an already attempted URL."""
         report=await read_granted(url)
         return json.dumps(report,ensure_ascii=False,separators=(",",":"))
     return [search,fetch]
