@@ -56,6 +56,10 @@ public final class ApiRoutePolicyTest {
         require(ApiRoutePolicy.route(true,detail+"?x=1")==null);
         require(ApiRoutePolicy.route(false,detail)==null);
         require(!ApiRoutePolicy.nativePreauth(true,detail));
+        String voice="/dz/v2/personal/voice/sessions/00000000-0000-0000-0000-000000000001";
+        for(String op:new String[]{"/turn","/dictate","/end"}){require((voice+op).equals(ApiRoutePolicy.route(true,voice+op)));require(ApiRoutePolicy.route(false,voice+op)==null);}
+        require(ApiRoutePolicy.route(true,voice+"/dictate?owner=other")==null);
+        require(ApiRoutePolicy.route(true,voice+"/unknown")==null);
         System.out.println("Identity route contract passed");
     }
 }
