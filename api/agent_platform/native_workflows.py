@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime,timedelta,timezone
+from contextlib import asynccontextmanager
 import hashlib
 import hmac
 import json
@@ -636,7 +637,9 @@ def make_native_workflow_task(hatchet):
                 if response.status_code!=200 or len(response.content)>16000:
                     raise RuntimeError("Workflow wake outcome unavailable")
                 result=response.json()
-                if result.get("state")!="active":
+                if result.get("state")!="active" or result.get("reason")=="sandbox_capacity_wait":
+                    # The persisted wait marker is picked up by Hatchet maintenance.
+                    # Do not hold an execution slot or replay an in-flight phase.
                     return result
         raise RuntimeError("Workflow exceeded phase bound")
     return run
@@ -662,6 +665,21 @@ async def sandbox_maintenance_batch(db_factory, transport):
     return totals
 
 
+async def claim_capacity_waiters(db_factory):
+    """Lease only due, authorized-origin workflow IDs for existing Hatchet dispatch."""
+    async with db_factory() as db:
+        rows=await db.fetch("""WITH due AS (
+            SELECT goal_id FROM dz_native_workflows WHERE state='active'
+              AND blocked_reason='sandbox_capacity_wait' AND NOT cancel_requested
+              AND capacity_retry_at<=now()
+            ORDER BY capacity_wait_since,goal_id LIMIT 8 FOR UPDATE SKIP LOCKED
+        ) UPDATE dz_native_workflows AS w
+          SET capacity_retry_at=now()+interval '2 minutes',updated_at=now()
+          FROM due WHERE w.goal_id=due.goal_id
+          RETURNING w.goal_id""")
+    return [str(row["goal_id"]) for row in rows]
+
+
 def make_sandbox_maintenance_task(hatchet):
     """Operator-owned Hatchet cron, not a user goal or another scheduler."""
     @hatchet.task(name="dragonzpyder-sandbox-maintenance",
@@ -675,7 +693,24 @@ def make_sandbox_maintenance_task(hatchet):
             response=await http.post(endpoint,json={},headers={"Authorization":"Bearer "+token},timeout=100)
             if response.status_code!=200 or len(response.content)>4000:
                 raise RuntimeError("Sandbox maintenance outcome unavailable")
-            return response.json()
+            result=response.json()
+        # Hatchet owns dispatch; PostgreSQL carries only a bounded retry lease.
+        goal_ids=result.pop("wake_goal_ids",[])
+        if not isinstance(goal_ids,list) or len(goal_ids)>8:
+            raise RuntimeError("Invalid maintenance dispatch receipt")
+        task=make_native_workflow_task(hatchet)
+        scheduled=0
+        for goal_id in goal_ids:
+            try:
+                await task.aio_schedule(run_at=datetime.now(timezone.utc)+timedelta(seconds=1),
+                                        input=WorkflowWake(goal_id=UUID(goal_id)))
+                scheduled+=1
+            except Exception:
+                # A lost scheduling response leaves the DB retry lease intact.
+                # The next periodic wake can retry; phase claims prevent replay.
+                log.warning("DZ_SANDBOX_WAIT_DISPATCH_UNCONFIRMED")
+        result["scheduled"]=scheduled
+        return result
     return run
 
 
@@ -688,9 +723,14 @@ async def sandbox_maintenance(payload:SandboxMaintenanceInput,request:Request):
         raise HTTPException(403,"Dedicated workflow worker required")
     from .computer import ScopedComputerTransport
     try:
-        return await asyncio.wait_for(
-            sandbox_maintenance_batch(_conversation_db,ScopedComputerTransport.from_environment()),
-            timeout=90)
+        from .computer_admission import release_stale_undispatched
+        async def maintain():
+            released=await release_stale_undispatched(_conversation_db)
+            result=await sandbox_maintenance_batch(_conversation_db,ScopedComputerTransport.from_environment())
+            result["released_undispatched"]=released
+            result["wake_goal_ids"]=await claim_capacity_waiters(_conversation_db)
+            return result
+        return await asyncio.wait_for(maintain(),timeout=90)
     except TimeoutError:
         raise HTTPException(503,"Sandbox maintenance deadline reached") from None
 
@@ -877,11 +917,53 @@ async def execute_phase(goal_id,app_state):
                         if allocation and allocation["state"]!="destroyed":
                             return await stop("computer_cleanup_unconfirmed","uncertain")
                 else:
-                    # Commit in-flight fence before any model/tool execution.
-                    claimed=await db.fetchval("""UPDATE dz_native_workflows SET state='inflight',updated_at=now()
-                        WHERE goal_id=$1 AND state='active' AND next_sequence=$2 AND NOT cancel_requested
-                        RETURNING goal_id""",goal_id,seq)
-                    if claimed!=goal_id:return await stop("phase_claim_lost")
+                    # Acquire a sandbox reservation and the phase fence in ONE
+                    # transaction. If capacity is full no model/tool is invoked.
+                    await authorize()
+                    if plan.allow_computer:
+                        if os.getenv("DRAGONZPYDER_NATIVE_DURABLE_COMPUTER_ENABLED")!="1":
+                            return await stop("unattended_computer_not_approved")
+                        from .computer import ScopedComputerTransport,ComputerScope
+                        from .computer_admission import ComputerAdmission,admitted_run,ComputerAdmissionPolicy
+                        from .computer_run import ComputerAdmissionDenied
+                        policy=ComputerAdmissionPolicy.from_environment()
+                        transport=ScopedComputerTransport.from_environment()
+                        @asynccontextmanager
+                        async def claim_db():
+                            yield db
+                        try:
+                            async with db.transaction():
+                                admission=ComputerAdmission(claim_db,scope=ComputerScope("personal",owner,str(run_id)),
+                                                            run_id=run_id,policy=policy)
+                                await admission.reserve()
+                                claimed=await db.fetchval("""UPDATE dz_native_workflows
+                                    SET state='inflight',blocked_reason=NULL,capacity_wait_since=NULL,
+                                        capacity_retry_at=NULL,updated_at=now()
+                                    WHERE goal_id=$1 AND state='active' AND next_sequence=$2 AND NOT cancel_requested
+                                    RETURNING goal_id""",goal_id,seq)
+                                if claimed!=goal_id:raise RuntimeError("Phase claim lost")
+                        except ComputerAdmissionDenied as denied:
+                            transient=denied.code in ("owner_concurrency_exhausted","global_concurrency_exhausted") or (
+                                policy.outstanding_only and denied.code in ("owner_spend_reservation_exhausted","global_spend_reservation_exhausted"))
+                            if not transient:
+                                return await stop("sandbox_"+denied.code)
+                            if row.get("capacity_wait_since") and (datetime.now(timezone.utc)-row["capacity_wait_since"]).total_seconds()>=1800:
+                                return await stop("sandbox_capacity_wait_timeout")
+                            waiting=await db.fetchval("""UPDATE dz_native_workflows SET
+                                blocked_reason='sandbox_capacity_wait',
+                                capacity_wait_since=COALESCE(capacity_wait_since,now()),
+                                capacity_retry_at=now()+interval '1 minute',updated_at=now()
+                                WHERE goal_id=$1 AND state='active' AND next_sequence=$2 AND NOT cancel_requested
+                                RETURNING goal_id""",goal_id,seq)
+                            if waiting!=goal_id:return await stop("phase_claim_lost")
+                            return {"goal_id":str(goal_id),"state":"active","reason":"sandbox_capacity_wait"}
+                        run=admitted_run(db_factory=_conversation_db,owner=owner,run_id=run_id,
+                            policy=policy,transport=transport,authorize=authorize,pre_reserved=True)
+                    else:
+                        claimed=await db.fetchval("""UPDATE dz_native_workflows SET state='inflight',updated_at=now()
+                            WHERE goal_id=$1 AND state='active' AND next_sequence=$2 AND NOT cancel_requested
+                            RETURNING goal_id""",goal_id,seq)
+                        if claimed!=goal_id:return await stop("phase_claim_lost")
                     await authorize()
                     selected=list(dict.fromkeys(attachments))
                     if len(selected)>5:
@@ -898,14 +980,7 @@ async def execute_phase(goal_id,app_state):
                             selected_account_ids=plan.mcp_connection_ids,scheduled=True,authorize=authorize)
                     computer_binding=None
                     if plan.allow_computer:
-                        if os.getenv("DRAGONZPYDER_NATIVE_DURABLE_COMPUTER_ENABLED")!="1":
-                            raise PermissionError("Unattended computer not approved")
-                        from .computer import ScopedComputerTransport
-                        from .computer_admission import admitted_run,ComputerAdmissionPolicy
                         from .computer_artifacts import ComputerArtifacts
-                        policy=ComputerAdmissionPolicy.from_environment()
-                        run=admitted_run(db_factory=_conversation_db,owner=owner,run_id=run_id,
-                            policy=policy,transport=ScopedComputerTransport.from_environment(),authorize=authorize)
                         computer_binding=ComputerArtifacts(run=run,db_factory=_conversation_db,
                             owner=owner,run_id=run_id,allowed_ids=selected)
                     agent=build_agent(model,runtime._checkpointer,parent_job_id=str(goal_id),

@@ -9,8 +9,9 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 
-from langchain.agents.middleware import before_model, wrap_model_call
+from langchain.agents.middleware import after_model, before_model, wrap_model_call
 from langchain_core.messages import AIMessage
 
 STOP_PREFIX = "DRAGONZPYDER_INCOMPLETE:"
@@ -236,6 +237,57 @@ def compact_research_messages(messages):
                 seen.add(key)
         result.append(message)
     return result
+
+
+def failed_research_finalization(messages: list) -> dict | None:
+    """Reject final factual synthesis when this turn has only rejected searches.
+
+    This is a narrow deterministic negative-evidence guard, not a general
+    factual verifier. Raw retrieval requests remain inspectable.
+    """
+    turn = current_turn_messages(messages)
+    if not turn or getattr(turn[-1], "type", None) != "ai":
+        return None
+    final = turn[-1]
+    if getattr(final, "tool_calls", None):
+        return None
+    user = next((m for m in turn if getattr(m, "type", None) == "human"), None)
+    if user is None or not isinstance(user.content, str):
+        return None
+    if re.search(r"\b(raw search results|raw results|do not summarize)\b", user.content, re.I):
+        return None
+    if not re.search(r"\b(latest|recent|current|today|this week|this month|right now|past \d+ days)\b", user.content, re.I):
+        return None
+    reports = []
+    for msg in turn:
+        if getattr(msg, "type", None) != "tool":
+            continue
+        name = getattr(msg, "name", None)
+        if name not in {"web_search", "web_fetch", "write_todos", "ls", "read_file", "glob", "grep"}:
+            # Other tools may have supplied independent evidence.
+            return None
+        if name == "web_fetch":
+            return None
+        if name == "web_search":
+            try:
+                data = json.loads(msg.content)
+            except (TypeError, ValueError):
+                continue
+            if isinstance(data, dict):
+                reports.append(data)
+    if not reports or not all(r.get("evidence_status") == "insufficient" or r.get("error")
+                              for r in reports):
+        return None
+    replacement = final.model_copy(update={"content":
+        "I searched for current information, but the retrieved sources were irrelevant or unavailable. "
+        "I cannot verify the requested current facts from this search, so I will not present older information as current. "
+        "The research is incomplete."})
+    return {"messages": [replacement]}
+
+
+@after_model
+def reject_unsupported_research(state, runtime):
+    return failed_research_finalization(state.get("messages", []))
 
 
 def compact_model_history(messages, *, target_count=160, target_chars=85000):

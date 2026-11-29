@@ -1,4 +1,9 @@
 # web/frontend/src
+## Multilingual acceptance lab
+
+Select Multilingual (all capabilities) and All languages, then 120 cases for one case in each of the 15 language/input profiles × eight capability families. Select a specific language and eight cases for a focused pass. Use 240 multilingual cases to exercise both simple and complex routing per profile. Unicode exact-text files are byte-verified; structural document receipts do not establish visual script rendering or response fluency. Research direct-source evidence depends on the acceptance repair. All requests retain existing paid-run confirmation and account storage limits.
+
+
 
 ## 2026-11-29 — Acceptance lab V2
 

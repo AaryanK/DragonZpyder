@@ -273,7 +273,7 @@ def test_source_grants_are_run_scoped_and_single_attempt(monkeypatch):
     monkeypatch.setenv("DRAGONZPYDER_AGENT_WEB_FETCH_ENABLED","1")
     url="https://example.org/article"
     calls=[]
-    async def search(query,**kwargs):return {"results":[{"url":url,"title":"Synthetic"}]}
+    async def search(query,**kwargs):return {"results":[{"url":url,"title":"Synthetic source"}]}
     async def fetch(value):calls.append(value);return {"ok":True,"url":value,"text":"Synthetic source"}
     monkeypatch.setattr(w,"search_sources",search);monkeypatch.setattr(w,"fetch_source",fetch)
     async def run():
@@ -286,3 +286,56 @@ def test_source_grants_are_run_scoped_and_single_attempt(monkeypatch):
         assert json.loads(await b.ainvoke({"url":url}))["ok"]
         assert calls==[url]
     asyncio.run(run())
+
+
+def test_research_rejects_calendar_and_homepage_noise():
+    from agent_platform.web_research import rank_sources
+    good, bad = rank_sources("November 2026 Google AI model announcement", [
+        {"url":"https://example.org/november","title":"November holidays","snippet":"30 days"},
+        {"url":"https://blog.google/example","title":"Google announces new AI model","snippet":"Google AI model"},
+    ])
+    assert len(good) == 1 and len(bad) == 1
+    good, bad = rank_sources("latest Nepal India news", [
+        {"url":"https://cnn.com/","title":"Breaking news","snippet":"Latest news"},
+        {"url":"https://example.org/nepal-india","title":"Nepal India relations","snippet":"Nepal India"},
+    ])
+    assert len(good) == 1 and len(bad) == 1
+
+
+def test_research_retries_and_reports_engine_errors(monkeypatch):
+    from agent_platform import web_research as w
+    calls = []
+    async def search(query, **kwargs):
+        calls.append(query)
+        return {"results":[{"url":"https://example.org/november","title":"November calendar"}],
+                "upstream_errors":[["brave","rate limited"]]}
+    monkeypatch.setattr(w,"search_sources",search)
+    monkeypatch.delenv("DRAGONZPYDER_BRAVE_SEARCH_API_KEY",raising=False)
+    monkeypatch.delenv("DRAGONZPYDER_SEARXNG_ORIGIN",raising=False)
+    report = asyncio.run(w.research_sources("latest Google Gemini news",provider="searxng",limit=5))
+    assert report["evidence_status"] == "insufficient"
+    assert report["results"] == [] and len(calls) == 3
+    assert report["search_attempts"][0]["upstream_errors"] == [["brave","rate limited"]]
+
+
+def test_failed_search_cannot_finalize_as_current_fact():
+    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+    from agent_platform.progress_guard import failed_research_finalization
+    messages = [HumanMessage(content="What is the latest Gemini model?"),
+                ToolMessage(content=json.dumps({"evidence_status":"insufficient"}),
+                            name="web_search",tool_call_id="search-1"),
+                AIMessage(content="The latest is Gemini 2.0.",id="final")]
+    result = failed_research_finalization(messages)
+    assert result["messages"][0].id == "final"
+    assert "cannot verify" in result["messages"][0].content
+    messages[0] = HumanMessage(content="Return raw search results for latest Gemini.")
+    assert failed_research_finalization(messages) is None
+
+
+def test_noisy_entity_spelling_is_normalized_for_search_only():
+    from agent_platform.web_research import normalized_search_spelling, research_variants
+    original = r"ba\en and m0di meeting"
+    assert normalized_search_spelling(original) == "balen and modi meeting"
+    assert normalized_search_spelling("ba|en ra m0di") == "balen ra modi"
+    assert normalized_search_spelling("Gemini 2.0 in 2026") == "Gemini 2.0 in 2026"
+    assert research_variants(original)[0] == original

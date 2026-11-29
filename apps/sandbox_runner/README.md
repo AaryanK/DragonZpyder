@@ -11,6 +11,10 @@ Source migration from Operly's apps/sandbox_runner, adapted to DragonZpyder's sc
 - ComputerRun lazily allocates once, serializes calls, enforces a finite run call/deadline grant and explicitly destroys known sessions. Ambiguous operations block further execution; a lost allocation can remain until provider TTL. A signed destroy response is required for a cleanup claim.
 - Native tools expose shell/Python/file list/read/write/search and preserve bounded outputs. Files are task-VM data, not user-downloadable artifacts or durable storage.
 
+## File processing image
+
+The coding template includes local English Tesseract OCR alongside PyMuPDF and Poppler. OCR is scoped to rendered pages and remains bounded by existing process and VM deadlines. No automatic network access, macro execution or archive extraction is introduced. Rebuilt template availability must be verified before claiming live OCR.
+
 ## Configuration (not applied by this PR)
 
 Runner: DRAGONZPYDER_RUNNER_TOKEN, DRAGONZPYDER_RUNNER_SIGNING_KEY (different), RAILWAY_ENVIRONMENT_ID, Railway SDK authentication. Control plane: DRAGONZPYDER_COMPUTER_RUNNER_URL, DRAGONZPYDER_COMPUTER_RUNNER_TOKEN, DRAGONZPYDER_COMPUTER_RUNNER_SIGNING_KEY. Use private networking and new service secrets. Do not share Operly's credentials. Configure one replica and monitor actual template/VM readiness.
@@ -59,3 +63,7 @@ The API admission ledger can claim one stale allocation atomically; global press
 ## P0 shared coordination candidate — 2026-11-29
 
 `DRAGONZPYDER_RUNNER_COORDINATION_DSN` selects a dedicated private PostgreSQL database/role for runner-only nonce and operation tables. The role needs table/index creation rights within that dedicated database; do not reuse broad application or admin credentials. Start one replica, verify `/health` reports `coordination: postgres`, test across process restarts and exact-scope destruction readback before scaling. Configured database errors fail closed; absence of the DSN retains the original one-replica mode. All replicas must share the same ledger; a mixed rollout is not safe for scaling. Persistent create claims and destruction receipts are retained; no automatic uncertain execution replay, no provider-level fencing guarantee, and no periodic cleanup or durable queue yet. CI tests use disposable PostgreSQL without VM creation. Live qualification pending.
+
+## Production coordination verification — 2026-11-29
+
+PR #228 deployed commit 92c6bcac1f1967f22a545f5366cddfc6adc28486. Railway runner deployment 945161ee-91a3-4107-962c-e2c7428a30e2 initialized the dedicated coordination database, warmed its template and passed health. Private acceptance deployment 9f45e377-a69a-4ea6-b321-5d97d0d5cfc9 verified 1,000/1,000 signed nonmutating control-plane requests at concurrency 20 (9.220s), 1 accepted and 15 rejected repeated nonces, one VM allocation, Python output 42, duplicate scope rejection, cross-scope denial, confirmed destruction and persistent receipt readback. Two-replica runner deployment b2ea3dc9-03d1-45fa-bc6c-2c373b922d30 passed both healthchecks. Repeat probe 389e63e5-27e1-4808-86f8-ee80c2a97608 passed 1,000/1,000 at concurrency 20 (9.831s) and identical VM checks. These are control-plane tests, not 1,000 concurrent full agents or proof of distribution across both replicas. Hatchet maintenance ran at 14:52 UTC. Actual provider quota discovery and sustained end-to-end task load remain unverified.

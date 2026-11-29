@@ -45,7 +45,7 @@ function computerTemplate() {
     .withPackages(
       "bash", "build-essential", "ca-certificates", "chromium", "curl", "ffmpeg", "file", "git",
       "libseccomp2", "jq", "nodejs", "npm", "poppler-utils", "procps", "python3", "python3-pip",
-      "python3-venv", "ripgrep", "unzip", "wget", "zip",
+      "python3-venv", "ripgrep", "tesseract-ocr", "tesseract-ocr-eng", "unzip", "wget", "zip",
     )
     .run("/usr/bin/python3 -m venv --copies /opt/operly-py")
     .run(

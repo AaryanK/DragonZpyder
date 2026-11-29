@@ -48,6 +48,28 @@ missing requirements. Missing outputs prevent completed status. This is not
 general intent recognition or semantic content verification. Callback telemetry
 recognizes actual ToolMessage receipts in native LangGraph Command updates.
 
+## Format-specific processing and scanned PDF pages
+
+The shared harness loads reviewed format procedures for reading, transformation,
+generation and verification. Source-bound VM imports are reused only after a
+confirmed transfer and each parser rechecks the digest. Selected PDF pages can
+be rasterized, optionally transcribed with local English Tesseract, and inspected
+by the same-run metered vision tool. Visual observations and OCR are approximate,
+not semantic correctness or proof of whole-document coverage. The coding template
+must be rebuilt and live-tested; no unsupported format is claimed as complete.
+
+## Unified file processing
+
+Selected binary files remain in the existing authorized isolated computer.
+A fixed processing registry selects bounded page, body block, sheet cell,
+slide, image metadata, ZIP inventory or Parquet schema extraction. Results
+include the exact source digest and location; text extraction is not visual
+verification. Other formats receive explicit processing guidance and use
+the same sandbox tools when supported. No automatic archive extraction,
+macro execution, external link fetching or binary parsing in the API.
+Current upload, compute and output bounds remain unchanged. Live provider
+execution and broader format qualification are not yet established.
+
 ## P2 React V3 integration
 
 Automatic ordinary tool selection is advertised by the first-party status API. The React workspace controller sends the request field only when supported, and the composer retains explicit scheduling consent. The retired imperative controller stays deleted; generated native artifacts retain immutable editor metadata as well as structural quality receipts. No Android build or live qualification is implied.
@@ -351,6 +373,10 @@ When `DRAGONZPYDER_RUNNER_COORDINATION_DSN` points to a dedicated least-privileg
 ### Periodic sandbox maintenance and configurable capacity
 
 Existing Hatchet worker registers a two-minute maintenance task with concurrency one and no automatic retries when native durable workflows are enabled. It uses the existing dedicated worker authorization to call the API, which performs at most four ledger-scoped known-VM cleanup claims within 90 seconds. No arbitrary target or user authorization is accepted; unconfirmed and unknown allocations retain their holds. Configurable global/owner active ceilings remain under the specified provider VM limit minus reserved headroom if configured. Defaults are unchanged. Not a durable allocation waiting queue or measured adaptive capacity; live cron registration and cleanup receipt verification pending.
+
+### Durable computer capacity waiting
+
+For explicit durable workflows, an authorized computer phase atomically reserves a slot and claims the in-flight phase under the same PostgreSQL transaction before inference. Definitive capacity/exposure pressure records active waiting without model calls. Existing Hatchet maintenance leases up to eight due goal IDs and schedules the existing workflow task; a lost schedule response is retried after the lease. Each wake rechecks original authority; a 30-minute continuous wait stops explicitly. Interactive chat retains bounded backpressure and is not silently converted into a durable objective. A dispatch marker is committed before the provider call; periodic maintenance can release old explicitly never-dispatched reservations but not legacy NULL or uncertain operations. Additive schema preparation is bounded and does not alter existing allocation states. Integration and live waiting/restart qualification pending.
 
 
 ## Voice streaming feature branch (unverified)

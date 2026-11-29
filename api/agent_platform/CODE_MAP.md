@@ -103,6 +103,7 @@ Reviewed entries are source-inspected summaries; indexed entries are navigation 
 
 - [adaptive_routing.py](adaptive_routing.py): Conservative fast/default/reasoning selection and sticky escalation after observed failures, through the approved model gateway.
 - [artifact_formats.py](artifact_formats.py): Render bounded PDF, DOCX, XLSX and PPTX outputs from validated structured data.
+- [file_skills.py](file_skills.py): Format-aware read/transform/generate/verify procedures and trusted fixed isolated parser programs; source-located extraction, PDF page rendering and OCR.
 - [artifact_http.py](artifact_http.py): Authenticated owner-scoped upload, list, download and deletion; only committed artifacts visible.
 - [artifact_object_store.py](artifact_object_store.py): Private encrypted S3-compatible bytes, conditional immutable writes and bounded reads.
 - [artifacts.py](artifacts.py): Owner-bound encrypted metadata/bytes, quotas, pending reconciliation, independent readback and idempotent publication.
@@ -152,3 +153,5 @@ Native personal memory: `memory.py` provides exact, explicitly entered PostgreSQ
 `computer_admission.py` owns PostgreSQL admission plus atomic, timestamp-fenced stale allocation reconciliation; `computer_run.py` selects global or owner recovery on definitive admission pressure. Provider cleanup requires original scope and a confirmed receipt; no release on ambiguous outcomes. Live qualification pending.
 
 The existing native workflow worker registers periodic sandbox maintenance; `computer_admission.py` provides bounded original-scope cleanup and configured provider headroom. No new queue or scheduler. Live qualification pending.
+
+Explicit durable computer phases reserve before inference and persist capacity-wait markers for Hatchet maintenance re-dispatch. The admission ledger marks provider dispatch before creation; old never-dispatched reservations are reclaimed without assuming unknown outcomes. See implementation flow and migration guides.

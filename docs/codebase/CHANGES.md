@@ -1,5 +1,80 @@
 # Codebase change records
 
+## 2026-11-29 — Combined acceptance integration
+
+- `web/frontend/src/openrouter-voice.js`: Stop capture after definitive transcription quota/rate-limit rejection; retain recoverable listening for other confirmed not-submitted errors and existing receipt reconciliation for uncertain turns. Preserve the existing audio lifecycle regression rather than disabling it.
+- `web/frontend/src/admin.jsx`: Reconcile multilingual decision labels with existing oracle; verify actual isolated binary inspection receipts and direct research tool invocation, remove duplicate assertions.
+
+## 2026-11-29 — Research evidence remediation
+
+- `api/tests/test_harness_tool_acceptance.py`: Make the source-grant fixture match its search topic; retain original readback and tool authorization assertions.
+
+Noisy Romanized input receives contextual spelling guidance and search-only spelling candidates, with regression coverage; original user text remains intact.
+
+- `api/agent_platform/harness.py`: Inject authoritative UTC date and install a bounded negative-evidence finalization guard for supervisor and research specialist.
+- `api/agent_platform/progress_guard.py`: Replace unsupported current-event synthesis after exclusively failed direct search receipts; preserve raw diagnostic requests and avoid claiming this is a general fact verifier.
+- `api/agent_platform/web_research.py`: Screen candidates for lexical topic overlap, retain provider/date/engine error metadata, use bounded query and provider fallback including news category, and extract publication metadata from source pages.
+- `api/tests/test_agent_web_monitor.py`: Cover irrelevant calendar and homepage results, fallback diagnostics and negative-evidence finalization.
+
+Live search-engine availability, semantic factual verification, and production end-to-end acceptance remain separate checks.
+
+## 2026-11-29 — Durable sandbox capacity waiting and predispatch fencing
+
+- `api/agent_platform/computer_admission.py`: Persist provider dispatch fence; release only explicitly never-dispatched old reservations; prepare additive columns on existing tables under bounded startup transaction. Unknown historical rows retain holds.
+- `api/agent_platform/computer_run.py`: Accept trusted pre-reserved run, persist dispatch fence before remote creation, avoid duplicate reservation, release unused pre-reservation on close.
+- `api/agent_platform/native_workflows.py`: Atomically claim authorized computer phase plus reservation before inference; record capacity wait on definitive transient denial; Hatchet maintenance leases and schedules due workflow wakes; bound continuous waiting to 30 minutes and recheck authority before each phase. No replay of uncertain execution.
+- `api/agent_platform/migrations/20261126_computer_admission.sql`: Add nullable dispatch_started marker; legacy NULL is not evidence of non-dispatch.
+- `api/agent_platform/migrations/20261126_native_workflows.sql`: Add capacity wait and retry timestamps/index.
+- `api/main.py`: Invoke bounded additive sandbox schema preparation during startup.
+- `api/tests/test_native_harness_extensions.py`: Test pre-reservation and provider fence ordering.
+- `api/tests/test_shared_artifacts_postgres.py`: Test stale never-dispatched release while preserving known/unknown dispatch holds.
+- `api/tests/test_native_workflows_postgres.py`: Test exclusive bounded retry leases on disposable PostgreSQL.
+
+## 2026-11-29 — Format-specific procedures and scanned PDF processing
+
+- `api/agent_platform/file_skills.py`: Add read/transform/generate/verify procedures; fixed digest-bound PDF page rasterization and bounded English OCR.
+- `api/agent_platform/computer_artifacts.py`: Reuse verified run-local imports with source digest checks, expose page rendering/OCR and optional same-run vision with image integrity evidence.
+- `api/agent_platform/harness.py`: Discover format skills and scoped PDF visual reading; preserve existing media denial suppression.
+- `apps/sandbox_runner/server.mjs`: Include local English Tesseract in the coding template.
+- `api/tests/test_shared_artifacts.py`: Validate skill selection, fixed parser arguments and rendered page identity when PyMuPDF is installed.
+- `apps/sandbox_runner/README.md`: Document OCR package and live acceptance limits.
+- `docs/codebase/FILE_INDEX.md`: Update source descriptions.
+- `docs/codebase/IMPLEMENTATION.md`: Document format skills and PDF coverage limitations.
+- `api/agent_platform/CODE_MAP.md`: Update file processing map.
+
+Live template rebuild, OCR accuracy, vision provider receipt, and full-document coverage require acceptance testing.
+
+
+## 2026-11-29 — Unified file processing and generation skill foundation
+
+- `api/agent_platform/file_skills.py`: Reviewed format profiles for common text, document, media, archive and data formats; fixed bounded parser program for selected PDFs, Office, images, ZIP inventories and Parquet schemas; no untrusted binary parsing in API.
+- `api/agent_platform/artifacts.py`: Return format-aware processing guidance on attachment inspection and honest unsupported-format status.
+- `api/agent_platform/computer_artifacts.py`: Bind owner-selected attachment inspection to the existing metered computer, verified import and exact source identity; return bounded page/slide/sheet/block metadata and extraction limitations.
+- `api/agent_platform/harness.py`: Discover and use scoped format-aware processing for reading, analysis and generation; do not claim unread content.
+- `api/tests/test_shared_artifacts.py`: Test document block and workbook extraction, source identity, coordinate fidelity and path validation.
+- `docs/codebase/FILE_INDEX.md`: Index file skill and inspection source.
+- `docs/codebase/IMPLEMENTATION.md`: Document supported inspection and limitations.
+- `api/agent_platform/CODE_MAP.md`: Map file skill registry.
+
+
+## 2026-11-29 — Multilingual harness acceptance
+
+- `web/frontend/src/admin.jsx`: Add 1,600 localized execution fixtures across eight capability families and fifteen language/input profiles, including native scripts, romanized Nepali/Hindi/Punjabi, code-switching and noisy English. Add language/category filters, distribution and export labels. Use canonical authenticated execution, existing workflow receipts, randomized upload inspection, named exact UTF-8 downloads, real model telemetry and structural document checks. Research requires request-scoped direct-source hashes from the separate acceptance repair; missing evidence fails. First 120 multilingual cases cover all 120 language-family combinations; 240 cover both greeting and complex routing per language. No automatic language-quality claim, no expanded execution permissions, no paid test dispatched. Corpus generation checked for 7,600 unique IDs, 1,600 multilingual rows, complete first-120 coverage, no unresolved placeholders or fixture metadata leakage into API payloads.
+
+
+
+## 2026-11-29 — Acceptance evidence and authoring contract repair
+
+- `web/frontend/src/admin.jsx`: Match unique hidden UUIDs regardless of prose wrapper; require exact direct source hash and citation, native PDF table receipt and labeled Jev candidate.
+- `api/agent_platform/execution_contract.py`: Recognize compound create/deliver and inline named output lists; derive bounded explicit structural obligations.
+- `api/agent_platform/first_party_chat.py`: Refuse completed status for missing native structural evidence; return request-scoped direct source and shadow proposal evidence.
+- `api/agent_platform/run_telemetry.py`: Compare explicit HTTPS URL hashes with actual direct-read receipts; no retrieved text exported.
+- `api/agent_platform/decision_routing.py`: Clarify reviewed descriptor semantics and record bounded proposed route and margin without weakening thresholds or applying decisions.
+- `api/tests/test_decision_routing.py`: Regress compound authoring routing, missing structural evidence and abstained proposal diagnostics.
+- `api/tests/test_native_harness_extensions.py`: Regress exact source hash verification versus snippet-only evidence.
+
+
+
 ## 2026-11-29 — Unified voice streaming and native client integration
 
 - `android/app/src/main/java/xyz/dragonzpyder/android/MainActivity.java`: Binds native voice to active conversation and selected MCP accounts; inserts canonical chat receipts into the native message view.
