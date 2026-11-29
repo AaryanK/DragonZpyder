@@ -514,3 +514,26 @@ test("React account session connectivity error never exposes sign-in or settings
   await expect(page.locator("#profile-panel")).toBeHidden();
   await expect(page).toHaveURL(/\/account$/);
 });
+
+
+test("native React transcript clears selection and does not retain another chat's artifacts",async({page})=>{
+  const a="00000000-0000-4000-8000-000000000101",b="00000000-0000-4000-8000-000000000102",file="00000000-0000-4000-8000-000000000103";
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Test"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:a,title:"First conversation"},{id:b,title:"Second conversation"}]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/conversations/"+a+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"First answer"}],artifacts:[{id:file,filename:"first.pdf",size:100}]}}));
+  await page.route("**/dz/v2/personal/conversations/"+b+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"Second answer"}],artifacts:[]}}));
+  await page.goto("/app");
+  await expect(page.getByText("First answer",{exact:true})).toBeVisible();
+  await expect(page.getByRole("link",{name:"Download first.pdf"})).toBeVisible();
+  await page.getByRole("button",{name:"Second conversation",exact:true}).click();
+  await expect(page.getByText("Second answer",{exact:true})).toBeVisible();
+  await expect(page.getByText("First answer",{exact:true})).toHaveCount(0);
+  await expect(page.getByRole("link",{name:"Download first.pdf"})).toHaveCount(0);
+  await page.locator("#new-chat").click();
+  await expect(page.locator("#messages .message")).toHaveCount(0);
+  await expect(page.getByRole("heading",{name:"What shall we work on?"})).toBeVisible();
+});
