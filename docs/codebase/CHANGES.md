@@ -1,5 +1,19 @@
 # Codebase change records
 
+## 2026-11-29 — V3 structured editors, revisions, navigation and Android repair
+
+- `api/agent_platform/first_party_chat.py`: Add optional editor metadata columns to the existing artifact schema through bounded startup preparation; no role escalation.
+- `api/agent_platform/artifacts.py`: Seal retained document specifications with AES-GCM, separate purpose-specific AAD bound to owner, artifact identity and digest; persist editor metadata only after file integrity readback. Existing binaries without retained source are not retrospectively editable.
+- `api/agent_platform/artifact_http.py`: Add owner-scoped source retrieval and bounded revision creation. Re-render supported PDF/DOCX/XLSX/PPTX source or UTF-8 text into a distinct file, verify bytes and link to parent. Preserve original artifact. Inventory projects metadata without reading ciphertext. Older deployments may lack the additive editor schema.
+- `api/tests/test_shared_artifacts.py`: Assert encrypted source isolation by owner, ID and digest; validate actual rendered binary formats.
+- `web/main.py`: Bound revision proxy body and return branded HTML 404 for browser navigation, retaining JSON errors for API/asset requests.
+- `web/frontend/src/NativeMcpCenter.jsx`: Introduce structured paragraph, spreadsheet-cell/formula and slide editors; preserve source and publish immutable linked revisions. No arbitrary binary parser or layout-preserving editor for externally uploaded files.
+- `web/frontend/src/workspace-center.css`: Style document editing fields, bounded grid and responsive slides in existing theme.
+- `web/frontend/tests/native-routing.spec.js`: Exercise source-backed document editing, authenticated revision request, original retention and parent linkage.
+- `android/app/src/main/java/xyz/dragonzpyder/android/DragonApi.java`: Expose existing file transfer methods and class publicly for Kotlin interop after APK and benchmark compilation reported unresolved references. Fresh Android CI required.
+
+Verification: regression fixtures added; CI, production schema and live UI acceptance pending. Querypedia reader remediation is tracked separately in AaryanK/querypedia PR #2. Full React ownership, offline push notifications, complete administration and settings redesign, arbitrary existing Office/PDF editing, and native device parity remain outstanding.
+
 ## 2026-11-29 — V3 binary source revisions and Android compilation correction
 
 - `api/agent_platform/artifact_http.py`: Owner-authorized editor source retrieval and immutable revision publication, bounded request size, original readback and new digest checks; list lineage metadata when available. Linkage failures remain explicit.
