@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-11-29 — V3 binary source revisions and Android compilation correction
+
+- `api/agent_platform/artifact_http.py`: Owner-authorized editor source retrieval and immutable revision publication, bounded request size, original readback and new digest checks; list lineage metadata when available. Linkage failures remain explicit.
+- `api/agent_platform/artifacts.py`: Encrypt structured generation source and bind it to owner, artifact identity and digest; preserve revision parent metadata using existing storage.
+- `web/frontend/src/workspace-center.css`: Style source-based document and spreadsheet editor controls and revision display using existing workspace tokens.
+- `web/main.py`: Retain first-party proxy routing for editor/revision operations and return branded HTML for public missing pages.
+- `android/app/src/main/java/xyz/dragonzpyder/android/DragonApi.java`: Close conversation history branch outside a line comment; public upload and digest-verified download methods must be visible to Kotlin. Prior APK and benchmark Kotlin compilation failed on both references. Fresh CI required.
+
 ## 2026-11-29 — V3 durable progress, scheduler metadata, native activity and file copies
 
 - `api/agent_platform/first_party_chat.py`: Bind a 512-event sequence to an accepted owner/request ledger row, periodically persist the public projection, flush before terminal settlement and expose it on authenticated status readback. Project only the current turn's explicit Deep Agents task plan after its planning tool returns; reported plan completion is not independent verification. Commit bounded artifact integrity readback before settlement. Optional startup DDL adds progress and scheduler metadata without changing execution admission; missing storage degrades replay or schedule display, not chat.
