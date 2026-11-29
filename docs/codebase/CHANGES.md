@@ -1,5 +1,11 @@
 # Codebase change records
 
+## 2026-11-29 — Acceptance recovery
+
+- Runner: defer web-only dependency imports for offline execution, emit bounded isolation failure stage codes, and return a signed cleanup confirmation only after failed allocation destruction. API consumes that receipt to avoid an indefinite active hold; daily exposure remains reserved for reconciliation. Keep network isolation and seccomp fail-closed.
+- API: eight production provider slots, bounded 300/360-second personal execution deadlines, matching computer lease deadline, failed tool names, explicit execution-method instructions, and operation-specific media advertisement. No provider credentials or approval checks removed.
+- Web acceptance lab: deterministic replacement prompts, successful/failed tool requirements, exact numerical markers and authenticated artifact bytes/hash readback. Spreadsheet/media checks establish integrity/type only, not semantic correctness. Live acceptance and media provisioning remain pending.
+
 ## 2026-11-29 — Balanced acceptance batches
 
 - `web/frontend/src/admin.jsx`: Interleave the 12 test families before taking the selected batch, preserve single-category ordering and display planned category counts before dispatch. No paid requests executed as part of this change.
