@@ -22,6 +22,11 @@ class DesignContractTest {
             assertTrue("control contrast",contrast(t.outline,t.surface)>=3f)
         }
     }
+    @Test fun workflowStatesDoNotImplyUnverifiedExecution(){
+        assertEquals("In flight (last recorded)",NativeChatView.WorkInventory.stateLabel("inflight"))
+        assertEquals("Outcome unconfirmed",NativeChatView.WorkInventory.stateLabel("uncertain"))
+        assertEquals("Completed",NativeChatView.WorkInventory.stateLabel("completed"))
+    }
     @Test fun sizingContract(){
         assertTrue(DragonSizes.touch.value>=48)
         assertTrue(DragonSizes.icon.value>=24)

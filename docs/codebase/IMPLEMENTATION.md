@@ -195,3 +195,5 @@ Conversation history filters intermediate AI tool-call messages and reads ready 
 Native workflows are listed from the existing owner-scoped durable workflow table through GET `/v2/personal/workflows`; `NativeGoals.jsx` reads this and the existing detail/cancel routes, retaining legacy goal management separately. Exact future wake timestamps remain unavailable. No second scheduler introduced.
 
 The native Library uses GET `/v2/personal/files` with the existing authenticated download path. It does not expose inline active content or create another storage system. Settings use a separate signed-in layout width.
+
+Android V3 consumes the same owner-scoped workflow list/detail/cancel and file metadata as web. The native Compose inventory uses persisted states and phase counts rather than inferred wakes; the Java host still mediates authenticated API calls and platform file saving. No voice transport or orb changes.

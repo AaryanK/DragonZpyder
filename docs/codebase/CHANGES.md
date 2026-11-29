@@ -632,3 +632,14 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `web/frontend/src/workspace-center.css`: Refines capability center typography, progress, file filters and touch targets. CI and rendered verification pending.
 - `web/account.css`: Removes auth-width constraints from signed-in settings and improves form readability; authentication dimensions remain unchanged. CI and rendered verification pending.
 - `web/frontend/tests/native-routing.spec.js`: Adds library filtering and download-route browser regression. CI and rendered verification pending.
+
+## 2026-11-29 — native V3 parity foundation
+
+- `android/app/src/main/java/xyz/dragonzpyder/android/ApiRoutePolicy.java`: Restricts native workflow list/detail/cancel to explicit authenticated routes. CI and device verification pending.
+- `android/app/src/main/java/xyz/dragonzpyder/android/DragonApi.java`: Preserves conversation history envelope and generated artifact receipts. CI and device verification pending.
+- `android/app/src/main/java/xyz/dragonzpyder/android/MainActivity.java`: Restores nonblank history and outputs; connects native workflow readback, receipt details, cancellation and verified file library with platform save picker. CI and device verification pending.
+- `android/app/src/main/java/xyz/dragonzpyder/android/NativeChatView.kt`: Adds native Compose inventory with search, file filters and recorded workflow progress; keeps voice action independent of draft and preserves orb. CI and device verification pending.
+- `android/app/src/main/java/xyz/dragonzpyder/android/DragonDesignTokens.kt`: Aligns core light/dark colors and DragonZpyder accent with web while retaining contrast-specific control outlines. CI and device verification pending.
+- `android/tests/ApiRoutePolicyTest.java`: Adds route isolation tests for native workflow paths. CI and device verification pending.
+- `android/app/src/androidTest/java/xyz/dragonzpyder/android/NativeNavigationDrawerTest.kt`: Updates drawer navigation regression to Activity and Library. CI and device verification pending.
+- `android/app/src/test/java/xyz/dragonzpyder/android/DesignContractTest.kt`: Checks truthful workflow state labels. CI and device verification pending.
