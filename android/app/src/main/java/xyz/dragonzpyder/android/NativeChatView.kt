@@ -424,12 +424,16 @@ class NativeChatView(context: Context, private val dark: Boolean, private val ac
                                         LinearProgressIndicator(progress={done.toFloat()/total},modifier=Modifier.fillMaxWidth())
                                         Text("$done of $total phases recorded",fontSize=12.sp,color=colors.muted)
                                     }
+                                    if(!item.isNull("scheduled_wake_at"))Text("Recorded wake: "+item.optString("scheduled_wake_at"),fontSize=12.sp,color=colors.muted)
                                     Text(item.optString("updated_at"),fontSize=12.sp,color=colors.muted)
                                 }else{
                                     val bytes=item.optLong("size",-1)
                                     Text((if(item.optString("direction")=="generated")"Generated" else "Uploaded")+(if(bytes>=0)" · $bytes bytes" else ""),fontSize=13.sp,color=colors.muted)
+                                    if(!item.isNull("parent_artifact_id"))Text("Revision · original retained",fontSize=12.sp,color=colors.muted)
+                                    if(item.optBoolean("editable_source"))Text("Structured source available",fontSize=12.sp,color=colors.muted)
+                                    if(!item.isNull("created_at"))Text(item.optString("created_at"),fontSize=12.sp,color=colors.muted)
                                 }
-                                TextButton(onClick={dismissAction();actions.select(if(workflows)item.optString("goal_id") else item.toString())},modifier=Modifier.heightIn(min=DragonSizes.touch)){Text(if(workflows)"Details" else "Save file")}
+                                TextButton(onClick={dismissAction();actions.select(if(workflows)item.optString("goal_id") else item.toString())},modifier=Modifier.heightIn(min=DragonSizes.touch)){Text(if(workflows)"Details" else "Open file")}
                             }
                         }
                     }
