@@ -12,10 +12,11 @@ public final class DragonApi {
     private SessionCookies cookies = new SessionCookies();
     private volatile boolean firstParty=true;
     private volatile boolean modeKnown;
-    private volatile boolean requestLedger,agentStream,voiceEnabled,filesEnabled,goalsEnabled;
+    private volatile boolean requestLedger,agentStream,voiceEnabled,openRouterVoice,filesEnabled,goalsEnabled;
     boolean supportsFiles(){return firstParty&&filesEnabled&&requestLedger;}
     boolean supportsGoals(){return firstParty&&goalsEnabled;}
-    boolean supportsVoice(){return firstParty&&voiceEnabled;}
+    boolean supportsVoice(){return firstParty&&(openRouterVoice||voiceEnabled);}
+    boolean supportsHarnessVoice(){return firstParty&&openRouterVoice;}
     boolean supportsRequestLedger(){return firstParty&&requestLedger;}
     boolean supportsAgentStream(){return supportsRequestLedger()&&agentStream;}
     private String googleState="";
@@ -27,8 +28,8 @@ public final class DragonApi {
         // The public Web gateway forwards /dz/ to the first-party API.
         boolean nativeMode=true;
         if(!modeKnown||nativeMode!=firstParty){cookies.clear();cookies=new SessionCookies(nativeMode);authenticated=false;requestBinding="";bootstrapCsrf="";googleState="";firstParty=nativeMode;}
-        requestLedger=false;agentStream=false;voiceEnabled=false;filesEnabled=false;goalsEnabled=false;
-        if(nativeMode){try{JSONObject capabilities=(JSONObject)request("/dz/v2/personal/status","GET",null,true);requestLedger=capabilities.optBoolean("request_ledger_enabled",false);agentStream=capabilities.optBoolean("agent_stream_enabled",false);voiceEnabled=capabilities.optBoolean("voice_enabled",false);filesEnabled=capabilities.optBoolean("artifacts_enabled",false);goalsEnabled=capabilities.optBoolean("goal_management_enabled",false);}catch(Exception unavailable){/* Keep first-party mode; never downgrade identity. */}}
+        requestLedger=false;agentStream=false;voiceEnabled=false;openRouterVoice=false;filesEnabled=false;goalsEnabled=false;
+        if(nativeMode){try{JSONObject capabilities=(JSONObject)request("/dz/v2/personal/status","GET",null,true);requestLedger=capabilities.optBoolean("request_ledger_enabled",false);agentStream=capabilities.optBoolean("agent_stream_enabled",false);voiceEnabled=capabilities.optBoolean("voice_enabled",false);openRouterVoice=capabilities.optBoolean("openrouter_voice_enabled",false);filesEnabled=capabilities.optBoolean("artifacts_enabled",false);goalsEnabled=capabilities.optBoolean("goal_management_enabled",false);}catch(Exception unavailable){/* Keep first-party mode; never downgrade identity. */}}
         modeKnown=true;
     }
     private void ensureMode() throws Exception {if(!modeKnown)discoverMode();}
@@ -182,6 +183,21 @@ public final class DragonApi {
             byte[] data=boundedBytes(c.getInputStream(),10*1024*1024);
             if(!sha256(data).equals(digest))throw new IOException("Downloaded file integrity mismatch");
             return data;
+        }finally{c.disconnect();}
+    }
+    synchronized byte[] voiceSpeech(String session,String event,int index)throws Exception{
+        if(!authenticated||!supportsHarnessVoice()||!session.matches("[0-9a-f-]{36}")||!event.matches("[0-9a-f-]{36}")||index<0||index>3)throw unsupported();
+        URI uri=ORIGIN.resolve("/dz/v2/personal/voice/sessions/"+session+"/speech/"+event+"/"+index);
+        HttpURLConnection c=(HttpURLConnection)uri.toURL().openConnection();
+        try{
+            c.setInstanceFollowRedirects(false);c.setConnectTimeout(15000);c.setReadTimeout(90000);
+            c.setRequestMethod("POST");c.setDoOutput(true);c.setFixedLengthStreamingMode(2);
+            c.setRequestProperty("Content-Type","application/json");c.setRequestProperty("Accept","audio/mpeg");
+            c.setRequestProperty("Cookie",cookies.header());c.setRequestProperty("Origin",ORIGIN.toString());c.setRequestProperty("X-DZ-CSRF",csrf(ORIGIN));
+            try(OutputStream out=c.getOutputStream()){out.write(new byte[]{123,125});}
+            int status=c.getResponseCode();if(status!=200){if(status==401)clear();throw new ApiError(status,"Voice audio unavailable");}
+            if(c.getContentType()==null||!c.getContentType().startsWith("audio/"))throw new IOException("Invalid voice audio");
+            return boundedBytes(c.getInputStream(),5*1024*1024);
         }finally{c.disconnect();}
     }
     private static byte[] boundedBytes(InputStream stream,int limit) throws IOException {
