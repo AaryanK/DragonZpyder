@@ -803,7 +803,7 @@ These entries reconcile paths added after the documented baseline; Indexed descr
 
 | File | Purpose / navigation | Evidence |
 | --- | --- | --- |
-| [`.github/workflows/scoped-sandbox-runner.yml`](../../.github/workflows/scoped-sandbox-runner.yml) | Check Node runner syntax and scoped protocol tests without allocating live VMs. | Reviewed source; pending integrated validation |
+| [`.github/workflows/scoped-sandbox-runner.yml`](../../.github/workflows/scoped-sandbox-runner.yml) | Check Node runner syntax, scoped protocol and PostgreSQL coordination tests without allocating live VMs. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/adaptive_routing.py`](../../api/agent_platform/adaptive_routing.py) | Conservative fast/default/reasoning selection and sticky escalation after observed failures, through the approved model gateway. One authorized transient model fallback. Sticky fallback. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/artifact_formats.py`](../../api/agent_platform/artifact_formats.py) | Render bounded PDF, DOCX, XLSX and PPTX outputs from validated structured data. Embedded Unicode font, bounded local formulas and cycle checking. Excel precision and blank-cell readback. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/artifact_http.py`](../../api/agent_platform/artifact_http.py) | Authenticated owner-scoped upload, list, download and deletion; only committed artifacts visible. | Reviewed source; pending integrated validation |
@@ -832,12 +832,13 @@ These entries reconcile paths added after the documented baseline; Indexed descr
 | [`api/tests/test_shared_artifacts_postgres.py`](../../api/tests/test_shared_artifacts_postgres.py) | Test real PostgreSQL isolation, immutable publication, object reconciliation and VM admission using simulated external services. Covers concurrent stale allocation claims and retained uncertain holds. | Reviewed source; pending integrated validation |
 | [`apps/sandbox_runner/README.md`](../../apps/sandbox_runner/README.md) | Navigation guide for isolated execution service and its gated protocol. | Reviewed source; pending integrated validation |
 | [`apps/sandbox_runner/computer_tool.py`](../../apps/sandbox_runner/computer_tool.py) | Bound VM shell/Python output, file reads and exports; reject symlink traversal and clean process groups. | Reviewed source; pending integrated validation |
-| [`apps/sandbox_runner/package-lock.json`](../../apps/sandbox_runner/package-lock.json) | Pin sandbox runner SDK and transitive Node dependencies. | Reviewed source; pending integrated validation |
+| [`apps/sandbox_runner/package-lock.json`](../../apps/sandbox_runner/package-lock.json) | Pin sandbox runner SDK, PostgreSQL client and transitive Node dependencies. | Reviewed source; pending integrated validation |
 | [`apps/sandbox_runner/package.json`](../../apps/sandbox_runner/package.json) | Configure scoped runner Node package and tests. | Reviewed source; pending integrated validation |
 | [`apps/sandbox_runner/scope.mjs`](../../apps/sandbox_runner/scope.mjs) | Validate immutable personal/workspace scope, lifetime, operation allowlist and argument bounds. | Reviewed source; pending integrated validation |
-| [`apps/sandbox_runner/scope.test.mjs`](../../apps/sandbox_runner/scope.test.mjs) | Offline scope and protocol rejection fixtures. | Reviewed source; pending integrated validation |
-| [`apps/sandbox_runner/server.mjs`](../../apps/sandbox_runner/server.mjs) | Authenticate signed scoped VM requests, isolate networking, transfer bounded result files and serialize operations. | Reviewed source; pending integrated validation |
-| [`apps/sandbox_runner/server_ready.mjs`](../../apps/sandbox_runner/server_ready.mjs) | Start and warm runner with readiness checks. | Reviewed source; pending integrated validation |
+| [`apps/sandbox_runner/scope.test.mjs`](../../apps/sandbox_runner/scope.test.mjs) | Offline scope/protocol and disposable PostgreSQL multi-client coordination fixtures. | Reviewed source; pending integrated validation |
+| [`apps/sandbox_runner/coordination.mjs`](../../apps/sandbox_runner/coordination.mjs) | Dedicated PostgreSQL replay ledger, persistent scoped operation claims and token-fenced completion. | Reviewed source; CI and live validation pending |
+| [`apps/sandbox_runner/server.mjs`](../../apps/sandbox_runner/server.mjs) | Authenticate signed scoped VM requests, isolate networking, transfer bounded result files and apply shared or single-process coordination. | Reviewed source; pending integrated validation |
+| [`apps/sandbox_runner/server_ready.mjs`](../../apps/sandbox_runner/server_ready.mjs) | Start and warm runner with readiness checks and propagate known allocation cleanup outcomes. | Reviewed source; pending integrated validation |
 | [`apps/README.md`](../../apps/README.md) | Navigation guide for isolated execution service and its gated protocol. | Reviewed source; pending integrated validation |
 
 ## Modular voice additions
