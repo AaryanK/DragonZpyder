@@ -284,6 +284,12 @@ async function start(){
           if(data.type==="transcript"){
             browserEvent("voice-transcript",{text:String(data.text||""),final:data.final===true});
           }
+          if(data.type==="draft_delta"){
+            browserEvent("voice-draft",{eventId:data.event_id,text:String(data.text||""),provisional:true});
+          }
+          if(data.type==="draft_reset"||data.type==="result"||data.type==="uncertain"){
+            browserEvent("voice-draft-reset",{eventId:data.event_id});
+          }
           if(data.type==="uncertain"){row("error-"+data.event_id,"DragonZpyder","Result unconfirmed. Check chat before retrying.");setStatus("Listening","listening");}
           if(data.type==="result"&&!calls.has(data.event_id)){
             calls.add(data.event_id);
