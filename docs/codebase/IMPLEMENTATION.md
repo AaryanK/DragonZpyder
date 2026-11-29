@@ -142,3 +142,8 @@ Expand historic and recent HTTP analytics to selected public services in both Dr
 ### Canonical browser identity entry
 
 `/login` and `/account` use DragonZpyder's first-party identity API regardless of runtime cutover. `web/account.js` no longer invokes legacy Operly credential endpoints. Explicit migration verification and recovery remain separate, gated proof flows, not sign-in alternatives. Existing legacy active chat sessions and server-side compatibility routes remain until independently retired; business workspace links do not grant authorization. Signed-out chat always navigates to `/login`. Native Google signup remains the currently supported creation path. No new feature flag or identity authority changes.
+
+
+## Universal client contract foundation (v1)
+
+The existing Personal status endpoint advertises `client_contract_version: 1` alongside boolean rollout signals. This is capability discovery, not authorization or health proof. Web accepts unversioned legacy responses or v1, ignores non-boolean enablement values, and leaves optional actions disabled for unsupported versions. All execution still uses the canonical authenticated chat/request ledger, existing attachment IDs and explicit per-request grants. Android adoption, shared typed event schema, reconnect/replay, approval and artifact parity require separate implementation and tests. No rollout flags changed.
