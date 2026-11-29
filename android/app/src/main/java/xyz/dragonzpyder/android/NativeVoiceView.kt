@@ -32,6 +32,8 @@ class NativeVoiceView(context:Context, private val callbacks:Actions) {
         fun end()
     }
     var status by mutableStateOf("Connecting…")
+    var harnessMode by mutableStateOf(false)
+    var dictationMode by mutableStateOf(false)
     private var muted by mutableStateOf(false)
     val view=ComposeView(context).apply{
         setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool)
@@ -49,7 +51,7 @@ class NativeVoiceView(context:Context, private val callbacks:Actions) {
                 Row(Modifier.fillMaxWidth().heightIn(min=52.dp),verticalAlignment=Alignment.CenterVertically){
                     Column(Modifier.weight(1f)){
                         Text("DragonZpyder",fontSize=18.sp,fontWeight=FontWeight.SemiBold,color=ink)
-                        Text("Live voice",fontSize=12.sp,color=warm)
+                        Text(if(dictationMode)"Dictation" else "Live voice",fontSize=12.sp,color=warm)
                     }
                     IconButton(onClick=callbacks::end,modifier=Modifier.size(DragonSizes.touch).semantics{contentDescription="Close live voice"}){
                         NavigationGlyph("close",ink,26.dp)
@@ -60,7 +62,7 @@ class NativeVoiceView(context:Context, private val callbacks:Actions) {
                 }
                 Text(if(muted&&!inactive)"Microphone muted" else status,modifier=Modifier.fillMaxWidth().semantics{liveRegion=LiveRegionMode.Polite},color=ink,fontSize=20.sp,textAlign=TextAlign.Center,fontWeight=FontWeight.Medium)
                 Spacer(Modifier.height(8.dp))
-                Text("Audio-only session · no external tool access",fontSize=12.sp,color=Color(0xFFB9B5B0),textAlign=TextAlign.Center)
+                Text(if(dictationMode)"Speech becomes an editable draft" else if(harnessMode)"DragonZpyder agent · spoken responses" else "Audio-only session · no external tool access",fontSize=12.sp,color=Color(0xFFB9B5B0),textAlign=TextAlign.Center)
                 Spacer(Modifier.height(24.dp))
                 Row(Modifier.fillMaxWidth().padding(bottom=12.dp),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){
                     Column(horizontalAlignment=Alignment.CenterHorizontally){
