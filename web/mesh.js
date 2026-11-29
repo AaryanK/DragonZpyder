@@ -1,3 +1,4 @@
+import {workspaceState,setWorkspaceDraft} from "./frontend/src/runtime.jsx";
 import {setTranscriptMesh} from "./frontend/src/PersonalTemplate.jsx";
 import { renderMarkdown } from "./frontend/src/markdown.js";
 import { formatImageWait, formatImageDuration } from "./image-progress.mjs";
@@ -264,11 +265,11 @@ async function loadModels(){
 function clear(){
  payloadHistory=[];assets=[];upload.value="";preview.hidden=true;preview.replaceChildren();
  chat.replaceChildren();chat.classList.remove("active");empty.hidden=false;empty.style.removeProperty("display");
- field.value="";field.dispatchEvent(new Event("input"));note("");
+ setWorkspaceDraft("");note("");
  window.dragonzpyderComposerSync?.();
 }
 function setActive(value,{preserveDraft=false}={}){
- const draft=preserveDraft?field.value:"";
+ const draft=preserveDraft?workspaceState.draft:"";
  if(loading)return;
  enabled=Boolean(value);setTranscriptMesh(enabled);chat.hidden=!enabled;switcher.setAttribute("aria-pressed",String(enabled));switcher.innerHTML=enabled?"<span>✦</span> AI Mesh":"<span>✦</span> Agent";
  controls.hidden=!enabled;
@@ -281,7 +282,7 @@ function setActive(value,{preserveDraft=false}={}){
    // Restore existing Operly history without creating any agent action.
    window.dispatchEvent(new Event("dragonzpyder:mesh-disabled"));
  }
- if(preserveDraft){field.value=draft;field.dispatchEvent(new Event("input"));}
+ if(preserveDraft){setWorkspaceDraft(draft);}
  window.dragonzpyderComposerSync?.();
 }
 async function submit(text){
@@ -295,9 +296,9 @@ async function submit(text){
  if(mode==="image"&&!models.imageEnabled){note("Image generation is disabled until a provider key-level spending cap is configured.",true);return}
  if(mode==="image"&&!confirm("Generate ONE image? OpenRouter may charge your prepaid credits."))return;
  if(mode==="video"&&!confirm("Generate one SHORT video? This may cost more than ordinary chat; do you want to spend credits?"))return;
- loading=true;send.disabled=true;field.disabled=true;note("Working with "+chosen+" …");
+ loading=true;note("Working with "+chosen+" …");
  window.dragonzpyderComposerSync?.();
- field.value="";field.dispatchEvent(new Event("input"));
+ setWorkspaceDraft("");
  const originals=[...assets];
  const userText=prompt||("Attached: "+originals.map(a=>a.name).join(", "));
  const user=append("user",userText+(originals.length?"\nAttached: "+originals.map(a=>a.name).join(", "):""));
@@ -343,7 +344,7 @@ async function submit(text){
   }else if(mode==="transcribe"){
    const result=await fetchMesh("transcribe",{model:chosen,audio:originals.find(a=>a.mime.startsWith("audio/")).data});
    renderMarkdown(answer.value,result.text||"No words detected.");
-   field.value=result.text||"";field.dispatchEvent(new Event("input"));
+   setWorkspaceDraft(result.text||"");
   }else if(mode==="speech"){
    const result=await fetchMesh("speech",{model:chosen,text:prompt});
    answer.value.textContent="Audio ready. Play below.";addMedia(answer,"audio",result.audio);
@@ -373,7 +374,7 @@ async function submit(text){
   note(stopped?"Stopped waiting · provider charges may still apply":(e.message||"Request failed"),!stopped);
  }finally{
   imagePending?.end();
-  loading=false;field.disabled=false;send.disabled=false;
+  loading=false;
   clearAssets();
   window.dragonzpyderComposerSync?.();
   field.focus();requestAnimationFrame(()=>{scroller.scrollTop=scroller.scrollHeight});
