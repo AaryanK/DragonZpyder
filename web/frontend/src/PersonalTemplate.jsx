@@ -1,6 +1,6 @@
 import React from "react";
 import { createPortal } from "react-dom";
-import { createRoot } from "react-dom/client";
+import { renderMarkdown } from "./markdown.js";
 import { CommandPalette, QuickAddMenu, WorkspaceHub, SidebarToggle, ModeSwitchConfirm, useModalFocus } from "./WorkspaceControls.jsx";
 import { WorkspaceCenter } from "./WorkspaceCenter.jsx";
 import { VoiceOrb } from "./VoiceOrb.jsx";
@@ -205,7 +205,7 @@ export function PersonalTemplate() {
             <button className="prompt-chip" data-prompt="Help me turn my notes into a clear draft."><UiIcon name="edit"/>Write something</button>
           </div>
         </section>
-        <section className="messages" id="messages" aria-live="polite"></section>
+        <NativeTranscript/><section className="messages" id="mesh-messages" aria-live="polite" hidden></section>
       </main>
       <button type="button" id="dz-jump-latest" className="dz-jump-latest" aria-label="Jump to latest message" hidden><span aria-hidden="true">↓</span> Latest messages</button>
       <footer className="composer-wrap">
@@ -289,17 +289,13 @@ function ExecutionCard({store}){
     {snapshot.files.map(({info,verified})=><div className="dz-artifact-card" key={info.id}><span className="dz-artifact-kind">{info.filename.split(".").pop().slice(0,5).toUpperCase()}</span><div className="dz-artifact-details"><strong>{info.filename}</strong><small>{fileSize(info.size)} · {verified?"Readback checked":"Readback unconfirmed"}</small></div><a className="dz-artifact-download" href={"/dz/v2/personal/files/"+encodeURIComponent(info.id)} download={info.filename} aria-label={"Download "+info.filename}>Download</a></div>)}
   </section>;
 }
-export function mountExecutionProgress(parent,prompt){
-  const host=document.createElement("div");parent.prepend(host);
-  const root=createRoot(host),listeners=new Set(),files=new Map(),steps=new Map();
+export function createExecutionProgress(prompt){
+  const listeners=new Set(),files=new Map(),steps=new Map();
   let state={started:performance.now(),phase:"Waiting for execution",finished:false,requested:outputFormats.filter(([,pattern])=>pattern.test(prompt)),files:[],steps:[],plan:[],model:""},sequence=0;
   const store={snapshot:()=>state,subscribe:fn=>{listeners.add(fn);return()=>listeners.delete(fn);}};
   const publish=patch=>{state={...state,...patch,files:[...files.values()],steps:[...steps.values()]};listeners.forEach(fn=>fn());};
   const file=(info,verified=false)=>{if(validArtifact(info))files.set(info.id,{info,verified:verified||files.get(info.id)?.verified===true});};
-  root.render(<ExecutionCard store={store}/>);
-  const observer=new MutationObserver(()=>{if(!host.isConnected){observer.disconnect();root.unmount();}});
-  observer.observe(parent.closest("#messages")||document.body,{childList:true,subtree:true});
-  return {
+  return {store,
     event(event){
       if(state.finished||!event)return;
       if(Number.isInteger(event.sequence)){if(event.sequence<=sequence)return;sequence=event.sequence;}
@@ -344,4 +340,70 @@ function ConversationList(){
       <button type="button" className={"conversation-button"+(item.id===data.selected&&Boolean(item.archived)===data.archived?" active":"")} aria-current={item.id===data.selected&&Boolean(item.archived)===data.archived?"page":undefined} title={(item.archived?"Archive · ":"")+(item.title||"Conversation")} onClick={()=>data.open?.(item.id,{archived:Boolean(item.archived)})}>{item.archived?"Archive · ":""}{item.title||"Conversation"}</button>
     </React.Fragment>)}
   </nav>;
+}
+
+
+// Native transcript has a single React renderer; the transport updates rows by
+// stable identity. Mesh has its own separate DOM surface during its migration.
+const initialTranscript={rows:[],visible:false,mesh:false,archived:false,files:[],notice:""};
+let transcript=initialTranscript,transcriptSequence=0;
+const transcriptListeners=new Set();
+const subscribeTranscript=fn=>{transcriptListeners.add(fn);return()=>transcriptListeners.delete(fn);};
+function publishTranscript(patch){
+  transcript={...transcript,...patch};
+  transcriptListeners.forEach(fn=>fn());
+}
+export function clearTranscript({visible=false,archived=false}={}){
+  publishTranscript({rows:[],visible,archived,files:[],notice:""});
+}
+export function setTranscriptVisibility(visible){publishTranscript({visible});}
+export function setTranscriptMesh(mesh){publishTranscript({mesh});}
+export function setTranscriptFiles(files){publishTranscript({files:Array.isArray(files)?files.filter(validArtifact).slice(0,100):[]});}
+export function setTranscriptNotice(notice){publishTranscript({notice:String(notice||"")});}
+export function addTranscriptRow(role,content,options={}){
+  const id=++transcriptSequence;
+  publishTranscript({visible:true,rows:[...transcript.rows,{id,role,content:String(content||""),...options}]});
+  return {id,update(patch){if(transcript.rows.some(row=>row.id===id))publishTranscript({rows:transcript.rows.map(row=>row.id===id?{...row,...patch}:row)});}};
+}
+function MarkdownBody({text,plain,streaming,error}){
+  const ref=React.useRef(null);
+  React.useEffect(()=>{if(!plain&&!streaming&&ref.current)renderMarkdown(ref.current,String(text||"").replace(/\r\n?/g,"\n").replace(/^\s*(?:\*\*Operly:\*\*|\*\*Operly\*\*:|Operly:)\s*/i,""));},[text,plain,streaming]);
+  return <div ref={ref} className={"message-content"+(error?" error":"")} style={plain||streaming?{whiteSpace:"pre-wrap"}:undefined}>{plain||streaming?text:null}</div>;
+}
+function MessageCopy({text}){
+  const [label,setLabel]=React.useState("Copy"),timer=React.useRef(null);
+  React.useEffect(()=>()=>clearTimeout(timer.current),[]);
+  async function copy(){try{await navigator.clipboard.writeText(text);setLabel("Copied");}catch{setLabel("Copy unavailable");}clearTimeout(timer.current);timer.current=setTimeout(()=>setLabel("Copy"),1800);}
+  return <div className="dz-message-actions"><button type="button" className="dz-message-copy" aria-label="Copy assistant response" onClick={copy}>{label}</button></div>;
+}
+function ArtifactLinks({files}){
+  return files.filter(validArtifact).slice(0,100).map(info=><div className="dz-artifact-card" key={info.id}><span className="dz-artifact-kind">{info.filename.split(".").pop().slice(0,5).toUpperCase()}</span><div className="dz-artifact-details"><strong>{info.filename}</strong><small>{fileSize(info.size)}</small></div><a className="dz-artifact-download" href={"/dz/v2/personal/files/"+encodeURIComponent(info.id)} download={info.filename} aria-label={"Download "+info.filename}>Download</a></div>);
+}
+function RecoveryActions({check}){
+  const [busy,setBusy]=React.useState(false),[note,setNote]=React.useState(""),[dismissed,setDismissed]=React.useState(false);
+  if(dismissed)return null;
+  return <div className="dz-message-actions"><button type="button" disabled={busy} onClick={async()=>{setBusy(true);try{setNote(await check());}catch{setNote("Status unavailable. Do not automatically resend.");}finally{setBusy(false);}}}>Check request status</button><button type="button" onClick={()=>setDismissed(true)}>Dismiss notice</button><small role="status">{note}</small></div>;
+}
+function TranscriptRow({row}){
+  const isUser=row.role==="user",pending=row.pending===true;
+  const names=Array.isArray(row.receipts?.tool_names)?row.receipts.tool_names.filter(x=>typeof x==="string"&&/^[A-Za-z_][A-Za-z0-9_-]{0,79}$/.test(x)).slice(0,40):[];
+  const failures=Number.isInteger(row.receipts?.failed_tool_count)&&row.receipts.failed_tool_count>=0&&row.receipts.failed_tool_count<=100?row.receipts.failed_tool_count:0;
+  return <article className={"message "+(isUser?"user":"assistant")+(pending?" dz-running":"")}><div className="message-avatar">{isUser?"You":"✳"}</div><div className="message-body"><div className="message-role">{isUser?"You":"DragonZpyder"}</div>
+    {row.progress&&<ExecutionCard store={row.progress.store}/>}
+    {pending&&!row.content?<div className="message-content"><span className="thinking"><i/><i/><i/></span></div>:<MarkdownBody text={row.content} plain={isUser||row.plain||row.error} streaming={pending} error={row.error}/>}
+    {!isUser&&!pending&&<MessageCopy text={row.content}/>}
+    {row.meta&&<div className="message-meta">{row.meta}</div>}
+    {row.receipts&&<details className="dz-execution-evidence"><summary>{failures?"Tool execution · "+failures+" failed":"Tool execution · View receipts"}</summary>{!!names.length&&<ul>{names.map((name,i)=><li key={i}>{name}</li>)}</ul>}<p>Backend-reported tool activity only. The overall objective has not been independently verified.</p></details>}
+    {row.approval&&<div className="approval-inline"><b>Approval required</b><p>Review the exact action before allowing execution.</p><button type="button" className="approve-btn" onClick={row.approval}>Review approval</button></div>}
+    {row.recovery&&<RecoveryActions check={row.recovery}/>}
+  </div></article>;
+}
+function NativeTranscript(){
+  const data=React.useSyncExternalStore(subscribeTranscript,()=>transcript,()=>initialTranscript);
+  return <section className={"messages"+(data.visible&&!data.mesh?" active":"")} id="messages" aria-live="polite" hidden={data.mesh}>
+    {data.archived&&<p className="message-meta">Read-only Operly archive. Start a new chat to use DragonZpyder.</p>}
+    {data.rows.map(row=><TranscriptRow key={row.id} row={row}/>)}
+    {data.notice&&<p role="status">{data.notice}</p>}
+    {!!data.files.length&&<section className="dz-conversation-outputs"><h3>Files from this conversation</h3><ArtifactLinks files={data.files}/></section>}
+  </section>;
 }
