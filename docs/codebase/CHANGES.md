@@ -1059,3 +1059,13 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `api/tests/test_shared_artifacts_postgres.py`: exercise destroyed reservation release, unknown holds and nonproduction accounting against PostgreSQL.
 - `docs/codebase/IMPLEMENTATION.md`: describe policy and live verification limits.
 
+
+
+### 2026-11-29 — First-party Discord browser login and OAuth routing
+- `api/identity/provider_http.py`: browser Discord OAuth returns through the canonical web origin, with a separate browser-bound challenge cookie and fixed success/error redirects; existing eligible provider subject lookup is preserved. Google validation runs off the event loop and denial logs identify the stage without logging credentials. No new Discord registration or email merging.
+- `web/main.py`: allow the exact first-party Discord browser start/callback routes and preserve mobile/Discord challenge cookies in the first-party proxy; legacy cookies remain excluded.
+- `web/frontend/src/AccountTemplate.jsx`: add Discord login initiation from the canonical web origin, validate the returned Discord authorization URL, and navigate only to the expected provider.
+- `api/tests/test_identity_provider_http.py`: synthetic regression for browser callback, challenge binding, existing account session and replay rejection.
+- `web/tests/test_native_first_party_proxy.py`: synthetic regression for callback routing, cookie forwarding and origin rejection.
+- `api/identity/MOBILE_OAUTH_RELEASE.md`: record production browser redirect and Android configuration boundaries.
+- Verification: source changes and regression tests; actual provider-console registration, authenticated browser/device acceptance, and deployed commit verification remain required. Discord new-account registration needs a separate reviewed identity schema and role-policy migration.
