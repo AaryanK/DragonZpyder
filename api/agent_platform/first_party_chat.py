@@ -190,6 +190,18 @@ def _goals_enabled():
         raise HTTPException(503, "First-party goal management unavailable")
 
 
+def _next_scheduled_wake(row):
+    if row["state"] != "active":
+        return None
+    times = row.get("scheduled_wakes_at")
+    try:
+        times = json.loads(times) if isinstance(times,str) else times
+        index = row["next_sequence"]
+        return times[index] if isinstance(times,list) and 0 <= index < len(times) else None
+    except (ValueError,TypeError,IndexError):
+        return None
+
+
 @router.get("/goals")
 async def goals(request: Request):
     user = await _owner(request, changing=False)
@@ -197,7 +209,8 @@ async def goals(request: Request):
     async with _conversation_db() as db:
         rows = await db.fetch(
             """SELECT g.goal_id, g.conversation_id, g.state, g.next_sequence, g.total_wakes,
-                      g.blocked_reason, g.updated_at, c.title AS conversation_title
+                      g.blocked_reason, g.updated_at, c.title AS conversation_title,
+                      to_jsonb(g)->'scheduled_wakes_at' AS scheduled_wakes_at
                FROM dz_personal_mcp_goals g
                LEFT JOIN dz_first_party_conversations c
                  ON c.id::text=g.conversation_id::text AND c.owner_id=g.user_id
@@ -208,6 +221,7 @@ async def goals(request: Request):
          "conversation_title": row["conversation_title"],
          "state": row["state"], "completed_wakes": row["next_sequence"],
          "total_wakes": row["total_wakes"],
+         "next_scheduled_wake": _next_scheduled_wake(row),
          "blocked_reason": row["blocked_reason"] if row["state"] == "blocked" else None,
          "updated_at": row["updated_at"].isoformat()} for row in rows]}
 
@@ -218,8 +232,9 @@ async def goal_detail(goal_id: UUID, request: Request):
     _goals_enabled()
     async with _conversation_db() as db:
         row = await db.fetchrow(
-            """SELECT goal_id, state, next_sequence, total_wakes, blocked_reason
-               FROM dz_personal_mcp_goals WHERE user_id=$1 AND goal_id=$2""",
+            """SELECT g.goal_id, g.state, g.next_sequence, g.total_wakes, g.blocked_reason,
+                      to_jsonb(g)->'scheduled_wakes_at' AS scheduled_wakes_at
+               FROM dz_personal_mcp_goals g WHERE g.user_id=$1 AND g.goal_id=$2""",
             user, str(goal_id))
         if row is None:
             raise HTTPException(404, "Goal not found")
@@ -230,6 +245,7 @@ async def goal_detail(goal_id: UUID, request: Request):
                ORDER BY r.sequence""", user, str(goal_id))
     return {"goal_id": str(goal_id), "state": row["state"],
             "completed_wakes": row["next_sequence"], "total_wakes": row["total_wakes"],
+            "next_scheduled_wake": _next_scheduled_wake(row),
             "blocked_reason": row["blocked_reason"] if row["state"] == "blocked" else None,
             "receipts": [{"sequence": x["sequence"], "status": x["status"],
                           "tool_names": json.loads(x["tool_names"]) if isinstance(x["tool_names"], str) else x["tool_names"],
@@ -370,7 +386,20 @@ async def prepare_execution_progress():
         _progress_ready = True
     except Exception:
         # Ordinary chat remains available. Clients can see replay unavailable.
-        return
+        pass
+    # Scheduling metadata is independent of replay readiness. Never bootstrap
+    # a missing scheduler table or modify its authority/dispatch state.
+    for statement in (
+        "ALTER TABLE IF EXISTS dz_native_workflows ADD COLUMN IF NOT EXISTS scheduled_wake_at timestamptz",
+        "ALTER TABLE IF EXISTS dz_personal_mcp_goals ADD COLUMN IF NOT EXISTS scheduled_wakes_at jsonb"):
+        try:
+            async with asyncio.timeout(6):
+                async with _conversation_db() as db:
+                    async with db.transaction():
+                        await db.execute("SET LOCAL lock_timeout = '2s'")
+                        await db.execute(statement)
+        except Exception:
+            pass
 
 
 class ExecutionProgress:
