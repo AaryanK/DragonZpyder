@@ -456,8 +456,22 @@ async def admin_platform_activity(request: Request, days: int):
             # Do not leak DB errors, schemas, DSNs, or customer data.
             return {"state": "unavailable", "rows": []}
 
+    async def image_admission_status():
+        from agent_platform.media_policy import media_provider_key,configured_operations
+        from agent_platform.key_budget import verify_key_budget
+        model=configured_operations().get("image",("",None))[1]
+        key,_=media_provider_key("image")
+        if not model:
+            return {"model":None,"approved":False,"reason":"image_model_unconfigured"}
+        try:
+            async with asyncio.timeout(8):
+                report=await verify_key_budget(request.app.state.http,key)
+        except Exception:
+            report={"approved":False,"reason":"provider_budget_lookup_failed"}
+        return {"model":model,**{k:report[k] for k in ("approved","reason","limit_usd","remaining_usd") if k in report}}
+
     # SQL is static and parameters are bounded by the caller. UTC bucketing.
-    requests, daily, conversations, workflows, goals, memory, identity_activity, owners, sandbox_allocations = await asyncio.gather(
+    requests, daily, conversations, workflows, goals, memory, identity_activity, owners, sandbox_allocations,image_admission = await asyncio.gather(
         query_rows("""SELECT status, COUNT(*)::int AS count,
             COUNT(*) FILTER (WHERE cancel_requested)::int AS cancellation_requested
             FROM dz_first_party_chat_requests
@@ -495,6 +509,7 @@ async def admin_platform_activity(request: Request, days: int):
             FROM dz_computer_allocations
             WHERE quota_day=(now() AT TIME ZONE 'UTC')::date OR state IN ('reserved','active','uncertain')
             GROUP BY state ORDER BY state"""),
+        image_admission_status(),
     )
     try:
         capabilities = await personal_status()
@@ -503,7 +518,7 @@ async def admin_platform_activity(request: Request, days: int):
     return {"days": days, "requests": requests, "daily": daily,
             "conversations": conversations, "workflows": workflows, "goals": goals,
             "memory": memory, "identity": identity_activity, "request_owners": owners, "capabilities": capabilities,
-            "sandbox_allocations":sandbox_allocations,
+            "sandbox_allocations":sandbox_allocations,"image_admission":image_admission,
             "sandbox_reservation_policy":{name:os.getenv(env) for name,env in {"maximum_session_usd":"DRAGONZPYDER_COMPUTER_MAX_SESSION_USD","owner_daily_usd":"DRAGONZPYDER_COMPUTER_OWNER_DAILY_USD","global_daily_usd":"DRAGONZPYDER_COMPUTER_GLOBAL_DAILY_USD"}.items()},
             "runtime": {"usage_ledger_ready": bool(ledger.available),
                         "parent_budget_ready": bool(parent_budget.active),
