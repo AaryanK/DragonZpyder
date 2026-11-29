@@ -329,7 +329,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
     if artifact_tools:
         if os.getenv("DRAGONZPYDER_AGENT_ARTIFACTS_ENABLED") != "1":
             raise ValueError("Artifact tools disabled")
-        prompt += "\nBound artifact tools operate on selected attachments and authenticated user-owned output storage; only claim delivery from a successful artifact receipt."
+        prompt += "\nBound artifact tools operate on selected attachments and authenticated user-owned output storage; only claim delivery from a successful artifact receipt. For straightforward XLSX use create_spreadsheet_artifact with numeric JSON cells and explicit formulas. Do not allocate a VM for a document already supported by native artifact tools. Correct schema errors once, not by repeating the same call."
     if not native_computer_tools:
         prompt += "\nNo real shell or Python environment is bound for this run."
     stress_mode = all(os.getenv(key) == "1" for key in (
@@ -348,7 +348,8 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
                    "Declare actual input workspace paths for verification; do not substitute unrelated research. "
                    "Finish writing required origin files before scheduling; the scheduler captures that immutable snapshot. "
                    "It runs through Hatchet and this same harness. A schedule receipt is not completion; "
-                   "inspect_workflow reads actual phase receipts, stop_workflow requests cancellation.")
+                   "inspect_workflow reads actual phase receipts, stop_workflow requests cancellation. "
+                   "A pre-dispatch plan rejection allows one corrected attempt; uncertain dispatch or admission failure must not be replayed.")
     memory_tools=list(memory_tools or [])
     if memory_tools:
         if product_surface!="dragonzpyder" or any(getattr(t,"name","")!="memory_search" for t in memory_tools):
