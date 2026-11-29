@@ -763,7 +763,8 @@ function executionProgress(parent, prompt, requestId) {
     }
     tools.hidden=!steps.size;
   }
-  root.append(heading,status,bar,outputs,tools);parent.prepend(root);updateClock();render();
+  const model=document.createElement("small");model.hidden=true;
+  root.append(heading,status,model,bar,outputs,tools);parent.prepend(root);updateClock();render();
   const timer=setInterval(updateClock,1000);
   const addFile=(info,verified=false)=>{
     if(!validFile(info))return;
@@ -782,6 +783,7 @@ function executionProgress(parent, prompt, requestId) {
     finish(result,error){
       if(finished)return;finished=true;clearInterval(timer);
       for(const info of Array.isArray(result?.artifacts)?result.artifacts:[])addFile(info);
+      if(typeof result?.model_route==="string"){model.textContent="Reported routing tier: "+result.model_route.slice(0,100);model.hidden=false;}
       for(const [id,step] of steps)if(step.status==="dispatched")steps.set(id,{...step,status:"unconfirmed"});
       phase=error?"Execution outcome not confirmed":result?.status==="completed"?"Execution returned":result?.status==="incomplete"?"Execution incomplete":"Execution ended";
       updateClock();render();
