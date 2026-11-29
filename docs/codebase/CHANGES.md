@@ -1,5 +1,22 @@
 # Codebase change records
 
+## 2026-11-29 — Live multi-artifact partial-delivery follow-up
+
+- `api/agent_platform/execution_contract.py`: Separate production graph superstep overhead from the existing 48 model-call ceiling.
+- `api/agent_platform/first_party_chat.py`: Use common production graph overhead budget.
+- `api/agent_platform/workspace_bridge.py`: Use common production graph overhead budget.
+- `api/agent_platform/personal_bridge.py`: Use common production graph overhead budget.
+- `api/agent_platform/native_workflows.py`: Use common production graph overhead budget.
+- `api/agent_platform/progress_guard.py`: Align production progress guards with existing model-call ceilings; retain repeated-action checks.
+- `api/agent_platform/harness.py`: Reuse shared model-call ceiling and encourage independent batched artifact publication.
+- `api/agent_platform/artifact_formats.py`: Compare finite workbook floats at Excel decimal precision and recognize empty strings as blank cells.
+- `api/agent_platform/artifacts.py`: Scope renderer repair attempts to filenames and report fixed safe validation reasons.
+- `api/tests/test_shared_artifacts.py`: Test precision, blanks and independent renderer repair limits.
+- `api/tests/test_progress_guard.py`: Exercise production graph overhead and model bounds.
+- `docs/codebase/FILE_INDEX.md`: Update source navigation.
+- `docs/codebase/IMPLEMENTATION.md`: Document live partial evidence and repair boundaries.
+
+
 ## 2026-11-29 — Execution method evidence, research provenance and context projection
 
 - `api/agent_platform/execution_contract.py`: Define narrow explicit execution-method obligations and parse actual source receipts.

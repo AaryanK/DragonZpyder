@@ -113,6 +113,17 @@ def _validate_formulas(formulas):
         visit(cell)
 
 
+def _cell_readback_matches(actual, expected):
+    # Excel serializes numeric values to finite decimal precision. Treat
+    # equivalent rounded finite floats and blank cells as such; preserve exact
+    # comparison for text, booleans and integers.
+    if type(expected) is float:
+        return type(actual) in (float,int) and math.isfinite(expected) and math.isfinite(actual) and math.isclose(actual,expected,rel_tol=1e-14,abs_tol=0.0)
+    if expected is None or (type(expected) is str and expected==""):
+        return actual is None or actual==""
+    return type(actual) is type(expected) and actual==expected
+
+
 def render_document(kind: str, spec: dict) -> bytes:
     if kind not in MIME or not isinstance(spec,dict):
         raise ValueError("Unsupported document type or invalid specification")
@@ -197,7 +208,7 @@ def render_document(kind: str, spec: dict) -> bytes:
                 for j,expected in enumerate(row,1):
                     address=get_column_letter(j)+str(i)
                     cell=actual.get(address)
-                    if address not in formulas and (cell.value if cell else None) != expected:
+                    if address not in formulas and not _cell_readback_matches(cell.value if cell else None, expected):
                         raise ValueError("XLSX cell readback mismatch")
             for address,formula in formulas.items():
                 cell=actual.get(address)
