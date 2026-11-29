@@ -253,3 +253,42 @@ def test_workflow_pre_dispatch_rejections_are_typed():
     with pytest.raises(WorkflowPlanRejected) as rejected:
         validate_plan(invalid)
     assert rejected.value.code=="invalid_phase_dependencies"
+
+
+def test_dispatch_phase_requires_explicit_acceptance_fields():
+    from agent_platform.native_workflows import DispatchPhase
+    from pydantic import ValidationError
+    required=DispatchPhase.model_json_schema()["required"]
+    assert "required_artifact_names" in required and "expected_answer" in required
+    with pytest.raises(ValidationError):
+        DispatchPhase(id="one",objective="Publish")
+    assert DispatchPhase(id="one",objective="Publish",required_artifact_names=["report.txt"],expected_answer=None).required_artifact_names==["report.txt"]
+
+def test_failed_schedule_and_artifact_delivery_cannot_claim_success():
+    from agent_platform.runtime import summarize_agent_result
+    from langchain_core.messages import AIMessage,HumanMessage,ToolMessage
+    for name,reason in [("schedule_workflow","workflow_not_confirmed"),("create_document_artifact","artifact_not_delivered"),("generate_speech","media_not_delivered")]:
+        report=summarize_agent_result({"messages":[HumanMessage(content="Do it"),ToolMessage(content="Denied",tool_call_id="test",name=name,status="error"),AIMessage(content="Successfully completed!")]})
+        assert report["status"]=="incomplete" and report["termination_reason"]==reason
+        assert "Successfully completed!" not in report["answer"]
+
+def test_key_verification_distinguishes_revocation_and_transient_errors():
+    import httpx
+    from agent_platform.key_budget import verify_key_budget
+    async def run():
+        calls=[]
+        def unauthorized(request):
+            calls.append(request)
+            return httpx.Response(401)
+        async with httpx.AsyncClient(transport=httpx.MockTransport(unauthorized)) as client:
+            report=await verify_key_budget(client,"synthetic-"+("x"*32))
+        assert report=={"approved":False,"reason":"provider_key_rejected"} and len(calls)==1
+        calls.clear()
+        def transient(request):
+            calls.append(request)
+            if len(calls)==1:return httpx.Response(503)
+            return httpx.Response(200,json={"data":{"limit":0.5,"limit_remaining":0.4,"limit_reset":None}})
+        async with httpx.AsyncClient(transport=httpx.MockTransport(transient)) as client:
+            report=await verify_key_budget(client,"synthetic-"+("x"*32))
+        assert report["approved"] and len(calls)==2
+    asyncio.run(run())
