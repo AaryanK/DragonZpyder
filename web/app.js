@@ -718,6 +718,77 @@ function appendGeneratedFiles(parent,files){
   }
 }
 
+// Execution evidence comes from authenticated server events, never model prose.
+function executionProgress(parent, prompt, requestId) {
+  const root=document.createElement("section");root.className="dz-live-execution";
+  root.setAttribute("aria-label","Execution progress");
+  const heading=document.createElement("strong");heading.textContent="Working on your request";
+  const status=document.createElement("p");status.className="dz-execution-status";status.setAttribute("role","status");
+  const bar=document.createElement("progress");bar.setAttribute("aria-label","Requested file formats published");
+  const outputs=document.createElement("div"),tools=document.createElement("ol");
+  tools.className="dz-execution-tools";tools.setAttribute("aria-label","Recorded tool activity");
+  const requested=[
+    ["PDF report",/\bpdf\b/i,["pdf"]],["Word document",/\b(docx|word document)\b/i,["docx"]],
+    ["Excel workbook",/\b(xlsx|excel|spreadsheet)\b/i,["xlsx"]],["PowerPoint presentation",/\b(pptx|powerpoint)\b/i,["pptx"]],
+    ["CSV dataset",/\bcsv\b/i,["csv"]],["JSON dataset",/\bjson\b/i,["json"]],
+    ["Visualization",/\b(visualization|visualisation|png|chart image)\b/i,["png","jpg","jpeg","webp"]],
+    ["Python script",/\b(python script|\.py file)\b/i,["py"]]
+  ].filter(([,pattern])=>pattern.test(prompt));
+  const files=new Map(),steps=new Map(),start=performance.now();
+  let phase="Waiting for execution",finished=false;
+  const elapsed=()=>Math.floor((performance.now()-start)/1000);
+  const formatTime=s=>Math.floor(s/60)+"m "+String(s%60).padStart(2,"0")+"s";
+  const updateClock=()=>{status.textContent=phase+" · "+formatTime(elapsed())+" elapsed";};
+  const validFile=f=>f&&typeof f.id==="string"&&/^[a-f0-9-]{36}$/i.test(f.id)&&typeof f.filename==="string";
+  const ext=f=>f.filename.split(".").pop().toLowerCase();
+  function render(){
+    outputs.replaceChildren();
+    let count=0;
+    for(const [name,,extensions] of requested){
+      const matching=[...files.values()].filter(f=>extensions.includes(ext(f.info)));
+      const verified=matching.find(f=>f.verified),published=verified||matching[0];
+      if(published)count++;
+      const row=document.createElement("div");row.className="dz-execution-row";
+      const label=document.createElement("span");label.textContent=name;
+      const state=document.createElement("small");state.textContent=published?(verified?"Integrity verified":"Published; integrity not confirmed"):(finished?"Not confirmed":"Awaiting evidence");
+      row.append(label,state);outputs.append(row);
+    }
+    bar.hidden=!requested.length;
+    if(requested.length){bar.max=requested.length;bar.value=count;}
+    tools.replaceChildren();
+    for(const item of steps.values()){
+      const li=document.createElement("li");const name=document.createElement("span");name.textContent=item.name;
+      const state=document.createElement("small");state.textContent=({dispatched:"Dispatched",returned:"Returned",failed:"Failed",unconfirmed:"Unconfirmed"})[item.status]+(Number.isFinite(item.elapsed_ms)?" · "+(item.elapsed_ms/1000).toFixed(1)+"s":"");
+      li.append(name,state);tools.append(li);
+    }
+    tools.hidden=!steps.size;
+  }
+  root.append(heading,status,bar,outputs,tools);parent.prepend(root);updateClock();render();
+  const timer=setInterval(updateClock,1000);
+  const addFile=(info,verified=false)=>{
+    if(!validFile(info))return;
+    const existing=files.get(info.id);
+    files.set(info.id,{info,verified:verified||existing?.verified===true});
+    if(!existing)appendGeneratedFiles(root,[info]);
+  };
+  return {
+    event(event){
+      if(finished)return;
+      if(event.type==="phase"&&typeof event.message==="string")phase=event.message.slice(0,180);
+      if(event.type==="tool_status"&&typeof event.id==="string"&&typeof event.name==="string"&&["dispatched","returned","failed"].includes(event.status)&&steps.size<201)steps.set(event.id,event);
+      if(event.type==="artifact_status"&&event.status==="integrity_verified")addFile(event.artifact,true);
+      updateClock();render();
+    },
+    finish(result,error){
+      if(finished)return;finished=true;clearInterval(timer);
+      for(const info of Array.isArray(result?.artifacts)?result.artifacts:[])addFile(info);
+      for(const [id,step] of steps)if(step.status==="dispatched")steps.set(id,{...step,status:"unconfirmed"});
+      phase=error?"Execution outcome not confirmed":result?.status==="completed"?"Execution returned":result?.status==="incomplete"?"Execution incomplete":"Execution ended";
+      updateClock();render();
+    }
+  };
+}
+
 async function recoverNativeRequest(requestId){
   try{
     const saved=await api("/dz/v2/personal/requests/"+encodeURIComponent(requestId),{csrf:false});
@@ -825,12 +896,14 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
   const pending = appendMessage("assistant", "", { pending: true });
   const requestId = crypto.randomUUID();
   state.lastRequestId = requestId;
+  const progress=executionProgress(pending.body,clean,requestId);
   syncHarnessRequestControls();
   syncComposerAction();
 
   try {
     let preview="";
     const result = voiceTurn ? await api("/dz/v2/personal/voice/"+encodeURIComponent(voiceTurn.sessionId)+"/turn",{method:"POST",body:{event_id:voiceTurn.eventId,transcript:clean}}) : await submitViaClientAdapter(clean, requestId,{files:selectedFiles,allowComputer,allowMedia,allowDurable,onEvent:event=>{
+      progress.event(event);
       if(event.type==="reset"){preview="";pending.value.textContent="";}
       if(event.type==="delta"&&typeof event.text==="string"){preview=(preview+event.text).slice(0,16000);pending.value.textContent=preview;}
       if(event.type==="phase"&&!preview&&typeof event.message==="string")pending.value.textContent=event.message.slice(0,300);
@@ -840,7 +913,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
     const blocker = result.error_code ? String(result.error_code) : "";
     const text = runtimeMessage(result);
     renderMessageContent(pending.value, text);
-    appendGeneratedFiles(pending.body,result.artifacts);
+    progress.finish(result);
     pending.wrap.classList.remove("dz-running");
     // Add message actions only after the backend has actually returned.
     if (!pending.body.querySelector(".dz-message-actions")) {
@@ -942,6 +1015,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
     }
     return { message: text, approval_required: Boolean(result.approval_id), blocked: Boolean(blocker), status:result.status||"unknown" };
   } catch (error) {
+    progress.finish(null,error);
     pending.wrap.classList.remove("dz-running");
     pending.value.classList.add("error");
     // The draft is recoverable on an ordinary failure, but never restore an
