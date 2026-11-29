@@ -389,12 +389,14 @@ class ExecutionProgress:
 
     def record(self, event):
         if not self.active or event.get("type") not in ("phase","tool_status","artifact_status","plan_status"):
-            return
+            return event
         # Only server-authored metadata, never deltas or raw tool results.
         if len(self.events) >= 512:
             self.events.pop(0)
         self.sequence += 1
-        self.events.append({**event, "sequence": self.sequence})
+        projected = {**event, "sequence": self.sequence}
+        self.events.append(projected)
+        return projected
 
     async def flush(self):
         if not _progress_ready or not self.events:
@@ -510,7 +512,7 @@ async def chat_stream(payload: ChatInput, request: Request):
     queue = asyncio.Queue(maxsize=256)
     progress = ExecutionProgress(user, payload.request_id)
     def emit(event):
-        progress.record(event)
+        event = progress.record(event)
         # A disconnected or slow consumer must never block agent execution.
         try:
             queue.put_nowait(event)
@@ -526,6 +528,9 @@ async def chat_stream(payload: ChatInput, request: Request):
         if not artifacts.enabled():
             return
         while True:
+            if not once and not progress.active:
+                await asyncio.sleep(1)
+                continue
             try:
                 async with _conversation_db() as db:
                     rows = await db.fetch("""SELECT id FROM dz_agent_artifacts
@@ -700,6 +705,7 @@ async def _stream_agent(agent, inputs, config, emit):
     calls = {}
     settled = set()
     plan_projection = None
+    plan_written = False
     from time import monotonic
     import re
     async for mode, value in agent.astream(inputs, config=config,
@@ -727,11 +733,13 @@ async def _stream_agent(agent, inputs, config, emit):
                             settled.add(cid)
                             name, started = calls[cid]
                             status = "failed" if getattr(msg, "status", None) == "error" else "returned"
+                            if name == "write_todos" and status == "returned":
+                                plan_written = True
                             emit({"type": "tool_status", "id": cid, "name": name, "status": status,
                                   "elapsed_ms": max(0, round((monotonic()-started)*1000))})
                 # Deep Agents' explicit task list is a plan, not a proof of
                 # completion. Ignore inherited lists until this turn writes one.
-                if any(name == "write_todos" for name, _ in calls.values()):
+                if plan_written:
                     todos = value.get("todos")
                     if isinstance(todos, list):
                         plan = []
