@@ -98,8 +98,10 @@ def build_agent(model, checkpointer, *, parent_job_id: str | None = None, routin
     models = {}
     for role in ("analyst", "verifier", "researcher", "builder"):
         configured = os.getenv("DRAGONZPYDER_AGENT_" + role.upper() + "_MODEL_ID", "").strip()
+        from .inference_telemetry import role_context,origin_context
+        if not configured and origin_context.get() is not None:
+            configured=getattr(model,"model_name","") or ""
         if configured:
-            from .inference_telemetry import role_context
             role_token=role_context.set(role)
             try:
                 models[role] = (
