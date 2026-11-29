@@ -304,11 +304,13 @@ const TEST_FAMILIES = [
  ["speech",(i)=>({message:"Generate playable speech saying DragonZpyder synthetic test "+i+". Publish the actual audio artifact.",allow_media:true})],
 ];
 function buildTestCorpus(){
-  return TEST_FAMILIES.flatMap(([family,make])=>Array.from({length:200},(_,n)=>{
+  // Round-robin by case index: every complete group covers every family.
+  // Filtering an individual family preserves its original case order.
+  return Array.from({length:200},(_,n)=>TEST_FAMILIES.map(([family,make])=>{
     const i=n+1, result=make(i,TEST_TOPICS[n%TEST_TOPICS.length],TEST_STYLES[Math.floor(n/TEST_TOPICS.length)%TEST_STYLES.length]);
     const {expected,...payload}=result;
     return {id:family+"-"+i, family, expected:expected??null,payload};
-  }));
+  })).flat();
 }
 const TEST_CASES=buildTestCorpus();
 function TestSuite(){
@@ -316,13 +318,15 @@ function TestSuite(){
   const stop=React.useRef(false), active=React.useRef(false);
   useEffect(()=>{fetch("/dz/v2/personal/status",{credentials:"same-origin",cache:"no-store"}).then(r=>{if(!r.ok)throw Error("Capability status unavailable");return r.json()}).then(setCaps).catch(e=>setError(e.message));return()=>{stop.current=true}},[]);
   const cases=TEST_CASES.filter(c=>family==="all"||c.family===family);
+  const planned=cases.slice(0,Math.max(1,Math.min(cases.length,Math.floor(count)||1)));
+  const distribution=Object.fromEntries(TEST_FAMILIES.map(([key])=>[key,planned.filter(item=>item.family===key).length]));
   function download(){
     const blob=new Blob([rows.map(r=>JSON.stringify(r)).join("\n")+"\n"],{type:"application/x-ndjson"});
     const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="dragonzpyder-tests-"+new Date().toISOString().replace(/:/g,"-")+".jsonl";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
   async function run(){
     if(active.current||!caps?.native_chat_enabled||!caps?.request_ledger_enabled)return;
-    const batch=cases.slice(0,Math.max(1,Math.min(cases.length,Math.floor(count)||1)));
+    const batch=planned;
     if(!window.confirm("Run "+batch.length+" real paid harness requests? Existing provider budgets apply. No automatic retry."))return;
     const csrf=document.cookie.split("; ").find(x=>x.startsWith("__Host-dz_csrf="))?.split("=").slice(1).join("=")||"";
     if(!csrf){setError("Native sign-in required");return}
@@ -373,7 +377,7 @@ function TestSuite(){
   const current=rows.find(r=>r.id===selected);
   const counts=Object.fromEntries(["queued","running","returned","error","blocked","not-started"].map(k=>[k,rows.filter(r=>r.state===k).length]));
   return <main className="admin-layout"><header className="admin-header"><div><div className="eyebrow">Private operations</div><h1>Harness acceptance lab</h1><p>{TEST_CASES.length} generated synthetic cases · canonical authenticated harness · no automatic retries</p></div><a href="/admin">Operations</a></header>
-    <section className="table-box"><h2>Run configuration</h2><p>Paid requests. Use a dedicated test account without personal data. Returned is not a verified pass. The browser must remain open; stopping prevents new dispatches, not in-flight work.</p><div className="toolbar"><label>Category <select disabled={running} value={family} onChange={e=>setFamily(e.target.value)}><option value="all">All</option>{TEST_FAMILIES.map(([k])=><option key={k}>{k}</option>)}</select></label><label>Cases (max {cases.length}) <input type="number" min="1" max={cases.length} value={count} disabled={running} onChange={e=>setCount(Number(e.target.value))}/></label><label>Concurrency <input type="number" min="1" max="12" value={parallel} disabled={running} onChange={e=>setParallel(Number(e.target.value))}/></label><button disabled={running||!caps?.native_chat_enabled||!caps?.request_ledger_enabled||!caps?.agent_stream_enabled} onClick={run}>Run suite</button><button disabled={!running} onClick={()=>{stop.current=true}}>Stop dispatch</button><button disabled={!rows.length} onClick={download}>Download JSONL</button></div><p role="status">{Object.entries(counts).map(([k,v])=>k+": "+v).join(" · ")}</p>{error&&<p role="alert">{error}</p>}<details><summary>Advertised capabilities</summary><pre>{JSON.stringify(caps,null,2)}</pre></details></section>
+    <section className="table-box"><h2>Run configuration</h2><p>Paid requests. Use a dedicated test account without personal data. Returned is not a verified pass. The browser must remain open; stopping prevents new dispatches, not in-flight work.</p><div className="toolbar"><label>Category <select disabled={running} value={family} onChange={e=>setFamily(e.target.value)}><option value="all">All</option>{TEST_FAMILIES.map(([k])=><option key={k}>{k}</option>)}</select></label><label>Cases (max {cases.length}) <input type="number" min="1" max={cases.length} value={count} disabled={running} onChange={e=>setCount(Number(e.target.value))}/></label><label>Concurrency <input type="number" min="1" max="12" value={parallel} disabled={running} onChange={e=>setParallel(Number(e.target.value))}/></label><button disabled={running||!caps?.native_chat_enabled||!caps?.request_ledger_enabled||!caps?.agent_stream_enabled} onClick={run}>Run suite</button><button disabled={!running} onClick={()=>{stop.current=true}}>Stop dispatch</button><button disabled={!rows.length} onClick={download}>Download JSONL</button></div><p>Selected batch: {Object.entries(distribution).filter(([,v])=>v>0).map(([k,v])=>k+": "+v).join(" · ")}</p><p role="status">{Object.entries(counts).map(([k,v])=>k+": "+v).join(" · ")}</p>{error&&<p role="alert">{error}</p>}<details><summary>Advertised capabilities</summary><pre>{JSON.stringify(caps,null,2)}</pre></details></section>
     <section className="table-box"><h2>Individual requests</h2><div className="table-scroll"><table><thead><tr><th>Case</th><th>Status</th><th>Latency</th><th>Inspect</th></tr></thead><tbody>{rows.map(r=><tr key={r.id}><td>{r.id}</td><td>{r.state}</td><td>{r.elapsedMs??"—"}</td><td><button onClick={()=>setSelected(r.id)}>View evidence</button></td></tr>)}</tbody></table></div></section>
     {current&&<section className="table-box"><h2>{current.id}</h2><p>Public streamed events, request payload and backend response including available tool receipts. Private reasoning and provider secrets are excluded.</p><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{JSON.stringify(current,null,2)}</pre></section>}
   </main>;
