@@ -166,12 +166,10 @@ def model_client(*, model_override: str | None = None,
             model=model,
             max_tokens=output_tokens,
             max_retries=retry_count,
-            # Graph SSE is independent of provider streaming. LangGraph message
-            # callbacks otherwise make ChatOpenAI send stream=true even when
-            # the caller uses ainvoke. The signed gateway accepts complete
-            # responses only; disable SDK auto-streaming at the model boundary.
-            disable_streaming=True,
-            streaming=False,
+            # Voice uses the authenticated SDK SSE bridge; tool calls and
+            # the final usage receipt remain atomic. Other modes stay unchanged.
+            disable_streaming=not (headers.get("X-DZ-Interaction-Modality")=="voice" and parent_job_id is None),
+            streaming=(headers.get("X-DZ-Interaction-Modality")=="voice" and parent_job_id is None),
             timeout=60,
             default_headers=headers or None,
         )
