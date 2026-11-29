@@ -49,6 +49,8 @@ Source reading (opt-in): `web_research.py` creates a fresh search/fetch grant fo
 | [`frontier_stress.py`](frontier_stress.py) | Navigation hint: frontier stress; source behavior not independently reviewed. | Indexed |
 | [`gateway_parent_budget.py`](gateway_parent_budget.py) | ParentBudgetGateway reserves a conservative ceiling before dispatch; ambiguous costs retain their hold. | Reviewed |
 | [`gateway_protocol.py`](gateway_protocol.py) | Validates bounded internal OpenAI-compatible tool-call request and response schemas; never executes tools. | Reviewed |
+| [`voice_presentation.py`](voice_presentation.py) | Speech projection, phrase buffer and conservative conversational preview eligibility. | Implemented; verification pending |
+| [`gateway_stream.py`](gateway_stream.py) | Assemble bounded upstream SSE, deliver provisional SDK text and withhold terminal tool calls/receipt until validated accounting. | Implemented; verification pending |
 | [`harness.py`](harness.py) | Deep Agents construction, specialist prompts/specifications, virtual StateBackend and call/progress limits; accepts explicitly delegated tools. | Reviewed |
 | [`jobs.py`](jobs.py) | Hatchet task factories and API delegation for bounded internal agent jobs and ping. | Reviewed |
 | [`key_budget.py`](key_budget.py) | Provider-enforced non-resetting OpenRouter per-key cap verification before paid staging tests. | Reviewed |
