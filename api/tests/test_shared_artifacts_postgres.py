@@ -315,3 +315,37 @@ def test_computer_admission_enforces_atomic_quota_and_revocation(monkeypatch):
             async with db_factory() as db:
                 await db.execute("DELETE FROM dz_computer_allocations WHERE owner_id=$1",owner)
     asyncio.run(exercise())
+
+
+def test_computer_billing_settlement_retains_original_hold_and_rejects_unknown():
+    from decimal import Decimal
+    dsn=os.environ.get("DRAGONZPYDER_BUDGET_TEST_DSN")
+    if not dsn:
+        pytest.skip("PostgreSQL integration DSN required")
+    async def exercise():
+        db=await asyncpg.connect(dsn)
+        root=Path(__file__).resolve().parents[1]/"agent_platform/migrations"
+        owner="settlement-"+uuid4().hex
+        run_id,unknown=uuid4(),uuid4()
+        ref="receipt-"+uuid4().hex
+        try:
+            await db.execute((root/"20261126_computer_admission.sql").read_text())
+            await db.execute((root/"20261129_computer_settlement.sql").read_text())
+            await db.execute("""INSERT INTO dz_computer_allocations
+                (run_id,owner_id,client_session_id,held_usd,state,sandbox_id)
+                VALUES($1,$2,$3,0.10,'destroyed','verified-vm'),
+                      ($4,$2,$5,0.10,'uncertain',NULL)""",run_id,owner,str(run_id),unknown,str(unknown))
+            async def settle(rid,amount,receipt):
+                return await db.fetchval("SELECT dz_settle_destroyed_computer_allocation($1,$2,$3)",rid,Decimal(amount),receipt)
+            assert await settle(unknown,"0",ref)=="not_eligible"
+            assert await settle(run_id,"0.02",ref)=="settled"
+            assert await settle(run_id,"0.02",ref)=="already_settled"
+            assert await settle(run_id,"0.01",ref)=="conflict"
+            assert await db.fetchval("SELECT held_usd FROM dz_computer_allocations WHERE run_id=$1",run_id)==Decimal("0.02")
+            assert await db.fetchval("SELECT previous_hold_usd FROM dz_computer_settlements WHERE run_id=$1",run_id)==Decimal("0.10")
+            assert await db.fetchval("SELECT held_usd FROM dz_computer_allocations WHERE run_id=$1",unknown)==Decimal("0.10")
+        finally:
+            await db.execute("DELETE FROM dz_computer_settlements WHERE run_id=$1",run_id)
+            await db.execute("DELETE FROM dz_computer_allocations WHERE owner_id=$1",owner)
+            await db.close()
+    asyncio.run(exercise())
