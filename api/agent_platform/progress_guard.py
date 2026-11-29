@@ -108,7 +108,7 @@ def stagnant_action_fingerprints(messages: list) -> list[str]:
     return observed[-24:]
 
 
-def stop_reason(messages: list, *, stress_mode: bool) -> str | None:
+def stop_reason(messages: list, *, stress_mode: bool, production: bool=False) -> str | None:
     messages = current_turn_messages(messages)
     from .tool_outcomes import unresolved_external_control
     blocker = unresolved_external_control(messages)
@@ -118,7 +118,9 @@ def stop_reason(messages: list, *, stress_mode: bool) -> str | None:
     if repeated_action_cycle(actions):
         return "repeated_tool_cycle"
     turns = sum(getattr(msg, "type", None) == "ai" for msg in messages)
-    if turns >= (MAX_STRESS_TURNS if stress_mode else MAX_NORMAL_TURNS):
+    from .execution_contract import PRODUCTION_MODEL_TURNS
+    limit = PRODUCTION_MODEL_TURNS if production else (MAX_STRESS_TURNS if stress_mode else MAX_NORMAL_TURNS)
+    if turns >= limit:
         return "step_budget_exhausted"
     return None
 
@@ -129,7 +131,8 @@ def progress_guard_decision(state: dict) -> dict | None:
         and os.getenv("DRAGONZPYDER_AGENT_EVAL_ALLOW_PAID") == "1"
         and os.getenv("DRAGONZPYDER_AGENT_USE_GATEWAY") == "1"
     )
-    reason = stop_reason(state.get("messages", []), stress_mode=is_stress)
+    reason = stop_reason(state.get("messages", []), stress_mode=is_stress,
+                         production=os.getenv("RAILWAY_ENVIRONMENT_NAME")=="production")
     if reason is None:
         return None
     explanation = {
@@ -163,7 +166,7 @@ def specialist_progress_decision(state: dict) -> dict | None:
     actions=action_fingerprints(messages)
     if repeated_action_cycle(actions):
         reason="specialist_repeated_tool_cycle"
-    elif sum(getattr(msg,"type",None)=="ai" for msg in messages)>=MAX_SPECIALIST_TURNS:
+    elif sum(getattr(msg,"type",None)=="ai" for msg in messages)>=(16 if os.getenv("RAILWAY_ENVIRONMENT_NAME")=="production" else MAX_SPECIALIST_TURNS):
         reason="specialist_step_budget_exhausted"
     else:
         return None

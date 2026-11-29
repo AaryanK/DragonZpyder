@@ -499,3 +499,14 @@ def test_web_error_envelope_and_duplicate_source_projection():
     trace.on_tool_end(first,run_id="first")
     assert trace.research_evidence()["direct_sources"]==1
     assert trace.research_evidence()["semantic_claims_verified"] is False
+
+
+def test_production_graph_budget_accounts_for_middleware_and_keeps_model_bound(monkeypatch):
+    from agent_platform.execution_contract import graph_superstep_limit, PRODUCTION_MODEL_TURNS
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","production")
+    assert graph_superstep_limit()>=PRODUCTION_MODEL_TURNS*12
+    state=[AIMessage(content="step") for _ in range(PRODUCTION_MODEL_TURNS)]
+    assert stop_reason(state[:16],stress_mode=False,production=True) is None
+    assert stop_reason(state,stress_mode=False,production=True)=="step_budget_exhausted"
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","staging")
+    assert graph_superstep_limit()==128

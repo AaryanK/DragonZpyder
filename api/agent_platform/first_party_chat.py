@@ -22,6 +22,7 @@ from typing import Literal
 
 from identity.http_bridge import _identity_db, _issuer, _enabled as _identity_enabled
 from identity.sessions import SessionDenied, resolve_browser_session
+from .execution_contract import graph_superstep_limit
 
 router = APIRouter(prefix="/v2/personal", tags=["first-party-personal"])
 
@@ -912,7 +913,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 "configurable": {
                     "thread_id": personal_thread(user, str(conversation_id)),
                 },
-                "recursion_limit": NATIVE_RECURSION_LIMIT,
+                "recursion_limit": graph_superstep_limit(default=NATIVE_RECURSION_LIMIT),
                 "callbacks":[run_telemetry],
                 "metadata": {"native_computer":computer_run is not None,
                              "model_route": routing.tier if routing else "default",

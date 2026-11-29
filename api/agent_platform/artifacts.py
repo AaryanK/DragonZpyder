@@ -239,6 +239,7 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None):
     """No model-selected owner, arbitrary path, network or execution authority."""
     from langchain_core.tools import tool, ToolException
     allowed=set(allowed_ids)
+    render_failures={}
 
     async def check_authority():
         if authorize is not None:
@@ -309,12 +310,30 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None):
         from .artifact_formats import MIME, render_document, PdfGlyphUnsupported
         if kind not in MIME or not name.lower().endswith("."+kind):
             raise ToolException("Filename must match the supported format (pdf/docx/xlsx/pptx).")
+        # Scope renderer repair attempts to this filename and this bound run.
+        # A failed workbook must not consume attempts for independent files.
+        key=name.casefold()
+        if render_failures.get(key,0)>=2:
+            raise ToolException("ARTIFACT_REPAIR_EXHAUSTED: Native renderer rejected this filename twice. Proceed with other requested files or use a separately authorized compatible renderer.") from None
         try:
             data=await asyncio.to_thread(render_document,kind,specification)
         except PdfGlyphUnsupported:
+            render_failures[key]=render_failures.get(key,0)+1
             raise ToolException("ARTIFACT_PDF_UNSUPPORTED_GLYPH: Installed font cannot render some characters faithfully. Choose an authorized compatible renderer or report the limitation.") from None
-        except (ValueError, TypeError, UnicodeError, OverflowError):
-            raise ToolException("ARTIFACT_INVALID_SPECIFICATION: Invalid or unsupported document specification. Check the tool schema; do not repeat unchanged.") from None
+        except (ValueError, TypeError, UnicodeError, OverflowError) as error:
+            render_failures[key]=render_failures.get(key,0)+1
+            # Only fixed renderer-owned diagnostics, never arbitrary exception
+            # text, user values, private paths or provider errors.
+            known={"Formula outside spreadsheet bounds","Invalid local spreadsheet reference",
+                   "Invalid formula","Invalid SUM range","Only local SUM or arithmetic formulas supported",
+                   "Invalid arithmetic formula","Invalid numeric formula literal","Unsupported arithmetic formula",
+                   "Circular spreadsheet formula","XLSX cell readback mismatch","XLSX formula readback mismatch",
+                   "Invalid spreadsheet row","Invalid spreadsheet value","Invalid explicit formulas",
+                   "Expected 1-500 spreadsheet rows","Cell exceeds length limit",
+                   "Document specification exceeds 100 KB"}
+            reason=str(error)
+            detail=reason if reason in known else "Invalid or unsupported document specification"
+            raise ToolException("ARTIFACT_INVALID_SPECIFICATION: "+detail+". Correct once; if unavailable, continue independent deliverables.") from None
         await check_authority()
         fid=uuid5(run_id,hashlib.sha256(data).hexdigest()+"\x00"+name+"\x00"+MIME[kind])
         async with db_factory() as db:

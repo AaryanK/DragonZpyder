@@ -43,6 +43,16 @@ missing requirements. Missing outputs prevent completed status. This is not
 general intent recognition or semantic content verification. Callback telemetry
 recognizes actual ToolMessage receipts in native LangGraph Command updates.
 
+## Live multi-artifact execution
+
+A production authenticated acceptance on the merged recovery path generated
+and hash-verified three of eight requested files, then stopped at the graph
+recursion bound. Production graph overhead now permits the existing metered
+model-call ceiling without changing the wall-clock or spend policy. Native
+document repair is bounded per filename and numeric workbook readback allows
+Excel decimal rounding. This is a repair hypothesis for workbook failures,
+not a confirmed reconstruction of their original error arguments.
+
 ## Evidence and context projection
 
 Explicit real execution-method requests require matching observed tools rather
