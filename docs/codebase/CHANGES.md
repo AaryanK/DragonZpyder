@@ -5,6 +5,7 @@
 - `web/frontend/src/PersonalTemplate.jsx`: Add a native capability test disclosure, refresh, request status and cancellation controls.
 - `web/app.js`: Render fixed capability test drafts based on existing Personal status, without automatic sending or consent; show blocked capabilities, refresh and reconcile the last owner-scoped ledger request, request cancellation through existing API; correct tool receipt labels and missing-result wording. Existing server authorization remains authoritative. Browser and production tests pending.
 - `api/agent_platform/first_party_chat.py`: Add non-authority-bearing web search rollout signal matching harness configuration.
+- `api/tests/test_first_party_chat.py`: Assert search rollout signal requires native chat. Tests not run locally.
 - `docs/codebase/IMPLEMENTATION.md`, `web/frontend/src/README.md`: Document test surface and remaining coverage.
 
 ## 2026-11-28 — P0 durable workspace and accounting integrity
