@@ -226,6 +226,10 @@ async def provider_request(request: Request, path: str, *, app_id: str, runtime,
             is_stream = payload.get("stream") is True
         model = str((payload or {}).get("model") or "catalog")
         span, trace_id = _start_span(request, app_id, path, request_id, model)
+        from agent_platform.inference_telemetry import read_correlation,span_correlation
+        operation={"/images":"image","/audio/speech":"speech","/audio/transcriptions":"transcription","/chat/completions":"vision"}.get(path)
+        correlation=read_correlation(request.headers,trusted=agent_media,operation=operation)
+        span_correlation(span,correlation)
         headers = {"authorization": "Bearer " + provider_key,
                    "HTTP-Referer": "https://dragonzpyder.xyz",
                    "X-Title": "DragonZpyder Gateway",
@@ -349,7 +353,7 @@ async def provider_request(request: Request, path: str, *, app_id: str, runtime,
         audit_report=report
         audit_payload=payload
         if agent_media or voice_audio:
-            audit_report={k:report[k] for k in ("id","model","usage","media_bytes","media_sha256","content_type")
+            audit_report={k:report[k] for k in ("id","model","provider","usage","media_bytes","media_sha256","content_type")
                           if k in report}
             audit_payload={"model":model,"operation":path}
         if voice_audio:
@@ -370,7 +374,7 @@ async def provider_request(request: Request, path: str, *, app_id: str, runtime,
                     generation_id=str(audit_report.get("id") or "") or None,
                     status="ok" if 200 <= status_code < 300 else "error",
                     duration_ms=elapsed, response=audit_report, request_payload=audit_payload,
-                    failure_code=None if 200 <= status_code < 300 else str(status_code))
+                    failure_code=None if 200 <= status_code < 300 else str(status_code),**correlation)
             except Exception:
                 recorded = False
         _finish_span(span, report, status_code, elapsed)
