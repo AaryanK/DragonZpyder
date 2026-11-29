@@ -1,22 +1,5 @@
-import {ApiError,getCookie,errorDetail,requestJson} from "./frontend/src/runtime.jsx";
+import {ApiError,getCookie,errorDetail,requestJson,workspaceState as state,patchWorkspace,setWorkspaceDraft,clearWorkspaceConsent} from "./frontend/src/runtime.jsx";
 import { createExecutionProgress, publishConversationList, clearTranscript, setTranscriptVisibility, setTranscriptFiles, setTranscriptNotice, addTranscriptRow, publishAttachments } from "./frontend/src/PersonalTemplate.jsx";
-const state = {
-  session: null,
-  firstParty: false,
-  routingResolved: false,
-  selectedMcpConnections: [],
-  nativeCapabilities: {},
-  agentFiles: [],
-  conversationId: null,
-  archiveSelected: false,
-  selectionVersion: 0,
-  conversations: [],
-  historyState: "loading",
-  approvals: [],
-  sending: false,
-  lastRequestId: null,
-};
-
 const $ = (id) => document.getElementById(id);
 const authModal = $("auth-modal");
 const loginError = $("login-error");
@@ -78,65 +61,21 @@ function api(path,options={}){
   return requestJson(path,{...options,firstParty:state.firstParty});
 }
 
-function setRuntimeStatus(mode, text) {
-  statusDot.classList.remove("online", "error");
-  if (mode) statusDot.classList.add(mode);
-  statusText.textContent = text;
+function setRuntimeStatus(mode,text){patchWorkspace({runtime:{mode,text}});}
+function showToast(message,timeout=4200){
+  patchWorkspace({toast:String(message||"")});
+  clearTimeout(showToast.timer);showToast.timer=setTimeout(()=>patchWorkspace({toast:""}),timeout);
 }
-
-function showToast(message, timeout = 4200) {
-  toast.textContent = message;
-  toast.hidden = false;
-  clearTimeout(showToast.timer);
-  showToast.timer = setTimeout(() => { toast.hidden = true; }, timeout);
+// Credentials belong to the account route, never a fallback form.
+function showAuth(error=""){
+  patchWorkspace({profileMenuOpen:false});
+  if(!error&&state.routingResolved){window.location.replace("/login");return;}
+  patchWorkspace({authError:error||"Unable to check your session. Please retry."});
 }
-
-// Credentials belong to the account page. Failed probes do not justify legacy fallback.
-function showAuth(error = "") {
-  profileMenu.hidden = true;
-  if (!error && state.routingResolved) {
-    window.location.replace("/login");
-    return;
-  }
-  authModal.hidden = false;
-  loginError.textContent = error || "Unable to check your session. Please retry.";
-  loginError.hidden = false;
-  $("dragonzpyder-central-signin-modal").href = "/login";
-  $("retry-session").focus();
-}
-function hideAuth() {
-  authModal.hidden = true;
-  loginError.hidden = true;
-}
-function initials(value) {
-  const parts = String(value || "").trim().split(/\s+/).filter(Boolean);
-  return parts.length ? parts.slice(0, 2).map(part => Array.from(part)[0]).join("").toUpperCase() : "?";
-}
-
-function setSession(session) {
-  state.session = session;
-  // Clear any previous account image before requesting the current owner\x27s.
-  profileAvatar.onload = null; profileAvatar.onerror = null;
-  profileAvatar.hidden = true; profileAvatar.removeAttribute("src");
-  profileInitial.hidden = false;
-  if (session?.avatarAvailable === true) {
-    profileAvatar.onload = () => { if (state.session === session) { profileAvatar.hidden=false; profileInitial.hidden=true; } };
-    profileAvatar.onerror = () => { if (state.session === session) { profileAvatar.hidden=true; profileInitial.hidden=false; } };
-    profileAvatar.src = "/dz/identity/v1/avatar";
-  }
-  if (!session) {
-    state.agentFiles=[]; renderAgentFiles();
-    clearCapabilityConsent();
-    clearTrackedExecution();
-    sessionLabel.textContent = "Personal session";
-    profileInitial.textContent = "?";
-    $("dz-runtime-notice").hidden = true;
-    setArchiveMode(state.archiveSelected);
-    return;
-  }
-  sessionLabel.textContent = session.displayName || "Personal account";
-  profileInitial.textContent = initials(session.displayName);
-  $("dz-runtime-notice").hidden = session.nativeChatEnabled !== false;
+function hideAuth(){patchWorkspace({authError:""});}
+function setSession(session){
+  patchWorkspace({session,profile:session?{displayName:session.displayName||"",avatarAvailable:session.avatarAvailable===true}:null});
+  if(!session){patchWorkspace({agentFiles:[],lastRequestId:null,selectedMcpConnections:[],approvals:[]});renderAgentFiles();clearCapabilityConsent();clearTrackedExecution();}
   setArchiveMode(state.archiveSelected);
 }
 
@@ -148,9 +87,7 @@ async function ensurePersonalSession() {
     // Optional identity presentation data; never use it to grant authority.
     void api("/dz/identity/v1/me", { csrf: false }).then(profile => {
       if (state.session !== session) return;
-      session.displayName = typeof profile.display_name === "string" ? profile.display_name : "";
-      session.avatarAvailable = profile.avatar_available === true;
-      setSession(session);
+      patchWorkspace({profile:{displayName:typeof profile.display_name==="string"?profile.display_name:"",avatarAvailable:profile.avatar_available===true}});
     }).catch(() => {});
     return session;
   }
@@ -177,13 +114,12 @@ async function bootstrapAuth() {
     // This flag comes from our own Web service. If native cutover is on,
     // never fall back to Operly when the DragonZpyder API is unavailable.
     const routing = await api("/dz/status", { csrf: false });
-    state.firstParty = routing.web_cutover_enabled === true || routing.native_session_present === true;
-    state.routingResolved = true;
+    patchWorkspace({firstParty:routing.web_cutover_enabled===true||routing.native_session_present===true,routingResolved:true});
     // Optional capabilities must never prevent the existing native text login.
     // A failed capability lookup leaves every new capability disabled.
-    state.nativeCapabilities = {};
+    patchWorkspace({nativeCapabilities:{}});
     if(state.firstParty){
-      try{state.nativeCapabilities=await api("/dz/v2/personal/status",{csrf:false});}catch{}
+      try{patchWorkspace({nativeCapabilities:await api("/dz/v2/personal/status",{csrf:false})});}catch{}
     }
     renderHarnessTests();
     window.dragonzpyderNativeMode = state.firstParty;
@@ -201,7 +137,7 @@ async function bootstrapAuth() {
     hideAuth();
     if (state.firstParty && state.session.nativeChatEnabled === false) {
       setRuntimeStatus("error", "Signed in · Agent runtime not enabled");
-      state.historyState = "unavailable";
+      patchWorkspace({historyState:"unavailable"});
       renderConversations();
       return;
     }
@@ -290,10 +226,10 @@ requestAnimationFrame(syncComposerClearance);
 
 function clearConversationSelection() {
   if(state.sending)return;
-  state.agentFiles=[]; renderAgentFiles();
+  patchWorkspace({agentFiles:[]}); renderAgentFiles();
   clearCapabilityConsent();
-  state.selectionVersion++;
-  state.conversationId = null;
+  patchWorkspace({selectionVersion:state.selectionVersion+1});
+  patchWorkspace({conversationId:null});
   setArchiveMode(false);
   renderConversations();
   showEmptyState();
@@ -303,7 +239,7 @@ function clearConversationSelection() {
 }
 
 function setArchiveMode(active) {
-  state.archiveSelected = active;
+  patchWorkspace({archiveSelected:active});
   messageInput.disabled = active || state.sending;
   const unavailable = state.firstParty && state.session?.nativeChatEnabled === false;
   sendButton.disabled = active || state.sending || unavailable;
@@ -319,15 +255,13 @@ function renderConversations(){
 
 async function loadConversations({ restoreLatest = false } = {}) {
   const session = state.session;
-  state.historyState = "loading";
+  patchWorkspace({historyState:"loading"});
   renderConversations();
   try {
     const rows = await api(state.firstParty
       ? "/dz/v2/personal/conversations" : "/api/personal-agent/conversations", { csrf: false });
     if (!session || state.session !== session) return;
-    state.conversations = state.firstParty
-      ? (Array.isArray(rows.conversations) ? rows.conversations : [])
-      : (Array.isArray(rows) ? rows : []);
+    patchWorkspace({conversations:state.firstParty?(Array.isArray(rows.conversations)?rows.conversations:[]):(Array.isArray(rows)?rows:[])});
     if (state.firstParty) {
       const live = state.conversations;
       try {
@@ -343,7 +277,7 @@ async function loadConversations({ restoreLatest = false } = {}) {
           offset = result.next_offset;
         }
         if (state.session !== session) return;
-        state.conversations = [...live, ...archived];
+        patchWorkspace({conversations:[...live,...archived]});
       } catch (error) {
         if (state.session !== session) return;
         if (error.status === 401) return showAuth();
@@ -351,7 +285,7 @@ async function loadConversations({ restoreLatest = false } = {}) {
       }
     }
     if (state.session !== session) return;
-    state.historyState = "ready";
+    patchWorkspace({historyState:"ready"});
     renderConversations();
     // Initial authentication populates the sidebar but otherwise leaves a
     // blank message pane. Restore the newest authorized Personal conversation.
@@ -362,7 +296,7 @@ async function loadConversations({ restoreLatest = false } = {}) {
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) return showAuth();
     if (state.session !== session) return;
-    state.historyState = "error";
+    patchWorkspace({historyState:"error"});
     renderConversations();
     console.warn("Could not load conversations", error);
   }
@@ -370,12 +304,12 @@ async function loadConversations({ restoreLatest = false } = {}) {
 
 async function openConversation(id, { archived = false } = {}) {
   if (!id || state.sending || (archived && !state.firstParty)) return;
-  state.agentFiles=[]; renderAgentFiles();
+  patchWorkspace({agentFiles:[]}); renderAgentFiles();
   clearCapabilityConsent();
-  const version = ++state.selectionVersion;
+  const version=state.selectionVersion+1;patchWorkspace({selectionVersion:version});
   setArchiveMode(archived);
   if(window.dragonzpyderMesh?.isActive())window.dragonzpyderMesh.disable();
-  state.conversationId = id;
+  patchWorkspace({conversationId:id});
   renderConversations();
   sidebar.classList.remove("open");
   showMessages();
@@ -433,7 +367,7 @@ function runtimeMessage(result) {
 function renderAgentFiles(){
   publishAttachments({files:state.firstParty?state.agentFiles:[],busy:state.sending,remove:file=>{
     if(state.sending)return;
-    state.agentFiles=state.agentFiles.filter(x=>x!==file);renderAgentFiles();
+    patchWorkspace({agentFiles:state.agentFiles.filter(x=>x!==file)});renderAgentFiles();
   }});
   syncComposerAction();
 }
@@ -447,7 +381,7 @@ window.dragonzpyderQueueAgentFiles=(files)=>{
     if(!(file instanceof File)||!file.size||file.size>10*1024*1024){
       showToast("Each attachment must be between 1 byte and 10 MiB.");continue;
     }
-    state.agentFiles.push(file);
+    patchWorkspace({agentFiles:[...state.agentFiles,file]});
   }
   renderAgentFiles();return true;
 };
@@ -484,7 +418,7 @@ async function restoreTrackedExecution(){
       if(saved.conversation_id===state.conversationId||!state.conversationId)await openConversation(saved.conversation_id);
       return;
     }
-    state.lastRequestId=id;
+    patchWorkspace({lastRequestId:id});
     syncHarnessRequestControls();
     showToast("A previous request is "+(saved.status==="accepted"?"still accepted":"unconfirmed")+". Check its status before resending.",6000);
     if(saved.conversation_id!==state.conversationId&&state.conversations.some(c=>c.id===saved.conversation_id&&!c.archived))await openConversation(saved.conversation_id);
@@ -631,7 +565,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
     showToast("Signed in, but native chat is not enabled yet.", 5000);
     return;
   }
-  state.sending = true;
+  patchWorkspace({sending:true});
   renderAgentFiles();
   sendButton.disabled = true;
   // The accepted prompt now lives in the conversation, not in the editor.
@@ -646,7 +580,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
   appendMessage("user", clean+(selectedFiles.length?"\nAttached: "+selectedFiles.map(x=>x.name).join(", "):""));
   const pending = appendMessage("assistant", "", { pending: true });
   const requestId = crypto.randomUUID();
-  state.lastRequestId = requestId;
+  patchWorkspace({lastRequestId:requestId});
   if(state.firstParty&&state.nativeCapabilities.request_ledger_enabled===true)trackExecution(requestId);
   const progress=createExecutionProgress(clean);
   pending.update({progress});
@@ -661,8 +595,8 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
       if(event.type==="delta"&&typeof event.text==="string"){preview=(preview+event.text).slice(0,16000);pending.update({content:preview});}
       if(event.type==="phase"&&!preview&&typeof event.message==="string")pending.update({content:event.message.slice(0,300)});
     }});
-    if(fromComposer){state.agentFiles=[];renderAgentFiles();clearCapabilityConsent();}
-    if (result.conversation_id) state.conversationId = String(result.conversation_id);
+    if(fromComposer){patchWorkspace({agentFiles:[]});renderAgentFiles();clearCapabilityConsent();}
+    if (result.conversation_id) patchWorkspace({conversationId:String(result.conversation_id)});
     const blocker = result.error_code ? String(result.error_code) : "";
     const text = runtimeMessage(result);
     progress.finish(result);
@@ -694,7 +628,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
       autoSizeInput();
     }
     if (error instanceof ApiError && error.code === "execution_outcome_uncertain") {
-      if(fromComposer){state.agentFiles=[];renderAgentFiles();clearCapabilityConsent();}
+      if(fromComposer){patchWorkspace({agentFiles:[]});renderAgentFiles();clearCapabilityConsent();}
       const stable = error.details?.rfc822_message_id ? ` Stable message identity: ${error.details.rfc822_message_id}.` : "";
       pending.update({content:`Delivery may already have happened. Do not send again until it is reconciled.${stable}`,recovery:state.firstParty&&state.nativeCapabilities.request_ledger_enabled===true?()=>checkRequestRecovery(requestId):null});
     } else if (error instanceof ApiError && error.status === 401) {
@@ -706,7 +640,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
     }
     if (companion) throw error;
   } finally {
-    state.sending = false;
+    patchWorkspace({sending:false});
     renderAgentFiles();
     syncHarnessRequestControls();
     sendButton.disabled = false;
@@ -746,7 +680,7 @@ window.dragonzpyderNativeVoiceEnd=(sessionId)=>{
 async function refreshApprovals() {
   if (state.firstParty) {
     // Never query Operly approval APIs with a first-party identity session.
-    state.approvals = [];
+    patchWorkspace({approvals:[]});
     approvalCount.textContent = "0";
     return;
   }
@@ -773,7 +707,7 @@ async function refreshApprovals() {
     if (!id) continue;
     if (!unique.has(id) || approval.approval_source === "kernel") unique.set(id, approval);
   }
-  state.approvals = Array.from(unique.values());
+  patchWorkspace({approvals:Array.from(unique.values())});
   for (const result of results) {
     if (result.status === "rejected" && !(result.reason instanceof ApiError && result.reason.status === 401)) {
       console.warn("Could not load one approval source", result.reason);
@@ -968,12 +902,12 @@ async function logout() {
   }
   window.dispatchEvent(new Event("dragonzpyder:logout"));
   setSession(null);
-  state.selectionVersion++;
-  state.conversationId = null;
+  patchWorkspace({selectionVersion:state.selectionVersion+1});
+  patchWorkspace({conversationId:null});
   setArchiveMode(false);
-  state.conversations = [];
-  state.historyState = "loading";
-  state.approvals = [];
+  patchWorkspace({conversations:[]});
+  patchWorkspace({historyState:"loading"});
+  patchWorkspace({approvals:[]});
   renderConversations();
   showEmptyState();
   refreshApprovals();
@@ -1041,8 +975,8 @@ function renderHarnessTests() {
 $("native-harness-refresh")?.addEventListener("click",async()=>{
   if(!state.firstParty || !state.session)return;
   const out=$("native-harness-result");
-  try {state.nativeCapabilities=await api("/dz/v2/personal/status",{csrf:false});out.textContent="Capability status refreshed.";}
-  catch {state.nativeCapabilities={};out.textContent="Capability status unavailable.";}
+  try {patchWorkspace({nativeCapabilities:await api("/dz/v2/personal/status",{csrf:false})});out.textContent="Capability status refreshed.";}
+  catch {patchWorkspace({nativeCapabilities:{}});out.textContent="Capability status unavailable.";}
   renderHarnessTests();
 });
 async function inspectHarnessRequest(cancel=false){
@@ -1079,9 +1013,7 @@ window.dragonzpyderComposerSync = syncComposerAction;
 window.dragonzpyderVoiceContext = () => ({native:state.firstParty,openrouterVoice:state.nativeCapabilities.openrouter_voice_enabled===true,modularVoice:state.nativeCapabilities.modular_voice_enabled===true,agentMode:state.nativeCapabilities.voice_agent_enabled===true,conversationId:state.conversationId||null,mcpConnectionIds:[...state.selectedMcpConnections],available:Boolean(state.session)&&!state.archiveSelected&&(!state.firstParty||state.session.voiceEnabled===true)&&!state.sending&&!window.dragonzpyderMesh?.isBusy?.()});
 window.addEventListener("dragonzpyder:mcp-selection", (event) => {
   const ids = event.detail?.ids;
-  state.selectedMcpConnections = Array.isArray(ids)
-    ? [...new Set(ids.filter(id => typeof id === "string" && /^c[a-f0-9]{30}$/.test(id)))].slice(0, 10)
-    : [];
+  patchWorkspace({selectedMcpConnections:Array.isArray(ids)?[...new Set(ids.filter(id=>typeof id==="string"&&/^c[a-f0-9]{30}$/.test(id)))].slice(0,10):[]});
 });
 
 function autoSizeInput() {
