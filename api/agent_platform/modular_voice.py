@@ -260,13 +260,18 @@ async def turn_stream(payload:WorkerTurn,request:Request):
     await worker_row(payload,request)
     queue=asyncio.Queue(maxsize=128)
     def emit(event):
-        # Do not expose model deliberation, unverified text or tool payloads.
+        # Only root public answer deltas; drafts are explicitly provisional
+        # and never treated as canonical receipts or fed back as instructions.
         kind=event.get("type")
-        if kind not in ("phase","tool_status","plan_status"):
-            return
-        safe={"type":"progress","phase":"working"}
-        if kind=="tool_status":
-            safe["phase"]="tool_"+str(event.get("status","working"))
+        if kind=="delta":
+            safe={"type":"draft_delta","text":str(event.get("text",""))[:8192]}
+        elif kind=="reset":
+            safe={"type":"draft_reset"}
+        elif kind in ("phase","tool_status","plan_status"):
+            safe={"type":"progress","phase":"working"}
+            if kind=="tool_status":
+                safe["phase"]="tool_"+str(event.get("status","working"))
+        else:return
         try:queue.put_nowait(safe)
         except asyncio.QueueFull:pass
     async def events():
