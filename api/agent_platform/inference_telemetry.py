@@ -1,0 +1,52 @@
+"""Privacy-minimal, server-derived origin correlation for gateway receipts."""
+from contextvars import ContextVar
+from hashlib import sha256
+import re
+from uuid import UUID
+
+origin_context = ContextVar("dz_origin_context", default=None)
+role_context = ContextVar("dz_agent_role", default="supervisor")
+ROLES = frozenset({"supervisor","analyst","researcher","builder","verifier","media"})
+OPERATIONS = frozenset({"chat","image","speech","transcription","vision"})
+
+def origin_key(owner, request_id):
+    return sha256(("dz-usage-origin-v1\0"+owner+"\0"+str(UUID(str(request_id)))).encode()).hexdigest()
+
+def origin_headers(owner, request_id, *, role="supervisor", phase=None):
+    if role not in ROLES:
+        raise ValueError("Invalid telemetry role")
+    headers={"X-DZ-Origin-Key":origin_key(owner,request_id),
+             "X-DZ-Origin-Request":str(UUID(str(request_id))),
+             "X-DZ-Agent-Role":role}
+    if phase is not None:
+        headers["X-DZ-Workflow-Phase"]=str(phase)
+    return headers
+
+def model_headers():
+    context=origin_context.get()
+    if context is None:
+        return {}
+    owner, request_id, phase=context
+    return origin_headers(owner,request_id,role=role_context.get(),phase=phase)
+
+def read_correlation(headers, *, trusted=False, operation="chat"):
+    """Only call with trusted=True after private agent gateway authentication."""
+    if not trusted:
+        return {}
+    key=headers.get("x-dz-origin-key","")
+    raw=headers.get("x-dz-origin-request","")
+    role=headers.get("x-dz-agent-role","")
+    phase=headers.get("x-dz-workflow-phase")
+    try:
+        if str(UUID(raw))!=raw or not re.fullmatch(r"[a-f0-9]{64}",key) or role not in ROLES or operation not in OPERATIONS:
+            return {}
+        if phase is not None and not re.fullmatch(r"[0-5]",phase):
+            return {}
+    except (ValueError,TypeError):
+        return {}
+    return {"origin_key":key,"origin_request_id":raw,"agent_role":role,"workflow_phase":int(phase) if phase is not None else None,"operation":operation}
+
+def span_correlation(span, correlation):
+    for field in ("origin_request_id","agent_role","workflow_phase","operation"):
+        if correlation.get(field) is not None:
+            span.set_attribute("dragonzpyder."+field,correlation[field])
