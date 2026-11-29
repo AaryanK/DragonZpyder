@@ -391,7 +391,8 @@ async def prepare_execution_progress():
     # a missing scheduler table or modify its authority/dispatch state.
     for statement in (
         "ALTER TABLE IF EXISTS dz_native_workflows ADD COLUMN IF NOT EXISTS scheduled_wake_at timestamptz",
-        "ALTER TABLE IF EXISTS dz_personal_mcp_goals ADD COLUMN IF NOT EXISTS scheduled_wakes_at jsonb"):
+        "ALTER TABLE IF EXISTS dz_personal_mcp_goals ADD COLUMN IF NOT EXISTS scheduled_wakes_at jsonb",
+        "ALTER TABLE IF EXISTS dz_agent_artifacts ADD COLUMN IF NOT EXISTS editor_source bytea, ADD COLUMN IF NOT EXISTS parent_artifact_id uuid"):
         try:
             async with asyncio.timeout(6):
                 async with _conversation_db() as db:
