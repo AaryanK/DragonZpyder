@@ -7,6 +7,38 @@ import "./workspace-center.css";
 import { UiIcon } from "./UiIcon.jsx";
 
 
+// React owns the next-turn choices; the transitional chat adapter receives
+// a selection snapshot and publishes availability/reset.
+const toolOptions=[["computer","Use isolated computer"],["media","Use media tools"],["durable","Allow scheduled work"]];
+function ComposerTools(){
+  const [available,setAvailable]=React.useState({});
+  const [selected,setSelected]=React.useState({});
+  const selectedRef=React.useRef({});
+  const menu=React.useRef(null);
+  function publish(next){
+    selectedRef.current=next;setSelected(next);
+    window.dispatchEvent(new CustomEvent("dragonzpyder:composer-tools-selection",{detail:{...next}}));
+  }
+  React.useEffect(()=>{
+    const sync=event=>{
+      const next=event.detail||{};
+      setAvailable(next);
+      const allowed=Object.fromEntries(toolOptions.map(([key])=>[key,next[key]===true&&selectedRef.current[key]===true]));
+      if(toolOptions.some(([key])=>Boolean(allowed[key])!==Boolean(selectedRef.current[key])))publish(allowed);
+      if(!toolOptions.some(([key])=>next[key]===true)&&menu.current)menu.current.open=false;
+    };
+    const reset=()=>{publish({});if(menu.current)menu.current.open=false;};
+    window.addEventListener("dragonzpyder:composer-tools-availability",sync);
+    window.addEventListener("dragonzpyder:composer-tools-reset",reset);
+    window.dispatchEvent(new Event("dragonzpyder:composer-tools-ready"));
+    return()=>{window.removeEventListener("dragonzpyder:composer-tools-availability",sync);window.removeEventListener("dragonzpyder:composer-tools-reset",reset);};
+  },[]);
+  const count=toolOptions.filter(([key])=>available[key]===true&&selected[key]===true).length;
+  return <details ref={menu} id="dz-tools-menu" className="dz-tools-menu" hidden={!toolOptions.some(([key])=>available[key]===true)}>
+    <summary><UiIcon name="tools" size={18}/><span id="dz-tools-label">{count?"Tools · "+count:"Tools"}</span></summary>
+    <div className="dz-tools-popover"><strong>Tools for this message</strong>{toolOptions.map(([key,label])=><label key={key} className="mesh-switch native-consent" hidden={available[key]!==true}><input id={"native-"+key+"-consent"} type="checkbox" checked={available[key]===true&&selected[key]===true} onChange={event=>publish({...selectedRef.current,[key]:available[key]===true&&event.target.checked})}/>{label}</label>)}</div>
+  </details>;
+}
 /**
  * Browser-only camera attachment.
  * Capture stays in the browser until the user explicitly sends the draft;
@@ -216,9 +248,7 @@ export function PersonalTemplate() {
           <div className="composer-toolbar">
             <div className="composer-left">
               <QuickAddMenu camera={<CameraAttachment />} />
-              <details id="dz-tools-menu" className="dz-tools-menu" hidden><summary><UiIcon name="tools" size={18}/><span id="dz-tools-label">Tools</span></summary><div className="dz-tools-popover"><strong>Tools for this message</strong><label className="mesh-switch native-consent" hidden><input id="native-computer-consent" type="checkbox" /> Use isolated computer</label>
-              <label className="mesh-switch native-consent" hidden><input id="native-media-consent" type="checkbox" /> Use media tools</label>
-              <label className="mesh-switch native-consent" hidden><input id="native-durable-consent" type="checkbox" /> Allow scheduled work</label></div></details>
+              <ComposerTools />
               <button type="button" id="mesh-switch" className="mesh-switch" aria-pressed="false" title="Switch between permissioned Agent and direct AI Mesh"><span aria-hidden="true">✦</span> Agent</button>
               <div id="mesh-controls" className="mesh-controls" hidden>
                 <select id="mesh-task" className="mesh-select task-select" aria-label="AI Mesh task">

@@ -197,3 +197,5 @@ Native workflows are listed from the existing owner-scoped durable workflow tabl
 The native Library uses GET `/v2/personal/files` with the existing authenticated download path. It does not expose inline active content or create another storage system. Settings use a separate signed-in layout width.
 
 Android V3 consumes the same owner-scoped workflow list/detail/cancel and file metadata as web. The native Compose inventory uses persisted states and phase counts rather than inferred wakes; the Java host still mediates authenticated API calls and platform file saving. No voice transport or orb changes.
+
+The composer Tools component is React-owned, with an explicit temporary availability/reset and selection snapshot bridge to the request adapter. Neither visibility nor user selection grants server authorization. The remainder of chat and identity adapters still require incremental migration.

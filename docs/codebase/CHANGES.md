@@ -643,3 +643,11 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `android/tests/ApiRoutePolicyTest.java`: Adds route isolation tests for native workflow paths. CI and device verification pending.
 - `android/app/src/androidTest/java/xyz/dragonzpyder/android/NativeNavigationDrawerTest.kt`: Updates drawer navigation regression to Activity and Library. CI and device verification pending.
 - `android/app/src/test/java/xyz/dragonzpyder/android/DesignContractTest.kt`: Checks truthful workflow state labels. CI and device verification pending.
+
+## 2026-11-29 — React ownership migration, first composer slice
+
+- `web/frontend/src/PersonalTemplate.jsx`: React owns controlled next-turn execution selections and Tools disclosure; resets on account/conversation transition and intersects selections with advertised availability.
+- `web/app.js`: consumes selection snapshots for the existing request adapter; removes direct mutation of React checkbox DOM. Backend authorization and voice lifecycle unchanged.
+- `web/frontend/tests/native-routing.spec.js`: verifies React-owned selection, availability filtering and reset. CI pending.
+
+- `android/app/src/main/java/xyz/dragonzpyder/android/NativeChatView.kt`: stacks Library filter controls to avoid overflow at large fonts. Device verification pending.

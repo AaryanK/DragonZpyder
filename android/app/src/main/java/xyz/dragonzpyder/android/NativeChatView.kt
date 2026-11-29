@@ -400,7 +400,7 @@ class NativeChatView(context: Context, private val dark: Boolean, private val ac
             }
             Column(Modifier.fillMaxWidth().background(colors.background).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
                 OutlinedTextField(value=query,onValueChange={query=it},label={Text(if(workflows)"Search work" else "Search files")},singleLine=true,modifier=Modifier.fillMaxWidth())
-                if(!workflows)Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                if(!workflows)Column(verticalArrangement=Arrangement.spacedBy(2.dp)){
                     listOf("all" to "All","generated" to "Generated","upload" to "Uploaded").forEach{(value,label)->FilterChip(selected=filter==value,onClick={filter=value},label={Text(label)})}
                 }
                 if(workflows)Text("Last recorded status · refresh to update",fontSize=12.sp,color=colors.muted)
