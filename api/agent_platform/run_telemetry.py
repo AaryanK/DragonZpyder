@@ -151,7 +151,7 @@ class RunTelemetry(BaseCallbackHandler):
         Export only hashes of URLs already in the user's prompt, not retrieved content.
         """
         import re
-        urls = re.findall(r"https://[^\\s<>\\x60\\\"']{1,1024}", prompt[:16000])[:10]
+        urls = re.findall(r"""https://[^\s<>\x60"']{1,1024}""", prompt[:16000])[:10]
         with self._lock:
             return {sha256(url.rstrip(".,;:!?)").encode()).hexdigest():
                     sha256(url.rstrip(".,;:!?)").encode()).digest() in self._direct_sources
