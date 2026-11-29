@@ -50,7 +50,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private java.io.File verifiedUpdate;
     private LinearLayout root;
     private TextView status;
-    private JSONObject attachment;
+    private JSONObject attachment; // legacy Mesh only
+    private final ArrayList<NativeChatView.AttachmentPreview> agentAttachments=new ArrayList<>();
     private JSONObject pendingFileDownload;
     private String attachmentName="";
     private java.io.File cameraCapture;
@@ -139,7 +140,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         closeVoice();
         closeVoice();
         activeRequestId="";if(agentRequests!=null)agentRequests.reset();
-        conversation="";pendingPrompt="";attachment=null;pendingFileDownload=null;attachmentName="";transcript.clear();
+        conversation="";pendingPrompt="";attachment=null;agentAttachments.clear();pendingFileDownload=null;attachmentName="";transcript.clear();
         meshMode=false;model="";modelAcceptsImages=false;restoredMesh=false;restoredModel="";restoredModelAcceptsImages=false;lastAnswer="";meshMessages=new JSONArray();history=new JSONArray();
         profileInitial="?";profileName="";profileLoadedFor="";profilePhoto=null;authEmail="";challengeId="";restoredDraft="";restoredConversation="";selectedMcpConnections.clear();
         restorePending=false;interruptedRequest=false;transcriptionModel="";queuedOAuthIntent=null;googleSignInPending=false;googleAttempt++;
@@ -343,12 +344,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             public void dictate(){MainActivity.this.dictate();}
             public void send(){MainActivity.this.send();}
             public void stop(){if(!activeRequestId.isEmpty())cancelActiveAgent();else{api.cancelStream();setStatus("Stopping reply…");}}
-            public void removeAttachment(){if(!busy){attachment=null;attachmentName="";chatUi.setAttachmentLabel("");}}
+            public void removeAttachment(){if(!busy){attachment=null;agentAttachments.clear();refreshAttachmentTray();}}
             public void copy(String value){android.content.ClipboardManager cb=(android.content.ClipboardManager)getSystemService(Context.CLIPBOARD_SERVICE);cb.setPrimaryClip(android.content.ClipData.newPlainText("DragonZpyder",value));}
             public void speak(String value){if(speechReady)tts.speak(value,TextToSpeech.QUEUE_FLUSH,null,"response");else setStatus("Speech engine unavailable");}
         });
         if(signedIn&&!busy)checkAppUpdate(false);
-        chatUi.setDraft(draft);chatUi.setModeLabel(meshMode?"AI Mesh":"Agent");chatUi.setModelLabel(model);chatUi.setAttachmentLabel(attachmentName);chatUi.setProfileInitial(profileInitial);chatUi.setProfileName(profileName);chatUi.setProfilePhoto(profilePhoto);chatUi.setBusy(busy);chatUi.setVoiceAvailable(api.supportsVoice());chatUi.setFilesAvailable(api.supportsFiles());chatUi.setGoalsAvailable(true);chatUi.setLegacyActionsAvailable(!api.isFirstParty());
+        chatUi.setDraft(draft);chatUi.setModeLabel(meshMode?"AI Mesh":"Agent");chatUi.setModelLabel(model);refreshAttachmentTray();chatUi.setProfileInitial(profileInitial);chatUi.setProfileName(profileName);chatUi.setProfilePhoto(profilePhoto);chatUi.setBusy(busy);chatUi.setVoiceAvailable(api.supportsVoice());chatUi.setFilesAvailable(api.supportsFiles());chatUi.setGoalsAvailable(true);chatUi.setLegacyActionsAvailable(!api.isFirstParty());
         for(String[] item:transcript)chatUi.append(item[0],item[1]);
         root.addView(chatUi.getView(),new LinearLayout.LayoutParams(-1,0,1));
         loadProfileIdentity();
@@ -449,9 +450,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void showAdd(){
         if(api.isFirstParty()){
             if(!api.supportsFiles()){setStatus("First-party Agent file uploads are not enabled for this session.");return;}
-            alert().setTitle("Attach a file").setMessage("The selected file will be uploaded to your private encrypted file storage. The Agent receives it only when you send a message. Maximum 10 MiB.")
+            if(agentAttachments.size()>=5){setStatus("Maximum five attachments per message.");return;}
+            alert().setTitle("Attach files").setMessage("Select up to "+(5-agentAttachments.size())+" more files or photos, each up to 10 MiB. They are uploaded to private storage; the agent receives them only when you send.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Choose file",(d,i)->{
-                    Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT);picker.setType("*/*");picker.addCategory(Intent.CATEGORY_OPENABLE);picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT);picker.setType("*/*");picker.addCategory(Intent.CATEGORY_OPENABLE);picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);picker.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
                     try{startActivityForResult(picker,47);}catch(android.content.ActivityNotFoundException e){setStatus("No file picker available.");}
                 }).show();return;
         }
@@ -465,9 +467,48 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             try{startActivityForResult(picker,43);}catch(android.content.ActivityNotFoundException e){setStatus("No file picker available.");}
         }).setNegativeButton("Close",null).show();
     }
-    private void uploadAgentAttachment(android.net.Uri uri){
-        if(busy||!signedIn||!api.supportsFiles())return;
-        submit("Uploading private attachment…",()->fileRepository.upload(uri),r->{JSONObject receipt=(JSONObject)r;attachment=receipt;attachmentName=receipt.getString("filename");if(chatUi!=null)chatUi.setAttachmentLabel(attachmentName);setStatus("File attached · send to include it in your request");},true);
+    private void refreshAttachmentTray(){
+        if(!meshMode){
+            ArrayList<String> names=new ArrayList<>();
+            for(NativeChatView.AttachmentPreview item:agentAttachments)names.add(item.getReceipt().optString("filename"));
+            attachmentName=String.join(", ",names);
+        }
+        if(chatUi!=null){
+            chatUi.setAttachmentLabel(attachmentName);
+            chatUi.setAttachmentPreviews(meshMode?Collections.emptyList():new ArrayList<>(agentAttachments),index->{
+                if(!busy&&activeRequestId.isEmpty()&&index>=0&&index<agentAttachments.size()){
+                    agentAttachments.remove(index);refreshAttachmentTray();
+                }
+            });
+        }
+    }
+    private void uploadAgentAttachments(List<android.net.Uri> selected){
+        if(busy||!signedIn||!api.supportsFiles()||!activeRequestId.isEmpty())return;
+        final int remaining=5-agentAttachments.size();
+        if(remaining<=0){setStatus("Maximum five attachments per message.");return;}
+        final ArrayList<android.net.Uri> uris=new ArrayList<>(new LinkedHashSet<>(selected));
+        if(uris.size()>remaining){setStatus("Select at most "+remaining+" additional files.");return;}
+        if(uris.isEmpty())return;
+        final String binding=api.pendingRequestBinding();
+        final String selectedConversation=conversation;
+        final ArrayList<String> failed=new ArrayList<>();
+        submit("Uploading "+uris.size()+" private attachment(s)…",()->{
+            ArrayList<NativeChatView.AttachmentPreview> uploaded=new ArrayList<>();
+            for(android.net.Uri uri:uris){
+                if(!binding.equals(api.pendingRequestBinding()))break;
+                try{uploaded.add(fileRepository.uploadPreview(uri));}
+                catch(Exception error){failed.add("File "+(uploaded.size()+failed.size()+1));if(error instanceof DragonApi.ApiError&&((DragonApi.ApiError)error).status==401)throw error;}
+            }
+            return uploaded;
+        },result->{
+            if(!signedIn||meshMode||!binding.equals(api.pendingRequestBinding())||!selectedConversation.equals(conversation))return;
+            for(Object obj:(List<?>)result){
+                NativeChatView.AttachmentPreview item=(NativeChatView.AttachmentPreview)obj;
+                if(agentAttachments.size()<5&&agentAttachments.stream().noneMatch(existing->existing.getReceipt().optString("id").equals(item.getReceipt().optString("id"))))agentAttachments.add(item);
+            }
+            refreshAttachmentTray();
+            setStatus(failed.isEmpty()?agentAttachments.size()+" file(s) attached · ready to send":failed.size()+" upload(s) failed · select failed files again");
+        },true);
     }
     private void showFiles(){
         if(!signedIn||!api.supportsFiles()){setStatus("Shared file storage is not enabled for this session.");return;}
@@ -727,17 +768,17 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void switchMode(boolean mesh,String nextModel,boolean acceptsImages){
         String draft=chatUi==null?"":chatUi.getDraft();
         Runnable change=()->{meshMode=mesh;model=nextModel;modelAcceptsImages=acceptsImages;newChat();if(chatUi!=null)chatUi.setDraft(draft);};
-        if(!transcript.isEmpty()||attachment!=null)alert().setTitle("Start a new conversation?").setMessage("Switching modes starts a new conversation. Your draft text is retained, but any attachment and the current local context are cleared.").setNegativeButton("Cancel",null).setPositiveButton("Switch",(d,i)->change.run()).show();else change.run();
+        if(!transcript.isEmpty()||attachment!=null||!agentAttachments.isEmpty())alert().setTitle("Start a new conversation?").setMessage("Switching modes starts a new conversation. Your draft text is retained, but any attachment and the current local context are cleared.").setNegativeButton("Cancel",null).setPositiveButton("Switch",(d,i)->change.run()).show();else change.run();
     }
     private void newChat(){
-        if(busy)return;restorePending=false;restoredDraft="";restoredConversation="";transcript.clear();pendingPrompt="";attachment=null;attachmentName="";conversation="";meshMessages=new JSONArray();lastAnswer="";
-        if(chatUi!=null){chatUi.clearMessages();chatUi.setDraft("");chatUi.setAttachmentLabel("");chatUi.setModeLabel(meshMode?"AI Mesh":"Agent");chatUi.setModelLabel(model);}
+        if(busy)return;restorePending=false;restoredDraft="";restoredConversation="";transcript.clear();pendingPrompt="";attachment=null;agentAttachments.clear();attachmentName="";conversation="";meshMessages=new JSONArray();lastAnswer="";
+        if(chatUi!=null){chatUi.clearMessages();chatUi.setDraft("");refreshAttachmentTray();chatUi.setModeLabel(meshMode?"AI Mesh":"Agent");chatUi.setModelLabel(model);}
         setStatus(meshMode?"AI Mesh · "+model:"Personal agent");
     }
     private void send(){
         if(busy||!signedIn||chatUi==null)return;
         if(!activeRequestId.isEmpty()){showUnresolvedAgentRequest();return;}
-        String prompt=chatUi.getDraft().trim();if(prompt.isEmpty()&&attachment==null)return;
+        String prompt=chatUi.getDraft().trim();if(prompt.isEmpty()&&attachment==null&&agentAttachments.isEmpty())return;
         if(prompt.length()>(meshMode?5000:12000)){setStatus("Message is too long for this mode.");return;}
         View focused=getCurrentFocus();if(focused!=null)hideKeyboard(focused);chatUi.setDraft("");pendingPrompt=prompt.isEmpty()?"[Attachment]":prompt;
         if(meshMode){
@@ -752,15 +793,15 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 pendingPrompt="";target.setPartialReply("");String previousAttachment=attachmentName;attachment=null;attachmentName="";if(chatUi!=null)chatUi.setAttachmentLabel("");meshMessages=next;meshMessages.put(meshMessages.length()-1,new JSONObject().put("role","user").put("content",prompt+(previousAttachment.isEmpty()?"":" [Prior attachment omitted; reattach to inspect it again.]")));if(!previousAttachment.isEmpty())append("system","Attachment was sent for this turn only. Reattach it if a later question needs its original contents.");meshMessages.put(new JSONObject().put("role","assistant").put("content",value.length()>5000?value.substring(0,5000):value));lastAnswer=value;append("assistant",value);
             },true);return;
         }
-        final JSONObject selectedAttachment=attachment;
-        if(selectedAttachment!=null&&!api.supportsFiles()){chatUi.setDraft(prompt);pendingPrompt="";setStatus("Agent attachments unavailable.");return;}
+        final JSONArray selectedAttachmentIds=new JSONArray();for(NativeChatView.AttachmentPreview item:agentAttachments)selectedAttachmentIds.put(item.getReceipt().optString("id"));
+        if(selectedAttachmentIds.length()>0&&(!api.supportsFiles()||!api.supportsRequestLedger())){chatUi.setDraft(prompt);pendingPrompt="";setStatus("Agent attachments unavailable.");return;}
         append("user",prompt+(attachmentName.isEmpty()?"":"\n[Attachment: "+attachmentName+"]"));
         final String id=conversation;
         if(api.supportsRequestLedger()){
             try{
                 final JSONObject body=DragonApi.object("message",prompt);if(!id.isEmpty())body.put("conversation_id",id);
                 if(!selectedMcpConnections.isEmpty())body.put("mcp_connection_ids",new JSONArray(selectedMcpConnections));
-                if(selectedAttachment!=null)body.put("attachment_ids",new JSONArray().put(selectedAttachment.getString("id")));
+                if(selectedAttachmentIds.length()>0)body.put("attachment_ids",selectedAttachmentIds);
                 activeRequestId=UUID.randomUUID().toString();body.put("request_id",activeRequestId);
                 if(!pendingAgentStore.save(api.pendingRequestBinding(),activeRequestId)){
                     activeRequestId="";pendingPrompt="";chatUi.setDraft(prompt);
@@ -796,7 +837,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(answer==null||!activeRequestId.equals(answer.optString("request_id"))||answer.optString("conversation_id").isEmpty()||answer.optString("message").isEmpty()){
             pendingPrompt="";if(restorePending)applyRestoredDraft();setStatus("Response incomplete. Check request status.");return;
         }
-        clearTrackedRequest();pendingPrompt="";attachment=null;attachmentName="";if(chatUi!=null)chatUi.setAttachmentLabel("");
+        clearTrackedRequest();pendingPrompt="";attachment=null;agentAttachments.clear();refreshAttachmentTray();
         String completedConversation=answer.optString("conversation_id");
         if(restorePending){interruptedRequest=false;open(completedConversation);return;}
         conversation=completedConversation;lastAnswer=answer.optString("message");append("assistant",lastAnswer);appendGeneratedFiles(answer);appendExecutionReceipt(answer);setStatus("Personal agent");
@@ -904,7 +945,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void open(String id){
         if(busy||id.isEmpty())return;
         submit("Loading chat…",()->api.call("/api/personal-agent/conversations/"+DragonApi.segment(id)+"/messages",null),r->{
-            meshMode=false;model="";modelAcceptsImages=false;attachment=null;attachmentName="";conversation=id;transcript.clear();if(chatUi!=null){chatUi.clearMessages();chatUi.setModeLabel("Agent");chatUi.setAttachmentLabel("");chatUi.setDraft("");}JSONArray rows=r instanceof JSONObject?((JSONObject)r).getJSONArray("messages"):(JSONArray)r;
+            meshMode=false;model="";modelAcceptsImages=false;attachment=null;agentAttachments.clear();attachmentName="";conversation=id;transcript.clear();if(chatUi!=null){chatUi.clearMessages();chatUi.setModeLabel("Agent");refreshAttachmentTray();chatUi.setDraft("");}JSONArray rows=r instanceof JSONObject?((JSONObject)r).getJSONArray("messages"):(JSONArray)r;
             for(int i=0;i<rows.length();i++){JSONObject item=rows.optJSONObject(i);if(item!=null&&Arrays.asList("user","assistant").contains(item.optString("role"))&&!item.optString("content").trim().isEmpty())append(item.optString("role"),item.optString("content"));}
             if(r instanceof JSONObject)appendGeneratedFiles((JSONObject)r);
             applyRestoredDraft();
@@ -1301,7 +1342,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED){voicePermissionPending=true;requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},79);}else startVoice();
         }).show();
     }
-    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==47){if(signedIn&&result==RESULT_OK&&data!=null&&data.getData()!=null)uploadAgentAttachment(data.getData());return;}if(request==48){JSONObject file=pendingFileDownload;pendingFileDownload=null;if(signedIn&&result==RESULT_OK&&data!=null&&data.getData()!=null)saveAgentFile(data.getData(),file);return;}if(request==45){if(signedIn&&meshMode&&result==RESULT_OK)attachCameraCapture();else discardCamera();return;}if(request==44){if(signedIn&&result==RESULT_OK&&data!=null&&data.getData()!=null)transcribeAudio(data.getData());else transcriptionModel="";return;}if(request==43&&signedIn&&meshMode&&result==RESULT_OK&&data!=null&&data.getData()!=null){readAttachment(data.getData());return;}}
+    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==47){if(signedIn&&result==RESULT_OK&&data!=null){ArrayList<android.net.Uri> selected=new ArrayList<>();android.content.ClipData clips=data.getClipData();if(clips!=null){for(int i=0;i<Math.min(clips.getItemCount(),6);i++){android.net.Uri uri=clips.getItemAt(i).getUri();if(uri!=null)selected.add(uri);}}else if(data.getData()!=null)selected.add(data.getData());uploadAgentAttachments(selected);}return;}if(request==48){JSONObject file=pendingFileDownload;pendingFileDownload=null;if(signedIn&&result==RESULT_OK&&data!=null&&data.getData()!=null)saveAgentFile(data.getData(),file);return;}if(request==45){if(signedIn&&meshMode&&result==RESULT_OK)attachCameraCapture();else discardCamera();return;}if(request==44){if(signedIn&&result==RESULT_OK&&data!=null&&data.getData()!=null)transcribeAudio(data.getData());else transcriptionModel="";return;}if(request==43&&signedIn&&meshMode&&result==RESULT_OK&&data!=null&&data.getData()!=null){readAttachment(data.getData());return;}}
     @Override public void onBackPressed(){if(busy)return;if(accountOpen){accountOpen=false;chatScreen();}else if(!signedIn&&!"login".equals(authMode))authScreen("login","");else super.onBackPressed();}
     private void signOut(){submit("Signing out…",()->{try{api.logout();return Boolean.TRUE;}catch(Exception failure){api.clear();return Boolean.FALSE;}},r->{clearAccountView();loginScreen(Boolean.TRUE.equals(r)?"":"Signed out locally. Server sign-out could not be confirmed; revoke this session from another device if needed.");},true);}
     @Override protected void onDestroy(){closeVoice();discardCamera();stopMedia();api.cancelStream();worker.shutdownNow();updates.shutdownNow();if(tts!=null)tts.shutdown();super.onDestroy();}
