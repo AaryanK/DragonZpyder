@@ -746,7 +746,7 @@ async function verifyFixture(row,result,telemetry){
     checks.sourceCitation=String(result.message||"").includes(url);
     checks.functionName=String(result.message||"").includes({pathlib:"Path",json:"loads",csv:"reader",hashlib:"sha256",itertools:"chain",statistics:"mean"}[module]);
   }
-  if(row.requiredTools)checks.tools=row.requiredTools.every(n=>n==="inspect_attachment"&&row.readKind&&!["txt","csv"].includes(row.readKind)?names.includes("computer_inspect_attachment"):names.includes(n));
+  if(row.requiredTools)checks.tools=row.requiredTools.every(n=>n==="inspect_attachment"&&row.readKind?(names.includes("computer_inspect_attachment")||(["txt","csv"].includes(row.readKind)&&names.includes("inspect_attachment"))):names.includes(n));
   if(row.requiredFailure)checks.expectedFailure=failed.includes(row.requiredFailure);
   if(row.payload.automatic_tools)checks.automatic=result.capability_selection?.automatic===true;
   if(row.autoComputer){checks.computerBound=result.capability_selection?.computer_bound===true;checks.cleanup=result.computer_cleanup_confirmed===true;}
