@@ -399,13 +399,17 @@ test("execution progress displays only real tool and artifact events with automa
   await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
   await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
   const artifact={id,filename:"report.pdf",size:1234};
+  const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X6ioAAAAASUVORK5CYII=","base64");
+  const image={id:"00000000-0000-4000-8000-000000000097",filename:"landscape.png",size:png.length,content_type:"image/png",sha256:(await import("node:crypto")).createHash("sha256").update(png).digest("hex")};
+  await page.route("**/dz/v2/personal/files/"+image.id,r=>r.fulfill({contentType:"application/octet-stream",body:png}));
   await page.route("**/dz/v2/personal/chat/stream",r=>{const body=r.request().postDataJSON();expect(body.automatic_tools).toBe(true);expect(body.allow_computer).toBeUndefined();expect(body.allow_media).toBeUndefined();return r.fulfill({contentType:"text/event-stream",body:[
     {type:"phase",message:"Executing request"},
     {type:"plan_status",sequence:1,items:[{id:"0",title:"Prepare the report",status:"in_progress"}]},
     {type:"tool_status",id:"call-1",name:"create_document_artifact",status:"dispatched"},
     {type:"tool_status",id:"call-1",name:"create_document_artifact",status:"returned",elapsed_ms:200},
     {type:"artifact_status",artifact,status:"integrity_verified"},
-    {type:"done",response:{message:"One file published",status:"incomplete",artifacts:[artifact]}}
+    {type:"artifact_status",artifact:image,status:"integrity_verified"},
+    {type:"done",response:{message:"Two files published",status:"incomplete",artifacts:[artifact,image]}}
   ].map(e=>"data: "+JSON.stringify(e)+"\n\n").join("")});});
   await page.goto("/app");
   await expect(page.getByText("Allow scheduled work",{exact:true})).toHaveCount(1);
@@ -414,13 +418,24 @@ test("execution progress displays only real tool and artifact events with automa
   await page.locator("#message-input").fill("Create a PDF report and CSV dataset");
   await page.locator("#composer").evaluate(form=>form.requestSubmit());
   const panel=page.getByRole("region",{name:"Execution progress"});
-  await expect(panel.getByText("Integrity verified",{exact:true})).toBeVisible();
-  await expect(panel.getByText("Prepare the report",{exact:true})).toBeVisible();
-  await expect(panel.getByText("In progress",{exact:true})).toBeVisible();
-  await expect(panel.getByText("Not confirmed",{exact:true})).toBeVisible();
-  await expect(panel.getByText("create_document_artifact",{exact:true})).toBeVisible();
+  await expect(panel).toHaveAttribute("data-execution-state","incomplete");
+  await expect(panel.getByText("Work incomplete",{exact:true})).toBeVisible();
   await expect(panel.getByRole("link",{name:"Download report.pdf"})).toHaveCount(1);
+  await expect(panel.getByRole("link",{name:"Download landscape.png"})).toHaveAttribute("href","/dz/v2/personal/files/"+image.id);
+  const preview=panel.getByRole("button",{name:"Expand landscape.png"});
+  await expect(preview).toBeVisible();
+  await expect(preview.locator("img")).toHaveAttribute("src",/^blob:/);
+  await preview.click();
+  await expect(panel.getByRole("dialog")).toBeVisible();
+  await panel.getByRole("button",{name:"Close preview"}).click();
+  await expect(panel.getByRole("dialog")).toHaveCount(0);
+  const diagnostics=panel.locator(".dz-execution-diagnostics");
+  await expect(diagnostics).not.toHaveAttribute("open","");
+  await diagnostics.locator("summary").click();
+  await expect(panel.getByText("Prepare the report",{exact:true})).toBeVisible();
+  await expect(panel.getByText("create_document_artifact",{exact:true})).toBeVisible();
   await expect(panel.getByText(/Execution incomplete/)).toBeVisible();
+  await expect(panel.getByRole("progressbar")).toHaveCount(0);
 });
 
 
@@ -438,6 +453,7 @@ test("refresh recovers accepted execution metadata without resubmission",async({
   await page.route("**/dz/v2/personal/requests/"+id,r=>r.fulfill({json:{request_id:id,status:"accepted",progress_available:true,progress_events:[{type:"tool_status",sequence:1,id:"call-1",name:"create_document_artifact",status:"returned",elapsed_ms:100}]}}));
   await page.goto("/app");
   const panel=page.getByRole("region",{name:"Execution progress"});
+  await panel.locator(".dz-execution-diagnostics summary").click();
   await expect(panel.getByText("create_document_artifact",{exact:true})).toBeVisible();
   await expect(page.getByRole("button",{name:"Check request status",exact:true})).toBeVisible();
   expect(sends).toBe(0);

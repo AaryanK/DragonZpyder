@@ -1,5 +1,15 @@
 # Codebase change records
 
+## 2026-11-30 — FE V3 execution and deliverable presentation
+
+- `web/frontend/src/PersonalTemplate.jsx`: Replace the prompt-regex format progress bar with an indeterminate receipt-driven activity indicator, condensed terminal state, and collapsible raw diagnostics. Share artifact cards between live and restored transcript outputs. Preview only allowlisted raster/audio/video with matching metadata, bounded authenticated same-origin reads, signature and SHA-256 checks, revocable object URLs and download fallback; no inline arbitrary HTML/SVG. No independent objective-completion claim or new authorization.
+- `web/ui-v1.css`: Responsive copper activity animation, distinct terminal/waiting states, media cards and modal image expansion; respect reduced-motion.
+- `web/frontend/src/workspace-controller.js`: Keep phase events out of streamed answer text; no change to request dispatch or authorization.
+- `web/frontend/tests/native-routing.spec.js`: Adapt existing progress/recovery fixtures for collapsed diagnostics, assert incomplete state, no speculative progress bar, and same-origin verified raster preview and expansion. Browser execution/build pending; no production verification.
+
+Backend message associations, durable workflow cards, document previews, math rendering, and Android parity remain follow-up work. The branch does not alter the backend or production permissions.
+
+
 ## 2026-11-30 — Frontier observability and coverage increment
 
 - `api/agent_platform/first_party_chat.py`: Timestamp owner-scoped public progress projections in UTC and report dropped SSE queue events in terminal metadata. Existing root-only projection and 512-event persisted snapshot are retained; no raw prompts, tool payloads or private reasoning added to telemetry.

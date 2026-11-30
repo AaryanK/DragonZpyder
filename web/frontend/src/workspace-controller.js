@@ -518,7 +518,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
       progress.event(event);
       if(event.type==="reset"){preview="";pending.update({content:""});}
       if(event.type==="delta"&&typeof event.text==="string"){preview=(preview+event.text).slice(0,16000);pending.update({content:preview});}
-      if(event.type==="phase"&&!preview&&typeof event.message==="string")pending.update({content:event.message.slice(0,300)});
+      // Phase events belong to the execution card, not the streamed answer.
     }});
     if(fromComposer){patchWorkspace({agentFiles:[]});clearCapabilityConsent();}
     if (result.conversation_id) patchWorkspace({conversationId:String(result.conversation_id)});

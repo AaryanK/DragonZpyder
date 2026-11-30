@@ -1,5 +1,10 @@
 # web/frontend/src
 
+## Execution and deliverable presentation
+
+PersonalTemplate renders live receipt-driven activity with an indeterminate motion indicator, terminal status and collapsible diagnostics. The workspace controller keeps phase events separate from answer text. Artifact cards are shared with restored conversation outputs; allowed raster/audio/video preview bytes are fetched from the authenticated same-origin file endpoint and checked against metadata, size, signature and SHA-256 before creating a revocable object URL. Other files retain download cards. This is not a semantic objective verifier; message associations after reload, document previews, math and Android parity remain follow-up. Browser regression and production verification pending.
+
+
 ## Frontier observability and saved-memory probe
 
 The coverage table maps reported boolean runtime flags to fixture families; unmapped flags are explicitly shown, and no flag or mapping proves execution. The opt-in saved-memory probe seeds a synthetic random secret, submits a new chat with only the lookup topic, verifies a memory_search receipt and the returned secret, and attempts deletion in finally. Failed cleanup is visible and the exported memory ID can be used for reconciliation. The All selection excludes hour/day deferred fixtures; select frontier-deferred explicitly for these. Server-observed UTC progress timestamps, terminal queue-loss metadata and client capture timestamps are public root projections, not exhaustive tool execution traces. Build and live checks pending.

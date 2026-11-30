@@ -284,33 +284,86 @@ export function PersonalTemplate() {
 
 // React owns the execution card. The existing authorized request adapter
 // supplies immutable public events; it never mutates the card DOM.
-const outputFormats=[
-  ["PDF report",/\bpdf\b/i,["pdf"]],["Word document",/\b(docx|word document)\b/i,["docx"]],
-  ["Excel workbook",/\b(xlsx|excel|spreadsheet)\b/i,["xlsx"]],["PowerPoint presentation",/\b(pptx|powerpoint)\b/i,["pptx"]],
-  ["CSV dataset",/\bcsv\b/i,["csv"]],["JSON dataset",/\bjson\b/i,["json"]],
-  ["Visualization",/\b(visualization|visualisation|png|chart image)\b/i,["png","jpg","jpeg","webp"]],
-  ["Python script",/\b(python script|\.py file)\b/i,["py"]]
-];
-const validArtifact=f=>f&&typeof f.id==="string"&&/^[a-f0-9-]{36}$/i.test(f.id)&&typeof f.filename==="string";
+// Receipts drive the activity UI; model prose never creates trusted previews.
+const validArtifact=f=>f&&typeof f.id==="string"&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(f.id)&&typeof f.filename==="string";
 const fileSize=n=>!Number.isSafeInteger(n)||n<0?"Size unavailable":n<1024?n+" B":n<1048576?(n/1024).toFixed(1)+" KB":(n/1048576).toFixed(1)+" MB";
+const artifactPath=f=>"/dz/v2/personal/files/"+encodeURIComponent(f.id);
+const mediaTypes={png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg",webp:"image/webp",gif:"image/gif",mp3:"audio/mpeg",wav:"audio/wav",mp4:"video/mp4",webm:"video/webm"};
+function mediaType(file){
+  const expected=mediaTypes[file.filename.split(".").pop().toLowerCase()];
+  return expected&&file.content_type===expected?expected:null;
+}
+function matchesMedia(bytes,type){
+  const t=(offset,length)=>String.fromCharCode(...bytes.slice(offset,offset+length));
+  if(type==="image/png")return bytes[0]===137&&t(1,3)==="PNG"&&bytes[4]===13&&bytes[5]===10&&bytes[6]===26&&bytes[7]===10;
+  if(type==="image/jpeg")return bytes[0]===255&&bytes[1]===216&&bytes[2]===255;
+  if(type==="image/gif")return ["GIF87a","GIF89a"].includes(t(0,6));
+  if(type==="image/webp")return t(0,4)==="RIFF"&&t(8,4)==="WEBP";
+  if(type==="audio/wav")return t(0,4)==="RIFF"&&t(8,4)==="WAVE";
+  if(type==="audio/mpeg")return t(0,3)==="ID3"||(bytes[0]===255&&(bytes[1]&224)===224);
+  if(type==="video/mp4")return t(4,4)==="ftyp";
+  if(type==="video/webm")return bytes[0]===26&&bytes[1]===69&&bytes[2]===223&&bytes[3]===163;
+  return false;
+}
+function ArtifactPreview({info}){
+  const type=mediaType(info),[preview,setPreview]=React.useState({}),[expanded,setExpanded]=React.useState(false),dialog=React.useRef(null);
+  React.useEffect(()=>{
+    if(!type||!Number.isSafeInteger(info.size)||info.size<=0||info.size>10*1024*1024||!/^[a-f0-9]{64}$/i.test(info.sha256||""))return;
+    const controller=new AbortController();let url="";
+    setPreview({loading:true});
+    (async()=>{
+      try{
+        const response=await fetch(artifactPath(info),{credentials:"same-origin",cache:"no-store",redirect:"error",signal:controller.signal});
+        if(!response.ok||!response.body)throw Error("Preview unavailable");
+        const reader=response.body.getReader(),chunks=[];let size=0;
+        try{for(;;){const {value,done}=await reader.read();if(done)break;size+=value.byteLength;if(size>info.size)throw Error("File size mismatch");chunks.push(value);}}finally{await reader.cancel().catch(()=>{});}
+        const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
+        if(size!==info.size||!matchesMedia(bytes,type))throw Error("Preview format mismatch");
+        const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
+        if(digest!==info.sha256.toLowerCase())throw Error("File integrity mismatch");
+        if(controller.signal.aborted)return;
+        url=URL.createObjectURL(new Blob([bytes],{type}));setPreview({url});
+      }catch{if(!controller.signal.aborted)setPreview({error:true});}
+    })();
+    return()=>{controller.abort();if(url)URL.revokeObjectURL(url);};
+  },[info.id,info.size,info.sha256,type]);
+  React.useEffect(()=>{if(expanded&&dialog.current&&!dialog.current.open)dialog.current.showModal();},[expanded]);
+  if(!type)return null;
+  if(!preview.url)return preview.loading?<p className="dz-preview-note" role="status">Preparing preview…</p>:<p className="dz-preview-note">Preview unavailable · download original</p>;
+  if(type.startsWith("image/"))return <><button type="button" className="dz-image-preview" aria-label={"Expand "+info.filename} onClick={()=>setExpanded(true)}><img src={preview.url} alt={info.filename}/></button>{expanded&&<dialog ref={dialog} className="dz-artifact-dialog" onClose={()=>setExpanded(false)} onClick={e=>{if(e.target===dialog.current)dialog.current.close();}}><button type="button" autoFocus onClick={()=>dialog.current.close()}>Close preview</button><img src={preview.url} alt={info.filename}/></dialog>}</>;
+  if(type.startsWith("audio/"))return <audio className="dz-media-preview" controls preload="metadata" src={preview.url} aria-label={info.filename} onError={()=>setPreview({error:true})}/>;
+  return <video className="dz-media-preview" controls playsInline preload="metadata" src={preview.url} aria-label={info.filename} onError={()=>setPreview({error:true})}/>;
+}
+function ArtifactCard({info,verified}){
+  return <article className="dz-artifact-deliverable"><ArtifactPreview info={info}/><div className="dz-artifact-card"><span className="dz-artifact-kind">{info.filename.split(".").pop().slice(0,5).toUpperCase()}</span><div className="dz-artifact-details"><strong>{info.filename}</strong><small>{fileSize(info.size)}{verified===true?" · Integrity checked":verified===false?" · Readback unconfirmed":""}</small></div><a className="dz-artifact-download" href={artifactPath(info)} download={info.filename} aria-label={"Download "+info.filename}>Download</a></div></article>;
+}
+const activityLabels={web_search:"Researching sources",computer_python:"Running Python",computer_shell:"Running commands",generate_image:"Creating an image",create_document_artifact:"Preparing a document",create_spreadsheet_artifact:"Building a spreadsheet",generate_speech:"Creating audio",write_todos:"Organizing the task",schedule_workflow:"Registering a workflow",graph_schedule:"Registering a workflow",goal_schedule:"Registering a goal",computer_publish_file:"Publishing a file",create_text_artifact:"Preparing a text file",task:"Delegating a task"};
 function ExecutionCard({store}){
   const snapshot=React.useSyncExternalStore(store.subscribe,store.snapshot);
   const [now,setNow]=React.useState(()=>performance.now());
   React.useEffect(()=>{if(snapshot.finished)return;const timer=setInterval(()=>setNow(performance.now()),1000);return()=>clearInterval(timer);},[snapshot.finished]);
   const elapsed=Math.max(0,Math.floor(((snapshot.endedAt??now)-snapshot.started)/1000));
-  const items=snapshot.requested.map(([name,,extensions])=>({name,file:snapshot.files.find(f=>f.verified&&extensions.includes(f.info.filename.split(".").pop().toLowerCase()))||snapshot.files.find(f=>extensions.includes(f.info.filename.split(".").pop().toLowerCase()))}));
-  return <section className="dz-live-execution" aria-label="Execution progress">
-    <strong>Working on your request</strong><p className="dz-execution-status" role="status">{snapshot.phase} · {Math.floor(elapsed/60)}m {String(elapsed%60).padStart(2,"0")}s elapsed</p>
-    {snapshot.model&&<small>Reported routing tier: {snapshot.model}</small>}
-    {items.length>0&&<><small>Detected file formats from your request. File integrity is not content or objective verification.</small><progress aria-label="Detected requested file formats published" max={items.length} value={items.filter(x=>x.file).length}/><div>{items.map(({name,file})=><div className="dz-execution-row" key={name}><span>{name}</span><small>{file?(file.verified?"Integrity verified":"Published; integrity not confirmed"):snapshot.finished?"Not confirmed":"Awaiting evidence"}</small></div>)}</div></>}
-    {!!snapshot.plan.length&&<div className="dz-execution-plan"><strong>Agent task plan (reported, not independently verified)</strong>{snapshot.plan.map((item,index)=><div className="dz-execution-row" key={index}><span>{item.title}</span><small>{{pending:"Pending",in_progress:"In progress",completed:"Reported complete"}[item.status]}</small></div>)}</div>}
-    {!!snapshot.steps.length&&<ol className="dz-execution-tools" aria-label="Recorded tool activity">{snapshot.steps.map(item=><li key={item.id}><span>{item.name}</span><small>{{dispatched:"Dispatched",returned:"Returned",failed:"Failed",unconfirmed:"Unconfirmed"}[item.status]}{Number.isFinite(item.elapsed_ms)?" · "+(item.elapsed_ms/1000).toFixed(1)+"s":""}</small></li>)}</ol>}
-    {snapshot.files.map(({info,verified})=><div className="dz-artifact-card" key={info.id}><span className="dz-artifact-kind">{info.filename.split(".").pop().slice(0,5).toUpperCase()}</span><div className="dz-artifact-details"><strong>{info.filename}</strong><small>{fileSize(info.size)} · {verified?"Readback checked":"Readback unconfirmed"}</small></div><a className="dz-artifact-download" href={"/dz/v2/personal/files/"+encodeURIComponent(info.id)} download={info.filename} aria-label={"Download "+info.filename}>Download</a></div>)}
+  const active=snapshot.steps.filter(x=>x.status==="dispatched");
+  const recovering=!snapshot.finished&&/reconnect|stop requested/i.test(snapshot.phase);
+  const state=snapshot.finished?snapshot.outcome:recovering?"waiting":"running";
+  const title=state==="running"?(active.length?activityLabels[active.at(-1).name]||"Using a tool":"Working on your request"):state==="waiting"?"Waiting for confirmation":state==="returned"?"Execution returned":state==="incomplete"?"Work incomplete":"Execution outcome unconfirmed";
+  return <section className="dz-live-execution" data-execution-state={state} aria-label="Execution progress">
+    <div className="dz-execution-head"><span className="dz-agent-presence" aria-hidden="true"><i/><i/><i/><b/></span><div><strong>{title}</strong><p className="dz-execution-status" role="status">{snapshot.phase} · {Math.floor(elapsed/60)}m {String(elapsed%60).padStart(2,"0")}s elapsed</p></div></div>
+    {state==="running"&&<div className="dz-agent-track" aria-hidden="true"><i/></div>}
+    {!snapshot.finished&&active.length>1&&<p className="dz-preview-note">{active.length} tool calls active</p>}
+    {!snapshot.finished&&snapshot.plan.length>0&&<div className="dz-execution-plan">{snapshot.plan.filter(x=>x.status==="in_progress").slice(0,2).map((item,index)=><div className="dz-execution-row" key={index}><span>{item.title}</span><small>In progress</small></div>)}</div>}
+    {(snapshot.steps.length>0||snapshot.plan.length>0||snapshot.model)&&<details className="dz-execution-diagnostics"><summary>Execution details · {snapshot.steps.length} tool calls</summary>
+      {snapshot.model&&<small>Reported routing tier: {snapshot.model}</small>}
+      {!!snapshot.plan.length&&<div className="dz-execution-plan"><strong>Agent task plan (reported, not independently verified)</strong>{snapshot.plan.map((item,index)=><div className="dz-execution-row" key={index}><span>{item.title}</span><small>{{pending:"Pending",in_progress:"In progress",completed:"Reported complete"}[item.status]}</small></div>)}</div>}
+      {!!snapshot.steps.length&&<ol className="dz-execution-tools" aria-label="Recorded tool activity">{snapshot.steps.map(item=><li key={item.id}><span>{item.name}</span><small>{{dispatched:"Dispatched",returned:"Returned",failed:"Failed",unconfirmed:"Unconfirmed"}[item.status]}{Number.isFinite(item.elapsed_ms)?" · "+(item.elapsed_ms/1000).toFixed(1)+"s":""}</small></li>)}</ol>}
+      <p className="dz-preview-note">Tool and file receipts do not establish objective completion.</p>
+    </details>}
+    {!!snapshot.files.length&&<div className="dz-deliverables"><strong>Available files · {snapshot.files.length}</strong>{snapshot.files.map(({info,verified})=><ArtifactCard key={info.id} info={info} verified={verified}/>)}</div>}
   </section>;
 }
 export function createExecutionProgress(prompt){
   const listeners=new Set(),files=new Map(),steps=new Map();
-  let state={started:performance.now(),phase:"Waiting for execution",finished:false,requested:outputFormats.filter(([,pattern])=>pattern.test(prompt)),files:[],steps:[],plan:[],model:""},sequence=0;
+  let state={started:performance.now(),phase:"Waiting for execution",finished:false,outcome:"unknown",files:[],steps:[],plan:[],model:""},sequence=0;
   const store={snapshot:()=>state,subscribe:fn=>{listeners.add(fn);return()=>listeners.delete(fn);}};
   const publish=patch=>{state={...state,...patch,files:[...files.values()],steps:[...steps.values()]};listeners.forEach(fn=>fn());};
   const file=(info,verified=false)=>{if(validArtifact(info))files.set(info.id,{info,verified:verified||files.get(info.id)?.verified===true});};
@@ -328,7 +381,7 @@ export function createExecutionProgress(prompt){
       if(state.finished)return;
       for(const info of Array.isArray(result?.artifacts)?result.artifacts:[])file(info,info.integrity_verified===true);
       for(const [id,step] of steps)if(step.status==="dispatched")steps.set(id,{...step,status:"unconfirmed"});
-      publish({finished:true,endedAt:performance.now(),model:typeof result?.model_route==="string"?result.model_route.slice(0,100):"",phase:error?"Execution outcome not confirmed":result?.status==="completed"?"Execution returned":result?.status==="incomplete"?"Execution incomplete":"Execution ended"});
+      publish({finished:true,outcome:error?"unknown":result?.status==="completed"?"returned":result?.status==="incomplete"?"incomplete":"unknown",endedAt:performance.now(),model:typeof result?.model_route==="string"?result.model_route.slice(0,100):"",phase:error?"Execution outcome not confirmed":result?.status==="completed"?"Execution returned":result?.status==="incomplete"?"Execution incomplete":"Execution ended"});
     }
   };
 }
@@ -390,7 +443,7 @@ function MessageCopy({text}){
   return <div className="dz-message-actions"><button type="button" className="dz-message-copy" aria-label="Copy assistant response" onClick={copy}>{label}</button></div>;
 }
 function ArtifactLinks({files}){
-  return files.filter(validArtifact).slice(0,100).map(info=><div className="dz-artifact-card" key={info.id}><span className="dz-artifact-kind">{info.filename.split(".").pop().slice(0,5).toUpperCase()}</span><div className="dz-artifact-details"><strong>{info.filename}</strong><small>{fileSize(info.size)}</small></div><a className="dz-artifact-download" href={"/dz/v2/personal/files/"+encodeURIComponent(info.id)} download={info.filename} aria-label={"Download "+info.filename}>Download</a></div>);
+  return files.filter(validArtifact).slice(0,100).map(info=><ArtifactCard key={info.id} info={info}/>);
 }
 function RecoveryActions({check}){
   const [busy,setBusy]=React.useState(false),[note,setNote]=React.useState(""),[dismissed,setDismissed]=React.useState(false);
@@ -403,7 +456,7 @@ function TranscriptRow({row}){
   const failures=Number.isInteger(row.receipts?.failed_tool_count)&&row.receipts.failed_tool_count>=0&&row.receipts.failed_tool_count<=100?row.receipts.failed_tool_count:0;
   return <article className={"message "+(isUser?"user":"assistant")+(pending?" dz-running":"")}><div className="message-avatar">{isUser?"You":"✳"}</div><div className="message-body"><div className="message-role">{isUser?"You":"DragonZpyder"}</div>
     {row.progress&&<ExecutionCard store={row.progress.store}/>}
-    {pending&&!row.content?<div className="message-content"><span className="thinking"><i/><i/><i/></span></div>:<MarkdownBody text={row.content} plain={isUser||row.plain||row.error} streaming={pending} error={row.error}/>}
+    {pending&&!row.content?(row.progress?null:<div className="message-content"><span className="thinking"><i/><i/><i/></span></div>):<MarkdownBody text={row.content} plain={isUser||row.plain||row.error} streaming={pending} error={row.error}/>}
     {!isUser&&!pending&&<MessageCopy text={row.content}/>}
     {row.meta&&<div className="message-meta">{row.meta}</div>}
     {row.receipts&&<details className="dz-execution-evidence"><summary>{failures?"Tool execution · "+failures+" failed":"Tool execution · View receipts"}</summary>{!!names.length&&<ul>{names.map((name,i)=><li key={i}>{name}</li>)}</ul>}<p>Backend-reported tool activity only. The overall objective has not been independently verified.</p></details>}
