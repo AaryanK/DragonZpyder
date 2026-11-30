@@ -331,3 +331,22 @@ def test_gateway_reports_safe_voice_failure_phase(monkeypatch,path,status,outcom
     with pytest.raises(HTTPException) as failure:
         asyncio.run(voice.gateway(request,path,body))
     assert failure.value.detail=={"code":code,"outcome":outcome}
+
+def test_production_session_admission_ignores_daily_and_global_counts():
+    voice.enforce_session_admission({"active":0}, production=True)
+    voice.enforce_session_admission({"active":0,"global_active":99,"daily":99,"global_daily":999}, production=True)
+    with pytest.raises(HTTPException) as exc:
+        voice.enforce_session_admission({"active":1}, production=True)
+    assert exc.value.status_code==429
+    assert exc.value.detail["code"]=="voice_session_already_active"
+
+@pytest.mark.parametrize("counts", [
+    {"active":0,"global_active":2,"daily":0,"global_daily":0},
+    {"active":0,"global_active":0,"daily":3,"global_daily":0},
+    {"active":0,"global_active":0,"daily":0,"global_daily":12},
+])
+def test_staging_session_allowance_preserved(counts):
+    with pytest.raises(HTTPException) as exc:
+        voice.enforce_session_admission(counts, production=False)
+    assert exc.value.status_code==429
+    assert exc.value.detail["code"]=="voice_session_test_allowance_reached"

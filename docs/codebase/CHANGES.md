@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-11-30 — Production voice session admission repair
+
+- `api/agent_platform/openrouter_voice.py`: Remove production daily/session-wide start counters while retaining one unresolved session per owner, transactional locking, provider accounting and staging caps. Return typed admission reasons. No changes to provider credentials, turn fences or existing session expiry.
+- `web/companion.js`: Display allowlisted session-admission reasons rather than attributing every start failure to OpenRouter.
+- `web/frontend/src/openrouter-voice.js`: Integrate the recovery allowlist from #238 on current develop; resume only confirmed transient transcription failures, reconcile uncertain outcomes without replay.
+- `api/tests/test_openrouter_voice.py` and `web/frontend/scripts/test-openrouter-voice.mjs`: Regression coverage for production/staging admission policy and safe recovery.
+- `docs/codebase/IMPLEMENTATION.md`: Record production admission policy and remaining limits. CI, live acceptance, renewable leases and speech model fallback remain pending.
+
+
 ## 2026-11-30 — Frontier observability and coverage increment
 
 - `api/agent_platform/first_party_chat.py`: Timestamp owner-scoped public progress projections in UTC and report dropped SSE queue events in terminal metadata. Existing root-only projection and 512-event persisted snapshot are retained; no raw prompts, tool payloads or private reasoning added to telemetry.

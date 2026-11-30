@@ -225,7 +225,17 @@ async function start(){
       finally{if(nativePending===call)nativePending=null;}
       call.settled=true;
       if(v!==version||call.closed){if(response.ok||response.status>=500)void endNative(call);return;}
-      if(!response.ok){if(response.status<500)nativeCall=null;throw Error("OpenRouter voice unavailable ("+response.status+").");}
+      if(!response.ok){
+        if(response.status<500)nativeCall=null;
+        const detail=(await response.json().catch(()=>null))?.detail;
+        const message=detail?.code==="voice_session_already_active"
+          ?"A voice session is already active. Close it before starting another."
+          :detail?.code==="voice_session_test_allowance_reached"
+          ?"Voice test session allowance reached."
+          :response.status===429?"Voice session admission temporarily limited."
+          :"Voice session could not start ("+response.status+").";
+        throw Error(message);
+      }
       const grant=await response.json(),expiry=Date.parse(grant.expires_at);
       if(grant.session_id!==call.id||grant.transport!=="openrouter"||!Number.isFinite(expiry)||expiry<=Date.now()||
          !Number.isFinite(grant.duration_seconds)||grant.duration_seconds<1||grant.duration_seconds>600)throw Error("Invalid voice grant.");
