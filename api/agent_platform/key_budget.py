@@ -11,14 +11,20 @@ import asyncio
 import httpx
 
 MAX_STAGING_TOTAL_USD = Decimal("0.50")
-# Operator-approved lifetime key ceiling, 2026-11-28; not a per-job cap.
+# Backward-compatible default, not a per-job cap. Production operators may
+# explicitly approve a different non-resetting lifetime key ceiling.
 MAX_PRODUCTION_TOTAL_USD = Decimal("3.00")
 
 
 def parent_key_ceiling() -> Decimal:
     """Only explicit production can use the approved production allowance."""
     if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production":
-        return MAX_PRODUCTION_TOTAL_USD
+        raw=os.getenv("DRAGONZPYDER_PRODUCTION_KEY_MAX_TOTAL_USD")
+        if raw is None:
+            return MAX_PRODUCTION_TOTAL_USD
+        ceiling=_dollar(raw)
+        # Invalid configuration fails closed; do not fall back to a larger cap.
+        return ceiling if ceiling is not None and ceiling>0 else Decimal("0")
     return MAX_STAGING_TOTAL_USD
 
 
@@ -44,7 +50,7 @@ def evaluate_key_budget(payload: object, *, max_total: Decimal = MAX_STAGING_TOT
     remaining = _dollar(data.get("limit_remaining"))
     if cap is None or cap <= 0:
         return denied("key_has_no_verified_hard_cap")
-    if max_total not in (MAX_STAGING_TOTAL_USD, MAX_PRODUCTION_TOTAL_USD):
+    if max_total != MAX_STAGING_TOTAL_USD and (max_total != parent_key_ceiling() or max_total<=0):
         return denied("invalid_operator_budget")
     if cap > max_total:
         return denied("key_hard_cap_exceeds_approved_total")

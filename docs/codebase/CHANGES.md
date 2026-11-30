@@ -1,5 +1,21 @@
 # Codebase change records
 
+## 2026-11-30 — Semantic intent and reliability repair
+
+- `api/agent_platform/adaptive_routing.py`: Add bounded model-based, typed objective classification for multilingual and indirect requests via the existing metered gateway. Invalid output falls back to conservative routing, not English keyword matching on migrated entrypoints.
+- `api/agent_platform/first_party_chat.py`, `runtime.py`, `personal_bridge.py`, `workspace_bridge.py`, `native_workflows.py`: Integrate typed routing; durable wake execution retains conservative reasoning without an extra classifier call. No intent inference grants scheduling, computer or external action permissions. First-party chat checks semantic artifact and method requirements against independent receipts and projects typed deliverables.
+- `api/agent_platform/execution_contract.py`: Accept validated semantic structural requirements while preserving deterministic artifact readback.
+- `api/agent_platform/decision_routing.py`: Use privacy-minimal descriptions derived from semantic classification for shadow diagnostics, record key-admission/provider error codes. Jev remains shadow-only.
+- `api/agent_platform/key_budget.py`: Production key lifetime ceiling may be explicitly configured through `DRAGONZPYDER_PRODUCTION_KEY_MAX_TOTAL_USD`; default remains $3, staging remains $0.50, invalid values fail closed. This change does not alter deployed configuration or grant unlimited spending.
+- `api/agent_platform/computer_run.py`: Extend definitive pre-dispatch capacity backpressure within existing run deadline and headroom, preserving atomic quotas and non-replay of uncertain allocations.
+- `api/agent_platform/web_research.py`, `harness.py`: Allow bounded exact user-requested public HTTPS source grants after semantic intent classification, retaining existing safe URL validation, fetch limits and receipt verification.
+- `web/frontend/src/PersonalTemplate.jsx`: Render requested deliverables from server progress events and final delivery contract instead of regex guessing.
+- `web/frontend/src/admin.jsx`: Accept actual computer inspection as an equivalent evidence path for TXT/CSV fixtures, preserving exact secret and completion assertions.
+- `api/tests/test_decision_routing.py`, `test_key_budget.py`: Add no-credit regression tests for multilingual structured classification, invalid/authority-like output, conservative fallback and explicit production cap configuration.
+- Known gaps: legacy synchronous explicit extraction and some lexical relevance/progress guards remain; semantic quality requires actual paid multilingual evaluation, additional document rendering/readback repair, conditional/recurring workflow support, quota configuration and CI verification. No production deployment or paid test executed by this change.
+
+
+
 ## 2026-11-30 — Frontier observability and coverage increment
 
 - `api/agent_platform/first_party_chat.py`: Timestamp owner-scoped public progress projections in UTC and report dropped SSE queue events in terminal metadata. Existing root-only projection and 512-event persisted snapshot are retained; no raw prompts, tool payloads or private reasoning added to telemetry.

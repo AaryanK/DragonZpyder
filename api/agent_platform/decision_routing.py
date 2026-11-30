@@ -173,7 +173,10 @@ _DESCRIPTOR_VALUES = frozenset({
 })
 
 
-def routing_descriptor(objective, *, durable=False, has_attachments=False):
+def routing_descriptor(objective, *, durable=False, has_attachments=False, semantic_intent=None, semantic_attempted=False):
+    if semantic_attempted:
+        kind=(semantic_intent or {}).get("kind","uncertain")
+        return {"direct":"short self-contained conversational request","authoring":"explicit artifact authoring request","lookup":"explicit real execution or web retrieval request","persistent":"explicit scheduled objective","reasoning":"complex or unresolved general objective"}.get(kind,"general objective with uncertain requirements")
     from .execution_contract import explicit_artifact_requirements, explicit_execution_requirements
     from .adaptive_routing import _SIMPLE, _COMPLEX
     if durable:
@@ -191,7 +194,7 @@ def routing_descriptor(objective, *, durable=False, has_attachments=False):
     return "general objective with uncertain requirements"
 
 
-async def gateway_shadow_decision(http, *, objective, durable=False, has_attachments=False):
+async def gateway_shadow_decision(http, *, objective, durable=False, has_attachments=False, semantic_intent=None, semantic_attempted=False):
     """Advisory only; no separate paid call for persistent parent-budget work."""
     import os
     from urllib.parse import urlsplit
@@ -206,7 +209,7 @@ async def gateway_shadow_decision(http, *, objective, durable=False, has_attachm
             or (url.scheme!="https" and not (url.scheme=="http" and url.hostname.endswith(".railway.internal")))
             or len(token)<32):
         return RouteRecommendation("agentic","decision_unavailable")
-    descriptor=routing_descriptor(objective,has_attachments=has_attachments)
+    descriptor=routing_descriptor(objective,has_attachments=has_attachments,semantic_intent=semantic_intent,semantic_attempted=semantic_attempted)
     model=os.getenv("DRAGONZPYDER_DECISION_MODEL_ID","typesafe/jev-1.14")
     async def transport(payload):
         import httpx
@@ -279,6 +282,7 @@ async def decision_gateway(request, *, ledger, runtime, pacer):
         async with asyncio.timeout(10):
             budget=await verify_key_budget(request.app.state.http,key,max_total=ceiling)
             if not budget.get("approved"):
+                failure="decision_key_budget_"+str(budget.get("reason","unconfirmed"))[:80]
                 return denied(503)
             if environment!="production":
                 if os.getenv("DRAGONZPYDER_SHARED_AGENT_HOURLY_QUOTA")=="1":
@@ -299,6 +303,8 @@ async def decision_gateway(request, *, ledger, runtime, pacer):
                             "X-DragonZpyder-Request-Id":rid},timeout=6,follow_redirects=False)
                 if response.status_code==429:
                     await pacer.cooldown(response.headers.get("retry-after"))
+                if response.status_code!=200:
+                    failure="decision_provider_http_"+str(response.status_code)
                 if response.status_code==200 and len(response.content)<=32000:
                     data=response.json()
                     if isinstance(data,dict):

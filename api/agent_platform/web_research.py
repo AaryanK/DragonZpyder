@@ -492,9 +492,9 @@ async def fetch_source(url: str, *, resolver=None, client=None) -> dict:
             await client.aclose()
 
 
-def scoped_research_tools():
-    """Per-graph source grants, automatic reads, and shared bounded cache."""
-    allowed=set()
+def scoped_research_tools(*, requested_urls=()):
+    """Per-graph exact public source grants from user or search; bounded cache."""
+    allowed={url for url in tuple(requested_urls)[:10] if safe_source_url(url)}
     attempts={}
     lock=asyncio.Lock()
     slots=asyncio.Semaphore(3)
@@ -553,7 +553,7 @@ def scoped_research_tools():
 
     @tool("web_fetch")
     async def fetch(url: str) -> str:
-        """Read detailed text of an exact search-returned source. Reuse cached bytes and digest; never re-fetch an already attempted URL."""
+        """Read detailed text of an exact user-requested or search-returned source. Reuse cached bytes and digest; never re-fetch an already attempted URL."""
         report=await read_granted(url)
         return json.dumps(report,ensure_ascii=False,separators=(",",":"))
     return [search,fetch]

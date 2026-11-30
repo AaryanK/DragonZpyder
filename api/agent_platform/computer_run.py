@@ -22,7 +22,7 @@ from .computer import AllocationCleanupConfirmed, AllocationCleanupUnconfirmed, 
 
 # Wait only for explicitly rejected reservations, never for a provider
 # operation whose outcome is unknown. Leave time for bootstrap and execution.
-_ADMISSION_WAIT_SECONDS = 30
+_ADMISSION_WAIT_SECONDS = 180
 _ADMISSION_EXECUTION_HEADROOM_SECONDS = 30
 _ADMISSION_RETRY_INITIAL_SECONDS = 0.5
 _ADMISSION_RETRY_MAX_SECONDS = 3.0
@@ -112,6 +112,8 @@ class ComputerRun:
             _ADMISSION_WAIT_SECONDS,
             self._time_left() - _ADMISSION_EXECUTION_HEADROOM_SECONDS,
         ))
+        # Wait for the actual capacity reservation, bounded by the run grant;
+        # no fixed number of retries and no new allocation until admission.
         delay = _ADMISSION_RETRY_INITIAL_SECONDS
         reconciled = False
         waiting = False

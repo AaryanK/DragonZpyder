@@ -197,7 +197,7 @@ def bounded_inference_recovery():
     return retry_provider_failure
 
 
-def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthetic_tools=None, delegated_tools=None, computer_run=None, computer_artifacts=None, artifact_tools=None, media_run=None, workflow_tools=None, memory_tools=None, routing_middleware=None, product_surface="dragonzpyder", interaction_modality="text"):
+def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthetic_tools=None, delegated_tools=None, computer_run=None, computer_artifacts=None, artifact_tools=None, media_run=None, workflow_tools=None, memory_tools=None, routing_middleware=None, product_surface="dragonzpyder", interaction_modality="text", requested_source_urls=()):
     """Compose real LangChain primitives without making a provider request."""
     virtual_state = StateBackend()
     # Explicit staging/test injection only. Never enable synthetic business tools
@@ -245,7 +245,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
     if allow_search:
         from .web_research import web_search, scoped_research_tools
         read_sources = os.getenv("DRAGONZPYDER_AGENT_WEB_FETCH_ENABLED") == "1"
-        search_tools = scoped_research_tools() if read_sources else [web_search]
+        search_tools = scoped_research_tools(requested_urls=requested_source_urls) if read_sources else [web_search]
         prompt += (
             "\nThe web_search tool retrieves limited source-attributed snippets, "
             "not full web pages. Use it to verify time-sensitive facts; cite exact "
@@ -259,7 +259,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         if read_sources:
             prompt += ("\nweb_search automatically reads up to five exact public sources and "
                        "returns source_reads with text, digest and failures. Use these "
-                       "before searching again. web_fetch returns more text from the same "
+                       "before searching again. For an explicitly requested URL, call web_fetch directly using the exact URL; it need not appear in search results. web_fetch also returns more text from the same "
                        "cached source. Cite only supported claims, mark unread or truncated "
                        "evidence, and synthesize once sufficient evidence is available. "
                        "Maximum eight distinct reads per graph; no repeated network fetches.")

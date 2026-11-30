@@ -44,3 +44,15 @@ def test_production_parent_key_ceiling_is_separate_from_staging(monkeypatch):
         monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", environment)
         assert evaluate_key_budget(record(limit=3, remaining=1),
                                    max_total=parent_key_ceiling())["approved"] is False
+
+
+def test_production_key_ceiling_can_be_explicitly_updated_without_relaxing_staging(monkeypatch):
+    from agent_platform.key_budget import parent_key_ceiling
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","production")
+    monkeypatch.setenv("DRAGONZPYDER_PRODUCTION_KEY_MAX_TOTAL_USD","25")
+    assert evaluate_key_budget(record(limit=25,remaining=20),max_total=parent_key_ceiling())["approved"]
+    assert not evaluate_key_budget(record(limit=26,remaining=20),max_total=parent_key_ceiling())["approved"]
+    monkeypatch.setenv("DRAGONZPYDER_PRODUCTION_KEY_MAX_TOTAL_USD","NaN")
+    assert not evaluate_key_budget(record(limit=3,remaining=1),max_total=parent_key_ceiling())["approved"]
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","staging")
+    assert not evaluate_key_budget(record(limit=25,remaining=20),max_total=parent_key_ceiling())["approved"]
