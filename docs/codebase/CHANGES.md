@@ -1,5 +1,17 @@
 # Codebase change records
 
+## 2026-11-30 — Frontier observability and coverage increment
+
+- `api/agent_platform/first_party_chat.py`: Timestamp owner-scoped public progress projections in UTC and report dropped SSE queue events in terminal metadata. Existing root-only projection and 512-event persisted snapshot are retained; no raw prompts, tool payloads or private reasoning added to telemetry.
+- `api/tests/test_first_party_agent_stream.py`: Assert timestamps are UTC and ordered in bounded progress projection regression.
+- `web/frontend/src/admin.jsx`: Add opt-in synthetic memory seed/recall/cleanup probe using existing authenticated routes, terminal stream loss metadata, runtime-flag coverage table and explicit long-delay selection. Existing paid consent and owner boundaries retained. No claim of complete registered-tool coverage, recurring condition support or device tests. Combined CI pending.
+
+
+## 2026-11-30 — Frontier acceptance increment
+
+- `web/frontend/src/admin.jsx`: Extend the existing authenticated `/tests` lab with 200 randomized two-CSV reconciliation fixtures across six languages, 200 deferred three-phase workflows with one-minute, one-hour and one-day real start delays, and an opt-in two-account read-only MCP fixture requiring operator-seeded data and distinct direct-tool receipts. Independent authenticated artifact bytes/digests remain the oracle; deferred phase receipts can be rechecked by exported case/request ID. Capture client-observed event timestamps, report dropped events, classify failed assertions and export evidence with explicit incomplete-trace status. No new runtime authority, provider credentials, or automatic paid execution. Generic MCP receipts, external conditional triggers, repeated multi-day work, real restart tests and private reasoning are not covered. Build/CI and live acceptance pending.
+
+
 ## 2026-11-29 — Combined acceptance integration
 
 - `web/frontend/src/openrouter-voice.js`: Stop capture after definitive transcription quota/rate-limit rejection; retain recoverable listening for other confirmed not-submitted errors and existing receipt reconciliation for uncertain turns. Preserve the existing audio lifecycle regression rather than disabling it.

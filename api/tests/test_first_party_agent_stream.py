@@ -167,6 +167,10 @@ def test_progress_projection_is_bounded_sequenced_and_excludes_text():
     assert len(progress.events)==512
     assert [e["sequence"] for e in progress.events]==list(range(9,521))
     assert "not persisted" not in str(progress.events)
+    from datetime import datetime, timezone
+    stamps=[datetime.fromisoformat(e["server_observed_at"]) for e in progress.events]
+    assert all(stamp.utcoffset()==timezone.utc.utcoffset(stamp) for stamp in stamps)
+    assert stamps==sorted(stamps)
 
 
 def test_explicit_task_plan_is_not_inherited_or_independent_verification():

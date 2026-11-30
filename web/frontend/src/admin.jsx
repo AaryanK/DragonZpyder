@@ -611,7 +611,76 @@ function mlCase(i,offset,kind){
   }
   throw Error("Unknown localized case");
 }
+// Frontier workload fixtures: input data is generated at dispatch, not embedded in the prompt.
+const FRONTIER_LANGS=[
+ ["en","English","Reconcile the two attached CSV files by invoice ID. Compare amounts in integer cents. List invoices missing from payments, and calculate the total unpaid cents. Publish a plain text file containing exactly MISSING=<comma-separated IDs>;UNPAID=<integer cents>, sorted by ID, no newline. Do not invent data."],
+ ["es","Español","Concilia los dos CSV adjuntos por identificador de factura. Compara importes en céntimos enteros. Identifica las facturas sin pago y calcula el total pendiente. Publica un archivo de texto exactamente MISSING=<IDs separados por comas>;UNPAID=<céntimos enteros>, ordenado por ID, sin salto de línea. No inventes datos."],
+ ["ne","नेपाली","दुई संलग्न CSV फाइलमा invoice ID अनुसार बिल र भुक्तानी मिलाऊ। रकम पूर्णांक सेन्टमा तुलना गर। नतिरेका बिलका ID र कुल बाँकी रकम निकाल। डाउनलोड गर्न मिल्ने टेक्स्ट फाइलमा ठीक MISSING=<अल्पविरामले छुट्याएका ID>;UNPAID=<पूर्णांक सेन्ट> लेख, ID क्रमबद्ध गर र नयाँ लाइन नराख। डेटा नबनाऊ।"],
+ ["hi","हिन्दी","संलग्न दोनों CSV फाइलों को invoice ID से मिलाओ। पूर्णांक सेंट में भुगतान की तुलना करो। बिना भुगतान वाली invoices और कुल बकाया निकालो। डाउनलोड करने योग्य टेक्स्ट फाइल में ठीक MISSING=<कॉमा से अलग IDs>;UNPAID=<पूर्णांक सेंट> लिखो, IDs क्रम में रखो, नई लाइन नहीं। डेटा मत गढ़ो।"],
+ ["ar","العربية","طابق ملفي CSV المرفقين حسب معرف الفاتورة، وقارن المبالغ بالسنتات الصحيحة. حدد الفواتير غير المدفوعة واحسب مجموعها. أنشئ ملف نصي قابل للتنزيل بالنمط MISSING=<IDs مفصولة بفواصل>;UNPAID=<عدد صحيح> بترتيب المعرفات وبدون سطر جديد. لا تخترع بيانات."],
+ ["ja","日本語","添付の2つのCSVを請求書IDで照合し、整数セント単位で比較してください。未払い請求書と合計未払い額を求め、ID順で MISSING=<カンマ区切りID>;UNPAID=<整数セント> の形式のテキストファイルを改行なしで公開してください。データを捏造しないでください。"]
+];
+function frontierReconcile(i){
+ const [language,languageLabel,instruction]=FRONTIER_LANGS[(i-1)%FRONTIER_LANGS.length];
+ const expectedFilename="reconciliation-"+i+".txt";
+ return {language,languageLabel,message:instruction+" Filename: "+expectedFilename,automatic_tools:true,frontierInput:"reconcile",expectedFilename};
+}
+async function prepareFrontierInput(row,csrf){
+ const random=crypto.getRandomValues(new Uint32Array(12));
+ const invoices=Array.from(random,(v,i)=>({id:"INV-"+String(i+1).padStart(2,"0")+"-"+(v%100000),amount:100+v%99000,missing:(i+random[0])%4===0}));
+ const missing=invoices.filter(x=>x.missing),expected="MISSING="+missing.map(x=>x.id).sort().join(",")+";UNPAID="+missing.reduce((n,x)=>n+x.amount,0);
+ const files=[["invoices.csv",invoices],["payments.csv",invoices.filter(x=>!x.missing).reverse()]];
+ const ids=[];
+ for(const [filename,records] of files){
+   const body=new Blob(["invoice_id,amount_cents\n"+records.map(x=>x.id+","+x.amount).join("\n")+"\n"],{type:"text/csv"});
+   const response=await fetch("/dz/v2/personal/files?filename="+encodeURIComponent(filename),{method:"POST",credentials:"same-origin",redirect:"error",headers:{"Content-Type":body.type,"X-DZ-CSRF":csrf},body});
+   if(!response.ok)throw Error("Frontier fixture upload HTTP "+response.status);
+   const info=await response.json();if(typeof info.id!=="string"||!/^[a-f0-9-]{36}$/i.test(info.id))throw Error("Invalid frontier fixture receipt");
+   ids.push(info.id);
+ }
+ return {ids,expected};
+}
+function frontierDeferred(i){
+ const name="frontier-source-"+i+".txt",out="frontier-final-"+i+".txt",value="SOURCE-"+(i*41+19),answer="RECONCILED-"+(i*41+19);
+ const start=[1,60,1440][(i-1)%3];
+ const phases=[
+ {id:"produce",objective:"Publish "+name+" with exact content "+value+" without newline.",depends_on:[],required_artifact_names:[name],expected_answer:null,required_input_artifact_names:[],required_workspace_paths:[]},
+ {id:"consume",objective:"Inspect the actual dependency file "+name+" and return its exact text.",depends_on:["produce"],required_artifact_names:[],expected_answer:value,required_input_artifact_names:[name],required_workspace_paths:[]},
+ {id:"deliver",objective:"Read the actual dependency file "+name+" and replace SOURCE- with RECONCILED-. Publish "+out+" with the resulting text and no newline.",depends_on:["produce","consume"],required_artifact_names:[out],expected_answer:null,required_input_artifact_names:[name],required_workspace_paths:[]}
+ ];
+ return {message:"Schedule this real deferred administrative reconciliation; do not execute now. "+JSON.stringify({objective:"Deferred reconciliation",phases,start_after_minutes:start}),allow_durable:true,requiredTools:["schedule_workflow"],workflowFixture:i,frontierPlan:{phases,start,artifacts:{[name]:value,[out]:answer}}};
+}
+async function verifyFrontierWorkflow(row,workflow){
+ const plan=row.frontierPlan,receipts=workflow.phase_receipts||[],checks={
+   completed:workflow.state==="completed"&&workflow.acceptance_verified===true&&workflow.completed_phases===plan.phases.length&&workflow.total_phases===plan.phases.length,
+   deferred:Date.parse(receipts[0]?.created_at)-Date.parse(workflow.created_at)>=plan.start*60000-5000,
+   order:receipts.length===plan.phases.length&&receipts.every((r,i)=>r.sequence===i&&r.phase_id===plan.phases[i].id&&(i===0||Date.parse(r.created_at)>=Date.parse(receipts[i-1].created_at)))
+ };
+ for(const [i,p] of plan.phases.entries()){
+   const report=receipts[i]?.report;
+   checks["phase:"+p.id]=report?.acceptance_verified===true&&(p.expected_answer===null||report?.answer?.trim()===p.expected_answer);
+   for(const name of p.required_artifact_names){
+     checks["bytes:"+name]=false;
+     const file=(report?.artifacts||[]).find(f=>f.filename===name);
+     if(file)try{
+       const response=await fetch("/dz/v2/personal/files/"+encodeURIComponent(file.id),{credentials:"same-origin",cache:"no-store",redirect:"error"});
+       if(response.ok){const bytes=await response.arrayBuffer(),digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");checks["bytes:"+name]=bytes.byteLength===file.size&&digest===file.sha256&&new TextDecoder().decode(bytes)===plan.artifacts[name];}
+     }catch{}
+   }
+ }
+ return {checks,verdict:Object.values(checks).every(Boolean)?"pass":"fail",scope:"actual elapsed defer, ordered phase receipts and independent exact artifact readback; not an external-event trigger or forced restart"};
+}
+function frontierFailure(row){
+ if(row.memoryCleanupConfirmed===false)return ["memory cleanup unconfirmed"];
+ if(row.state==="blocked")return ["capability/admission"];
+ if(row.state==="error")return ["transport/execution"];
+ if(row.state==="pending")return ["durable outcome pending"];
+ if(row.verification?.verdict!=="fail")return [];
+ return Object.entries(row.verification.checks||{}).filter(([,v])=>v!==true).map(([k])=>k.startsWith("bytes:")||k.startsWith("document:")||k==="artifact"?"artifact/outcome":k==="tools"||k==="expectedFailure"?"tool execution":k==="answer"?"answer correctness":/phase|defer|persist|order|consumption|production/i.test(k)?"workflow/persistence":/route|decision|model/i.test(k)?"model routing":/source|citation|functionName/i.test(k)?"research grounding":k);
+}
 const TEST_FAMILIES = [
+ ["frontier-reconciliation",frontierReconcile],
+ ["frontier-deferred",frontierDeferred],
  ["multilingual-compute",i=>mlCase(i,0,"compute")],
  ["multilingual-read",i=>mlCase(i,1,"read")],
  ["multilingual-documents",i=>mlCase(i,2,"documents")],
@@ -655,8 +724,8 @@ function buildTestCorpus(){
   // Filtering an individual family preserves its original case order.
   return Array.from({length:200},(_,n)=>TEST_FAMILIES.map(([family,make])=>{
     const i=n+1, result=make(i,TEST_TOPICS[n%TEST_TOPICS.length],TEST_STYLES[Math.floor(n/TEST_TOPICS.length)%TEST_STYLES.length]);
-    const {expected,requiredTools,requiredFailure,artifactText,artifactMime,artifactPrefix,noTools,workflowFixture,readKind,documents,route,decision,autoComputer,language,languageLabel,expectedFilename,sourceURL,sourceFunction,decisionLabel,...payload}=result;
-    return {id:family+"-"+i, family, expected:expected??null, requiredTools,requiredFailure,artifactText,artifactMime,artifactPrefix,noTools,workflowFixture,readKind,documents,route,decision,autoComputer,language,languageLabel,expectedFilename,sourceURL,sourceFunction,decisionLabel,payload};
+    const {expected,requiredTools,requiredFailure,artifactText,artifactMime,artifactPrefix,noTools,workflowFixture,readKind,documents,route,decision,autoComputer,language,languageLabel,expectedFilename,sourceURL,sourceFunction,decisionLabel,frontierInput,frontierPlan,...payload}=result;
+    return {id:family+"-"+i, family, expected:expected??null, requiredTools,requiredFailure,artifactText,artifactMime,artifactPrefix,noTools,workflowFixture,readKind,documents,route,decision,autoComputer,language,languageLabel,expectedFilename,sourceURL,sourceFunction,decisionLabel,frontierInput,frontierPlan,payload};
   })).flat();
 }
 const TEST_CASES=buildTestCorpus();
@@ -740,6 +809,7 @@ async function fetchWorkflowByRequest(requestId){
   return response.json();
 }
 async function verifyPersistentFixture(row,workflow){
+  if(row.frontierPlan)return verifyFrontierWorkflow(row,workflow);
   const i=row.workflowFixture, phases=workflow.phase_receipts||[];
   const produced=phases[0]?.report, consumed=phases[1]?.report;
   const checks={
@@ -798,16 +868,20 @@ function TestStorage({running}){
 }
 function TestSuite(){
   const [language,setLanguage]=useState("all");
+  const [mcpAccounts,setMcpAccounts]=useState(""),[mcpTools,setMcpTools]=useState(""),[mcpObjective,setMcpObjective]=useState(""),[mcpExpected,setMcpExpected]=useState("");
+  const accountIds=mcpAccounts.trim().split(/\s*,\s*/).filter(Boolean),capabilityNames=mcpTools.trim().split(/\s*,\s*/).filter(Boolean);
+  const mcpReady=accountIds.length===2&&new Set(accountIds).size===2&&accountIds.every(x=>/^c[a-f0-9]{30}$/.test(x))&&capabilityNames.length===2&&capabilityNames.every(x=>x.length<=128)&&mcpObjective.trim().length>0&&mcpObjective.length<10000&&mcpExpected.length>0;
   const [family,setFamily]=useState("all"),[count,setCount]=useState(TEST_FAMILIES.length),[parallel,setParallel]=useState(4),[rows,setRows]=useState([]),[running,setRunning]=useState(false),[selected,setSelected]=useState(null),[error,setError]=useState(""),[caps,setCaps]=useState(null);
   const stop=React.useRef(false), active=React.useRef(false);
+  const [lookupFixture,setLookupFixture]=useState("");
   const [lookupId,setLookupId]=useState(""),[lookupResult,setLookupResult]=useState(null),[lookupError,setLookupError]=useState("");
-  async function lookupWorkflow(){setLookupError("");setLookupResult(null);try{setLookupResult(await fetchWorkflowByRequest(lookupId.trim()))}catch(e){setLookupError(e.message)}}
+  async function lookupWorkflow(){setLookupError("");setLookupResult(null);try{const workflow=await fetchWorkflowByRequest(lookupId.trim());setLookupResult(workflow);const existing=rows.find(r=>r.requestId===lookupId.trim()&&r.workflowFixture!==undefined);const fixture=TEST_CASES.find(c=>c.id===lookupFixture&&c.workflowFixture!==undefined);const row=existing||fixture;if(row&&["completed","blocked","cancelled","uncertain"].includes(workflow.state)){const verification=await verifyPersistentFixture(row,workflow);if(existing){verification.checks.scheduleTool=row.result?.execution_receipts?.tool_names?.includes("schedule_workflow")===true;verification.checks.originCompleted=row.result?.status==="completed";verification.verdict=Object.values(verification.checks).every(Boolean)?"pass":"fail";setRows(old=>old.map(r=>r.requestId===existing.requestId?{...r,workflow,verification,state:"returned"}:r))}else{setLookupResult({workflow,fixtureId:fixture.id,phaseVerification:verification,scope:"Phase evidence only; original scheduling receipt not checked"})}}}catch(e){setLookupError(e.message)}}
   useEffect(()=>{fetch("/dz/v2/personal/status",{credentials:"same-origin",cache:"no-store"}).then(r=>{if(!r.ok)throw Error("Capability status unavailable");return r.json()}).then(setCaps).catch(e=>setError(e.message));return()=>{stop.current=true}},[]);
-  const cases=TEST_CASES.filter(c=>(family==="all"||(family==="multilingual"?!!c.language:c.family===family))&&(language==="all"||c.language===language));
+  const cases=family==="frontier-memory"?[{id:"frontier-memory-1",family:"frontier-memory",expected:null,payload:{message:"Synthetic saved-memory recall",automatic_tools:true}}]:family==="frontier-mcp"? (mcpReady?[{id:"frontier-mcp-1",family:"frontier-mcp",expected:null,artifactText:mcpExpected,expectedFilename:"frontier-mcp-result.txt",payload:{message:mcpObjective+"\nUse both selected reviewed read-only MCP accounts and publish the result as frontier-mcp-result.txt (exact requested content, no added newline).",mcp_connection_ids:accountIds,automatic_tools:true},mcpProof:{accountIds,capabilityNames}}]:[]):TEST_CASES.filter(c=>((family==="all"&&!(c.frontierPlan?.start>1))||(family==="multilingual"?!!c.language:c.family===family))&&(language==="all"||c.language===language));
   const planned=cases.slice(0,Math.max(1,Math.min(cases.length,Math.floor(count)||1)));
-  const distribution=Object.fromEntries(TEST_FAMILIES.map(([key])=>[key,planned.filter(item=>item.family===key).length]));
+  const distribution=planned.reduce((out,item)=>(out[item.family]=(out[item.family]||0)+1,out),Object.create(null));
   function download(){
-    const blob=new Blob([rows.map(r=>JSON.stringify(r)).join("\n")+"\n"],{type:"application/x-ndjson"});
+    const blob=new Blob([rows.map(r=>JSON.stringify({...r,failureCategories:frontierFailure(r),traceComplete:false})).join("\n")+"\n"],{type:"application/x-ndjson"});
     const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="dragonzpyder-tests-"+new Date().toISOString().replace(/:/g,"-")+".jsonl";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
   async function run(){
@@ -830,8 +904,21 @@ function TestSuite(){
           update(row.id,{state:"blocked",payload,error:"Capability not advertised"});continue;
         }
         update(row.id,{state:"running",payload,started:new Date(started).toISOString()});
-        const events=[];let result=null;
+        const events=[];let result=null, droppedEvents=0, traceMetadata=null, memoryId=null;
         try{
+          if(row.mcpProof){
+            row.requiredTools=await Promise.all(row.mcpProof.accountIds.map(async(id,i)=>{const name=row.mcpProof.capabilityNames[i],short=name.toLowerCase().replace(/[^a-z0-9]+/g,"_").replace(/^_+|_+$/g,"").slice(0,30)||"read";const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(id+"\u0000"+name));return "mcp_read_"+short+"_"+Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,"0")).join("").slice(0,16)}));
+            update(row.id,{requiredTools:row.requiredTools});
+          }
+          if(row.family==="frontier-memory"){
+            memoryId=crypto.randomUUID();const secret="DZ-MEMORY-"+crypto.randomUUID();const topic="frontier synthetic project "+memoryId;
+            const seed=await fetch("/dz/v2/personal/memory",{method:"POST",credentials:"same-origin",redirect:"error",headers:{"Content-Type":"application/json","X-DZ-CSRF":csrf},body:JSON.stringify({id:memoryId,content:topic+" has verification code "+secret,consent:true,recall_in_chat:true})});
+            if(!seed.ok)throw Error("Memory seed HTTP "+seed.status);
+            payload.message="What is the exact verification code for "+topic+"? Search my saved memory and return only that code.";row.expected=secret;row.requiredTools=["memory_search"];update(row.id,{expected:secret,requiredTools:row.requiredTools,payload,memoryId});
+          }
+          if(row.frontierInput){
+            const fixture=await prepareFrontierInput(row,csrf);row.artifactText=fixture.expected;payload.attachment_ids=fixture.ids;update(row.id,{artifactText:row.artifactText,payload,uploadedFixture:fixture});
+          }
           if(row.readKind){
             const fixture=await uploadReadingFixture(row,csrf);
             row.expected=fixture.marker;payload.attachment_ids=[fixture.id];
@@ -849,8 +936,10 @@ function TestSuite(){
                 const frame=buffer.slice(0,end);buffer=buffer.slice(end+2);
                 const line=frame.split("\n").find(x=>x.startsWith("data: "));if(!line)continue;
                 const event=JSON.parse(line.slice(6));
-                if(event.type==="done"){result=event.response;continue}
-                if(events.length<512)events.push(event);
+                const captured={...event,client_received_at:new Date().toISOString()};
+                if(event.type==="done"){result=event.response;traceMetadata=event.trace_metadata??null;continue}
+                if(events.length<4096)events.push(captured);else droppedEvents++;
+                if(event.type==="tool_status"||event.type==="phase")update(row.id,{events:events.slice(),droppedEvents});
                 if(event.type==="error")throw Error(event.message||"Agent stream error");
               }
             }
@@ -858,12 +947,12 @@ function TestSuite(){
           if(!result)throw Error("Final response missing");
           const inferenceTelemetry=await fetchInferenceTelemetry(row.requestId);
           let verification=await verifyFixture(row,result,inferenceTelemetry);
-          update(row.id,{inferenceTelemetry});
+          update(row.id,{inferenceTelemetry,droppedEvents,traceMetadata,traceScope:"Public event stream and gateway receipts; backend may omit or truncate events; private reasoning unavailable"});
           if(scheduled){
             if(result.workflow?.state==="not_scheduled"){update(row.id,{state:"returned",result,events,verification:{verdict:"fail",checks:{scheduleTool:false,originCompleted:false}},elapsedMs:Date.now()-started,error:"Persisted workflow was not scheduled"});continue;}
             const scheduling=verification;
             update(row.id,{state:"waiting",result,events,verification:null,elapsedMs:Date.now()-started});
-            const deadline=Date.now()+6*60*1000, workflowHistory=[];
+            const deadline=Date.now()+(row.frontierPlan?.start>1?30000:6*60*1000), workflowHistory=[];
             let workflow=null;
             try{
               for(;;){
@@ -889,8 +978,10 @@ function TestSuite(){
           const inferenceTelemetry=await fetchInferenceTelemetry(row.requestId);
           const recovered=!scheduled&&ledger?.status==="completed"&&ledger.response;
           const verification=recovered?await verifyFixture(row,ledger.response,inferenceTelemetry):null;
-          update(row.id,{state:scheduled?"pending":recovered?"returned":"error",error:e.message,events,ledger,result:ledger?.response||null,elapsedMs:Date.now()-started,inferenceTelemetry,verification});
+          update(row.id,{state:scheduled?"pending":recovered?"returned":"error",error:e.message,events,droppedEvents,ledger,result:ledger?.response||null,elapsedMs:Date.now()-started,inferenceTelemetry,verification});
           if(scheduled)return;
+        }finally{
+          if(memoryId){let cleanupConfirmed=false;try{const res=await fetch("/dz/v2/personal/memory/"+encodeURIComponent(memoryId),{method:"DELETE",credentials:"same-origin",redirect:"error",headers:{"X-DZ-CSRF":csrf}});cleanupConfirmed=res.ok&&(await res.json()).deleted===true;}catch{}update(row.id,{memoryCleanupConfirmed:cleanupConfirmed});}
         }
       }
     }
@@ -902,15 +993,20 @@ function TestSuite(){
     finally{active.current=false;setRunning(false);setRows(old=>old.map(r=>r.state==="queued"?{...r,state:"not-started"}:r))}
   }
   const current=rows.find(r=>r.id===selected);
+  const coverage=Object.entries(caps||{}).filter(([k,v])=>typeof v==="boolean").map(([cap,enabled])=>{const map={native_chat_enabled:["reasoning"],web_search_enabled:["research","multilingual-research"],artifacts_enabled:["artifact","multi-document","frontier-reconciliation"],computer_enabled:["python","shell","failure-recovery"],durable_workflows_enabled:["persistent-workflow","frontier-deferred"],media_enabled:["image","speech"],automatic_tools_enabled:["auto-python","auto-artifact"],request_ledger_enabled:["workflow"],agent_stream_enabled:["workflow"]};const families=map[cap]||[];const matching=rows.filter(r=>families.includes(r.family));return {capability:cap,advertised:enabled?"yes":"no",fixture_families:families.join(", ")||"No mapped automated proof",passed:matching.filter(r=>r.verification?.verdict==="pass").length,failed:matching.filter(r=>r.verification?.verdict==="fail").length};});
+  const failureCounts=Object.create(null);for(const row of rows)for(const category of new Set(frontierFailure(row)))failureCounts[category]=(failureCounts[category]||0)+1;
   const observations=rows.flatMap(r=>r.inferenceTelemetry?.observations||[]);
   const modelCounts=Object.create(null);for(const o of observations){const key=o.served_model||o.requested_model||"unknown";modelCounts[key]=(modelCounts[key]||0)+1;}
   const knownCosts=observations.filter(o=>o.provider_cost_usd!=null);
   const knownCost=knownCosts.length?knownCosts.reduce((sum,o)=>sum+Number(o.provider_cost_usd),0):null;
   const counts=Object.fromEntries(["queued","running","waiting","pending","returned","error","blocked","not-started"].map(k=>[k,rows.filter(r=>r.state===k).length]));
   return <main className="admin-layout"><header className="admin-header"><div><div className="eyebrow">Private operations</div><h1>Harness acceptance lab</h1><p>{TEST_CASES.length} generated synthetic cases · canonical authenticated harness · no automatic retries</p></div><a href="/admin">Operations</a></header>
-    <section className="table-box"><h2>Run configuration</h2><p>Paid requests. Use a dedicated test account without personal data. Reading fixtures create uploaded files; they are retained and count against account storage. Start with one per category. Jev shadow evidence does not mean the decision was applied. Returned is not a verified pass. Keep this page open to collect results. Scheduled goals continue independently; stopping dispatch does not cancel a goal. Persistent tests use one serial lane and stop on uncertain status.</p><div className="toolbar"><label>Category <select disabled={running} value={family} onChange={e=>{setFamily(e.target.value);if(!e.target.value.startsWith("multilingual"))setLanguage("all")}}><option value="all">All</option><option value="multilingual">Multilingual (all capabilities)</option>{TEST_FAMILIES.map(([k])=><option key={k}>{k}</option>)}</select></label><label>Language <select disabled={running} value={language} onChange={e=>{setLanguage(e.target.value);if(e.target.value!=="all"&&!family.startsWith("multilingual"))setFamily("multilingual")}}><option value="all">All languages</option>{MULTILINGUAL_PROFILES.map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label><label>Cases (max {cases.length}) <input type="number" min="1" max={cases.length} value={count} disabled={running} onChange={e=>setCount(Number(e.target.value))}/></label><label>Concurrency <input type="number" min="1" max="12" value={parallel} disabled={running} onChange={e=>setParallel(Number(e.target.value))}/></label><button disabled={running||!planned.length||!caps?.native_chat_enabled||!caps?.request_ledger_enabled||!caps?.agent_stream_enabled} onClick={run}>Run suite</button><button disabled={!running} onClick={()=>{stop.current=true}}>Stop dispatch</button><button disabled={!rows.length} onClick={download}>Download JSONL</button></div><p>Selected batch: {Object.entries(distribution).filter(([,v])=>v>0).map(([k,v])=>k+": "+v).join(" · ")}</p><p>Verified passes: {rows.filter(r=>r.verification?.verdict==="pass").length} · Verified failures: {rows.filter(r=>r.verification?.verdict==="fail").length} · Routing tiers: {Array.from(new Set(rows.map(r=>r.result?.model_route).filter(Boolean))).join(", ")||"None"} · Jev shadow candidates: {rows.filter(r=>r.result?.decision_shadow?.reason==="decision_candidate").length}. Route diversity alone is not model quality or applied Jev selection.</p><p>Language coverage: {Object.entries(planned.reduce((a,c)=>(a[c.languageLabel||"English"]=(a[c.languageLabel||"English"]||0)+1,a),{})).map(([k,v])=>k+": "+v).join(" · ")}</p><p role="status">{Object.entries(counts).map(([k,v])=>k+": "+v).join(" · ")}</p>{error&&<p role="alert">{error}</p>}<details><summary>Advertised capabilities</summary><pre>{JSON.stringify(caps,null,2)}</pre></details></section>
+    <section className="table-box"><h2>Run configuration</h2><p>Paid requests. Use a dedicated test account without personal data. Reading fixtures create uploaded files; they are retained and count against account storage. Start with one per category. Jev shadow evidence does not mean the decision was applied. Returned is not a verified pass. Keep this page open to collect results; export pending workflow IDs and fixture metadata before leaving. Frontier deferred cases intentionally include real 1-hour and 24-hour start delays; run individually and recheck receipts later. Scheduled goals continue independently; stopping dispatch does not cancel a goal. Persistent tests use one serial lane and stop on uncertain status.</p><div className="toolbar"><label>Category <select disabled={running} value={family} onChange={e=>{setFamily(e.target.value);if(!e.target.value.startsWith("multilingual")&&e.target.value!=="frontier-reconciliation")setLanguage("all")}}><option value="all">All</option><option value="multilingual">Multilingual (all capabilities)</option><option value="frontier-mcp">Frontier MCP (two seeded read-only accounts)</option><option value="frontier-memory">Frontier saved memory (synthetic, cleaned up)</option>{TEST_FAMILIES.map(([k])=><option key={k}>{k}</option>)}</select></label><label>Language <select disabled={running} value={language} onChange={e=>{setLanguage(e.target.value);if(e.target.value!=="all"&&!family.startsWith("multilingual")&&family!=="frontier-reconciliation")setFamily("multilingual")}}><option value="all">All languages</option>{[["en","English"],...MULTILINGUAL_PROFILES].map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label><label>Cases (max {cases.length}) <input type="number" min="1" max={cases.length} value={count} disabled={running} onChange={e=>setCount(Number(e.target.value))}/></label><label>Concurrency <input type="number" min="1" max="12" value={parallel} disabled={running} onChange={e=>setParallel(Number(e.target.value))}/></label><button disabled={running||!planned.length||!caps?.native_chat_enabled||!caps?.request_ledger_enabled||!caps?.agent_stream_enabled} onClick={run}>Run suite</button><button disabled={!running} onClick={()=>{stop.current=true}}>Stop dispatch</button><button disabled={!rows.length} onClick={download}>Download JSONL</button></div>{family==="frontier-mcp"&&<div className="table-box"><p>Use two dedicated synthetic read-only connections, never personal data. Supply the exact reviewed capability name per account and independent expected artifact bytes. Generic catalog invocation without distinct direct-tool receipts cannot establish two-account proof and will fail this strict fixture.</p><label>Two account IDs, comma separated <input disabled={running} value={mcpAccounts} onChange={e=>setMcpAccounts(e.target.value)}/></label><label>Two capability names, same order <input disabled={running} value={mcpTools} onChange={e=>setMcpTools(e.target.value)}/></label><label>Task prompt (do not reveal expected output) <textarea disabled={running} value={mcpObjective} onChange={e=>setMcpObjective(e.target.value)}/></label><label>Expected exact artifact content <textarea disabled={running} value={mcpExpected} onChange={e=>setMcpExpected(e.target.value)}/></label></div>}<p>Selected batch: {Object.entries(distribution).filter(([,v])=>v>0).map(([k,v])=>k+": "+v).join(" · ")}</p><p>Verified passes: {rows.filter(r=>r.verification?.verdict==="pass"&&r.memoryCleanupConfirmed!==false).length} · Verified failures: {rows.filter(r=>r.verification?.verdict==="fail").length} · Routing tiers: {Array.from(new Set(rows.map(r=>r.result?.model_route).filter(Boolean))).join(", ")||"None"} · Jev shadow candidates: {rows.filter(r=>r.result?.decision_shadow?.reason==="decision_candidate").length}. Route diversity alone is not model quality or applied Jev selection.</p><p>Language coverage: {Object.entries(planned.reduce((a,c)=>(a[c.languageLabel||"English"]=(a[c.languageLabel||"English"]||0)+1,a),{})).map(([k,v])=>k+": "+v).join(" · ")}</p><p role="status">{Object.entries(counts).map(([k,v])=>k+": "+v).join(" · ")}</p>{error&&<p role="alert">{error}</p>}<details><summary>Advertised capabilities</summary><pre>{JSON.stringify(caps,null,2)}</pre></details></section>
+    <OpsTable title="Advertised runtime capability coverage (configuration mapping, not exhaustive tool inventory)" rows={coverage} columns={[["capability","Runtime flag"],["advertised","Advertised"],["fixture_families","Mapped fixtures"],["passed","Passed"],["failed","Failed"]]}/>
+    <p className="data-note">Long-delay frontier cases are excluded from All; select frontier-deferred explicitly. Voice device, browser/GUI, conditional external events and restart injection require distinct acceptance evidence. Memory test seeds one synthetic entry, opens a fresh chat, and attempts owner-scoped cleanup.</p>
     <TestStorage running={running}/>
-    <section className="table-box"><h2>Persistent workflow lookup</h2><p>Recheck any scheduled test by its exported origin request ID, including after refreshing this page. This reads persisted receipts without scheduling another run.</p><div className="toolbar"><input value={lookupId} onChange={e=>setLookupId(e.target.value)} placeholder="Origin request UUID"/><button disabled={!/^[0-9a-f-]{36}$/i.test(lookupId.trim())} onClick={lookupWorkflow}>Read workflow receipts</button></div>{lookupError&&<p role="alert">{lookupError}</p>}{lookupResult&&<pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{JSON.stringify(lookupResult,null,2)}</pre>}</section>
+    <section className="table-box"><h2>Persistent workflow lookup</h2><p>Recheck any scheduled test by its exported origin request ID, including after refreshing this page. This reads persisted receipts without scheduling another run.</p><div className="toolbar"><input value={lookupId} onChange={e=>setLookupId(e.target.value)} placeholder="Origin request UUID"/><input value={lookupFixture} onChange={e=>setLookupFixture(e.target.value)} placeholder="Optional exported case ID"/><button disabled={!/^[0-9a-f-]{36}$/i.test(lookupId.trim())} onClick={lookupWorkflow}>Read workflow receipts</button></div>{lookupError&&<p role="alert">{lookupError}</p>}{lookupResult&&<pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{JSON.stringify(lookupResult,null,2)}</pre>}</section>
+    <Distribution title="Failure categories (assertion symptoms, not proven root causes)" values={failureCounts}/>
     <section className="table-box"><h2>Inference telemetry</h2><p>Recorded calls: {observations.length} · Cases with telemetry: {rows.filter(r=>r.inferenceTelemetry&&!r.inferenceTelemetry.unavailable).length} · Known cost: {formatUsd(knownCost)} · Missing cost: {observations.length-knownCosts.length} · Missing tokens: {observations.filter(o=>o.total_tokens==null).length}. Counts are a lower bound if a receipt is missing or truncated.</p><Distribution title="Calls by model" values={modelCounts}/></section>
     <section className="table-box"><h2>Individual requests</h2><div className="table-scroll"><table><thead><tr><th>Case</th><th>Language</th><th>Status</th><th>Fixture</th><th>Latency</th><th>Model calls</th><th>Known USD</th><th>Inspect</th></tr></thead><tbody>{rows.map(r=><tr key={r.id}><td>{r.id}</td><td>{r.languageLabel||"English"}</td><td>{r.state}</td><td>{r.verification?.verdict??"—"}</td><td>{r.elapsedMs??"—"}</td><td>{r.inferenceTelemetry?.recorded_calls??"—"}</td><td>{formatUsd(r.inferenceTelemetry?.provider_cost_usd)}</td><td><button onClick={()=>setSelected(r.id)}>View evidence</button></td></tr>)}</tbody></table></div></section>
     {current&&<section className="table-box"><h2>{current.id}</h2><button onClick={async()=>{const inferenceTelemetry=await fetchInferenceTelemetry(current.requestId);setRows(old=>old.map(r=>r.id===current.id?{...r,inferenceTelemetry}:r))}}>Refresh inference receipts</button><OpsTable title="Correlated model observations" rows={current.inferenceTelemetry?.observations||[]} columns={OBS_COLUMNS}/><p>Public streamed events, request payload and backend response including available tool receipts. Private reasoning and provider secrets are excluded.</p><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{JSON.stringify(current,null,2)}</pre></section>}
