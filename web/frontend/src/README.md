@@ -1,4 +1,9 @@
 # web/frontend/src
+
+## 2026-11-30 — Frontier acceptance increment
+
+The existing lab adds 400 generated cases (8,000 total), plus an operator-configured two-account MCP test. Select `frontier-reconciliation` for six native-language randomized CSV reconciliation tasks with independent exact artifact bytes. Select `frontier-deferred` for a three-phase dependency workflow; case indices cycle through 1-minute, 60-minute and 1,440-minute initial delays. Run long delays individually; record case and origin request IDs and use persistent workflow lookup after actual elapsed time. Phase-only verification after reload does not certify the original scheduling receipt. Select Frontier MCP only with dedicated synthetic read-only accounts, two reviewed capability names and independent expected bytes; distinct direct tool aliases are required, and generic invocation without per-account evidence is not a pass. Event timestamps are client receive times; backend event streams can be incomplete. Failed-assertion categories are symptoms, not proven root causes. No external event trigger, forced restart, live voice device coverage or general objective verifier is claimed. Paid dispatch requires existing explicit confirmation. CI and live verification are pending.
+
 ## Multilingual acceptance lab
 
 Select Multilingual (all capabilities) and All languages, then 120 cases for one case in each of the 15 language/input profiles × eight capability families. Select a specific language and eight cases for a focused pass. Use 240 multilingual cases to exercise both simple and complex routing per profile. Unicode exact-text files are byte-verified; structural document receipts do not establish visual script rendering or response fluency. Research direct-source evidence depends on the acceptance repair. All requests retain existing paid-run confirmation and account storage limits.
