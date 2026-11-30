@@ -676,7 +676,18 @@ def make_native_workflow_task(hatchet):
                 if response.status_code!=200 or len(response.content)>16000:
                     raise RuntimeError("Workflow wake outcome unavailable")
                 result=response.json()
-                if result.get("state")!="active" or result.get("reason") in {"sandbox_capacity_wait","timed_phase_wait"}:
+                if result.get("state")=="active" and result.get("reason")=="timed_phase_wait":
+                    # Schedule the exact persisted due time using the existing
+                    # Hatchet task. If scheduling is ambiguous, the durable
+                    # maintenance lease can recover it; phase fences prevent replay.
+                    due=datetime.fromisoformat(result["next_wake_at"])
+                    try:
+                        await run.aio_schedule(run_at=max(due,datetime.now(timezone.utc)+timedelta(seconds=1)),
+                                               input=WorkflowWake(goal_id=input.goal_id))
+                    except Exception:
+                        log.warning("DZ_TIMED_WAIT_DISPATCH_UNCONFIRMED")
+                    return result
+                if result.get("state")!="active" or result.get("reason")=="sandbox_capacity_wait":
                     # The persisted wait marker is picked up by Hatchet maintenance.
                     # Do not hold an execution slot or replay an in-flight phase.
                     return result
@@ -711,7 +722,7 @@ async def claim_capacity_waiters(db_factory):
             SELECT goal_id FROM dz_native_workflows WHERE state='active'
               AND blocked_reason IN ('sandbox_capacity_wait','timed_phase_wait') AND NOT cancel_requested
               AND capacity_retry_at<=now()
-            ORDER BY capacity_wait_since,goal_id LIMIT 8 FOR UPDATE SKIP LOCKED
+            ORDER BY capacity_retry_at,goal_id LIMIT 8 FOR UPDATE SKIP LOCKED
         ) UPDATE dz_native_workflows AS w
           SET capacity_retry_at=now()+interval '2 minutes',updated_at=now()
           FROM due WHERE w.goal_id=due.goal_id
@@ -764,9 +775,18 @@ async def sandbox_maintenance(payload:SandboxMaintenanceInput,request:Request):
     try:
         from .computer_admission import release_stale_undispatched
         async def maintain():
-            released=await release_stale_undispatched(_conversation_db)
-            result=await sandbox_maintenance_batch(_conversation_db,ScopedComputerTransport.from_environment())
-            result["released_undispatched"]=released
+            async def sandbox_cleanup():
+                released=await release_stale_undispatched(_conversation_db)
+                result=await sandbox_maintenance_batch(_conversation_db,ScopedComputerTransport.from_environment())
+                result["released_undispatched"]=released
+                return result
+            try:
+                result=await asyncio.wait_for(sandbox_cleanup(),timeout=60)
+            except Exception:
+                # Timed waits do not require a sandbox and must not be
+                # stranded by cleanup or provider configuration failures.
+                log.warning("DZ_SANDBOX_MAINTENANCE_UNAVAILABLE")
+                result={"cleanup_unconfirmed":True}
             result["wake_goal_ids"]=await claim_capacity_waiters(_conversation_db)
             return result
         return await asyncio.wait_for(maintain(),timeout=90)
