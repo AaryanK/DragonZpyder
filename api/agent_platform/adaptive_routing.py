@@ -38,7 +38,7 @@ def parse_semantic_intent(raw, objective):
                 return None
             if "filename" in item:
                 name=item["filename"]
-                if not isinstance(name,str) or len(name)>180 or name not in objective or any(c in name for c in ("/","\\\\","\x00","\n","\r")) or name.rsplit(".",1)[-1].lower() not in _FORMATS:
+                if not isinstance(name,str) or len(name)>180 or name not in objective or any(c in name for c in ("/",chr(92),chr(0),"\n","\r")) or name.rsplit(".",1)[-1].lower() not in _FORMATS:
                     return None
             elif item.get("format") not in _FORMATS:
                 return None
