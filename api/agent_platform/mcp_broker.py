@@ -400,6 +400,36 @@ class McpRunCatalog:
         }
 
 
+class UnionMcpCatalog(McpRunCatalog):
+    """Combine independent run-scoped catalogs without merging credentials/grants."""
+
+    def __init__(self, catalogs):
+        self._owners = {}
+        self._catalogs = tuple(catalogs)
+        for catalog in self._catalogs:
+            for provider_id, _, _ in catalog.relevance_entries():
+                if provider_id in self._owners:
+                    raise ValueError("Conflicting MCP catalog identities")
+                self._owners[provider_id] = catalog
+
+    def relevance_entries(self):
+        return [entry for catalog in self._catalogs
+                for entry in catalog.relevance_entries()]
+
+    def _catalog_for(self, provider_id):
+        catalog = self._owners.get(provider_id)
+        if catalog is None:
+            raise PermissionError("MCP provider not authorized")
+        return catalog
+
+    async def describe(self, provider_id, tool_name):
+        return await self._catalog_for(provider_id).describe(provider_id, tool_name)
+
+    async def invoke(self, provider_id, tool_name, arguments, schema_sha256):
+        return await self._catalog_for(provider_id).invoke(
+            provider_id, tool_name, arguments, schema_sha256)
+
+
 def catalog_tools(catalog: McpRunCatalog) -> list:
     """Three small tool definitions, regardless of connected catalog size."""
     from langchain_core.tools import ToolException, tool

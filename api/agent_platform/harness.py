@@ -15,6 +15,7 @@ from deepagents.middleware import FilesystemMiddleware
 from langchain.agents.middleware import TodoListMiddleware, ModelCallLimitMiddleware, ToolCallLimitMiddleware
 from .progress_guard import stop_repeating_agent, stop_repeating_specialist, bounded_finalization, reject_unsupported_research
 from .execution_contract import PRODUCTION_MODEL_TURNS
+from .capability_hub import CapabilityHub, bind_capability_discovery, FRAMEWORK_TOOLS, CapabilityHubError
 from .scientific_oracles import check_quadratic_gradient_step, check_trilinear_interpolation
 
 VIRTUAL_TOOLS = ("ls", "read_file", "write_file", "edit_file", "glob", "grep")
@@ -209,7 +210,16 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         "DRAGONZPYDER_OPERLY_TOOLS_ENABLED",
         "DRAGONZPYDER_MCP_USER_CONNECTIONS_ENABLED",
     )):
-        raise ValueError("Delegated tools are disabled")
+        # Public catalog tools originate only from the trusted server adapter;
+        # this gate does not grant arbitrary delegated implementations.
+        public_names = {getattr(t, "name", "") for t in delegated_tools}
+        if not (public_names == {"search_tools", "describe_tool", "invoke_tool"}
+                and all(os.getenv(flag) == "1" for flag in (
+                    "DRAGONZPYDER_MCP_PERSONAL_PUBLIC_CATALOG_ENABLED",
+                    "DRAGONZPYDER_MCP_EXPERIMENTAL_ENABLED",
+                    "DRAGONZPYDER_MCP_EGRESS_FIREWALL_ENFORCED",
+                ))):
+            raise ValueError("Delegated tools are disabled")
     delegated_tools = list(delegated_tools or [])
     allow_search = os.getenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED") == "1"
     search_tools = []
@@ -466,9 +476,35 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
                 tool_name="eval", run_limit=12 if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else 4, exit_behavior="error"
             ),
         ]
+    # Every explicitly authorized capability enters the same run-local registry.
+    # Keep upstream framework tools in their own middleware; registering them
+    # again would conflict with Deep Agents. Provider adapters still own authority.
+    hub = CapabilityHub(max_tools=100)
+    for provider, risk, group in (
+        ("research", "local", search_tools),
+        ("synthetic", "local", synthetic_tools),
+        ("delegated", "approved", delegated_tools),
+        ("computer", "local", native_computer_tools),
+        ("artifacts", "local", artifact_tools),
+        ("media", "local", native_media_tools),
+        ("workflows", "local", workflow_tools),
+        ("memory", "read_only", memory_tools),
+        ("science", "local", [check_quadratic_gradient_step, check_trilinear_interpolation]),
+    ):
+        if any(getattr(t, "name", "") in FRAMEWORK_TOOLS for t in group):
+            raise CapabilityHubError("Capability conflicts with a framework tool")
+        hub.register(provider=provider, risk=risk, tools=group)
+    discovery, visibility = bind_capability_discovery(hub)
+    # Only introduce the additional discovery schema when a larger tool surface
+    # might require progressive binding; preserve small-run prompt/tool costs.
+    if len(hub.tools()) + len(FRAMEWORK_TOOLS) >= 40:
+        hub.register(provider="native", risk="local", tools=[discovery])
+        prompt += ("\nAdditional authorized native tools may be progressively exposed. "
+                   "Use discover_capabilities with a task-specific query if a relevant "
+                   "capability is not visible. External MCP discovery remains separate.")
     return create_deep_agent(
         model=model,
-        tools=[*search_tools, *synthetic_tools, *delegated_tools, *native_computer_tools, *artifact_tools, *native_media_tools, *workflow_tools, *memory_tools, check_quadratic_gradient_step, check_trilinear_interpolation],
+        tools=hub.tools(),
         backend=virtual_state,
         checkpointer=checkpointer,
         # First match wins; default is otherwise permissive. These rules
@@ -500,6 +536,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             *computer_failure_guard,
             *([routing_middleware] if routing_middleware is not None else []),
             *interpreter,
+            visibility,
             # This is *per agent*; global/account cost ceilings remain a
             # separate responsibility of the metered gateway.
             ModelCallLimitMiddleware(

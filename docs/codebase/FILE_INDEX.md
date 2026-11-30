@@ -895,3 +895,15 @@ Expand historic and recent HTTP analytics to selected public services in both Dr
 | [`api/agent_platform/inference_telemetry.py`](../../api/agent_platform/inference_telemetry.py) | Server-derived request correlation, model role/phase metadata and authenticated gateway trace attributes. Decision correlation. | Implemented; live validation pending |
 
 | [`api/agent_platform/file_skills.py`](../../api/agent_platform/file_skills.py) | Format-aware processing registry and fixed isolated extraction program with source locations, bounds and honest limitations. Read/transform/generate/verify and fixed PDF rendering/OCR. | Reviewed source; pending integrated validation |
+
+### Phase 1 registry candidate
+
+- [`api/agent_platform/capability_hub.py`](../../api/agent_platform/capability_hub.py) — Phase 1 registry integration or offline regression coverage; see change records and implementation guide. CI and live validation pending.
+- [`api/agent_platform/harness.py`](../../api/agent_platform/harness.py) — Phase 1 registry integration or offline regression coverage; see change records and implementation guide. CI and live validation pending.
+- [`api/agent_platform/mcp_broker.py`](../../api/agent_platform/mcp_broker.py) — Phase 1 registry integration or offline regression coverage; see change records and implementation guide. CI and live validation pending.
+- [`api/agent_platform/mcp_adapter.py`](../../api/agent_platform/mcp_adapter.py) — Phase 1 registry integration or offline regression coverage; see change records and implementation guide. CI and live validation pending.
+- [`api/agent_platform/mcp_managed_catalog.py`](../../api/agent_platform/mcp_managed_catalog.py) — Phase 1 registry integration or offline regression coverage; see change records and implementation guide. CI and live validation pending.
+- [`api/agent_platform/first_party_chat.py`](../../api/agent_platform/first_party_chat.py) — Phase 1 registry integration or offline regression coverage; see change records and implementation guide. CI and live validation pending.
+- [`api/tests/test_capability_hub.py`](../../api/tests/test_capability_hub.py) — Phase 1 registry integration or offline regression coverage; see change records and implementation guide. CI and live validation pending.
+- [`api/tests/test_harness_product_surface.py`](../../api/tests/test_harness_product_surface.py) — Phase 1 registry integration or offline regression coverage; see change records and implementation guide. CI and live validation pending.
+- [`api/tests/test_universal_mcp_catalog.py`](../../api/tests/test_universal_mcp_catalog.py) — Phase 1 registry integration or offline regression coverage; see change records and implementation guide. CI and live validation pending.
