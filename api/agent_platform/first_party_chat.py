@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
 import asyncpg
@@ -438,7 +439,7 @@ class ExecutionProgress:
         if len(self.events) >= 512:
             self.events.pop(0)
         self.sequence += 1
-        projected = {**event, "sequence": self.sequence}
+        projected = {**event, "sequence": self.sequence, "server_observed_at": datetime.now(timezone.utc).isoformat()}
         self.events.append(projected)
         return projected
 
@@ -556,13 +557,15 @@ async def chat_stream(payload: ChatInput, request: Request):
         raise HTTPException(422, "Streaming requires a request ID and message")
     queue = asyncio.Queue(maxsize=256)
     progress = ExecutionProgress(user, payload.request_id)
+    stream_dropped = 0
     def emit(event):
+        nonlocal stream_dropped
         event = progress.record(event)
         # A disconnected or slow consumer must never block agent execution.
         try:
             queue.put_nowait(event)
         except asyncio.QueueFull:
-            pass
+            stream_dropped += 1
     emit.progress = progress
     def encode(event):
         return "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
@@ -639,7 +642,7 @@ async def chat_stream(payload: ChatInput, request: Request):
                     pass
                 while not queue.empty():
                     yield encode(queue.get_nowait())
-            yield encode({"type":"done","response":result})
+            yield encode({"type":"done","response":result,"trace_metadata":{"queue_dropped":stream_dropped,"root_progress_events_observed":progress.sequence,"persisted_snapshot_limit":512,"scope":"root public projection; subgraph events and private payloads excluded"}})
     return StreamingResponse(events(), media_type="text/event-stream",
                              headers={"Cache-Control":"no-store","X-Accel-Buffering":"no"})
 
