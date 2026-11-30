@@ -170,8 +170,8 @@ def explicit_native_structure(prompt: str, requirements: list[dict]) -> dict:
     return result
 
 
-def native_structure_evidence(prompt, requirements, verified_files, quality_receipts):
-    expected=explicit_native_structure(prompt,requirements)
+def native_structure_evidence(prompt, requirements, verified_files, quality_receipts, *, expected=None):
+    expected=explicit_native_structure(prompt,requirements) if expected is None else expected
     missing=[]
     for req in requirements:
         kind=req.get("format") or req.get("filename","").rsplit(".",1)[-1].lower()
