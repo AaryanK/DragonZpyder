@@ -1061,6 +1061,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             semantic_intent=await classify_intent(payload.message,model_factory=model_client,
                 has_attachments=bool(payload.attachment_ids),has_tools=bool(tools),
                 parent_job_id=str(origin_budget[0]) if origin_budget else None) if authority is None else None
+            if emit is not None and semantic_intent is not None:
+                emit({"type":"phase","message":"Objective classified; preparing execution","requested_artifacts":semantic_intent["artifacts"],"intent_kind":semantic_intent["kind"]})
             from .decision_routing import gateway_shadow_decision
             decision=None
             if automatic and not origin_budget:
