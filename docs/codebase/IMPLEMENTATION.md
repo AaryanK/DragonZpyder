@@ -1,5 +1,10 @@
 # Implementation and execution flows
 
+## FE V3 execution presentation
+
+The Personal transcript receives public phase/tool/artifact events from workspace-controller, which no longer copies phase events into assistant text. PersonalTemplate projects these receipts into a compact animated activity header, terminal state, collapsible diagnostics and shared artifact cards. The UI does not infer objective progress from prompt keywords. Inline allowed raster/audio/video previews use the existing owner-scoped download endpoint with bounded size, signature and digest checks and object-URL cleanup; unpreviewable files remain downloadable. No authority or backend execution change. Historical conversation-level artifact grouping is retained pending message-level backend metadata; build/browser and production validation remain pending.
+
+
 ## 2026-11-29 — Acceptance lab V2
 
 Acceptance lab V2: 30 families × 200 = 6,000 cases. First batch defaults to one per category. Adds independent randomized text/CSV/PDF/DOCX/XLSX/ZIP uploads, exact secret readback with inspect_attachment, automatic Python and text artifact fixtures, native PDF/DOCX/PPTX and four-format artifact pack checks (authenticated download SHA-256 plus native structural receipts), reasoning/authoring route tier and actual gateway model receipts, and Jev shadow candidate plus metered decision receipt checks. No applied Jev claim, cross-document semantic or visual quality claim, or live qualification. Uploaded fixtures are retained and count against storage; use a dedicated account. Ledger recovery verifies completed responses without resubmission.
