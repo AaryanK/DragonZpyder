@@ -905,7 +905,7 @@ async def execute_phase(goal_id,app_state):
             try:
                 model,route,route_middleware=routed_model(phase.objective,model_factory=model_client,
                     has_tools=bool(plan.mcp_connection_ids),has_attachments=bool(attachments),
-                    durable=True,parent_job_id=str(goal_id))
+                    durable=True,parent_job_id=str(goal_id),semantic_attempted=True)
                 if recovering:
                     # Never dispatch a paid model or external tool after an
                     # uncertain in-flight step. Exact persisted answer only.
