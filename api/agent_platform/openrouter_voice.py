@@ -314,6 +314,16 @@ async def authority(owner,session_id):
     except Exception:raise HTTPException(403,"Voice authority revoked") from None
     return row
 
+def enforce_session_admission(counts, *, production):
+    """Production starts are not a daily usage unit; paid calls remain metered.
+    Preserve one unresolved session per owner and the capped staging policy.
+    """
+    if counts["active"]:
+        raise HTTPException(429, {"code":"voice_session_already_active","outcome":"not_submitted"})
+    if not production and (counts["global_active"]>=2 or counts["daily"]>=3 or counts["global_daily"]>=12):
+        raise HTTPException(429, {"code":"voice_session_test_allowance_reached","outcome":"not_submitted"})
+
+
 @router.post("/v2/personal/voice/sessions")
 @router.post("/v2/personal/voice/openrouter/start",include_in_schema=False)
 async def start(payload:SessionOffer,request:Request):
@@ -335,14 +345,18 @@ async def start(payload:SessionOffer,request:Request):
             if payload.conversation_id:await _require_conversation(db,user=owner,conversation_id=payload.conversation_id)
             await db.execute("""UPDATE dz_native_voice_sessions SET state='closed'
                 WHERE transport='openrouter' AND state='active' AND expires_at<=now()""")
-            counts=await db.fetchrow("""SELECT
-                count(*) FILTER(WHERE state IN ('starting','active','unknown') AND owner_id=$1) AS active,
-                count(*) FILTER(WHERE state='active' AND transport='openrouter') AS global_active,
-                count(*) FILTER(WHERE owner_id=$1 AND created_at>=date_trunc('day',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS daily,
-                count(*) FILTER(WHERE transport='openrouter' AND created_at>=date_trunc('day',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS global_daily
-                FROM dz_native_voice_sessions""",owner)
-            if counts["active"] or counts["global_active"]>=2 or counts["daily"]>=3 or counts["global_daily"]>=12:
-                raise HTTPException(429,"Voice session allowance reached")
+            if production_voice():
+                counts=await db.fetchrow("""SELECT count(*) AS active
+                    FROM dz_native_voice_sessions WHERE owner_id=$1
+                    AND state IN ('starting','active','unknown')""",owner)
+            else:
+                counts=await db.fetchrow("""SELECT
+                    count(*) FILTER(WHERE state IN ('starting','active','unknown') AND owner_id=$1) AS active,
+                    count(*) FILTER(WHERE state='active' AND transport='openrouter') AS global_active,
+                    count(*) FILTER(WHERE owner_id=$1 AND created_at>=date_trunc('day',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS daily,
+                    count(*) FILTER(WHERE transport='openrouter' AND created_at>=date_trunc('day',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS global_daily
+                    FROM dz_native_voice_sessions""",owner)
+            enforce_session_admission(counts, production=production_voice())
             expiry=await db.fetchval("""INSERT INTO dz_native_voice_sessions
                 (owner_id,session_id,state,expires_at,transport,agent_mode,conversation_id,mcp_connection_ids,session_reference,source_channel,bridge_token_sha256)
                 VALUES($1,$2,'active',now()+interval '5 minutes','openrouter',TRUE,$3,$4::jsonb,$5,$6,$7)
