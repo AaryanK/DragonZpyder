@@ -1,5 +1,10 @@
 # Implementation and execution flows
 
+## Native timed trigger increment
+
+The native workflow plan accepts an optional explicit-offset `start_at` (within 30 days for new schedules), or the existing relative `start_after_minutes`. Later phases may declare `wait_after_previous_minutes` (0–10,080). The execution guard compares UTC against the absolute trigger or committed prior phase receipt plus delay, before any model or computer dispatch. Early wakes persist a timed wait in the existing due-lease mechanism; the existing Hatchet task schedules the next wake and periodic maintenance leases due waits for recovery. No worker sleeps across the wait. Existing immutable budgets, identity rechecks, cancellation and phase fences still apply. Receipt timestamps and the next timed phase are returned in workflow detail. This is bounded one-shot/staged timing, not recurring subscriptions or external events. Build, elapsed-time and production acceptance pending.
+
+
 ## 2026-11-29 — Acceptance lab V2
 
 Acceptance lab V2: 30 families × 200 = 6,000 cases. First batch defaults to one per category. Adds independent randomized text/CSV/PDF/DOCX/XLSX/ZIP uploads, exact secret readback with inspect_attachment, automatic Python and text artifact fixtures, native PDF/DOCX/PPTX and four-format artifact pack checks (authenticated download SHA-256 plus native structural receipts), reasoning/authoring route tier and actual gateway model receipts, and Jev shadow candidate plus metered decision receipt checks. No applied Jev claim, cross-document semantic or visual quality claim, or live qualification. Uploaded fixtures are retained and count against storage; use a dedicated account. Ledger recovery verifies completed responses without resubmission.

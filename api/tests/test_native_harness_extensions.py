@@ -660,3 +660,39 @@ def test_requested_direct_source_requires_matching_read_hash():
     assert telemetry.requested_source_evidence(prompt)=={digest.hexdigest():False}
     telemetry._direct_sources.add(digest.digest())
     assert telemetry.requested_source_evidence(prompt)=={digest.hexdigest():True}
+
+
+def test_absolute_trigger_normalization_and_historical_plan_digest():
+    from datetime import datetime, timedelta, timezone
+    from agent_platform import native_workflows as w
+    now=datetime.now(timezone.utc)
+    phase=w.WorkflowPhase(id="first",objective="Read",expected_answer="done")
+    fields=dict(objective="Read later",conversation_id=uuid4(),request_id=uuid4(),phases=[phase])
+    legacy=w.WorkflowPlan(**fields)
+    frozen=w.validate_plan(legacy)
+    assert "start_at" not in frozen and "wait_after_previous_minutes" not in frozen["phases"][0]
+    assert w.validate_plan(w.WorkflowPlan.model_validate(frozen))==frozen
+    local=(now+timedelta(hours=1)).astimezone(timezone(timedelta(hours=-6)))
+    plan=w.WorkflowPlan(**fields,start_at=local)
+    assert w.absolute_start(plan,now)==local.astimezone(timezone.utc)
+    assert w.phase_due_at(plan,0)==local.astimezone(timezone.utc)
+    assert w.validate_plan(plan)["start_at"].endswith("Z")
+    for invalid in (w.WorkflowPlan(**fields,start_at=local.replace(tzinfo=None)),
+                    w.WorkflowPlan(**fields,start_at=local,start_after_minutes=2),
+                    w.WorkflowPlan(**fields,start_at=now+timedelta(days=31))):
+        with pytest.raises(w.WorkflowPlanRejected): w.validate_plan(invalid)
+
+
+def test_phase_wait_uses_committed_receipt_timestamp():
+    from datetime import datetime, timedelta, timezone
+    from agent_platform import native_workflows as w
+    now=datetime.now(timezone.utc)
+    a=w.WorkflowPhase(id="first",objective="Read",expected_answer="done")
+    b=w.WorkflowPhase(id="second",objective="Review later",depends_on=["first"],
+                      expected_answer="reviewed",wait_after_previous_minutes=1440)
+    plan=w.WorkflowPlan(objective="Timed chain",conversation_id=uuid4(),request_id=uuid4(),phases=[a,b])
+    assert w.phase_due_at(plan,1,now)==now+timedelta(days=1)
+    assert w.validate_plan(plan)["phases"][1]["wait_after_previous_minutes"]==1440
+    with pytest.raises(ValueError): w.phase_due_at(plan,1,None)
+    with pytest.raises(w.WorkflowPlanRejected):
+        w.validate_plan(plan.model_copy(update={"phases":[a.model_copy(update={"wait_after_previous_minutes":1}),b]}))
