@@ -60,6 +60,90 @@ class CapabilityHub:
         # metadata, and a user cannot add/register tools from a chat prompt.
         return [binding.tool for binding in self._bindings.values()]
 
+    def discover(self, query: str, *, limit: int = 8) -> list[dict[str, str]]:
+        """Rank only already-bound capabilities; descriptions never grant authority."""
+        if not isinstance(query, str) or not 1 <= len(query.strip()) <= 300:
+            raise ValueError("Provide a bounded capability query")
+        if type(limit) is not int or not 1 <= limit <= 12:
+            raise ValueError("Invalid capability search limit")
+        from .tool_relevance import terms
+        wanted = terms(query)
+        matches = []
+        for binding in self._bindings.values():
+            names = terms(binding.name)
+            description = str(getattr(binding.tool, "description", "") or "")[:500]
+            score = 5 * len(wanted & names) + len(wanted & terms(description))
+            if score:
+                matches.append((score, binding, description))
+        matches.sort(key=lambda row: (-row[0], row[1].name))
+        return [{"name": item.name, "provider": item.provider,
+                 "risk": item.risk, "description": description}
+                for _, item, description in matches[:limit]]
+
     def catalog(self) -> list[dict[str, str]]:
         return [{"name": binding.name, "provider": binding.provider,
                  "risk": binding.risk} for binding in self._bindings.values()]
+
+# Framework tools are installed by Deep Agents, not registered twice here.
+# This is the actual model-facing ceiling, distinct from catalog capacity.
+FRAMEWORK_TOOLS = frozenset({
+    "ls", "read_file", "write_file", "edit_file", "glob", "grep",
+    "write_todos", "task", "eval",
+})
+DISCOVERY_TOOLS = frozenset({
+    "discover_capabilities", "search_tools", "describe_tool", "invoke_tool",
+})
+
+
+def visible_tools(available, *, activated=(), maximum=40):
+    """Select only the tools still present after upstream permission/failure filters.
+
+    Keep framework/discovery tools reachable. Activation changes visibility, not
+    permissions. Never restore a tool removed by another middleware.
+    """
+    available = list(available)
+    if len(available) <= maximum:
+        return available
+    active = set(activated)
+    def priority(item):
+        name = getattr(item, "name", None)
+        if name in FRAMEWORK_TOOLS or name in DISCOVERY_TOOLS:
+            return 0
+        if name in active:
+            return 1
+        return 2
+    return sorted(available, key=priority)[:maximum]
+
+
+def bind_capability_discovery(hub):
+    """Return native discovery and a LangChain model-call visibility middleware.
+
+    All implementations remain ordinary registered LangChain tools. No generic
+    invocation bypasses ToolRuntime, authorization, budgets or receipts.
+    Activation is a run-local hint; it never changes the trusted registry.
+    """
+    from langchain_core.tools import tool
+    from langchain.agents.middleware import wrap_model_call
+    activated = []
+
+    @tool
+    def discover_capabilities(query: str, limit: int = 8) -> list[dict]:
+        """Find additional native or directly bound capabilities by task description.
+        Matching tools are prioritized for the next model call. For external MCP
+        catalogs use search_tools, describe_tool and invoke_tool instead.
+        """
+        try:
+            matches = hub.discover(query, limit=limit)
+        except ValueError:
+            return []
+        activated[:] = [row["name"] for row in matches]
+        return matches
+
+    @wrap_model_call
+    async def limit_visible_capabilities(request, handler):
+        selected = visible_tools(request.tools, activated=activated)
+        if len(selected) == len(request.tools):
+            return await handler(request)
+        return await handler(request.override(tools=selected))
+
+    return discover_capabilities, limit_visible_capabilities

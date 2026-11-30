@@ -41,3 +41,51 @@ def test_duplicate_name_cannot_override_a_registered_tool():
 def test_invalid_capability_binding_is_rejected(provider, risk, tool):
     with pytest.raises(CapabilityHubError):
         CapabilityHub().register(provider=provider, risk=risk, tools=[tool])
+
+def test_progressive_visibility_never_restores_denied_tools():
+    from agent_platform.capability_hub import visible_tools
+    ordinary = [fake("capability_" + str(i)) for i in range(50)]
+    discovery = fake("discover_capabilities")
+    available = [*ordinary, discovery, fake("task")]
+    chosen = visible_tools(available, activated=["capability_49", "denied"])
+    names = {t.name for t in chosen}
+    assert len(chosen) == 40
+    assert {"capability_49", "discover_capabilities", "task"} <= names
+    assert "denied" not in names
+    assert "capability_49" not in {t.name for t in visible_tools(
+        [t for t in available if t.name != "capability_49"],
+        activated=["capability_49"])}
+
+
+def test_capability_discovery_scoped_to_run_and_metadata_only():
+    a, b = CapabilityHub(), CapabilityHub()
+    a.register(provider="native", risk="local", tools=[fake("computer_python")])
+    b.register(provider="native", risk="local", tools=[fake("computer_shell")])
+    assert [r["name"] for r in a.discover("python")] == ["computer_python"]
+    assert b.discover("python") == []
+    assert "tool" not in a.discover("python")[0]
+
+
+def test_model_middleware_prioritizes_discovered_capability():
+    import asyncio
+    from agent_platform.capability_hub import bind_capability_discovery
+    hub = CapabilityHub(max_tools=100)
+    hub.register(provider="native", risk="local",
+                 tools=[fake("operation_" + str(i)) for i in range(49)] + [fake("special_python")])
+    discover, middleware = bind_capability_discovery(hub)
+    assert discover.invoke({"query": "python"})[0]["name"] == "special_python"
+
+    class Request:
+        def __init__(self, tools):
+            self.tools = tools
+        def override(self, **kwargs):
+            return Request(kwargs["tools"])
+
+    async def handler(request):
+        return [t.name for t in request.tools]
+
+    names = asyncio.run(middleware.awrap_model_call(
+        Request([*hub.tools(), discover]), handler))
+    assert len(names) == 40
+    assert "special_python" in names
+    assert "discover_capabilities" in names

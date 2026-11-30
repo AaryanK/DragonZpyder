@@ -206,6 +206,7 @@ async def managed_catalog_tools(
     *, manager: OAuthConnectionManager, owner: str,
     selected_account_ids: list[str], scheduled: bool = False,
     objective: str | None = None, authorize=None,
+    public_catalog: McpRunCatalog | None = None,
 ) -> list:
     """Only a trusted, authenticated caller may choose account IDs.
 
@@ -214,7 +215,9 @@ async def managed_catalog_tools(
     Mutating tools and unapproved human-approval transitions are NOT exposed.
     """
     if not selected_account_ids:
-        return []
+        return catalog_tools(public_catalog) if public_catalog is not None else []
+    if scheduled and public_catalog is not None:
+        raise ConnectionDenied("Public catalog is not approved for scheduled execution")
     if len(selected_account_ids) > 10 or len(set(selected_account_ids)) != len(selected_account_ids):
         raise ConnectionDenied("Ambiguous or excessive account selections")
     active = {
@@ -242,7 +245,11 @@ async def managed_catalog_tools(
     catalog = ManagedMcpRunCatalog(
         entries, owner=owner, manager=manager, scheduled=scheduled, authorize=authorize,
     )
-    bound = catalog_tools(catalog)
+    from .mcp_broker import UnionMcpCatalog
+    # One discovery surface even with both public and private providers.
+    # Direct prefetch remains scoped to the managed catalog, not public grants.
+    bound = catalog_tools(UnionMcpCatalog([catalog, public_catalog])
+                          if public_catalog is not None else catalog)
     if (not scheduled and objective and
             os.getenv("DRAGONZPYDER_MCP_DIRECT_READS_ENABLED") == "1"):
         bound.extend(await direct_read_tools(catalog, objective))

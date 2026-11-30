@@ -1196,3 +1196,15 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 ### 2026-11-29 — Google registration diagnostics
 - `api/identity/native_signup.py`: log fixed categorical denial reasons (configuration, verified proof, provider or email collision, unique/check constraint), never identifiers, tokens or DB exception contents. Authorization and collision rejection are unchanged.
 - `api/tests/test_identity_native_signup.py`: assert distinct collision reasons and absence of provider subject/email in log output. CI and production retry required.
+
+## 2026-11-30 — Phase 1 universal capability registry candidate
+
+- `api/agent_platform/capability_hub.py`: Register trusted run-local capabilities and progressively prioritize model-visible schemas without restoring denied tools; offline visibility and isolation tests added. CI and production validation pending.
+- `api/agent_platform/harness.py`: Route every supplied capability group through the shared registry, reject framework-name collisions and retain existing provider gates; model-call visibility middleware bounds gateway schemas. CI and production validation pending.
+- `api/agent_platform/mcp_broker.py`: Combine reviewed catalogs by exact provider identity; route describe/invoke to the original authorized catalog; reject ambiguous providers and retain schema validation. CI and production validation pending.
+- `api/agent_platform/mcp_adapter.py`: Expose the existing operator-reviewed public catalog as a reusable run-scoped object; preserve compatibility wrapper and all gates. CI and production validation pending.
+- `api/agent_platform/mcp_managed_catalog.py`: Combine public and selected user catalogs without blending credentials; retain direct-read prefetch and prohibit public catalog for unattended work. CI and production validation pending.
+- `api/agent_platform/first_party_chat.py`: Bind configured reviewed public MCP discovery on interactive first-party requests and combine it with selected account catalogs; no new grants or flag changes. CI and production validation pending.
+- `api/tests/test_capability_hub.py`: Offline coverage for scoped native discovery, visibility limit, denied-tool non-restoration and actual middleware prioritization. CI and production validation pending.
+- `api/tests/test_harness_product_surface.py`: Update fixture to support async tool interface and test reserved framework tool collision in the factory. CI and production validation pending.
+- `api/tests/test_universal_mcp_catalog.py`: Offline 10,000-capability catalog search, exact provider invocation receipt and ambiguous identity rejection. CI and production validation pending.

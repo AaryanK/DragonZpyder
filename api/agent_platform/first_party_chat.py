@@ -989,7 +989,15 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     chosen = payload.mcp_connection_ids
     if len(chosen) != len(set(chosen)):
         raise HTTPException(400, "Duplicate MCP account selection")
-    tools = []
+    from .mcp_adapter import reviewed_public_catalog
+    from .mcp_broker import catalog_tools
+    from .capability_hub import CapabilityHubError
+    try:
+        # Do not add public authority to an unattended/signed continuation.
+        public_catalog = reviewed_public_catalog() if authority is None else None
+    except (CapabilityHubError, ValueError):
+        raise HTTPException(503, "Reviewed public MCP catalog unavailable") from None
+    tools = catalog_tools(public_catalog) if public_catalog is not None else []
     if chosen:
         manager = getattr(request.app.state, "mcp_connections", None)
         if manager is None or os.getenv("DRAGONZPYDER_MCP_USER_CONNECTIONS_ENABLED") != "1":
@@ -999,7 +1007,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         try:
             tools = await managed_catalog_tools(
                 manager=manager, owner=user, selected_account_ids=chosen,
-                scheduled=False, objective=payload.message, **({"authorize":authority} if authority else {}),
+                scheduled=False, objective=payload.message, public_catalog=public_catalog,
+                **({"authorize":authority} if authority else {}),
             )
         except (ConnectionDenied, ValueError, RuntimeError):
             raise HTTPException(403, "MCP connection not authorized") from None

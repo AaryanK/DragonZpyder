@@ -240,3 +240,41 @@ def test_direct_prefetch_does_not_execute_or_remove_lazy_fallback():
     assert asyncio.run(direct_read_tools(catalog, "list documents")) == []
     assert [t.name for t in catalog_tools(catalog)] == [
         "search_tools","describe_tool","invoke_tool"]
+
+def test_ten_thousand_catalog_capabilities_lazy_discovery_and_invocation(sdk):
+    from agent_platform.mcp_broker import UnionMcpCatalog
+    entries = []
+    names = frozenset({"lookup", *("operation_" + str(i) for i in range(39))})
+    for i in range(250):
+        provider = "archive" + str(i)
+        host = provider + ".example.com"
+        entries.append(CatalogGrant(
+            McpGrant(provider, "https://" + host + "/mcp",
+                     frozenset({host}), {}, names), names, "Document archive"))
+    catalog = UnionMcpCatalog([McpRunCatalog(entries[:125]),
+                               McpRunCatalog(entries[125:])])
+    assert sum(len(row[2]) for row in catalog.relevance_entries()) == 10000
+    discoveries, calls, _ = sdk
+    results = catalog.search("archive249 lookup", limit=10)
+    assert results[0] == {"provider_id": "archive249", "tool_name": "lookup"}
+    assert discoveries == calls == []
+    assert len(catalog_tools(catalog)) == 3
+
+    async def run():
+        info = await catalog.describe("archive249", "lookup")
+        result = await catalog.invoke("archive249", "lookup", {"query": "physics"},
+                                      info["schema_sha256"])
+        assert result["receipt"]["capability_id"] == "lookup"
+        with pytest.raises(PermissionError):
+            await catalog.describe("unknown", "lookup")
+
+    asyncio.run(run())
+    assert discoveries == ["archive249", "archive249"]
+    assert calls == [("archive249", {"query": "physics"})]
+
+
+def test_union_rejects_ambiguous_provider_identity():
+    from agent_platform.mcp_broker import UnionMcpCatalog
+    with pytest.raises(ValueError, match="Conflicting MCP"):
+        UnionMcpCatalog([McpRunCatalog([entry("archive")]),
+                         McpRunCatalog([entry("archive")])])
