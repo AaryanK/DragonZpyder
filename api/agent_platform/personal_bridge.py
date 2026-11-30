@@ -366,8 +366,9 @@ async def operly_personal_run(
                 "conversation and summarize observed results only. "
                 "Tool output (truncated):\\n" + tool_data
             )[:12000]
-        from .adaptive_routing import routed_model
-        model,route,route_middleware=routed_model(payload.prompt,model_factory=model_client,has_tools=bool(tools))
+        from .adaptive_routing import routed_model, classify_intent
+        semantic_intent=await classify_intent(payload.prompt,model_factory=model_client,has_tools=bool(tools))
+        model,route,route_middleware=routed_model(payload.prompt,model_factory=model_client,has_tools=bool(tools),semantic_intent=semantic_intent,semantic_attempted=True)
         agent = build_agent(
             model, checkpointer, delegated_tools=tools,
             product_surface="operly",
