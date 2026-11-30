@@ -1041,7 +1041,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         origin_token=origin_context.set((user,artifact_run,None))
         modality_token=modality_context.set(payload.interaction_modality)
         try:
-            from .adaptive_routing import routed_model
+            from .adaptive_routing import routed_model, classify_intent
             from .run_telemetry import RunTelemetry
             run_telemetry=RunTelemetry()
             workflow_tools=[]
@@ -1058,15 +1058,19 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     conversation_id=conversation_id,request_id=payload.request_id,
                     attachment_ids=payload.attachment_ids,mcp_connection_ids=payload.mcp_connection_ids,
                     allow_computer=payload.allow_computer,http=request.app.state.http,origin_budget=origin_budget)
+            semantic_intent=await classify_intent(payload.message,model_factory=model_client,
+                has_attachments=bool(payload.attachment_ids),has_tools=bool(tools),
+                parent_job_id=str(origin_budget[0]) if origin_budget else None) if authority is None else None
             from .decision_routing import gateway_shadow_decision
             decision=None
             if automatic and not origin_budget:
                 decision=await gateway_shadow_decision(request.app.state.http,objective=payload.message,
-                    durable=payload.allow_durable,has_attachments=bool(payload.attachment_ids))
+                    durable=payload.allow_durable,has_attachments=bool(payload.attachment_ids),semantic_intent=semantic_intent,semantic_attempted=True)
             selected_model,routing,route_middleware=routed_model(payload.message,
                 model_factory=model_client,has_tools=bool(tools or payload.allow_computer or payload.allow_media or payload.allow_durable),
                 has_attachments=bool(payload.attachment_ids),durable=payload.allow_durable,
-                parent_job_id=str(origin_budget[0]) if origin_budget else None)
+                parent_job_id=str(origin_budget[0]) if origin_budget else None,
+                semantic_intent=semantic_intent,semantic_attempted=True)
             memory_tools=[]
             if (authority is None and getattr(request.app.state,"personal_memory_ready",False)
                     and os.getenv("DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED", "1") == "1"):
@@ -1160,7 +1164,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     from .execution_contract import (
         explicit_artifact_requirements, artifact_matches, artifact_delivery_evidence, native_structure_evidence,
     )
-    requirements = explicit_artifact_requirements(payload.message)
+    requirements = semantic_intent["artifacts"] if semantic_intent is not None else explicit_artifact_requirements(payload.message)
     verified_outputs = []
     generated = []
     if artifact_tools:
@@ -1191,7 +1195,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 except TimeoutError:
                     pass
     delivery = artifact_delivery_evidence(requirements, verified_outputs)
-    delivery["structure"] = native_structure_evidence(payload.message, requirements, verified_outputs, quality_receipts)
+    delivery["structure"] = native_structure_evidence(payload.message, requirements, verified_outputs, quality_receipts,
+        expected=semantic_intent["structure"] if semantic_intent is not None else None)
     if (delivery["missing"] or delivery["structure"]["missing"]) and report["status"] == "completed":
         report["status"] = "incomplete"
         report["termination_reason"] = "artifact_requirements_unmet"
@@ -1207,6 +1212,17 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     research = run_telemetry.research_evidence()
     research["requested_direct_source_hashes"] = run_telemetry.requested_source_evidence(payload.message)
     methods = report.get("execution_methods", {})
+    if semantic_intent is not None:
+        from .adaptive_routing import _METHOD_TOOLS
+        expected_methods=semantic_intent["methods"]
+        successful_tools=set(report.get("successful_tools",[]))
+        observed=[name for name in expected_methods if _METHOD_TOOLS[name] in successful_tools]
+        methods={"expected":expected_methods,"observed":observed,"missing":[name for name in expected_methods if name not in observed],"semantic_objective_verified":False}
+        if methods["missing"] and report["status"]=="completed":
+            report["status"]="incomplete"
+            report["termination_reason"]="execution_requirements_unmet"
+            report["answer"]="Required execution evidence is missing: "+", ".join(methods["missing"])+". Any completed outputs are listed separately."
+            if emit is not None:emit({"type":"reset"})
     if ("web_retrieval" in methods.get("expected",[]) and research["unique_sources"]==0
             and not any(report.get("research_evidence",{}).get(k,0) for k in ("snippet_sources","direct_sources"))
             and report["status"]=="completed"):
@@ -1244,6 +1260,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         "message": report["answer"][:16000],
         "dispatch": "dragonzpyder_first_party",
         "model_route": routing.tier if routing else "default",
+        "semantic_intent": {"kind":semantic_intent["kind"],"method_count":len(semantic_intent["methods"]),"artifact_count":len(semantic_intent["artifacts"])} if semantic_intent is not None else {"kind":"unconfirmed"},
         "decision_shadow": {"route":decision.route,"reason":decision.reason,"confidence":decision.confidence,"proposed_route":decision.proposed_route,"margin":decision.margin,"applied":False} if decision else None,
         "execution_telemetry":run_telemetry.snapshot(status=report["status"],termination_reason=report.get("termination_reason")),
         "status": report["status"],
