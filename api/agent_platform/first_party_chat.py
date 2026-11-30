@@ -1082,8 +1082,14 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         if await _owner(request,changing=True)!=user:
                             raise PermissionError("Memory authority revoked")
                     memory_tools=native_memory_tools(owner=user,db_factory=_conversation_db,authorize=authorize_memory)
+            requested_source_urls=()
+            if semantic_intent is not None and "direct_web_read" in semantic_intent["methods"]:
+                import re
+                from .web_research import safe_source_url
+                requested_source_urls=tuple(url for url in (u.rstrip(".,;:!?)") for u in re.findall(r"""https://[^\s<>\x60\"']{1,1024}""",payload.message)[:10]) if safe_source_url(url))
             agent = build_agent(
                 selected_model, runtime._checkpointer,
+                **({"requested_source_urls":requested_source_urls} if requested_source_urls else {}),
                 **({"parent_job_id":str(origin_budget[0])} if origin_budget else {}),
                 **({"memory_tools":memory_tools} if memory_tools else {}),
                 delegated_tools=tools if tools else None,
@@ -1219,6 +1225,13 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         expected_methods=semantic_intent["methods"]
         successful_tools=set(report.get("successful_tools",[]))
         observed=[name for name in expected_methods if _METHOD_TOOLS[name] in successful_tools]
+        # Exact direct reads can be performed by a specialist or automatic search
+        # readback; the independently collected source hashes are stronger proof.
+        if "direct_web_read" in expected_methods:
+            hashes=research.get("requested_direct_source_hashes",{})
+            direct_verified=(bool(hashes) and all(hashes.values())) if hashes else research.get("direct_sources",0)>0
+            observed=[name for name in observed if name!="direct_web_read"]
+            if direct_verified:observed.append("direct_web_read")
         methods={"expected":expected_methods,"observed":observed,"missing":[name for name in expected_methods if name not in observed],"semantic_objective_verified":False}
         if methods["missing"] and report["status"]=="completed":
             report["status"]="incomplete"
