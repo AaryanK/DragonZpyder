@@ -1,5 +1,10 @@
 # Codebase change records
 
+## 2026-11-30 — Frontier acceptance increment
+
+- `web/frontend/src/admin.jsx`: Extend the existing authenticated `/tests` lab with 200 randomized two-CSV reconciliation fixtures across six languages, 200 deferred three-phase workflows with one-minute, one-hour and one-day real start delays, and an opt-in two-account read-only MCP fixture requiring operator-seeded data and distinct direct-tool receipts. Independent authenticated artifact bytes/digests remain the oracle; deferred phase receipts can be rechecked by exported case/request ID. Capture client-observed event timestamps, report dropped events, classify failed assertions and export evidence with explicit incomplete-trace status. No new runtime authority, provider credentials, or automatic paid execution. Generic MCP receipts, external conditional triggers, repeated multi-day work, real restart tests and private reasoning are not covered. Build/CI and live acceptance pending.
+
+
 ## 2026-11-29 — Combined acceptance integration
 
 - `web/frontend/src/openrouter-voice.js`: Stop capture after definitive transcription quota/rate-limit rejection; retain recoverable listening for other confirmed not-submitted errors and existing receipt reconciliation for uncertain turns. Preserve the existing audio lifecycle regression rather than disabling it.
