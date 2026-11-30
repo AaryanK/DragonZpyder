@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {encodeWav,UtteranceDetector,voiceFailureMessage,connectOpenRouterVoice} from "../src/openrouter-voice.js";
+import {encodeWav,UtteranceDetector,voiceFailureMessage,canResumeVoice,connectOpenRouterVoice} from "../src/openrouter-voice.js";
 
 test("resamples and emits canonical 16 kHz mono WAV",()=>{
   const bytes=encodeWav([new Float32Array(48000).fill(.25)],48000);
@@ -67,4 +67,15 @@ test("native audio lifecycle stops capture on rejected turn and controls actual 
     await new Promise(resolve=>setImmediate(resolve));assert.equal(posted,1);
     await room.disconnect();assert.equal(closed,true);
   }finally{globalThis.window=previous.window;globalThis.AudioWorkletNode=previous.AudioWorkletNode;globalThis.fetch=previous.fetch;}
+});
+
+test("voice recovery resumes only explicit transient unsubmitted transcription errors",()=>{
+  assert.equal(canResumeVoice({code:"voice_transcription_provider_unavailable",outcome:"not_submitted"}),true);
+  for(const detail of [
+    {code:"voice_transcription_quota_or_rate_limit",outcome:"not_submitted"},
+    {code:"voice_transcription_invalid_audio",outcome:"not_submitted"},
+    {code:"voice_transcription_service_or_accounting_unavailable",outcome:"not_submitted"},
+    {code:"voice_transcription_provider_unavailable",outcome:"unconfirmed"},
+    {code:"unknown",outcome:"not_submitted"},undefined
+  ])assert.equal(canResumeVoice(detail),false);
 });
