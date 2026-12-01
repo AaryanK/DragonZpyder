@@ -1257,3 +1257,17 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `api/tests/test_progress_guard.py`: Check execution method evidence against typed model obligations; distinguish unclassified runs. Offline CI pending.
 - `api/tests/test_native_harness_extensions.py`: Test that greeting and task keywords no longer choose a model without semantic intent. Offline CI pending.
 - `api/tests/test_first_party_agent_stream.py`: Verify eight requested artifacts using validated model output and independent delivery evidence. Offline CI pending.
+
+
+## 2026-11-30 — Phase 2 model-directed research and MCP intent
+
+- `api/agent_platform/adaptive_routing.py`: Extend the validated model contract with research synthesis/raw mode. CI pending.
+- `api/agent_platform/progress_guard.py`: Replace prompt keyword research classification with model-declared intent and observed evidence; no classification by regex. CI pending.
+- `api/agent_platform/harness.py`: Bind research receipt guard only for the model's synthesis contract; specialist research no longer reclassifies raw text. CI pending.
+- `api/agent_platform/first_party_chat.py`: Pass model-declared research mode into the canonical harness. CI pending.
+- `api/agent_platform/web_research.py`: Remove English freshness intent regex; expose model-selected fresh parameter. Preserve source retrieval scoring and safe network controls. CI pending.
+- `api/agent_platform/mcp_managed_catalog.py`: Remove raw-objective direct read prefetch from managed MCP; lazy model-selected identities retain live authorization and exact schema checks. CI pending.
+- `api/agent_platform/tool_relevance.py`: Delete mutation-keyword intent filter and direct binding selector; Unicode lexical matching remains candidate retrieval only. CI pending.
+- `api/tests/test_agent_web_monitor.py`: Update research tests to use declared freshness/synthesis modes, including Japanese input. CI pending.
+- `api/tests/test_universal_mcp_catalog.py`: Replace direct-binding heuristic tests with candidate retrieval-only tests. CI pending.
+- `api/tests/test_decision_routing.py`: Test typed research intent and rejection of invalid modes. CI pending.

@@ -1099,6 +1099,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             agent = build_agent(
                 selected_model, runtime._checkpointer,
                 **({"requested_source_urls":requested_source_urls} if requested_source_urls else {}),
+                **({"research_mode":semantic_intent.get("research_mode")} if semantic_intent and semantic_intent.get("research_mode") else {}),
                 **({"initial_capability_queries":tuple(semantic_intent.get("capability_queries",()))}
                    if semantic_intent and semantic_intent.get("capability_queries") else {}),
                 **({"parent_job_id":str(origin_budget[0])} if origin_budget else {}),

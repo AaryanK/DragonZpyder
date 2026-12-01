@@ -184,24 +184,6 @@ def _direct_read_tool(catalog, info):
     )
 
 
-async def direct_read_tools(catalog, objective: str) -> list:
-    """Bounded prefetch of relevant reviewed read schemas, not tool execution."""
-    from .tool_relevance import direct_candidates
-    candidates = direct_candidates(objective, catalog.relevance_entries())
-
-    async def describe(candidate):
-        try:
-            info = await asyncio.wait_for(catalog.describe(
-                candidate.provider_id, candidate.tool_name), timeout=6)
-            return _direct_read_tool(catalog, info)
-        except Exception:
-            # The ordinary lazy catalog remains available on all failures.
-            return None
-
-    found = await asyncio.gather(*(describe(candidate) for candidate in candidates))
-    return [tool for tool in found if tool is not None]
-
-
 async def managed_catalog_tools(
     *, manager: OAuthConnectionManager, owner: str,
     selected_account_ids: list[str], scheduled: bool = False,
@@ -247,10 +229,8 @@ async def managed_catalog_tools(
     )
     from .mcp_broker import UnionMcpCatalog
     # One discovery surface even with both public and private providers.
-    # Direct prefetch remains scoped to the managed catalog, not public grants.
+    # The reasoning model selects MCP identities through discovery. Do not
+    # infer a read/action category or prefetch from natural-language keywords.
     bound = catalog_tools(UnionMcpCatalog([catalog, public_catalog])
                           if public_catalog is not None else catalog)
-    if (not scheduled and objective and
-            os.getenv("DRAGONZPYDER_MCP_DIRECT_READS_ENABLED") == "1"):
-        bound.extend(await direct_read_tools(catalog, objective))
     return bound

@@ -19,9 +19,6 @@ _STOP = frozenset({
 _GENERIC = frozenset({"list", "read", "get", "search", "find", "show", "fetch",
                       "lookup", "query", "view", "retrieve", "status", "record",
                       "data", "item", "info", "tool", "details"})
-_MUTATION = frozenset({"create", "delete", "remove", "update", "modify", "change",
-                       "send", "publish", "write", "buy", "cancel", "approve",
-                       "schedule", "execute", "run", "deploy", "transfer"})
 
 
 def terms(value: str) -> frozenset[str]:
@@ -91,23 +88,3 @@ def rank_candidates(query: str, entries: Iterable[tuple[str, str, Iterable[str]]
             if score:
                 ranked.append(Candidate(provider_id, capability, score, substantive))
     return sorted(ranked, key=lambda c: (-c.score, c.provider_id, c.tool_name))
-
-
-def direct_candidates(query: str, entries: Iterable[tuple[str, str, Iterable[str]]],
-                      *, maximum: int = 3) -> list[Candidate]:
-    if not isinstance(query, str) or not query.strip() or len(query) > 12000:
-        return []
-    if type(maximum) is not int or not 1 <= maximum <= 3:
-        raise ValueError("Invalid direct binding limit")
-    # Leave mutation or scheduled work to the full harness. The reviewed
-    # read allowlist remains the actual security boundary.
-    if terms(query) & _MUTATION:
-        return []
-    ranked = rank_candidates(query, entries)
-    relevant = [c for c in ranked if c.substantive_overlap and c.score >= 5]
-    # Never select an arbitrary account for the same capability if tied.
-    if any(a.tool_name == b.tool_name and a.score == b.score
-           and a.provider_id != b.provider_id
-           for i, a in enumerate(relevant) for b in relevant[i + 1:]):
-        return []
-    return relevant[:maximum]

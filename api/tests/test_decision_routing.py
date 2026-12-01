@@ -313,3 +313,12 @@ def test_semantic_search_hints_are_bounded_and_do_not_grant_authority():
         reasoning_model="reason",approved_models=frozenset({"default","fast","reason"}),
         semantic_attempted=True,semantic_intent={**raw,"kind":"direct","methods":["python_execution"]})
     assert route.model=="default"
+
+
+def test_research_mode_is_model_declared_and_validated():
+    import json
+    from agent_platform.adaptive_routing import parse_semantic_intent
+    data={"kind":"lookup","artifacts":[],"structure":{},"methods":[],
+          "research_mode":"synthesis"}
+    assert parse_semantic_intent(json.dumps(data),"最新情報を調べて")["research_mode"]=="synthesis"
+    assert parse_semantic_intent(json.dumps({**data,"research_mode":"guess"}),"test") is None

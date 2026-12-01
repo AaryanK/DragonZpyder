@@ -149,7 +149,6 @@ def specialist_specs(models: dict | None = None, search_tools=None) -> list[dict
             "tools": list(search_tools),
             "middleware": [
                 stop_repeating_specialist,
-                reject_unsupported_research,
                 ModelCallLimitMiddleware(run_limit=specialist_limit, exit_behavior="error"), bounded_finalization(specialist_limit),
                 ToolCallLimitMiddleware(
                     tool_name="web_search", run_limit=8 if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else 2, exit_behavior="continue"
@@ -198,7 +197,7 @@ def bounded_inference_recovery():
     return retry_provider_failure
 
 
-def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthetic_tools=None, delegated_tools=None, computer_run=None, computer_artifacts=None, artifact_tools=None, media_run=None, workflow_tools=None, memory_tools=None, routing_middleware=None, product_surface="dragonzpyder", interaction_modality="text", requested_source_urls=(), initial_capability_queries=()):
+def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthetic_tools=None, delegated_tools=None, computer_run=None, computer_artifacts=None, artifact_tools=None, media_run=None, workflow_tools=None, memory_tools=None, routing_middleware=None, product_surface="dragonzpyder", interaction_modality="text", requested_source_urls=(), initial_capability_queries=(), research_mode=None):
     """Compose real LangChain primitives without making a provider request."""
     virtual_state = StateBackend()
     # Explicit staging/test injection only. Never enable synthetic business tools
@@ -531,7 +530,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             ),
             TodoListMiddleware(),
             stop_repeating_agent,
-            *([reject_unsupported_research] if allow_search else []),
+            *([reject_unsupported_research(research_mode)] if allow_search and research_mode=="synthesis" else []),
             compact_duplicate_research(),
             *([bounded_inference_recovery()] if routing_middleware is None and os.getenv("DRAGONZPYDER_AGENT_USE_GATEWAY") == "1" else []),
             *computer_failure_guard,
