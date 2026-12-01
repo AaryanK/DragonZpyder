@@ -394,3 +394,6 @@ Phase 0 follow-up: opted-in debug callbacks include observable model input shape
 
 
 Phase 0 diagnostic exports: Admin Inference calls exposes local JSON downloads of the returned observations, request timeline and receipts, plus explicitly confirmed downloads of already-revealed owner-bound protected snapshots, individual provider payloads and adjacent context comparisons. Protected local files are not encrypted; export only own/synthetic fixtures and handle as sensitive. Coverage and truncation markers remain attached; no bulk protected retrieval or additional authorization. CI/live verification pending.
+
+
+Phase 0 multi-select: both Inference calls and correlated request receipts tables allow selection by immutable gateway request ID across pages and filters. Download chosen redacted receipts together, or explicitly confirm a batch of up to 20 protected payloads through the existing individually audited owner-scoped reveal route. Missing/denied payloads are marked, not invented; cancel aborts export. Local protected JSON is unencrypted. No new backend permissions or paid inference. CI and browser acceptance pending.

@@ -1235,3 +1235,9 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 ## 2026-11-30 — Phase 0 diagnostic JSON export
 
 - `web/frontend/src/admin.jsx`: Add explicit local JSON export of correlated lifecycle timeline, gateway receipts, returned observation list, owner-authorized selected protected payload and adjacent context comparison. Protected downloads require confirmation and preserve redaction/truncation metadata; regular trace export excludes protected data. Bind revealed records to selected receipt to avoid stale content during selection changes. No additional backend authority, inference, or production configuration changes. CI pending.
+
+
+## 2026-12-01 — Phase 0 multi-select inference exports
+
+- `web/frontend/src/admin.jsx`: Add receipt-ID-based selection across filtering, sorting and pages, select page/all returned, clear, selected receipt JSON and confirmed protected export (20 calls per batch). Sequential owner-bound existing reveal requests retain individual audit and expiry checks; explicit unavailable records, cancellation and no automatic partial file. Scope is returned receipts only. No additional backend access or inference. CI/live verification pending.
+- `web/tests/test_admin_protection.py`: Add structural regression for selection controls, bounded protected export, existing reveal contract, explicit unavailable counts and cancellation. Browser acceptance pending.

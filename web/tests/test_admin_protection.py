@@ -331,3 +331,14 @@ def test_protected_trace_proxy_uses_verified_native_subject_not_browser_header(m
             assert client.get("/admin/api/observations?payload=1",headers=h).status_code==400
         finally:
             client.app.state.http=old
+
+
+def test_inference_multiselect_export_uses_existing_protected_reveal_contract():
+    # Structural frontend regression; browser interactions still require UI acceptance.
+    source=(Path(__file__).resolve().parents[1]/"frontend"/"src"/"admin.jsx").read_text()
+    assert 'aria-label="Select all inference calls on this page"' in source
+    assert "selected.length>20" in source
+    assert 'gateway_request_id:receipt.request_id,payload:"1"' in source
+    assert 'classification:"protected_debug_projection"' in source
+    assert 'unavailable_count:snapshot.length-count' in source
+    assert "controller.current?.abort()" in source
