@@ -1241,3 +1241,11 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 
 - `web/frontend/src/admin.jsx`: Add receipt-ID-based selection across filtering, sorting and pages, select page/all returned, clear, selected receipt JSON and confirmed protected export (20 calls per batch). Sequential owner-bound existing reveal requests retain individual audit and expiry checks; explicit unavailable records, cancellation and no automatic partial file. Scope is returned receipts only. No additional backend access or inference. CI/live verification pending.
 - `web/tests/test_admin_protection.py`: Add structural regression for selection controls, bounded protected export, existing reveal contract, explicit unavailable counts and cancellation. Browser acceptance pending.
+
+
+## 2026-12-01 — Phase 0 original-request dataset exports
+
+- `api/main.py`: List up to 1,000 original ledger requests per page for the verified native administrator's own account; bundle each owner-scoped request with existing metadata, protected snapshot and individually authorized receipt payloads. Bound protected retrieval by 100 receipts, 8 MiB and 12 seconds, explicitly report omissions. No model calls or new data authority. CI pending.
+- `web/main.py`: Forward validated own-request list and bundle selectors only through native administrator identity and existing private token. Reject mixed or malformed selectors. CI pending.
+- `web/frontend/src/admin.jsx`: Add original-request selection in Inference calls and Testing Lab, all/filtered/individual request selections, local JSON and full trace collection (up to 1,000 original prompts, three concurrent reads). Split into numbered JSON parts with 100 records or approximate 20 MiB target, retain per-request fixture and backend evidence, mark missing data. No execution or paid testing; browser acceptance pending.
+- `web/tests/test_admin_protection.py`: Test own-request list and bundle proxy native owner binding and invalid selectors. CI pending.

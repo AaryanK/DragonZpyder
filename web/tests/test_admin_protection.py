@@ -342,3 +342,28 @@ def test_inference_multiselect_export_uses_existing_protected_reveal_contract():
     assert 'classification:"protected_debug_projection"' in source
     assert 'unavailable_count:snapshot.length-count' in source
     assert "controller.current?.abort()" in source
+
+
+def test_request_dataset_uses_verified_native_owner_and_fixed_selectors(monkeypatch):
+    monkeypatch.setenv("DRAGONZPYDER_ADMIN_EMAILS","owner@example.test")
+    monkeypatch.setenv("DRAGONZPYDER_ADMIN_TOKEN","A"*48)
+    rid="551a3850-f799-43fa-b957-d67f1161a02f"
+    def upstream(req):
+        if req.url.path=="/identity/v1/me":
+            return httpx.Response(200,json={"id":"verified-owner","email":"owner@example.test"})
+        assert req.url.path=="/internal/admin/observations"
+        assert req.headers["x-dz-admin-subject"]=="verified-owner"
+        assert dict(req.url.params) in ({"requests":"1","offset":"0"},{"bundle":"1","request_id":rid})
+        return httpx.Response(200,json={"state":"available"})
+    with TestClient(app) as client:
+        old=client.app.state.http
+        client.app.state.http=httpx.AsyncClient(transport=httpx.MockTransport(upstream))
+        try:
+            h={"cookie":"__Host-dz_identity=valid","x-dz-admin-subject":"spoof"}
+            assert client.get("/admin/api/observations?requests=1").status_code==401
+            assert client.get("/admin/api/observations?requests=1",headers=h).status_code==200
+            assert client.get("/admin/api/observations?bundle=1&request_id="+rid,headers=h).status_code==200
+            assert client.get("/admin/api/observations?bundle=1",headers=h).status_code==400
+            assert client.get("/admin/api/observations?requests=1&offset=999999",headers=h).status_code==400
+        finally:
+            client.app.state.http=old

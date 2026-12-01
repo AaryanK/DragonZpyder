@@ -397,3 +397,6 @@ Phase 0 diagnostic exports: Admin Inference calls exposes local JSON downloads o
 
 
 Phase 0 multi-select: both Inference calls and correlated request receipts tables allow selection by immutable gateway request ID across pages and filters. Download chosen redacted receipts together, or explicitly confirm a batch of up to 20 protected payloads through the existing individually audited owner-scoped reveal route. Missing/denied payloads are marked, not invented; cancel aborts export. Local protected JSON is unencrypted. No new backend permissions or paid inference. CI and browser acceptance pending.
+
+
+Phase 0 request datasets: selection is by original request UUID, not gateway call. Admin Inference calls lists the authenticated native admin's own ledger records even without inference receipts; Testing Lab retains fixture inputs, expected outcomes, recorded results and verification. Collect up to 1,000 selected requests with bounded read-only trace bundles, individually audited opt-in payload reveals, explicit omitted receipt IDs, and numbered JSON parts. Missing telemetry, expired payloads and incomplete distributed coverage remain explicit. Parts are retained in browser memory until cleared; local files are not encrypted. No model calls, production config or deployment. CI/live acceptance pending.

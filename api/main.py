@@ -440,7 +440,7 @@ async def admin_identity_activity(days: int):
         return {"state": "unavailable", "accounts": None, "sessions": None}
 
 
-async def admin_request_inspection(origin_id):
+async def admin_request_inspection(origin_id, *, owner=None):
     """Correlate a bounded, read-only request lifecycle without raw payloads.
 
     An origin UUID is client generated and owner-scoped, not globally unique.
@@ -463,7 +463,7 @@ async def admin_request_inspection(origin_id):
                         response->'progress_event_count' AS progress_count,
                         COALESCE(response->'progress_events',to_jsonb(r)->'progress_events') AS progress
                         FROM dz_first_party_chat_requests r
-                        WHERE request_id=$1 LIMIT 2""",origin_id)
+                        WHERE request_id=$1 AND ($2::text IS NULL OR owner_id=$2) LIMIT 2""",origin_id,owner)
     except Exception:
         return {"request_id":str(origin_id),"ledger_state":"unavailable",
                 "coverage_complete":False,"delivery":"unconfirmed"}
@@ -522,6 +522,70 @@ async def admin_request_inspection(origin_id):
             "coverage_complete":False,"delivery":"client_acknowledged" if ack else "unconfirmed",
             "delivery_ack_at":ack.get("server_observed_at"),
             "coverage_note":"Server ledger, bounded callback spans and gateway receipts. Client acknowledgment confirms receipt, not human reading or pixel-level rendering; distributed coverage remains incomplete."}
+
+
+async def admin_own_request_list(subject, offset):
+    """List the verified native administrator's own ledger records, even if
+    no inference was ever dispatched. No customer prompt content is returned."""
+    from agent_platform.first_party_chat import _conversation_db
+    try:
+        async with asyncio.timeout(8):
+            async with _conversation_db() as db:
+                async with db.transaction(readonly=True):
+                    rows=await db.fetch("""SELECT request_id,status,created_at,updated_at,
+                        response->>'status' AS outcome,response->>'model_route' AS model_route,
+                        response->>'termination_reason' AS termination_reason
+                        FROM dz_first_party_chat_requests WHERE owner_id=$1
+                        ORDER BY created_at DESC,request_id DESC LIMIT 1001 OFFSET $2""",subject,offset)
+        return {"state":"available","requests":[{**dict(r),"request_id":str(r["request_id"]),
+            "created_at":r["created_at"].isoformat(),"updated_at":r["updated_at"].isoformat()}
+            for r in rows[:1000]],"next_offset":offset+1000 if len(rows)>1000 else None}
+    except Exception:
+        return {"state":"unavailable","requests":[],"next_offset":None}
+
+
+async def admin_own_request_bundle(subject, origin_id):
+    """One owner-bound request, not an individual inference. Preserve missing
+    data and use existing separately audited, expiring protected reveal."""
+    from usage_ledger import debug_owner_enabled
+    detail=await admin_request_inspection(origin_id,owner=subject)
+    result={"origin_request_id":str(origin_id),"trace":detail,
+            "protected":{"state":"not_enabled","snapshot":None,"inferences":[]}}
+    if detail.get("ledger_state")!="available":
+        return result
+    if not debug_owner_enabled(subject):
+        return result
+    protected=result["protected"]
+    protected["state"]="partial"
+    receipts=(detail.get("observations") or {}).get("observations",[])
+    # Bound a single web-proxy response and runtime. No model call or raw
+    # database payload is introduced. All access is owner/receipt scoped.
+    import json
+    remaining=8*1024*1024
+    try:
+        async with asyncio.timeout(12):
+            snapshot=await ledger.reveal_debug(owner=subject,request_id=origin_id)
+            protected["snapshot"]=snapshot
+            remaining-=len(json.dumps(snapshot,ensure_ascii=False).encode())
+            for receipt in receipts[:100]:
+                call_id=receipt.get("request_id")
+                if remaining<=0:
+                    break
+                value=await ledger.reveal_debug(owner=subject,request_id=origin_id,gateway_request_id=call_id)
+                size=len(json.dumps(value,ensure_ascii=False).encode())
+                if size>remaining:
+                    break
+                remaining-=size
+                protected["inferences"].append({"gateway_request_id":call_id,**value})
+    except Exception:
+        protected["read_interrupted"]=True
+    captured={r["gateway_request_id"] for r in protected["inferences"]}
+    protected["omitted_receipt_ids"]=[r.get("request_id") for r in receipts if r.get("request_id") not in captured]
+    protected["receipt_list_truncated"]=(detail.get("observations") or {}).get("truncated")
+    protected["available_payload_count"]=sum(r.get("state")=="available" for r in protected["inferences"])
+    # Do not advertise full coverage even if all visible records were read.
+    protected["state"]="observed_records" if not protected["omitted_receipt_ids"] and not protected.get("read_interrupted") else "partial"
+    return result
 
 
 async def admin_platform_activity(request: Request, days: int):
@@ -765,6 +829,22 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
             origin_id=UUID(raw) if raw else None
         except ValueError:
             return denied(400,"Invalid origin request ID")
+        request_list=request.query_params.get("requests")
+        bundle=request.query_params.get("bundle")
+        if request_list is not None or bundle is not None:
+            subject=request.headers.get("x-dz-admin-subject","")
+            if not 1<=len(subject)<=160:
+                return denied(403,"Native administrator session required")
+            if request_list=="1" and bundle is None and origin_id is None:
+                raw_offset=request.query_params.get("offset","0")
+                if not raw_offset.isascii() or not raw_offset.isdigit() or len(raw_offset)>5 or int(raw_offset)>20000:
+                    return denied(400,"Invalid request list offset")
+                value=await admin_own_request_list(subject,int(raw_offset))
+            elif bundle=="1" and request_list is None and origin_id is not None:
+                value=await admin_own_request_bundle(subject,origin_id)
+            else:
+                return denied(400,"Invalid request dataset selector")
+            return JSONResponse(value,headers={"cache-control":"no-store","pragma":"no-cache"})
         if request.query_params.get("payload")=="1":
             if origin_id is None:
                 return denied(400,"Origin request ID required")

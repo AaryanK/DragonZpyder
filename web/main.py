@@ -997,6 +997,16 @@ async def admin_route(request: Request):
         payload=params.get("payload","")
         call_id=params.get("gateway_request_id","")
         subject=getattr(request.state,"admin_subject",None)
+        request_list=params.get("requests","")
+        bundle=params.get("bundle","")
+        offset=params.get("offset","")
+        if request_list or bundle or offset:
+            if not subject:
+                return JSONResponse({"detail":"Native administrator session required"},status_code=403)
+            if payload or inspect or call_id or (request_list=="1" and (bundle or request_id)) or (bundle=="1" and (request_list or offset or not request_id)) or (request_list!="1" and bundle!="1"):
+                return JSONResponse({"detail":"Invalid request dataset selector"},status_code=400)
+            if offset and (not offset.isascii() or not offset.isdigit() or len(offset)>5 or int(offset)>20000):
+                return JSONResponse({"detail":"Invalid request list offset"},status_code=400)
         if payload not in ("","1") or (payload and not request_id) or (call_id and not payload):
             return JSONResponse({"detail":"Invalid protected inspection"},status_code=400)
         if payload and not subject:
@@ -1012,8 +1022,10 @@ async def admin_route(request: Request):
                 params={**({"request_id":request_id} if request_id else {}),
                         **({"inspect":"1"} if inspect else {}),
                         **({"payload":"1"} if payload else {}),
-                        **({"gateway_request_id":call_id} if call_id else {})},
-                headers={"authorization":"Bearer "+secret,**({"x-dz-admin-subject":subject} if payload else {})},timeout=20)
+                        **({"gateway_request_id":call_id} if call_id else {}),
+                        **({"requests":"1","offset":offset or "0"} if request_list else {}),
+                        **({"bundle":"1"} if bundle else {})},
+                headers={"authorization":"Bearer "+secret,**({"x-dz-admin-subject":subject} if payload or request_list or bundle else {})},timeout=35 if bundle else 20)
         except httpx.HTTPError:
             return JSONResponse({"detail":"Observation service unavailable"},status_code=502)
         return Response(content=upstream.content,status_code=upstream.status_code,

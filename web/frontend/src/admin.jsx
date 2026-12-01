@@ -391,6 +391,93 @@ function RequestInspection({id,detail,error,busy,onClose,onReload}){
     <div className="toolbar"><button onClick={()=>downloadDiagnosticJson("dragonzpyder-request-"+id+".json",{schema_version:1,exported_at:new Date().toISOString(),...detail,timeline})}>Download redacted request trace JSON</button><button onClick={()=>downloadDiagnosticJson("dragonzpyder-receipts-"+id+".json",{origin_request_id:id,...detail.observations})} disabled={!detail.observations}>Download inference receipts JSON</button></div></>}
   </section>
 }
+// A dataset record is an original prompt/request, with its nested inference
+// receipts and execution chain. Selection never uses gateway receipt IDs.
+function RequestDatasetExport({rows,lab=false}){
+  const [selection,setSelection]=useState(()=>new Set()),[filter,setFilter]=useState("all"),[busy,setBusy]=useState(false),[notice,setNotice]=useState(""),[parts,setParts]=useState([]);
+  const abortRef=React.useRef(null);
+  useEffect(()=>()=>abortRef.current?.abort(),[]);
+  const requestId=r=>r.requestId||r.request_id;
+  const filtered=rows.filter(r=>filter==="all"||(filter==="failures"?(r.verification?.verdict==="fail"||["error","blocked","uncertain","failed","incomplete"].includes(r.state||r.outcome||r.status)):(r.verification?.verdict==="pass"||(r.outcome==="completed"&&!lab))));
+  const chosen=rows.filter(r=>selection.has(requestId(r)));
+  const choose=values=>setSelection(new Set(values.map(requestId).filter(Boolean)));
+  const toggle=(id,checked)=>setSelection(old=>{const next=new Set(old);if(checked)next.add(id);else next.delete(id);return next});
+  function localRecord(row){
+    return {origin_request_id:requestId(row),test_case:lab?{...row,failureCategories:frontierFailure(row),traceComplete:false}:null,request_summary:lab?null:row};
+  }
+  function downloadLocal(){
+    if(!chosen.length)return;
+    if(lab&&!window.confirm("Export selected test prompts and recorded results? Local JSON may contain sensitive fixture data and is not encrypted."))return;
+    downloadDiagnosticJson("dragonzpyder-selected-requests.json",{schema_version:1,exported_at:new Date().toISOString(),selected_count:chosen.length,coverage:"locally recorded request evidence; not full backend trace",requests:chosen.map(localRecord)});
+  }
+  async function collect(){
+    if(!chosen.length||busy||chosen.length>1000)return;
+    if(!window.confirm("Collect full available traces for "+chosen.length+" of your requests? This makes read-only diagnostic requests, not model calls. Protected data in local JSON is not encrypted."))return;
+    abortRef.current?.abort();
+    const ctrl=new AbortController();abortRef.current=ctrl;
+    setBusy(true);setNotice("Collecting request chains…");setParts([]);
+    const snapshot=chosen.slice();
+    let cursor=0,done=0,records=[],bytes=0,partNo=0;
+    const encoder=new TextEncoder();
+    const datasetId=crypto.randomUUID();
+    const MAX_PART_BYTES=20*1024*1024;
+    function sealPart(){
+      if(!records.length)return;
+      const part={schema_version:1,dataset_id:datasetId,part:++partNo,exported_at:new Date().toISOString(),
+        selected_request_count:snapshot.length,request_count:records.length,classification:"protected_debug_projection",
+        coverage:"available evidence only; missing/omitted records explicitly marked",requests:records};
+      // Downloadable parts are retained as Blob objects, not huge rendered JSON.
+      const blob=new Blob([JSON.stringify(part,null,2)+"\n"],{type:"application/json"});
+      setParts(old=>[...old,{name:"dragonzpyder-requests-"+datasetId+"-part-"+part.part+".json",blob,count:part.request_count}]);
+      records=[];bytes=0;
+    }
+    async function worker(){
+      while(cursor<snapshot.length&&!ctrl.signal.aborted){
+        const row=snapshot[cursor++],id=requestId(row);
+        let backend;
+        try{
+          const response=await fetch("/admin/api/observations?"+new URLSearchParams({request_id:id,bundle:"1"}),{credentials:"same-origin",cache:"no-store",signal:ctrl.signal});
+          backend=response.ok?await response.json():{state:"http_error",http_status:response.status};
+        }catch{backend={state:"retrieval_failed"}}
+        if(ctrl.signal.aborted)return;
+        const record={...localRecord(row),backend};
+        const size=encoder.encode(JSON.stringify(record)).length;
+        if(records.length&&(bytes+size>MAX_PART_BYTES||records.length>=100))sealPart();
+        records.push(record);bytes+=size;done++;
+        setNotice("Collected "+done+" of "+snapshot.length+" original requests.");
+      }
+    }
+    try{
+      await Promise.all(Array.from({length:Math.min(3,snapshot.length)},()=>worker()));
+      if(!ctrl.signal.aborted){sealPart();setNotice("Collected "+done+" requests. Download all numbered JSON parts below.");}
+    }finally{
+      if(abortRef.current===ctrl){abortRef.current=null;setBusy(false)}
+    }
+  }
+  function savePart(part){const url=URL.createObjectURL(part.blob),link=document.createElement("a");link.href=url;link.download=part.name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
+  return <section className="table-box"><h2>Request dataset export</h2>
+    <p>Select original user requests, not individual inferences. Each exported request contains its own recorded input, result, verification and available correlated chain. Up to 1,000 requests per full-trace collection; large datasets are split into numbered JSON parts (up to 100 requests per part).</p>
+    <div className="toolbar"><label>Filter <select disabled={busy} value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">All requests</option><option value="failures">Failures / incomplete</option><option value="passed">Passed / completed</option></select></label><button disabled={busy||!filtered.length} onClick={()=>choose(filtered)}>Select filtered ({filtered.length})</button><button disabled={busy||!rows.length} onClick={()=>choose(rows)}>Select all ({rows.length})</button><button disabled={busy||!chosen.length} onClick={()=>setSelection(new Set())}>Clear</button><strong>{chosen.length} selected</strong></div>
+    <div className="toolbar"><button disabled={busy||!chosen.length} onClick={downloadLocal}>Download selected requests JSON</button><button disabled={busy||!chosen.length||chosen.length>1000} onClick={collect}>Collect selected full traces</button>{busy&&<button onClick={()=>{abortRef.current?.abort();abortRef.current=null;setBusy(false);setParts([]);setNotice("Collection cancelled.")}}>Cancel collection</button>}</div>
+    {notice&&<p role="status">{notice}</p>}{parts.length>0&&<div className="toolbar">{parts.map(p=><button key={p.name} onClick={()=>savePart(p)}>Download part {p.name.match(/part-(\d+)/)?.[1]} ({p.count} requests)</button>)}<button disabled={busy} onClick={()=>setParts([])}>Clear collected files</button></div>}
+    <details><summary>Select individual requests ({filtered.length})</summary><div className="table-scroll" style={{maxHeight:"55vh"}}><table><thead><tr><th>Select</th><th>Request UUID</th><th>Prompt / case</th><th>Status</th><th>Verdict</th></tr></thead><tbody>{filtered.map(r=><tr key={requestId(r)}><td><input type="checkbox" aria-label={"Select request "+requestId(r)} checked={selection.has(requestId(r))} disabled={busy} onChange={e=>toggle(requestId(r),e.target.checked)}/></td><td>{requestId(r)}</td><td>{lab?(r.payload?.message||r.id):"Own request · "+r.created_at}</td><td>{r.state||r.outcome||r.status}</td><td>{r.verification?.verdict??"Unknown"}</td></tr>)}</tbody></table></div></details>
+  </section>
+}
+function OwnRequestDataset(){
+  const [rows,setRows]=useState([]),[next,setNext]=useState(0),[busy,setBusy]=useState(false),[error,setError]=useState("");
+  async function load(offset){
+    setBusy(true);setError("");
+    try{
+      const r=await fetch("/admin/api/observations?"+new URLSearchParams({requests:"1",offset:String(offset)}),{credentials:"same-origin",cache:"no-store"});
+      if(!r.ok)throw Error("Request list HTTP "+r.status);
+      const data=await r.json();
+      if(data.state!=="available")throw Error("Request ledger unavailable");
+      setRows(old=>offset?Array.from(new Map([...old,...data.requests].map(x=>[x.request_id,x])).values()):data.requests);
+      setNext(data.next_offset);
+    }catch(e){setError(e.message)}finally{setBusy(false)}
+  }
+  return <><section className="table-box"><h2>Your original requests</h2><p>Read the native administrator account's request ledger, including requests with no inference receipt. No customer prompts are listed.</p><div className="toolbar"><button disabled={busy} onClick={()=>load(0)}>Load latest 1,000 requests</button><button disabled={busy||!rows.length||next==null} onClick={()=>load(next)}>Load older requests</button></div>{error&&<p role="alert">{error}</p>}</section>{rows.length>0&&<RequestDatasetExport rows={rows}/>}</>
+}
 function ObservationPanel(){
   const [id,setId]=useState(""),[data,setData]=useState(null),[error,setError]=useState(""),[busy,setBusy]=useState(false);
   const [inspectId,setInspectId]=useState("");
@@ -419,6 +506,7 @@ function ObservationPanel(){
   <form className="toolbar" onSubmit={e=>{e.preventDefault();load(id.trim())}}><label>Origin request UUID<input value={id} onChange={e=>setId(e.target.value)} placeholder="All recent calls"/></label><button disabled={busy}>Search</button><button type="button" disabled={busy} onClick={()=>{setId("");load("")}}>Latest</button></form>
   {busy&&<p>Loading observations…</p>}{error&&<p role="alert">{error}</p>}
   {inspectId&&<RequestInspection id={inspectId} detail={inspection} error={inspectError} busy={inspectBusy} onClose={()=>setInspectId("")} onReload={()=>setInspectRevision(x=>x+1)}/>}
+  <OwnRequestDataset/>
   <p className="data-note">Select an Origin request UUID below to inspect the correlated lifecycle.</p>
   {data&&<><p>Recorded calls: {data.recorded_calls} · Known cost: {formatUsd(data.provider_cost_usd)} · Missing cost: {data.missing_cost} · Missing tokens: {data.missing_token_usage}{data.truncated?" · Truncated to latest 200":""}</p>
   <SelectableInferenceTable title="Individual model and media calls" rows={data.observations} onOrigin={setInspectId}/><button onClick={()=>downloadDiagnosticJson("dragonzpyder-inference-observations.json",data)}>Download observations JSON</button><button onClick={()=>{const url=URL.createObjectURL(new Blob([data.observations.map(r=>JSON.stringify(r)).join("\n")+"\n"],{type:"application/x-ndjson"}));const a=document.createElement("a");a.href=url;a.download="dragonzpyder-inference-observations.jsonl";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}}>Export observations</button></>}
@@ -1215,6 +1303,7 @@ function TestSuite(){
     <section className="table-box"><h2>Persistent workflow lookup</h2><p>Recheck any scheduled test by its exported origin request ID, including after refreshing this page. This reads persisted receipts without scheduling another run.</p><div className="toolbar"><input value={lookupId} onChange={e=>setLookupId(e.target.value)} placeholder="Origin request UUID"/><input value={lookupFixture} onChange={e=>setLookupFixture(e.target.value)} placeholder="Optional exported case ID"/><button disabled={!/^[0-9a-f-]{36}$/i.test(lookupId.trim())} onClick={lookupWorkflow}>Read workflow receipts</button></div>{lookupError&&<p role="alert">{lookupError}</p>}{lookupResult&&<pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{JSON.stringify(lookupResult,null,2)}</pre>}</section>
     <Distribution title="Failure categories (assertion symptoms, not proven root causes)" values={failureCounts}/>
     <section className="table-box"><h2>Inference telemetry</h2><p>Recorded calls: {observations.length} · Cases with telemetry: {rows.filter(r=>r.inferenceTelemetry&&!r.inferenceTelemetry.unavailable).length} · Known cost: {formatUsd(knownCost)} · Missing cost: {observations.length-knownCosts.length} · Missing tokens: {observations.filter(o=>o.total_tokens==null).length}. Counts are a lower bound if a receipt is missing or truncated.</p><Distribution title="Calls by model" values={modelCounts}/></section>
+    {rows.length>0&&<RequestDatasetExport key={rows[0]?.requestId} rows={rows} lab/>}
     <section className="table-box"><h2>Individual requests</h2><div className="table-scroll"><table><thead><tr><th>Case</th><th>Language</th><th>Status</th><th>Fixture</th><th>Latency</th><th>Model calls</th><th>Known USD</th><th>Inspect</th></tr></thead><tbody>{rows.map(r=><tr key={r.id}><td>{r.id}</td><td>{r.languageLabel||"English"}</td><td>{r.state}</td><td>{r.verification?.verdict??"—"}</td><td>{r.elapsedMs??"—"}</td><td>{r.inferenceTelemetry?.recorded_calls??"—"}</td><td>{formatUsd(r.inferenceTelemetry?.provider_cost_usd)}</td><td><button onClick={()=>setSelected(r.id)}>View evidence</button></td></tr>)}</tbody></table></div></section>
     {current&&<section className="table-box"><h2>{current.id}</h2><button onClick={async()=>{const inferenceTelemetry=await fetchInferenceTelemetry(current.requestId);setRows(old=>old.map(r=>r.id===current.id?{...r,inferenceTelemetry}:r))}}>Refresh inference receipts</button><OpsTable title="Correlated model observations" rows={current.inferenceTelemetry?.observations||[]} columns={OBS_COLUMNS}/><p>Public streamed events, request payload and backend response including available tool receipts. Private reasoning and provider secrets are excluded.</p><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{JSON.stringify(current,null,2)}</pre></section>}
   </main>;
