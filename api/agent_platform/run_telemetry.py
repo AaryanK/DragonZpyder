@@ -7,6 +7,7 @@ are not independent outcome receipts or authoritative billing records.
 from __future__ import annotations
 
 from collections import Counter
+import re
 from datetime import datetime, timezone
 from hashlib import sha256
 from threading import Lock
@@ -48,6 +49,43 @@ def tool_family(name):
     if name.startswith(("goal_","graph_","native_canary_")):
         return "persistent_capability"
     return "other"
+
+
+_GRAPH_NODE = re.compile(
+    r"(?:PatchToolCallsMiddleware|CodeInterpreterMiddleware|ModelCallLimitMiddleware|"
+    r"ToolCallLimitMiddleware(?:\\[(?:task|eval|web_search|web_fetch)\\])?|"
+    r"TodoListMiddleware|_ParentNotifierMiddleware|SummarizationMiddleware|"
+    r"FilesystemMiddleware|SubAgentMiddleware|stop_repeating_agent)"
+    r"\\.(?:before_agent|after_agent|before_model|after_model)"
+)
+
+
+def graph_label(name):
+    if isinstance(name,str) and (name in {
+        "LangGraph","model","tools","agent","task","before_model","after_model",
+        "before_agent","after_agent","__start__","__end__"
+    } or _GRAPH_NODE.fullmatch(name)):
+        return name
+    return "chain"
+
+
+def graph_step(metadata):
+    value=(metadata or {}).get("langgraph_step") if isinstance(metadata,dict) else None
+    return value if type(value) is int and 0<=value<=1000000 else None
+
+
+def _state_shape(value):
+    # Do not serialize arbitrary LangGraph state or object repr (which can
+    # embed hidden reasoning, binary snapshots and credentials).
+    if not isinstance(value,dict):
+        return {"value_type":type(value).__name__}
+    allowed=("messages","files","todos","structured_response")
+    result={"fields":[key for key in allowed if key in value]}
+    for key in allowed:
+        item=value.get(key)
+        if isinstance(item,(list,dict)):
+            result[key+"_count"]=len(item)
+    return result
 
 
 class RunTelemetry(BaseCallbackHandler):
@@ -97,7 +135,7 @@ class RunTelemetry(BaseCallbackHandler):
         with self._lock:
             return {"events":list(self._debug_events),"truncated":self._debug_truncated}
 
-    def _start(self,run_id,kind,family,parent_run_id=None):
+    def _start(self,run_id,kind,family,parent_run_id=None,metadata=None):
         with self._lock:
             if run_id in self._active:
                 self._overflow=True
@@ -107,10 +145,10 @@ class RunTelemetry(BaseCallbackHandler):
                 self._overflow=True
                 return
             self._active[run_id]=(kind,family,self._clock(),
-                datetime.now(timezone.utc).isoformat(),_span_id(parent_run_id))
+                datetime.now(timezone.utc).isoformat(),_span_id(parent_run_id),graph_step(metadata))
 
     def on_chat_model_start(self,serialized,messages,*,run_id,**kwargs):
-        self._start(run_id,"model","model",kwargs.get("parent_run_id"))
+        self._start(run_id,"model","model",kwargs.get("parent_run_id"),kwargs.get("metadata"))
         if self._capture_debug:
             # Gateway escrow owns the complete wire payload. This callback
             # records the pre-gateway shape and correlation without duplication.
@@ -123,11 +161,11 @@ class RunTelemetry(BaseCallbackHandler):
                 run_id=run_id,parent_run_id=kwargs.get("parent_run_id"))
 
     def on_llm_start(self,serialized,prompts,*,run_id,**kwargs):
-        self._start(run_id,"model","model",kwargs.get("parent_run_id"))
+        self._start(run_id,"model","model",kwargs.get("parent_run_id"),kwargs.get("metadata"))
 
     def on_tool_start(self,serialized,input_str,*,run_id,**kwargs):
         name=(serialized or {}).get("name") or kwargs.get("name")
-        self._start(run_id,"tool",tool_family(name),kwargs.get("parent_run_id"))
+        self._start(run_id,"tool",tool_family(name),kwargs.get("parent_run_id"),kwargs.get("metadata"))
         self.debug_event("tool_input",{"name":tool_family(name),"arguments":kwargs.get("inputs",input_str)},
                          run_id=run_id,parent_run_id=kwargs.get("parent_run_id"))
 
@@ -135,31 +173,36 @@ class RunTelemetry(BaseCallbackHandler):
         # Graph/node labels are restricted to known framework labels. Unknown
         # labels are generic rather than arbitrary customer/provider strings.
         name=kwargs.get("name")
-        family=name if isinstance(name,str) and name in {
-            "LangGraph","model","tools","agent","task","before_model","after_model",
-            "before_agent","after_agent","__start__","__end__"} else "chain"
-        self._start(run_id,"chain",family,kwargs.get("parent_run_id"))
+        family=graph_label(name)
+        self._start(run_id,"chain",family,kwargs.get("parent_run_id"),kwargs.get("metadata"))
+        if self._capture_debug:
+            self.debug_event("chain_input_shape",_state_shape(inputs),run_id=run_id,parent_run_id=kwargs.get("parent_run_id"))
 
     def on_chain_end(self,outputs,*,run_id,**kwargs):
+        if self._capture_debug:
+            self.debug_event("chain_output_shape",_state_shape(outputs),run_id=run_id,parent_run_id=kwargs.get("parent_run_id"))
         self._finish(run_id,"returned")
 
     def on_chain_error(self,error,*,run_id,**kwargs):
+        self.debug_event("chain_error",{"error_type":type(error).__name__},run_id=run_id,parent_run_id=kwargs.get("parent_run_id"))
         self._finish(run_id,"failed")
 
-    def _finish(self,run_id,status,usage=None):
+    def _finish(self,run_id,status,usage=None,model_meta=None):
         with self._lock:
             started=self._active.pop(run_id,None)
             if started is None:
                 self._overflow=True
                 return
-            kind,family,start,started_at,parent=started
+            kind,family,start,started_at,parent,step=started
             elapsed=max(0,self._clock()-start)
             self._counts[kind+"_"+status]+=1
             self._latencies[kind]+=elapsed
             span={"span_id":_span_id(run_id),"parent_span_id":parent,
                 "kind":kind,"name":family,"status":status,"started_at":started_at,
                 "ended_at":datetime.now(timezone.utc).isoformat(),
-                "duration_ms":round(elapsed/1_000_000,3)}
+                "duration_ms":round(elapsed/1_000_000,3),"graph_step":step}
+            if kind=="model" and model_meta:
+                span.update(model_meta)
             if kind=="model" and usage is not None:
                 span.update(input_tokens=usage[0],output_tokens=usage[1])
             if len(self._spans)<_MAX_SPANS:
@@ -192,6 +235,20 @@ class RunTelemetry(BaseCallbackHandler):
                 usage=(sum(a for a,b in pairs),sum(b for a,b in pairs))
         except (AttributeError,TypeError,ValueError,IndexError):
             pass
+        model_meta={}
+        try:
+            if len(response.generations)==1 and len(response.generations[0])==1:
+                message=response.generations[0][0].message
+                metadata=message.response_metadata or {}
+                finish=metadata.get("finish_reason")
+                if finish in {"stop","tool_calls","length","content_filter","error","function_call"}:
+                    model_meta["finish_reason"]=finish
+                model_meta["requested_tool_count"]=len(message.tool_calls or [])
+                provider_id=metadata.get("id")
+                if isinstance(provider_id,str) and re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}",provider_id):
+                    model_meta["provider_generation_id"]=provider_id
+        except (AttributeError,TypeError,ValueError,IndexError):
+            pass
         if self._capture_debug:
             try:
                 candidates=[]
@@ -210,7 +267,7 @@ class RunTelemetry(BaseCallbackHandler):
                     run_id=run_id,parent_run_id=kwargs.get("parent_run_id"))
             except Exception:
                 pass
-        self._finish(run_id,"returned",usage)
+        self._finish(run_id,"returned",usage,model_meta)
 
     def on_llm_error(self,error,*,run_id,**kwargs):
         self.debug_event("model_error",{"error_type":type(error).__name__},run_id=run_id,parent_run_id=kwargs.get("parent_run_id"))
@@ -293,7 +350,7 @@ class RunTelemetry(BaseCallbackHandler):
                 "spans":sorted([*self._spans, *[
                     {"span_id":_span_id(rid),"parent_span_id":v[4],"kind":v[0],
                      "name":v[1],"status":"unfinished","started_at":v[3],
-                     "ended_at":None,"duration_ms":None}
+                     "ended_at":None,"duration_ms":None,"graph_step":v[5]}
                     for rid,v in self._active.items()]],
                     key=lambda s:s["started_at"])[:_MAX_SPANS],
                 "model_latency_ms_sum":round(self._latencies["model"]/1_000_000,3),

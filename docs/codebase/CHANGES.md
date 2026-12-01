@@ -1258,3 +1258,10 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `web/frontend/src/admin.jsx`: Date/time range in local timezone converted to UTC; account scope/filter, pagination, composite account/request selection, interval metadata in exports. Existing 1,000-request collection bound. CI pending.
 - `api/agent_platform/first_party_chat.py`: Best-effort encrypted initial original-prompt snapshot after ledger acceptance and before runtime execution for opted-in debug owners. CI pending.
 - `web/tests/test_admin_protection.py`: Verify native admin interval and account selector forwarding, require interval for cross-account listing. CI pending.
+
+
+## 2026-12-01 — Colab-inspired readable execution inspector
+
+- `api/agent_platform/run_telemetry.py`: Capture safe known framework node names, graph step numbers, observable finish reasons, requested tool counts and validated provider generation IDs. Opt-in chain input/output shapes avoid duplicating full state. Unknown node names stay generic; no arbitrary state or hidden reasoning capture.
+- `web/frontend/src/admin.jsx`: Add readable execution path with nested chronological spans, failure and output-limit summary, relative timing, expandable step evidence, optional protected data reveal, and technical event table behind details. Exact provider generation ID joins only; unmatched costs remain unknown.
+- `api/tests/test_progress_guard.py`: Add tests for middleware names, graph step, bounded state shape and model finish-reason metadata. CI and browser acceptance pending.

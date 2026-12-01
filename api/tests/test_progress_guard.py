@@ -600,3 +600,33 @@ def test_protected_snapshot_query_is_scoped_to_exact_owner_and_receipt(monkeypat
     assert result["state"]=="available" and result["payload"]["data"]["request"]["model"]=="fixture"
     assert asyncio.run(ledger.reveal_debug(owner="fixture-b",request_id=origin,gateway_request_id=receipt))["state"]=="not_captured_or_expired"
     assert asyncio.run(ledger.reveal_debug(owner="unlisted",request_id=origin,gateway_request_id=receipt))["state"]=="not_enabled"
+
+
+def test_known_graph_middleware_labels_steps_and_private_state_shape():
+    from agent_platform.run_telemetry import RunTelemetry
+    t=RunTelemetry(capture_debug=True)
+    t.on_chain_start({},{"messages":["private content"],"credential":"never-export"},
+        run_id="parent",name="ToolCallLimitMiddleware[task].after_model",metadata={"langgraph_step":6})
+    t.on_chain_end({"todos":[]},run_id="parent")
+    report=t.snapshot(status="completed")
+    assert report["spans"][0]["name"]=="ToolCallLimitMiddleware[task].after_model"
+    assert report["spans"][0]["graph_step"]==6
+    events=t.debug_snapshot()["events"]
+    assert events[0]["data"]["messages_count"]==1
+    assert "private content" not in str(events) and "never-export" not in str(events)
+    t.on_chain_start({}, {},run_id="other",name="customer-secret")
+    t.on_chain_end({},run_id="other")
+    assert t.snapshot(status="completed")["spans"][-1]["name"]=="chain"
+
+def test_model_span_records_observable_finish_reason_and_generation_join():
+    from types import SimpleNamespace
+    from langchain_core.messages import AIMessage
+    from agent_platform.run_telemetry import RunTelemetry
+    t=RunTelemetry()
+    t.on_chat_model_start({},[],run_id="m",metadata={"langgraph_step":5})
+    message=AIMessage(content="partial answer",response_metadata={"finish_reason":"length","id":"gen-test"},
+        usage_metadata={"input_tokens":100,"output_tokens":10,"total_tokens":110})
+    t.on_llm_end(SimpleNamespace(generations=[[SimpleNamespace(message=message)]]),run_id="m")
+    span=t.snapshot(status="completed")["spans"][0]
+    assert span["finish_reason"]=="length" and span["provider_generation_id"]=="gen-test"
+    assert span["graph_step"]==5 and span["requested_tool_count"]==0

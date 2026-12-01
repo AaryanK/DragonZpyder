@@ -403,3 +403,6 @@ Phase 0 request datasets: selection is by original request UUID, not gateway cal
 
 
 Phase 0 time-range dataset selection: query admission timestamps using half-open UTC intervals (maximum 31 days), list account IDs and request UUIDs including requests with zero model calls. Cross-account metadata access uses existing admin authentication; protected content remains owner-bound and opt-in. Composite identity prevents UUID collisions across owners. Include final persisted assistant answer for recent opted-in own requests, distinct from provider outputs. Capture original prompt after acceptance before runtime work. Requests rejected before ledger acceptance are not represented. Pagination and exports remain bounded; no production or paid execution. CI/live acceptance pending.
+
+
+Colab-inspired execution path: readable chronological spans with nested parent relationships, known graph middleware labels and step numbers, finish reasons and output-limit warnings, separate collapsed technical view, opt-in protected step details, and exact generation-ID correlation to gateway receipts. Chain state shapes deliberately exclude full checkpoint payloads. No claim of exact Colab event parity, raw hidden reasoning access, production deployment or live verification.

@@ -365,6 +365,77 @@ function ProtectedPayload({origin,receipts}){
       {comparison&&<><h3>Context changes (redacted payloads)</h3><p>Messages: {beforeMessages.length} → {afterMessages.length} · Shared unchanged prefix: {shared} · Tool schemas: {toolNames(before).length} → {toolNames(current).length}</p><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:"45vh",overflow:"auto"}}>{JSON.stringify(comparisonData,null,2)}</pre><button onClick={exportComparison}>Download context comparison JSON</button></>}</>}
   </section>
 }
+function ExecutionPath({detail}){
+  const [expanded,setExpanded]=useState(()=>new Set()),[showRoutine,setShowRoutine]=useState(false);
+  const [debug,setDebug]=useState(null),[debugBusy,setDebugBusy]=useState(false),[debugError,setDebugError]=useState("");
+  const origin=detail.request_id;
+  const controller=React.useRef(null);
+  useEffect(()=>()=>controller.current?.abort(),[]);
+  const spans=detail.callback_spans||[],receipts=detail.observations?.observations||[];
+  const byId=new Map(spans.map(s=>[s.span_id,s]));
+  const debugEvents=debug?.payload?.data?.events||[];
+  const eventsBySpan=new Map();
+  for(const e of debugEvents){if(!e.span_id)continue;const list=eventsBySpan.get(e.span_id)||[];list.push(e);eventsBySpan.set(e.span_id,list)}
+  const problem=s=>!["returned","success","ok"].includes(s.status)||s.finish_reason==="length"||s.finish_reason==="content_filter";
+  const routine=s=>s.kind==="chain"&&!problem(s)&&s.name!=="LangGraph"&&!["model","tools","agent","task"].includes(s.name);
+  const visible=spans.filter(s=>showRoutine||s.kind!=="chain"||problem(s)||s.name==="LangGraph");
+  const visibleIds=new Set(visible.map(s=>s.span_id));
+  function depth(s){
+    let level=0,p=s.parent_span_id;const seen=new Set([s.span_id]);
+    while(p&&byId.has(p)&&!seen.has(p)){seen.add(p);if(visibleIds.has(p))level++;p=byId.get(p).parent_span_id}
+    return Math.min(level,5);
+  }
+  const start=Date.parse(detail.request?.accepted_at||spans[0]?.started_at||"");
+  const relative=v=>Number.isFinite(start)&&Number.isFinite(Date.parse(v))?((Date.parse(v)-start)/1000).toFixed(3)+" s":"Unknown";
+  const duration=s=>s.duration_ms==null?"Unknown":s.duration_ms<1000?s.duration_ms.toFixed(1)+" ms":(s.duration_ms/1000).toFixed(2)+" s";
+  const sorted=visible.slice().sort((a,b)=>String(a.started_at).localeCompare(String(b.started_at)));
+  const errors=spans.filter(problem);
+  const label=s=>s.kind==="model"?(s.finish_reason==="length"?"Model inference · output limit":s.requested_tool_count?"Model inference · requests "+s.requested_tool_count+" tool(s)":"Model inference"):s.kind==="tool"?"Tool · "+s.name:s.name==="LangGraph"?"Agent execution":s.name;
+  async function reveal(){
+    controller.current?.abort();const ctrl=new AbortController();controller.current=ctrl;
+    setDebugBusy(true);setDebugError("");setDebug(null);
+    try{
+      const r=await fetch("/admin/api/observations?"+new URLSearchParams({request_id:origin,payload:"1"}),{credentials:"same-origin",cache:"no-store",signal:ctrl.signal});
+      if(!r.ok)throw Error("Protected snapshot HTTP "+r.status);
+      const result=await r.json();
+      if(!ctrl.signal.aborted)setDebug(result);
+    }catch(e){if(!ctrl.signal.aborted)setDebugError(e.message)}
+    finally{if(!ctrl.signal.aborted)setDebugBusy(false)}
+  }
+  const prompt=debugEvents.find(e=>e.kind==="original_request")?.data?.message;
+  const routing=debugEvents.find(e=>e.kind==="routing")?.data;
+  return <section className="table-box" aria-label="Readable execution path"><h2>Execution path</h2>
+    <p>Follow the observable chain from request acceptance through model decisions, tools, recovery and delivery. Expand any step for its evidence. Routine successful graph nodes are collapsed by default.</p>
+    <div className="toolbar"><strong>{spans.filter(s=>s.kind==="model").length} observed model spans</strong><span>{spans.filter(s=>s.kind==="tool").length} tool spans</span><span>{errors.length} warning / failed / unfinished spans</span><span>{receipts.length} gateway receipts</span></div>
+    {errors.length>0&&<details open><summary>Investigate {errors.length} warning / failed / unfinished spans</summary><ul>{errors.map(s=><li key={s.span_id}>{relative(s.started_at)} · {label(s)} · {s.finish_reason==="length"?"Output limit":s.status}</li>)}</ul></details>}
+    <div className="toolbar"><label><input type="checkbox" checked={showRoutine} onChange={e=>setShowRoutine(e.target.checked)}/> Show all graph and middleware steps</label><button onClick={()=>setExpanded(new Set(sorted.map(s=>s.span_id)))}>Expand visible steps</button><button onClick={()=>setExpanded(new Set())}>Collapse</button><button disabled={debugBusy} onClick={reveal}>Reveal my protected prompt and step details</button>{debug&&<button onClick={()=>{controller.current?.abort();setDebug(null);setDebugError("")}}>Hide protected details</button>}</div>
+    {debugError&&<p role="alert">{debugError}</p>}{debug&&<p>Protected snapshot: {debug.state}{debug.payload?.truncated?" · truncated":""}</p>}
+    {typeof prompt==="string"&&<><h3>Original prompt</h3><p style={{whiteSpace:"pre-wrap"}}>{prompt}</p></>}
+    {routing&&<details><summary>Recorded routing decision</summary><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{JSON.stringify(routing,null,2)}</pre></details>}
+    <ol style={{listStyle:"none",padding:0}}><li><strong>Request accepted</strong> · {detail.request?.accepted_at||"Unknown"}</li>
+    {sorted.map((s,index)=>{
+      // Exact provider generation identity is the only supported join here.
+      // Never pair by position or guess from overlapping timestamps.
+      const matches=s.provider_generation_id?receipts.filter(r=>r.provider_generation_id===s.provider_generation_id):[];
+      const receipt=matches.length===1?matches[0]:null;
+      const ev=eventsBySpan.get(s.span_id)||[];
+      return <li key={s.span_id} style={{marginLeft:depth(s)*18,borderLeft:"2px solid "+(problem(s)?"#d97757":"var(--border, #66736b)"),padding:"8px 12px",marginTop:5}}>
+        <button className="ops-sort" aria-expanded={expanded.has(s.span_id)} onClick={()=>setExpanded(old=>{const n=new Set(old);if(n.has(s.span_id))n.delete(s.span_id);else n.add(s.span_id);return n})}>{expanded.has(s.span_id)?"▾":"▸"} {index+1}. {label(s)}</button>
+        <span> · {relative(s.started_at)} · {duration(s)} · {s.status}{s.graph_step!=null?" · Graph step "+s.graph_step:""}{receipt?" · "+(receipt.served_model||receipt.requested_model):""}</span>
+        {expanded.has(s.span_id)&&<div><p>Start: {s.started_at||"Unknown"} · End: {s.ended_at||"Unknown"}</p>
+          {s.kind==="model"&&<p>Finish: {s.finish_reason||"Unknown"} · Input tokens: {s.input_tokens??"Unknown"} · Output tokens: {s.output_tokens??"Unknown"} · Known gateway cost: {receipt?formatUsd(receipt.provider_cost_usd):"Unmatched / unknown"}</p>}
+          {receipt&&<p>Gateway request: {receipt.request_id} · Provider: {receipt.served_provider||receipt.provider||"Unknown"}</p>}
+          {ev.map((e,i)=><details key={i}><summary>{e.kind.replaceAll("_"," ")}{e.truncated?" · truncated":""}</summary><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:"45vh",overflow:"auto"}}>{JSON.stringify(e.data,null,2)}</pre></details>)}
+          {!ev.length&&<p>Protected step data not loaded or not recorded.</p>}
+          <details><summary>Technical span metadata</summary><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{JSON.stringify(s,null,2)}</pre></details>
+        </div>}
+      </li>
+    })}
+    <li><strong>Response ledger</strong> · {detail.request?.status||"Unknown"} · {detail.request?.ledger_updated_at||"Unknown"}</li><li><strong>Client receipt</strong> · {detail.delivery_ack_at||"Not confirmed"}</li></ol>
+    {!spans.length&&<p>No callback spans were recorded for this request.</p>}
+    <p className="data-note">Execution status is not independent correctness verification. Gateway receipts and graph spans may be incomplete or unmatched. No hidden model reasoning is inferred.</p>
+  </section>
+}
 function RequestInspection({id,detail,error,busy,onClose,onReload}){
   const request=detail?.request;
   const gateway=detail?.observations?.observations||[];
@@ -385,7 +456,8 @@ function RequestInspection({id,detail,error,busy,onClose,onReload}){
     <p className="data-note">{detail.coverage_note||"No unique request ledger record available. Gateway receipts may still exist."}</p>
     {request&&<OpsTable title="Request origin and outcome" rows={[request]} columns={[["surface","Surface"],["modality","Modality"],["transport","Transport"],["conversation_id","Conversation"],["accepted_at","Accepted UTC"],["ledger_updated_at","Updated UTC"],["status","Ledger status"],["model_route","Routing tier"],["outcome","Outcome"],["termination_reason","Failure"]]}/>}
     <p>Callback coverage: {detail.callback_observation_complete===true?"observed callbacks settled":detail.callback_observation_complete===false?"incomplete":"unknown"} · Span truncation: {detail.span_snapshot_truncated==null?"unknown":String(detail.span_snapshot_truncated)} · Gateway receipts: {detail.observations?.recorded_calls??"unknown"} · Known cost: {formatUsd(detail.observations?.provider_cost_usd)} · Missing cost: {detail.observations?.missing_cost??"unknown"}</p>
-    <OpsTable title="Chronological lifecycle (UTC)" rows={timeline} columns={[["at","Timestamp"],["event","Event"],["source","Evidence"],["status","Status"],["duration_ms","Duration ms"],["end","Ended UTC"],["span","Span"],["parent","Parent span"],["failure","Failure"],["trace","Langfuse trace"]]}/>
+    <ExecutionPath key={id} detail={detail}/>
+    <details><summary>Technical chronological event table (UTC)</summary><OpsTable title="Chronological lifecycle (UTC)" rows={timeline} columns={[["at","Timestamp"],["event","Event"],["source","Evidence"],["status","Status"],["duration_ms","Duration ms"],["end","Ended UTC"],["span","Span"],["parent","Parent span"],["failure","Failure"],["trace","Langfuse trace"]]}/></details>
     <SelectableInferenceTable title="Correlated inference and media receipts" rows={gateway}/>
     {request&&<ProtectedPayload key={id} origin={id} receipts={gateway}/>}
     <div className="toolbar"><button onClick={()=>downloadDiagnosticJson("dragonzpyder-request-"+id+".json",{schema_version:1,exported_at:new Date().toISOString(),...detail,timeline})}>Download redacted request trace JSON</button><button onClick={()=>downloadDiagnosticJson("dragonzpyder-receipts-"+id+".json",{origin_request_id:id,...detail.observations})} disabled={!detail.observations}>Download inference receipts JSON</button></div></>}
