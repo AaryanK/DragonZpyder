@@ -715,9 +715,17 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
         else:
             result = await (_execute_chat(payload, request, user, conversation_id, emit) if emit is not None else _execute_chat(payload, request, user, conversation_id))
         result["request_id"] = str(request_id)
+        # Distinguish server-observed transport from an unverified device type.
+        # No user agent, IP, session credential or client-claimed identity.
+        result["request_origin"] = {
+            "surface":"first_party_personal",
+            "modality":payload.interaction_modality,
+            "transport":"sse" if isinstance(progress,ExecutionProgress) else "direct",
+            "client_delivery":"unconfirmed"}
         if isinstance(progress, ExecutionProgress):
             await progress.stop()
             result["progress_events"] = progress.events
+            result["progress_event_count"] = progress.sequence
         async with _conversation_db() as db:
             await db.execute(
                 """UPDATE dz_first_party_chat_requests SET status='completed',

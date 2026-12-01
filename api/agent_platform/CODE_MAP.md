@@ -155,3 +155,6 @@ Native personal memory: `memory.py` provides exact, explicitly entered PostgreSQ
 The existing native workflow worker registers periodic sandbox maintenance; `computer_admission.py` provides bounded original-scope cleanup and configured provider headroom. No new queue or scheduler. Live qualification pending.
 
 Explicit durable computer phases reserve before inference and persist capacity-wait markers for Hatchet maintenance re-dispatch. The admission ledger marks provider dispatch before creation; old never-dispatched reservations are reclaimed without assuming unknown outcomes. See implementation flow and migration guides.
+
+
+Phase 0 request inspector increment: Inference calls origin UUID opens an inline read-only inspector for existing first-party request ledger, redacted root progress, callback spans and owner-correlated gateway receipts. Callback spans retain UTC start/end and opaque parent links, with explicit 512-span bounds. Gateway timestamps are receipt recording times. Server ledger completion is not delivery; client acknowledgment, exact device origin, complete distributed traces, durable child lifecycle, protected raw payload viewing and expanded acceptance suite remain pending. No production configuration, paid testing or deployment performed.

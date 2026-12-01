@@ -10,7 +10,7 @@ function formatUsd(value) {
   return value === null || value === undefined ? "Unknown" : "$" + Number(value).toFixed(6);
 }
 
-function OpsTable({ title, rows, columns }) {
+function OpsTable({ title, rows, columns, onOrigin }) {
   const [query,setQuery]=useState(""),[page,setPage]=useState(0),[sort,setSort]=useState(null);
   const values=Array.isArray(rows)?rows:[];
   const filtered=values.filter(row=>columns.some(([key])=>String(row[key]??"").toLowerCase().includes(query.trim().toLowerCase())));
@@ -18,7 +18,7 @@ function OpsTable({ title, rows, columns }) {
   const pageCount=Math.max(1,Math.ceil(filtered.length/25)),current=Math.min(page,pageCount-1);
   return <section className="table-box"><h2>{title}</h2>{values.length>5&&<div className="ops-table-toolbar"><label>Filter <input type="search" aria-label={"Filter "+title} value={query} onChange={e=>{setQuery(e.target.value);setPage(0);}} placeholder="Search returned records"/></label><small>{filtered.length} of {values.length} returned records</small></div>}<div className="table-scroll">
     <table><thead><tr>{columns.map(([key,label]) => <th key={key} aria-sort={sort?.key===key?(sort.direction===1?"ascending":"descending"):"none"}><button className="ops-sort" onClick={()=>{setSort(s=>({key,direction:s?.key===key?-s.direction:1}));setPage(0);}}>{label}{sort?.key===key?(sort.direction===1?" ↑":" ↓"):""}</button></th>)}</tr></thead>
-      <tbody>{filtered.slice(current*25,current*25+25).map((row,i) => <tr key={i}>{columns.map(([key]) => <td key={key}>{row[key] == null ? "Unknown" : String(row[key])}</td>)}</tr>)}
+      <tbody>{filtered.slice(current*25,current*25+25).map((row,i) => <tr key={i}>{columns.map(([key]) => <td key={key}>{onOrigin&&key==="origin_request_id"&&row[key]?<button className="ops-sort" title="Inspect entire request lifecycle" onClick={()=>onOrigin(row[key])}>{String(row[key])}</button>:row[key] == null ? "Unknown" : String(row[key])}</td>)}</tr>)}
         {!filtered.length && <tr><td colSpan={columns.length}>{values.length?"No matching records.":"No records returned."}</td></tr>}</tbody></table></div>{pageCount>1&&<div className="ops-table-toolbar"><button disabled={current===0} onClick={()=>setPage(current-1)}>Previous</button><span>Page {current+1} of {pageCount}</span><button disabled={current===pageCount-1} onClick={()=>setPage(current+1)}>Next</button></div>}</section>;
 }
 function Distribution({title, values}) {
@@ -199,8 +199,45 @@ function Operations({source}) {
 }
 
 const OBS_COLUMNS=[["origin_request_id","Origin request"],["workflow_phase","Phase"],["agent_role","Agent role"],["operation","Operation"],["requested_model","Requested model"],["served_model","Served model"],["provider","Gateway"],["served_provider","Served provider"],["status","Status"],["duration_ms","ms"],["input_tokens","Input"],["output_tokens","Output"],["total_tokens","Total"],["cache_read_tokens","Cache read"],["reasoning_tokens","Reasoning tokens"],["provider_cost_usd","USD"],["failure_code","Failure"],["trace_id","Langfuse trace ID"],["provider_generation_id","Generation ID"],["request_id","Gateway request"],["occurred_at","Timestamp"]];
+function RequestInspection({id,detail,error,busy,onClose,onReload}){
+  const request=detail?.request;
+  const gateway=detail?.observations?.observations||[];
+  const spans=detail?.callback_spans||[];
+  const progress=detail?.progress||[];
+  // Gateway timestamps are receipt recording times, not fabricated start times.
+  const timeline=[
+    ...(request?[{at:request.accepted_at,event:"Request accepted",status:"accepted",source:"Request ledger"}]:[]),
+    ...spans.map(s=>({at:s.started_at,event:s.kind+" · "+s.name,status:s.status,duration_ms:s.duration_ms,end:s.ended_at,span:s.span_id,parent:s.parent_span_id,source:"Callback"})),
+    ...gateway.map(o=>({at:o.occurred_at,event:o.operation+" · "+(o.served_model||o.requested_model||"Unknown"),status:o.status,duration_ms:o.duration_ms,source:"Gateway receipt",failure:o.failure_code,trace:o.trace_id})),
+    ...progress.map(p=>({at:p.server_observed_at,event:p.type+(p.name?" · "+p.name:""),status:p.status,duration_ms:p.elapsed_ms,source:"Root progress"})),
+    ...(request?[{at:request.ledger_updated_at,event:"Request ledger updated",status:request.status,source:"Request ledger"}]:[])
+  ].sort((a,b)=>String(a.at||"").localeCompare(String(b.at||"")));
+  return <section className="table-box" aria-label="Request inspector"><h2>Request inspector</h2><p><code>{id}</code></p><div className="toolbar"><button disabled={busy} onClick={onReload}>Refresh trace</button><button onClick={onClose}>Close inspector</button></div>
+    {busy&&<p>Loading correlated request evidence…</p>}{error&&<p role="alert">{error}</p>}
+    {detail&&<><p>Ledger: {detail.ledger_state} · Client delivery: {detail.delivery} · End-to-end coverage: incomplete</p>
+    <p className="data-note">{detail.coverage_note||"No unique request ledger record available. Gateway receipts may still exist."}</p>
+    {request&&<OpsTable title="Request origin and outcome" rows={[request]} columns={[["surface","Surface"],["modality","Modality"],["transport","Transport"],["conversation_id","Conversation"],["accepted_at","Accepted UTC"],["ledger_updated_at","Updated UTC"],["status","Ledger status"],["model_route","Routing tier"],["outcome","Outcome"],["termination_reason","Failure"]]}/>}
+    <p>Callback coverage: {detail.callback_observation_complete===true?"observed callbacks settled":detail.callback_observation_complete===false?"incomplete":"unknown"} · Span truncation: {detail.span_snapshot_truncated==null?"unknown":String(detail.span_snapshot_truncated)} · Gateway receipts: {detail.observations?.recorded_calls??"unknown"} · Known cost: {formatUsd(detail.observations?.provider_cost_usd)} · Missing cost: {detail.observations?.missing_cost??"unknown"}</p>
+    <OpsTable title="Chronological lifecycle (UTC)" rows={timeline} columns={[["at","Timestamp"],["event","Event"],["source","Evidence"],["status","Status"],["duration_ms","Duration ms"],["end","Ended UTC"],["span","Span"],["parent","Parent span"],["failure","Failure"],["trace","Langfuse trace"]]}/>
+    <OpsTable title="Correlated inference and media receipts" rows={gateway} columns={OBS_COLUMNS}/>
+    <button onClick={()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(detail,null,2)],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download="dragonzpyder-request-"+id+".json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}}>Export redacted request trace</button></>}
+  </section>
+}
 function ObservationPanel(){
   const [id,setId]=useState(""),[data,setData]=useState(null),[error,setError]=useState(""),[busy,setBusy]=useState(false);
+  const [inspectId,setInspectId]=useState("");
+  const [inspection,setInspection]=useState(null),[inspectError,setInspectError]=useState(""),[inspectBusy,setInspectBusy]=useState(false),[inspectRevision,setInspectRevision]=useState(0);
+  useEffect(()=>{
+    if(!inspectId)return;
+    const controller=new AbortController();
+    setInspection(null);setInspectError("");setInspectBusy(true);
+    fetch("/admin/api/observations?"+new URLSearchParams({request_id:inspectId,inspect:"1"}),{credentials:"same-origin",cache:"no-store",signal:controller.signal})
+      .then(async r=>{if(!r.ok)throw Error("Request inspection HTTP "+r.status);return r.json()})
+      .then(v=>{if(!controller.signal.aborted)setInspection(v)})
+      .catch(e=>{if(!controller.signal.aborted)setInspectError(e.message)})
+      .finally(()=>{if(!controller.signal.aborted)setInspectBusy(false)});
+    return ()=>controller.abort();
+  },[inspectId,inspectRevision]);
   async function load(origin){
     setBusy(true);setError("");
     try{
@@ -213,8 +250,10 @@ function ObservationPanel(){
   return <section className="table-box"><h2>Inference observations</h2><p>Authoritative gateway receipts correlated with the Langfuse trace. No prompts, secrets, tool arguments or raw reasoning. Missing usage is unknown, not zero.</p>
   <form className="toolbar" onSubmit={e=>{e.preventDefault();load(id.trim())}}><label>Origin request UUID<input value={id} onChange={e=>setId(e.target.value)} placeholder="All recent calls"/></label><button disabled={busy}>Search</button><button type="button" disabled={busy} onClick={()=>{setId("");load("")}}>Latest</button></form>
   {busy&&<p>Loading observations…</p>}{error&&<p role="alert">{error}</p>}
+  {inspectId&&<RequestInspection id={inspectId} detail={inspection} error={inspectError} busy={inspectBusy} onClose={()=>setInspectId("")} onReload={()=>setInspectRevision(x=>x+1)}/>}
+  <p className="data-note">Select an Origin request UUID below to inspect the correlated lifecycle.</p>
   {data&&<><p>Recorded calls: {data.recorded_calls} · Known cost: {formatUsd(data.provider_cost_usd)} · Missing cost: {data.missing_cost} · Missing tokens: {data.missing_token_usage}{data.truncated?" · Truncated to latest 200":""}</p>
-  <OpsTable title="Individual model and media calls" rows={data.observations} columns={OBS_COLUMNS}/><button onClick={()=>{const url=URL.createObjectURL(new Blob([data.observations.map(r=>JSON.stringify(r)).join("\n")+"\n"],{type:"application/x-ndjson"}));const a=document.createElement("a");a.href=url;a.download="dragonzpyder-inference-observations.jsonl";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}}>Export observations</button></>}
+  <OpsTable title="Individual model and media calls" rows={data.observations} columns={OBS_COLUMNS} onOrigin={setInspectId}/><button onClick={()=>{const url=URL.createObjectURL(new Blob([data.observations.map(r=>JSON.stringify(r)).join("\n")+"\n"],{type:"application/x-ndjson"}));const a=document.createElement("a");a.href=url;a.download="dragonzpyder-inference-observations.jsonl";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}}>Export observations</button></>}
   </section>
 }
 function AdminPage() {

@@ -440,6 +440,86 @@ async def admin_identity_activity(days: int):
         return {"state": "unavailable", "accounts": None, "sessions": None}
 
 
+async def admin_request_inspection(origin_id):
+    """Correlate a bounded, read-only request lifecycle without raw payloads.
+
+    An origin UUID is client generated and owner-scoped, not globally unique.
+    Do not merge records belonging to distinct owners on collision.
+    """
+    from agent_platform.first_party_chat import _conversation_db
+    from agent_platform.inference_telemetry import origin_key
+    try:
+        async with asyncio.timeout(8):
+            async with _conversation_db() as db:
+                async with db.transaction(readonly=True):
+                    rows=await db.fetch("""SELECT owner_id,conversation_id,status,
+                        created_at,updated_at,cancel_requested,
+                        response->'request_origin' AS origin,
+                        response->'model_route' AS model_route,
+                        response->'status' AS outcome,
+                        response->'termination_reason' AS termination,
+                        response->'execution_telemetry' AS telemetry,
+                        response->'progress_event_count' AS progress_count,
+                        COALESCE(response->'progress_events',to_jsonb(r)->'progress_events') AS progress
+                        FROM dz_first_party_chat_requests r
+                        WHERE request_id=$1 LIMIT 2""",origin_id)
+    except Exception:
+        return {"request_id":str(origin_id),"ledger_state":"unavailable",
+                "coverage_complete":False,"delivery":"unconfirmed"}
+    if len(rows)>1:
+        return {"request_id":str(origin_id),"ledger_state":"ambiguous",
+                "coverage_complete":False,"delivery":"unconfirmed"}
+    if not rows:
+        return {"request_id":str(origin_id),"ledger_state":"not_found",
+                "coverage_complete":False,"delivery":"unconfirmed"}
+    row=rows[0]
+    def decoded(key,default=None):
+        value=row.get(key)
+        if isinstance(value,str):
+            try:return json.loads(value)
+            except (ValueError,TypeError):return default
+        return value if value is not None else default
+    from agent_platform.run_telemetry import tool_family
+    progress=decoded("progress",[])
+    # Existing public progress can include user-derived plan titles and artifact
+    # metadata. Only timestamp, event kind and safe tool family/status cross
+    # this admin projection. Never return full response, plan or artifact data.
+    events=[]
+    if isinstance(progress,list):
+        for event in progress[-512:]:
+            if not isinstance(event,dict) or event.get("type") not in {
+                "phase","tool_status","artifact_status","plan_status"}:
+                continue
+            projected={k:event[k] for k in ("type","sequence","server_observed_at","elapsed_ms")
+                       if k in event}
+            status=event.get("status")
+            if status in ("dispatched","returned","failed","integrity_verified","readback_unconfirmed"):
+                projected["status"]=status
+            if event["type"]=="tool_status":
+                projected["name"]=tool_family(event.get("name"))
+            events.append(projected)
+    telemetry=decoded("telemetry",{})
+    telemetry=telemetry if isinstance(telemetry,dict) else {}
+    origin=decoded("origin",{})
+    origin=origin if isinstance(origin,dict) else {}
+    observations=await ledger.observations(origin_key=origin_key(row["owner_id"],origin_id),limit=500)
+    return {"request_id":str(origin_id),"ledger_state":"available",
+            "request":{"conversation_id":str(row["conversation_id"]),
+                "status":row["status"],"accepted_at":row["created_at"].isoformat(),
+                "ledger_updated_at":row["updated_at"].isoformat(),
+                "cancel_requested":bool(row["cancel_requested"]),
+                "surface":"first_party_personal","modality":origin.get("modality"),
+                "transport":origin.get("transport"),"model_route":decoded("model_route"),
+                "outcome":decoded("outcome"),"termination_reason":decoded("termination")},
+            "progress":events,"progress_event_count":decoded("progress_count"),
+            "callback_spans":telemetry.get("spans",[]),
+            "callback_observation_complete":telemetry.get("callback_observation_complete"),
+            "span_snapshot_truncated":telemetry.get("span_snapshot_truncated"),
+            "observations":observations,
+            "coverage_complete":False,"delivery":"unconfirmed",
+            "coverage_note":"Server ledger, bounded callback spans and gateway receipts; no client rendering acknowledgment, private payloads or guaranteed cross-service completeness."}
+
+
 async def admin_platform_activity(request: Request, days: int):
     """Bounded read-only product aggregates from authoritative native stores.
 
@@ -681,6 +761,11 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
             origin_id=UUID(raw) if raw else None
         except ValueError:
             return denied(400,"Invalid origin request ID")
+        if request.query_params.get("inspect")=="1":
+            if origin_id is None:
+                return denied(400,"Origin request ID required")
+            detail=await admin_request_inspection(origin_id)
+            return JSONResponse(detail,headers={"cache-control":"no-store"})
         evidence=await ledger.observations(request_id=origin_id,limit=200)
         return JSONResponse(evidence,headers={"cache-control":"no-store"}) if evidence is not None else denied(503,"Usage ledger unavailable")
 

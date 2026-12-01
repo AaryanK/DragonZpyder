@@ -7,6 +7,7 @@ are not independent outcome receipts or authoritative billing records.
 from __future__ import annotations
 
 from collections import Counter
+from datetime import datetime, timezone
 from hashlib import sha256
 from threading import Lock
 from time import monotonic_ns
@@ -16,6 +17,13 @@ from langchain_core.callbacks import BaseCallbackHandler
 from .tool_outcomes import tool_outcome
 
 _MAX_ACTIVE = 256
+_MAX_SPANS = 512
+
+
+def _span_id(value):
+    # Keep the same opaque reference for parents and children; never export
+    # arbitrary callback-provided IDs or account-derived strings.
+    return sha256(str(value).encode()).hexdigest()[:32] if value is not None else None
 _NATIVE = frozenset({"ls","read_file","write_file","edit_file","glob","grep",
                      "write_todos","task","eval","web_search","web_fetch",
                      "check_quadratic_gradient_step","check_trilinear_interpolation"})
@@ -49,6 +57,8 @@ class RunTelemetry(BaseCallbackHandler):
         self._origin=clock()
         self._lock=Lock()
         self._active={}
+        self._spans=[]
+        self._span_overflow=False
         self._counts=Counter()
         self._tool_counts=Counter()
         self._latencies=Counter()
@@ -59,7 +69,7 @@ class RunTelemetry(BaseCallbackHandler):
         self._snippet_sources=set()
         self._direct_sources=set()
 
-    def _start(self,run_id,kind,family):
+    def _start(self,run_id,kind,family,parent_run_id=None):
         with self._lock:
             if run_id in self._active:
                 self._overflow=True
@@ -68,17 +78,33 @@ class RunTelemetry(BaseCallbackHandler):
             if len(self._active)>=_MAX_ACTIVE:
                 self._overflow=True
                 return
-            self._active[run_id]=(kind,family,self._clock())
+            self._active[run_id]=(kind,family,self._clock(),
+                datetime.now(timezone.utc).isoformat(),_span_id(parent_run_id))
 
     def on_chat_model_start(self,serialized,messages,*,run_id,**kwargs):
-        self._start(run_id,"model","model")
+        self._start(run_id,"model","model",kwargs.get("parent_run_id"))
 
     def on_llm_start(self,serialized,prompts,*,run_id,**kwargs):
-        self._start(run_id,"model","model")
+        self._start(run_id,"model","model",kwargs.get("parent_run_id"))
 
     def on_tool_start(self,serialized,input_str,*,run_id,**kwargs):
         name=(serialized or {}).get("name") or kwargs.get("name")
-        self._start(run_id,"tool",tool_family(name))
+        self._start(run_id,"tool",tool_family(name),kwargs.get("parent_run_id"))
+
+    def on_chain_start(self,serialized,inputs,*,run_id,**kwargs):
+        # Graph/node labels are restricted to known framework labels. Unknown
+        # labels are generic rather than arbitrary customer/provider strings.
+        name=kwargs.get("name")
+        family=name if isinstance(name,str) and name in {
+            "LangGraph","model","tools","agent","task","before_model","after_model",
+            "before_agent","after_agent","__start__","__end__"} else "chain"
+        self._start(run_id,"chain",family,kwargs.get("parent_run_id"))
+
+    def on_chain_end(self,outputs,*,run_id,**kwargs):
+        self._finish(run_id,"returned")
+
+    def on_chain_error(self,error,*,run_id,**kwargs):
+        self._finish(run_id,"failed")
 
     def _finish(self,run_id,status,usage=None):
         with self._lock:
@@ -86,12 +112,23 @@ class RunTelemetry(BaseCallbackHandler):
             if started is None:
                 self._overflow=True
                 return
-            kind,family,start=started
+            kind,family,start,started_at,parent=started
+            elapsed=max(0,self._clock()-start)
             self._counts[kind+"_"+status]+=1
-            self._latencies[kind]+=max(0,self._clock()-start)
+            self._latencies[kind]+=elapsed
+            span={"span_id":_span_id(run_id),"parent_span_id":parent,
+                "kind":kind,"name":family,"status":status,"started_at":started_at,
+                "ended_at":datetime.now(timezone.utc).isoformat(),
+                "duration_ms":round(elapsed/1_000_000,3)}
+            if kind=="model" and usage is not None:
+                span.update(input_tokens=usage[0],output_tokens=usage[1])
+            if len(self._spans)<_MAX_SPANS:
+                self._spans.append(span)
+            else:
+                self._span_overflow=True
             if kind=="tool":
                 self._tool_counts[(family,status)]+=1
-            elif status=="returned":
+            elif kind=="model" and status=="returned":
                 if usage is None:
                     self._missing_usage+=1
                 else:
@@ -180,6 +217,13 @@ class RunTelemetry(BaseCallbackHandler):
                 "elapsed_ms":round(max(0,self._clock()-self._origin)/1_000_000,3),
                 **counts,"unfinished_callbacks":len(self._active),
                 "callback_observation_complete":not incomplete,
+                "span_snapshot_truncated":self._span_overflow or len(self._spans)+len(self._active)>_MAX_SPANS,
+                "spans":sorted([*self._spans, *[
+                    {"span_id":_span_id(rid),"parent_span_id":v[4],"kind":v[0],
+                     "name":v[1],"status":"unfinished","started_at":v[3],
+                     "ended_at":None,"duration_ms":None}
+                    for rid,v in self._active.items()]],
+                    key=lambda s:s["started_at"])[:_MAX_SPANS],
                 "model_latency_ms_sum":round(self._latencies["model"]/1_000_000,3),
                 "tool_latency_ms_sum":round(self._latencies["tool"]/1_000_000,3),
                 "tool_outcomes_by_family":[{"family":f,"outcome":s,"count":n}

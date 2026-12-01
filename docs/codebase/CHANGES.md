@@ -1196,3 +1196,14 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 ### 2026-11-29 — Google registration diagnostics
 - `api/identity/native_signup.py`: log fixed categorical denial reasons (configuration, verified proof, provider or email collision, unique/check constraint), never identifiers, tokens or DB exception contents. Authorization and collision rejection are unchanged.
 - `api/tests/test_identity_native_signup.py`: assert distinct collision reasons and absence of provider subject/email in log output. CI and production retry required.
+
+
+## 2026-11-30 — Phase 0 request inspector increment
+
+- `api/agent_platform/run_telemetry.py`: Add bounded redacted timestamped callback spans, opaque parent IDs and graph callbacks; retain aggregate billing boundaries and explicit truncation. CI/live verification pending.
+- `api/agent_platform/first_party_chat.py`: Persist first-party transport/modality and root progress event count in existing owner-bound response ledger; client delivery remains unconfirmed. CI/live verification pending.
+- `api/main.py`: Add admin-authenticated read-only inspection mode to existing observations endpoint; reject owner UUID ambiguity, use owner-scoped gateway receipts, project only safe metadata and explicit gaps. CI/live verification pending.
+- `web/main.py`: Proxy validated inspect parameter through existing authenticated admin observations route and private service token. CI/live verification pending.
+- `web/frontend/src/admin.jsx`: Add clickable origin UUIDs and inline request inspector with timestamp timeline, parent references, receipt details, refresh and redacted JSON export. CI/live verification pending.
+- `api/tests/test_progress_guard.py`: Test callback parent links, timestamps and privacy-preserving projection. CI/live verification pending.
+- `web/tests/test_admin_protection.py`: Test admin-only inspection proxy, bounded filters and secret exclusion. CI/live verification pending.

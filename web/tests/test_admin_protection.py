@@ -282,3 +282,29 @@ def test_public_traffic_scope_rejects_arbitrary_projects_and_services(monkeypatc
             assert client.get("/admin/api/operations?source=traffic_history&project=unknown",headers=h).status_code==400
         finally:
             client.app.state.http=old
+
+
+def test_request_inspector_proxy_is_admin_only_and_copies_bounded_query(monkeypatch):
+    monkeypatch.setenv("DRAGONZPYDER_ADMIN_EMAILS","owner@example.test")
+    token="A"*48
+    monkeypatch.setenv("DRAGONZPYDER_ADMIN_TOKEN",token)
+    rid="551a3850-f799-43fa-b957-d67f1161a02f"
+    def upstream(req):
+        if req.url.path=="/identity/v1/me":
+            return httpx.Response(200,json={"id":"admin-subject","email":"owner@example.test"})
+        assert req.url.path=="/internal/admin/observations"
+        assert req.headers["authorization"]=="Bearer "+token
+        assert dict(req.url.params)=={"request_id":rid,"inspect":"1"}
+        return httpx.Response(200,json={"request_id":rid,"coverage_complete":False})
+    with TestClient(app) as client:
+        old=client.app.state.http
+        client.app.state.http=httpx.AsyncClient(transport=httpx.MockTransport(upstream))
+        try:
+            url="/admin/api/observations?inspect=1&request_id="+rid
+            assert client.get(url).status_code==401
+            h={"cookie":"__Host-dz_identity=valid"}
+            assert client.get("/admin/api/observations?inspect=1",headers=h).status_code==400
+            result=client.get(url,headers=h)
+            assert result.status_code==200 and result.json()["request_id"]==rid and token not in result.text
+        finally:
+            client.app.state.http=old

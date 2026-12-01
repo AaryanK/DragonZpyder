@@ -993,11 +993,15 @@ async def admin_route(request: Request):
     params = request.query_params
     if request.url.path=="/admin/api/observations":
         request_id=params.get("request_id","")
+        inspect=params.get("inspect","")
+        if inspect not in ("","1") or (inspect and not request_id):
+            return JSONResponse({"detail":"Invalid request inspection"},status_code=400)
         if request_id and not re.fullmatch(r"[a-f0-9-]{36}",request_id):
             return JSONResponse({"detail":"Invalid origin request ID"},status_code=400)
         try:
             upstream=await request.app.state.http.get(API+"/internal/admin/observations",
-                params={"request_id":request_id} if request_id else {},
+                params={**({"request_id":request_id} if request_id else {}),
+                        **({"inspect":"1"} if inspect else {})},
                 headers={"authorization":"Bearer "+secret},timeout=20)
         except httpx.HTTPError:
             return JSONResponse({"detail":"Observation service unavailable"},status_code=502)

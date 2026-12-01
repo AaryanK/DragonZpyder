@@ -510,3 +510,19 @@ def test_production_graph_budget_accounts_for_middleware_and_keeps_model_bound(m
     assert stop_reason(state,stress_mode=False,production=True)=="step_budget_exhausted"
     monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","staging")
     assert graph_superstep_limit()==128
+
+
+def test_callback_spans_preserve_parent_and_timestamps_without_payloads():
+    from agent_platform.run_telemetry import RunTelemetry
+    from langchain_core.messages import ToolMessage
+    t=RunTelemetry()
+    t.on_chain_start({},{"private":"secret"},run_id="parent")
+    t.on_tool_start({"name":"web_search"},"secret query",run_id="child",parent_run_id="parent")
+    t.on_tool_end(ToolMessage(name="web_search",tool_call_id="x",content="private result"),run_id="child")
+    t.on_chain_end({"private":"result"},run_id="parent")
+    report=t.snapshot(status="completed")
+    parent,child=report["spans"]
+    assert child["parent_span_id"]==parent["span_id"]
+    assert child["name"]=="web_search" and child["started_at"]<=child["ended_at"]
+    assert report["callback_observation_complete"] and not report["span_snapshot_truncated"]
+    assert "secret" not in str(report) and "private" not in str(report)
