@@ -567,3 +567,36 @@ def test_escrow_decryption_authenticates_binding_and_debug_owner(monkeypatch):
     monkeypatch.setenv("DRAGONZPYDER_DEBUG_TRACE_OWNERS","fixture-owner")
     assert debug_owner_enabled("fixture-owner")
     assert not debug_owner_enabled("other-owner")
+
+
+def test_debug_projection_omits_private_reasoning_markup():
+    from usage_ledger import debug_projection
+    value=debug_projection({"content":"<think>private reasoning here</think>visible answer"})
+    assert value["redacted"] and "private reasoning here" not in str(value)
+    assert "visible answer" in value["data"]["content"]
+
+def test_protected_snapshot_query_is_scoped_to_exact_owner_and_receipt(monkeypatch):
+    import asyncio
+    from contextlib import asynccontextmanager
+    from uuid import uuid4
+    from usage_ledger import UsageLedger
+    from agent_platform.inference_telemetry import origin_key
+    origin,receipt=uuid4(),uuid4()
+    monkeypatch.setenv("DRAGONZPYDER_DEBUG_TRACE_OWNERS","fixture-a,fixture-b")
+    ledger=UsageLedger()
+    ledger.encryption_key=b"x"*32
+    encrypted=ledger.encrypt({"model":"fixture"},{"content":"answer"},str(receipt))
+    class Conn:
+        async def fetchval(self,query,*args):
+            assert "origin_key=$1" in query and "origin_request_id=$2" in query and "request_id=$3" in query
+            assert "24 hours" in query
+            return encrypted if args==(origin_key("fixture-a",origin),origin,receipt) else None
+    class Pool:
+        @asynccontextmanager
+        async def acquire(self):
+            yield Conn()
+    ledger.pool=Pool()
+    result=asyncio.run(ledger.reveal_debug(owner="fixture-a",request_id=origin,gateway_request_id=receipt))
+    assert result["state"]=="available" and result["payload"]["data"]["request"]["model"]=="fixture"
+    assert asyncio.run(ledger.reveal_debug(owner="fixture-b",request_id=origin,gateway_request_id=receipt))["state"]=="not_captured_or_expired"
+    assert asyncio.run(ledger.reveal_debug(owner="unlisted",request_id=origin,gateway_request_id=receipt))["state"]=="not_enabled"

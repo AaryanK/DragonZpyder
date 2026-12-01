@@ -1219,3 +1219,14 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `web/frontend/src/admin.jsx`: Add on-demand original prompt/routing/tool and per-call provider request/response inspector; hide data and exclude it from regular trace export. CI/live verification pending.
 - `api/tests/test_progress_guard.py`: Regression tests for redaction, bounded capture, opt-in and authenticated encryption. CI/live verification pending.
 - `web/tests/test_admin_protection.py`: Test native subject derivation and request/receipt query forwarding. CI/live verification pending.
+
+
+## 2026-11-30 — Phase 0 context comparison and client receipt
+
+- `api/usage_ledger.py`: Omit private reasoning markup in protected text and preserve structured scope/expiry. CI/live verification pending.
+- `api/agent_platform/run_telemetry.py`: Add optional pre-gateway model input shape and visible model output/next-action callbacks to protected snapshots. CI/live verification pending.
+- `api/agent_platform/first_party_chat.py`: Bound initial debug save and add idempotent owner/CSRF-protected client delivery acknowledgment for completed ledger responses. CI/live verification pending.
+- `api/main.py`: Correlate acknowledgment timestamp into admin lifecycle, distinguish receipt from actual rendering. CI/live verification pending.
+- `web/frontend/src/admin.jsx`: Compare adjacent protected inference payloads on demand (messages, shared prefix, model, added/removed tools) and display client receipt. CI/live verification pending.
+- `web/frontend/src/workspace-controller.js`: Send delivery receipt only after canonical response is received and handed to frontend state; best effort without affecting execution. CI/live verification pending.
+- `api/tests/test_progress_guard.py`: Regression tests for private reasoning markup and exact owner/receipt scoping with expired/missing state. CI/live verification pending.

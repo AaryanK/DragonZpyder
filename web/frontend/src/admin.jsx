@@ -201,11 +201,12 @@ function Operations({source}) {
 const OBS_COLUMNS=[["origin_request_id","Origin request"],["workflow_phase","Phase"],["agent_role","Agent role"],["operation","Operation"],["requested_model","Requested model"],["served_model","Served model"],["provider","Gateway"],["served_provider","Served provider"],["status","Status"],["duration_ms","ms"],["input_tokens","Input"],["output_tokens","Output"],["total_tokens","Total"],["cache_read_tokens","Cache read"],["reasoning_tokens","Reasoning tokens"],["provider_cost_usd","USD"],["failure_code","Failure"],["trace_id","Langfuse trace ID"],["provider_generation_id","Generation ID"],["request_id","Gateway request"],["occurred_at","Timestamp"]];
 function ProtectedPayload({origin,receipts}){
   const [selected,setSelected]=useState(null),[state,setState]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState("");
+  const [previous,setPrevious]=useState(null),[compareError,setCompareError]=useState(""),[compareBusy,setCompareBusy]=useState(false);
   useEffect(()=>{setSelected(null);setState(null);setError("");setBusy(false)},[origin]);
   useEffect(()=>{
     if(selected===null)return;
     const controller=new AbortController();
-    setState(null);setError("");setBusy(true);
+    setState(null);setError("");setBusy(true);setPrevious(null);setCompareError("");setCompareBusy(false);
     const params={request_id:origin,payload:"1",...(selected==="request"?{}:{gateway_request_id:selected})};
     fetch("/admin/api/observations?"+new URLSearchParams(params),{credentials:"same-origin",cache:"no-store",signal:controller.signal})
       .then(async r=>{if(!r.ok)throw Error("Protected inspection HTTP "+r.status);return r.json()})
@@ -215,6 +216,28 @@ function ProtectedPayload({origin,receipts}){
     return ()=>controller.abort();
   },[origin,selected]);
   const ordered=[...receipts].sort((a,b)=>String(a.occurred_at).localeCompare(String(b.occurred_at)));
+  const index=ordered.findIndex(o=>o.request_id===selected);
+  const current=state?.payload?.data?.request;
+  const before=previous?.payload?.data?.request;
+  const messages=x=>Array.isArray(x?.messages)?x.messages:[];
+  const toolNames=x=>Array.isArray(x?.tools)?x.tools.map(t=>t.function?.name).filter(Boolean):[];
+  const beforeMessages=messages(before),afterMessages=messages(current);
+  let shared=0;
+  while(shared<Math.min(beforeMessages.length,afterMessages.length)&&JSON.stringify(beforeMessages[shared])===JSON.stringify(afterMessages[shared]))shared++;
+  async function comparePrevious(){
+    if(index<=0)return;
+    setCompareBusy(true);setCompareError("");setPrevious(null);
+    const oldSelected=selected;
+    try{
+      const r=await fetch("/admin/api/observations?"+new URLSearchParams({request_id:origin,payload:"1",gateway_request_id:ordered[index-1].request_id}),{credentials:"same-origin",cache:"no-store"});
+      if(!r.ok)throw Error("Comparison HTTP "+r.status);
+      const value=await r.json();
+      // Associate the comparison with the exact selected receipt, so a late
+      // response cannot display another call's content under a new selection.
+      setPrevious({...value,forReceipt:oldSelected});
+    }catch(e){setCompareError(e.message)}finally{setCompareBusy(false)}
+  }
+  const comparison=previous?.forReceipt===selected&&previous?.state==="available"&&before&&current;
   return <section className="table-box"><h2>Protected inference and tool payloads</h2>
     <p>Explicit inspection of your opted-in debug account only. Encrypted at rest; reveal is audited and limited to recent records. Credentials, private reasoning and oversized payloads are omitted.</p>
     <div className="toolbar"><button onClick={()=>setSelected("request")}>Original prompt, routing &amp; tool events</button>
@@ -222,7 +245,11 @@ function ProtectedPayload({origin,receipts}){
     {ordered.map((o,i)=><div className="toolbar" key={o.request_id}><button onClick={()=>setSelected(o.request_id)}>Inspect call {i+1}</button><span>{o.operation} · {o.requested_model} → {o.served_model||"Unknown"} · {o.occurred_at}</span></div>)}
     {busy&&selected!==null&&<p>Decrypting selected record…</p>}{error&&selected!==null&&<p role="alert">{error}</p>}
     {state&&selected!==null&&<><p>Payload: {state.state} {state.payload?.truncated?"· Truncated":""} {state.payload?.redacted?"· Redacted":""}</p>
-      {state.state==="available"&&<pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:"65vh",overflow:"auto"}}>{JSON.stringify(state.payload?.data??state.payload,null,2)}</pre>}</>}
+      {state.state==="available"&&<pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:"65vh",overflow:"auto"}}>{JSON.stringify(state.payload?.data??state.payload,null,2)}</pre>}
+      {index>0&&current&&<button disabled={compareBusy} onClick={comparePrevious}>Compare previous inference payload</button>}
+      {compareError&&<p role="alert">{compareError}</p>}
+      {previous?.forReceipt===selected&&previous.state!=="available"&&<p>Previous payload: {previous.state}</p>}
+      {comparison&&<><h3>Context changes (redacted payloads)</h3><p>Messages: {beforeMessages.length} → {afterMessages.length} · Shared unchanged prefix: {shared} · Tool schemas: {toolNames(before).length} → {toolNames(current).length}</p><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:"45vh",overflow:"auto"}}>{JSON.stringify({previous_model:before.model,current_model:current.model,tools_added:toolNames(current).filter(x=>!toolNames(before).includes(x)),tools_removed:toolNames(before).filter(x=>!toolNames(current).includes(x)),previous_changed_messages:beforeMessages.slice(shared),current_changed_messages:afterMessages.slice(shared)},null,2)}</pre></>}</>}
   </section>
 }
 function RequestInspection({id,detail,error,busy,onClose,onReload}){
@@ -236,7 +263,8 @@ function RequestInspection({id,detail,error,busy,onClose,onReload}){
     ...spans.map(s=>({at:s.started_at,event:s.kind+" · "+s.name,status:s.status,duration_ms:s.duration_ms,end:s.ended_at,span:s.span_id,parent:s.parent_span_id,source:"Callback"})),
     ...gateway.map(o=>({at:o.occurred_at,event:o.operation+" · "+(o.served_model||o.requested_model||"Unknown"),status:o.status,duration_ms:o.duration_ms,source:"Gateway receipt",failure:o.failure_code,trace:o.trace_id})),
     ...progress.map(p=>({at:p.server_observed_at,event:p.type+(p.name?" · "+p.name:""),status:p.status,duration_ms:p.elapsed_ms,source:"Root progress"})),
-    ...(request?[{at:request.ledger_updated_at,event:"Request ledger updated",status:request.status,source:"Request ledger"}]:[])
+    ...(request?[{at:request.ledger_updated_at,event:"Request ledger updated",status:request.status,source:"Request ledger"}]:[]),
+    ...(detail?.delivery_ack_at?[{at:detail.delivery_ack_at,event:"Client receipt acknowledged",status:"client_received",source:"Owner-bound acknowledgment"}]:[])
   ].sort((a,b)=>String(a.at||"").localeCompare(String(b.at||"")));
   return <section className="table-box" aria-label="Request inspector"><h2>Request inspector</h2><p><code>{id}</code></p><div className="toolbar"><button disabled={busy} onClick={onReload}>Refresh trace</button><button onClick={onClose}>Close inspector</button></div>
     {busy&&<p>Loading correlated request evidence…</p>}{error&&<p role="alert">{error}</p>}

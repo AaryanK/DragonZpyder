@@ -520,6 +520,26 @@ async def request_telemetry(request_id: UUID, request: Request):
     return evidence
 
 
+@router.post("/requests/{request_id}/delivery")
+async def acknowledge_request_delivery(request_id: UUID, request: Request):
+    """Owner-bound, idempotent client receipt; never proves user saw the text.
+
+    Only a completed ledger response can be acknowledged. No new model call,
+    dispatch, cancellation, or modification of the recorded agent outcome.
+    """
+    user=await _owner(request,changing=True)
+    async with _conversation_db() as db:
+        received=await db.fetchval("""UPDATE dz_first_party_chat_requests SET
+            response=jsonb_set(response,'{delivery_ack}',
+                COALESCE(response->'delivery_ack',
+                    jsonb_build_object('server_observed_at',now(),'kind','client_received')),true)
+            WHERE owner_id=$1 AND request_id=$2 AND status='completed'
+            RETURNING response->'delivery_ack'""",user,request_id)
+    if received is None:
+        raise HTTPException(404,"Completed request not found")
+    return {"acknowledged":True,"delivery":json.loads(received) if isinstance(received,str) else received}
+
+
 @router.post("/requests/{request_id}/cancel")
 async def cancel_request(request_id: UUID, request: Request):
     user = await _owner(request, changing=True)
@@ -1061,8 +1081,12 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 "allow_media":payload.allow_media,"allow_durable":payload.allow_durable})
             if capture_debug:
                 # Initial snapshot survives later exceptions before model execution.
-                await debug_ledger.save_debug_snapshot(owner=user,request_id=payload.request_id,
-                    snapshot=run_telemetry.debug_snapshot())
+                try:
+                    async with asyncio.timeout(3):
+                        await debug_ledger.save_debug_snapshot(owner=user,request_id=payload.request_id,
+                            snapshot=run_telemetry.debug_snapshot())
+                except Exception:
+                    pass
             workflow_tools=[]
             origin_budget=None
             if payload.allow_durable:

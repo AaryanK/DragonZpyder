@@ -111,6 +111,16 @@ class RunTelemetry(BaseCallbackHandler):
 
     def on_chat_model_start(self,serialized,messages,*,run_id,**kwargs):
         self._start(run_id,"model","model",kwargs.get("parent_run_id"))
+        if self._capture_debug:
+            # Gateway escrow owns the complete wire payload. This callback
+            # records the pre-gateway shape and correlation without duplication.
+            self.debug_event("model_input_shape",{
+                "batches":[[{"role":getattr(m,"type","unknown"),
+                    "content_chars":len(m.content) if isinstance(getattr(m,"content",None),str) else None,
+                    "tool_call_count":len(getattr(m,"tool_calls",[]) or [])}
+                    for m in batch[:128]] for batch in messages[:8]],
+                "model":(kwargs.get("invocation_params") or {}).get("model") if isinstance(kwargs.get("invocation_params"),dict) else None},
+                run_id=run_id,parent_run_id=kwargs.get("parent_run_id"))
 
     def on_llm_start(self,serialized,prompts,*,run_id,**kwargs):
         self._start(run_id,"model","model",kwargs.get("parent_run_id"))
@@ -182,6 +192,24 @@ class RunTelemetry(BaseCallbackHandler):
                 usage=(sum(a for a,b in pairs),sum(b for a,b in pairs))
         except (AttributeError,TypeError,ValueError,IndexError):
             pass
+        if self._capture_debug:
+            try:
+                candidates=[]
+                for row in response.generations[:8]:
+                    for generation in row[:4]:
+                        m=getattr(generation,"message",None)
+                        if m is None:
+                            continue
+                        metadata=getattr(m,"response_metadata",{}) or {}
+                        candidates.append({"content":getattr(m,"content",None),
+                            "tool_calls":getattr(m,"tool_calls",[]),
+                            "finish_reason":metadata.get("finish_reason"),
+                            "served_model":metadata.get("model_name"),
+                            "response_id":getattr(m,"id",None)})
+                self.debug_event("model_output_and_next_actions",candidates,
+                    run_id=run_id,parent_run_id=kwargs.get("parent_run_id"))
+            except Exception:
+                pass
         self._finish(run_id,"returned",usage)
 
     def on_llm_error(self,error,*,run_id,**kwargs):

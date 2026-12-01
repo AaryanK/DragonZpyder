@@ -535,6 +535,11 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
     }
     if(blocker)meta+=(meta?" · ":"")+"Blocked: "+blocker;
     pending.update({content:text,pending:false,error:Boolean(blocker),meta,receipts:trusted?result.execution_receipts:null,approval:result.approval_id?openApprovals:null});
+    // Receipt is sent only after the client received the committed response
+    // and handed it to presentation state. It does not certify a paint/read.
+    if(state.firstParty&&result.request_id===requestId&&state.nativeCapabilities.request_ledger_enabled===true){
+      void api("/dz/v2/personal/requests/"+encodeURIComponent(requestId)+"/delivery",{method:"POST",body:{}}).catch(()=>{});
+    }
     await Promise.all([loadConversations({ restoreLatest: true }), refreshApprovals()]);
     // MCP tools may request Kernel approval inside the model run. The agent's
     // visible prose is not a trustworthy approval ID; use only backend rows.

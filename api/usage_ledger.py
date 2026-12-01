@@ -155,7 +155,9 @@ def debug_projection(value, *, max_nodes=12000, max_text=160000):
                         return visit(parsed,depth+1)
                 except (ValueError,RecursionError):
                     pass
-            cleaned=_DEBUG_SECRET_TEXT.sub("[credential redacted]",v)
+            cleaned=re.sub(r"(?is)<(?:think|analysis|reasoning)>.*?(?:</(?:think|analysis|reasoning)>|$)",
+                           "[private reasoning omitted]",v)
+            cleaned=_DEBUG_SECRET_TEXT.sub("[credential redacted]",cleaned)
             redacted=redacted or cleaned!=v
             if len(cleaned)>text_left:
                 truncated=True

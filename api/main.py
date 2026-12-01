@@ -455,6 +455,7 @@ async def admin_request_inspection(origin_id):
                     rows=await db.fetch("""SELECT owner_id,conversation_id,status,
                         created_at,updated_at,cancel_requested,
                         response->'request_origin' AS origin,
+                        response->'delivery_ack' AS delivery_ack,
                         response->'model_route' AS model_route,
                         response->'status' AS outcome,
                         response->'termination_reason' AS termination,
@@ -503,6 +504,8 @@ async def admin_request_inspection(origin_id):
     origin=decoded("origin",{})
     origin=origin if isinstance(origin,dict) else {}
     observations=await ledger.observations(origin_key=origin_key(row["owner_id"],origin_id),limit=500)
+    ack=decoded("delivery_ack",{})
+    ack=ack if isinstance(ack,dict) and ack.get("kind")=="client_received" else {}
     return {"request_id":str(origin_id),"ledger_state":"available",
             "request":{"conversation_id":str(row["conversation_id"]),
                 "status":row["status"],"accepted_at":row["created_at"].isoformat(),
@@ -516,8 +519,9 @@ async def admin_request_inspection(origin_id):
             "callback_observation_complete":telemetry.get("callback_observation_complete"),
             "span_snapshot_truncated":telemetry.get("span_snapshot_truncated"),
             "observations":observations,
-            "coverage_complete":False,"delivery":"unconfirmed",
-            "coverage_note":"Server ledger, bounded callback spans and gateway receipts; no client rendering acknowledgment, private payloads or guaranteed cross-service completeness."}
+            "coverage_complete":False,"delivery":"client_acknowledged" if ack else "unconfirmed",
+            "delivery_ack_at":ack.get("server_observed_at"),
+            "coverage_note":"Server ledger, bounded callback spans and gateway receipts. Client acknowledgment confirms receipt, not human reading or pixel-level rendering; distributed coverage remains incomplete."}
 
 
 async def admin_platform_activity(request: Request, days: int):
