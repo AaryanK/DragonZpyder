@@ -12,9 +12,11 @@ def test_adaptive_routing_conservative_model_selection():
     from agent_platform.adaptive_routing import choose_route
     kw=dict(default_model="standard",cheap_model="fast",reasoning_model="reasoning",
             approved_models=frozenset({"standard","fast","reasoning"}))
-    assert choose_route(objective="Hello!",**kw).model=="fast"
-    assert choose_route(objective="hello",has_tools=True,**kw).model=="standard"
-    assert choose_route(objective="Analyze this",**kw).model=="reasoning"
+    assert choose_route(objective="Hello!",**kw).model=="standard"
+    assert choose_route(objective="Analyze this",**kw).model=="standard"
+    assert choose_route(objective="Bonjour",semantic_intent={"kind":"direct"},**kw).model=="fast"
+    assert choose_route(objective="hello",has_tools=True,semantic_intent={"kind":"direct"},**kw).model=="standard"
+    assert choose_route(objective="分析",semantic_intent={"kind":"reasoning"},**kw).model=="reasoning"
     assert choose_route(objective="Hello",has_attachments=True,**kw).model=="reasoning"
     assert choose_route(objective="hello",durable=True,**kw).model=="reasoning"
     assert choose_route(objective="hello",tool_failures=2,**kw).model=="reasoning"
@@ -533,6 +535,7 @@ def test_authoring_route_uses_only_approved_candidate():
     kw=dict(objective="Create a downloadable PDF",default_model="standard",
             cheap_model="fast",reasoning_model="reasoning",
             approved_models=frozenset({"standard","fast","reasoning","builder"}))
+    kw["semantic_intent"]={"kind":"authoring"}
     assert choose_route(**kw,builder_model="builder").model=="builder"
     assert choose_route(**kw,builder_model="unknown").model!="unknown"
     assert choose_route(**kw,builder_model="builder",has_attachments=True).model=="reasoning"

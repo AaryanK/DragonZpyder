@@ -1244,3 +1244,16 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `api/agent_platform/personal_bridge.py`: Propagate semantic discovery hints and combine existing reviewed public/private MCP catalogs for signed interactive requests; skip classifier and public catalog on scheduled wakes.
 - `api/agent_platform/workspace_bridge.py`: Apply initial semantic hints only within the authorized workspace tool set.
 - `api/agent_platform/decision_routing.py`: Trusted durable and attachment context takes precedence in the privacy-minimal advisory descriptor; JEV remains shadow-only.
+
+
+## 2026-11-30 — Phase 2 remove lexical objective classification
+
+- `api/agent_platform/adaptive_routing.py`: Remove English regex and length-based task routing; typed model intent or conservative default, with trusted attachment, durable and failure constraints unchanged. Offline CI pending.
+- `api/agent_platform/decision_routing.py`: Delete unused local word classifier and natural-language descriptor fallback; transport receives only typed intent and trusted execution context. Offline CI pending.
+- `api/agent_platform/execution_contract.py`: Remove prompt regex artifact/structure/method inference; keep deterministic checks of model-declared requirements against actual receipts. Offline CI pending.
+- `api/agent_platform/runtime.py`: Pass semantic contract into internal result verification; report unknown intent explicitly, without inventing requirements. Offline CI pending.
+- `api/agent_platform/first_party_chat.py`: Use typed artifact and execution contracts exclusively; flag unknown requirements rather than guessing; preserve readback. Offline CI pending.
+- `api/tests/test_decision_routing.py`: Replace legacy classifier tests with typed model-contract and unknown-intent evidence tests. Offline CI pending.
+- `api/tests/test_progress_guard.py`: Check execution method evidence against typed model obligations; distinguish unclassified runs. Offline CI pending.
+- `api/tests/test_native_harness_extensions.py`: Test that greeting and task keywords no longer choose a model without semantic intent. Offline CI pending.
+- `api/tests/test_first_party_agent_stream.py`: Verify eight requested artifacts using validated model output and independent delivery evidence. Offline CI pending.

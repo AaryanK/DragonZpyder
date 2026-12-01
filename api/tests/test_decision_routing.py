@@ -124,13 +124,10 @@ def test_gateway_shadow_uses_private_fixed_descriptor_and_metered_receipt(monkey
     assert len(http.calls)==1
 
 
-def test_local_decision_model_abstains_on_unknown_input():
-    from agent_platform.decision_routing import LocalDecisionModel
-    model=LocalDecisionModel().fit([("hello greeting direct conversation","direct")]*20+
-        [("generate professional report artifact file","agentic")]*20)
-    assert model.predict("unseen vocabulary",eligible_routes=ALLOWED).reason=="decision_unavailable"
-    assert model.predict("generate professional report artifact file",eligible_routes=ALLOWED).route=="agentic"
-    assert model.predict("hello greeting direct conversation",eligible_routes=frozenset({"agentic"})).route=="agentic"
+def test_unclassified_objective_does_not_infer_a_route():
+    from agent_platform.decision_routing import routing_descriptor
+    assert routing_descriptor("hello") == routing_descriptor("Create a PDF")
+    assert routing_descriptor("研究してください") == "general objective with uncertain requirements"
 
 
 def test_decision_usage_normalizes_provider_fields_without_inventing_cost():
@@ -212,34 +209,31 @@ def test_gateway_reuses_shared_key_and_existing_ceiling(monkeypatch,environment,
         assert result.headers["x-dragonzpyder-audit"]=="persisted"
 
 
-def test_compound_authoring_requests_are_detected_and_routed():
-    from agent_platform.execution_contract import explicit_artifact_requirements
-    from agent_platform.adaptive_routing import choose_route
-    prompt="Create and deliver a downloadable PDF named acceptance-1.pdf. Include a table."
-    assert explicit_artifact_requirements(prompt)==[{"filename":"acceptance-1.pdf"}]
+def test_model_contract_authoring_and_structure_evidence():
+    import json
+    from agent_platform.adaptive_routing import choose_route, parse_semantic_intent
+    from agent_platform.execution_contract import native_structure_evidence
+    prompt="Create and deliver pack-1.pdf, pack-1.docx, pack-1.xlsx and pack-1.pptx."
+    reqs=[{"filename":"pack-1."+ext} for ext in ("pdf","docx","xlsx","pptx")]
+    structure={"pdf":{"table_sections_requested":1},"docx":{"tables":1},
+               "pptx":{"slides":2,"charts":1,"widescreen":True}}
+    intent=parse_semantic_intent(json.dumps({"kind":"authoring","artifacts":reqs,
+        "structure":structure,"methods":[]}),prompt)
+    assert intent is not None
     assert choose_route(objective=prompt,default_model="default",cheap_model=None,
         reasoning_model="reason",builder_model="builder",
-        approved_models=frozenset({"default","reason","builder"})).tier=="authoring"
-
-
-def test_inline_multi_document_obligations_and_missing_native_structure():
-    from agent_platform.execution_contract import explicit_artifact_requirements, native_structure_evidence
-    prompt=("Create and deliver all four files named pack-1.pdf, pack-1.docx, pack-1.xlsx and pack-1.pptx. "
-            "Include a table in PDF/Word, numeric cells in Excel and two widescreen slides with a native chart in PowerPoint.")
-    reqs=explicit_artifact_requirements(prompt)
-    assert len(reqs)==4
+        approved_models=frozenset({"default","reason","builder"}),semantic_intent=intent).tier=="authoring"
     files=[{"filename":r["filename"],"id":str(i)} for i,r in enumerate(reqs)]
     quality={"0":{"structural_readback":True,"table_sections_requested":0},
              "1":{"structural_readback":True,"tables":0},
              "3":{"structural_readback":True,"slides":1,"charts":1,"widescreen":True}}
-    result=native_structure_evidence(prompt,reqs,files,quality)
+    result=native_structure_evidence(reqs,files,quality,expected=structure)
     assert {(x["output"],x["metric"]) for x in result["missing"]}=={
         ("pack-1.pdf","table_sections_requested"),("pack-1.docx","tables"),("pack-1.pptx","slides")}
     quality["0"]["table_sections_requested"]=1
     quality["1"]["tables"]=1
     quality["3"]["slides"]=2
-    assert native_structure_evidence(prompt,reqs,files,quality)["missing"]==[]
-    assert explicit_artifact_requirements("Read the file named existing.pdf.")==[]
+    assert native_structure_evidence(reqs,files,quality,expected=structure)["missing"]==[]
 
 
 def test_abstained_jev_keeps_proposal_without_applying_it():

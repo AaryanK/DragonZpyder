@@ -174,25 +174,11 @@ _DESCRIPTOR_VALUES = frozenset({
 
 
 def routing_descriptor(objective, *, durable=False, has_attachments=False, semantic_intent=None, semantic_attempted=False):
-    if semantic_attempted:
-        kind=("persistent" if durable else "reasoning" if has_attachments else
-              (semantic_intent or {}).get("kind","uncertain"))
-        return {"direct":"short self-contained conversational request","authoring":"explicit artifact authoring request","lookup":"explicit real execution or web retrieval request","persistent":"explicit scheduled objective","reasoning":"complex or unresolved general objective"}.get(kind,"general objective with uncertain requirements")
-    from .execution_contract import explicit_artifact_requirements, explicit_execution_requirements
-    from .adaptive_routing import _SIMPLE, _COMPLEX
-    if durable:
-        return "explicit scheduled objective"
-    if has_attachments:
-        return "complex or unresolved general objective"
-    if explicit_artifact_requirements(objective):
-        return "explicit artifact authoring request"
-    if explicit_execution_requirements(objective):
-        return "explicit real execution or web retrieval request"
-    if _SIMPLE.fullmatch(objective.strip()):
-        return "short self-contained conversational request"
-    if len(objective)>1600 or _COMPLEX.search(objective):
-        return "complex or unresolved general objective"
-    return "general objective with uncertain requirements"
+    # This maps a typed model output to a privacy-reviewed transport
+    # descriptor. Never classify raw objective text or use a local word model.
+    kind=("persistent" if durable else "reasoning" if has_attachments else
+          (semantic_intent or {}).get("kind","uncertain"))
+    return {"direct":"short self-contained conversational request","authoring":"explicit artifact authoring request","lookup":"explicit real execution or web retrieval request","persistent":"explicit scheduled objective","reasoning":"complex or unresolved general objective"}.get(kind,"general objective with uncertain requirements")
 
 
 async def gateway_shadow_decision(http, *, objective, durable=False, has_attachments=False, semantic_intent=None, semantic_attempted=False):
@@ -347,53 +333,3 @@ def decision_usage_for_ledger(data):
         usage["total_tokens"]=a+b
     return {**data,"usage":usage}
 
-
-class LocalDecisionModel:
-    """Tiny local multinomial classifier for offline, labeled route decisions.
-
-    No training occurs on production traffic. It owns no external tools,
-    secrets, permissions or inference provider. Probabilities are uncalibrated
-    until tested against held-out labels; use only in shadow evaluation.
-    """
-    def __init__(self):
-        from collections import Counter
-        self.counts={route:Counter() for route in ROUTES}
-        self.labels=Counter()
-        self.vocab=set()
-
-    @staticmethod
-    def features(text):
-        import re
-        if not isinstance(text,str) or len(text)>4000:
-            raise ValueError("Invalid local decision text")
-        # No persisted raw example texts.
-        return re.findall(r"[a-z0-9]+",text.casefold())[:256]
-
-    def fit(self, labeled_cases):
-        for text,label in labeled_cases:
-            if label not in ROUTES:
-                raise ValueError("Unknown training label")
-            features=self.features(text)
-            self.labels[label]+=1
-            self.counts[label].update(features)
-            self.vocab.update(features)
-        return self
-
-    def predict(self,text, *, eligible_routes):
-        features=[w for w in self.features(text) if w in self.vocab]
-        if not features or not self.labels:
-            return RouteRecommendation("agentic","decision_unavailable")
-        scores={}
-        for route in ROUTES:
-            counts=self.counts[route]
-            denom=sum(counts.values())+max(1,len(self.vocab))
-            score=math.log((self.labels[route]+1)/(sum(self.labels.values())+len(ROUTES)))
-            score+=sum(math.log((counts[w]+1)/denom) for w in features)
-            scores[route]=score
-        peak=max(scores.values())
-        scores={k:math.exp(v-peak) for k,v in scores.items()}
-        total=sum(scores.values())
-        probabilities={k:v/total for k,v in scores.items()}
-        choice=max(probabilities,key=probabilities.get)
-        return recommend_route({"answers":{QUESTION:{"type":"choice","choice":choice,
-            "confidence":probabilities[choice],"probabilities":probabilities}}},eligible_routes=eligible_routes)

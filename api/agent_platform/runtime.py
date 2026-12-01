@@ -247,7 +247,7 @@ def controlled_termination_reason(exc: Exception) -> str | None:
     }.get(name)
 
 
-def summarize_agent_result(result: dict) -> dict:
+def summarize_agent_result(result: dict, *, semantic_intent=None) -> dict:
     """Extract UI/evaluator-safe evidence without exposing model tool arguments."""
     messages = result.get("messages", []) if isinstance(result, dict) else []
     if not messages:
@@ -310,8 +310,8 @@ def summarize_agent_result(result: dict) -> dict:
     raw_todos = result.get("todos", [])
     todos = raw_todos[:30] if isinstance(raw_todos, list) else []
     from .execution_contract import execution_method_evidence, research_receipt
-    human = next((m for m in turn_messages if getattr(m,"type",None)=="human"),None)
-    methods = execution_method_evidence(getattr(human,"content",""), successful)
+    methods = execution_method_evidence(
+        semantic_intent["methods"] if semantic_intent is not None else None, successful)
     snippets, reads = set(), set()
     for message in turn_messages:
         if getattr(message,"type",None)=="tool":
@@ -485,7 +485,7 @@ class AgentRuntime:
                 state, termination_reason=reason
             )
         else:
-            report = summarize_agent_result(current)
+            report = summarize_agent_result(current, semantic_intent=semantic_intent)
         trace = delegation_trace.snapshot()
         report["execution_id"] = trace["execution_id"]
         report["model_route"] = route.tier if route else "default"

@@ -1181,9 +1181,9 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         if emit is not None:
             emit({"type":"reset"})
     from .execution_contract import (
-        explicit_artifact_requirements, artifact_matches, artifact_delivery_evidence, native_structure_evidence,
+        artifact_matches, artifact_delivery_evidence, native_structure_evidence,
     )
-    requirements = semantic_intent["artifacts"] if semantic_intent is not None else explicit_artifact_requirements(payload.message)
+    requirements = semantic_intent["artifacts"] if semantic_intent is not None else []
     verified_outputs = []
     generated = []
     if artifact_tools:
@@ -1214,7 +1214,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 except TimeoutError:
                     pass
     delivery = artifact_delivery_evidence(requirements, verified_outputs)
-    delivery["structure"] = native_structure_evidence(payload.message, requirements, verified_outputs, quality_receipts,
+    delivery["requirements_known"] = semantic_intent is not None
+    delivery["structure"] = native_structure_evidence(requirements, verified_outputs, quality_receipts,
         expected=semantic_intent["structure"] if semantic_intent is not None else None)
     if (delivery["missing"] or delivery["structure"]["missing"]) and report["status"] == "completed":
         report["status"] = "incomplete"
@@ -1243,7 +1244,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             direct_verified=(bool(hashes) and all(hashes.values())) if hashes else research.get("direct_sources",0)>0
             observed=[name for name in observed if name!="direct_web_read"]
             if direct_verified:observed.append("direct_web_read")
-        methods={"expected":expected_methods,"observed":observed,"missing":[name for name in expected_methods if name not in observed],"semantic_objective_verified":False}
+        methods={"expected":expected_methods,"observed":observed,"missing":[name for name in expected_methods if name not in observed],"requirements_known":True,"semantic_objective_verified":False}
         if methods["missing"] and report["status"]=="completed":
             report["status"]="incomplete"
             report["termination_reason"]="execution_requirements_unmet"

@@ -1,18 +1,16 @@
 """Operator-reviewed adaptive model selection within the existing agent gateway.
 
 Semantic classification uses the existing metered model gateway. It never grants tools,
-replays actions or widens the gateway model/price allowlist. Legacy synchronous
-callers retain the conservative heuristic until migrated.
+replays actions or widens the gateway model/price allowlist. No natural-language
+heuristic fallback exists: unclassified objectives use the full default agent.
 """
 from __future__ import annotations
 
 import os
-import re
 import json
 import math
 from dataclasses import dataclass
 
-from .execution_contract import explicit_artifact_requirements
 
 # Structured model output is untrusted; these enums are protocol values, not
 # keywords to match against the user's natural language.
@@ -101,10 +99,6 @@ async def classify_intent(objective, *, model_factory, has_attachments=False, ha
         return None
 
 
-_COMPLEX = re.compile(r"\b(?:implement|debug|investigate|analy[sz]e|compare|research|verify|design|prove|derive|refactor|simulate|optimi[sz]e|benchmark|workflow|multiple|complex|report)\b",re.I)
-_SIMPLE = re.compile(r"^(?:hi|hello|hey|thanks|thank you|good (?:morning|evening)|what is your name)[.!? ]*$",re.I)
-
-
 @dataclass(frozen=True)
 class Route:
     tier: str
@@ -119,32 +113,22 @@ def choose_route(*, objective: str, default_model: str, cheap_model: str | None,
                  builder_model: str | None = None, semantic_intent=None, semantic_attempted=False) -> Route:
     if default_model not in approved_models:
         raise ValueError("Default model is not approved")
-    if semantic_attempted:
-        intent=semantic_intent or {}
-        kind=intent.get("kind","uncertain")
-        if kind=="direct" and (intent.get("methods") or intent.get("artifacts")):
-            kind="uncertain"
-        if has_attachments or durable or tool_failures>=2 or kind in {"persistent","reasoning"}:
-            return Route("reasoning",reasoning_model,"semantic_reasoning") if reasoning_model in approved_models else Route("default",default_model,"reasoning_unavailable")
-        if kind=="authoring" and builder_model in approved_models:
-            return Route("authoring",builder_model,"semantic_authoring")
-        if kind=="direct" and not has_tools and cheap_model in approved_models:
-            return Route("fast",cheap_model,"semantic_direct")
-        return Route("default",default_model,"semantic_"+kind)
-    # Prefer a reviewed authoring candidate for explicit artifact objectives.
-    # Attachment-sensitive and persistent work still follows conservative policy.
-    if not has_attachments and not durable and tool_failures < 2 and explicit_artifact_requirements(objective) and builder_model in approved_models:
-        return Route("authoring",builder_model,"explicit_artifact_requirements")
-    # Never route multimodal inputs directly to a text-only cheap model.
-    # Specialist media tools separately enforce reviewed modality declarations.
-    if has_attachments or durable or tool_failures >= 2 or len(objective)>1600 or _COMPLEX.search(objective):
-        if reasoning_model in approved_models:
-            return Route("reasoning",reasoning_model,"complex_or_recovery")
-        return Route("default",default_model,"reasoning_unavailable")
-    if not has_tools and not has_attachments and not durable and _SIMPLE.fullmatch(objective.strip()):
-        if cheap_model in approved_models:
-            return Route("fast",cheap_model,"simple_conversation")
-    return Route("default",default_model,"conservative_default")
+    # Objective text is intentionally not examined here. Only model-produced
+    # intent can select a task-specific tier. Trusted runtime state can require
+    # a capable reasoning route; it does not classify natural language.
+    intent=semantic_intent or {}
+    kind=intent.get("kind","uncertain")
+    if kind not in _INTENT_KINDS:
+        kind="uncertain"
+    if kind=="direct" and (intent.get("methods") or intent.get("artifacts")):
+        kind="uncertain"
+    if has_attachments or durable or tool_failures>=2 or kind in {"persistent","reasoning"}:
+        return Route("reasoning",reasoning_model,"semantic_or_trusted_reasoning") if reasoning_model in approved_models else Route("default",default_model,"reasoning_unavailable")
+    if kind=="authoring" and builder_model in approved_models:
+        return Route("authoring",builder_model,"semantic_authoring")
+    if kind=="direct" and not has_tools and cheap_model in approved_models:
+        return Route("fast",cheap_model,"semantic_direct")
+    return Route("default",default_model,"semantic_"+kind)
 
 
 def reviewed_profiles():
