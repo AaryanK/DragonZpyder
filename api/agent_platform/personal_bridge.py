@@ -331,9 +331,10 @@ async def operly_personal_run(
                 session_id=payload.session_id,
                 conversation_id=payload.conversation_id,
             )]
+        from .mcp_adapter import reviewed_public_catalog
+        from .mcp_broker import catalog_tools
+        public_catalog = reviewed_public_catalog() if not payload.scheduled_wake else None
         if payload.mcp_connection_ids:
-            if os.getenv('DRAGONZPYDER_MCP_PERSONAL_PUBLIC_CATALOG_ENABLED') == '1':
-                raise ValueError('Two MCP progressive catalogs would collide')
             from .mcp_managed_catalog import managed_catalog_tools
             manager = getattr(request.app.state, 'mcp_connections', None)
             if manager is None:
@@ -344,10 +345,10 @@ async def operly_personal_run(
                 manager=manager, owner=payload.user_id,
                 selected_account_ids=payload.mcp_connection_ids,
                 scheduled=payload.scheduled_wake,
+                **({"public_catalog":public_catalog} if public_catalog is not None else {}),
             )]
-        if not payload.scheduled_wake:
-            from .mcp_adapter import reviewed_public_catalog_tools
-            tools = [*tools, *reviewed_public_catalog_tools()]
+        elif public_catalog is not None:
+            tools = [*tools, *catalog_tools(public_catalog)]
         direct_receipt = None
         instruction = payload.prompt
         if payload.scheduled_wake:
@@ -367,11 +368,12 @@ async def operly_personal_run(
                 "Tool output (truncated):\\n" + tool_data
             )[:12000]
         from .adaptive_routing import routed_model, classify_intent
-        semantic_intent=await classify_intent(payload.prompt,model_factory=model_client,has_tools=bool(tools))
+        semantic_intent=await classify_intent(payload.prompt,model_factory=model_client,has_tools=bool(tools)) if not payload.scheduled_wake else None
         model,route,route_middleware=routed_model(payload.prompt,model_factory=model_client,has_tools=bool(tools),semantic_intent=semantic_intent,semantic_attempted=True)
         agent = build_agent(
             model, checkpointer, delegated_tools=tools,
             product_surface="operly",
+            **({"initial_capability_queries":tuple(semantic_intent.get("capability_queries",()))} if semantic_intent and semantic_intent.get("capability_queries") else {}),
             **({"routing_middleware":route_middleware} if route_middleware else {}),
         )
     except (ValueError, RuntimeError, asyncio.TimeoutError) as error:

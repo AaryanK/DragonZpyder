@@ -1236,3 +1236,11 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `api/tests/test_capability_hub.py`: Add offline initial visibility and filtered-tool non-restoration tests.
 - `api/tests/test_universal_mcp_catalog.py`: Add offline multilingual lexical/semantic expansion and no-network discovery tests.
 - Verification pending CI and live benchmarks; semantic query expansion is not vector similarity. No paid tests, production configuration changes or deployment.
+
+
+## 2026-11-30 — Phase 2 shared entrypoints and discovery
+
+- `api/agent_platform/runtime.py`: Propagate initial semantic visibility hints for interactive internal runs; skip additional classification in durable parent runs.
+- `api/agent_platform/personal_bridge.py`: Propagate semantic discovery hints and combine existing reviewed public/private MCP catalogs for signed interactive requests; skip classifier and public catalog on scheduled wakes.
+- `api/agent_platform/workspace_bridge.py`: Apply initial semantic hints only within the authorized workspace tool set.
+- `api/agent_platform/decision_routing.py`: Trusted durable and attachment context takes precedence in the privacy-minimal advisory descriptor; JEV remains shadow-only.

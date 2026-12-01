@@ -175,7 +175,8 @@ _DESCRIPTOR_VALUES = frozenset({
 
 def routing_descriptor(objective, *, durable=False, has_attachments=False, semantic_intent=None, semantic_attempted=False):
     if semantic_attempted:
-        kind=(semantic_intent or {}).get("kind","uncertain")
+        kind=("persistent" if durable else "reasoning" if has_attachments else
+              (semantic_intent or {}).get("kind","uncertain"))
         return {"direct":"short self-contained conversational request","authoring":"explicit artifact authoring request","lookup":"explicit real execution or web retrieval request","persistent":"explicit scheduled objective","reasoning":"complex or unresolved general objective"}.get(kind,"general objective with uncertain requirements")
     from .execution_contract import explicit_artifact_requirements, explicit_execution_requirements
     from .adaptive_routing import _SIMPLE, _COMPLEX

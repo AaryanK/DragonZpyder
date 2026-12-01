@@ -389,3 +389,6 @@ Phase 1 registry candidate (2026-11-30): the shared factory registers all suppli
 
 
 Phase 2 candidate: integrate the relevant backend semantic routing work from PR #243 on top of Phase 1 PR #246. No unrelated web UI, key-budget or sandbox changes. All tool authority, gateway limits and receipt validation remain intact. JEV remains advisory until calibrated; no live inference or deployment performed.
+
+
+Phase 2 adds Unicode lexical ranking with bounded translated/paraphrased query alternatives (semantic query expansion, not vector similarity). One existing metered classifier can also supply initial native capability visibility hints; lazy MCP search accepts alternate queries without a separate inference call. Interactive core surfaces share the same router; durable parent executions and signed scheduled wakes skip an additional classification. Public and selected private catalogs share the existing authorization-preserving union on interactive Personal compatibility requests; no public catalog is introduced into scheduled work. No flags, budgets, privileges or production state changed; CI and live multilingual/cost evaluation are pending. JEV remains shadow-only.
