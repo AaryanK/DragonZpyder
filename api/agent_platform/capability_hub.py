@@ -60,19 +60,21 @@ class CapabilityHub:
         # metadata, and a user cannot add/register tools from a chat prompt.
         return [binding.tool for binding in self._bindings.values()]
 
-    def discover(self, query: str, *, limit: int = 8) -> list[dict[str, str]]:
+    def discover(self, query: str, *, limit: int = 8, alternatives=()) -> list[dict[str, str]]:
         """Rank only already-bound capabilities; descriptions never grant authority."""
         if not isinstance(query, str) or not 1 <= len(query.strip()) <= 300:
             raise ValueError("Provide a bounded capability query")
         if type(limit) is not int or not 1 <= limit <= 12:
             raise ValueError("Invalid capability search limit")
-        from .tool_relevance import terms
-        wanted = terms(query)
+        from .tool_relevance import terms, query_term_sets
+        queries = query_term_sets(query, alternatives)
         matches = []
         for binding in self._bindings.values():
             names = terms(binding.name)
             description = str(getattr(binding.tool, "description", "") or "")[:500]
-            score = 5 * len(wanted & names) + len(wanted & terms(description))
+            description_terms = terms(description)
+            score = max(5 * len(wanted & names) + len(wanted & description_terms)
+                        for wanted in queries)
             if score:
                 matches.append((score, binding, description))
         matches.sort(key=lambda row: (-row[0], row[1].name))
@@ -115,7 +117,7 @@ def visible_tools(available, *, activated=(), maximum=40):
     return sorted(available, key=priority)[:maximum]
 
 
-def bind_capability_discovery(hub):
+def bind_capability_discovery(hub, *, initial_queries=()):
     """Return native discovery and a LangChain model-call visibility middleware.
 
     All implementations remain ordinary registered LangChain tools. No generic
@@ -125,15 +127,22 @@ def bind_capability_discovery(hub):
     from langchain_core.tools import tool
     from langchain.agents.middleware import wrap_model_call
     activated = []
+    if initial_queries:
+        # Search hints only prioritize already-authorized tools.
+        activated[:] = [row["name"] for row in hub.discover(
+            initial_queries[0], alternatives=initial_queries[1:])]
 
     @tool
-    def discover_capabilities(query: str, limit: int = 8) -> list[dict]:
+    def discover_capabilities(query: str, limit: int = 8,
+                              alternatives: list[str] | None = None) -> list[dict]:
         """Find additional native or directly bound capabilities by task description.
-        Matching tools are prioritized for the next model call. For external MCP
-        catalogs use search_tools, describe_tool and invoke_tool instead.
+        Matching tools are prioritized for the next model call. For non-English
+        or indirect requests add up to three short translated/paraphrased
+        alternatives. For external MCP catalogs use search_tools, describe_tool
+        and invoke_tool instead. Never include credentials or private records.
         """
         try:
-            matches = hub.discover(query, limit=limit)
+            matches = hub.discover(query, limit=limit, alternatives=alternatives or ())
         except ValueError:
             return []
         activated[:] = [row["name"] for row in matches]

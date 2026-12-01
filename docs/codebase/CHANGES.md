@@ -1223,3 +1223,16 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `api/agent_platform/web_research.py`: Bound exact public HTTPS user-requested sources under existing URL verification and fetch budget. CI/live validation pending.
 - `api/agent_platform/workspace_bridge.py`: Use the shared semantic router for authorized workspace requests. CI/live validation pending.
 - `api/tests/test_decision_routing.py`: Reuse existing offline typed intent, multilingual routing and invalid-contract regression coverage from PR #243. CI/live validation pending.
+
+## 2026-11-30 — Phase 2 multilingual discovery
+
+- `api/agent_platform/adaptive_routing.py`: Validate bounded semantic capability-search phrases in the existing intent classifier; reject contradictory direct-routing claims. No new authority or inference request.
+- `api/agent_platform/tool_relevance.py`: Unicode lexical scoring preserves combining marks and accepts bounded model-generated translated/paraphrased alternatives. Direct prefetch remains conservative and authorized.
+- `api/agent_platform/mcp_broker.py`: Extend existing lazy MCP search interface with up to three query alternatives; no change to exact schema/authorization checks or invocation.
+- `api/agent_platform/capability_hub.py`: Use query expansions and initial semantic hints to prioritize authorized native capabilities without restoring filtered tools.
+- `api/agent_platform/harness.py`: Pass initial classifier hints to the canonical registry middleware; no permissions or gateway ceiling changes.
+- `api/agent_platform/first_party_chat.py`: Use the existing classifier's search hints on first-party requests with no extra model call.
+- `api/tests/test_decision_routing.py`: Add offline validation and contradictory intent regression tests.
+- `api/tests/test_capability_hub.py`: Add offline initial visibility and filtered-tool non-restoration tests.
+- `api/tests/test_universal_mcp_catalog.py`: Add offline multilingual lexical/semantic expansion and no-network discovery tests.
+- Verification pending CI and live benchmarks; semantic query expansion is not vector similarity. No paid tests, production configuration changes or deployment.

@@ -89,3 +89,19 @@ def test_model_middleware_prioritizes_discovered_capability():
     assert len(names) == 40
     assert "special_python" in names
     assert "discover_capabilities" in names
+
+def test_semantic_initial_activation_prioritizes_authorized_tools():
+    import asyncio
+    from agent_platform.capability_hub import bind_capability_discovery
+    hub=CapabilityHub(max_tools=100)
+    hub.register(provider="native",risk="local",tools=[
+        *[fake("operation_"+str(i)) for i in range(49)],fake("computer_python")])
+    _, middleware=bind_capability_discovery(hub,initial_queries=("execute python",))
+    class Request:
+        def __init__(self,tools):self.tools=tools
+        def override(self,**kwargs):return Request(kwargs["tools"])
+    async def handler(request):return [t.name for t in request.tools]
+    names=asyncio.run(middleware.awrap_model_call(Request(hub.tools()),handler))
+    assert len(names)==40 and "computer_python" in names
+    restricted=[t for t in hub.tools() if t.name!="computer_python"]
+    assert "computer_python" not in asyncio.run(middleware.awrap_model_call(Request(restricted),handler))

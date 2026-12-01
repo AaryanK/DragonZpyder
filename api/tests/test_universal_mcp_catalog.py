@@ -278,3 +278,23 @@ def test_union_rejects_ambiguous_provider_identity():
     with pytest.raises(ValueError, match="Conflicting MCP"):
         UnionMcpCatalog([McpRunCatalog([entry("archive")]),
                          McpRunCatalog([entry("archive")])])
+
+def test_unicode_terms_and_semantic_query_expansion_search_only_authorized_tools(sdk):
+    from agent_platform.tool_relevance import terms, rank_candidates
+    assert "ईमेल" in terms("मेरे ईमेल दिखाओ")
+    entries=[("mail","Correspondence",["listMessages"]),("calendar","Calendar",["listEvents"])]
+    assert rank_candidates("मेरे ईमेल दिखाओ",entries,alternatives=["list messages"])[0].tool_name=="listMessages"
+    catalog=McpRunCatalog([entry("mail","listMessages"),entry("calendar","listEvents")])
+    search=catalog_tools(catalog)[0]
+    hits=search.invoke({"query":"मेरे ईमेल दिखाओ","alternatives":["list messages"]})
+    assert hits[0]=={"provider_id":"mail","tool_name":"listMessages"}
+    assert all(r["tool_name"]!="delete" for r in hits)
+    assert sdk[0]==sdk[1]==[]
+    with pytest.raises(ValueError):
+        catalog.search("query",alternatives=["one"]*4)
+
+
+def test_unicode_provider_metadata_is_searchable():
+    from agent_platform.tool_relevance import rank_candidates
+    rows=[("archive","文档",["lookup"]),("calendar","予定",["listEvents"])]
+    assert rank_candidates("文档",rows)[0].provider_id=="archive"

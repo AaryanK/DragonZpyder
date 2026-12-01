@@ -306,3 +306,16 @@ def test_semantic_classifier_uses_metered_model_and_preserves_objective(monkeypa
     class Invalid:
         async def ainvoke(self,messages):return SimpleNamespace(content="not JSON")
     assert asyncio.run(classify_intent(objective,model_factory=lambda **kw:Invalid())) is None
+
+def test_semantic_search_hints_are_bounded_and_do_not_grant_authority():
+    import json
+    from agent_platform.adaptive_routing import parse_semantic_intent, choose_route
+    raw={"kind":"lookup","artifacts":[],"structure":{},"methods":[],
+         "capability_queries":["search email messages","list correspondence"]}
+    assert parse_semantic_intent(json.dumps(raw),"मेरे ईमेल दिखाओ")==raw
+    for invalid in (["x"]*4, ["x"*121], ["line\nbreak"], [42], "email"):
+        assert parse_semantic_intent(json.dumps({**raw,"capability_queries":invalid}),"test") is None
+    route=choose_route(objective="hello",default_model="default",cheap_model="fast",
+        reasoning_model="reason",approved_models=frozenset({"default","fast","reason"}),
+        semantic_attempted=True,semantic_intent={**raw,"kind":"direct","methods":["python_execution"]})
+    assert route.model=="default"

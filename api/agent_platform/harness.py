@@ -198,7 +198,7 @@ def bounded_inference_recovery():
     return retry_provider_failure
 
 
-def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthetic_tools=None, delegated_tools=None, computer_run=None, computer_artifacts=None, artifact_tools=None, media_run=None, workflow_tools=None, memory_tools=None, routing_middleware=None, product_surface="dragonzpyder", interaction_modality="text", requested_source_urls=()):
+def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthetic_tools=None, delegated_tools=None, computer_run=None, computer_artifacts=None, artifact_tools=None, media_run=None, workflow_tools=None, memory_tools=None, routing_middleware=None, product_surface="dragonzpyder", interaction_modality="text", requested_source_urls=(), initial_capability_queries=()):
     """Compose real LangChain primitives without making a provider request."""
     virtual_state = StateBackend()
     # Explicit staging/test injection only. Never enable synthetic business tools
@@ -494,7 +494,8 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         if any(getattr(t, "name", "") in FRAMEWORK_TOOLS for t in group):
             raise CapabilityHubError("Capability conflicts with a framework tool")
         hub.register(provider=provider, risk=risk, tools=group)
-    discovery, visibility = bind_capability_discovery(hub)
+    discovery, visibility = bind_capability_discovery(
+        hub, initial_queries=initial_capability_queries)
     # Only introduce the additional discovery schema when a larger tool surface
     # might require progressive binding; preserve small-run prompt/tool costs.
     if len(hub.tools()) + len(FRAMEWORK_TOOLS) >= 40:
