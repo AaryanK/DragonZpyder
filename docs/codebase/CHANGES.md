@@ -1230,3 +1230,8 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `web/frontend/src/admin.jsx`: Compare adjacent protected inference payloads on demand (messages, shared prefix, model, added/removed tools) and display client receipt. CI/live verification pending.
 - `web/frontend/src/workspace-controller.js`: Send delivery receipt only after canonical response is received and handed to frontend state; best effort without affecting execution. CI/live verification pending.
 - `api/tests/test_progress_guard.py`: Regression tests for private reasoning markup and exact owner/receipt scoping with expired/missing state. CI/live verification pending.
+
+
+## 2026-11-30 — Phase 0 diagnostic JSON export
+
+- `web/frontend/src/admin.jsx`: Add explicit local JSON export of correlated lifecycle timeline, gateway receipts, returned observation list, owner-authorized selected protected payload and adjacent context comparison. Protected downloads require confirmation and preserve redaction/truncation metadata; regular trace export excludes protected data. Bind revealed records to selected receipt to avoid stale content during selection changes. No additional backend authority, inference, or production configuration changes. CI pending.

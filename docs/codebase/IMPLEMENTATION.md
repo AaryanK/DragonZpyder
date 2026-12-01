@@ -391,3 +391,6 @@ Protected request diagnostics extend PR #248: opt-in dedicated debug owners conf
 
 
 Phase 0 follow-up: opted-in debug callbacks include observable model input shape and visible output/tool decisions; compare adjacent redacted wire payloads in Admin. The shared web client posts an owner/CSRF-authenticated idempotent delivery receipt only after it receives a completed ledger response and hands it to presentation state. This does not establish human reading, actual paint, native/voice delivery, or acknowledgment recovery on reload. No paid testing/deployment. Existing privacy and execution boundaries remain.
+
+
+Phase 0 diagnostic exports: Admin Inference calls exposes local JSON downloads of the returned observations, request timeline and receipts, plus explicitly confirmed downloads of already-revealed owner-bound protected snapshots, individual provider payloads and adjacent context comparisons. Protected local files are not encrypted; export only own/synthetic fixtures and handle as sensitive. Coverage and truncation markers remain attached; no bulk protected retrieval or additional authorization. CI/live verification pending.

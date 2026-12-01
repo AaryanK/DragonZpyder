@@ -199,6 +199,14 @@ function Operations({source}) {
 }
 
 const OBS_COLUMNS=[["origin_request_id","Origin request"],["workflow_phase","Phase"],["agent_role","Agent role"],["operation","Operation"],["requested_model","Requested model"],["served_model","Served model"],["provider","Gateway"],["served_provider","Served provider"],["status","Status"],["duration_ms","ms"],["input_tokens","Input"],["output_tokens","Output"],["total_tokens","Total"],["cache_read_tokens","Cache read"],["reasoning_tokens","Reasoning tokens"],["provider_cost_usd","USD"],["failure_code","Failure"],["trace_id","Langfuse trace ID"],["provider_generation_id","Generation ID"],["request_id","Gateway request"],["occurred_at","Timestamp"]];
+// Exports are explicit local downloads of already authorized, projected data.
+function downloadDiagnosticJson(filename,value){
+  const url=URL.createObjectURL(new Blob([JSON.stringify(value,null,2)+"\n"],{type:"application/json"}));
+  const a=document.createElement("a");
+  a.href=url;a.download=filename;
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
 function ProtectedPayload({origin,receipts}){
   const [selected,setSelected]=useState(null),[state,setState]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState("");
   const [previous,setPrevious]=useState(null),[compareError,setCompareError]=useState(""),[compareBusy,setCompareBusy]=useState(false);
@@ -210,14 +218,15 @@ function ProtectedPayload({origin,receipts}){
     const params={request_id:origin,payload:"1",...(selected==="request"?{}:{gateway_request_id:selected})};
     fetch("/admin/api/observations?"+new URLSearchParams(params),{credentials:"same-origin",cache:"no-store",signal:controller.signal})
       .then(async r=>{if(!r.ok)throw Error("Protected inspection HTTP "+r.status);return r.json()})
-      .then(v=>{if(!controller.signal.aborted)setState(v)})
+      .then(v=>{if(!controller.signal.aborted)setState({...v,forReceipt:selected})})
       .catch(e=>{if(!controller.signal.aborted)setError(e.message)})
       .finally(()=>{if(!controller.signal.aborted)setBusy(false)});
     return ()=>controller.abort();
   },[origin,selected]);
   const ordered=[...receipts].sort((a,b)=>String(a.occurred_at).localeCompare(String(b.occurred_at)));
   const index=ordered.findIndex(o=>o.request_id===selected);
-  const current=state?.payload?.data?.request;
+  const revealed=state?.forReceipt===selected&&state?.state==="available"&&!busy;
+  const current=revealed?state.payload?.data?.request:null;
   const before=previous?.payload?.data?.request;
   const messages=x=>Array.isArray(x?.messages)?x.messages:[];
   const toolNames=x=>Array.isArray(x?.tools)?x.tools.map(t=>t.function?.name).filter(Boolean):[];
@@ -238,18 +247,41 @@ function ProtectedPayload({origin,receipts}){
     }catch(e){setCompareError(e.message)}finally{setCompareBusy(false)}
   }
   const comparison=previous?.forReceipt===selected&&previous?.state==="available"&&before&&current;
+  const comparisonData=comparison?{previous_model:before.model,current_model:current.model,
+    previous_receipt_id:ordered[index-1]?.request_id,current_receipt_id:selected,
+    previous_message_count:beforeMessages.length,current_message_count:afterMessages.length,
+    unchanged_message_prefix:shared,
+    tools_added:toolNames(current).filter(x=>!toolNames(before).includes(x)),
+    tools_removed:toolNames(before).filter(x=>!toolNames(current).includes(x)),
+    previous_changed_messages:beforeMessages.slice(shared),current_changed_messages:afterMessages.slice(shared),
+    previous_payload_truncated:previous.payload?.truncated??null,current_payload_truncated:state.payload?.truncated??null}:null;
+  function exportSelected(){
+    if(!revealed)return;
+    if(!window.confirm("Download protected diagnostic data? It may contain your private prompts and tool results. The downloaded file is not encrypted."))return;
+    downloadDiagnosticJson("dragonzpyder-"+origin+"-"+selected+".json",
+      {schema_version:1,exported_at:new Date().toISOString(),origin_request_id:origin,
+       gateway_request_id:selected==="request"?null:selected,receipt:ordered[index]??null,
+       classification:"protected_debug_projection",state:state.state,payload:state.payload});
+  }
+  function exportComparison(){
+    if(!comparisonData)return;
+    if(!window.confirm("Download protected context comparison? The downloaded file is not encrypted."))return;
+    downloadDiagnosticJson("dragonzpyder-"+origin+"-comparison-"+selected+".json",
+      {schema_version:1,exported_at:new Date().toISOString(),origin_request_id:origin,
+       classification:"protected_debug_projection",comparison:comparisonData});
+  }
   return <section className="table-box"><h2>Protected inference and tool payloads</h2>
     <p>Explicit inspection of your opted-in debug account only. Encrypted at rest; reveal is audited and limited to recent records. Credentials, private reasoning and oversized payloads are omitted.</p>
     <div className="toolbar"><button onClick={()=>setSelected("request")}>Original prompt, routing &amp; tool events</button>
     {selected!==null&&<button onClick={()=>{setSelected(null);setState(null);setError("")}}>Hide protected data</button>}</div>
     {ordered.map((o,i)=><div className="toolbar" key={o.request_id}><button onClick={()=>setSelected(o.request_id)}>Inspect call {i+1}</button><span>{o.operation} · {o.requested_model} → {o.served_model||"Unknown"} · {o.occurred_at}</span></div>)}
     {busy&&selected!==null&&<p>Decrypting selected record…</p>}{error&&selected!==null&&<p role="alert">{error}</p>}
-    {state&&selected!==null&&<><p>Payload: {state.state} {state.payload?.truncated?"· Truncated":""} {state.payload?.redacted?"· Redacted":""}</p>
-      {state.state==="available"&&<pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:"65vh",overflow:"auto"}}>{JSON.stringify(state.payload?.data??state.payload,null,2)}</pre>}
+    {state&&state.forReceipt===selected&&selected!==null&&<><p>Payload: {state.state} {state.payload?.truncated?"· Truncated":""} {state.payload?.redacted?"· Redacted":""}</p>
+      {revealed&&<><button onClick={exportSelected}>Download {selected==="request"?"prompt, routing and tool events":"inference request and response"} JSON</button><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:"65vh",overflow:"auto"}}>{JSON.stringify(state.payload?.data??state.payload,null,2)}</pre></>}
       {index>0&&current&&<button disabled={compareBusy} onClick={comparePrevious}>Compare previous inference payload</button>}
       {compareError&&<p role="alert">{compareError}</p>}
       {previous?.forReceipt===selected&&previous.state!=="available"&&<p>Previous payload: {previous.state}</p>}
-      {comparison&&<><h3>Context changes (redacted payloads)</h3><p>Messages: {beforeMessages.length} → {afterMessages.length} · Shared unchanged prefix: {shared} · Tool schemas: {toolNames(before).length} → {toolNames(current).length}</p><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:"45vh",overflow:"auto"}}>{JSON.stringify({previous_model:before.model,current_model:current.model,tools_added:toolNames(current).filter(x=>!toolNames(before).includes(x)),tools_removed:toolNames(before).filter(x=>!toolNames(current).includes(x)),previous_changed_messages:beforeMessages.slice(shared),current_changed_messages:afterMessages.slice(shared)},null,2)}</pre></>}</>}
+      {comparison&&<><h3>Context changes (redacted payloads)</h3><p>Messages: {beforeMessages.length} → {afterMessages.length} · Shared unchanged prefix: {shared} · Tool schemas: {toolNames(before).length} → {toolNames(current).length}</p><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:"45vh",overflow:"auto"}}>{JSON.stringify(comparisonData,null,2)}</pre><button onClick={exportComparison}>Download context comparison JSON</button></>}</>}
   </section>
 }
 function RequestInspection({id,detail,error,busy,onClose,onReload}){
@@ -275,7 +307,7 @@ function RequestInspection({id,detail,error,busy,onClose,onReload}){
     <OpsTable title="Chronological lifecycle (UTC)" rows={timeline} columns={[["at","Timestamp"],["event","Event"],["source","Evidence"],["status","Status"],["duration_ms","Duration ms"],["end","Ended UTC"],["span","Span"],["parent","Parent span"],["failure","Failure"],["trace","Langfuse trace"]]}/>
     <OpsTable title="Correlated inference and media receipts" rows={gateway} columns={OBS_COLUMNS}/>
     {request&&<ProtectedPayload key={id} origin={id} receipts={gateway}/>}
-    <button onClick={()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(detail,null,2)],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download="dragonzpyder-request-"+id+".json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}}>Export redacted request trace</button></>}
+    <div className="toolbar"><button onClick={()=>downloadDiagnosticJson("dragonzpyder-request-"+id+".json",{schema_version:1,exported_at:new Date().toISOString(),...detail,timeline})}>Download redacted request trace JSON</button><button onClick={()=>downloadDiagnosticJson("dragonzpyder-receipts-"+id+".json",{origin_request_id:id,...detail.observations})} disabled={!detail.observations}>Download inference receipts JSON</button></div></>}
   </section>
 }
 function ObservationPanel(){
@@ -308,7 +340,7 @@ function ObservationPanel(){
   {inspectId&&<RequestInspection id={inspectId} detail={inspection} error={inspectError} busy={inspectBusy} onClose={()=>setInspectId("")} onReload={()=>setInspectRevision(x=>x+1)}/>}
   <p className="data-note">Select an Origin request UUID below to inspect the correlated lifecycle.</p>
   {data&&<><p>Recorded calls: {data.recorded_calls} · Known cost: {formatUsd(data.provider_cost_usd)} · Missing cost: {data.missing_cost} · Missing tokens: {data.missing_token_usage}{data.truncated?" · Truncated to latest 200":""}</p>
-  <OpsTable title="Individual model and media calls" rows={data.observations} columns={OBS_COLUMNS} onOrigin={setInspectId}/><button onClick={()=>{const url=URL.createObjectURL(new Blob([data.observations.map(r=>JSON.stringify(r)).join("\n")+"\n"],{type:"application/x-ndjson"}));const a=document.createElement("a");a.href=url;a.download="dragonzpyder-inference-observations.jsonl";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}}>Export observations</button></>}
+  <OpsTable title="Individual model and media calls" rows={data.observations} columns={OBS_COLUMNS} onOrigin={setInspectId}/><button onClick={()=>downloadDiagnosticJson("dragonzpyder-inference-observations.json",data)}>Download observations JSON</button><button onClick={()=>{const url=URL.createObjectURL(new Blob([data.observations.map(r=>JSON.stringify(r)).join("\n")+"\n"],{type:"application/x-ndjson"}));const a=document.createElement("a");a.href=url;a.download="dragonzpyder-inference-observations.jsonl";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}}>Export observations</button></>}
   </section>
 }
 function AdminPage() {
