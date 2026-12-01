@@ -405,9 +405,10 @@ class AgentRuntime:
         if not isinstance(prompt, str) or not 1 <= len(prompt.strip()) <= 12000:
             raise ValueError("Prompt must be 1–12000 characters")
         key = thread_key(service_id, thread_id)
-        from .adaptive_routing import routed_model
+        from .adaptive_routing import routed_model, classify_intent
+        semantic_intent=await classify_intent(prompt,model_factory=model_client,has_tools=False,parent_job_id=parent_job_id)
         model,route,route_middleware=routed_model(prompt,model_factory=model_client,
-            has_tools=False,parent_job_id=parent_job_id,durable=parent_job_id is not None)
+            has_tools=False,parent_job_id=parent_job_id,durable=parent_job_id is not None,semantic_intent=semantic_intent,semantic_attempted=True)
         from .delegation_trace import DelegationTrace
         delegation_trace = DelegationTrace()
         from .run_telemetry import RunTelemetry

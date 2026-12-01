@@ -246,3 +246,63 @@ def test_abstained_jev_keeps_proposal_without_applying_it():
     rec=recommend_route(answer("direct",.62,.62),eligible_routes=ALLOWED)
     assert rec.route=="agentic" and rec.reason=="decision_low_confidence"
     assert rec.proposed_route=="direct" and rec.margin>0
+
+
+def test_semantic_intent_routing_uses_typed_contract_not_english_keywords():
+    from agent_platform.adaptive_routing import choose_route, parse_semantic_intent
+    import json
+    common=dict(default_model="default",cheap_model="fast",reasoning_model="reason",
+                builder_model="builder",approved_models=frozenset({"default","fast","reason","builder"}),
+                semantic_attempted=True)
+    for prompt, kind, model in (
+        ("नमस्ते", "direct", "fast"),
+        ("Don't schedule a workflow; just say hello", "direct", "fast"),
+        ("Mañana a esta hora vuelve a comprobarlo", "persistent", "reason"),
+        ("これを報告書にして", "authoring", "builder"),
+        ("What does the word workflow mean?", "direct", "fast"),
+    ):
+        raw=json.dumps({"kind":kind,"artifacts":[],"structure":{},"methods":[]})
+        intent=parse_semantic_intent(raw,prompt)
+        assert intent is not None
+        assert choose_route(objective=prompt,semantic_intent=intent,**common).model==model
+    assert choose_route(objective="research workflow report",semantic_intent=None,**common).model=="default"
+    assert choose_route(objective="hello",semantic_intent={"kind":"direct"},has_attachments=True,**common).model=="reason"
+
+
+def test_semantic_contract_rejects_invented_filename_and_untrusted_permission():
+    from agent_platform.adaptive_routing import parse_semantic_intent
+    import json
+    objective="Quiero un resumen en informe.pdf con una tabla."
+    value={"kind":"authoring","artifacts":[{"filename":"informe.pdf"}],
+           "structure":{"pdf":{"table_sections_requested":1}},"methods":[]}
+    assert parse_semantic_intent(json.dumps(value),objective)==value
+    assert parse_semantic_intent(json.dumps({**value,"allow_durable":True}),objective) is None
+    assert parse_semantic_intent(json.dumps({**value,"artifacts":[{"filename":"invented.pdf"}]}),objective) is None
+    assert parse_semantic_intent(json.dumps({**value,"methods":["arbitrary_tool"]}),objective) is None
+    assert parse_semantic_intent(json.dumps({**value,"structure":{"pdf":{"tables":1}}}),objective) is None
+
+
+def test_semantic_classifier_uses_metered_model_and_preserves_objective(monkeypatch):
+    import asyncio,json
+    from types import SimpleNamespace
+    from agent_platform.adaptive_routing import classify_intent
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_USE_GATEWAY","1")
+    monkeypatch.setenv("DRAGONZPYDER_ADAPTIVE_ROUTING_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_MODEL_ID","test-default")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_FAST_MODEL_ID","test-fast")
+    monkeypatch.setenv("DRAGONZPYDER_RUNTIME_ALLOWED_MODELS","test-default,test-fast")
+    objective="har bihana hera ani farak pare bhana"
+    calls=[]
+    class Model:
+        async def ainvoke(self,messages):
+            assert json.loads(messages[-1]["content"])["objective"]==objective
+            return SimpleNamespace(content=json.dumps({"kind":"persistent","artifacts":[],"structure":{},"methods":["workflow_schedule"]}))
+    def factory(**kwargs):
+        calls.append(kwargs)
+        return Model()
+    result=asyncio.run(classify_intent(objective,model_factory=factory,parent_job_id="test-parent"))
+    assert result["kind"]=="persistent"
+    assert calls==[{"model_override":"test-fast","parent_job_id":"test-parent"}]
+    class Invalid:
+        async def ainvoke(self,messages):return SimpleNamespace(content="not JSON")
+    assert asyncio.run(classify_intent(objective,model_factory=lambda **kw:Invalid())) is None

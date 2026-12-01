@@ -1208,3 +1208,18 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `api/tests/test_capability_hub.py`: Offline coverage for scoped native discovery, visibility limit, denied-tool non-restoration and actual middleware prioritization. CI and production validation pending.
 - `api/tests/test_harness_product_surface.py`: Update fixture to support async tool interface and test reserved framework tool collision in the factory. CI and production validation pending.
 - `api/tests/test_universal_mcp_catalog.py`: Offline 10,000-capability catalog search, exact provider invocation receipt and ambiguous identity rejection. CI and production validation pending.
+
+
+## 2026-11-30 — Phase 2 semantic routing integration
+
+- `api/agent_platform/adaptive_routing.py`: Validated structured multilingual intent classification through the existing metered model gateway; conservative route fallback and approved model selection. CI/live validation pending.
+- `api/agent_platform/decision_routing.py`: Use semantic intent descriptors for existing advisory Decisions integration; no new authority or decision policy. CI/live validation pending.
+- `api/agent_platform/execution_contract.py`: Accept explicit semantic structural artifact requirements and retain independent readback. CI/live validation pending.
+- `api/agent_platform/first_party_chat.py`: Integrate semantic routing and artifact/method evidence checks into Phase 1 registry-based first-party chat; safe explicit source grants. CI/live validation pending.
+- `api/agent_platform/harness.py`: Preserve the registry-backed factory and accept exact reviewed source grants from the request. CI/live validation pending.
+- `api/agent_platform/native_workflows.py`: Use conservative semantic routing for durable phases without an additional classifier on every wake. CI/live validation pending.
+- `api/agent_platform/personal_bridge.py`: Use the shared semantic router for the signed Personal path. CI/live validation pending.
+- `api/agent_platform/runtime.py`: Use the shared semantic router on internal execution requests. CI/live validation pending.
+- `api/agent_platform/web_research.py`: Bound exact public HTTPS user-requested sources under existing URL verification and fetch budget. CI/live validation pending.
+- `api/agent_platform/workspace_bridge.py`: Use the shared semantic router for authorized workspace requests. CI/live validation pending.
+- `api/tests/test_decision_routing.py`: Reuse existing offline typed intent, multilingual routing and invalid-contract regression coverage from PR #243. CI/live validation pending.
