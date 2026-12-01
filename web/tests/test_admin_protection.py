@@ -282,3 +282,111 @@ def test_public_traffic_scope_rejects_arbitrary_projects_and_services(monkeypatc
             assert client.get("/admin/api/operations?source=traffic_history&project=unknown",headers=h).status_code==400
         finally:
             client.app.state.http=old
+
+
+def test_request_inspector_proxy_is_admin_only_and_copies_bounded_query(monkeypatch):
+    monkeypatch.setenv("DRAGONZPYDER_ADMIN_EMAILS","owner@example.test")
+    token="A"*48
+    monkeypatch.setenv("DRAGONZPYDER_ADMIN_TOKEN",token)
+    rid="551a3850-f799-43fa-b957-d67f1161a02f"
+    def upstream(req):
+        if req.url.path=="/identity/v1/me":
+            return httpx.Response(200,json={"id":"admin-subject","email":"owner@example.test"})
+        assert req.url.path=="/internal/admin/observations"
+        assert req.headers["authorization"]=="Bearer "+token
+        assert dict(req.url.params)=={"request_id":rid,"inspect":"1"}
+        return httpx.Response(200,json={"request_id":rid,"coverage_complete":False})
+    with TestClient(app) as client:
+        old=client.app.state.http
+        client.app.state.http=httpx.AsyncClient(transport=httpx.MockTransport(upstream))
+        try:
+            url="/admin/api/observations?inspect=1&request_id="+rid
+            assert client.get(url).status_code==401
+            h={"cookie":"__Host-dz_identity=valid"}
+            assert client.get("/admin/api/observations?inspect=1",headers=h).status_code==400
+            result=client.get(url,headers=h)
+            assert result.status_code==200 and result.json()["request_id"]==rid and token not in result.text
+        finally:
+            client.app.state.http=old
+
+
+def test_protected_trace_proxy_uses_verified_native_subject_not_browser_header(monkeypatch):
+    monkeypatch.setenv("DRAGONZPYDER_ADMIN_EMAILS","owner@example.test")
+    monkeypatch.setenv("DRAGONZPYDER_ADMIN_TOKEN","A"*48)
+    rid="551a3850-f799-43fa-b957-d67f1161a02f"
+    def upstream(req):
+        if req.url.path=="/identity/v1/me":
+            return httpx.Response(200,json={"id":"verified-owner","email":"owner@example.test"})
+        assert req.url.path=="/internal/admin/observations"
+        assert req.headers["x-dz-admin-subject"]=="verified-owner"
+        assert dict(req.url.params)=={"request_id":rid,"payload":"1","gateway_request_id":rid}
+        return httpx.Response(200,json={"state":"available","payload":{"data":"fixture"}})
+    with TestClient(app) as client:
+        old=client.app.state.http
+        client.app.state.http=httpx.AsyncClient(transport=httpx.MockTransport(upstream))
+        try:
+            url="/admin/api/observations?payload=1&request_id="+rid+"&gateway_request_id="+rid
+            h={"cookie":"__Host-dz_identity=valid","x-dz-admin-subject":"spoof"}
+            assert client.get(url,headers=h).json()["state"]=="available"
+            assert client.get("/admin/api/observations?payload=1",headers=h).status_code==400
+        finally:
+            client.app.state.http=old
+
+
+def test_inference_multiselect_export_uses_existing_protected_reveal_contract():
+    # Structural frontend regression; browser interactions still require UI acceptance.
+    source=(Path(__file__).resolve().parents[1]/"frontend"/"src"/"admin.jsx").read_text()
+    assert 'aria-label="Select all inference calls on this page"' in source
+    assert "selected.length>20" in source
+    assert 'gateway_request_id:receipt.request_id,payload:"1"' in source
+    assert 'classification:"protected_debug_projection"' in source
+    assert 'unavailable_count:snapshot.length-count' in source
+    assert "controller.current?.abort()" in source
+
+
+def test_request_dataset_uses_verified_native_owner_and_fixed_selectors(monkeypatch):
+    monkeypatch.setenv("DRAGONZPYDER_ADMIN_EMAILS","owner@example.test")
+    monkeypatch.setenv("DRAGONZPYDER_ADMIN_TOKEN","A"*48)
+    rid="551a3850-f799-43fa-b957-d67f1161a02f"
+    def upstream(req):
+        if req.url.path=="/identity/v1/me":
+            return httpx.Response(200,json={"id":"verified-owner","email":"owner@example.test"})
+        assert req.url.path=="/internal/admin/observations"
+        assert req.headers["x-dz-admin-subject"]=="verified-owner"
+        assert dict(req.url.params) in ({"requests":"1","offset":"0"},{"bundle":"1","request_id":rid})
+        return httpx.Response(200,json={"state":"available"})
+    with TestClient(app) as client:
+        old=client.app.state.http
+        client.app.state.http=httpx.AsyncClient(transport=httpx.MockTransport(upstream))
+        try:
+            h={"cookie":"__Host-dz_identity=valid","x-dz-admin-subject":"spoof"}
+            assert client.get("/admin/api/observations?requests=1").status_code==401
+            assert client.get("/admin/api/observations?requests=1",headers=h).status_code==200
+            assert client.get("/admin/api/observations?bundle=1&request_id="+rid,headers=h).status_code==200
+            assert client.get("/admin/api/observations?bundle=1",headers=h).status_code==400
+            assert client.get("/admin/api/observations?requests=1&offset=999999",headers=h).status_code==400
+        finally:
+            client.app.state.http=old
+
+
+def test_request_dataset_range_and_account_forwarding(monkeypatch):
+    monkeypatch.setenv("DRAGONZPYDER_ADMIN_EMAILS","owner@example.test")
+    monkeypatch.setenv("DRAGONZPYDER_ADMIN_TOKEN","A"*48)
+    rid="551a3850-f799-43fa-b957-d67f1161a02f"
+    start,end="2026-11-30T00:00:00Z","2026-12-01T00:00:00Z"
+    def upstream(req):
+        if req.url.path=="/identity/v1/me":
+            return httpx.Response(200,json={"id":"verified-owner","email":"owner@example.test"})
+        assert req.headers["x-dz-admin-subject"]=="verified-owner"
+        assert dict(req.url.params) in ({"requests":"1","offset":"0","from":start,"to":end,"scope":"all_metadata"},{"bundle":"1","request_id":rid,"account_id":"other-account"})
+        return httpx.Response(200,json={"state":"available"})
+    with TestClient(app) as client:
+        old=client.app.state.http
+        client.app.state.http=httpx.AsyncClient(transport=httpx.MockTransport(upstream))
+        try:
+            h={"cookie":"__Host-dz_identity=valid"}
+            assert client.get("/admin/api/observations",params={"requests":"1","scope":"all_metadata","from":start,"to":end},headers=h).status_code==200
+            assert client.get("/admin/api/observations",params={"requests":"1","scope":"all_metadata"},headers=h).status_code==400
+            assert client.get("/admin/api/observations",params={"bundle":"1","request_id":rid,"account_id":"other-account"},headers=h).status_code==200
+        finally:
+            client.app.state.http=old

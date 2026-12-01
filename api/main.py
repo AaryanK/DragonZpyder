@@ -440,6 +440,189 @@ async def admin_identity_activity(days: int):
         return {"state": "unavailable", "accounts": None, "sessions": None}
 
 
+async def admin_request_inspection(origin_id, *, owner=None):
+    """Correlate a bounded, read-only request lifecycle without raw payloads.
+
+    An origin UUID is client generated and owner-scoped, not globally unique.
+    Do not merge records belonging to distinct owners on collision.
+    """
+    from agent_platform.first_party_chat import _conversation_db
+    from agent_platform.inference_telemetry import origin_key
+    try:
+        async with asyncio.timeout(8):
+            async with _conversation_db() as db:
+                async with db.transaction(readonly=True):
+                    rows=await db.fetch("""SELECT owner_id,conversation_id,status,
+                        created_at,updated_at,cancel_requested,
+                        response->'request_origin' AS origin,
+                        response->'delivery_ack' AS delivery_ack,
+                        response->'model_route' AS model_route,
+                        response->'status' AS outcome,
+                        response->'termination_reason' AS termination,
+                        response->'execution_telemetry' AS telemetry,
+                        response->'progress_event_count' AS progress_count,
+                        COALESCE(response->'progress_events',to_jsonb(r)->'progress_events') AS progress
+                        FROM dz_first_party_chat_requests r
+                        WHERE request_id=$1 AND ($2::text IS NULL OR owner_id=$2) LIMIT 2""",origin_id,owner)
+    except Exception:
+        return {"request_id":str(origin_id),"ledger_state":"unavailable",
+                "coverage_complete":False,"delivery":"unconfirmed"}
+    if len(rows)>1:
+        return {"request_id":str(origin_id),"ledger_state":"ambiguous",
+                "coverage_complete":False,"delivery":"unconfirmed"}
+    if not rows:
+        return {"request_id":str(origin_id),"ledger_state":"not_found",
+                "coverage_complete":False,"delivery":"unconfirmed"}
+    row=rows[0]
+    def decoded(key,default=None):
+        value=row.get(key)
+        if isinstance(value,str):
+            try:return json.loads(value)
+            except (ValueError,TypeError):return default
+        return value if value is not None else default
+    from agent_platform.run_telemetry import tool_family
+    progress=decoded("progress",[])
+    # Existing public progress can include user-derived plan titles and artifact
+    # metadata. Only timestamp, event kind and safe tool family/status cross
+    # this admin projection. Never return full response, plan or artifact data.
+    events=[]
+    if isinstance(progress,list):
+        for event in progress[-512:]:
+            if not isinstance(event,dict) or event.get("type") not in {
+                "phase","tool_status","artifact_status","plan_status"}:
+                continue
+            projected={k:event[k] for k in ("type","sequence","server_observed_at","elapsed_ms")
+                       if k in event}
+            status=event.get("status")
+            if status in ("dispatched","returned","failed","integrity_verified","readback_unconfirmed"):
+                projected["status"]=status
+            if event["type"]=="tool_status":
+                projected["name"]=tool_family(event.get("name"))
+            events.append(projected)
+    telemetry=decoded("telemetry",{})
+    telemetry=telemetry if isinstance(telemetry,dict) else {}
+    origin=decoded("origin",{})
+    origin=origin if isinstance(origin,dict) else {}
+    observations=await ledger.observations(origin_key=origin_key(row["owner_id"],origin_id),limit=500)
+    ack=decoded("delivery_ack",{})
+    ack=ack if isinstance(ack,dict) and ack.get("kind")=="client_received" else {}
+    return {"request_id":str(origin_id),"ledger_state":"available",
+            "request":{"account_id":str(row["owner_id"]),"conversation_id":str(row["conversation_id"]),
+                "status":row["status"],"accepted_at":row["created_at"].isoformat(),
+                "ledger_updated_at":row["updated_at"].isoformat(),
+                "cancel_requested":bool(row["cancel_requested"]),
+                "surface":"first_party_personal","modality":origin.get("modality"),
+                "transport":origin.get("transport"),"model_route":decoded("model_route"),
+                "outcome":decoded("outcome"),"termination_reason":decoded("termination")},
+            "progress":events,"progress_event_count":decoded("progress_count"),
+            "callback_spans":telemetry.get("spans",[]),
+            "callback_observation_complete":telemetry.get("callback_observation_complete"),
+            "span_snapshot_truncated":telemetry.get("span_snapshot_truncated"),
+            "observations":observations,
+            "coverage_complete":False,"delivery":"client_acknowledged" if ack else "unconfirmed",
+            "delivery_ack_at":ack.get("server_observed_at"),
+            "coverage_note":"Server ledger, bounded callback spans and gateway receipts. Client acknowledgment confirms receipt, not human reading or pixel-level rendering; distributed coverage remains incomplete."}
+
+
+def request_dataset_window(start, end):
+    """UTC-aware half-open admission interval; no naive datetimes."""
+    from datetime import datetime,timedelta,timezone
+    if not start and not end:
+        return None,None
+    if not start or not end or len(start)>40 or len(end)>40:
+        raise ValueError("Both interval bounds required")
+    lo,hi=(datetime.fromisoformat(v.replace("Z","+00:00")) for v in (start,end))
+    if lo.tzinfo is None or hi.tzinfo is None or not timedelta(0)<hi-lo<=timedelta(days=31):
+        raise ValueError("Invalid interval")
+    return lo.astimezone(timezone.utc),hi.astimezone(timezone.utc)
+
+
+async def admin_own_request_list(subject, offset, *, start=None, end=None, all_accounts=False):
+    """List accepted ledger records, including requests with no inference.
+    Cross-account listings contain metadata and canonical account IDs only."""
+    from agent_platform.first_party_chat import _conversation_db
+    try:
+        async with asyncio.timeout(8):
+            async with _conversation_db() as db:
+                async with db.transaction(readonly=True):
+                    rows=await db.fetch("""SELECT owner_id AS account_id,request_id,status,created_at,updated_at,
+                        response->>'status' AS outcome,response->>'model_route' AS model_route,
+                        response->>'termination_reason' AS termination_reason
+                        FROM dz_first_party_chat_requests
+                        WHERE ($1::text IS NULL OR owner_id=$1)
+                        AND ($3::timestamptz IS NULL OR created_at >= $3)
+                        AND ($4::timestamptz IS NULL OR created_at < $4)
+                        ORDER BY created_at DESC,request_id DESC,owner_id DESC LIMIT 1001 OFFSET $2""",
+                        None if all_accounts else subject,offset,start,end)
+        return {"state":"available","scope":"all_metadata" if all_accounts else "own",
+            "interval":{"start":start.isoformat() if start else None,"end":end.isoformat() if end else None},
+            "requests":[{**dict(r),"account_id":str(r["account_id"]),"request_id":str(r["request_id"]),
+            "created_at":r["created_at"].isoformat(),"updated_at":r["updated_at"].isoformat()}
+            for r in rows[:1000]],"next_offset":offset+1000 if len(rows)>1000 else None}
+    except Exception:
+        return {"state":"unavailable","requests":[],"next_offset":None}
+
+
+async def admin_own_request_bundle(subject, origin_id, *, account_id=None):
+    """One owner-bound request, not an individual inference. Preserve missing
+    data and use existing separately audited, expiring protected reveal."""
+    from usage_ledger import debug_owner_enabled
+    owner=account_id or subject
+    detail=await admin_request_inspection(origin_id,owner=owner)
+    result={"origin_request_id":str(origin_id),"account_id":owner,"trace":detail,
+            "protected":{"state":"not_enabled","snapshot":None,"inferences":[]}}
+    if detail.get("ledger_state")!="available":
+        return result
+    if owner!=subject:
+        result["protected"]["state"]="other_account_metadata_only"
+        return result
+    if not debug_owner_enabled(subject):
+        return result
+    protected=result["protected"]
+    protected["state"]="partial"
+    receipts=(detail.get("observations") or {}).get("observations",[])
+    # Bound a single web-proxy response and runtime. No model call or raw
+    # database payload is introduced. All access is owner/receipt scoped.
+    import json
+    remaining=8*1024*1024
+    try:
+        async with asyncio.timeout(12):
+            snapshot=await ledger.reveal_debug(owner=subject,request_id=origin_id)
+            protected["snapshot"]=snapshot
+            remaining-=len(json.dumps(snapshot,ensure_ascii=False).encode())
+            # Final persisted assistant message can differ from the last model
+            # output after verification. Same owner, opt-in and recent window.
+            from agent_platform.first_party_chat import _conversation_db
+            from usage_ledger import debug_projection
+            async with _conversation_db() as db:
+                async with db.transaction(readonly=True):
+                    final=await db.fetchrow("""SELECT response->>'message' AS message,
+                        response->>'status' AS outcome,response->>'termination_reason' AS termination_reason
+                        FROM dz_first_party_chat_requests WHERE owner_id=$1 AND request_id=$2
+                        AND status='completed' AND updated_at>=now()-interval '24 hours'""",subject,origin_id)
+            protected["final_response"]={"state":"available","payload":debug_projection(dict(final))} if final else {"state":"not_captured_or_expired"}
+            remaining-=len(json.dumps(protected["final_response"],ensure_ascii=False).encode())
+            for receipt in receipts[:100]:
+                call_id=receipt.get("request_id")
+                if remaining<=0:
+                    break
+                value=await ledger.reveal_debug(owner=subject,request_id=origin_id,gateway_request_id=call_id)
+                size=len(json.dumps(value,ensure_ascii=False).encode())
+                if size>remaining:
+                    break
+                remaining-=size
+                protected["inferences"].append({"gateway_request_id":call_id,**value})
+    except Exception:
+        protected["read_interrupted"]=True
+    captured={r["gateway_request_id"] for r in protected["inferences"]}
+    protected["omitted_receipt_ids"]=[r.get("request_id") for r in receipts if r.get("request_id") not in captured]
+    protected["receipt_list_truncated"]=(detail.get("observations") or {}).get("truncated")
+    protected["available_payload_count"]=sum(r.get("state")=="available" for r in protected["inferences"])
+    # Do not advertise full coverage even if all visible records were read.
+    protected["state"]="observed_records" if not protected["omitted_receipt_ids"] and not protected.get("read_interrupted") else "partial"
+    return result
+
+
 async def admin_platform_activity(request: Request, days: int):
     """Bounded read-only product aggregates from authoritative native stores.
 
@@ -681,6 +864,57 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
             origin_id=UUID(raw) if raw else None
         except ValueError:
             return denied(400,"Invalid origin request ID")
+        request_list=request.query_params.get("requests")
+        bundle=request.query_params.get("bundle")
+        if request_list is not None or bundle is not None:
+            subject=request.headers.get("x-dz-admin-subject","")
+            if not 1<=len(subject)<=160:
+                return denied(403,"Native administrator session required")
+            if request_list=="1" and bundle is None and origin_id is None:
+                raw_offset=request.query_params.get("offset","0")
+                if not raw_offset.isascii() or not raw_offset.isdigit() or len(raw_offset)>5 or int(raw_offset)>20000:
+                    return denied(400,"Invalid request list offset")
+                scope=request.query_params.get("scope","own")
+                if scope not in ("own","all_metadata") or request.query_params.get("account_id"):
+                    return denied(400,"Invalid request dataset scope")
+                try:
+                    start,end=request_dataset_window(request.query_params.get("from",""),request.query_params.get("to",""))
+                except (ValueError,OverflowError):
+                    return denied(400,"Invalid request interval (maximum 31 days)")
+                if scope=="all_metadata" and start is None:
+                    return denied(400,"Date interval required for all accounts")
+                value=await admin_own_request_list(subject,int(raw_offset),start=start,end=end,all_accounts=scope=="all_metadata")
+            elif bundle=="1" and request_list is None and origin_id is not None:
+                account=request.query_params.get("account_id")
+                if account is not None and (not 1<=len(account)<=160 or any(ord(ch)<32 or ord(ch)==127 for ch in account)):
+                    return denied(400,"Invalid account ID")
+                if any(request.query_params.get(k) is not None for k in ("from","to","scope","offset")):
+                    return denied(400,"Invalid request bundle selector")
+                value=await admin_own_request_bundle(subject,origin_id,account_id=account)
+            else:
+                return denied(400,"Invalid request dataset selector")
+            return JSONResponse(value,headers={"cache-control":"no-store","pragma":"no-cache"})
+        if request.query_params.get("payload")=="1":
+            if origin_id is None:
+                return denied(400,"Origin request ID required")
+            # The authenticated web admin proxy derives this subject from the
+            # native identity service. The browser cannot supply or override it.
+            subject=request.headers.get("x-dz-admin-subject","")
+            from usage_ledger import debug_owner_enabled
+            if not debug_owner_enabled(subject):
+                return denied(403,"Protected debug inspection not enabled for this account")
+            try:
+                raw_call=request.query_params.get("gateway_request_id","")
+                call_id=UUID(raw_call) if raw_call else None
+            except ValueError:
+                return denied(400,"Invalid gateway request ID")
+            result=await ledger.reveal_debug(owner=subject,request_id=origin_id,gateway_request_id=call_id)
+            return JSONResponse(result,headers={"cache-control":"no-store","pragma":"no-cache"})
+        if request.query_params.get("inspect")=="1":
+            if origin_id is None:
+                return denied(400,"Origin request ID required")
+            detail=await admin_request_inspection(origin_id)
+            return JSONResponse(detail,headers={"cache-control":"no-store"})
         evidence=await ledger.observations(request_id=origin_id,limit=200)
         return JSONResponse(evidence,headers={"cache-control":"no-store"}) if evidence is not None else denied(503,"Usage ledger unavailable")
 
@@ -749,6 +983,9 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
     correlation=read_correlation(request.headers,trusted=agent_protocol and app_id=="agent-runtime")
     parent_reserved = False
     parent_finalized = False
+    upstream_body = None
+    upstream_http_status = None
+    provider_dispatched = False
     try:
         with inference_span(request, app_id, "unknown", request_id) as span:
             trace_id = span_trace_id(span) or request_id.replace("-", "")
@@ -924,13 +1161,18 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
                             # stage consumes upstream SSE without a second call.
                             from agent_platform.gateway_stream import read_completion_stream
                             stream_body={**body,"stream":True,"usage":{"include":True}}
+                            upstream_body=stream_body
+                            provider_dispatched=True
                             async with request.app.state.http.stream(
                                     "POST",OPENROUTER_URL,json=stream_body,headers=upstream_headers) as upstream:
                                 if upstream.status_code==200:
                                     streamed_response=await read_completion_stream(upstream,on_text=stream_sink)
                         else:
+                            upstream_body=body
+                            provider_dispatched=True
                             upstream = await request.app.state.http.post(
                                 OPENROUTER_URL,json=body,headers=upstream_headers)
+                        upstream_http_status=upstream.status_code
                 except httpx.HTTPError:
                     raise GatewayError(502, "Inference service unavailable")
                 if upstream.status_code != 200:
@@ -1084,7 +1326,13 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
                     requested_model=body["model"] if body else "invalid",
                     served_model=served_model, generation_id=generation_id,
                     status=status, duration_ms=duration_ms, response=provider_response,
-                    request_payload=body, failure_code=failure_code,**correlation)
+                    request_payload=upstream_body if upstream_body is not None else body,
+                    failure_code=failure_code,debug_metadata={
+                        "provider_dispatch_attempted":provider_dispatched,
+                        "upstream_http_status":upstream_http_status,
+                        "gateway_http_status":response.status_code,
+                        "request_stage":"provider_payload" if upstream_body is not None else "gateway_validation",
+                    },**correlation)
             except Exception:
                 persisted = False
             if not persisted and ledger.required:

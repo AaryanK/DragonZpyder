@@ -1196,3 +1196,72 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 ### 2026-11-29 — Google registration diagnostics
 - `api/identity/native_signup.py`: log fixed categorical denial reasons (configuration, verified proof, provider or email collision, unique/check constraint), never identifiers, tokens or DB exception contents. Authorization and collision rejection are unchanged.
 - `api/tests/test_identity_native_signup.py`: assert distinct collision reasons and absence of provider subject/email in log output. CI and production retry required.
+
+
+## 2026-11-30 — Phase 0 request inspector increment
+
+- `api/agent_platform/run_telemetry.py`: Add bounded redacted timestamped callback spans, opaque parent IDs and graph callbacks; retain aggregate billing boundaries and explicit truncation. CI/live verification pending.
+- `api/agent_platform/first_party_chat.py`: Persist first-party transport/modality and root progress event count in existing owner-bound response ledger; client delivery remains unconfirmed. CI/live verification pending.
+- `api/main.py`: Add admin-authenticated read-only inspection mode to existing observations endpoint; reject owner UUID ambiguity, use owner-scoped gateway receipts, project only safe metadata and explicit gaps. CI/live verification pending.
+- `web/main.py`: Proxy validated inspect parameter through existing authenticated admin observations route and private service token. CI/live verification pending.
+- `web/frontend/src/admin.jsx`: Add clickable origin UUIDs and inline request inspector with timestamp timeline, parent references, receipt details, refresh and redacted JSON export. CI/live verification pending.
+- `api/tests/test_progress_guard.py`: Test callback parent links, timestamps and privacy-preserving projection. CI/live verification pending.
+- `web/tests/test_admin_protection.py`: Test admin-only inspection proxy, bounded filters and secret exclusion. CI/live verification pending.
+
+
+## 2026-11-30 — Phase 0 protected request diagnostics
+
+- `api/usage_ledger.py`: Reuse encrypted inference escrow and add bounded owner-opt-in request snapshots with authenticated decryption, credential/private reasoning projection, 24-hour reveal window and explicit missing state; snapshot cleanup on subsequent writes. CI/live verification pending.
+- `api/agent_platform/run_telemetry.py`: Capture protected tool inputs/results, error type and opaque span links only when enabled; preserve normal redacted telemetry. CI/live verification pending.
+- `api/agent_platform/first_party_chat.py`: Capture original objective, attachment IDs, routing decision and tool callbacks to encrypted debug snapshots; initial and finally writes, no public payload. CI/live verification pending.
+- `api/main.py`: Add owner-bound protected reveal through existing private admin endpoint; exact chat provider payload including voice stream settings plus gateway/upstream status where observed. CI/live verification pending.
+- `web/main.py`: Forward verified native administrator subject, never browser-supplied identity, and validated receipt selectors through private proxy. CI/live verification pending.
+- `web/frontend/src/admin.jsx`: Add on-demand original prompt/routing/tool and per-call provider request/response inspector; hide data and exclude it from regular trace export. CI/live verification pending.
+- `api/tests/test_progress_guard.py`: Regression tests for redaction, bounded capture, opt-in and authenticated encryption. CI/live verification pending.
+- `web/tests/test_admin_protection.py`: Test native subject derivation and request/receipt query forwarding. CI/live verification pending.
+
+
+## 2026-11-30 — Phase 0 context comparison and client receipt
+
+- `api/usage_ledger.py`: Omit private reasoning markup in protected text and preserve structured scope/expiry. CI/live verification pending.
+- `api/agent_platform/run_telemetry.py`: Add optional pre-gateway model input shape and visible model output/next-action callbacks to protected snapshots. CI/live verification pending.
+- `api/agent_platform/first_party_chat.py`: Bound initial debug save and add idempotent owner/CSRF-protected client delivery acknowledgment for completed ledger responses. CI/live verification pending.
+- `api/main.py`: Correlate acknowledgment timestamp into admin lifecycle, distinguish receipt from actual rendering. CI/live verification pending.
+- `web/frontend/src/admin.jsx`: Compare adjacent protected inference payloads on demand (messages, shared prefix, model, added/removed tools) and display client receipt. CI/live verification pending.
+- `web/frontend/src/workspace-controller.js`: Send delivery receipt only after canonical response is received and handed to frontend state; best effort without affecting execution. CI/live verification pending.
+- `api/tests/test_progress_guard.py`: Regression tests for private reasoning markup and exact owner/receipt scoping with expired/missing state. CI/live verification pending.
+
+
+## 2026-11-30 — Phase 0 diagnostic JSON export
+
+- `web/frontend/src/admin.jsx`: Add explicit local JSON export of correlated lifecycle timeline, gateway receipts, returned observation list, owner-authorized selected protected payload and adjacent context comparison. Protected downloads require confirmation and preserve redaction/truncation metadata; regular trace export excludes protected data. Bind revealed records to selected receipt to avoid stale content during selection changes. No additional backend authority, inference, or production configuration changes. CI pending.
+
+
+## 2026-12-01 — Phase 0 multi-select inference exports
+
+- `web/frontend/src/admin.jsx`: Add receipt-ID-based selection across filtering, sorting and pages, select page/all returned, clear, selected receipt JSON and confirmed protected export (20 calls per batch). Sequential owner-bound existing reveal requests retain individual audit and expiry checks; explicit unavailable records, cancellation and no automatic partial file. Scope is returned receipts only. No additional backend access or inference. CI/live verification pending.
+- `web/tests/test_admin_protection.py`: Add structural regression for selection controls, bounded protected export, existing reveal contract, explicit unavailable counts and cancellation. Browser acceptance pending.
+
+
+## 2026-12-01 — Phase 0 original-request dataset exports
+
+- `api/main.py`: List up to 1,000 original ledger requests per page for the verified native administrator's own account; bundle each owner-scoped request with existing metadata, protected snapshot and individually authorized receipt payloads. Bound protected retrieval by 100 receipts, 8 MiB and 12 seconds, explicitly report omissions. No model calls or new data authority. CI pending.
+- `web/main.py`: Forward validated own-request list and bundle selectors only through native administrator identity and existing private token. Reject mixed or malformed selectors. CI pending.
+- `web/frontend/src/admin.jsx`: Add original-request selection in Inference calls and Testing Lab, all/filtered/individual request selections, local JSON and full trace collection (up to 1,000 original prompts, three concurrent reads). Split into numbered JSON parts with 100 records or approximate 20 MiB target, retain per-request fixture and backend evidence, mark missing data. No execution or paid testing; browser acceptance pending.
+- `web/tests/test_admin_protection.py`: Test own-request list and bundle proxy native owner binding and invalid selectors. CI pending.
+
+
+## 2026-12-01 — Phase 0 time-range request datasets
+
+- `api/main.py`: Validate timezone-aware half-open admission intervals up to 31 days; list own or all-account metadata with canonical account ID and composite request identity. Correlate bundles by owner and request; other accounts receive metadata only, own opt-in recent final persisted answer is projected separately from model output. CI pending.
+- `web/main.py`: Forward bounded interval, scope and account selectors only through verified native admin proxy; reject mixed selectors. CI pending.
+- `web/frontend/src/admin.jsx`: Date/time range in local timezone converted to UTC; account scope/filter, pagination, composite account/request selection, interval metadata in exports. Existing 1,000-request collection bound. CI pending.
+- `api/agent_platform/first_party_chat.py`: Best-effort encrypted initial original-prompt snapshot after ledger acceptance and before runtime execution for opted-in debug owners. CI pending.
+- `web/tests/test_admin_protection.py`: Verify native admin interval and account selector forwarding, require interval for cross-account listing. CI pending.
+
+
+## 2026-12-01 — Colab-inspired readable execution inspector
+
+- `api/agent_platform/run_telemetry.py`: Capture safe known framework node names, graph step numbers, observable finish reasons, requested tool counts and validated provider generation IDs. Opt-in chain input/output shapes avoid duplicating full state. Unknown node names stay generic; no arbitrary state or hidden reasoning capture.
+- `web/frontend/src/admin.jsx`: Add readable execution path with nested chronological spans, failure and output-limit summary, relative timing, expandable step evidence, optional protected data reveal, and technical event table behind details. Exact provider generation ID joins only; unmatched costs remain unknown.
+- `api/tests/test_progress_guard.py`: Add tests for middleware names, graph step, bounded state shape and model finish-reason metadata. CI and browser acceptance pending.

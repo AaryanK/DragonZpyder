@@ -993,12 +993,48 @@ async def admin_route(request: Request):
     params = request.query_params
     if request.url.path=="/admin/api/observations":
         request_id=params.get("request_id","")
+        inspect=params.get("inspect","")
+        payload=params.get("payload","")
+        call_id=params.get("gateway_request_id","")
+        subject=getattr(request.state,"admin_subject",None)
+        request_list=params.get("requests","")
+        bundle=params.get("bundle","")
+        offset=params.get("offset","")
+        start=params.get("from","")
+        end=params.get("to","")
+        scope=params.get("scope","")
+        account=params.get("account_id","")
+        if request_list or bundle or offset or start or end or scope or account:
+            if not subject:
+                return JSONResponse({"detail":"Native administrator session required"},status_code=403)
+            if payload or inspect or call_id or (request_list=="1" and (bundle or request_id)) or (bundle=="1" and (request_list or offset or not request_id)) or (request_list!="1" and bundle!="1"):
+                return JSONResponse({"detail":"Invalid request dataset selector"},status_code=400)
+            if (request_list and account) or (bundle and (start or end or scope)) or bool(start)!=bool(end) or len(start)>40 or len(end)>40 or scope not in ("","own","all_metadata") or (scope=="all_metadata" and not start) or len(account)>160 or any(ord(ch)<32 or ord(ch)==127 for ch in account):
+                return JSONResponse({"detail":"Invalid request dataset interval or scope"},status_code=400)
+            if offset and (not offset.isascii() or not offset.isdigit() or len(offset)>5 or int(offset)>20000):
+                return JSONResponse({"detail":"Invalid request list offset"},status_code=400)
+        if payload not in ("","1") or (payload and not request_id) or (call_id and not payload):
+            return JSONResponse({"detail":"Invalid protected inspection"},status_code=400)
+        if payload and not subject:
+            return JSONResponse({"detail":"Native administrator session required"},status_code=403)
+        if call_id and not re.fullmatch(r"[a-f0-9-]{36}",call_id):
+            return JSONResponse({"detail":"Invalid gateway request ID"},status_code=400)
+        if inspect not in ("","1") or (inspect and not request_id):
+            return JSONResponse({"detail":"Invalid request inspection"},status_code=400)
         if request_id and not re.fullmatch(r"[a-f0-9-]{36}",request_id):
             return JSONResponse({"detail":"Invalid origin request ID"},status_code=400)
         try:
             upstream=await request.app.state.http.get(API+"/internal/admin/observations",
-                params={"request_id":request_id} if request_id else {},
-                headers={"authorization":"Bearer "+secret},timeout=20)
+                params={**({"request_id":request_id} if request_id else {}),
+                        **({"inspect":"1"} if inspect else {}),
+                        **({"payload":"1"} if payload else {}),
+                        **({"gateway_request_id":call_id} if call_id else {}),
+                        **({"requests":"1","offset":offset or "0"} if request_list else {}),
+                        **({"bundle":"1"} if bundle else {}),
+                        **({"from":start,"to":end} if start else {}),
+                        **({"scope":scope} if scope else {}),
+                        **({"account_id":account} if account else {})},
+                headers={"authorization":"Bearer "+secret,**({"x-dz-admin-subject":subject} if payload or request_list or bundle else {})},timeout=35 if bundle else 20)
         except httpx.HTTPError:
             return JSONResponse({"detail":"Observation service unavailable"},status_code=502)
         return Response(content=upstream.content,status_code=upstream.status_code,

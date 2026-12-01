@@ -520,6 +520,26 @@ async def request_telemetry(request_id: UUID, request: Request):
     return evidence
 
 
+@router.post("/requests/{request_id}/delivery")
+async def acknowledge_request_delivery(request_id: UUID, request: Request):
+    """Owner-bound, idempotent client receipt; never proves user saw the text.
+
+    Only a completed ledger response can be acknowledged. No new model call,
+    dispatch, cancellation, or modification of the recorded agent outcome.
+    """
+    user=await _owner(request,changing=True)
+    async with _conversation_db() as db:
+        received=await db.fetchval("""UPDATE dz_first_party_chat_requests SET
+            response=jsonb_set(response,'{delivery_ack}',
+                COALESCE(response->'delivery_ack',
+                    jsonb_build_object('server_observed_at',now(),'kind','client_received')),true)
+            WHERE owner_id=$1 AND request_id=$2 AND status='completed'
+            RETURNING response->'delivery_ack'""",user,request_id)
+    if received is None:
+        raise HTTPException(404,"Completed request not found")
+    return {"acknowledged":True,"delivery":json.loads(received) if isinstance(received,str) else received}
+
+
 @router.post("/requests/{request_id}/cancel")
 async def cancel_request(request_id: UUID, request: Request):
     user = await _owner(request, changing=True)
@@ -703,6 +723,18 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
                 return saved["response"]
             raise HTTPException(409, detail={"message": "Request already accepted; check request status before sending again",
                                             "code": "REQUEST_ALREADY_ACCEPTED", **saved})
+    # Capture an accepted original prompt before runtime admission and tool
+    # setup. Dedicated debug owners only; later snapshots may enrich it.
+    from usage_ledger import ledger as initial_debug_ledger, debug_owner_enabled
+    if debug_owner_enabled(user) and initial_debug_ledger.encryption_key is not None:
+        try:
+            async with asyncio.timeout(3):
+                await initial_debug_ledger.save_debug_snapshot(owner=user,request_id=request_id,
+                    snapshot={"events":[{"kind":"original_request","data":{"message":payload.message,
+                        "modality":payload.interaction_modality,
+                        "attachment_ids":[str(x) for x in payload.attachment_ids]}}],"truncated":False})
+        except Exception:
+            pass
     progress = getattr(emit, "progress", None)
     if isinstance(progress, ExecutionProgress):
         progress.begin()
@@ -715,9 +747,17 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
         else:
             result = await (_execute_chat(payload, request, user, conversation_id, emit) if emit is not None else _execute_chat(payload, request, user, conversation_id))
         result["request_id"] = str(request_id)
+        # Distinguish server-observed transport from an unverified device type.
+        # No user agent, IP, session credential or client-claimed identity.
+        result["request_origin"] = {
+            "surface":"first_party_personal",
+            "modality":payload.interaction_modality,
+            "transport":"sse" if isinstance(progress,ExecutionProgress) else "direct",
+            "client_delivery":"unconfirmed"}
         if isinstance(progress, ExecutionProgress):
             await progress.stop()
             result["progress_events"] = progress.events
+            result["progress_event_count"] = progress.sequence
         async with _conversation_db() as db:
             await db.execute(
                 """UPDATE dz_first_party_chat_requests SET status='completed',
@@ -1043,7 +1083,22 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         try:
             from .adaptive_routing import routed_model
             from .run_telemetry import RunTelemetry
-            run_telemetry=RunTelemetry()
+            from usage_ledger import ledger as debug_ledger, debug_owner_enabled
+            capture_debug=payload.request_id is not None and debug_owner_enabled(user) and debug_ledger.encryption_key is not None
+            run_telemetry=RunTelemetry(capture_debug=capture_debug)
+            run_telemetry.debug_event("original_request",{
+                "message":payload.message,"modality":payload.interaction_modality,
+                "attachment_ids":[str(x) for x in payload.attachment_ids],
+                "automatic_tools":payload.automatic_tools,"allow_computer":payload.allow_computer,
+                "allow_media":payload.allow_media,"allow_durable":payload.allow_durable})
+            if capture_debug:
+                # Initial snapshot survives later exceptions before model execution.
+                try:
+                    async with asyncio.timeout(3):
+                        await debug_ledger.save_debug_snapshot(owner=user,request_id=payload.request_id,
+                            snapshot=run_telemetry.debug_snapshot())
+                except Exception:
+                    pass
             workflow_tools=[]
             origin_budget=None
             if payload.allow_durable:
@@ -1067,6 +1122,12 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 model_factory=model_client,has_tools=bool(tools or payload.allow_computer or payload.allow_media or payload.allow_durable),
                 has_attachments=bool(payload.attachment_ids),durable=payload.allow_durable,
                 parent_job_id=str(origin_budget[0]) if origin_budget else None)
+            run_telemetry.debug_event("routing",{
+                "tier":routing.tier if routing else "default",
+                "selected_model":routing.model if routing else getattr(selected_model,"model_name",None),
+                "reason":routing.reason if routing else "routing_disabled",
+                "decision_shadow":({"route":decision.route,"reason":decision.reason,"applied":False}
+                                   if decision else None)})
             memory_tools=[]
             if (authority is None and getattr(request.app.state,"personal_memory_ready",False)
                     and os.getenv("DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED", "1") == "1"):
@@ -1117,6 +1178,15 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                    WHERE id=$1 AND owner_id=$2""", conversation_id, user,
             )
         finally:
+            # Preserve observed tool activity on exceptions too. Never expose
+            # debug data in public chat response/checkpoint or progress events.
+            if locals().get("capture_debug",False):
+                try:
+                    async with asyncio.timeout(4):
+                        await debug_ledger.save_debug_snapshot(owner=user,request_id=payload.request_id,
+                            snapshot=run_telemetry.debug_snapshot())
+                except Exception:
+                    pass
             modality_context.reset(modality_token)
             origin_context.reset(origin_token)
             try:

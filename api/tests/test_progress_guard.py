@@ -510,3 +510,123 @@ def test_production_graph_budget_accounts_for_middleware_and_keeps_model_bound(m
     assert stop_reason(state,stress_mode=False,production=True)=="step_budget_exhausted"
     monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","staging")
     assert graph_superstep_limit()==128
+
+
+def test_callback_spans_preserve_parent_and_timestamps_without_payloads():
+    from agent_platform.run_telemetry import RunTelemetry
+    from langchain_core.messages import ToolMessage
+    t=RunTelemetry()
+    t.on_chain_start({},{"private":"secret"},run_id="parent")
+    t.on_tool_start({"name":"web_search"},"secret query",run_id="child",parent_run_id="parent")
+    t.on_tool_end(ToolMessage(name="web_search",tool_call_id="x",content="private result"),run_id="child")
+    t.on_chain_end({"private":"result"},run_id="parent")
+    report=t.snapshot(status="completed")
+    parent,child=report["spans"]
+    assert child["parent_span_id"]==parent["span_id"]
+    assert child["name"]=="web_search" and child["started_at"]<=child["ended_at"]
+    assert report["callback_observation_complete"] and not report["span_snapshot_truncated"]
+    assert "secret" not in str(report) and "private" not in str(report)
+
+
+def test_protected_debug_projection_redacts_credentials_private_reasoning_and_bounds():
+    from usage_ledger import debug_projection
+    raw={"messages":[{"role":"system","content":"system context"},
+         {"role":"user","content":"a debug prompt"}],
+         "tool":{"access_token":"private-token","content":"Bearer secret-secret-secret"},
+         "choices":[{"message":{"content":"answer","reasoning_details":[{"text":"hidden"}]}}],
+         "reasoning":{"effort":"low"}}
+    result=debug_projection(raw)
+    assert result["data"]["messages"][1]["content"]=="a debug prompt"
+    assert result["data"]["reasoning"]=={"effort":"low"}
+    assert result["redacted"] and "private-token" not in str(result) and "hidden" not in str(result)
+    assert debug_projection("x"*100,max_text=10)["truncated"]
+
+def test_debug_tool_capture_is_opt_in_and_keeps_span_relationships():
+    from agent_platform.run_telemetry import RunTelemetry
+    from langchain_core.messages import ToolMessage
+    for enabled in (False,True):
+        trace=RunTelemetry(capture_debug=enabled)
+        trace.on_tool_start({"name":"web_search"},'{"query":"test"}',run_id="test")
+        trace.on_tool_end(ToolMessage(name="web_search",tool_call_id="id",content="result"),run_id="test")
+        events=trace.debug_snapshot()["events"]
+        if not enabled:
+            assert events==[]
+        else:
+            assert [x["kind"] for x in events]==["tool_input","tool_output"]
+            assert events[0]["span_id"]==events[1]["span_id"]
+            assert events[0]["data"]["arguments"]["query"]=="test"
+            assert "result" in str(events[1])
+
+def test_escrow_decryption_authenticates_binding_and_debug_owner(monkeypatch):
+    from usage_ledger import UsageLedger,debug_owner_enabled
+    ledger=UsageLedger()
+    ledger.encryption_key=b"x"*32
+    encrypted=ledger.encrypt({"test":"value"},{"content":"answer"},"receipt")
+    assert ledger._decrypt(encrypted,"receipt")["request"]=={"test":"value"}
+    assert ledger._decrypt(encrypted,"other") is None
+    monkeypatch.setenv("DRAGONZPYDER_DEBUG_TRACE_OWNERS","fixture-owner")
+    assert debug_owner_enabled("fixture-owner")
+    assert not debug_owner_enabled("other-owner")
+
+
+def test_debug_projection_omits_private_reasoning_markup():
+    from usage_ledger import debug_projection
+    value=debug_projection({"content":"<think>private reasoning here</think>visible answer"})
+    assert value["redacted"] and "private reasoning here" not in str(value)
+    assert "visible answer" in value["data"]["content"]
+
+def test_protected_snapshot_query_is_scoped_to_exact_owner_and_receipt(monkeypatch):
+    import asyncio
+    from contextlib import asynccontextmanager
+    from uuid import uuid4
+    from usage_ledger import UsageLedger
+    from agent_platform.inference_telemetry import origin_key
+    origin,receipt=uuid4(),uuid4()
+    monkeypatch.setenv("DRAGONZPYDER_DEBUG_TRACE_OWNERS","fixture-a,fixture-b")
+    ledger=UsageLedger()
+    ledger.encryption_key=b"x"*32
+    encrypted=ledger.encrypt({"model":"fixture"},{"content":"answer"},str(receipt))
+    class Conn:
+        async def fetchval(self,query,*args):
+            assert "origin_key=$1" in query and "origin_request_id=$2" in query and "request_id=$3" in query
+            assert "24 hours" in query
+            return encrypted if args==(origin_key("fixture-a",origin),origin,receipt) else None
+    class Pool:
+        @asynccontextmanager
+        async def acquire(self):
+            yield Conn()
+    ledger.pool=Pool()
+    result=asyncio.run(ledger.reveal_debug(owner="fixture-a",request_id=origin,gateway_request_id=receipt))
+    assert result["state"]=="available" and result["payload"]["data"]["request"]["model"]=="fixture"
+    assert asyncio.run(ledger.reveal_debug(owner="fixture-b",request_id=origin,gateway_request_id=receipt))["state"]=="not_captured_or_expired"
+    assert asyncio.run(ledger.reveal_debug(owner="unlisted",request_id=origin,gateway_request_id=receipt))["state"]=="not_enabled"
+
+
+def test_known_graph_middleware_labels_steps_and_private_state_shape():
+    from agent_platform.run_telemetry import RunTelemetry
+    t=RunTelemetry(capture_debug=True)
+    t.on_chain_start({},{"messages":["private content"],"credential":"never-export"},
+        run_id="parent",name="ToolCallLimitMiddleware[task].after_model",metadata={"langgraph_step":6})
+    t.on_chain_end({"todos":[]},run_id="parent")
+    report=t.snapshot(status="completed")
+    assert report["spans"][0]["name"]=="ToolCallLimitMiddleware[task].after_model"
+    assert report["spans"][0]["graph_step"]==6
+    events=t.debug_snapshot()["events"]
+    assert events[0]["data"]["messages_count"]==1
+    assert "private content" not in str(events) and "never-export" not in str(events)
+    t.on_chain_start({}, {},run_id="other",name="customer-secret")
+    t.on_chain_end({},run_id="other")
+    assert t.snapshot(status="completed")["spans"][-1]["name"]=="chain"
+
+def test_model_span_records_observable_finish_reason_and_generation_join():
+    from types import SimpleNamespace
+    from langchain_core.messages import AIMessage
+    from agent_platform.run_telemetry import RunTelemetry
+    t=RunTelemetry()
+    t.on_chat_model_start({},[],run_id="m",metadata={"langgraph_step":5})
+    message=AIMessage(content="partial answer",response_metadata={"finish_reason":"length","id":"gen-test"},
+        usage_metadata={"input_tokens":100,"output_tokens":10,"total_tokens":110})
+    t.on_llm_end(SimpleNamespace(generations=[[SimpleNamespace(message=message)]]),run_id="m")
+    span=t.snapshot(status="completed")["spans"][0]
+    assert span["finish_reason"]=="length" and span["provider_generation_id"]=="gen-test"
+    assert span["graph_step"]==5 and span["requested_tool_count"]==0
