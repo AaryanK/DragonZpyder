@@ -723,6 +723,18 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
                 return saved["response"]
             raise HTTPException(409, detail={"message": "Request already accepted; check request status before sending again",
                                             "code": "REQUEST_ALREADY_ACCEPTED", **saved})
+    # Capture an accepted original prompt before runtime admission and tool
+    # setup. Dedicated debug owners only; later snapshots may enrich it.
+    from usage_ledger import ledger as initial_debug_ledger, debug_owner_enabled
+    if debug_owner_enabled(user) and initial_debug_ledger.encryption_key is not None:
+        try:
+            async with asyncio.timeout(3):
+                await initial_debug_ledger.save_debug_snapshot(owner=user,request_id=request_id,
+                    snapshot={"events":[{"kind":"original_request","data":{"message":payload.message,
+                        "modality":payload.interaction_modality,
+                        "attachment_ids":[str(x) for x in payload.attachment_ids]}}],"truncated":False})
+        except Exception:
+            pass
     progress = getattr(emit, "progress", None)
     if isinstance(progress, ExecutionProgress):
         progress.begin()

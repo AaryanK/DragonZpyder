@@ -393,26 +393,27 @@ function RequestInspection({id,detail,error,busy,onClose,onReload}){
 }
 // A dataset record is an original prompt/request, with its nested inference
 // receipts and execution chain. Selection never uses gateway receipt IDs.
-function RequestDatasetExport({rows,lab=false}){
+function RequestDatasetExport({rows,lab=false,interval=null}){
   const [selection,setSelection]=useState(()=>new Set()),[filter,setFilter]=useState("all"),[busy,setBusy]=useState(false),[notice,setNotice]=useState(""),[parts,setParts]=useState([]);
   const abortRef=React.useRef(null);
   useEffect(()=>()=>abortRef.current?.abort(),[]);
   const requestId=r=>r.requestId||r.request_id;
+  const selectionKey=r=>JSON.stringify([r.account_id||null,requestId(r)]);
   const filtered=rows.filter(r=>filter==="all"||(filter==="failures"?(r.verification?.verdict==="fail"||["error","blocked","uncertain","failed","incomplete"].includes(r.state||r.outcome||r.status)):(r.verification?.verdict==="pass"||(r.outcome==="completed"&&!lab))));
-  const chosen=rows.filter(r=>selection.has(requestId(r)));
-  const choose=values=>setSelection(new Set(values.map(requestId).filter(Boolean)));
+  const chosen=rows.filter(r=>selection.has(selectionKey(r)));
+  const choose=values=>setSelection(new Set(values.filter(requestId).map(selectionKey)));
   const toggle=(id,checked)=>setSelection(old=>{const next=new Set(old);if(checked)next.add(id);else next.delete(id);return next});
   function localRecord(row){
-    return {origin_request_id:requestId(row),test_case:lab?{...row,failureCategories:frontierFailure(row),traceComplete:false}:null,request_summary:lab?null:row};
+    return {origin_request_id:requestId(row),account_id:row.account_id||null,test_case:lab?{...row,failureCategories:frontierFailure(row),traceComplete:false}:null,request_summary:lab?null:row};
   }
   function downloadLocal(){
     if(!chosen.length)return;
     if(lab&&!window.confirm("Export selected test prompts and recorded results? Local JSON may contain sensitive fixture data and is not encrypted."))return;
-    downloadDiagnosticJson("dragonzpyder-selected-requests.json",{schema_version:1,exported_at:new Date().toISOString(),selected_count:chosen.length,coverage:"locally recorded request evidence; not full backend trace",requests:chosen.map(localRecord)});
+    downloadDiagnosticJson("dragonzpyder-selected-requests.json",{schema_version:1,exported_at:new Date().toISOString(),selected_count:chosen.length,interval,coverage:"locally recorded request evidence; not full backend trace",requests:chosen.map(localRecord)});
   }
   async function collect(){
     if(!chosen.length||busy||chosen.length>1000)return;
-    if(!window.confirm("Collect full available traces for "+chosen.length+" of your requests? This makes read-only diagnostic requests, not model calls. Protected data in local JSON is not encrypted."))return;
+    if(!window.confirm("Collect full available traces for "+chosen.length+" selected requests? This makes read-only diagnostic requests, not model calls. Other accounts are metadata-only. Protected data in local JSON is not encrypted."))return;
     abortRef.current?.abort();
     const ctrl=new AbortController();abortRef.current=ctrl;
     setBusy(true);setNotice("Collecting request chains…");setParts([]);
@@ -424,7 +425,7 @@ function RequestDatasetExport({rows,lab=false}){
     function sealPart(){
       if(!records.length)return;
       const part={schema_version:1,dataset_id:datasetId,part:++partNo,exported_at:new Date().toISOString(),
-        selected_request_count:snapshot.length,request_count:records.length,classification:"protected_debug_projection",
+        selected_request_count:snapshot.length,request_count:records.length,interval,classification:"protected_debug_projection",
         coverage:"available evidence only; missing/omitted records explicitly marked",requests:records};
       // Downloadable parts are retained as Blob objects, not huge rendered JSON.
       const blob=new Blob([JSON.stringify(part,null,2)+"\n"],{type:"application/json"});
@@ -436,7 +437,7 @@ function RequestDatasetExport({rows,lab=false}){
         const row=snapshot[cursor++],id=requestId(row);
         let backend;
         try{
-          const response=await fetch("/admin/api/observations?"+new URLSearchParams({request_id:id,bundle:"1"}),{credentials:"same-origin",cache:"no-store",signal:ctrl.signal});
+          const response=await fetch("/admin/api/observations?"+new URLSearchParams({request_id:id,bundle:"1",...(row.account_id?{account_id:row.account_id}:{})}),{credentials:"same-origin",cache:"no-store",signal:ctrl.signal});
           backend=response.ok?await response.json():{state:"http_error",http_status:response.status};
         }catch{backend={state:"retrieval_failed"}}
         if(ctrl.signal.aborted)return;
@@ -460,23 +461,43 @@ function RequestDatasetExport({rows,lab=false}){
     <div className="toolbar"><label>Filter <select disabled={busy} value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">All requests</option><option value="failures">Failures / incomplete</option><option value="passed">Passed / completed</option></select></label><button disabled={busy||!filtered.length} onClick={()=>choose(filtered)}>Select filtered ({filtered.length})</button><button disabled={busy||!rows.length} onClick={()=>choose(rows)}>Select all ({rows.length})</button><button disabled={busy||!chosen.length} onClick={()=>setSelection(new Set())}>Clear</button><strong>{chosen.length} selected</strong></div>
     <div className="toolbar"><button disabled={busy||!chosen.length} onClick={downloadLocal}>Download selected requests JSON</button><button disabled={busy||!chosen.length||chosen.length>1000} onClick={collect}>Collect selected full traces</button>{busy&&<button onClick={()=>{abortRef.current?.abort();abortRef.current=null;setBusy(false);setParts([]);setNotice("Collection cancelled.")}}>Cancel collection</button>}</div>
     {notice&&<p role="status">{notice}</p>}{parts.length>0&&<div className="toolbar">{parts.map(p=><button key={p.name} onClick={()=>savePart(p)}>Download part {p.name.match(/part-(\d+)/)?.[1]} ({p.count} requests)</button>)}<button disabled={busy} onClick={()=>setParts([])}>Clear collected files</button></div>}
-    <details><summary>Select individual requests ({filtered.length})</summary><div className="table-scroll" style={{maxHeight:"55vh"}}><table><thead><tr><th>Select</th><th>Request UUID</th><th>Prompt / case</th><th>Status</th><th>Verdict</th></tr></thead><tbody>{filtered.map(r=><tr key={requestId(r)}><td><input type="checkbox" aria-label={"Select request "+requestId(r)} checked={selection.has(requestId(r))} disabled={busy} onChange={e=>toggle(requestId(r),e.target.checked)}/></td><td>{requestId(r)}</td><td>{lab?(r.payload?.message||r.id):"Own request · "+r.created_at}</td><td>{r.state||r.outcome||r.status}</td><td>{r.verification?.verdict??"Unknown"}</td></tr>)}</tbody></table></div></details>
+    <details><summary>Select individual requests ({filtered.length})</summary><div className="table-scroll" style={{maxHeight:"55vh"}}><table><thead><tr><th>Select</th><th>Request UUID</th><th>Account ID</th><th>Prompt / case</th><th>Status</th><th>Verdict</th></tr></thead><tbody>{filtered.map(r=><tr key={selectionKey(r)}><td><input type="checkbox" aria-label={"Select request "+requestId(r)} checked={selection.has(selectionKey(r))} disabled={busy} onChange={e=>toggle(selectionKey(r),e.target.checked)}/></td><td>{requestId(r)}</td><td>{r.account_id||"Own test account"}</td><td>{lab?(r.payload?.message||r.id):r.created_at}</td><td>{r.state||r.outcome||r.status}</td><td>{r.verification?.verdict??"Unknown"}</td></tr>)}</tbody></table></div></details>
   </section>
 }
 function OwnRequestDataset(){
-  const [rows,setRows]=useState([]),[next,setNext]=useState(0),[busy,setBusy]=useState(false),[error,setError]=useState("");
+  const localTime=d=>new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);
+  const [start,setStart]=useState(()=>localTime(new Date(Date.now()-86400000)));
+  const [end,setEnd]=useState(()=>localTime(new Date(Date.now()+60000)));
+  const [scope,setScope]=useState("own"),[accountFilter,setAccountFilter]=useState("");
+  const [rows,setRows]=useState([]),[next,setNext]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(""),[loaded,setLoaded]=useState(null),[revision,setRevision]=useState(0);
+  const filtered=rows.filter(r=>!accountFilter.trim()||r.account_id===accountFilter.trim());
   async function load(offset){
     setBusy(true);setError("");
     try{
-      const r=await fetch("/admin/api/observations?"+new URLSearchParams({requests:"1",offset:String(offset)}),{credentials:"same-origin",cache:"no-store"});
+      const from=new Date(start),to=new Date(end);
+      if(!Number.isFinite(+from)||!Number.isFinite(+to)||to<=from||to-from>31*86400000)throw Error("Choose a valid interval of at most 31 days");
+      const interval={from:from.toISOString(),to:to.toISOString(),scope};
+      const query=offset?loaded:interval;
+      if(!query)throw Error("Load an interval first");
+      const r=await fetch("/admin/api/observations?"+new URLSearchParams({requests:"1",offset:String(offset),...query}),{credentials:"same-origin",cache:"no-store"});
       if(!r.ok)throw Error("Request list HTTP "+r.status);
       const data=await r.json();
       if(data.state!=="available")throw Error("Request ledger unavailable");
-      setRows(old=>offset?Array.from(new Map([...old,...data.requests].map(x=>[x.request_id,x])).values()):data.requests);
+      setRows(old=>offset?Array.from(new Map([...old,...data.requests].map(x=>[JSON.stringify([x.account_id,x.request_id]),x])).values()):data.requests);
       setNext(data.next_offset);
+      if(!offset){setLoaded(interval);setRevision(x=>x+1);setAccountFilter("");}
     }catch(e){setError(e.message)}finally{setBusy(false)}
   }
-  return <><section className="table-box"><h2>Your original requests</h2><p>Read the native administrator account's request ledger, including requests with no inference receipt. No customer prompts are listed.</p><div className="toolbar"><button disabled={busy} onClick={()=>load(0)}>Load latest 1,000 requests</button><button disabled={busy||!rows.length||next==null} onClick={()=>load(next)}>Load older requests</button></div>{error&&<p role="alert">{error}</p>}</section>{rows.length>0&&<RequestDatasetExport rows={rows}/>}</>
+  return <><section className="table-box"><h2>Requests by time interval</h2><p>Filter by server acceptance timestamp. Includes requests without inference receipts. Times are entered in your browser's local timezone and converted to UTC. End is exclusive. All-account view includes account IDs and redacted metadata; protected payloads are available only for your enabled debug account.</p>
+    <form className="toolbar" onSubmit={e=>{e.preventDefault();load(0)}}>
+      <label>From <input type="datetime-local" required value={start} onChange={e=>setStart(e.target.value)} disabled={busy}/></label>
+      <label>To <input type="datetime-local" required value={end} onChange={e=>setEnd(e.target.value)} disabled={busy}/></label>
+      <label>Account scope <select value={scope} onChange={e=>setScope(e.target.value)} disabled={busy}><option value="own">My account</option><option value="all_metadata">All accounts (metadata)</option></select></label>
+      <button disabled={busy}>Find requests</button>
+      <button type="button" disabled={busy||next==null||next>20000} onClick={()=>load(next)}>Load next 1,000</button>
+    </form>
+    {loaded&&<><p>Loaded interval: {loaded.from} ≤ accepted at &lt; {loaded.to} · {rows.length} returned{next!=null?" · more records available":""}{next>20000?" · refine time interval to continue":""}</p><label>Filter by exact account ID <input value={accountFilter} onChange={e=>setAccountFilter(e.target.value)} placeholder="All returned accounts"/></label></>}
+    {error&&<p role="alert">{error}</p>}</section>{loaded&&<RequestDatasetExport key={revision} rows={filtered} interval={loaded}/>}</>
 }
 function ObservationPanel(){
   const [id,setId]=useState(""),[data,setData]=useState(null),[error,setError]=useState(""),[busy,setBusy]=useState(false);

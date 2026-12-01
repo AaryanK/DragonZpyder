@@ -507,7 +507,7 @@ async def admin_request_inspection(origin_id, *, owner=None):
     ack=decoded("delivery_ack",{})
     ack=ack if isinstance(ack,dict) and ack.get("kind")=="client_received" else {}
     return {"request_id":str(origin_id),"ledger_state":"available",
-            "request":{"conversation_id":str(row["conversation_id"]),
+            "request":{"account_id":str(row["owner_id"]),"conversation_id":str(row["conversation_id"]),
                 "status":row["status"],"accepted_at":row["created_at"].isoformat(),
                 "ledger_updated_at":row["updated_at"].isoformat(),
                 "cancel_requested":bool(row["cancel_requested"]),
@@ -524,34 +524,57 @@ async def admin_request_inspection(origin_id, *, owner=None):
             "coverage_note":"Server ledger, bounded callback spans and gateway receipts. Client acknowledgment confirms receipt, not human reading or pixel-level rendering; distributed coverage remains incomplete."}
 
 
-async def admin_own_request_list(subject, offset):
-    """List the verified native administrator's own ledger records, even if
-    no inference was ever dispatched. No customer prompt content is returned."""
+def request_dataset_window(start, end):
+    """UTC-aware half-open admission interval; no naive datetimes."""
+    from datetime import datetime,timedelta,timezone
+    if not start and not end:
+        return None,None
+    if not start or not end or len(start)>40 or len(end)>40:
+        raise ValueError("Both interval bounds required")
+    lo,hi=(datetime.fromisoformat(v.replace("Z","+00:00")) for v in (start,end))
+    if lo.tzinfo is None or hi.tzinfo is None or not timedelta(0)<hi-lo<=timedelta(days=31):
+        raise ValueError("Invalid interval")
+    return lo.astimezone(timezone.utc),hi.astimezone(timezone.utc)
+
+
+async def admin_own_request_list(subject, offset, *, start=None, end=None, all_accounts=False):
+    """List accepted ledger records, including requests with no inference.
+    Cross-account listings contain metadata and canonical account IDs only."""
     from agent_platform.first_party_chat import _conversation_db
     try:
         async with asyncio.timeout(8):
             async with _conversation_db() as db:
                 async with db.transaction(readonly=True):
-                    rows=await db.fetch("""SELECT request_id,status,created_at,updated_at,
+                    rows=await db.fetch("""SELECT owner_id AS account_id,request_id,status,created_at,updated_at,
                         response->>'status' AS outcome,response->>'model_route' AS model_route,
                         response->>'termination_reason' AS termination_reason
-                        FROM dz_first_party_chat_requests WHERE owner_id=$1
-                        ORDER BY created_at DESC,request_id DESC LIMIT 1001 OFFSET $2""",subject,offset)
-        return {"state":"available","requests":[{**dict(r),"request_id":str(r["request_id"]),
+                        FROM dz_first_party_chat_requests
+                        WHERE ($1::text IS NULL OR owner_id=$1)
+                        AND ($3::timestamptz IS NULL OR created_at >= $3)
+                        AND ($4::timestamptz IS NULL OR created_at < $4)
+                        ORDER BY created_at DESC,request_id DESC,owner_id DESC LIMIT 1001 OFFSET $2""",
+                        None if all_accounts else subject,offset,start,end)
+        return {"state":"available","scope":"all_metadata" if all_accounts else "own",
+            "interval":{"start":start.isoformat() if start else None,"end":end.isoformat() if end else None},
+            "requests":[{**dict(r),"account_id":str(r["account_id"]),"request_id":str(r["request_id"]),
             "created_at":r["created_at"].isoformat(),"updated_at":r["updated_at"].isoformat()}
             for r in rows[:1000]],"next_offset":offset+1000 if len(rows)>1000 else None}
     except Exception:
         return {"state":"unavailable","requests":[],"next_offset":None}
 
 
-async def admin_own_request_bundle(subject, origin_id):
+async def admin_own_request_bundle(subject, origin_id, *, account_id=None):
     """One owner-bound request, not an individual inference. Preserve missing
     data and use existing separately audited, expiring protected reveal."""
     from usage_ledger import debug_owner_enabled
-    detail=await admin_request_inspection(origin_id,owner=subject)
-    result={"origin_request_id":str(origin_id),"trace":detail,
+    owner=account_id or subject
+    detail=await admin_request_inspection(origin_id,owner=owner)
+    result={"origin_request_id":str(origin_id),"account_id":owner,"trace":detail,
             "protected":{"state":"not_enabled","snapshot":None,"inferences":[]}}
     if detail.get("ledger_state")!="available":
+        return result
+    if owner!=subject:
+        result["protected"]["state"]="other_account_metadata_only"
         return result
     if not debug_owner_enabled(subject):
         return result
@@ -567,6 +590,18 @@ async def admin_own_request_bundle(subject, origin_id):
             snapshot=await ledger.reveal_debug(owner=subject,request_id=origin_id)
             protected["snapshot"]=snapshot
             remaining-=len(json.dumps(snapshot,ensure_ascii=False).encode())
+            # Final persisted assistant message can differ from the last model
+            # output after verification. Same owner, opt-in and recent window.
+            from agent_platform.first_party_chat import _conversation_db
+            from usage_ledger import debug_projection
+            async with _conversation_db() as db:
+                async with db.transaction(readonly=True):
+                    final=await db.fetchrow("""SELECT response->>'message' AS message,
+                        response->>'status' AS outcome,response->>'termination_reason' AS termination_reason
+                        FROM dz_first_party_chat_requests WHERE owner_id=$1 AND request_id=$2
+                        AND status='completed' AND updated_at>=now()-interval '24 hours'""",subject,origin_id)
+            protected["final_response"]={"state":"available","payload":debug_projection(dict(final))} if final else {"state":"not_captured_or_expired"}
+            remaining-=len(json.dumps(protected["final_response"],ensure_ascii=False).encode())
             for receipt in receipts[:100]:
                 call_id=receipt.get("request_id")
                 if remaining<=0:
@@ -839,9 +874,23 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
                 raw_offset=request.query_params.get("offset","0")
                 if not raw_offset.isascii() or not raw_offset.isdigit() or len(raw_offset)>5 or int(raw_offset)>20000:
                     return denied(400,"Invalid request list offset")
-                value=await admin_own_request_list(subject,int(raw_offset))
+                scope=request.query_params.get("scope","own")
+                if scope not in ("own","all_metadata") or request.query_params.get("account_id"):
+                    return denied(400,"Invalid request dataset scope")
+                try:
+                    start,end=request_dataset_window(request.query_params.get("from",""),request.query_params.get("to",""))
+                except (ValueError,OverflowError):
+                    return denied(400,"Invalid request interval (maximum 31 days)")
+                if scope=="all_metadata" and start is None:
+                    return denied(400,"Date interval required for all accounts")
+                value=await admin_own_request_list(subject,int(raw_offset),start=start,end=end,all_accounts=scope=="all_metadata")
             elif bundle=="1" and request_list is None and origin_id is not None:
-                value=await admin_own_request_bundle(subject,origin_id)
+                account=request.query_params.get("account_id")
+                if account is not None and (not 1<=len(account)<=160 or any(ord(ch)<32 or ord(ch)==127 for ch in account)):
+                    return denied(400,"Invalid account ID")
+                if any(request.query_params.get(k) is not None for k in ("from","to","scope","offset")):
+                    return denied(400,"Invalid request bundle selector")
+                value=await admin_own_request_bundle(subject,origin_id,account_id=account)
             else:
                 return denied(400,"Invalid request dataset selector")
             return JSONResponse(value,headers={"cache-control":"no-store","pragma":"no-cache"})

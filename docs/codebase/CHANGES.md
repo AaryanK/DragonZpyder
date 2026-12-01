@@ -1249,3 +1249,12 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `web/main.py`: Forward validated own-request list and bundle selectors only through native administrator identity and existing private token. Reject mixed or malformed selectors. CI pending.
 - `web/frontend/src/admin.jsx`: Add original-request selection in Inference calls and Testing Lab, all/filtered/individual request selections, local JSON and full trace collection (up to 1,000 original prompts, three concurrent reads). Split into numbered JSON parts with 100 records or approximate 20 MiB target, retain per-request fixture and backend evidence, mark missing data. No execution or paid testing; browser acceptance pending.
 - `web/tests/test_admin_protection.py`: Test own-request list and bundle proxy native owner binding and invalid selectors. CI pending.
+
+
+## 2026-12-01 — Phase 0 time-range request datasets
+
+- `api/main.py`: Validate timezone-aware half-open admission intervals up to 31 days; list own or all-account metadata with canonical account ID and composite request identity. Correlate bundles by owner and request; other accounts receive metadata only, own opt-in recent final persisted answer is projected separately from model output. CI pending.
+- `web/main.py`: Forward bounded interval, scope and account selectors only through verified native admin proxy; reject mixed selectors. CI pending.
+- `web/frontend/src/admin.jsx`: Date/time range in local timezone converted to UTC; account scope/filter, pagination, composite account/request selection, interval metadata in exports. Existing 1,000-request collection bound. CI pending.
+- `api/agent_platform/first_party_chat.py`: Best-effort encrypted initial original-prompt snapshot after ledger acceptance and before runtime execution for opted-in debug owners. CI pending.
+- `web/tests/test_admin_protection.py`: Verify native admin interval and account selector forwarding, require interval for cross-account listing. CI pending.

@@ -1000,11 +1000,17 @@ async def admin_route(request: Request):
         request_list=params.get("requests","")
         bundle=params.get("bundle","")
         offset=params.get("offset","")
-        if request_list or bundle or offset:
+        start=params.get("from","")
+        end=params.get("to","")
+        scope=params.get("scope","")
+        account=params.get("account_id","")
+        if request_list or bundle or offset or start or end or scope or account:
             if not subject:
                 return JSONResponse({"detail":"Native administrator session required"},status_code=403)
             if payload or inspect or call_id or (request_list=="1" and (bundle or request_id)) or (bundle=="1" and (request_list or offset or not request_id)) or (request_list!="1" and bundle!="1"):
                 return JSONResponse({"detail":"Invalid request dataset selector"},status_code=400)
+            if (request_list and account) or (bundle and (start or end or scope)) or bool(start)!=bool(end) or len(start)>40 or len(end)>40 or scope not in ("","own","all_metadata") or (scope=="all_metadata" and not start) or len(account)>160 or any(ord(ch)<32 or ord(ch)==127 for ch in account):
+                return JSONResponse({"detail":"Invalid request dataset interval or scope"},status_code=400)
             if offset and (not offset.isascii() or not offset.isdigit() or len(offset)>5 or int(offset)>20000):
                 return JSONResponse({"detail":"Invalid request list offset"},status_code=400)
         if payload not in ("","1") or (payload and not request_id) or (call_id and not payload):
@@ -1024,7 +1030,10 @@ async def admin_route(request: Request):
                         **({"payload":"1"} if payload else {}),
                         **({"gateway_request_id":call_id} if call_id else {}),
                         **({"requests":"1","offset":offset or "0"} if request_list else {}),
-                        **({"bundle":"1"} if bundle else {})},
+                        **({"bundle":"1"} if bundle else {}),
+                        **({"from":start,"to":end} if start else {}),
+                        **({"scope":scope} if scope else {}),
+                        **({"account_id":account} if account else {})},
                 headers={"authorization":"Bearer "+secret,**({"x-dz-admin-subject":subject} if payload or request_list or bundle else {})},timeout=35 if bundle else 20)
         except httpx.HTTPError:
             return JSONResponse({"detail":"Observation service unavailable"},status_code=502)
