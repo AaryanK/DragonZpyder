@@ -331,13 +331,13 @@ class McpRunCatalog:
                 raise ValueError("Read policy exceeds signed MCP grant")
             self._entries[grant.provider_id] = entry
 
-    def search(self, query: str, *, limit: int = 10) -> list[dict]:
+    def search(self, query: str, *, limit: int = 10, alternatives=()) -> list[dict]:
         if not isinstance(query, str) or not 1 <= len(query.strip()) <= 300:
             raise ValueError("Provide a bounded MCP search query")
         if type(limit) is not int or not 1 <= limit <= 20:
             raise ValueError("Invalid MCP search limit")
         from .tool_relevance import rank_candidates
-        ranked = rank_candidates(query, self.relevance_entries())
+        ranked = rank_candidates(query, self.relevance_entries(), alternatives=alternatives)
         return [{"provider_id": item.provider_id, "tool_name": item.tool_name}
                 for item in ranked[:limit]]
 
@@ -435,9 +435,16 @@ def catalog_tools(catalog: McpRunCatalog) -> list:
     from langchain_core.tools import ToolException, tool
 
     @tool("search_tools")
-    def search_tools(query: str, limit: int = 10) -> list[dict]:
-        """Search currently authorized MCP read tools by provider/name keywords."""
+    def search_tools(query: str, limit: int = 10, alternatives: list[str] | None = None) -> list[dict]:
+        """Search authorized MCP reads by purpose and provider/name terms.
+        For indirect or non-English requests supply up to three short translated
+        or semantically equivalent tool-search phrases as alternatives. Do not
+        include credentials or personal record content. Results are identities,
+        not permission to invoke without the exact schema and authorization.
+        """
         try:
+            if alternatives:
+                return catalog.search(query, limit=limit, alternatives=alternatives)
             return catalog.search(query, limit=limit)
         except ValueError:
             raise ToolException("Invalid MCP search query or limit") from None

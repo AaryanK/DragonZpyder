@@ -215,31 +215,16 @@ def test_actual_langchain_artifact_failure_is_not_success():
         ))
 
 
-def test_normalized_ranker_handles_plural_camel_case_and_abstains_on_ambiguity():
-    from agent_platform.tool_relevance import rank_candidates, direct_candidates
+def test_normalized_ranker_returns_search_candidates_not_intent_decisions():
+    from agent_platform.tool_relevance import rank_candidates
     entries = [("archive", "Document storage", ["listDocuments", "workflow.list"]),
                ("calendar", "Calendar", ["listEvents"])]
     assert rank_candidates("show my workflows", entries)[0].tool_name == "workflow.list"
-    assert direct_candidates("list documents", entries)[0].tool_name == "listDocuments"
-    assert direct_candidates("delete documents", entries) == []
-    assert direct_candidates("hello there", entries) == []
-    assert direct_candidates("list workflows", [
-        ("one", "", ["workflow.list"]), ("two", "", ["workflow.list"])]) == []
+    assert rank_candidates("list documents", entries)[0].tool_name == "listDocuments"
+    # Retrieval does not infer whether a user is asking to mutate records.
+    # A returned identity does not grant a capability or execute a tool.
+    assert rank_candidates("delete documents", entries)[0].tool_name == "listDocuments"
 
-
-def test_direct_prefetch_does_not_execute_or_remove_lazy_fallback():
-    from agent_platform.mcp_managed_catalog import direct_read_tools
-
-    class Catalog(McpRunCatalog):
-        async def describe(self, provider_id, tool_name):
-            raise RuntimeError("synthetic unavailable")
-        async def invoke(self, *args, **kwargs):
-            raise AssertionError("Prefetch must not execute")
-
-    catalog = Catalog([entry("archive", "document.list")])
-    assert asyncio.run(direct_read_tools(catalog, "list documents")) == []
-    assert [t.name for t in catalog_tools(catalog)] == [
-        "search_tools","describe_tool","invoke_tool"]
 
 def test_ten_thousand_catalog_capabilities_lazy_discovery_and_invocation(sdk):
     from agent_platform.mcp_broker import UnionMcpCatalog
@@ -278,3 +263,23 @@ def test_union_rejects_ambiguous_provider_identity():
     with pytest.raises(ValueError, match="Conflicting MCP"):
         UnionMcpCatalog([McpRunCatalog([entry("archive")]),
                          McpRunCatalog([entry("archive")])])
+
+def test_unicode_terms_and_semantic_query_expansion_search_only_authorized_tools(sdk):
+    from agent_platform.tool_relevance import terms, rank_candidates
+    assert "ईमेल" in terms("मेरे ईमेल दिखाओ")
+    entries=[("mail","Correspondence",["listMessages"]),("calendar","Calendar",["listEvents"])]
+    assert rank_candidates("मेरे ईमेल दिखाओ",entries,alternatives=["list messages"])[0].tool_name=="listMessages"
+    catalog=McpRunCatalog([entry("mail","listMessages"),entry("calendar","listEvents")])
+    search=catalog_tools(catalog)[0]
+    hits=search.invoke({"query":"मेरे ईमेल दिखाओ","alternatives":["list messages"]})
+    assert hits[0]=={"provider_id":"mail","tool_name":"listMessages"}
+    assert all(r["tool_name"]!="delete" for r in hits)
+    assert sdk[0]==sdk[1]==[]
+    with pytest.raises(ValueError):
+        catalog.search("query",alternatives=["one"]*4)
+
+
+def test_unicode_provider_metadata_is_searchable():
+    from agent_platform.tool_relevance import rank_candidates
+    rows=[("archive","文档",["lookup"]),("calendar","予定",["listEvents"])]
+    assert rank_candidates("文档",rows)[0].provider_id=="archive"

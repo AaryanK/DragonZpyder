@@ -134,10 +134,12 @@ async def run_workspace(
             raise ValueError("Authorized Workspace capability set is empty")
         # Never mix Personal goals, Personal token tools or unscoped tools
         # into a delegated Operly business Workspace.
-        from .adaptive_routing import routed_model
-        model,route,route_middleware=routed_model(payload.prompt,model_factory=model_client,has_tools=True)
+        from .adaptive_routing import routed_model, classify_intent
+        semantic_intent=await classify_intent(payload.prompt,model_factory=model_client,has_tools=True)
+        model,route,route_middleware=routed_model(payload.prompt,model_factory=model_client,has_tools=True,semantic_intent=semantic_intent,semantic_attempted=True)
         agent = build_agent(model, checkpointer, delegated_tools=tools,
                                      product_surface="operly",
+                                     **({"initial_capability_queries":tuple(semantic_intent.get("capability_queries",()))} if semantic_intent and semantic_intent.get("capability_queries") else {}),
                                      **({"routing_middleware":route_middleware} if route_middleware else {}))
     except (ValueError, RuntimeError, asyncio.TimeoutError) as error:
         logger.warning("workspace_bridge_failed stage=discovery type=%s", type(error).__name__)

@@ -247,7 +247,7 @@ def controlled_termination_reason(exc: Exception) -> str | None:
     }.get(name)
 
 
-def summarize_agent_result(result: dict) -> dict:
+def summarize_agent_result(result: dict, *, semantic_intent=None) -> dict:
     """Extract UI/evaluator-safe evidence without exposing model tool arguments."""
     messages = result.get("messages", []) if isinstance(result, dict) else []
     if not messages:
@@ -310,8 +310,8 @@ def summarize_agent_result(result: dict) -> dict:
     raw_todos = result.get("todos", [])
     todos = raw_todos[:30] if isinstance(raw_todos, list) else []
     from .execution_contract import execution_method_evidence, research_receipt
-    human = next((m for m in turn_messages if getattr(m,"type",None)=="human"),None)
-    methods = execution_method_evidence(getattr(human,"content",""), successful)
+    methods = execution_method_evidence(
+        semantic_intent["methods"] if semantic_intent is not None else None, successful)
     snippets, reads = set(), set()
     for message in turn_messages:
         if getattr(message,"type",None)=="tool":
@@ -405,9 +405,10 @@ class AgentRuntime:
         if not isinstance(prompt, str) or not 1 <= len(prompt.strip()) <= 12000:
             raise ValueError("Prompt must be 1–12000 characters")
         key = thread_key(service_id, thread_id)
-        from .adaptive_routing import routed_model
+        from .adaptive_routing import routed_model, classify_intent
+        semantic_intent=await classify_intent(prompt,model_factory=model_client,has_tools=False) if parent_job_id is None else None
         model,route,route_middleware=routed_model(prompt,model_factory=model_client,
-            has_tools=False,parent_job_id=parent_job_id,durable=parent_job_id is not None)
+            has_tools=False,parent_job_id=parent_job_id,durable=parent_job_id is not None,semantic_intent=semantic_intent,semantic_attempted=True)
         from .delegation_trace import DelegationTrace
         delegation_trace = DelegationTrace()
         from .run_telemetry import RunTelemetry
@@ -425,6 +426,7 @@ class AgentRuntime:
             agent = (
                 build_agent(model,self._checkpointer,
                     **({"parent_job_id":parent_job_id} if parent_job_id is not None else {}),
+                    **({"initial_capability_queries":tuple(semantic_intent.get("capability_queries",()))} if semantic_intent and semantic_intent.get("capability_queries") else {}),
                     **({"routing_middleware":route_middleware} if route_middleware else {}))
             )
         except Exception as exc:
@@ -483,7 +485,7 @@ class AgentRuntime:
                 state, termination_reason=reason
             )
         else:
-            report = summarize_agent_result(current)
+            report = summarize_agent_result(current, semantic_intent=semantic_intent)
         trace = delegation_trace.snapshot()
         report["execution_id"] = trace["execution_id"]
         report["model_route"] = route.tier if route else "default"

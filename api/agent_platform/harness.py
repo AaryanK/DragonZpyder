@@ -149,7 +149,6 @@ def specialist_specs(models: dict | None = None, search_tools=None) -> list[dict
             "tools": list(search_tools),
             "middleware": [
                 stop_repeating_specialist,
-                reject_unsupported_research,
                 ModelCallLimitMiddleware(run_limit=specialist_limit, exit_behavior="error"), bounded_finalization(specialist_limit),
                 ToolCallLimitMiddleware(
                     tool_name="web_search", run_limit=8 if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else 2, exit_behavior="continue"
@@ -198,7 +197,7 @@ def bounded_inference_recovery():
     return retry_provider_failure
 
 
-def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthetic_tools=None, delegated_tools=None, computer_run=None, computer_artifacts=None, artifact_tools=None, media_run=None, workflow_tools=None, memory_tools=None, routing_middleware=None, product_surface="dragonzpyder", interaction_modality="text"):
+def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthetic_tools=None, delegated_tools=None, computer_run=None, computer_artifacts=None, artifact_tools=None, media_run=None, workflow_tools=None, memory_tools=None, routing_middleware=None, product_surface="dragonzpyder", interaction_modality="text", requested_source_urls=(), initial_capability_queries=(), research_mode=None):
     """Compose real LangChain primitives without making a provider request."""
     virtual_state = StateBackend()
     # Explicit staging/test injection only. Never enable synthetic business tools
@@ -255,7 +254,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
     if allow_search:
         from .web_research import web_search, scoped_research_tools
         read_sources = os.getenv("DRAGONZPYDER_AGENT_WEB_FETCH_ENABLED") == "1"
-        search_tools = scoped_research_tools() if read_sources else [web_search]
+        search_tools = scoped_research_tools(requested_urls=requested_source_urls) if read_sources else [web_search]
         prompt += (
             "\nThe web_search tool retrieves limited source-attributed snippets, "
             "not full web pages. Use it to verify time-sensitive facts; cite exact "
@@ -269,7 +268,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         if read_sources:
             prompt += ("\nweb_search automatically reads up to five exact public sources and "
                        "returns source_reads with text, digest and failures. Use these "
-                       "before searching again. web_fetch returns more text from the same "
+                       "before searching again. For an explicitly requested URL, call web_fetch directly using the exact URL; it need not appear in search results. web_fetch also returns more text from the same "
                        "cached source. Cite only supported claims, mark unread or truncated "
                        "evidence, and synthesize once sufficient evidence is available. "
                        "Maximum eight distinct reads per graph; no repeated network fetches.")
@@ -494,7 +493,8 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         if any(getattr(t, "name", "") in FRAMEWORK_TOOLS for t in group):
             raise CapabilityHubError("Capability conflicts with a framework tool")
         hub.register(provider=provider, risk=risk, tools=group)
-    discovery, visibility = bind_capability_discovery(hub)
+    discovery, visibility = bind_capability_discovery(
+        hub, initial_queries=initial_capability_queries)
     # Only introduce the additional discovery schema when a larger tool surface
     # might require progressive binding; preserve small-run prompt/tool costs.
     if len(hub.tools()) + len(FRAMEWORK_TOOLS) >= 40:
@@ -530,7 +530,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             ),
             TodoListMiddleware(),
             stop_repeating_agent,
-            *([reject_unsupported_research] if allow_search else []),
+            *([reject_unsupported_research(research_mode)] if allow_search and research_mode=="synthesis" else []),
             compact_duplicate_research(),
             *([bounded_inference_recovery()] if routing_middleware is None and os.getenv("DRAGONZPYDER_AGENT_USE_GATEWAY") == "1" else []),
             *computer_failure_guard,

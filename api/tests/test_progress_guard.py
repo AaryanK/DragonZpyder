@@ -466,15 +466,16 @@ def test_callback_command_preserves_write_todos_receipt():
 def test_explicit_compute_contract_does_not_credit_quickjs():
     from langchain_core.messages import HumanMessage, AIMessage, ToolMessage
     from agent_platform.runtime import summarize_agent_result
-    from agent_platform.execution_contract import explicit_execution_requirements
     turn=[HumanMessage(content="Execute Python to calculate the sum"),
           ToolMessage(name="eval",tool_call_id="eval",content="42",status="success"),
           AIMessage(content="Python executed.")]
-    report=summarize_agent_result({"messages":turn})
+    report=summarize_agent_result({"messages":turn},semantic_intent={"methods":["python_execution"]})
     assert report["status"]=="incomplete"
     assert report["termination_reason"]=="execution_requirements_unmet"
     assert report["execution_methods"]["missing"]==["python_execution"]
-    assert explicit_execution_requirements("Explain how to execute Python")=={}
+    unknown=summarize_agent_result({"messages":turn})
+    assert unknown["execution_methods"]["requirements_known"] is False
+    assert unknown["objective_verified"] is False
 
 
 def test_web_error_envelope_and_duplicate_source_projection():
