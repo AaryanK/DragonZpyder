@@ -994,6 +994,15 @@ async def admin_route(request: Request):
     if request.url.path=="/admin/api/observations":
         request_id=params.get("request_id","")
         inspect=params.get("inspect","")
+        payload=params.get("payload","")
+        call_id=params.get("gateway_request_id","")
+        subject=getattr(request.state,"admin_subject",None)
+        if payload not in ("","1") or (payload and not request_id) or (call_id and not payload):
+            return JSONResponse({"detail":"Invalid protected inspection"},status_code=400)
+        if payload and not subject:
+            return JSONResponse({"detail":"Native administrator session required"},status_code=403)
+        if call_id and not re.fullmatch(r"[a-f0-9-]{36}",call_id):
+            return JSONResponse({"detail":"Invalid gateway request ID"},status_code=400)
         if inspect not in ("","1") or (inspect and not request_id):
             return JSONResponse({"detail":"Invalid request inspection"},status_code=400)
         if request_id and not re.fullmatch(r"[a-f0-9-]{36}",request_id):
@@ -1001,8 +1010,10 @@ async def admin_route(request: Request):
         try:
             upstream=await request.app.state.http.get(API+"/internal/admin/observations",
                 params={**({"request_id":request_id} if request_id else {}),
-                        **({"inspect":"1"} if inspect else {})},
-                headers={"authorization":"Bearer "+secret},timeout=20)
+                        **({"inspect":"1"} if inspect else {}),
+                        **({"payload":"1"} if payload else {}),
+                        **({"gateway_request_id":call_id} if call_id else {})},
+                headers={"authorization":"Bearer "+secret,**({"x-dz-admin-subject":subject} if payload else {})},timeout=20)
         except httpx.HTTPError:
             return JSONResponse({"detail":"Observation service unavailable"},status_code=502)
         return Response(content=upstream.content,status_code=upstream.status_code,

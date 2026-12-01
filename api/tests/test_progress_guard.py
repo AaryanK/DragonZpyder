@@ -526,3 +526,44 @@ def test_callback_spans_preserve_parent_and_timestamps_without_payloads():
     assert child["name"]=="web_search" and child["started_at"]<=child["ended_at"]
     assert report["callback_observation_complete"] and not report["span_snapshot_truncated"]
     assert "secret" not in str(report) and "private" not in str(report)
+
+
+def test_protected_debug_projection_redacts_credentials_private_reasoning_and_bounds():
+    from usage_ledger import debug_projection
+    raw={"messages":[{"role":"system","content":"system context"},
+         {"role":"user","content":"a debug prompt"}],
+         "tool":{"access_token":"private-token","content":"Bearer secret-secret-secret"},
+         "choices":[{"message":{"content":"answer","reasoning_details":[{"text":"hidden"}]}}],
+         "reasoning":{"effort":"low"}}
+    result=debug_projection(raw)
+    assert result["data"]["messages"][1]["content"]=="a debug prompt"
+    assert result["data"]["reasoning"]=={"effort":"low"}
+    assert result["redacted"] and "private-token" not in str(result) and "hidden" not in str(result)
+    assert debug_projection("x"*100,max_text=10)["truncated"]
+
+def test_debug_tool_capture_is_opt_in_and_keeps_span_relationships():
+    from agent_platform.run_telemetry import RunTelemetry
+    from langchain_core.messages import ToolMessage
+    for enabled in (False,True):
+        trace=RunTelemetry(capture_debug=enabled)
+        trace.on_tool_start({"name":"web_search"},'{"query":"test"}',run_id="test")
+        trace.on_tool_end(ToolMessage(name="web_search",tool_call_id="id",content="result"),run_id="test")
+        events=trace.debug_snapshot()["events"]
+        if not enabled:
+            assert events==[]
+        else:
+            assert [x["kind"] for x in events]==["tool_input","tool_output"]
+            assert events[0]["span_id"]==events[1]["span_id"]
+            assert events[0]["data"]["arguments"]["query"]=="test"
+            assert "result" in str(events[1])
+
+def test_escrow_decryption_authenticates_binding_and_debug_owner(monkeypatch):
+    from usage_ledger import UsageLedger,debug_owner_enabled
+    ledger=UsageLedger()
+    ledger.encryption_key=b"x"*32
+    encrypted=ledger.encrypt({"test":"value"},{"content":"answer"},"receipt")
+    assert ledger._decrypt(encrypted,"receipt")["request"]=={"test":"value"}
+    assert ledger._decrypt(encrypted,"other") is None
+    monkeypatch.setenv("DRAGONZPYDER_DEBUG_TRACE_OWNERS","fixture-owner")
+    assert debug_owner_enabled("fixture-owner")
+    assert not debug_owner_enabled("other-owner")

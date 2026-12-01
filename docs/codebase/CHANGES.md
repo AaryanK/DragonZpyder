@@ -1207,3 +1207,15 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `web/frontend/src/admin.jsx`: Add clickable origin UUIDs and inline request inspector with timestamp timeline, parent references, receipt details, refresh and redacted JSON export. CI/live verification pending.
 - `api/tests/test_progress_guard.py`: Test callback parent links, timestamps and privacy-preserving projection. CI/live verification pending.
 - `web/tests/test_admin_protection.py`: Test admin-only inspection proxy, bounded filters and secret exclusion. CI/live verification pending.
+
+
+## 2026-11-30 — Phase 0 protected request diagnostics
+
+- `api/usage_ledger.py`: Reuse encrypted inference escrow and add bounded owner-opt-in request snapshots with authenticated decryption, credential/private reasoning projection, 24-hour reveal window and explicit missing state; snapshot cleanup on subsequent writes. CI/live verification pending.
+- `api/agent_platform/run_telemetry.py`: Capture protected tool inputs/results, error type and opaque span links only when enabled; preserve normal redacted telemetry. CI/live verification pending.
+- `api/agent_platform/first_party_chat.py`: Capture original objective, attachment IDs, routing decision and tool callbacks to encrypted debug snapshots; initial and finally writes, no public payload. CI/live verification pending.
+- `api/main.py`: Add owner-bound protected reveal through existing private admin endpoint; exact chat provider payload including voice stream settings plus gateway/upstream status where observed. CI/live verification pending.
+- `web/main.py`: Forward verified native administrator subject, never browser-supplied identity, and validated receipt selectors through private proxy. CI/live verification pending.
+- `web/frontend/src/admin.jsx`: Add on-demand original prompt/routing/tool and per-call provider request/response inspector; hide data and exclude it from regular trace export. CI/live verification pending.
+- `api/tests/test_progress_guard.py`: Regression tests for redaction, bounded capture, opt-in and authenticated encryption. CI/live verification pending.
+- `web/tests/test_admin_protection.py`: Test native subject derivation and request/receipt query forwarding. CI/live verification pending.

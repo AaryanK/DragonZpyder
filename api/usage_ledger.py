@@ -11,6 +11,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from uuid import UUID
@@ -49,6 +50,13 @@ ALTER TABLE model_usage_events ADD COLUMN IF NOT EXISTS agent_role text;
 ALTER TABLE model_usage_events ADD COLUMN IF NOT EXISTS workflow_phase integer;
 ALTER TABLE model_usage_events ADD COLUMN IF NOT EXISTS operation text;
 ALTER TABLE model_usage_events ADD COLUMN IF NOT EXISTS served_provider text;
+CREATE TABLE IF NOT EXISTS request_debug_snapshots (
+  origin_key text PRIMARY KEY,
+  origin_request_id uuid NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  encrypted_payload bytea NOT NULL
+);
+CREATE INDEX IF NOT EXISTS request_debug_snapshots_updated_idx ON request_debug_snapshots(updated_at);
 CREATE INDEX IF NOT EXISTS model_usage_events_origin_idx ON model_usage_events(origin_key, occurred_at);
 CREATE INDEX IF NOT EXISTS model_usage_events_origin_request_idx ON model_usage_events(origin_request_id, occurred_at);
 CREATE INDEX IF NOT EXISTS model_usage_events_time_idx ON model_usage_events(occurred_at DESC);
@@ -105,6 +113,92 @@ def token_usage(response) -> dict:
         # Usage may omit cost entirely; never substitute zero or price estimates.
         "provider_cost_usd": safe_cost(usage.get("cost")),
     }
+
+
+# Opt-in debug fixtures only. An admin allowlist is not a blanket grant to
+# inspect customer messages. Both capture and reveal require a dedicated owner.
+def debug_owner_enabled(owner):
+    allowed={v.strip() for v in os.getenv("DRAGONZPYDER_DEBUG_TRACE_OWNERS","").split(",") if v.strip()}
+    return isinstance(owner,str) and owner in allowed
+
+
+_DEBUG_SECRET_KEY=re.compile(r"(?:authorization|cookie|password|secret|api[_-]?key|(?:access|refresh|session|bearer|csrf)[_-]?token|private[_-]?key|credential)",re.I)
+_DEBUG_SECRET_TEXT=re.compile(r"(?i)\b(?:bearer\s+[A-Za-z0-9._~+/=-]{12,}|(?:sk-(?:or-v1-)?|ghp_|github_pat_|xox[baprs]-)[A-Za-z0-9_-]{12,}|(?:api[_ -]?key|access[_ -]?token|password|authorization|secret)\s*[:=]\s*[^\s,;]+)")
+_PRIVATE_FIELDS={"reasoning","reasoning_details","reasoning_content","thinking","analysis","chain_of_thought","redacted_thinking"}
+
+
+def debug_projection(value, *, max_nodes=12000, max_text=160000):
+    """Bounded best-effort redaction for expressly opted-in synthetic/own data.
+
+    No arbitrary repr, hidden reasoning blocks, binary payloads or credential
+    fields. Free-form text can still contain sensitive information: never use
+    this view for broad customer surveillance. Return explicit truncation.
+    """
+    remaining=max_nodes
+    text_left=max_text
+    truncated=False
+    redacted=False
+    def visit(v,depth=0):
+        nonlocal remaining,text_left,truncated,redacted
+        remaining-=1
+        if remaining<0 or depth>20:
+            truncated=True
+            return "[truncated]"
+        if v is None or type(v) in (bool,int,float):
+            return v
+        if isinstance(v,str):
+            # JSON tool envelopes need key-level redaction as well.
+            if v[:1] in ("{","[") and len(v)<=160000:
+                try:
+                    parsed=json.loads(v)
+                    if isinstance(parsed,(dict,list)):
+                        return visit(parsed,depth+1)
+                except (ValueError,RecursionError):
+                    pass
+            cleaned=_DEBUG_SECRET_TEXT.sub("[credential redacted]",v)
+            redacted=redacted or cleaned!=v
+            if len(cleaned)>text_left:
+                truncated=True
+                cleaned=cleaned[:max(0,text_left)]
+            text_left=max(0,text_left-len(cleaned))
+            return cleaned
+        if isinstance(v,dict):
+            if v.get("type") in ("reasoning","thinking","redacted_thinking","analysis"):
+                redacted=True
+                return {"type":"private_reasoning_omitted"}
+            result={}
+            for key,item in list(v.items())[:512]:
+                if remaining<=0:
+                    truncated=True
+                    break
+                if not isinstance(key,str):
+                    redacted=True
+                    continue
+                lowered=key.casefold()
+                if _DEBUG_SECRET_KEY.search(key) or lowered in _PRIVATE_FIELDS or lowered in {"signature","encrypted_content","image_url","input_audio","audio","base64","data_uri"}:
+                    # Preserve safe scalar request reasoning configuration only.
+                    if lowered=="reasoning" and isinstance(item,dict) and set(item)<={"effort","max_tokens","exclude","enabled"}:
+                        result[key]=visit(item,depth+1)
+                    else:
+                        result[key]="[redacted]"
+                        redacted=True
+                    continue
+                result[key[:160]]=visit(item,depth+1)
+            truncated=truncated or len(v)>512
+            return result
+        if isinstance(v,(tuple,list)):
+            out=[]
+            for item in v[:512]:
+                if remaining<=0:
+                    truncated=True
+                    break
+                out.append(visit(item,depth+1))
+            truncated=truncated or len(v)>512
+            return out
+        redacted=True
+        return "[unsupported payload omitted]"
+    data=visit(value)
+    return {"data":data,"truncated":truncated,"redacted":redacted}
 
 
 class UsageLedger:
@@ -171,13 +265,15 @@ class UsageLedger:
     def available(self) -> bool:
         return self.pool is not None
 
-    def encrypt(self, request_payload, response_payload, request_id: str):
+    def encrypt(self, request_payload, response_payload, request_id: str, *, debug_metadata=None):
         if self.encryption_key is None:
             return None
         import secrets
         nonce = secrets.token_bytes(12)
-        data = json.dumps({"request": request_payload, "response": response_payload},
-                          ensure_ascii=False, separators=(",", ":")).encode()
+        value={"request":request_payload,"response":response_payload}
+        if debug_metadata is not None:
+            value["gateway_metadata"]=debug_metadata
+        data = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
         return nonce + AESGCM(self.encryption_key).encrypt(nonce, data, request_id.encode())
 
     async def record(self, *, request_id: str, app_id: str, trace_id: str,
@@ -185,11 +281,11 @@ class UsageLedger:
                      generation_id: str | None, status: str, duration_ms: int,
                      response: dict | None, request_payload: dict | None,
                      failure_code: str | None = None, origin_key=None, origin_request_id=None,
-                     agent_role=None, workflow_phase=None, operation=None):
+                     agent_role=None, workflow_phase=None, operation=None, debug_metadata=None):
         if self.pool is None:
             return False
         usage = token_usage(response)
-        sealed = self.encrypt(request_payload, response, request_id)
+        sealed = self.encrypt(request_payload, response, request_id, debug_metadata=debug_metadata)
         served_provider = response.get("provider") if isinstance(response,dict) else None
         if not isinstance(served_provider,str) or not __import__("re").fullmatch(r"[A-Za-z0-9_. /-]{1,100}",served_provider):
             served_provider=None
@@ -218,6 +314,77 @@ class UsageLedger:
             if self.required:
                 raise
             return False
+
+    def _decrypt(self, sealed, binding):
+        if self.encryption_key is None or not sealed or len(sealed)>2_000_000:
+            return None
+        try:
+            raw=AESGCM(self.encryption_key).decrypt(bytes(sealed[:12]),bytes(sealed[12:]),binding.encode())
+            return json.loads(raw)
+        except Exception:
+            return None
+
+    async def save_debug_snapshot(self, *, owner, request_id, snapshot):
+        """Persist only opted-in owner diagnostics; never block agent delivery."""
+        if not self.pool or self.encryption_key is None or not debug_owner_enabled(owner):
+            return False
+        from agent_platform.inference_telemetry import origin_key
+        key=origin_key(owner,request_id)
+        try:
+            projected=debug_projection(snapshot,max_nodes=18000,max_text=300000)
+            sealed=self.encrypt(projected,None,"debug:"+key)
+            async with self.pool.acquire() as con:
+                async with con.transaction():
+                    await con.execute("DELETE FROM request_debug_snapshots WHERE updated_at<now()-interval '24 hours'")
+                    await con.execute("""INSERT INTO request_debug_snapshots(origin_key,origin_request_id,encrypted_payload)
+                        VALUES($1,$2,$3) ON CONFLICT(origin_key) DO UPDATE SET
+                        encrypted_payload=excluded.encrypted_payload,updated_at=now()""",
+                        key,UUID(str(request_id)),sealed)
+            return True
+        except Exception:
+            # No raw payload or exception text in logs.
+            return False
+
+    async def reveal_debug(self, *, owner, request_id, gateway_request_id=None):
+        """Reveal one protected snapshot or receipt for the exact opted-in owner.
+
+        Read access expires after 24 hours, even when historical escrow remains.
+        Caller must verify native administrator identity before calling.
+        """
+        if not debug_owner_enabled(owner):
+            return {"state":"not_enabled"}
+        if self.encryption_key is None or not self.pool:
+            return {"state":"capture_unavailable"}
+        from agent_platform.inference_telemetry import origin_key
+        key=origin_key(owner,request_id)
+        rid=UUID(str(request_id))
+        try:
+            async with self.pool.acquire() as con:
+                if gateway_request_id is not None:
+                    call_id=UUID(str(gateway_request_id))
+                    sealed=await con.fetchval("""SELECT encrypted_payload FROM model_usage_events
+                        WHERE origin_key=$1 AND origin_request_id=$2 AND request_id=$3
+                        AND occurred_at>=now()-interval '24 hours'""",key,rid,call_id)
+                    binding=str(call_id)
+                else:
+                    sealed=await con.fetchval("""SELECT encrypted_payload FROM request_debug_snapshots
+                        WHERE origin_key=$1 AND origin_request_id=$2
+                        AND updated_at>=now()-interval '24 hours'""",key,rid)
+                    binding="debug:"+key
+        except Exception:
+            return {"state":"capture_unavailable"}
+        # Fixed audit identifiers, no prompt, decrypted content or raw owner ID.
+        log.info("protected_debug_read origin=%s receipt=%s found=%s",
+                 rid,gateway_request_id or "request",bool(sealed))
+        if not sealed:
+            return {"state":"not_captured_or_expired"}
+        payload=self._decrypt(sealed,binding)
+        if payload is None:
+            return {"state":"unreadable"}
+        if gateway_request_id is None:
+            # Snapshot was already projected at capture. Preserve its bounds.
+            return {"state":"available","payload":payload.get("request")}
+        return {"state":"available","payload":debug_projection(payload)}
 
     async def observations(self, *, origin_key=None, request_id=None, days=30, app_id=None, limit=200):
         if not self.pool:

@@ -761,6 +761,22 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
             origin_id=UUID(raw) if raw else None
         except ValueError:
             return denied(400,"Invalid origin request ID")
+        if request.query_params.get("payload")=="1":
+            if origin_id is None:
+                return denied(400,"Origin request ID required")
+            # The authenticated web admin proxy derives this subject from the
+            # native identity service. The browser cannot supply or override it.
+            subject=request.headers.get("x-dz-admin-subject","")
+            from usage_ledger import debug_owner_enabled
+            if not debug_owner_enabled(subject):
+                return denied(403,"Protected debug inspection not enabled for this account")
+            try:
+                raw_call=request.query_params.get("gateway_request_id","")
+                call_id=UUID(raw_call) if raw_call else None
+            except ValueError:
+                return denied(400,"Invalid gateway request ID")
+            result=await ledger.reveal_debug(owner=subject,request_id=origin_id,gateway_request_id=call_id)
+            return JSONResponse(result,headers={"cache-control":"no-store","pragma":"no-cache"})
         if request.query_params.get("inspect")=="1":
             if origin_id is None:
                 return denied(400,"Origin request ID required")
@@ -834,6 +850,9 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
     correlation=read_correlation(request.headers,trusted=agent_protocol and app_id=="agent-runtime")
     parent_reserved = False
     parent_finalized = False
+    upstream_body = None
+    upstream_http_status = None
+    provider_dispatched = False
     try:
         with inference_span(request, app_id, "unknown", request_id) as span:
             trace_id = span_trace_id(span) or request_id.replace("-", "")
@@ -1009,13 +1028,18 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
                             # stage consumes upstream SSE without a second call.
                             from agent_platform.gateway_stream import read_completion_stream
                             stream_body={**body,"stream":True,"usage":{"include":True}}
+                            upstream_body=stream_body
+                            provider_dispatched=True
                             async with request.app.state.http.stream(
                                     "POST",OPENROUTER_URL,json=stream_body,headers=upstream_headers) as upstream:
                                 if upstream.status_code==200:
                                     streamed_response=await read_completion_stream(upstream,on_text=stream_sink)
                         else:
+                            upstream_body=body
+                            provider_dispatched=True
                             upstream = await request.app.state.http.post(
                                 OPENROUTER_URL,json=body,headers=upstream_headers)
+                        upstream_http_status=upstream.status_code
                 except httpx.HTTPError:
                     raise GatewayError(502, "Inference service unavailable")
                 if upstream.status_code != 200:
@@ -1169,7 +1193,13 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
                     requested_model=body["model"] if body else "invalid",
                     served_model=served_model, generation_id=generation_id,
                     status=status, duration_ms=duration_ms, response=provider_response,
-                    request_payload=body, failure_code=failure_code,**correlation)
+                    request_payload=upstream_body if upstream_body is not None else body,
+                    failure_code=failure_code,debug_metadata={
+                        "provider_dispatch_attempted":provider_dispatched,
+                        "upstream_http_status":upstream_http_status,
+                        "gateway_http_status":response.status_code,
+                        "request_stage":"provider_payload" if upstream_body is not None else "gateway_validation",
+                    },**correlation)
             except Exception:
                 persisted = False
             if not persisted and ledger.required:

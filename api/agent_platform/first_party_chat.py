@@ -1051,7 +1051,18 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         try:
             from .adaptive_routing import routed_model
             from .run_telemetry import RunTelemetry
-            run_telemetry=RunTelemetry()
+            from usage_ledger import ledger as debug_ledger, debug_owner_enabled
+            capture_debug=payload.request_id is not None and debug_owner_enabled(user) and debug_ledger.encryption_key is not None
+            run_telemetry=RunTelemetry(capture_debug=capture_debug)
+            run_telemetry.debug_event("original_request",{
+                "message":payload.message,"modality":payload.interaction_modality,
+                "attachment_ids":[str(x) for x in payload.attachment_ids],
+                "automatic_tools":payload.automatic_tools,"allow_computer":payload.allow_computer,
+                "allow_media":payload.allow_media,"allow_durable":payload.allow_durable})
+            if capture_debug:
+                # Initial snapshot survives later exceptions before model execution.
+                await debug_ledger.save_debug_snapshot(owner=user,request_id=payload.request_id,
+                    snapshot=run_telemetry.debug_snapshot())
             workflow_tools=[]
             origin_budget=None
             if payload.allow_durable:
@@ -1075,6 +1086,12 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 model_factory=model_client,has_tools=bool(tools or payload.allow_computer or payload.allow_media or payload.allow_durable),
                 has_attachments=bool(payload.attachment_ids),durable=payload.allow_durable,
                 parent_job_id=str(origin_budget[0]) if origin_budget else None)
+            run_telemetry.debug_event("routing",{
+                "tier":routing.tier if routing else "default",
+                "selected_model":routing.model if routing else getattr(selected_model,"model_name",None),
+                "reason":routing.reason if routing else "routing_disabled",
+                "decision_shadow":({"route":decision.route,"reason":decision.reason,"applied":False}
+                                   if decision else None)})
             memory_tools=[]
             if (authority is None and getattr(request.app.state,"personal_memory_ready",False)
                     and os.getenv("DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED", "1") == "1"):
@@ -1125,6 +1142,15 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                    WHERE id=$1 AND owner_id=$2""", conversation_id, user,
             )
         finally:
+            # Preserve observed tool activity on exceptions too. Never expose
+            # debug data in public chat response/checkpoint or progress events.
+            if locals().get("capture_debug",False):
+                try:
+                    async with asyncio.timeout(4):
+                        await debug_ledger.save_debug_snapshot(owner=user,request_id=payload.request_id,
+                            snapshot=run_telemetry.debug_snapshot())
+                except Exception:
+                    pass
             modality_context.reset(modality_token)
             origin_context.reset(origin_token)
             try:

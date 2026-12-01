@@ -199,6 +199,32 @@ function Operations({source}) {
 }
 
 const OBS_COLUMNS=[["origin_request_id","Origin request"],["workflow_phase","Phase"],["agent_role","Agent role"],["operation","Operation"],["requested_model","Requested model"],["served_model","Served model"],["provider","Gateway"],["served_provider","Served provider"],["status","Status"],["duration_ms","ms"],["input_tokens","Input"],["output_tokens","Output"],["total_tokens","Total"],["cache_read_tokens","Cache read"],["reasoning_tokens","Reasoning tokens"],["provider_cost_usd","USD"],["failure_code","Failure"],["trace_id","Langfuse trace ID"],["provider_generation_id","Generation ID"],["request_id","Gateway request"],["occurred_at","Timestamp"]];
+function ProtectedPayload({origin,receipts}){
+  const [selected,setSelected]=useState(null),[state,setState]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState("");
+  useEffect(()=>{setSelected(null);setState(null);setError("");setBusy(false)},[origin]);
+  useEffect(()=>{
+    if(selected===null)return;
+    const controller=new AbortController();
+    setState(null);setError("");setBusy(true);
+    const params={request_id:origin,payload:"1",...(selected==="request"?{}:{gateway_request_id:selected})};
+    fetch("/admin/api/observations?"+new URLSearchParams(params),{credentials:"same-origin",cache:"no-store",signal:controller.signal})
+      .then(async r=>{if(!r.ok)throw Error("Protected inspection HTTP "+r.status);return r.json()})
+      .then(v=>{if(!controller.signal.aborted)setState(v)})
+      .catch(e=>{if(!controller.signal.aborted)setError(e.message)})
+      .finally(()=>{if(!controller.signal.aborted)setBusy(false)});
+    return ()=>controller.abort();
+  },[origin,selected]);
+  const ordered=[...receipts].sort((a,b)=>String(a.occurred_at).localeCompare(String(b.occurred_at)));
+  return <section className="table-box"><h2>Protected inference and tool payloads</h2>
+    <p>Explicit inspection of your opted-in debug account only. Encrypted at rest; reveal is audited and limited to recent records. Credentials, private reasoning and oversized payloads are omitted.</p>
+    <div className="toolbar"><button onClick={()=>setSelected("request")}>Original prompt, routing &amp; tool events</button>
+    {selected!==null&&<button onClick={()=>{setSelected(null);setState(null);setError("")}}>Hide protected data</button>}</div>
+    {ordered.map((o,i)=><div className="toolbar" key={o.request_id}><button onClick={()=>setSelected(o.request_id)}>Inspect call {i+1}</button><span>{o.operation} · {o.requested_model} → {o.served_model||"Unknown"} · {o.occurred_at}</span></div>)}
+    {busy&&selected!==null&&<p>Decrypting selected record…</p>}{error&&selected!==null&&<p role="alert">{error}</p>}
+    {state&&selected!==null&&<><p>Payload: {state.state} {state.payload?.truncated?"· Truncated":""} {state.payload?.redacted?"· Redacted":""}</p>
+      {state.state==="available"&&<pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:"65vh",overflow:"auto"}}>{JSON.stringify(state.payload?.data??state.payload,null,2)}</pre>}</>}
+  </section>
+}
 function RequestInspection({id,detail,error,busy,onClose,onReload}){
   const request=detail?.request;
   const gateway=detail?.observations?.observations||[];
@@ -220,6 +246,7 @@ function RequestInspection({id,detail,error,busy,onClose,onReload}){
     <p>Callback coverage: {detail.callback_observation_complete===true?"observed callbacks settled":detail.callback_observation_complete===false?"incomplete":"unknown"} · Span truncation: {detail.span_snapshot_truncated==null?"unknown":String(detail.span_snapshot_truncated)} · Gateway receipts: {detail.observations?.recorded_calls??"unknown"} · Known cost: {formatUsd(detail.observations?.provider_cost_usd)} · Missing cost: {detail.observations?.missing_cost??"unknown"}</p>
     <OpsTable title="Chronological lifecycle (UTC)" rows={timeline} columns={[["at","Timestamp"],["event","Event"],["source","Evidence"],["status","Status"],["duration_ms","Duration ms"],["end","Ended UTC"],["span","Span"],["parent","Parent span"],["failure","Failure"],["trace","Langfuse trace"]]}/>
     <OpsTable title="Correlated inference and media receipts" rows={gateway} columns={OBS_COLUMNS}/>
+    {request&&<ProtectedPayload key={id} origin={id} receipts={gateway}/>}
     <button onClick={()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(detail,null,2)],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download="dragonzpyder-request-"+id+".json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}}>Export redacted request trace</button></>}
   </section>
 }

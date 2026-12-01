@@ -51,7 +51,7 @@ def tool_family(name):
 
 
 class RunTelemetry(BaseCallbackHandler):
-    def __init__(self, *, clock=monotonic_ns):
+    def __init__(self, *, clock=monotonic_ns, capture_debug=False):
         super().__init__()
         self._clock=clock
         self._origin=clock()
@@ -59,6 +59,10 @@ class RunTelemetry(BaseCallbackHandler):
         self._active={}
         self._spans=[]
         self._span_overflow=False
+        self._capture_debug=capture_debug
+        self._debug_events=[]
+        self._debug_bytes=0
+        self._debug_truncated=False
         self._counts=Counter()
         self._tool_counts=Counter()
         self._latencies=Counter()
@@ -68,6 +72,30 @@ class RunTelemetry(BaseCallbackHandler):
         self._overflow=False
         self._snippet_sources=set()
         self._direct_sources=set()
+
+    def debug_event(self, kind, payload, *, run_id=None, parent_run_id=None):
+        """Capture bounded observable data only for explicitly enabled runs."""
+        if not self._capture_debug:
+            return
+        import json
+        from usage_ledger import debug_projection
+        try:
+            safe=debug_projection(payload,max_nodes=2500,max_text=24000)
+            size=len(json.dumps(safe,ensure_ascii=False).encode())
+            with self._lock:
+                if len(self._debug_events)>=512 or self._debug_bytes+size>450000:
+                    self._debug_truncated=True
+                    return
+                self._debug_bytes+=size
+                self._debug_events.append({"kind":kind,"at":datetime.now(timezone.utc).isoformat(),
+                    "span_id":_span_id(run_id),"parent_span_id":_span_id(parent_run_id),**safe})
+        except Exception:
+            with self._lock:
+                self._debug_truncated=True
+
+    def debug_snapshot(self):
+        with self._lock:
+            return {"events":list(self._debug_events),"truncated":self._debug_truncated}
 
     def _start(self,run_id,kind,family,parent_run_id=None):
         with self._lock:
@@ -90,6 +118,8 @@ class RunTelemetry(BaseCallbackHandler):
     def on_tool_start(self,serialized,input_str,*,run_id,**kwargs):
         name=(serialized or {}).get("name") or kwargs.get("name")
         self._start(run_id,"tool",tool_family(name),kwargs.get("parent_run_id"))
+        self.debug_event("tool_input",{"name":tool_family(name),"arguments":kwargs.get("inputs",input_str)},
+                         run_id=run_id,parent_run_id=kwargs.get("parent_run_id"))
 
     def on_chain_start(self,serialized,inputs,*,run_id,**kwargs):
         # Graph/node labels are restricted to known framework labels. Unknown
@@ -155,9 +185,22 @@ class RunTelemetry(BaseCallbackHandler):
         self._finish(run_id,"returned",usage)
 
     def on_llm_error(self,error,*,run_id,**kwargs):
+        self.debug_event("model_error",{"error_type":type(error).__name__},run_id=run_id,parent_run_id=kwargs.get("parent_run_id"))
         self._finish(run_id,"failed")
 
     def on_tool_end(self,output,*,run_id,**kwargs):
+        if self._capture_debug:
+            from langchain_core.messages import ToolMessage
+            from langgraph.types import Command
+            messages=output.update.get("messages",[]) if isinstance(output,Command) and isinstance(output.update,dict) else [output]
+            if isinstance(messages,ToolMessage):
+                messages=[messages]
+            if isinstance(messages,list):
+                values=[{"name":tool_family(m.name),"tool_call_id":m.tool_call_id,
+                         "content":m.content,"status":m.status} for m in messages if isinstance(m,ToolMessage)]
+                if not values and isinstance(output,(str,dict,list)):
+                    values=output
+                self.debug_event("tool_output",values,run_id=run_id,parent_run_id=kwargs.get("parent_run_id"))
         outcome=tool_outcome(output)
         if outcome == "unknown":
             # Native state-mutating tools such as write_todos return Command.
@@ -202,6 +245,7 @@ class RunTelemetry(BaseCallbackHandler):
                     "semantic_claims_verified":False}
 
     def on_tool_error(self,error,*,run_id,**kwargs):
+        self.debug_event("tool_error",{"error_type":type(error).__name__},run_id=run_id,parent_run_id=kwargs.get("parent_run_id"))
         self._finish(run_id,"failed")
 
     def snapshot(self,*,status,termination_reason=None):
