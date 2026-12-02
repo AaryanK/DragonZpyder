@@ -117,7 +117,7 @@ def visible_tools(available, *, activated=(), maximum=40):
     return sorted(available, key=priority)[:maximum]
 
 
-def bind_capability_discovery(hub, *, initial_queries=(), decision_selector=None):
+def bind_capability_discovery(hub, *, initial_queries=(), decision_selector=None, decision_trial=None):
     """Return native discovery and a LangChain model-call visibility middleware.
 
     All implementations remain ordinary registered LangChain tools. No generic
@@ -153,6 +153,11 @@ def bind_capability_discovery(hub, *, initial_queries=(), decision_selector=None
 
     @wrap_model_call
     async def limit_visible_capabilities(request, handler):
+        if decision_trial is not None:
+            selected = await decision_trial.select(request.tools, request.state.get("messages", []), activated)
+            response = await handler(decision_trial.guidance(request.override(tools=selected)))
+            await decision_trial.observe_final(response, request.state.get("messages", []))
+            return response
         if decision is not None:
             selected = await decision.select(request.tools, request.state.get("messages", []), activated)
         else:
