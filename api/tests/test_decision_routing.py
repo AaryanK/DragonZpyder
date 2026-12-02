@@ -117,7 +117,8 @@ def test_gateway_shadow_uses_private_fixed_descriptor_and_metered_receipt(monkey
             self.calls.append((url,kw["json"]))
             return Response()
     http=Http()
-    rec=asyncio.run(gateway_shadow_decision(http,objective="Hello!"))
+    rec=asyncio.run(gateway_shadow_decision(http,objective="Hello!",
+        semantic_intent={"kind":"direct"},semantic_attempted=True))
     assert rec.route=="direct"
     assert http.calls==[("https://gateway.example/internal/agent/v1/decisions",{"descriptor":"short self-contained conversational request"})]
     assert asyncio.run(gateway_shadow_decision(http,objective="private",durable=True)) is None
