@@ -197,7 +197,7 @@ def bounded_inference_recovery():
     return retry_provider_failure
 
 
-def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthetic_tools=None, delegated_tools=None, computer_run=None, computer_artifacts=None, artifact_tools=None, media_run=None, workflow_tools=None, memory_tools=None, routing_middleware=None, product_surface="dragonzpyder", interaction_modality="text", requested_source_urls=(), initial_capability_queries=(), research_mode=None, decision_selector=None):
+def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthetic_tools=None, delegated_tools=None, computer_run=None, computer_artifacts=None, artifact_tools=None, media_run=None, workflow_tools=None, memory_tools=None, routing_middleware=None, product_surface="dragonzpyder", interaction_modality="text", requested_source_urls=(), initial_capability_queries=(), research_mode=None, decision_selector=None, decision_trial=None):
     """Compose real LangChain primitives without making a provider request."""
     # A server-side injection point for isolated qualification, not a client flag.
     if decision_selector is not None and (
@@ -206,6 +206,12 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         or product_surface != "dragonzpyder"
     ):
         raise ValueError("Experimental decision selection requires isolated test mode")
+    if decision_trial is not None:
+        from .decision_routing import RecursiveCanary
+        if (not isinstance(decision_trial, RecursiveCanary) or decision_selector is not None
+                or product_surface != "dragonzpyder" or interaction_modality != "text"
+                or os.getenv("DRAGONZPYDER_RECURSIVE_CANARY_ENABLED") != "1"):
+            raise ValueError("Invalid server-authorized recursive canary")
     virtual_state = StateBackend()
     # Explicit staging/test injection only. Never enable synthetic business tools
     # on user-facing agent runs or as an implicit environment-wide default.
@@ -501,10 +507,10 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             raise CapabilityHubError("Capability conflicts with a framework tool")
         hub.register(provider=provider, risk=risk, tools=group)
     discovery, visibility = bind_capability_discovery(
-        hub, initial_queries=initial_capability_queries, decision_selector=decision_selector)
+        hub, initial_queries=initial_capability_queries, decision_selector=decision_selector, decision_trial=decision_trial)
     # Only introduce the additional discovery schema when a larger tool surface
     # might require progressive binding; preserve small-run prompt/tool costs.
-    if decision_selector is not None or len(hub.tools()) + len(FRAMEWORK_TOOLS) >= 40:
+    if decision_selector is not None or decision_trial is not None or len(hub.tools()) + len(FRAMEWORK_TOOLS) >= 40:
         hub.register(provider="native", risk="local", tools=[discovery])
         prompt += ("\nAdditional authorized native tools may be progressively exposed. "
                    "Use discover_capabilities with a task-specific query if a relevant "
