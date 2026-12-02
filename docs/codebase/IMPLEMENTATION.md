@@ -1,5 +1,9 @@
 # Implementation and execution flows
 
+## V6 progressive decision evaluation candidate
+
+The canonical `build_frontier_agent` can accept a trusted, isolated-test-only `decision_selector` (not a client option). It is passed to `bind_capability_discovery` in the existing run-local CapabilityHub. On the first model call the selector narrows only tools present after upstream guards; after a newly observed failure it can expand the scope once. Successful tool calls trigger no additional classifier call. Invalid or empty decisions and repeated failures fall back to normal visibility; discovery remains reachable, and all tool authority, limits, receipts and verification stay with the existing runtime. A synthetic Jev adapter in `decision_routing.py` accepts only explicitly supplied fixture objectives and an injected approved transport; the production descriptor-only decision gateway is unchanged. The ordinary chat and worker paths do not supply this selector. No deployment or paid execution is claimed.
+
 ## 2026-11-29 — Acceptance lab V2
 
 Acceptance lab V2: 30 families × 200 = 6,000 cases. First batch defaults to one per category. Adds independent randomized text/CSV/PDF/DOCX/XLSX/ZIP uploads, exact secret readback with inspect_attachment, automatic Python and text artifact fixtures, native PDF/DOCX/PPTX and four-format artifact pack checks (authenticated download SHA-256 plus native structural receipts), reasoning/authoring route tier and actual gateway model receipts, and Jev shadow candidate plus metered decision receipt checks. No applied Jev claim, cross-document semantic or visual quality claim, or live qualification. Uploaded fixtures are retained and count against storage; use a dedicated account. Ledger recovery verifies completed responses without resubmission.
