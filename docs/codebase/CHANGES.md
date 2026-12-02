@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-01 — V6 progressive capability decision candidate
+
+- `api/agent_platform/capability_hub.py`: Add isolated event-gated narrowing of the live run's authorized model-facing tool set, retaining framework/discovery tools. Reclassify once after a new failed tool observation; abstention or subsequent failure restores ordinary visibility. Explicit discovery adds candidates without restoring denied tools. The selector receives names and coarse failure metadata only.
+- `api/agent_platform/harness.py`: Inject the optional selector in the canonical Deep Agents factory, register discovery even for small experimental catalogs, reject production/Operly and non-test configurations. No normal caller or deployment configuration is changed.
+- `api/agent_platform/decision_routing.py`: Add synthetic-fixture Jev bounded question batching through an injected approved, budget-enforcing transport. Validate all scores; preserve research companions. Production descriptor-only gateway unchanged; no raw chat transcripts or tool results sent.
+- `api/tests/test_capability_hub.py`: Add regression cases for narrowing, success-path call suppression, failure-triggered recovery, invalid answers, denied-tool non-restoration, Jev score parsing and canonical factory admission.
+
+CI, live benchmark and deployment are unverified. Objective compilation, model switching, delegation and completion verification remain with existing components; this increment does not claim independent validation of those V6 decisions.
+
 ## 2026-11-30 — Frontier observability and coverage increment
 
 - `api/agent_platform/first_party_chat.py`: Timestamp owner-scoped public progress projections in UTC and report dropped SSE queue events in terminal metadata. Existing root-only projection and 512-event persisted snapshot are retained; no raw prompts, tool payloads or private reasoning added to telemetry.
