@@ -184,28 +184,11 @@ def _direct_read_tool(catalog, info):
     )
 
 
-async def direct_read_tools(catalog, objective: str) -> list:
-    """Bounded prefetch of relevant reviewed read schemas, not tool execution."""
-    from .tool_relevance import direct_candidates
-    candidates = direct_candidates(objective, catalog.relevance_entries())
-
-    async def describe(candidate):
-        try:
-            info = await asyncio.wait_for(catalog.describe(
-                candidate.provider_id, candidate.tool_name), timeout=6)
-            return _direct_read_tool(catalog, info)
-        except Exception:
-            # The ordinary lazy catalog remains available on all failures.
-            return None
-
-    found = await asyncio.gather(*(describe(candidate) for candidate in candidates))
-    return [tool for tool in found if tool is not None]
-
-
 async def managed_catalog_tools(
     *, manager: OAuthConnectionManager, owner: str,
     selected_account_ids: list[str], scheduled: bool = False,
     objective: str | None = None, authorize=None,
+    public_catalog: McpRunCatalog | None = None,
 ) -> list:
     """Only a trusted, authenticated caller may choose account IDs.
 
@@ -214,7 +197,9 @@ async def managed_catalog_tools(
     Mutating tools and unapproved human-approval transitions are NOT exposed.
     """
     if not selected_account_ids:
-        return []
+        return catalog_tools(public_catalog) if public_catalog is not None else []
+    if scheduled and public_catalog is not None:
+        raise ConnectionDenied("Public catalog is not approved for scheduled execution")
     if len(selected_account_ids) > 10 or len(set(selected_account_ids)) != len(selected_account_ids):
         raise ConnectionDenied("Ambiguous or excessive account selections")
     active = {
@@ -242,8 +227,10 @@ async def managed_catalog_tools(
     catalog = ManagedMcpRunCatalog(
         entries, owner=owner, manager=manager, scheduled=scheduled, authorize=authorize,
     )
-    bound = catalog_tools(catalog)
-    if (not scheduled and objective and
-            os.getenv("DRAGONZPYDER_MCP_DIRECT_READS_ENABLED") == "1"):
-        bound.extend(await direct_read_tools(catalog, objective))
+    from .mcp_broker import UnionMcpCatalog
+    # One discovery surface even with both public and private providers.
+    # The reasoning model selects MCP identities through discovery. Do not
+    # infer a read/action category or prefetch from natural-language keywords.
+    bound = catalog_tools(UnionMcpCatalog([catalog, public_catalog])
+                          if public_catalog is not None else catalog)
     return bound

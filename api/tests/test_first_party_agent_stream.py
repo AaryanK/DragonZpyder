@@ -254,7 +254,7 @@ def test_bounded_inference_recovery_does_not_replay_tools(failure, expected_call
 
 def test_explicit_artifact_contract_requires_verified_current_run_outputs():
     from agent_platform.execution_contract import (
-        explicit_artifact_requirements, artifact_delivery_evidence,
+        artifact_delivery_evidence,
     )
     prompt = """Create and deliver the following eight downloadable files:
 1. **NovaTech_Report.pdf** — report
@@ -266,12 +266,20 @@ def test_explicit_artifact_contract_requires_verified_current_run_outputs():
 7. **NovaTech_Chart.png** — chart
 8. **NovaTech_Analysis.py** — script
 """
-    requirements = explicit_artifact_requirements(prompt)
+    from agent_platform.adaptive_routing import parse_semantic_intent
+    import json
+    reqs=[{"filename":"NovaTech_"+name} for name in (
+        "Report.pdf","Report.docx","Financials.xlsx","Presentation.pptx",
+        "Data.csv","Data.json","Chart.png","Analysis.py")]
+    intent=parse_semantic_intent(json.dumps({"kind":"authoring","artifacts":reqs,
+        "methods":[],"structure":{}}),prompt)
+    assert intent is not None
+    requirements = intent["artifacts"]
     assert len(requirements) == 8
     assert len(artifact_delivery_evidence(requirements, [])["missing"]) == 8
     evidence = artifact_delivery_evidence(requirements, [{"filename":"NovaTech_Report.pdf"}])
     assert len(evidence["verified"]) == 1 and len(evidence["missing"]) == 7
-    assert explicit_artifact_requirements("make like around 2000 words and into a well formatted pdf") == [{"format":"pdf"}]
-    assert explicit_artifact_requirements("Explain what a PDF is") == []
-    assert explicit_artifact_requirements("Do not create a PDF") == []
-    assert explicit_artifact_requirements("Create a report about PDF compression") == []
+
+
+
+

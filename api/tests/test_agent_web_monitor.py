@@ -312,7 +312,7 @@ def test_research_retries_and_reports_engine_errors(monkeypatch):
     monkeypatch.setattr(w,"search_sources",search)
     monkeypatch.delenv("DRAGONZPYDER_BRAVE_SEARCH_API_KEY",raising=False)
     monkeypatch.delenv("DRAGONZPYDER_SEARXNG_ORIGIN",raising=False)
-    report = asyncio.run(w.research_sources("latest Google Gemini news",provider="searxng",limit=5))
+    report = asyncio.run(w.research_sources("latest Google Gemini news",provider="searxng",limit=5,fresh=True))
     assert report["evidence_status"] == "insufficient"
     assert report["results"] == [] and len(calls) == 3
     assert report["search_attempts"][0]["upstream_errors"] == [["brave","rate limited"]]
@@ -325,11 +325,14 @@ def test_failed_search_cannot_finalize_as_current_fact():
                 ToolMessage(content=json.dumps({"evidence_status":"insufficient"}),
                             name="web_search",tool_call_id="search-1"),
                 AIMessage(content="The latest is Gemini 2.0.",id="final")]
-    result = failed_research_finalization(messages)
+    result = failed_research_finalization(messages, research_mode="synthesis")
     assert result["messages"][0].id == "final"
     assert "cannot verify" in result["messages"][0].content
     messages[0] = HumanMessage(content="Return raw search results for latest Gemini.")
+    assert failed_research_finalization(messages, research_mode="raw") is None
     assert failed_research_finalization(messages) is None
+    messages[0] = HumanMessage(content="最新情報を調べてください")
+    assert failed_research_finalization(messages, research_mode="synthesis") is not None
 
 
 def test_noisy_entity_spelling_is_normalized_for_search_only():

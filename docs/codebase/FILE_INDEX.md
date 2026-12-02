@@ -895,3 +895,18 @@ Expand historic and recent HTTP analytics to selected public services in both Dr
 | [`api/agent_platform/inference_telemetry.py`](../../api/agent_platform/inference_telemetry.py) | Server-derived request correlation, model role/phase metadata and authenticated gateway trace attributes. Decision correlation. | Implemented; live validation pending |
 
 | [`api/agent_platform/file_skills.py`](../../api/agent_platform/file_skills.py) | Format-aware processing registry and fixed isolated extraction program with source locations, bounds and honest limitations. Read/transform/generate/verify and fixed PDF rendering/OCR. | Reviewed source; pending integrated validation |
+
+### Phase 1 registry candidate
+
+- [`api/agent_platform/capability_hub.py`](../../api/agent_platform/capability_hub.py) — Phase 1 registry integration or offline regression coverage; see change records and implementation guide. CI and live validation pending.
+- [`api/agent_platform/harness.py`](../../api/agent_platform/harness.py) — Phase 1 registry integration or offline regression coverage; see change records and implementation guide. CI and live validation pending.
+- [`api/agent_platform/mcp_broker.py`](../../api/agent_platform/mcp_broker.py) — Phase 1 registry integration or offline regression coverage; see change records and implementation guide. CI and live validation pending.
+- [`api/agent_platform/mcp_adapter.py`](../../api/agent_platform/mcp_adapter.py) — Phase 1 registry integration or offline regression coverage; see change records and implementation guide. CI and live validation pending.
+- [`api/agent_platform/mcp_managed_catalog.py`](../../api/agent_platform/mcp_managed_catalog.py) — Phase 1 registry integration or offline regression coverage; see change records and implementation guide. CI and live validation pending.
+- [`api/agent_platform/first_party_chat.py`](../../api/agent_platform/first_party_chat.py) — Phase 1 registry integration or offline regression coverage; see change records and implementation guide. CI and live validation pending.
+- [`api/tests/test_capability_hub.py`](../../api/tests/test_capability_hub.py) — Phase 1 registry integration or offline regression coverage; see change records and implementation guide. CI and live validation pending.
+- [`api/tests/test_harness_product_surface.py`](../../api/tests/test_harness_product_surface.py) — Phase 1 registry integration or offline regression coverage; see change records and implementation guide. CI and live validation pending.
+- [`api/tests/test_universal_mcp_catalog.py`](../../api/tests/test_universal_mcp_catalog.py) — Phase 1 registry integration or offline regression coverage; see change records and implementation guide. CI and live validation pending.
+
+
+Phase 2 adds Unicode lexical ranking with bounded translated/paraphrased query alternatives (semantic query expansion, not vector similarity). One existing metered classifier can also supply initial native capability visibility hints; lazy MCP search accepts alternate queries without a separate inference call. Interactive core surfaces share the same router; durable parent executions and signed scheduled wakes skip an additional classification. Public and selected private catalogs share the existing authorization-preserving union on interactive Personal compatibility requests; no public catalog is introduced into scheduled work. No flags, budgets, privileges or production state changed; CI and live multilingual/cost evaluation are pending. JEV remains shadow-only.

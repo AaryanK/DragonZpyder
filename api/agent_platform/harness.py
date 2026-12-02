@@ -15,6 +15,7 @@ from deepagents.middleware import FilesystemMiddleware
 from langchain.agents.middleware import TodoListMiddleware, ModelCallLimitMiddleware, ToolCallLimitMiddleware
 from .progress_guard import stop_repeating_agent, stop_repeating_specialist, bounded_finalization, reject_unsupported_research
 from .execution_contract import PRODUCTION_MODEL_TURNS
+from .capability_hub import CapabilityHub, bind_capability_discovery, FRAMEWORK_TOOLS, CapabilityHubError
 from .scientific_oracles import check_quadratic_gradient_step, check_trilinear_interpolation
 
 VIRTUAL_TOOLS = ("ls", "read_file", "write_file", "edit_file", "glob", "grep")
@@ -148,7 +149,6 @@ def specialist_specs(models: dict | None = None, search_tools=None) -> list[dict
             "tools": list(search_tools),
             "middleware": [
                 stop_repeating_specialist,
-                reject_unsupported_research,
                 ModelCallLimitMiddleware(run_limit=specialist_limit, exit_behavior="error"), bounded_finalization(specialist_limit),
                 ToolCallLimitMiddleware(
                     tool_name="web_search", run_limit=8 if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else 2, exit_behavior="continue"
@@ -197,8 +197,23 @@ def bounded_inference_recovery():
     return retry_provider_failure
 
 
-def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthetic_tools=None, delegated_tools=None, computer_run=None, computer_artifacts=None, artifact_tools=None, media_run=None, workflow_tools=None, memory_tools=None, routing_middleware=None, product_surface="dragonzpyder", interaction_modality="text"):
+def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthetic_tools=None, delegated_tools=None, computer_run=None, computer_artifacts=None, artifact_tools=None, media_run=None, workflow_tools=None, memory_tools=None, routing_middleware=None, product_surface="dragonzpyder", interaction_modality="text", requested_source_urls=(), initial_capability_queries=(), research_mode=None, decision_selector=None, decision_trial=None):
     """Compose real LangChain primitives without making a provider request."""
+    # A server-side injection point for isolated qualification, not a client flag.
+    if decision_selector is not None and (
+        os.getenv("DRAGONZPYDER_SYNTHETIC_TOOLS_ENABLED") != "1"
+        or os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production"
+        or product_surface != "dragonzpyder"
+    ):
+        raise ValueError("Experimental decision selection requires isolated test mode")
+    if decision_trial is not None:
+        from .decision_routing import RecursiveCanary, RecursiveConversation
+        required_flag=("DRAGONZPYDER_RECURSIVE_CHAT_ENABLED" if isinstance(decision_trial,RecursiveConversation)
+                       else "DRAGONZPYDER_RECURSIVE_CANARY_ENABLED")
+        if (not isinstance(decision_trial, RecursiveCanary) or decision_selector is not None
+                or product_surface != "dragonzpyder" or interaction_modality != "text"
+                or os.getenv(required_flag) != "1"):
+            raise ValueError("Invalid server-authorized recursive canary")
     virtual_state = StateBackend()
     # Explicit staging/test injection only. Never enable synthetic business tools
     # on user-facing agent runs or as an implicit environment-wide default.
@@ -209,7 +224,16 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         "DRAGONZPYDER_OPERLY_TOOLS_ENABLED",
         "DRAGONZPYDER_MCP_USER_CONNECTIONS_ENABLED",
     )):
-        raise ValueError("Delegated tools are disabled")
+        # Public catalog tools originate only from the trusted server adapter;
+        # this gate does not grant arbitrary delegated implementations.
+        public_names = {getattr(t, "name", "") for t in delegated_tools}
+        if not (public_names == {"search_tools", "describe_tool", "invoke_tool"}
+                and all(os.getenv(flag) == "1" for flag in (
+                    "DRAGONZPYDER_MCP_PERSONAL_PUBLIC_CATALOG_ENABLED",
+                    "DRAGONZPYDER_MCP_EXPERIMENTAL_ENABLED",
+                    "DRAGONZPYDER_MCP_EGRESS_FIREWALL_ENFORCED",
+                ))):
+            raise ValueError("Delegated tools are disabled")
     delegated_tools = list(delegated_tools or [])
     allow_search = os.getenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED") == "1"
     search_tools = []
@@ -245,7 +269,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
     if allow_search:
         from .web_research import web_search, scoped_research_tools
         read_sources = os.getenv("DRAGONZPYDER_AGENT_WEB_FETCH_ENABLED") == "1"
-        search_tools = scoped_research_tools() if read_sources else [web_search]
+        search_tools = scoped_research_tools(requested_urls=requested_source_urls) if read_sources else [web_search]
         prompt += (
             "\nThe web_search tool retrieves limited source-attributed snippets, "
             "not full web pages. Use it to verify time-sensitive facts; cite exact "
@@ -259,7 +283,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         if read_sources:
             prompt += ("\nweb_search automatically reads up to five exact public sources and "
                        "returns source_reads with text, digest and failures. Use these "
-                       "before searching again. web_fetch returns more text from the same "
+                       "before searching again. For an explicitly requested URL, call web_fetch directly using the exact URL; it need not appear in search results. web_fetch also returns more text from the same "
                        "cached source. Cite only supported claims, mark unread or truncated "
                        "evidence, and synthesize once sufficient evidence is available. "
                        "Maximum eight distinct reads per graph; no repeated network fetches.")
@@ -466,9 +490,36 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
                 tool_name="eval", run_limit=12 if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else 4, exit_behavior="error"
             ),
         ]
+    # Every explicitly authorized capability enters the same run-local registry.
+    # Keep upstream framework tools in their own middleware; registering them
+    # again would conflict with Deep Agents. Provider adapters still own authority.
+    hub = CapabilityHub(max_tools=100)
+    for provider, risk, group in (
+        ("research", "local", search_tools),
+        ("synthetic", "local", synthetic_tools),
+        ("delegated", "approved", delegated_tools),
+        ("computer", "local", native_computer_tools),
+        ("artifacts", "local", artifact_tools),
+        ("media", "local", native_media_tools),
+        ("workflows", "local", workflow_tools),
+        ("memory", "read_only", memory_tools),
+        ("science", "local", [check_quadratic_gradient_step, check_trilinear_interpolation]),
+    ):
+        if any(getattr(t, "name", "") in FRAMEWORK_TOOLS for t in group):
+            raise CapabilityHubError("Capability conflicts with a framework tool")
+        hub.register(provider=provider, risk=risk, tools=group)
+    discovery, visibility = bind_capability_discovery(
+        hub, initial_queries=initial_capability_queries, decision_selector=decision_selector, decision_trial=decision_trial)
+    # Only introduce the additional discovery schema when a larger tool surface
+    # might require progressive binding; preserve small-run prompt/tool costs.
+    if decision_selector is not None or decision_trial is not None or len(hub.tools()) + len(FRAMEWORK_TOOLS) >= 40:
+        hub.register(provider="native", risk="local", tools=[discovery])
+        prompt += ("\nAdditional authorized native tools may be progressively exposed. "
+                   "Use discover_capabilities with a task-specific query if a relevant "
+                   "capability is not visible. External MCP discovery remains separate.")
     return create_deep_agent(
         model=model,
-        tools=[*search_tools, *synthetic_tools, *delegated_tools, *native_computer_tools, *artifact_tools, *native_media_tools, *workflow_tools, *memory_tools, check_quadratic_gradient_step, check_trilinear_interpolation],
+        tools=hub.tools(),
         backend=virtual_state,
         checkpointer=checkpointer,
         # First match wins; default is otherwise permissive. These rules
@@ -494,12 +545,13 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             ),
             TodoListMiddleware(),
             stop_repeating_agent,
-            *([reject_unsupported_research] if allow_search else []),
+            *([reject_unsupported_research(research_mode)] if allow_search and research_mode=="synthesis" else []),
             compact_duplicate_research(),
             *([bounded_inference_recovery()] if routing_middleware is None and os.getenv("DRAGONZPYDER_AGENT_USE_GATEWAY") == "1" else []),
             *computer_failure_guard,
             *([routing_middleware] if routing_middleware is not None else []),
             *interpreter,
+            visibility,
             # This is *per agent*; global/account cost ceilings remain a
             # separate responsibility of the metered gateway.
             ModelCallLimitMiddleware(

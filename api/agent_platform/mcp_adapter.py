@@ -96,7 +96,7 @@ async def bind_reviewed_remote_mcp(hub: CapabilityHub, manifests: list[ApprovedM
     return hub
 
 
-def reviewed_public_catalog_tools() -> list:
+def reviewed_public_catalog() -> McpRunCatalog | None:
     """Optional operator-curated PUBLIC read-only MCP catalog for Personal chat.
 
     One static registry manifest works with any compliant Streamable HTTP
@@ -105,7 +105,7 @@ def reviewed_public_catalog_tools() -> list:
     Do not enable until an enforcing egress firewall has been verified.
     """
     if os.getenv("DRAGONZPYDER_MCP_PERSONAL_PUBLIC_CATALOG_ENABLED") != "1":
-        return []
+        return None
     if (os.getenv("DRAGONZPYDER_MCP_EXPERIMENTAL_ENABLED") != "1"
             or os.getenv("DRAGONZPYDER_MCP_EGRESS_FIREWALL_ENFORCED") != "1"):
         raise CapabilityHubError("Reviewed MCP catalog requires enforced egress")
@@ -154,6 +154,11 @@ def reviewed_public_catalog_tools() -> list:
                 McpGrant(provider, url, hosts, {}, exact_names),
                 exact_names, description,
             ))
-        return catalog_tools(McpRunCatalog(entries))
+        return McpRunCatalog(entries)
     except (KeyError, ValueError, TypeError) as exc:
         raise CapabilityHubError("Invalid reviewed MCP catalog configuration") from exc
+
+def reviewed_public_catalog_tools() -> list:
+    """Compatibility adapter; use the catalog itself to combine discovery."""
+    catalog = reviewed_public_catalog()
+    return catalog_tools(catalog) if catalog is not None else []

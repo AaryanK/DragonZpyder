@@ -34,6 +34,7 @@ class ChatInput(BaseModel):
     interaction_modality: Literal["text", "voice"] = "text"
     attachment_ids: list[UUID] = Field(default_factory=list, max_length=5)
     automatic_tools: bool = Field(default=False, strict=True)
+    recursive_trial: Literal["native", "recursive"] | None = None
     allow_computer: bool = Field(default=False, strict=True)
     allow_media: bool = Field(default=False, strict=True)
     allow_durable: bool = Field(default=False, strict=True)
@@ -150,6 +151,8 @@ async def status():
     from .media_tools import enabled as media_ready
     from .media_policy import configured_operations
     return {"native_chat_enabled": enabled,
+            "recursive_chat_enabled": enabled and all(os.getenv(k)=="1" for k in ("DRAGONZPYDER_RECURSIVE_CHAT_ENABLED","DRAGONZPYDER_DECISION_SHADOW_ENABLED","DRAGONZPYDER_AGENT_USE_GATEWAY","DRAGONZPYDER_AGENT_TOOL_CALLS_ENABLED")),
+            "recursive_canary_enabled": enabled and all(os.getenv(k)=="1" for k in ("DRAGONZPYDER_RECURSIVE_CANARY_ENABLED","DRAGONZPYDER_DECISION_SHADOW_ENABLED","DRAGONZPYDER_AGENT_USE_GATEWAY","DRAGONZPYDER_AGENT_TOOL_CALLS_ENABLED")),
             "web_search_enabled": enabled and os.getenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED") == "1",
             "modular_voice_enabled": enabled and modular_voice_enabled(),
             "openrouter_voice_enabled": enabled and openrouter_voice_enabled(),
@@ -354,6 +357,8 @@ async def messages(conversation_id: UUID, request: Request):
 
 def _fingerprint(payload: ChatInput) -> str:
     exclude = {"request_id"}
+    if payload.recursive_trial is None:
+        exclude.add("recursive_trial")
     if payload.interaction_modality == "text":
         exclude.add("interaction_modality")  # preserve existing text request fingerprints
     if not payload.attachment_ids:
@@ -932,6 +937,32 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     from .runtime import build_agent
 
     from . import artifacts
+    trial_fixture = None
+    if payload.recursive_trial is not None:
+        from .decision_routing import CANARY_PROMPTS
+        # This is an opt-in comparison on an expiring operator test identity,
+        # not a client-controlled production policy toggle. Fresh conversations
+        # and fixed fixtures prevent private history from crossing to Jev.
+        if (os.getenv("DRAGONZPYDER_RECURSIVE_CANARY_ENABLED") != "1"
+                or os.getenv("DRAGONZPYDER_DECISION_SHADOW_ENABLED") != "1"
+                or os.getenv("DRAGONZPYDER_AGENT_USE_GATEWAY") != "1"
+                or authority is not None or payload.conversation_id is not None
+                or payload.interaction_modality != "text" or payload.request_id is None
+                or not payload.automatic_tools or payload.allow_durable or payload.allow_media
+                or payload.attachment_ids or payload.mcp_connection_ids):
+            raise HTTPException(403,"Recursive trial not authorized")
+        trial_fixture = next((k for k,v in CANARY_PROMPTS.items() if v==payload.message),None)
+        if trial_fixture is None:
+            raise HTTPException(403,"Only reviewed recursive trial fixtures are accepted")
+        try:
+            async with _identity_db() as identity:
+                admitted = await identity.fetchval(
+                    "SELECT EXISTS (SELECT 1 FROM identity_accounts WHERE subject=$1 AND identity_origin='operator_test' AND status='active' AND operator_test_expires_at>statement_timestamp())",user)
+        except (asyncpg.UndefinedColumnError,asyncpg.UndefinedTableError):
+            admitted=False
+        if not admitted:
+            raise HTTPException(403,"Active operator test identity required")
+    decision_trial = None
     artifact_run = payload.request_id or uuid4()
     artifact_tools = []
     quality_receipts = {}
@@ -989,7 +1020,15 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     chosen = payload.mcp_connection_ids
     if len(chosen) != len(set(chosen)):
         raise HTTPException(400, "Duplicate MCP account selection")
-    tools = []
+    from .mcp_adapter import reviewed_public_catalog
+    from .mcp_broker import catalog_tools
+    from .capability_hub import CapabilityHubError
+    try:
+        # Do not add public authority to an unattended/signed continuation.
+        public_catalog = reviewed_public_catalog() if authority is None else None
+    except (CapabilityHubError, ValueError):
+        raise HTTPException(503, "Reviewed public MCP catalog unavailable") from None
+    tools = catalog_tools(public_catalog) if public_catalog is not None else []
     if chosen:
         manager = getattr(request.app.state, "mcp_connections", None)
         if manager is None or os.getenv("DRAGONZPYDER_MCP_USER_CONNECTIONS_ENABLED") != "1":
@@ -999,7 +1038,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         try:
             tools = await managed_catalog_tools(
                 manager=manager, owner=user, selected_account_ids=chosen,
-                scheduled=False, objective=payload.message, **({"authorize":authority} if authority else {}),
+                scheduled=False, objective=payload.message, public_catalog=public_catalog,
+                **({"authorize":authority} if authority else {}),
             )
         except (ConnectionDenied, ValueError, RuntimeError):
             raise HTTPException(403, "MCP connection not authorized") from None
@@ -1041,7 +1081,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         origin_token=origin_context.set((user,artifact_run,None))
         modality_token=modality_context.set(payload.interaction_modality)
         try:
-            from .adaptive_routing import routed_model
+            from .adaptive_routing import routed_model, classify_intent
             from .run_telemetry import RunTelemetry
             run_telemetry=RunTelemetry()
             workflow_tools=[]
@@ -1058,15 +1098,45 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     conversation_id=conversation_id,request_id=payload.request_id,
                     attachment_ids=payload.attachment_ids,mcp_connection_ids=payload.mcp_connection_ids,
                     allow_computer=payload.allow_computer,http=request.app.state.http,origin_budget=origin_budget)
+            semantic_intent=await classify_intent(payload.message,model_factory=model_client,
+                has_attachments=bool(payload.attachment_ids),has_tools=bool(tools),
+                parent_job_id=str(origin_budget[0]) if origin_budget else None) if authority is None else None
+            if emit is not None and semantic_intent is not None:
+                emit({"type":"phase","message":"Objective classified; preparing execution","requested_artifacts":semantic_intent["artifacts"],"intent_kind":semantic_intent["kind"]})
             from .decision_routing import gateway_shadow_decision
             decision=None
-            if automatic and not origin_budget:
+            recursive_chat = (authority is None and payload.interaction_modality=="text"
+                and payload.recursive_trial is None and not payload.allow_durable
+                and payload.request_id is not None and all(os.getenv(k)=="1" for k in (
+                    "DRAGONZPYDER_RECURSIVE_CHAT_ENABLED","DRAGONZPYDER_DECISION_SHADOW_ENABLED",
+                    "DRAGONZPYDER_AGENT_USE_GATEWAY","DRAGONZPYDER_AGENT_TOOL_CALLS_ENABLED")))
+            if automatic and not origin_budget and trial_fixture is None and not recursive_chat:
                 decision=await gateway_shadow_decision(request.app.state.http,objective=payload.message,
-                    durable=payload.allow_durable,has_attachments=bool(payload.attachment_ids))
+                    durable=payload.allow_durable,has_attachments=bool(payload.attachment_ids),semantic_intent=semantic_intent,semantic_attempted=True)
             selected_model,routing,route_middleware=routed_model(payload.message,
                 model_factory=model_client,has_tools=bool(tools or payload.allow_computer or payload.allow_media or payload.allow_durable),
                 has_attachments=bool(payload.attachment_ids),durable=payload.allow_durable,
-                parent_job_id=str(origin_budget[0]) if origin_budget else None)
+                parent_job_id=str(origin_budget[0]) if origin_budget else None,
+                semantic_intent=semantic_intent,semantic_attempted=True)
+            if trial_fixture is not None:
+                # Hold the executor model constant for the paired comparison.
+                # The normal gateway and bounded provider-failure guard remain.
+                from .runtime import configured_model
+                from .adaptive_routing import Route
+                selected_model=model_client()
+                routing=Route("default",configured_model(),"fixed_recursive_trial_executor")
+                route_middleware=None
+                from .decision_routing import RecursiveCanary
+                decision_trial=RecursiveCanary(fixture=trial_fixture,http=request.app.state.http,
+                    compiler=selected_model,arm=payload.recursive_trial)
+            elif recursive_chat:
+                from .decision_routing import RecursiveConversation
+                decision_trial=RecursiveConversation(objective=payload.message,
+                    semantic_intent=semantic_intent,contextual=payload.conversation_id is not None,
+                    attachments=bool(payload.attachment_ids),http=request.app.state.http,
+                    compiler=selected_model)
+                if emit is not None:
+                    emit({"type":"phase","message":"Preparing recursive capability decisions"})
             memory_tools=[]
             if (authority is None and getattr(request.app.state,"personal_memory_ready",False)
                     and os.getenv("DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED", "1") == "1"):
@@ -1076,8 +1146,18 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         if await _owner(request,changing=True)!=user:
                             raise PermissionError("Memory authority revoked")
                     memory_tools=native_memory_tools(owner=user,db_factory=_conversation_db,authorize=authorize_memory)
+            requested_source_urls=()
+            if semantic_intent is not None and "direct_web_read" in semantic_intent["methods"]:
+                import re
+                from .web_research import safe_source_url
+                requested_source_urls=tuple(url for url in (u.rstrip(".,;:!?)") for u in re.findall(r"""https://[^\s<>\x60\"']{1,1024}""",payload.message)[:10]) if safe_source_url(url))
             agent = build_agent(
                 selected_model, runtime._checkpointer,
+                **({"decision_trial":decision_trial} if decision_trial is not None else {}),
+                **({"requested_source_urls":requested_source_urls} if requested_source_urls else {}),
+                **({"research_mode":semantic_intent.get("research_mode")} if semantic_intent and semantic_intent.get("research_mode") else {}),
+                **({"initial_capability_queries":tuple(semantic_intent.get("capability_queries",()))}
+                   if semantic_intent and semantic_intent.get("capability_queries") else {}),
                 **({"parent_job_id":str(origin_budget[0])} if origin_budget else {}),
                 **({"memory_tools":memory_tools} if memory_tools else {}),
                 delegated_tools=tools if tools else None,
@@ -1158,9 +1238,9 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         if emit is not None:
             emit({"type":"reset"})
     from .execution_contract import (
-        explicit_artifact_requirements, artifact_matches, artifact_delivery_evidence, native_structure_evidence,
+        artifact_matches, artifact_delivery_evidence, native_structure_evidence,
     )
-    requirements = explicit_artifact_requirements(payload.message)
+    requirements = semantic_intent["artifacts"] if semantic_intent is not None else []
     verified_outputs = []
     generated = []
     if artifact_tools:
@@ -1191,7 +1271,9 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 except TimeoutError:
                     pass
     delivery = artifact_delivery_evidence(requirements, verified_outputs)
-    delivery["structure"] = native_structure_evidence(payload.message, requirements, verified_outputs, quality_receipts)
+    delivery["requirements_known"] = semantic_intent is not None
+    delivery["structure"] = native_structure_evidence(requirements, verified_outputs, quality_receipts,
+        expected=semantic_intent["structure"] if semantic_intent is not None else None)
     if (delivery["missing"] or delivery["structure"]["missing"]) and report["status"] == "completed":
         report["status"] = "incomplete"
         report["termination_reason"] = "artifact_requirements_unmet"
@@ -1207,6 +1289,24 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     research = run_telemetry.research_evidence()
     research["requested_direct_source_hashes"] = run_telemetry.requested_source_evidence(payload.message)
     methods = report.get("execution_methods", {})
+    if semantic_intent is not None:
+        from .adaptive_routing import _METHOD_TOOLS
+        expected_methods=semantic_intent["methods"]
+        successful_tools=set(report.get("successful_tools",[]))
+        observed=[name for name in expected_methods if _METHOD_TOOLS[name] in successful_tools]
+        # Exact direct reads can be performed by a specialist or automatic search
+        # readback; the independently collected source hashes are stronger proof.
+        if "direct_web_read" in expected_methods:
+            hashes=research.get("requested_direct_source_hashes",{})
+            direct_verified=(bool(hashes) and all(hashes.values())) if hashes else research.get("direct_sources",0)>0
+            observed=[name for name in observed if name!="direct_web_read"]
+            if direct_verified:observed.append("direct_web_read")
+        methods={"expected":expected_methods,"observed":observed,"missing":[name for name in expected_methods if name not in observed],"requirements_known":True,"semantic_objective_verified":False}
+        if methods["missing"] and report["status"]=="completed":
+            report["status"]="incomplete"
+            report["termination_reason"]="execution_requirements_unmet"
+            report["answer"]="Required execution evidence is missing: "+", ".join(methods["missing"])+". Any completed outputs are listed separately."
+            if emit is not None:emit({"type":"reset"})
     if ("web_retrieval" in methods.get("expected",[]) and research["unique_sources"]==0
             and not any(report.get("research_evidence",{}).get(k,0) for k in ("snippet_sources","direct_sources"))
             and report["status"]=="completed"):
@@ -1244,6 +1344,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         "message": report["answer"][:16000],
         "dispatch": "dragonzpyder_first_party",
         "model_route": routing.tier if routing else "default",
+        "semantic_intent": {"kind":semantic_intent["kind"],"method_count":len(semantic_intent["methods"]),"artifact_count":len(semantic_intent["artifacts"])} if semantic_intent is not None else {"kind":"unconfirmed"},
+        "recursive_trial": decision_trial.snapshot() if decision_trial is not None else None,
         "decision_shadow": {"route":decision.route,"reason":decision.reason,"confidence":decision.confidence,"proposed_route":decision.proposed_route,"margin":decision.margin,"applied":False} if decision else None,
         "execution_telemetry":run_telemetry.snapshot(status=report["status"],termination_reason=report.get("termination_reason")),
         "status": report["status"],

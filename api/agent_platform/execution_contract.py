@@ -75,57 +75,6 @@ def exact_turn_state(values: Any, *, turn_id: str, prompt: str,
     return {**values, "messages": tail}
 
 
-# Conservative explicit output guard, not a universal intent classifier.
-_ARTIFACT_FORMATS = r"pdf|docx|xlsx|pptx|csv|json|png|jpe?g|webp|gif|py|txt|md|html|zip|wav|mp3|mp4"
-_FORMAT_ALIASES = {"word document":"docx", "excel workbook":"xlsx", "powerpoint presentation":"pptx"}
-_CREATE = r"(?:create|generate|make|produce|export|convert|turn|deliver|publish|provide|save)"
-_PREFIX = r"^\s*(?:(?:please|can you|could you|would you|i need you to)\s+)?"
-_REQUEST_START = re.compile(_PREFIX + _CREATE + r"\b", re.I)
-_FILE_LIST_HEADER = re.compile(
-    r"\b" + _CREATE + r"\b[^.!?\n]{0,160}\b(?:downloadable|output)\s+files?\b", re.I)
-_FILE_LIST_ENTRY = re.compile(
-    r"^\s*(?:\d+[.)]\s+|[-*]\s+)(?:\*\*|\x60)?"
-    r"([A-Za-z0-9][A-Za-z0-9_. -]{0,168}\.(?:" + _ARTIFACT_FORMATS
-    + r"))(?=\*\*|\x60|\s*(?:—|–|:|$))", re.I)
-_FORMAT_WORD = r"(?:" + _ARTIFACT_FORMATS + r"|word document|excel workbook|powerpoint presentation)"
-_MODIFIERS = r"(?:(?:a|an|me|the|new|actual|real|professional|professionally|well|well-formatted|formatted|downloadable|editable)\s+){0,6}"
-_DIRECT_FORMAT = re.compile(_PREFIX + _CREATE + r"(?:\s+and\s+" + _CREATE + r")?\s+" + _MODIFIERS + r"(" + _FORMAT_WORD + r")\b", re.I)
-_CONVERSION_FORMAT = re.compile(r"\b(?:into|as|to|in)\s+" + _MODIFIERS + r"(" + _FORMAT_WORD + r")\b", re.I)
-
-
-def explicit_artifact_requirements(prompt: str) -> list[dict[str, str]]:
-    """Recognize explicit named output lists or direct format requests.
-
-    Mere format mentions are not output obligations. This limited guard
-    complements (rather than replaces) semantic objective verification.
-    """
-    if not isinstance(prompt, str) or not _REQUEST_START.match(prompt):
-        return []
-    header = _FILE_LIST_HEADER.search(prompt)
-    if header:
-        names = []
-        for line in prompt[header.end():].splitlines():
-            match = _FILE_LIST_ENTRY.match(line)
-            if match:
-                name = match.group(1).strip()
-                if name not in names:
-                    names.append(name)
-        if names:
-            return [{"filename": name} for name in names[:30]]
-    # Inline named output lists need to survive dots inside filenames.
-    clause = re.split(r"[.!?](?=\s|$)|\n", prompt, maxsplit=1)[0][:2000]
-    if re.search(r"\b(?:not|never|without|instead of)\b", clause, re.I):
-        return []
-    named = re.findall(r"(?<![\w./])([A-Za-z0-9][A-Za-z0-9_-]{0,100}\.(?:"+_ARTIFACT_FORMATS+r"))(?=$|[\s,.;\x60])", clause, re.I)
-    if named and re.search(r"\b(?:named|called|all\s+(?:four|three|two|\d+)\s+files|(?:downloadable|output)\s+files)\b", clause, re.I):
-        return [{"filename": name} for name in dict.fromkeys(named[:30])]
-    match = _DIRECT_FORMAT.match(clause) or _CONVERSION_FORMAT.search(clause)
-    if not match:
-        return []
-    kind = match.group(1).lower()
-    return [{"format": _FORMAT_ALIASES.get(kind, kind)}]
-
-
 def artifact_matches(requirement: dict[str, str], file: dict) -> bool:
     name = file.get("filename")
     if not isinstance(name, str):
@@ -142,36 +91,9 @@ def artifact_delivery_evidence(requirements: list[dict], verified_files: list[di
             "missing": [req for req in requirements if req not in verified]}
 
 
-def explicit_native_structure(prompt: str, requirements: list[dict]) -> dict:
-    """Bounded explicit native structural requirements, not visual validation."""
-    if not requirements or not isinstance(prompt, str):
-        return {}
-    kinds = {req.get("format") or req.get("filename", "").rsplit(".", 1)[-1].lower()
-             for req in requirements}
-    text = prompt[:16000]
-    if re.search(r"\b(?:no|without|exclude|do not include)\s+(?:a\s+|any\s+)?(?:tables?|charts?|slides?)\b",text,re.I):
-        return {}
-    result = {}
-    for kind in kinds & {"pdf","docx"}:
-        if re.search(r"\b(?:include|use|with|containing)\b[^.!?\n]{0,120}\b(?:real |numeric |native |structured )?tables?\b",text,re.I):
-            result[kind] = {"table_sections_requested" if kind=="pdf" else "tables":1}
-    if "pptx" in kinds:
-        metrics={}
-        if re.search(r"\bnative\s+charts?\b",text,re.I):
-            metrics["charts"]=1
-        count=re.search(r"\b(?:at least\s+)?(\d{1,2}|two|three|four|five|six|seven|eight|nine|ten)\s+(?:widescreen\s+)?slides?\b",text,re.I)
-        if count:
-            words={"two":2,"three":3,"four":4,"five":5,"six":6,"seven":7,"eight":8,"nine":9,"ten":10}
-            value=count.group(1).lower()
-            metrics["slides"]=int(value) if value.isdigit() else words[value]
-        if re.search(r"\bwidescreen\b",text,re.I):
-            metrics["widescreen"]=True
-        if metrics: result["pptx"]=metrics
-    return result
-
-
-def native_structure_evidence(prompt, requirements, verified_files, quality_receipts):
-    expected=explicit_native_structure(prompt,requirements)
+def native_structure_evidence(requirements, verified_files, quality_receipts, *, expected):
+    """Verify typed structural obligations against independent readback."""
+    expected=expected or {}
     missing=[]
     for req in requirements:
         kind=req.get("format") or req.get("filename","").rsplit(".",1)[-1].lower()
@@ -188,34 +110,17 @@ def native_structure_evidence(prompt, requirements, verified_files, quality_rece
     return {"expected":expected,"missing":missing}
 
 
-# Narrow explicit execution-method requirements. A tool receipt establishes
-# protocol execution, not semantic correctness or an arbitrary external effect.
-_EXECUTION_METHODS = {
-    "python_execution": (r"(?:run|execute)\s+(?:the\s+|this\s+|actual\s+|real\s+)?python\b", "computer_python"),
-    "shell_execution": (r"(?:run|execute)\s+(?:a\s+|the\s+|this\s+|actual\s+|real\s+)?(?:shell|terminal)\s+(?:command|script)\b", "computer_shell"),
-    "audio_transcription": (r"transcribe\s+(?:the\s+|this\s+|an?\s+)?(?:audio|recording|speech)\b", "transcribe_audio"),
-    "speech_generation": (r"generate\s+(?:an?\s+|the\s+)?(?:speech|audio narration|voice recording)\b", "generate_speech"),
-    "image_generation": (r"generate\s+(?:an?\s+|the\s+)?image\b", "generate_image"),
-    "workflow_schedule": (r"schedule\s+(?:an?\s+|the\s+|this\s+)?(?:workflow|recurring task)\b", "schedule_workflow"),
-    "web_retrieval": (r"(?:search|browse)\s+(?:the\s+)?(?:web|internet)\b", "web_search"),
-}
+def execution_method_evidence(expected_methods, successful_tools: list[str]) -> dict:
+    """Compare model-declared execution obligations with actual tool receipts.
 
-
-def explicit_execution_requirements(prompt: str) -> dict[str, str]:
-    if not isinstance(prompt, str):
-        return {}
-    clause = re.split(r"[.!?\n]", prompt, maxsplit=1)[0]
-    if re.search(r"\b(?:not|never|without|instead of)\b", clause, re.I):
-        return {}
-    return {name:tool for name,(pattern,tool) in _EXECUTION_METHODS.items()
-            if re.match(_PREFIX + pattern, clause, re.I)}
-
-
-def execution_method_evidence(prompt: str, successful_tools: list[str]) -> dict:
-    expected = explicit_execution_requirements(prompt)
-    observed = [name for name,tool in expected.items() if tool in successful_tools]
-    return {"expected":list(expected), "observed":observed,
+    Unknown intent is not the same as a verified empty set of obligations.
+    """
+    from .adaptive_routing import _METHOD_TOOLS
+    expected = [name for name in (expected_methods or []) if name in _METHOD_TOOLS]
+    observed = [name for name in expected if _METHOD_TOOLS[name] in successful_tools]
+    return {"expected":expected, "observed":observed,
             "missing":[name for name in expected if name not in observed],
+            "requirements_known":expected_methods is not None,
             "semantic_objective_verified":False}
 
 

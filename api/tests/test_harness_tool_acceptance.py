@@ -567,7 +567,7 @@ def test_direct_binding_real_graph_executes_one_reviewed_read_and_keeps_catalog(
     from langchain_core.messages import AIMessage, ToolMessage
     from langgraph.checkpoint.memory import MemorySaver
     from agent_platform.harness import build_frontier_agent
-    from agent_platform.mcp_managed_catalog import direct_read_tools
+    from agent_platform.mcp_managed_catalog import _direct_read_tool
     from test_universal_mcp_catalog import McpRunCatalog, entry, SCHEMA, catalog_tools
 
     class Catalog(McpRunCatalog):
@@ -597,7 +597,8 @@ def test_direct_binding_real_graph_executes_one_reviewed_read_and_keeps_catalog(
 
     async def run():
         catalog = Catalog()
-        direct = await direct_read_tools(catalog, "list documents")
+        info = await catalog.describe("archive", "document.list")
+        direct = [_direct_read_tool(catalog, info)]
         assert len(direct) == 1
         assert len(catalog.descriptions) == 1
         assert catalog.calls == []

@@ -1,5 +1,35 @@
 # Codebase change records
 
+## 2026-12-01 — Ordinary conversation recursive rollout candidate
+
+- `api/agent_platform/decision_routing.py`: Add RecursiveConversation to the same event-driven Jev controller. Only validated intent enums, static capability hints and coarse observations enter Decisions. Existing chat gateway compiles advisory graphs; native fallback remains available.
+- `api/agent_platform/harness.py`: Admit normal conversation controller under a separate rollback switch; preserve all tool authority.
+- `api/agent_platform/first_party_chat.py`: Wire normal first-party text requests into the controller when enabled; return decision and visibility evidence. Exclude durable, voice and delegated service paths.
+- `api/tests/test_decision_routing.py`: Cover typed-signal privacy, explicit tool preservation and ambiguous context fallback.
+
+Enable with DRAGONZPYDER_RECURSIVE_CHAT_ENABLED=1 alongside existing metered gateway and shadow decision flags. Set to 0 to restore the native path. Production qualification is pending.
+
+## 2026-12-01 — Production recursive canary candidate (V7-derived)
+
+- `api/agent_platform/decision_routing.py`: Metered fixed-fixture Jev primary, concrete, objective and state decisions with validated static capability IDs, bounded expansion and advisory completion.
+- `api/agent_platform/capability_hub.py`: Run-local event-triggered decision visibility and scope traces; native fallback.
+- `api/agent_platform/harness.py`: Integrate with the canonical Deep Agents factory.
+- `api/agent_platform/first_party_chat.py`: Operator-only paired trials, fixed reviewed prompts, feature gate and response trace.
+- `api/tests/test_harness_tool_acceptance.py`: Reconcile direct-read acceptance with the semantic MCP path.
+- `api/tests/test_decision_routing.py`: Validate canary admission, privacy, scope, transitions and typed descriptors.
+- `web/frontend/src/admin.jsx`: Add opt-in paired recursive/native fixture suite and independent receipt checks.
+
+CI and live production verification pending; general user traffic unchanged. Objective plans and dependency scores are advisory.
+
+## 2026-12-01 — V6 progressive capability decision candidate
+
+- `api/agent_platform/capability_hub.py`: Add isolated event-gated narrowing of the live run's authorized model-facing tool set, retaining framework/discovery tools. Reclassify once after a new failed tool observation; abstention or subsequent failure restores ordinary visibility. Explicit discovery adds candidates without restoring denied tools. The selector receives names and coarse failure metadata only.
+- `api/agent_platform/harness.py`: Inject the optional selector in the canonical Deep Agents factory, register discovery even for small experimental catalogs, reject production/Operly and non-test configurations. No normal caller or deployment configuration is changed.
+- `api/agent_platform/decision_routing.py`: Add synthetic-fixture Jev bounded question batching through an injected approved, budget-enforcing transport. Validate all scores; preserve research companions. Production descriptor-only gateway unchanged; no raw chat transcripts or tool results sent.
+- `api/tests/test_capability_hub.py`: Add regression cases for narrowing, success-path call suppression, failure-triggered recovery, invalid answers, denied-tool non-restoration, Jev score parsing and canonical factory admission.
+
+CI, live benchmark and deployment are unverified. Objective compilation, model switching, delegation and completion verification remain with existing components; this increment does not claim independent validation of those V6 decisions.
+
 ## 2026-11-30 — Frontier observability and coverage increment
 
 - `api/agent_platform/first_party_chat.py`: Timestamp owner-scoped public progress projections in UTC and report dropped SSE queue events in terminal metadata. Existing root-only projection and 512-event persisted snapshot are retained; no raw prompts, tool payloads or private reasoning added to telemetry.
@@ -1196,3 +1226,78 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 ### 2026-11-29 — Google registration diagnostics
 - `api/identity/native_signup.py`: log fixed categorical denial reasons (configuration, verified proof, provider or email collision, unique/check constraint), never identifiers, tokens or DB exception contents. Authorization and collision rejection are unchanged.
 - `api/tests/test_identity_native_signup.py`: assert distinct collision reasons and absence of provider subject/email in log output. CI and production retry required.
+
+## 2026-11-30 — Phase 1 universal capability registry candidate
+
+- `api/agent_platform/capability_hub.py`: Register trusted run-local capabilities and progressively prioritize model-visible schemas without restoring denied tools; offline visibility and isolation tests added. CI and production validation pending.
+- `api/agent_platform/harness.py`: Route every supplied capability group through the shared registry, reject framework-name collisions and retain existing provider gates; model-call visibility middleware bounds gateway schemas. CI and production validation pending.
+- `api/agent_platform/mcp_broker.py`: Combine reviewed catalogs by exact provider identity; route describe/invoke to the original authorized catalog; reject ambiguous providers and retain schema validation. CI and production validation pending.
+- `api/agent_platform/mcp_adapter.py`: Expose the existing operator-reviewed public catalog as a reusable run-scoped object; preserve compatibility wrapper and all gates. CI and production validation pending.
+- `api/agent_platform/mcp_managed_catalog.py`: Combine public and selected user catalogs without blending credentials; retain direct-read prefetch and prohibit public catalog for unattended work. CI and production validation pending.
+- `api/agent_platform/first_party_chat.py`: Bind configured reviewed public MCP discovery on interactive first-party requests and combine it with selected account catalogs; no new grants or flag changes. CI and production validation pending.
+- `api/tests/test_capability_hub.py`: Offline coverage for scoped native discovery, visibility limit, denied-tool non-restoration and actual middleware prioritization. CI and production validation pending.
+- `api/tests/test_harness_product_surface.py`: Update fixture to support async tool interface and test reserved framework tool collision in the factory. CI and production validation pending.
+- `api/tests/test_universal_mcp_catalog.py`: Offline 10,000-capability catalog search, exact provider invocation receipt and ambiguous identity rejection. CI and production validation pending.
+
+
+## 2026-11-30 — Phase 2 semantic routing integration
+
+- `api/agent_platform/adaptive_routing.py`: Validated structured multilingual intent classification through the existing metered model gateway; conservative route fallback and approved model selection. CI/live validation pending.
+- `api/agent_platform/decision_routing.py`: Use semantic intent descriptors for existing advisory Decisions integration; no new authority or decision policy. CI/live validation pending.
+- `api/agent_platform/execution_contract.py`: Accept explicit semantic structural artifact requirements and retain independent readback. CI/live validation pending.
+- `api/agent_platform/first_party_chat.py`: Integrate semantic routing and artifact/method evidence checks into Phase 1 registry-based first-party chat; safe explicit source grants. CI/live validation pending.
+- `api/agent_platform/harness.py`: Preserve the registry-backed factory and accept exact reviewed source grants from the request. CI/live validation pending.
+- `api/agent_platform/native_workflows.py`: Use conservative semantic routing for durable phases without an additional classifier on every wake. CI/live validation pending.
+- `api/agent_platform/personal_bridge.py`: Use the shared semantic router for the signed Personal path. CI/live validation pending.
+- `api/agent_platform/runtime.py`: Use the shared semantic router on internal execution requests. CI/live validation pending.
+- `api/agent_platform/web_research.py`: Bound exact public HTTPS user-requested sources under existing URL verification and fetch budget. CI/live validation pending.
+- `api/agent_platform/workspace_bridge.py`: Use the shared semantic router for authorized workspace requests. CI/live validation pending.
+- `api/tests/test_decision_routing.py`: Reuse existing offline typed intent, multilingual routing and invalid-contract regression coverage from PR #243. CI/live validation pending.
+
+## 2026-11-30 — Phase 2 multilingual discovery
+
+- `api/agent_platform/adaptive_routing.py`: Validate bounded semantic capability-search phrases in the existing intent classifier; reject contradictory direct-routing claims. No new authority or inference request.
+- `api/agent_platform/tool_relevance.py`: Unicode lexical scoring preserves combining marks and accepts bounded model-generated translated/paraphrased alternatives. Direct prefetch remains conservative and authorized.
+- `api/agent_platform/mcp_broker.py`: Extend existing lazy MCP search interface with up to three query alternatives; no change to exact schema/authorization checks or invocation.
+- `api/agent_platform/capability_hub.py`: Use query expansions and initial semantic hints to prioritize authorized native capabilities without restoring filtered tools.
+- `api/agent_platform/harness.py`: Pass initial classifier hints to the canonical registry middleware; no permissions or gateway ceiling changes.
+- `api/agent_platform/first_party_chat.py`: Use the existing classifier's search hints on first-party requests with no extra model call.
+- `api/tests/test_decision_routing.py`: Add offline validation and contradictory intent regression tests.
+- `api/tests/test_capability_hub.py`: Add offline initial visibility and filtered-tool non-restoration tests.
+- `api/tests/test_universal_mcp_catalog.py`: Add offline multilingual lexical/semantic expansion and no-network discovery tests.
+- Verification pending CI and live benchmarks; semantic query expansion is not vector similarity. No paid tests, production configuration changes or deployment.
+
+
+## 2026-11-30 — Phase 2 shared entrypoints and discovery
+
+- `api/agent_platform/runtime.py`: Propagate initial semantic visibility hints for interactive internal runs; skip additional classification in durable parent runs.
+- `api/agent_platform/personal_bridge.py`: Propagate semantic discovery hints and combine existing reviewed public/private MCP catalogs for signed interactive requests; skip classifier and public catalog on scheduled wakes.
+- `api/agent_platform/workspace_bridge.py`: Apply initial semantic hints only within the authorized workspace tool set.
+- `api/agent_platform/decision_routing.py`: Trusted durable and attachment context takes precedence in the privacy-minimal advisory descriptor; JEV remains shadow-only.
+
+
+## 2026-11-30 — Phase 2 remove lexical objective classification
+
+- `api/agent_platform/adaptive_routing.py`: Remove English regex and length-based task routing; typed model intent or conservative default, with trusted attachment, durable and failure constraints unchanged. Offline CI pending.
+- `api/agent_platform/decision_routing.py`: Delete unused local word classifier and natural-language descriptor fallback; transport receives only typed intent and trusted execution context. Offline CI pending.
+- `api/agent_platform/execution_contract.py`: Remove prompt regex artifact/structure/method inference; keep deterministic checks of model-declared requirements against actual receipts. Offline CI pending.
+- `api/agent_platform/runtime.py`: Pass semantic contract into internal result verification; report unknown intent explicitly, without inventing requirements. Offline CI pending.
+- `api/agent_platform/first_party_chat.py`: Use typed artifact and execution contracts exclusively; flag unknown requirements rather than guessing; preserve readback. Offline CI pending.
+- `api/tests/test_decision_routing.py`: Replace legacy classifier tests with typed model-contract and unknown-intent evidence tests. Offline CI pending.
+- `api/tests/test_progress_guard.py`: Check execution method evidence against typed model obligations; distinguish unclassified runs. Offline CI pending.
+- `api/tests/test_native_harness_extensions.py`: Test that greeting and task keywords no longer choose a model without semantic intent. Offline CI pending.
+- `api/tests/test_first_party_agent_stream.py`: Verify eight requested artifacts using validated model output and independent delivery evidence. Offline CI pending.
+
+
+## 2026-11-30 — Phase 2 model-directed research and MCP intent
+
+- `api/agent_platform/adaptive_routing.py`: Extend the validated model contract with research synthesis/raw mode. CI pending.
+- `api/agent_platform/progress_guard.py`: Replace prompt keyword research classification with model-declared intent and observed evidence; no classification by regex. CI pending.
+- `api/agent_platform/harness.py`: Bind research receipt guard only for the model's synthesis contract; specialist research no longer reclassifies raw text. CI pending.
+- `api/agent_platform/first_party_chat.py`: Pass model-declared research mode into the canonical harness. CI pending.
+- `api/agent_platform/web_research.py`: Remove English freshness intent regex; expose model-selected fresh parameter. Preserve source retrieval scoring and safe network controls. CI pending.
+- `api/agent_platform/mcp_managed_catalog.py`: Remove raw-objective direct read prefetch from managed MCP; lazy model-selected identities retain live authorization and exact schema checks. CI pending.
+- `api/agent_platform/tool_relevance.py`: Delete mutation-keyword intent filter and direct binding selector; Unicode lexical matching remains candidate retrieval only. CI pending.
+- `api/tests/test_agent_web_monitor.py`: Update research tests to use declared freshness/synthesis modes, including Japanese input. CI pending.
+- `api/tests/test_universal_mcp_catalog.py`: Replace direct-binding heuristic tests with candidate retrieval-only tests. CI pending.
+- `api/tests/test_decision_routing.py`: Test typed research intent and rejection of invalid modes. CI pending.
