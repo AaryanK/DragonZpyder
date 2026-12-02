@@ -151,6 +151,7 @@ async def status():
     from .media_tools import enabled as media_ready
     from .media_policy import configured_operations
     return {"native_chat_enabled": enabled,
+            "recursive_chat_enabled": enabled and all(os.getenv(k)=="1" for k in ("DRAGONZPYDER_RECURSIVE_CHAT_ENABLED","DRAGONZPYDER_DECISION_SHADOW_ENABLED","DRAGONZPYDER_AGENT_USE_GATEWAY","DRAGONZPYDER_AGENT_TOOL_CALLS_ENABLED")),
             "recursive_canary_enabled": enabled and all(os.getenv(k)=="1" for k in ("DRAGONZPYDER_RECURSIVE_CANARY_ENABLED","DRAGONZPYDER_DECISION_SHADOW_ENABLED","DRAGONZPYDER_AGENT_USE_GATEWAY","DRAGONZPYDER_AGENT_TOOL_CALLS_ENABLED")),
             "web_search_enabled": enabled and os.getenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED") == "1",
             "modular_voice_enabled": enabled and modular_voice_enabled(),
@@ -1104,7 +1105,12 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 emit({"type":"phase","message":"Objective classified; preparing execution","requested_artifacts":semantic_intent["artifacts"],"intent_kind":semantic_intent["kind"]})
             from .decision_routing import gateway_shadow_decision
             decision=None
-            if automatic and not origin_budget and trial_fixture is None:
+            recursive_chat = (authority is None and payload.interaction_modality=="text"
+                and payload.recursive_trial is None and not payload.allow_durable
+                and payload.request_id is not None and all(os.getenv(k)=="1" for k in (
+                    "DRAGONZPYDER_RECURSIVE_CHAT_ENABLED","DRAGONZPYDER_DECISION_SHADOW_ENABLED",
+                    "DRAGONZPYDER_AGENT_USE_GATEWAY","DRAGONZPYDER_AGENT_TOOL_CALLS_ENABLED")))
+            if automatic and not origin_budget and trial_fixture is None and not recursive_chat:
                 decision=await gateway_shadow_decision(request.app.state.http,objective=payload.message,
                     durable=payload.allow_durable,has_attachments=bool(payload.attachment_ids),semantic_intent=semantic_intent,semantic_attempted=True)
             selected_model,routing,route_middleware=routed_model(payload.message,
@@ -1123,6 +1129,14 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 from .decision_routing import RecursiveCanary
                 decision_trial=RecursiveCanary(fixture=trial_fixture,http=request.app.state.http,
                     compiler=selected_model,arm=payload.recursive_trial)
+            elif recursive_chat:
+                from .decision_routing import RecursiveConversation
+                decision_trial=RecursiveConversation(objective=payload.message,
+                    semantic_intent=semantic_intent,contextual=payload.conversation_id is not None,
+                    attachments=bool(payload.attachment_ids),http=request.app.state.http,
+                    compiler=selected_model)
+                if emit is not None:
+                    emit({"type":"phase","message":"Preparing recursive capability decisions"})
             memory_tools=[]
             if (authority is None and getattr(request.app.state,"personal_memory_ready",False)
                     and os.getenv("DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED", "1") == "1"):
