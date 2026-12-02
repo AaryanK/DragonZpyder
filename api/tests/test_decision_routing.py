@@ -434,7 +434,7 @@ def test_conversation_payload_contains_only_typed_signals():
     assert "Private customer text" not in str(payload)
     assert "private.xlsx" not in str(payload)
     assert "private search text" not in str(payload)
-    assert payload["state"]["conversation_signals"]["hints"]==["computer_python","create_spreadsheet_artifact"]
+    assert payload["state"]["conversation_signals"]["candidate_hints"]==["computer_python","create_spreadsheet_artifact"]
     for signals in ({**body["signals"],"raw":"private"},
                     {**body["signals"],"hints":["mcp_read_private"]},
                     {**body["signals"],"kind":"arbitrary prompt"}):
