@@ -207,10 +207,12 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
     ):
         raise ValueError("Experimental decision selection requires isolated test mode")
     if decision_trial is not None:
-        from .decision_routing import RecursiveCanary
+        from .decision_routing import RecursiveCanary, RecursiveConversation
+        required_flag=("DRAGONZPYDER_RECURSIVE_CHAT_ENABLED" if isinstance(decision_trial,RecursiveConversation)
+                       else "DRAGONZPYDER_RECURSIVE_CANARY_ENABLED")
         if (not isinstance(decision_trial, RecursiveCanary) or decision_selector is not None
                 or product_surface != "dragonzpyder" or interaction_modality != "text"
-                or os.getenv("DRAGONZPYDER_RECURSIVE_CANARY_ENABLED") != "1"):
+                or os.getenv(required_flag) != "1"):
             raise ValueError("Invalid server-authorized recursive canary")
     virtual_state = StateBackend()
     # Explicit staging/test injection only. Never enable synthetic business tools
