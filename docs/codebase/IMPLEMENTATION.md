@@ -1,5 +1,9 @@
 # Implementation and execution flows
 
+## V7-derived production recursive canary candidate
+
+The first-party chat path can opt into a native/recursive paired trial only for a fresh authorized operator-test conversation and reviewed fixed fixture objective, with the recursive canary flag and existing gateway gates enabled. Both arms share the configured executor and canonical Deep Agents factory. The recursive arm uses metered Jev decisions, conditional advisory objective compilation, run-local tool visibility, event-triggered scope recovery and one bounded replan. Static tool identifiers and coarse status labels only are sent to Decisions; unreviewed capabilities remain reachable through existing authorization. The test suite compares required tool receipts, visibility traces and independent artifact bytes. The terminal decision is advisory, not proof of completion. Ordinary user traffic, voice, workers and durable paths remain unchanged. Deployment and live qualification are pending.
+
 ## V6 progressive decision evaluation candidate
 
 The canonical `build_frontier_agent` can accept a trusted, isolated-test-only `decision_selector` (not a client option). It is passed to `bind_capability_discovery` in the existing run-local CapabilityHub. On the first model call the selector narrows only tools present after upstream guards; after a newly observed failure it can expand the scope once. Successful tool calls trigger no additional classifier call. Invalid or empty decisions and repeated failures fall back to normal visibility; discovery remains reachable, and all tool authority, limits, receipts and verification stay with the existing runtime. A synthetic Jev adapter in `decision_routing.py` accepts only explicitly supplied fixture objectives and an injected approved transport; the production descriptor-only decision gateway is unchanged. The ordinary chat and worker paths do not supply this selector. No deployment or paid execution is claimed.
