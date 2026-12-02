@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-01 — Ordinary conversation recursive rollout candidate
+
+- `api/agent_platform/decision_routing.py`: Add RecursiveConversation to the same event-driven Jev controller. Only validated intent enums, static capability hints and coarse observations enter Decisions. Existing chat gateway compiles advisory graphs; native fallback remains available.
+- `api/agent_platform/harness.py`: Admit normal conversation controller under a separate rollback switch; preserve all tool authority.
+- `api/agent_platform/first_party_chat.py`: Wire normal first-party text requests into the controller when enabled; return decision and visibility evidence. Exclude durable, voice and delegated service paths.
+- `api/tests/test_decision_routing.py`: Cover typed-signal privacy, explicit tool preservation and ambiguous context fallback.
+
+Enable with DRAGONZPYDER_RECURSIVE_CHAT_ENABLED=1 alongside existing metered gateway and shadow decision flags. Set to 0 to restore the native path. Production qualification is pending.
+
 ## 2026-12-01 — Production recursive canary candidate (V7-derived)
 
 - `api/agent_platform/decision_routing.py`: Metered fixed-fixture Jev primary, concrete, objective and state decisions with validated static capability IDs, bounded expansion and advisory completion.
