@@ -1,5 +1,17 @@
 # Codebase change records
 
+## 2026-12-01 — Production recursive canary candidate (V7-derived)
+
+- `api/agent_platform/decision_routing.py`: Metered fixed-fixture Jev primary, concrete, objective and state decisions with validated static capability IDs, bounded expansion and advisory completion.
+- `api/agent_platform/capability_hub.py`: Run-local event-triggered decision visibility and scope traces; native fallback.
+- `api/agent_platform/harness.py`: Integrate with the canonical Deep Agents factory.
+- `api/agent_platform/first_party_chat.py`: Operator-only paired trials, fixed reviewed prompts, feature gate and response trace.
+- `api/tests/test_harness_tool_acceptance.py`: Reconcile direct-read acceptance with the semantic MCP path.
+- `api/tests/test_decision_routing.py`: Validate canary admission, privacy, scope, transitions and typed descriptors.
+- `web/frontend/src/admin.jsx`: Add opt-in paired recursive/native fixture suite and independent receipt checks.
+
+CI and live production verification pending; general user traffic unchanged. Objective plans and dependency scores are advisory.
+
 ## 2026-12-01 — V6 progressive capability decision candidate
 
 - `api/agent_platform/capability_hub.py`: Add isolated event-gated narrowing of the live run's authorized model-facing tool set, retaining framework/discovery tools. Reclassify once after a new failed tool observation; abstention or subsequent failure restores ordinary visibility. Explicit discovery adds candidates without restoring denied tools. The selector receives names and coarse failure metadata only.
