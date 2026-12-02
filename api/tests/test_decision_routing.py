@@ -422,3 +422,48 @@ def test_recursive_canary_direct_selection_is_distinct_from_abstention(monkeypat
     selected=asyncio.run(trial.select(tools,[]))
     assert {t.name for t in selected}=={"read_file","discover_capabilities"}
     assert trial.scope==set() and not trial.snapshot()["native_fallback"]
+
+
+def test_conversation_payload_contains_only_typed_signals():
+    from agent_platform.decision_routing import RecursiveConversation,canary_decision_payload
+    trial=RecursiveConversation(objective="Private customer text",semantic_intent={
+        "kind":"authoring","methods":["python_execution"],"artifacts":[{"filename":"private.xlsx"}],
+        "capability_queries":["private search text"]},contextual=True,attachments=False,http=None,compiler=None)
+    body=trial.envelope("primary",["computer_python","create_spreadsheet_artifact"],[],"initial")
+    payload=canary_decision_payload(body,model="test")
+    assert "Private customer text" not in str(payload)
+    assert "private.xlsx" not in str(payload)
+    assert "private search text" not in str(payload)
+    assert payload["state"]["conversation_signals"]["hints"]==["computer_python","create_spreadsheet_artifact"]
+    for signals in ({**body["signals"],"raw":"private"},
+                    {**body["signals"],"hints":["mcp_read_private"]},
+                    {**body["signals"],"kind":"arbitrary prompt"}):
+        with pytest.raises(ValueError):
+            canary_decision_payload({**body,"signals":signals},model="test")
+
+
+def test_conversation_recursive_preserves_explicit_tools_and_context(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from agent_platform.decision_routing import RecursiveConversation,CANARY_FAMILIES
+    async def run():
+        available=[SimpleNamespace(name=n) for n in ("computer_python","generate_image","web_search","web_fetch","discover_capabilities","memory_search")]
+        trial=RecursiveConversation(objective="Run Python",semantic_intent={"kind":"lookup","methods":["python_execution"]},
+            contextual=False,attachments=False,http=None,compiler=None)
+        async def decide(stage,names,observed,event):
+            if stage=="primary":
+                return {"needs_tools":.9,"needs_decomposition":.1,**{"cap_"+f:.1 for f in CANARY_FAMILIES}}
+            return {"t_"+n:.01 for n in names}
+        monkeypatch.setattr(trial,"decide",decide)
+        assert {t.name for t in await trial.select(available,[])}=={"computer_python","discover_capabilities","memory_search"}
+        direct=RecursiveConversation(objective="That one",semantic_intent={"kind":"direct"},
+            contextual=True,attachments=False,http=None,compiler=None)
+        async def direct_decide(*args):return {"needs_tools":.01,"needs_decomposition":.01}
+        monkeypatch.setattr(direct,"decide",direct_decide)
+        assert await direct.select(available,[])==available
+        assert direct.snapshot()["native_fallback"]
+        unknown=RecursiveConversation(objective="What about it?",semantic_intent=None,
+            contextual=True,attachments=False,http=None,compiler=None)
+        assert await unknown.select(available,[])==available
+        assert unknown.calls==0
+    asyncio.run(run())
