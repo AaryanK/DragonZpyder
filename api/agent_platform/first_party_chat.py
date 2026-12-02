@@ -151,6 +151,7 @@ async def status():
     from .media_tools import enabled as media_ready
     from .media_policy import configured_operations
     return {"native_chat_enabled": enabled,
+            "recursive_canary_enabled": enabled and all(os.getenv(k)=="1" for k in ("DRAGONZPYDER_RECURSIVE_CANARY_ENABLED","DRAGONZPYDER_DECISION_SHADOW_ENABLED","DRAGONZPYDER_AGENT_USE_GATEWAY","DRAGONZPYDER_AGENT_TOOL_CALLS_ENABLED")),
             "web_search_enabled": enabled and os.getenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED") == "1",
             "modular_voice_enabled": enabled and modular_voice_enabled(),
             "openrouter_voice_enabled": enabled and openrouter_voice_enabled(),
@@ -1112,6 +1113,13 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 parent_job_id=str(origin_budget[0]) if origin_budget else None,
                 semantic_intent=semantic_intent,semantic_attempted=True)
             if trial_fixture is not None:
+                # Hold the executor model constant for the paired comparison.
+                # The normal gateway and bounded provider-failure guard remain.
+                from .runtime import configured_model
+                from .adaptive_routing import Route
+                selected_model=model_client()
+                routing=Route("default",configured_model(),"fixed_recursive_trial_executor")
+                route_middleware=None
                 from .decision_routing import RecursiveCanary
                 decision_trial=RecursiveCanary(fixture=trial_fixture,http=request.app.state.http,
                     compiler=selected_model,arm=payload.recursive_trial)
