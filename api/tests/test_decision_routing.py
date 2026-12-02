@@ -323,3 +323,102 @@ def test_research_mode_is_model_declared_and_validated():
           "research_mode":"synthesis"}
     assert parse_semantic_intent(json.dumps(data),"最新情報を調べて")["research_mode"]=="synthesis"
     assert parse_semantic_intent(json.dumps({**data,"research_mode":"guess"}),"test") is None
+
+
+def canary_body(**updates):
+    return {"fixture":"compound","stage":"primary","names":["computer_python","create_text_artifact"],
+            "scope":[],"observed":[],"nodes":[],"event":"initial",**updates}
+
+
+@pytest.mark.parametrize("updates", [
+    {"fixture":"customer prompt"}, {"names":["mcp_read_private_account"]},
+    {"scope":["arbitrary_tool"]}, {"observed":[["computer_python","private result"]]},
+    {"nodes":[{"tools":["computer_python"],"depends_on":[0]}]},
+    {"nodes":[{"tools":["unavailable"],"depends_on":[]}]},
+    {"nodes":[{"tools":["computer_python"],"depends_on":[],"instruction":"private text"}]},
+    {"stage":"unreviewed"}, {"event":"private message"},
+])
+def test_canary_gateway_rejects_unreviewed_state(updates):
+    from agent_platform.decision_routing import canary_decision_payload
+    with pytest.raises(ValueError):
+        canary_decision_payload(canary_body(**updates),model="test")
+
+
+def test_canary_gateway_builds_fixed_payload_without_expected_answers():
+    from agent_platform.decision_routing import canary_decision_payload,CANARY_PROMPTS
+    data=canary_decision_payload(canary_body(),model="test")
+    assert data["state"]["fixture_objective"]==CANARY_PROMPTS["compound"]
+    assert "2870" not in str(data)
+    assert data["questions"]["needs_tools"]["type"]=="noul"
+    assert "cap_compute" in data["questions"]
+    graph=canary_decision_payload(canary_body(stage="objectives",nodes=[
+        {"tools":["computer_python"],"depends_on":[]},
+        {"tools":["create_text_artifact"],"depends_on":[0]}]),model="test")
+    assert "d1_0" in graph["questions"]
+
+
+def test_recursive_canary_uses_same_native_registry_and_coarse_events(monkeypatch):
+    import asyncio,json
+    from types import SimpleNamespace
+    from langchain_core.messages import HumanMessage,ToolMessage
+    from agent_platform.decision_routing import RecursiveCanary,canary_decision_payload,CANARY_PROMPTS
+    monkeypatch.setenv("DRAGONZPYDER_RECURSIVE_CANARY_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_GATEWAY_BASE_URL","https://gateway.example/internal/agent/v1")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_GATEWAY_TOKEN","x"*40)
+    calls=[]
+    class Http:
+        async def post(self,url,**kwargs):
+            body=kwargs["json"]
+            calls.append(body)
+            payload=canary_decision_payload(body,model="test")
+            scores={}
+            for key in payload["questions"]:
+                scores[key]=.95 if key in {"needs_tools","needs_decomposition","cap_compute","cap_artifacts",
+                    "t_computer_python","t_create_text_artifact","complete"} else .05
+            return SimpleNamespace(status_code=200,headers={"x-dragonzpyder-audit":"persisted",
+                "x-dragonzpyder-request-id":"fixture-receipt"},content=b"{}",
+                json=lambda:{"answers":{k:{"noul":v} for k,v in scores.items()}})
+    class Compiler:
+        async def ainvoke(self,messages):
+            assert json.loads(messages[-1]["content"])["objective"]==CANARY_PROMPTS["compound"]
+            return SimpleNamespace(content=json.dumps({"objectives":[
+                {"instruction":"Compute","tools":["computer_python"],"depends_on":[]},
+                {"instruction":"Publish","tools":["create_text_artifact"],"depends_on":[0]}]}))
+    async def run():
+        trial=RecursiveCanary(fixture="compound",http=Http(),compiler=Compiler(),arm="recursive")
+        tools=[SimpleNamespace(name=n) for n in ("computer_python","create_text_artifact","computer_shell",
+              "generate_image","discover_capabilities","mcp_read_private_account")]
+        messages=[HumanMessage(content=CANARY_PROMPTS["compound"])]
+        selected=await trial.select(tools,messages)
+        assert {t.name for t in selected}=={"computer_python","create_text_artifact",
+              "discover_capabilities","mcp_read_private_account"}
+        assert trial.nodes[1]["depends_on"]==[0]
+        count=len(calls)
+        messages.append(ToolMessage(content="PRIVATE OUTPUT",name="computer_python",tool_call_id="one",status="success"))
+        restricted=[t for t in tools if t.name!="create_text_artifact"]
+        selected=await trial.select(restricted,messages)
+        assert "create_text_artifact" not in {t.name for t in selected}
+        assert len(calls)==count+1 and calls[-1]["event"]=="transition"
+        assert "PRIVATE OUTPUT" not in json.dumps(calls)
+        assert "mcp_read_private_account" not in json.dumps(calls)
+        await trial.select(restricted,messages)
+        assert len(calls)==count+1
+        assert trial.snapshot()["objective_verified"] is False
+        native=RecursiveCanary(fixture="compound",http=Http(),compiler=Compiler(),arm="native")
+        assert await native.select(tools,messages)==tools
+        assert native.snapshot()["decision_calls"]==0
+    asyncio.run(run())
+
+
+def test_recursive_canary_direct_selection_is_distinct_from_abstention(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from agent_platform.decision_routing import RecursiveCanary
+    trial=RecursiveCanary(fixture="quoted",http=None,compiler=None,arm="recursive")
+    async def decide(*args):
+        return {"needs_tools":.01,"needs_decomposition":.02}
+    monkeypatch.setattr(trial,"decide",decide)
+    tools=[SimpleNamespace(name=n) for n in ("web_search","create_text_artifact","read_file","discover_capabilities")]
+    selected=asyncio.run(trial.select(tools,[]))
+    assert {t.name for t in selected}=={"read_file","discover_capabilities"}
+    assert trial.scope==set() and not trial.snapshot()["native_fallback"]
