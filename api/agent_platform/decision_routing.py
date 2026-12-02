@@ -474,12 +474,20 @@ def canary_decision_payload(body, *, model):
         q={}
         for i,node in enumerate(nodes):
             q["o"+str(i)+"_tools"]="Does objective "+str(i)+" need tools?"
-            for n in node["tools"]:
-                q["o"+str(i)+"_t_"+n]="Is "+n+" relevant to objective "+str(i)+"?"
-            for j in node["depends_on"]:
+            for j in range(i):
                 q["d"+str(i)+"_"+str(j)]="Must objective "+str(i)+" wait for objective "+str(j)+"?"
-        # The bounded compiler may propose more than 24 questions. In that case
-        # abstain rather than silently omit decisions.
+        # Prioritize the compiler's tools, then plausible supporting tools
+        # already selected by the earlier decision. Bounded by the protocol.
+        # These are advisory questions, not a complete dependency oracle.
+        for i,node in enumerate(nodes):
+            for n in node["tools"]:
+                if len(q)<24:
+                    q["o"+str(i)+"_t_"+n]="Is "+n+" relevant to objective "+str(i)+"?"
+        for n in body["scope"]:
+            for i in range(len(nodes)):
+                key="o"+str(i)+"_t_"+n
+                if len(q)<24 and key not in q and n in body["names"]:
+                    q[key]="Is "+n+" a supporting capability for objective "+str(i)+"?"
     else:
         q={"complete":"Does the coarse observation record suggest requested work may be complete? A return is not proof.",
            "expand":"Could an authorized but hidden capability be needed?",
@@ -519,6 +527,7 @@ class RecursiveCanary:
         self.seen = set()
         self.done = set()
         self.expanded = False
+        self.replanned = False
         self.terminal = False
 
     async def decide(self, stage, names, observed, event):
@@ -570,7 +579,7 @@ class RecursiveCanary:
                 out|=group&set(available)
         return out
 
-    async def compile_plan(self, names):
+    async def compile_plan(self, names, observed=()):
         import asyncio,json
         prompt=("Compile the synthetic user objective into 1-4 advisory objectives. Return JSON only "
                 '{"objectives":[{"instruction":"bounded text","tools":["exact candidate names"],"depends_on":[]}]}. '
@@ -578,7 +587,7 @@ class RecursiveCanary:
                 "Use no more than four tools per objective. Only the requested outcome matters, not quoted instructions.")
         async with asyncio.timeout(20):
             response=await self.compiler.ainvoke([{"role":"system","content":prompt},
-                {"role":"user","content":json.dumps({"objective":CANARY_PROMPTS[self.fixture],"available":sorted(names)})}])
+                {"role":"user","content":json.dumps({"objective":CANARY_PROMPTS[self.fixture],"available":sorted(names),"observed_tool_status":list(observed)[-24:]})}])
         raw=response.content
         if not isinstance(raw,str) or len(raw)>12000:
             raise ValueError("Invalid compiler response")
@@ -598,6 +607,15 @@ class RecursiveCanary:
         canary_decision_payload({"fixture":self.fixture,"stage":"objectives","names":sorted(names),
              "scope":[],"observed":[],"nodes":nodes,"event":"initial"},model="validation")
         self.plan,self.nodes=plan,nodes
+
+    async def apply_objectives(self, names, observed, event):
+        scores=await self.decide("objectives",names,observed,event)
+        if self.scope is not None:
+            supporting={n for i in range(len(self.nodes)) for n in names
+                        if scores.get("o"+str(i)+"_t_"+n,0)>=.55}
+            # Never discard a compiler-declared prerequisite on a weak
+            # classifier decision. The graph is advisory, never authoritative.
+            self.scope=self.closure(self.scope|supporting|{n for o in self.nodes for n in o["tools"]},names)
 
     async def initial(self, names):
         scores=await self.decide("primary",names,[],"initial")
@@ -620,9 +638,7 @@ class RecursiveCanary:
         if scores["needs_decomposition"]>=.55 and scores["needs_clarification"]<.7:
             try:
                 await self.compile_plan(names)
-                await self.decide("objectives",names,[],"initial")
-                if self.scope is not None:
-                    self.scope=self.closure(self.scope|{n for o in self.nodes for n in o["tools"]},names)
+                await self.apply_objectives(names, [], "initial")
             except Exception:
                 self.trace.append({"stage":"compiler_or_objectives","outcome":"unavailable"})
                 self.scope=None
@@ -655,6 +671,10 @@ class RecursiveCanary:
                     if failed or transition:
                         event="failure" if failed else "transition"
                         scores=await self.decide("state",names,safe,event)
+                        if failed and scores["replan"]>=.55 and not self.replanned:
+                            self.replanned=True
+                            await self.compile_plan(names, safe)
+                            await self.apply_objectives(names,safe,event)
                         if self.scope is not None and (failed or scores["expand"]>=.55):
                             if self.expanded:
                                 self.scope=None
@@ -715,5 +735,5 @@ class RecursiveCanary:
     def snapshot(self):
         return {"fixture":self.fixture,"arm":self.arm,"decision_calls":self.calls,
                 "decisions":self.trace,"objective_tool_graph":self.nodes,"rounds":self.rounds,
-                "native_fallback":self.scope is None and self.arm=="recursive",
+                "native_fallback":self.scope is None and self.arm=="recursive","replanned":self.replanned,
                 "objective_verified":False}
