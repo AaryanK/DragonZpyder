@@ -34,6 +34,7 @@ class ChatInput(BaseModel):
     interaction_modality: Literal["text", "voice"] = "text"
     attachment_ids: list[UUID] = Field(default_factory=list, max_length=5)
     automatic_tools: bool = Field(default=False, strict=True)
+    recursive_trial: Literal["native", "recursive"] | None = None
     allow_computer: bool = Field(default=False, strict=True)
     allow_media: bool = Field(default=False, strict=True)
     allow_durable: bool = Field(default=False, strict=True)
@@ -354,6 +355,8 @@ async def messages(conversation_id: UUID, request: Request):
 
 def _fingerprint(payload: ChatInput) -> str:
     exclude = {"request_id"}
+    if payload.recursive_trial is None:
+        exclude.add("recursive_trial")
     if payload.interaction_modality == "text":
         exclude.add("interaction_modality")  # preserve existing text request fingerprints
     if not payload.attachment_ids:
@@ -932,6 +935,32 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     from .runtime import build_agent
 
     from . import artifacts
+    trial_fixture = None
+    if payload.recursive_trial is not None:
+        from .decision_routing import CANARY_PROMPTS
+        # This is an opt-in comparison on an expiring operator test identity,
+        # not a client-controlled production policy toggle. Fresh conversations
+        # and fixed fixtures prevent private history from crossing to Jev.
+        if (os.getenv("DRAGONZPYDER_RECURSIVE_CANARY_ENABLED") != "1"
+                or os.getenv("DRAGONZPYDER_DECISION_SHADOW_ENABLED") != "1"
+                or os.getenv("DRAGONZPYDER_AGENT_USE_GATEWAY") != "1"
+                or authority is not None or payload.conversation_id is not None
+                or payload.interaction_modality != "text" or payload.request_id is None
+                or not payload.automatic_tools or payload.allow_durable or payload.allow_media
+                or payload.attachment_ids or payload.mcp_connection_ids):
+            raise HTTPException(403,"Recursive trial not authorized")
+        trial_fixture = next((k for k,v in CANARY_PROMPTS.items() if v==payload.message),None)
+        if trial_fixture is None:
+            raise HTTPException(403,"Only reviewed recursive trial fixtures are accepted")
+        try:
+            async with _identity_db() as identity:
+                admitted = await identity.fetchval(
+                    "SELECT EXISTS (SELECT 1 FROM identity_accounts WHERE subject=$1 AND identity_origin='operator_test' AND status='active' AND operator_test_expires_at>statement_timestamp())",user)
+        except (asyncpg.UndefinedColumnError,asyncpg.UndefinedTableError):
+            admitted=False
+        if not admitted:
+            raise HTTPException(403,"Active operator test identity required")
+    decision_trial = None
     artifact_run = payload.request_id or uuid4()
     artifact_tools = []
     quality_receipts = {}
@@ -1074,7 +1103,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 emit({"type":"phase","message":"Objective classified; preparing execution","requested_artifacts":semantic_intent["artifacts"],"intent_kind":semantic_intent["kind"]})
             from .decision_routing import gateway_shadow_decision
             decision=None
-            if automatic and not origin_budget:
+            if automatic and not origin_budget and trial_fixture is None:
                 decision=await gateway_shadow_decision(request.app.state.http,objective=payload.message,
                     durable=payload.allow_durable,has_attachments=bool(payload.attachment_ids),semantic_intent=semantic_intent,semantic_attempted=True)
             selected_model,routing,route_middleware=routed_model(payload.message,
@@ -1082,6 +1111,10 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 has_attachments=bool(payload.attachment_ids),durable=payload.allow_durable,
                 parent_job_id=str(origin_budget[0]) if origin_budget else None,
                 semantic_intent=semantic_intent,semantic_attempted=True)
+            if trial_fixture is not None:
+                from .decision_routing import RecursiveCanary
+                decision_trial=RecursiveCanary(fixture=trial_fixture,http=request.app.state.http,
+                    compiler=selected_model,arm=payload.recursive_trial)
             memory_tools=[]
             if (authority is None and getattr(request.app.state,"personal_memory_ready",False)
                     and os.getenv("DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED", "1") == "1"):
@@ -1098,6 +1131,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 requested_source_urls=tuple(url for url in (u.rstrip(".,;:!?)") for u in re.findall(r"""https://[^\s<>\x60\"']{1,1024}""",payload.message)[:10]) if safe_source_url(url))
             agent = build_agent(
                 selected_model, runtime._checkpointer,
+                **({"decision_trial":decision_trial} if decision_trial is not None else {}),
                 **({"requested_source_urls":requested_source_urls} if requested_source_urls else {}),
                 **({"research_mode":semantic_intent.get("research_mode")} if semantic_intent and semantic_intent.get("research_mode") else {}),
                 **({"initial_capability_queries":tuple(semantic_intent.get("capability_queries",()))}
@@ -1289,6 +1323,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         "dispatch": "dragonzpyder_first_party",
         "model_route": routing.tier if routing else "default",
         "semantic_intent": {"kind":semantic_intent["kind"],"method_count":len(semantic_intent["methods"]),"artifact_count":len(semantic_intent["artifacts"])} if semantic_intent is not None else {"kind":"unconfirmed"},
+        "recursive_trial": decision_trial.snapshot() if decision_trial is not None else None,
         "decision_shadow": {"route":decision.route,"reason":decision.reason,"confidence":decision.confidence,"proposed_route":decision.proposed_route,"margin":decision.margin,"applied":False} if decision else None,
         "execution_telemetry":run_telemetry.snapshot(status=report["status"],termination_reason=report.get("termination_reason")),
         "status": report["status"],
