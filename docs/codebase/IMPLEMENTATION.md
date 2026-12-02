@@ -1,5 +1,9 @@
 # Implementation and execution flows
 
+## Ordinary conversation recursive policy
+
+Normal first-party text requests with a request ID use RecursiveConversation only when DRAGONZPYDER_RECURSIVE_CHAT_ENABLED and existing gateway/decision switches are enabled. Existing semantic intent is projected onto fixed capability IDs; raw prompts, filenames, private history, account-derived tools, arguments and results do not cross to Jev. The ordinary approved chat gateway may compile an advisory bounded plan. Scope preserves explicit methods and discovery, recovers on relevant events and falls back to native visibility on uncertainty. The same Deep Agents graph handles actual execution and completion evidence. Existing voice, durable and service paths remain unchanged. Setting the server-side rollout switch to 0 restores native routing without data migration. Live qualification pending.
+
 ## V7-derived production recursive canary candidate
 
 The first-party chat path can opt into a native/recursive paired trial only for a fresh authorized operator-test conversation and reviewed fixed fixture objective, with the recursive canary flag and existing gateway gates enabled. Both arms share the configured executor and canonical Deep Agents factory. The recursive arm uses metered Jev decisions, conditional advisory objective compilation, run-local tool visibility, event-triggered scope recovery and one bounded replan. Static tool identifiers and coarse status labels only are sent to Decisions; unreviewed capabilities remain reachable through existing authorization. The test suite compares required tool receipts, visibility traces and independent artifact bytes. The terminal decision is advisory, not proof of completion. Ordinary user traffic, voice, workers and durable paths remain unchanged. Deployment and live qualification are pending.
