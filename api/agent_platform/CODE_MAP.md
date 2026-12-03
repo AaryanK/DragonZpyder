@@ -39,6 +39,7 @@ Source reading (opt-in): `web_research.py` creates a fresh search/fetch grant fo
 | [`business_canary.py`](business_canary.py) | Navigation hint: business canary; source behavior not independently reviewed. | Indexed |
 | [`business_canary_cli.py`](business_canary_cli.py) | Navigation hint: business canary cli; source behavior not independently reviewed. | Indexed |
 | [`capability_hub.py`](capability_hub.py) | Per-run tool discovery and binding; capability authority must not be cached across runs. | Reviewed |
+| [`computer_capabilities.py`](computer_capabilities.py) | Model-facing descriptions and declared template manifest; optional wording experiment, not authority or live verification. | Source reviewed; acceptance pending |
 | [`computer.py`](computer.py) | Signed transport for existing Operly sandbox runner; not itself a bound agent tool. | Reviewed |
 | [`delegation_trace.py`](delegation_trace.py) | Privacy-minimal LangChain callback measuring task invocation and overlap without prompts or outputs. | Reviewed |
 | [`eval_runner.py`](eval_runner.py) | Navigation hint: eval runner; source behavior not independently reviewed. | Indexed |
