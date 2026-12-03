@@ -322,7 +322,10 @@ def computer_tools(run: ComputerRun) -> list:
 
     bound = [computer_shell, computer_python, computer_read_file, computer_write_file,
              computer_list_files, computer_search_files]
+    from .computer_capabilities import enabled, TOOL_DESCRIPTIONS
     for item in bound:
+        if enabled():
+            item.description = TOOL_DESCRIPTIONS[item.name]
         item.handle_tool_error = True
         item.handle_validation_error = "Invalid computer arguments; inspect the tool schema."
     return bound

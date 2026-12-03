@@ -345,6 +345,9 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         # The trusted caller must authorize and reserve the run before
         # constructing this object; there is no public chat or model switch.
         native_computer_tools = computer_tools(computer_run)
+        from .computer_capabilities import enabled as rich_computer_context, ENVIRONMENT_CONTEXT
+        if rich_computer_context():
+            prompt += "\n" + ENVIRONMENT_CONTEXT + "\n"
         from langchain.agents.middleware import wrap_model_call
         @wrap_model_call
         async def stop_blocked_computer_retries(request, handler):

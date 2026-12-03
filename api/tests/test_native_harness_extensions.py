@@ -749,3 +749,75 @@ def test_workflow_queue_counts_pending_not_uncertain_and_allows_testing():
         asyncio.run(w.require_queue_capacity(DB(100),"owner-a"))
     assert exc.value.status_code==429
     assert exc.value.code=="workflow_queue_full"
+
+
+def test_computer_capability_descriptions_preserve_exact_tool_schemas(monkeypatch):
+    from agent_platform.computer_run import computer_tools
+    from agent_platform.computer_capabilities import TOOL_DESCRIPTIONS
+    from langchain_core.utils.function_calling import convert_to_openai_tool
+
+    def snapshot():
+        return {t.name: convert_to_openai_tool(t)["function"]
+                for t in computer_tools(None)}
+
+    monkeypatch.setenv("DRAGONZPYDER_COMPUTER_CAPABILITY_CONTEXT_ENABLED", "0")
+    baseline = snapshot()
+    monkeypatch.setenv("DRAGONZPYDER_COMPUTER_CAPABILITY_CONTEXT_ENABLED", "1")
+    rich = snapshot()
+    assert set(rich) == set(baseline) == set(TOOL_DESCRIPTIONS)
+    for name in rich:
+        assert rich[name]["parameters"] == baseline[name]["parameters"]
+        assert rich[name]["name"] == baseline[name]["name"]
+        assert rich[name]["description"] == TOOL_DESCRIPTIONS[name]
+        assert rich[name]["description"] != baseline[name]["description"]
+    assert "scientific simulations" in rich["computer_python"]["description"]
+    assert "FFmpeg" in rich["computer_shell"]["description"]
+    assert "network is disabled" in rich["computer_shell"]["description"]
+
+
+def test_computer_manifest_only_when_authorized_and_enabled(monkeypatch):
+    from agent_platform import harness
+    from agent_platform.computer import ComputerScope
+    from agent_platform.computer_run import ComputerRun, ComputerRunGrant
+    from agent_platform.computer_capabilities import ENVIRONMENT_CONTEXT
+    from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+    from langchain_core.messages import AIMessage
+    from langgraph.checkpoint.memory import MemorySaver
+
+    # Capture the real graph constructor arguments, without provider inference
+    # or VM allocation. This tests the binding boundary, not model behavior.
+    monkeypatch.setattr(harness, "create_deep_agent", lambda **kw: kw)
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED", "0")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_QUICKJS_ENABLED", "0")
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", "staging")
+    model = FakeMessagesListChatModel(responses=[AIMessage(content="unused")])
+    run = ComputerRun(None, ComputerRunGrant(
+        ComputerScope("personal", "test-owner", "test-task")))
+    monkeypatch.setenv("DRAGONZPYDER_COMPUTER_CAPABILITY_CONTEXT_ENABLED", "1")
+    no_grant = harness.build_frontier_agent(model, MemorySaver())
+    assert ENVIRONMENT_CONTEXT not in no_grant["system_prompt"]
+    assert not any(t.name.startswith("computer_") for t in no_grant["tools"])
+    bound = harness.build_frontier_agent(model, MemorySaver(), computer_run=run)
+    assert ENVIRONMENT_CONTEXT in bound["system_prompt"]
+    assert "network access is disabled" in bound["system_prompt"]
+    assert {t.name for t in bound["tools"] if t.name.startswith("computer_")} == {
+        "computer_python", "computer_shell", "computer_read_file",
+        "computer_write_file", "computer_list_files", "computer_search_files"}
+    monkeypatch.setenv("DRAGONZPYDER_COMPUTER_CAPABILITY_CONTEXT_ENABLED", "0")
+    baseline = harness.build_frontier_agent(model, MemorySaver(), computer_run=run)
+    assert ENVIRONMENT_CONTEXT not in baseline["system_prompt"]
+    assert {t.name for t in baseline["tools"]} == {t.name for t in bound["tools"]}
+
+
+def test_computer_manifest_engines_declared_in_runner_template():
+    from pathlib import Path
+    from agent_platform.computer_capabilities import ENVIRONMENT_CONTEXT
+    template = (Path(__file__).resolve().parents[2] /
+                "apps/sandbox_runner/server.mjs").read_text()
+    for name in ("numpy", "scipy", "pandas", "polars", "duckdb", "pyarrow",
+                 "matplotlib", "Pillow", "python-docx", "openpyxl", "python-pptx",
+                 "reportlab", "PyMuPDF", "pypdf", "beautifulsoup4", "lxml",
+                 "imageio", "soundfile"):
+        assert name in ENVIRONMENT_CONTEXT and name in template
+    for name in ("ffmpeg", "poppler-utils", "tesseract-ocr", "nodejs", "npm", "python3-pip"):
+        assert '"' + name + '"' in template
