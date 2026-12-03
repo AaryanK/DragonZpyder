@@ -821,3 +821,118 @@ def test_computer_manifest_engines_declared_in_runner_template():
         assert name in ENVIRONMENT_CONTEXT and name in template
     for name in ("ffmpeg", "poppler-utils", "tesseract-ocr", "nodejs", "npm", "python3-pip"):
         assert '"' + name + '"' in template
+
+
+def test_warm_computer_reuses_original_scope_and_hold_without_new_allocation():
+    from datetime import datetime, timedelta, timezone
+    from agent_platform.computer import ComputerScope
+    from agent_platform.computer_run import ComputerRun, ComputerRunGrant
+    from types import SimpleNamespace
+
+    expires = datetime.now(timezone.utc) + timedelta(minutes=7)
+    first_scope = ComputerScope("personal", "owner-123", "request-first")
+    second_scope = ComputerScope("personal", "owner-123", "request-second")
+
+    class Admission:
+        reserves = 0
+        finishes = 0
+        def __init__(self, scope): self.scope = scope
+        async def reserve(self): self.reserves += 1
+        async def allocated(self, sandbox_id): assert sandbox_id == "vm-123"
+        async def finish(self, **kw):
+            assert kw["confirmed"] is True
+            self.finishes += 1
+
+    class Pool:
+        lease = None
+        async def claim(self):
+            lease, self.lease = self.lease, None
+            return lease
+        async def park(self, admission, sandbox_id, expires_at):
+            assert expires_at == expires
+            self.lease = SimpleNamespace(admission=admission, sandbox_id=sandbox_id,
+                expires_at=expires_at, seconds_left=300)
+            return True
+
+    class Runner:
+        creates = 0
+        destroys = 0
+        executions = 0
+        async def create(self, **kw):
+            assert kw["scope"] == first_scope
+            self.creates += 1
+            return {"id":"vm-123","expires_at":expires.isoformat()}
+        async def status(self, sandbox_id, *, scope):
+            assert scope == first_scope and sandbox_id == "vm-123"
+            return {"id":sandbox_id,"state":"active","expired":False,
+                "private_network":False,"network_policy":"off","expires_at":expires.isoformat()}
+        async def execute_authorized(self, *, sandbox_id, scope, **kw):
+            assert scope == first_scope and sandbox_id == "vm-123"
+            self.executions += 1
+            return {"ok":True}
+        async def destroy_authorized(self, sandbox_id, *, scope):
+            assert scope == first_scope
+            self.destroys += 1
+            return {"destroyed":True}
+
+    async def exercise():
+        runner, pool = Runner(), Pool()
+        first, second = Admission(first_scope), Admission(second_scope)
+        checks = []
+        async def authorize():
+            checks.append("authorized")
+        a = ComputerRun(runner, ComputerRunGrant(first_scope), admission=first,
+                        authorize=authorize, warm_pool=pool)
+        assert runner.creates == 0
+        await a.execute("files.list", {})
+        assert not await a.close(keep_warm=True)
+        assert a.session_retained and a.cleanup_confirmed is None
+        assert first.reserves == 1 and first.finishes == 0 and runner.destroys == 0
+        before = len(checks)
+        b = ComputerRun(runner, ComputerRunGrant(second_scope), admission=second,
+                        authorize=authorize, warm_pool=pool)
+        await b.execute("files.list", {})
+        assert b.session_reused and len(checks) > before
+        assert b.scope == first_scope and second.reserves == 0
+        assert await b.close()
+        assert (runner.creates, runner.executions, runner.destroys, first.finishes) == (1,2,1,1)
+        assert second.finishes == 0
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("unhealthy,revoked", [(True,False),(False,True)])
+def test_warm_computer_does_not_retain_unhealthy_or_revoked_run(unhealthy,revoked):
+    from datetime import datetime, timedelta, timezone
+    from agent_platform.computer import ComputerScope
+    from agent_platform.computer_run import ComputerRun, ComputerRunGrant
+    scope = ComputerScope("personal", "owner-123", "request-123")
+    class Admission:
+        async def reserve(self): pass
+        async def allocated(self, sandbox_id): pass
+        async def finish(self, **kw): assert kw["confirmed"]
+    class Pool:
+        async def claim(self): return None
+        async def park(self, *args): raise AssertionError("Must not retain")
+    class Runner:
+        destroys = 0
+        async def create(self, **kw):
+            return {"id":"vm-123","expires_at":(datetime.now(timezone.utc)+timedelta(minutes=7)).isoformat()}
+        async def execute_authorized(self, **kw):
+            return {"ok":not unhealthy,"exit_code":int(unhealthy)}
+        async def destroy_authorized(self, *args, **kw):
+            self.destroys += 1
+            return {"destroyed":True}
+    async def exercise():
+        runner = Runner()
+        state = {"revoked":False}
+        async def authorize():
+            if state["revoked"]:
+                raise PermissionError("revoked")
+        run = ComputerRun(runner, ComputerRunGrant(scope), admission=Admission(),
+                          authorize=authorize, warm_pool=Pool())
+        await run.execute("python.exec", {})
+        state["revoked"] = revoked
+        assert await run.close(keep_warm=True)
+        assert runner.destroys == 1 and not run.session_retained
+    asyncio.run(exercise())
+

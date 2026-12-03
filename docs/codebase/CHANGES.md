@@ -1,5 +1,18 @@
 # Codebase change records
 
+## 2026-12-03 — Bounded warm-computer lease pilot (off by default)
+
+- `api/agent_platform/computer_run.py`: Optionally adopt the original signed VM scope and admission hold on the first authorized computer call; bound deadline by original expiry; optionally park healthy completed turns. Preserve default destruction and uncertain-operation fences.
+- `api/agent_platform/computer_admission.py`: Atomic same-owner, conversation and browser-session-hash claim/park; 60-second idle eligibility, 90-second remaining lifetime minimum; existing maintenance reclaims expired or pressure-evicted idle leases. Original hold and expiry retained.
+- `api/agent_platform/first_party_chat.py`: Gate pilot with DRAGONZPYDER_COMPUTER_WARM_REUSE_ENABLED=1; text browser only, no selected attachments/accounts, saved-memory tool or durable authority. Existing conversation lock and fresh authority. Separate retained/reused receipts.
+- `api/agent_platform/harness.py`: Conditionally describe ephemeral computer reuse; verify files and publish durable outputs.
+- `api/agent_platform/computer_capabilities.py`: Clarify optional warm reuse versus normal within-request persistence.
+- `api/agent_platform/migrations/20261126_computer_admission.sql`: Add nullable warm conversation, browser-session hash, idle and hard-expiry fields; legacy rows unchanged.
+- `api/tests/test_native_harness_extensions.py`: Simulated transport tests for original scope and hold reuse, fresh authority, unhealthy and revoked cleanup.
+- `api/tests/test_shared_artifacts_postgres.py`: Disposable Postgres test for owner/conversation/session isolation, atomic checkout, no hard-expiry extension, checked-out protection and expiry cleanup.
+- CI and live runner reuse, cost, isolation and cleanup acceptance pending. No flag activation or service change.
+
+
 ## 2026-12-03 — Computer capability presentation experiment
 
 - `api/agent_platform/computer_capabilities.py`: Define six richer model-facing tool descriptions and a compact declared sandbox template manifest; default-on operator-controlled wording experiment, not a live inventory or permission grant. No dependency installation or policy changes.
