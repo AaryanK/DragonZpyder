@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-12-02 — Luna native-harness benchmark configuration
+
+- `api/agent_platform/luna_benchmark.env.sh`: Explicit isolated-shell test profile sets Luna for supervisor and specialists, keeps GPT-OSS as allowlisted control, disables adaptive routing and Jev shadow. Existing runtime/gateway gates and prompts remain unchanged. No automatic production activation; refuses Railway production shell. Shell and integration verification pending.
+
 ## 2026-11-30 — Frontier observability and coverage increment
 
 - `api/agent_platform/first_party_chat.py`: Timestamp owner-scoped public progress projections in UTC and report dropped SSE queue events in terminal metadata. Existing root-only projection and 512-event persisted snapshot are retained; no raw prompts, tool payloads or private reasoning added to telemetry.

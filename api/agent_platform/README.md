@@ -8,6 +8,10 @@ authorization, approvals and workspace-specific capabilities.**
 
 The original integration slice below was staging-only. Later first-party chat, voice, identity, MCP and goal paths exist in source; verify current deployment and gates rather than inferring rollout from these historical notes.
 
+## Luna native-harness development benchmark
+
+From the repository root, source `api/agent_platform/luna_benchmark.env.sh` in an isolated test shell before starting the API and worker or the existing acceptance runners. The supervisor and four specialist roles use `openai/gpt-6-luna`; GPT-OSS remains allowlisted for explicit control runs. Adaptive routing and Jev shadow are off. No prompts, tools, limits, authorization, or gateway paths change. For a control run, explicitly set the supervisor and every specialist override to the control model in a fresh shell. Restart test processes after changing model settings. Supply existing approved test credentials and metered gateway separately; this profile neither authorizes paid tests nor provisions services. It is never loaded automatically and refuses to load when the Railway environment is named production. Compare actual inference receipts, verified outcomes, latency and billed costs. Full integration and provider-gateway validation are pending.
+
 ## Structured native authoring
 
 PDF/DOCX accept sections and real tables; PPTX uses widescreen slides and
