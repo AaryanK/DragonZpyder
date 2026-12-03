@@ -732,3 +732,20 @@ def test_deterministic_workflow_chain_handles_known_failure_without_inference():
     result=asyncio.run(execute_chain(chain,tools=[],dependencies={},origin={},authorize=allow,allow_computer=False))
     assert result["output"]=="recovered" and result["failed_tool_count"]==1
     assert result["successful_tools"]==["workflow_compare","workflow_value"]
+
+
+def test_workflow_queue_counts_pending_not_uncertain_and_allows_testing():
+    from agent_platform import native_workflows as w
+    class DB:
+        def __init__(self,count): self.count=count
+        async def fetchval(self,sql,owner):
+            assert owner=="owner-a"
+            assert "('preparing','active','inflight')" in sql
+            assert "'uncertain'" not in sql
+            return self.count
+    for count in (0,2,12,99):
+        asyncio.run(w.require_queue_capacity(DB(count),"owner-a"))
+    with pytest.raises(w.WorkflowAdmissionRejected) as exc:
+        asyncio.run(w.require_queue_capacity(DB(100),"owner-a"))
+    assert exc.value.status_code==429
+    assert exc.value.code=="workflow_queue_full"

@@ -1,5 +1,11 @@
 # Codebase change records
 
+## 2026-12-03 — Durable workflow testing admission capacity
+
+- `api/agent_platform/native_workflows.py`: Replace two-outstanding-objective restriction with a 100-pending-objective storage/scheduling allowance under the existing owner transaction lock. Uncertain records remain persisted and non-executable; they no longer block new scheduling. Existing Hatchet concurrency, sandbox allocation, identity, immutable inference budgets, cancellation, deadlines and replay fences unchanged. Definitive queue/identity rejection is distinguished from uncertain dispatch; unexpected HTTP exceptions log only status and type.
+- `api/tests/test_native_harness_extensions.py`: Regression for admission above the former two-goal threshold, owner-scoped pending-only count, and explicit full-queue rejection.
+- Prior typed-chain commit API CI and documentation CI passed; this follow-up CI and live scheduling acceptance pending.
+
 ## 2026-12-03 — Deterministic typed native workflow chains
 
 - `api/agent_platform/workflow_chains.py`: Reviewed tool contracts, actual bound input schema discovery, typed JSON output references, conditional steps, pure clock/value/compare/sum/assert, explicit known read/pure error continuation; no executable interpolation or replay of uncertain effects. Arbitrary MCP mutations excluded.

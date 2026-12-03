@@ -30,6 +30,9 @@ from .workflow_chains import ToolChain,ChainRejected,ChainFailure,validate_chain
 
 router=APIRouter(tags=["native-durable-workflows"])
 MAX_STEPS=6
+# Stored pending objectives are not active execution slots. Hatchet limits
+# executing jobs independently; sandbox and model budgets remain enforced.
+MAX_QUEUED_WORKFLOWS_PER_OWNER=100
 log=logging.getLogger(__name__)
 
 
@@ -177,6 +180,25 @@ class WorkflowPlanRejected(ValueError):
     def __init__(self,code):
         self.code=code
         super().__init__(code)
+
+
+class WorkflowAdmissionRejected(HTTPException):
+    """Definitive pre-dispatch rejection with a fixed, safe reason."""
+    def __init__(self,status_code,code,detail):
+        self.code=code
+        super().__init__(status_code,detail)
+
+
+async def require_queue_capacity(db,owner):
+    """Called under the existing owner transaction lock.
+
+    Uncertain records remain fenced and auditable; their wakes cannot run.
+    They do not consume new scheduling capacity.
+    """
+    count=await db.fetchval("""SELECT count(*) FROM dz_native_workflows
+        WHERE owner_id=$1 AND state IN ('preparing','active','inflight')""",owner)
+    if count>=MAX_QUEUED_WORKFLOWS_PER_OWNER:
+        raise WorkflowAdmissionRejected(429,"workflow_queue_full","Scheduled workflow queue allowance exhausted")
 
 
 class WorkflowPhase(BaseModel):
@@ -400,13 +422,10 @@ async def schedule(*,owner,session_hash,plan,http,origin_budget=None):
                 WHERE owner_id=$1 AND request_id=$2""",owner,plan.request_id)
             if existing:
                 if existing["plan_sha256"]!=plan_digest(frozen):
-                    raise HTTPException(409,"Workflow request identity conflict")
+                    raise WorkflowAdmissionRejected(409,"workflow_request_conflict","Workflow request identity conflict")
                 return {"goal_id":str(existing["goal_id"]),"state":existing["state"],
                         "objective_verified":False}
-            count=await db.fetchval("""SELECT count(*) FROM dz_native_workflows
-                WHERE owner_id=$1 AND state IN ('preparing','active','inflight','uncertain')""",owner)
-            if count>=2:
-                raise HTTPException(429,"Active workflow allowance exhausted")
+            await require_queue_capacity(db,owner)
             goal_id=objective_id(owner,plan.request_id)
             if origin_budget is not None:
                 if origin_budget[0]!=goal_id:
@@ -624,6 +643,10 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
                 result=await schedule(owner=owner,session_hash=session_hash,plan=plan,http=http,origin_budget=origin_budget)
                 dispatch_closed=True
                 return result
+            except WorkflowAdmissionRejected as exc:
+                dispatch_closed=True
+                log.warning("Workflow admission rejected before dispatch code=%s status=%s",exc.code,exc.status_code)
+                raise ToolException("Workflow not scheduled: "+exc.code+". "+exc.detail+". Do not retry this request.") from None
             except WorkflowPlanRejected as exc:
                 log.warning("Workflow plan rejected before dispatch code=%s",exc.code)
                 if schedule_attempts>=2:
@@ -641,7 +664,8 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
                 return {"state":"outcome_unconfirmed","objective_verified":False}
             except Exception as exc:
                 dispatch_closed=True
-                log.warning("Workflow schedule unavailable stage=%s error_type=%s",stage,type(exc).__name__)
+                log.warning("Workflow schedule unavailable stage=%s error_type=%s http_status=%s",
+                            stage,type(exc).__name__,exc.status_code if isinstance(exc,HTTPException) else None)
                 # An unclassified dispatch error cannot safely be replayed.
                 if stage=="schedule":
                     return {"state":"outcome_unconfirmed","objective_verified":False}
