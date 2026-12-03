@@ -45,7 +45,7 @@ class NativeVoiceView(context:Context, private val callbacks:Actions) {
         val inactive=status.contains("failed",true)||status.contains("ended",true)||status.contains("timed out",true)
         val active=(!muted&&!inactive&&(status.startsWith("Listening")||status.startsWith("Speaking")))
         DragonTheme(true){
-            Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF171719),Color(0xFF0B0D11)))).systemBarsPadding().padding(horizontal=22.dp,vertical=14.dp),horizontalAlignment=Alignment.CenterHorizontally){
+            Column(Modifier.fillMaxSize().background(tokens.canvasBrush()).systemBarsPadding().padding(horizontal=22.dp,vertical=14.dp),horizontalAlignment=Alignment.CenterHorizontally){
                 Row(Modifier.fillMaxWidth().heightIn(min=52.dp),verticalAlignment=Alignment.CenterVertically){
                     Column(Modifier.weight(1f)){
                         Text("DragonZpyder",fontSize=18.sp,fontWeight=FontWeight.SemiBold,color=ink)
@@ -60,11 +60,11 @@ class NativeVoiceView(context:Context, private val callbacks:Actions) {
                 }
                 Text(if(muted&&!inactive)"Microphone muted" else status,modifier=Modifier.fillMaxWidth().semantics{liveRegion=LiveRegionMode.Polite},color=ink,fontSize=20.sp,textAlign=TextAlign.Center,fontWeight=FontWeight.Medium)
                 Spacer(Modifier.height(8.dp))
-                Text("Audio-only session · no external tool access",fontSize=12.sp,color=Color(0xFFB9B5B0),textAlign=TextAlign.Center)
+                Text("Audio-only session · no external tool access",fontSize=12.sp,color=tokens.muted,textAlign=TextAlign.Center)
                 Spacer(Modifier.height(24.dp))
                 Row(Modifier.fillMaxWidth().padding(bottom=12.dp),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){
                     Column(horizontalAlignment=Alignment.CenterHorizontally){
-                        FilledTonalIconButton(onClick={muted=!muted;callbacks.mute(muted)},enabled=!inactive,modifier=Modifier.size(64.dp).semantics{contentDescription=if(muted)"Unmute microphone" else "Mute microphone"},shape=CircleShape){
+                        FilledTonalIconButton(onClick={muted=!muted;callbacks.mute(muted)},enabled=!inactive,colors=IconButtonDefaults.filledTonalIconButtonColors(containerColor=tokens.glassTop,contentColor=ink),modifier=Modifier.size(64.dp).semantics{contentDescription=if(muted)"Unmute microphone" else "Mute microphone"},shape=CircleShape){
                             NavigationGlyph("mic",if(muted)warm else ink,28.dp)
                         }
                         Spacer(Modifier.height(8.dp));Text(if(muted)"Unmute" else "Mute",fontSize=12.sp,color=ink)
