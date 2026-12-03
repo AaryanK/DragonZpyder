@@ -35,7 +35,8 @@ TOOL_DESCRIPTIONS = {
         "uses the same environment. pip and npm are declared, but network is disabled: "
         "do not attempt network downloads or package installation from registries. "
         "Relative workspace paths; 1-60 second deadline. Check exit code and outputs. "
-        "Files persist within this run only unless published through an authorized tool."
+        "Files persist within this run; a later request may reuse them only under "
+        "an authorized warm-session policy. Publish durable outputs through an authorized tool."
     ),
     "computer_read_file": (
         "Read a bounded UTF-8 text preview from an actual file in the current isolated "

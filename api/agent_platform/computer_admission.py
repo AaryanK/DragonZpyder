@@ -9,6 +9,8 @@ allocations retain their holds. Nonproduction keeps the daily ceiling.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
+import re
 from decimal import Decimal
 import logging
 import os
@@ -85,6 +87,7 @@ async def prepare_sandbox_capacity_schema():
                     await db.execute("SELECT run_id FROM dz_computer_allocations LIMIT 0")
                     await db.execute("SELECT goal_id FROM dz_native_workflows LIMIT 0")
                     await db.execute("ALTER TABLE dz_computer_allocations ADD COLUMN IF NOT EXISTS dispatch_started boolean")
+                    await db.execute("ALTER TABLE dz_computer_allocations ADD COLUMN IF NOT EXISTS warm_conversation_id uuid, ADD COLUMN IF NOT EXISTS warm_session_hash text, ADD COLUMN IF NOT EXISTS warm_until timestamptz, ADD COLUMN IF NOT EXISTS warm_hard_expires_at timestamptz")
                     await db.execute("ALTER TABLE dz_native_workflows ADD COLUMN IF NOT EXISTS capacity_wait_since timestamptz, ADD COLUMN IF NOT EXISTS capacity_retry_at timestamptz")
         log.info("DZ_SANDBOX_CAPACITY_SCHEMA ready")
         return True
@@ -107,7 +110,7 @@ async def release_stale_undispatched(db_factory):
     return len(rows)
 
 
-async def reconcile_stale_allocations(db_factory, transport, *, owner_id=None):
+async def reconcile_stale_allocations(db_factory, transport, *, owner_id=None, reclaim_idle=False):
     """Internal bounded reconciliation using original ledger scope, never request data."""
     # The run grant is at most 600 seconds; 30 minutes is deliberately
     # beyond its execution/cleanup window. Claim old reserved/active rows
@@ -116,13 +119,19 @@ async def reconcile_stale_allocations(db_factory, transport, *, owner_id=None):
     # repeated failed attempts (two minutes once uncertain) without holding
     # a DB lock across provider I/O. Claim one so cancellation cannot strand
     # a batch of rows whose provider call never started.
-    async with db_factory() as db:
-        rows = await db.fetch("""WITH candidates AS (
+    stale = """(created_at < now()-interval '30 minutes'
+              AND ((state='uncertain' AND updated_at < now()-interval '2 minutes')
+                OR (state IN ('reserved','active') AND updated_at < now()-interval '30 minutes')))"""
+    # An atomic checkout clears warm_until. Only reclaim an unexpired
+    # active session under pressure when its idle marker is still present.
+    idle = "warm_until IS NOT NULL" if reclaim_idle else "warm_until <= now()"
+    warm = """(warm_conversation_id IS NOT NULL AND (
+        (state='active' AND (""" + idle + """ OR warm_hard_expires_at <= now()))
+        OR (state='uncertain' AND updated_at < now()-interval '2 minutes')))"""
+    sql = """WITH candidates AS (
             SELECT run_id FROM dz_computer_allocations
             WHERE state IN ('reserved','active','uncertain')
-              AND created_at < now()-interval '30 minutes'
-              AND ((state='uncertain' AND updated_at < now()-interval '2 minutes')
-                OR (state IN ('reserved','active') AND updated_at < now()-interval '30 minutes'))
+              AND ({condition})
               AND ($1::text IS NULL OR owner_id=$1)
               AND ($1::text IS NOT NULL OR sandbox_id IS NOT NULL)
             ORDER BY updated_at,run_id LIMIT 1 FOR UPDATE SKIP LOCKED
@@ -130,7 +139,15 @@ async def reconcile_stale_allocations(db_factory, transport, *, owner_id=None):
         UPDATE dz_computer_allocations AS a
         SET state='uncertain',updated_at=clock_timestamp()
         FROM candidates AS c WHERE a.run_id=c.run_id
-        RETURNING a.run_id,a.owner_id,a.client_session_id,a.sandbox_id,a.updated_at""", owner_id)
+        RETURNING a.run_id,a.owner_id,a.client_session_id,a.sandbox_id,a.updated_at"""
+    async with db_factory() as db:
+        try:
+            rows = await db.fetch(sql.format(condition=stale + " OR " + warm), owner_id)
+        except Exception as exc:
+            # Compatibility when optional additive schema is not present.
+            if getattr(exc, "sqlstate", None) != "42703":
+                raise
+            rows = await db.fetch(sql.format(condition=stale), owner_id)
     confirmed = 0
     for row in rows:
         try:
@@ -193,7 +210,7 @@ class ComputerAdmission:
         await self._reconcile_stale(transport, owner_id=None)
 
     async def _reconcile_stale(self, transport, *, owner_id):
-        return await reconcile_stale_allocations(self.db_factory, transport, owner_id=owner_id)
+        return await reconcile_stale_allocations(self.db_factory, transport, owner_id=owner_id, reclaim_idle=True)
 
     async def reserve(self):
         # One global lock serializes both global and owner limits across
@@ -287,9 +304,85 @@ class ComputerAdmission:
                 raise RuntimeError("Durable cleanup receipt unavailable")
 
 
+@dataclass(frozen=True)
+class WarmComputerLease:
+    admission: ComputerAdmission
+    sandbox_id: str
+    expires_at: datetime
+    seconds_left: float
+
+
+class WarmComputerPool:
+    """Opt-in Personal browser conversation lease, not new allocation authority.
+
+    The trusted first-party caller holds the conversation lock. An idle marker
+    is consumed atomically. Original signed scope, lifetime and admission hold
+    never change.
+    """
+    def __init__(self, db_factory, *, owner, conversation_id, session_hash, policy):
+        if (not isinstance(conversation_id, UUID) or not isinstance(session_hash, str)
+                or not re.fullmatch(r"[0-9a-f]{64}", session_hash)
+                or not isinstance(policy, ComputerAdmissionPolicy)):
+            raise ValueError("Trusted browser conversation lease required")
+        self.db_factory = db_factory
+        self.owner = owner
+        self.conversation_id = conversation_id
+        self.session_hash = session_hash
+        self.policy = policy
+
+    async def claim(self):
+        async with self.db_factory() as db:
+            row = await db.fetchrow("""WITH candidate AS (
+                SELECT run_id FROM dz_computer_allocations
+                WHERE owner_id=$1 AND warm_conversation_id=$2 AND warm_session_hash=$3
+                  AND state='active' AND sandbox_id IS NOT NULL
+                  AND warm_until>clock_timestamp()
+                  AND warm_hard_expires_at>clock_timestamp()+interval '90 seconds'
+                ORDER BY warm_until DESC LIMIT 1 FOR UPDATE SKIP LOCKED
+            ) UPDATE dz_computer_allocations AS a
+              SET warm_until=NULL,updated_at=clock_timestamp()
+              FROM candidate AS c WHERE a.run_id=c.run_id
+              RETURNING a.run_id,a.client_session_id,a.sandbox_id,a.warm_hard_expires_at,
+                EXTRACT(EPOCH FROM (a.warm_hard_expires_at-clock_timestamp())) AS seconds_left
+            """, self.owner, self.conversation_id, self.session_hash)
+        if row is None:
+            return None
+        if row["client_session_id"] != str(row["run_id"]):
+            raise RuntimeError("Warm allocation scope mismatch")
+        scope = ComputerScope("personal", self.owner, row["client_session_id"])
+        admission = ComputerAdmission(self.db_factory, scope=scope, run_id=row["run_id"],
+                                      policy=self.policy)
+        return WarmComputerLease(admission, row["sandbox_id"], row["warm_hard_expires_at"],
+                                 float(row["seconds_left"]))
+
+    async def park(self, admission, sandbox_id, expires_at):
+        if (not isinstance(admission, ComputerAdmission)
+                or admission.scope.principal_id != self.owner
+                or admission.scope.client_session_id != str(admission.run_id)
+                or not isinstance(expires_at, datetime) or expires_at.tzinfo is None):
+            raise ValueError("Warm lease scope mismatch")
+        async with self.db_factory() as db:
+            result = await db.fetchval("""UPDATE dz_computer_allocations
+                SET warm_conversation_id=$3,warm_session_hash=$4,
+                    warm_hard_expires_at=$6,
+                    warm_until=LEAST(clock_timestamp()+interval '60 seconds',$6),
+                    updated_at=clock_timestamp()
+                WHERE run_id=$1 AND owner_id=$2 AND state='active'
+                  AND sandbox_id=$5 AND client_session_id=CAST($1 AS text)
+                  AND warm_until IS NULL
+                  AND (warm_conversation_id IS NULL OR warm_conversation_id=$3)
+                  AND (warm_session_hash IS NULL OR warm_session_hash=$4)
+                  AND (warm_hard_expires_at IS NULL OR warm_hard_expires_at=$6)
+                  AND $6::timestamptz>clock_timestamp()+interval '90 seconds'
+                RETURNING run_id
+            """, admission.run_id, self.owner, self.conversation_id, self.session_hash,
+                sandbox_id, expires_at)
+        return result == admission.run_id
+
+
 def admitted_run(*, db_factory, owner, run_id, policy, transport,
-                 deadline_seconds=180, max_calls=16, authorize=None, pre_reserved=False):
+                 deadline_seconds=180, max_calls=16, authorize=None, pre_reserved=False, warm_pool=None):
     scope=ComputerScope("personal",owner,str(run_id))
     admission=ComputerAdmission(db_factory,scope=scope,run_id=run_id,policy=policy)
     return ComputerRun(transport,ComputerRunGrant(scope,max_calls=max_calls,
-                       deadline_seconds=deadline_seconds),admission=admission,authorize=authorize,pre_reserved=pre_reserved)
+                       deadline_seconds=deadline_seconds),admission=admission,authorize=authorize,pre_reserved=pre_reserved,warm_pool=warm_pool)
