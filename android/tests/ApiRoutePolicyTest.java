@@ -49,6 +49,11 @@ public final class ApiRoutePolicyTest {
         require(ApiRoutePolicy.route(true,detail+"?x=1")==null);
         require(ApiRoutePolicy.route(false,detail)==null);
         require(!ApiRoutePolicy.nativePreauth(true,detail));
+        require(ApiRoutePolicy.useAutomaticTools(true,true,true,true));
+        require(!ApiRoutePolicy.useAutomaticTools(false,true,true,true));
+        require(!ApiRoutePolicy.useAutomaticTools(true,false,true,true));
+        require(!ApiRoutePolicy.useAutomaticTools(true,true,false,true));
+        require(!ApiRoutePolicy.useAutomaticTools(true,true,true,false));
         System.out.println("Identity route contract passed");
     }
 }
