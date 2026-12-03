@@ -12,7 +12,7 @@ public final class DragonApi {
     private SessionCookies cookies = new SessionCookies();
     private volatile boolean firstParty=true;
     private volatile boolean modeKnown;
-    private volatile boolean requestLedger,agentStream,voiceEnabled,filesEnabled,goalsEnabled;
+    private volatile boolean requestLedger,agentStream,automaticToolsEnabled,voiceEnabled,filesEnabled,goalsEnabled;
     boolean supportsFiles(){return firstParty&&filesEnabled&&requestLedger;}
     boolean supportsGoals(){return firstParty&&goalsEnabled;}
     boolean supportsVoice(){return firstParty&&voiceEnabled;}
@@ -27,8 +27,8 @@ public final class DragonApi {
         // The public Web gateway forwards /dz/ to the first-party API.
         boolean nativeMode=true;
         if(!modeKnown||nativeMode!=firstParty){cookies.clear();cookies=new SessionCookies(nativeMode);authenticated=false;requestBinding="";bootstrapCsrf="";googleState="";firstParty=nativeMode;}
-        requestLedger=false;agentStream=false;voiceEnabled=false;filesEnabled=false;goalsEnabled=false;
-        if(nativeMode){try{JSONObject capabilities=(JSONObject)request("/dz/v2/personal/status","GET",null,true);requestLedger=capabilities.optBoolean("request_ledger_enabled",false);agentStream=capabilities.optBoolean("agent_stream_enabled",false);voiceEnabled=capabilities.optBoolean("voice_enabled",false);filesEnabled=capabilities.optBoolean("artifacts_enabled",false);goalsEnabled=capabilities.optBoolean("goal_management_enabled",false);}catch(Exception unavailable){/* Keep first-party mode; never downgrade identity. */}}
+        requestLedger=false;agentStream=false;automaticToolsEnabled=false;voiceEnabled=false;filesEnabled=false;goalsEnabled=false;
+        if(nativeMode){try{JSONObject capabilities=(JSONObject)request("/dz/v2/personal/status","GET",null,true);requestLedger=capabilities.optBoolean("request_ledger_enabled",false);agentStream=capabilities.optBoolean("agent_stream_enabled",false);automaticToolsEnabled=Boolean.TRUE.equals(capabilities.opt("automatic_tools_enabled"));voiceEnabled=capabilities.optBoolean("voice_enabled",false);filesEnabled=capabilities.optBoolean("artifacts_enabled",false);goalsEnabled=capabilities.optBoolean("goal_management_enabled",false);}catch(Exception unavailable){/* Keep first-party mode; never downgrade identity. */}}
         modeKnown=true;
     }
     private void ensureMode() throws Exception {if(!modeKnown)discoverMode();}
@@ -346,6 +346,8 @@ public final class DragonApi {
     synchronized JSONObject streamAgent(JSONObject body,AgentProgress progress) throws Exception {
         if(!supportsAgentStream())throw unsupported();
         String id=UUID.fromString(body.getString("request_id")).toString();
+        // Match the browser adapter: automatic ordinary tools only on the advertised ledger-backed stream.
+        if(ApiRoutePolicy.useAutomaticTools(firstParty,requestLedger,agentStream,automaticToolsEnabled))body.put("automatic_tools",true);
         String token=csrf(ORIGIN),cookie=cookies.header();
         if(token.isEmpty()||cookie.isEmpty())throw new ApiError(401,"Secure session missing");
         HttpURLConnection c=(HttpURLConnection)ORIGIN.resolve("/dz/v2/personal/chat/stream").toURL().openConnection();
