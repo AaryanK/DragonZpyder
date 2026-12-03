@@ -2,7 +2,7 @@
 
 ## 2026-12-03 — Android and web personal chat parity
 
-- `android/app/src/main/java/xyz/dragonzpyder/android/DragonApi.java`: Honor the same advertised automatic ordinary-tool capability as the web adapter for ledger-backed first-party chat streams. Keep the existing authenticated endpoint; no new computer, media or durable-workflow consent.
+- `android/app/src/main/java/xyz/dragonzpyder/android/DragonApi.java`: Honor the same advertised automatic-tools capability as the web adapter for ledger-backed first-party chat streams. Keep the existing authenticated endpoint and existing operator-controlled computer/media admission, owner authorization and metering; automatic selection may bind these tools when enabled. Durable workflow consent remains separate.
 - `android/app/src/main/java/xyz/dragonzpyder/android/ApiRoutePolicy.java`: Centralize Android automatic-tool eligibility; require first-party mode, ledger, stream and explicit capability advertisement.
 - `android/tests/ApiRoutePolicyTest.java`: Check eligible and individually ineligible capability combinations.
 - `api/agent_platform/harness.py`: Clarify the existing server-owned DragonZpyder presentation identity for all Personal replies, distinguishing application from underlying model; keep Operly presentation and authorization unchanged.
