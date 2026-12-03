@@ -1,0 +1,234 @@
+"""Reviewed deterministic tool chains for the canonical Hatchet workflow.
+
+Plans are data, not executable interpolation. The trusted phase binds existing
+tools. No model call is needed to execute a chain, and uncertain effects are
+never automatically replayed.
+"""
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timezone
+import json
+import math
+from typing import Any, Literal
+from uuid import uuid4
+
+from pydantic import BaseModel, ConfigDict, Field
+
+# Output contracts and permitted data bindings are reviewed explicitly.
+CONTRACTS = {
+    "workflow_clock": ("Actual UTC timestamp: utc", "pure", ()),
+    "workflow_value": ("value (JSON data)", "pure", ("value",)),
+    "workflow_compare": ("value (boolean)", "pure", ("left", "right")),
+    "workflow_sum": ("value (numeric sum)", "pure", ("values",)),
+    "workflow_assert": ("value=true; rejects false", "pure", ("condition",)),
+    "web_search": ("Search report: results, source_reads, sources_read", "read", ("query",)),
+    "web_fetch": ("Granted source read: url, text, ok, digest when present", "read", ("url",)),
+    "inspect_attachment": ("Selected file metadata and text chunk, next_offset", "read", ("file_id", "offset")),
+    "create_text_artifact": ("Verified artifact metadata: id, filename, sha256, size", "publish", ("content",)),
+    "create_document_artifact": ("Verified artifact metadata and structural quality evidence", "publish", ()),
+    "create_spreadsheet_artifact": ("Verified workbook metadata and quality evidence", "publish", ("rows", "expected_values")),
+    "computer_write_file": ("Isolated workspace operation receipt", "computer", ("content",)),
+    "computer_read_file": ("Bounded isolated file content receipt", "computer", ()),
+    "computer_list_files": ("Bounded directory listing receipt", "computer", ()),
+    "computer_search_files": ("Bounded isolated search receipt", "computer", ("query",)),
+    "computer_python": ("Isolated execution receipt: ok, exit_code, stdout/stderr", "computer", ()),
+    "computer_shell": ("Isolated command execution receipt", "computer", ()),
+    "computer_import_attachment": ("Verified selected attachment import receipt", "computer", ("file_id",)),
+    "computer_inspect_attachment": ("Bounded extraction with attachment identity", "computer", ("file_id", "unit", "offset")),
+    "computer_read_pdf_page": ("Selected page preview and bounded OCR evidence", "computer", ("file_id", "page", "offset")),
+    "computer_publish_file": ("Verified published artifact metadata", "publish", ()),
+}
+MAX_RESULT_BYTES = 64000
+
+class ChainRef(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source: str = Field(pattern=r"^(?:origin|phase:[a-z][a-z0-9_]{0,39}|[a-z][a-z0-9_]{0,39})$")
+    path: list[str | int] = Field(default_factory=list, max_length=12)
+
+class ChainStep(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(pattern=r"^[a-z][a-z0-9_]{0,39}$")
+    tool: str = Field(min_length=1, max_length=100)
+    arguments: dict[str, Any] = Field(default_factory=dict, max_length=24)
+    bindings: dict[str, ChainRef] = Field(default_factory=dict, max_length=24)
+    when: ChainRef | None = None
+    on_error: Literal["stop", "continue"] = "stop"
+
+class ToolChain(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    steps: list[ChainStep] = Field(min_length=1, max_length=12)
+    result: ChainRef
+
+class ChainRejected(ValueError):
+    pass
+
+class ChainFailure(RuntimeError):
+    """Known contract failure, not an uncertain external effect."""
+
+def packed(value):
+    try:
+        raw=json.dumps(value,ensure_ascii=False,allow_nan=False,separators=(",",":"))
+    except (ValueError,TypeError,RecursionError) as exc:
+        raise ChainFailure("invalid_chain_result") from exc
+    if len(raw.encode("utf-8"))>MAX_RESULT_BYTES:
+        raise ChainFailure("chain_result_bound")
+    return raw
+
+def validate_chain(chain: ToolChain, *, dependencies, allow_computer, available=None):
+    seen={"origin",*("phase:"+name for name in dependencies)}
+    for step in chain.steps:
+        if step.id in seen or step.tool not in CONTRACTS or (available is not None and step.tool not in available):
+            raise ChainRejected("chain_tool_or_id_unavailable")
+        _,risk,dynamic=CONTRACTS[step.tool]
+        if step.tool.startswith("computer_") and not allow_computer:
+            raise ChainRejected("chain_computer_not_authorized")
+        if set(step.arguments)&set(step.bindings) or not set(step.bindings)<=set(dynamic):
+            raise ChainRejected("chain_argument_binding_denied")
+        if step.on_error=="continue" and risk not in {"pure","read"}:
+            raise ChainRejected("chain_unsafe_failure_continuation")
+        for ref in [*step.bindings.values(),*([step.when] if step.when else [])]:
+            if ref.source not in seen:
+                raise ChainRejected("chain_reference_not_ready")
+        seen.add(step.id)
+    if chain.result.source not in seen:
+        raise ChainRejected("chain_result_not_ready")
+    try:
+        packed(chain.model_dump(mode="json"))
+    except ChainFailure as exc:
+        raise ChainRejected("chain_plan_bound") from exc
+
+def read_ref(ref: ChainRef, outputs):
+    if ref.source not in outputs:
+        raise ChainFailure("chain_reference_unavailable")
+    value=outputs[ref.source]
+    for part in ref.path:
+        if isinstance(value,dict) and isinstance(part,str) and part in value:
+            value=value[part]
+        elif isinstance(value,list) and type(part) is int and 0<=part<len(value):
+            value=value[part]
+        else:
+            raise ChainFailure("chain_reference_path_invalid")
+    return value
+
+def pure_tools():
+    from langchain_core.tools import tool, ToolException
+    @tool
+    def workflow_clock()->dict:
+        """Return actual UTC clock time. Does not wait or schedule."""
+        return {"utc":datetime.now(timezone.utc).isoformat()}
+    @tool
+    def workflow_value(value:Any)->dict:
+        """Return a JSON value, including one selected through a result binding."""
+        packed(value)
+        return {"value":value}
+    @tool
+    def workflow_compare(left:Any,right:Any,operator:Literal["eq","ne","gt","ge","lt","le"]="eq")->dict:
+        """Compare JSON values for equality or finite numbers for ordering."""
+        if operator in {"eq","ne"}:
+            equal=left==right and type(left) is type(right)
+            return {"value":equal if operator=="eq" else not equal}
+        if any(type(x) not in (int,float) or not math.isfinite(x) for x in (left,right)):
+            raise ToolException("Numeric comparison requires finite numbers")
+        return {"value":{"gt":left>right,"ge":left>=right,"lt":left<right,"le":left<=right}[operator]}
+    @tool
+    def workflow_sum(values:list[float])->dict:
+        """Sum up to 2000 finite numbers, returning a numeric value."""
+        if len(values)>2000 or not all(math.isfinite(x) for x in values):
+            raise ToolException("Numeric input limit exceeded")
+        result=sum(values,0.0)
+        if not math.isfinite(result):
+            raise ToolException("Nonfinite result")
+        return {"value":int(result) if result.is_integer() else result}
+    @tool
+    def workflow_assert(condition:bool)->dict:
+        """Fail the chain unless a boolean condition is true."""
+        if condition is not True:
+            raise ToolException("Workflow assertion failed")
+        return {"value":True}
+    return [workflow_clock,workflow_value,workflow_compare,workflow_sum,workflow_assert]
+
+def reviewed_registry(tools):
+    return {t.name:t for t in [*pure_tools(),*tools] if t.name in CONTRACTS}
+
+def discovery_tool(tools):
+    from langchain_core.tools import tool
+    registry=reviewed_registry(tools)
+    @tool
+    def discover_workflow_tools(query:str="")->dict:
+        """Discover reviewed deterministic workflow tools, actual input schemas, output contracts and error policies. Does not grant permission."""
+        q=query.casefold().strip()
+        matches=[]
+        for name,t in registry.items():
+            output,risk,bindings=CONTRACTS[name]
+            if q and not any(word in (name+" "+t.description+" "+output).casefold() for word in q.split()):
+                continue
+            matches.append({"name":name,"description":t.description,"input_schema":t.args_schema.model_json_schema(),
+                            "output_contract":output,"effect":risk,"bindable_arguments":list(bindings),
+                            "on_error":["stop","continue"] if risk in {"pure","read"} else ["stop"]})
+        return {"tools":matches,"agent_phase":"Omit tool_chain to invoke the canonical scoped agent.",
+                "wait":"Hatchet schedules the initial wake; in-chain durable waits are not implemented."}
+    return discover_workflow_tools
+
+async def execute_chain(chain:ToolChain,*,tools,dependencies,origin,authorize,allow_computer):
+    """Execute bound tools once, collecting real tool receipts and selected output."""
+    from langchain_core.messages import AIMessage, ToolMessage
+    from langchain_core.tools import ToolException
+    from .tool_outcomes import tool_outcome
+    registry=reviewed_registry(tools)
+    validate_chain(chain,dependencies=dependencies,allow_computer=allow_computer,available=registry)
+    outputs={"origin":origin,**{"phase:"+name:value for name,value in dependencies.items()}}
+    messages=[]
+    successful=[]
+    failed=0
+    for step in chain.steps:
+        await authorize()
+        if step.when is not None:
+            condition=read_ref(step.when,outputs)
+            if type(condition) is not bool:
+                raise ChainFailure("chain_condition_not_boolean")
+            if not condition:
+                outputs[step.id]={"ok":False,"skipped":True}
+                continue
+        args={**step.arguments,**{key:read_ref(ref,outputs) for key,ref in step.bindings.items()}}
+        packed(args)
+        actual=registry[step.tool].model_copy(update={"handle_tool_error":False,"handle_validation_error":False})
+        call_id=str(uuid4())
+        call={"name":step.tool,"args":args,"id":call_id,"type":"tool_call"}
+        # This is a deterministic dispatch descriptor, not model-generated text.
+        messages.append(AIMessage(content="",tool_calls=[call]))
+        try:
+            receipt=await asyncio.wait_for(actual.ainvoke(call),timeout=70)
+            if not isinstance(receipt,ToolMessage):
+                raise ChainFailure("chain_receipt_missing")
+            try:
+                result=json.loads(receipt.content) if isinstance(receipt.content,str) else receipt.content
+            except ValueError:
+                raise ChainFailure("chain_nonstructured_result") from None
+            if not isinstance(result,dict):
+                raise ChainFailure("chain_nonstructured_result")
+            packed(result)
+            status=result.get("status")
+            rejected=(tool_outcome(receipt)!="returned" or "error" in result or result.get("ok") is False
+                      or isinstance(status,str) and status in {"error","failed","denied","blocked","timeout","unknown","uncertain","requires_isolated_computer","requires_format_identification","specialized_processing_required"}
+                      or result.get("timed_out") is True or ("exit_code" in result and result["exit_code"]!=0))
+            if rejected:
+                if CONTRACTS[step.tool][1] not in {"pure","read"}:
+                    raise RuntimeError("chain_effect_outcome_unconfirmed")
+                raise ChainFailure("chain_tool_rejected")
+            messages.append(receipt)
+            successful.append(step.tool)
+            outputs[step.id]={"ok":True,"result":result}
+        except (ChainFailure,ToolException) as exc:
+            if CONTRACTS[step.tool][1] not in {"pure","read"}:
+                raise RuntimeError("chain_effect_outcome_unconfirmed") from exc
+            failed+=1
+            messages.append(ToolMessage(content="Known tool contract failure",name=step.tool,tool_call_id=call_id,status="error"))
+            if step.on_error!="continue":
+                raise ChainFailure("chain_tool_failed") from exc
+            outputs[step.id]={"ok":False,"error":"tool_failed"}
+    await authorize()
+    value=read_ref(chain.result,outputs)
+    packed(value)
+    answer=value if isinstance(value,str) else packed(value)
+    return {"answer":answer,"output":value,"messages":messages,"successful_tools":successful,"failed_tool_count":failed}

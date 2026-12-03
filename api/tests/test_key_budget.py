@@ -44,3 +44,16 @@ def test_production_parent_key_ceiling_is_separate_from_staging(monkeypatch):
         monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", environment)
         assert evaluate_key_budget(record(limit=3, remaining=1),
                                    max_total=parent_key_ceiling())["approved"] is False
+
+
+def test_production_workflow_uses_existing_finite_provider_allowance(monkeypatch):
+    from agent_platform.key_budget import workflow_key_ceiling
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","production")
+    assert workflow_key_ceiling() is None
+    assert evaluate_key_budget(record(limit=25,remaining=2),max_total=workflow_key_ceiling())["approved"]
+    for payload in (record(limit=None),record(limit="Infinity"),record(limit=25,remaining=0),
+                    record(limit=25,remaining=2,reset="monthly")):
+        assert not evaluate_key_budget(payload,max_total=workflow_key_ceiling())["approved"]
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","staging")
+    assert not evaluate_key_budget(record(limit=25,remaining=2),max_total=workflow_key_ceiling())["approved"]
+    assert not evaluate_key_budget(record(limit=25,remaining=2),max_total=None)["approved"]

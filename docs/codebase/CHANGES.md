@@ -1,5 +1,15 @@
 # Codebase change records
 
+## 2026-12-03 — Deterministic typed native workflow chains
+
+- `api/agent_platform/workflow_chains.py`: Reviewed tool contracts, actual bound input schema discovery, typed JSON output references, conditional steps, pure clock/value/compare/sum/assert, explicit known read/pure error continuation; no executable interpolation or replay of uncertain effects. Arbitrary MCP mutations excluded.
+- `api/agent_platform/native_workflows.py`: Optional bounded tool-chain phase through existing Hatchet/Postgres state machine; declared dependency and origin output references, authorized native tools, shared sandbox and source grants within phase, real receipts, persisted selected output, existing artifact/answer acceptance. Historical plans and prompts unchanged when no chain. Inflight uncertain chains stop rather than replay.
+- `api/agent_platform/harness.py`: Workflow tool discovery uses actually bound reviewed tools; prefer deterministic phase for known operations, retain scoped agent phase for reasoning.
+- `api/agent_platform/key_budget.py`, `api/main.py`: Production parent jobs use existing verified finite nonresetting provider allowance rather than old $3 absolute test restriction. No increase in provider key limit, immutable $0.50 objective maximum retained; staging and other key-policy callers unchanged.
+- `api/tests/test_key_budget.py`: Production existing-cap and staging/uncapped/resetting rejection checks.
+- `api/tests/test_native_harness_extensions.py`: Chain value references, assertions, condition types, explicit recovery, denied code interpolation, forward references, unreviewed tools and unsafe publication continuation.
+- Integrated CI, live admission, live deterministic workflow and worker restart acceptance pending. No recurring in-chain waits, arbitrary MCP chain dispatch, parallel DAG or generalized loops introduced.
+
 ## 2026-12-03 — Durable workflow planning and preflight diagnostics
 
 - `api/main.py`: Fixed private gateway denial codes for unapproved provider key cap, insufficient allowance and disabled parent budget. Existing operator ceilings, provider verification and atomic reservation unchanged.

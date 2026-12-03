@@ -685,3 +685,50 @@ def test_workflow_budget_admission_propagates_only_fixed_gateway_rejections(monk
             asyncio.run(w.create_budget(uuid4(),"0.50",Client(code)))
     with pytest.raises(RuntimeError,match="Parent budget not confirmed"):
         asyncio.run(w.create_budget(uuid4(),"0.50",Client("durable_provider_cap_not_verified",500)))
+
+
+def test_deterministic_workflow_chain_binds_results_and_conditions():
+    from agent_platform.workflow_chains import ToolChain,execute_chain
+    chain=ToolChain.model_validate({"steps":[
+        {"id":"numbers","tool":"workflow_value","arguments":{"value":[2,3,7]}},
+        {"id":"total","tool":"workflow_sum","bindings":{"values":{"source":"numbers","path":["result","value"]}}},
+        {"id":"check","tool":"workflow_compare","arguments":{"right":12},"bindings":{"left":{"source":"total","path":["result","value"]}}},
+        {"id":"verified","tool":"workflow_assert","bindings":{"condition":{"source":"check","path":["result","value"]}}},
+        {"id":"skipped","tool":"workflow_value","arguments":{"value":"never"},"when":{"source":"numbers","path":["result","value",0]}}
+    ],"result":{"source":"total","path":["result","value"]}})
+    # Nonboolean conditions are rejected rather than coerced.
+    async def allow(): pass
+    from agent_platform.workflow_chains import ChainFailure
+    with pytest.raises(ChainFailure,match="chain_condition_not_boolean"):
+        asyncio.run(execute_chain(chain,tools=[],dependencies={},origin={},authorize=allow,allow_computer=False))
+    chain.steps.pop()
+    result=asyncio.run(execute_chain(chain,tools=[],dependencies={},origin={},authorize=allow,allow_computer=False))
+    assert result["output"]==12 and result["answer"]=="12"
+    assert result["successful_tools"]==["workflow_value","workflow_sum","workflow_compare","workflow_assert"]
+
+
+def test_deterministic_workflow_chain_rejects_unsafe_bindings_and_forward_refs():
+    from agent_platform.workflow_chains import ToolChain,validate_chain,ChainRejected
+    cases=[
+        {"id":"run","tool":"computer_python","bindings":{"code":{"source":"origin","path":["code"]}}},
+        {"id":"run","tool":"workflow_value","bindings":{"value":{"source":"later"}}},
+        {"id":"run","tool":"create_text_artifact","on_error":"continue","arguments":{"name":"x.txt","content":"x"}},
+        {"id":"run","tool":"invoke_tool","arguments":{}},
+    ]
+    for step in cases:
+        chain=ToolChain.model_validate({"steps":[step],"result":{"source":"run"}})
+        with pytest.raises(ChainRejected):
+            validate_chain(chain,dependencies=[],allow_computer=True)
+
+
+def test_deterministic_workflow_chain_handles_known_failure_without_inference():
+    from agent_platform.workflow_chains import ToolChain,execute_chain
+    chain=ToolChain.model_validate({"steps":[
+        {"id":"failed","tool":"workflow_assert","arguments":{"condition":False},"on_error":"continue"},
+        {"id":"fallback","tool":"workflow_compare","arguments":{"right":False},"bindings":{"left":{"source":"failed","path":["ok"]}}},
+        {"id":"recover","tool":"workflow_value","arguments":{"value":"recovered"},"when":{"source":"fallback","path":["result","value"]}}
+    ],"result":{"source":"recover","path":["result","value"]}})
+    async def allow(): pass
+    result=asyncio.run(execute_chain(chain,tools=[],dependencies={},origin={},authorize=allow,allow_computer=False))
+    assert result["output"]=="recovered" and result["failed_tool_count"]==1
+    assert result["successful_tools"]==["workflow_compare","workflow_value"]

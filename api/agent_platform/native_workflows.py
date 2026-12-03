@@ -26,6 +26,7 @@ from langchain.tools import ToolRuntime
 
 from .first_party_chat import _owner,_conversation_db,_require_conversation
 from .budget_reservations import amount
+from .workflow_chains import ToolChain,ChainRejected,ChainFailure,validate_chain,execute_chain
 
 router=APIRouter(tags=["native-durable-workflows"])
 MAX_STEPS=6
@@ -187,6 +188,7 @@ class WorkflowPhase(BaseModel):
     required_artifact_names:list[str]=Field(default_factory=list,max_length=5)
     expected_answer:str|None=Field(default=None,min_length=1,max_length=2000)
     required_input_artifact_names:list[str]=Field(default_factory=list,max_length=5)
+    tool_chain:ToolChain|None=None
 
 
 class DispatchPhase(WorkflowPhase):
@@ -242,6 +244,13 @@ def validate_plan(plan:WorkflowPlan):
                 valid=False
             if not valid:
                 raise WorkflowPlanRejected("invalid_artifact_name")
+        if phase.tool_chain is not None:
+            if phase.required_workspace_paths:
+                raise WorkflowPlanRejected("chain_virtual_workspace_unsupported")
+            try:
+                validate_chain(phase.tool_chain,dependencies=phase.depends_on,allow_computer=plan.allow_computer)
+            except ChainRejected as exc:
+                raise WorkflowPlanRejected(str(exc)) from None
         seen.add(phase.id)
     if not plan.objective.strip() or len(set(plan.attachment_ids))!=len(plan.attachment_ids):
         raise WorkflowPlanRejected("invalid_objective_or_attachment_selection")
@@ -257,6 +266,8 @@ def validate_plan(plan:WorkflowPlan):
     if frozen["workspace_snapshot"] is None:
         frozen.pop("workspace_snapshot")
     for phase in frozen["phases"]:
+        if phase.get("tool_chain") is None:
+            phase.pop("tool_chain",None)
         for field in ("required_workspace_paths","required_artifact_names","expected_answer","required_input_artifact_names"):
             if not phase[field]:
                 phase.pop(field)
@@ -558,7 +569,17 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
     async def schedule_workflow(objective:str,phases:list[DispatchPhase],runtime:ToolRuntime,start_after_minutes:int=1)->dict:
         """Schedule an explicitly requested finite workflow of up to six natural-language phases.
         Each phase has id, objective and earlier dependencies. Scheduling is not completion.
-        Hatchet dispatches a fresh scoped Deep Agents instance for each phase with its own checkpoint.
+        Omit tool_chain for a fresh scoped agent instance. For deterministic work, call
+        discover_workflow_tools and supply tool_chain with steps and a result reference.
+        References use source=earlier step ID, origin, or phase:<dependency ID>,
+        and path as JSON keys/indices. Step results have {ok, result}; failure branches
+        use when (boolean reference) and explicit on_error=continue for reviewed reads
+        or pure operations only. Bind only declared data arguments; never interpolate code.
+        Origin and dependency references expose artifacts, and dependencies expose answer
+        and output (when a chain produced one). Select the actual result to persist.
+        No extra inference is performed for deterministic steps. Each chain shares
+        one scoped computer and web source-grant context; no VM survives a phase.
+        Hatchet dispatches a fresh scoped Deep Agents instance for each agent phase with its own checkpoint.
         Write each objective as a self-contained instruction for that instance: specify the role or task,
         relevant context, required input artifacts or workspace paths, permitted operations, output
         names and success evidence. Use earlier dependencies to pass actual artifacts or observations;
@@ -610,7 +631,7 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
                 raise ToolException("Workflow plan rejected before dispatch: "+exc.code+". Correct the plan once only; no goal was scheduled.") from None
             except ValidationError as exc:
                 # Do not export input values, exception context, or arbitrary locations.
-                fields={"objective","phases","id","depends_on","expected_answer","required_workspace_paths","required_artifact_names","required_input_artifact_names","start_after_minutes"}
+                fields={"objective","phases","id","depends_on","expected_answer","required_workspace_paths","required_artifact_names","required_input_artifact_names","start_after_minutes","tool_chain","steps","tool","arguments","bindings","source","path","when","on_error","result"}
                 invalid=sorted({part for item in exc.errors(include_input=False,include_context=False,include_url=False) for part in item.get("loc",()) if isinstance(part,str) and part in fields})
                 log.warning("Workflow plan schema rejected fields=%s",",".join(invalid))
                 if schedule_attempts>=2 or stage!="plan_validation":
@@ -869,6 +890,7 @@ async def execute_phase(goal_id,app_state):
             if len(prior)!=seq:
                 return await stop("phase_receipt_gap")
             inputs=[]
+            chain_dependencies={}
             attachments=list(plan.attachment_ids)
             input_manifest={str(x.id):(x.filename,x.sha256) for x in plan.origin_artifacts}
             workspace={}
@@ -886,6 +908,9 @@ async def execute_phase(goal_id,app_state):
                 if item["phase_id"] in phase.depends_on:
                     inputs.append({"phase_id":item["phase_id"],"answer":report["answer"][:2000],
                                    "artifacts":report["artifacts"]})
+                    chain_dependencies[item["phase_id"]]={"answer":report["answer"],"artifacts":report["artifacts"]}
+                    if "chain_output" in report:
+                        chain_dependencies[item["phase_id"]]["output"]=report["chain_output"]
                     attachments.extend(UUID(x["id"]) for x in report["artifacts"])
                     input_manifest.update({x["id"]:(x["filename"],x["sha256"]) for x in report["artifacts"]})
                     if report.get("workspace_snapshot"):
@@ -932,10 +957,16 @@ async def execute_phase(goal_id,app_state):
             if runtime is None or runtime._checkpointer is None:
                 return await stop("checkpoint_service_unavailable")
             recovering=row["state"]=="inflight"
+            chain_result=None
+            phase_computer=plan.allow_computer and (phase.tool_chain is None or any(
+                step.tool.startswith("computer_") for step in phase.tool_chain.steps))
             try:
-                model,route,route_middleware=routed_model(phase.objective,model_factory=model_client,
-                    has_tools=bool(plan.mcp_connection_ids),has_attachments=bool(attachments),
-                    durable=True,parent_job_id=str(goal_id))
+                if phase.tool_chain is None:
+                    model,route,route_middleware=routed_model(phase.objective,model_factory=model_client,
+                        has_tools=bool(plan.mcp_connection_ids),has_attachments=bool(attachments),
+                        durable=True,parent_job_id=str(goal_id))
+                elif recovering:
+                    return await stop("chain_outcome_unconfirmed","uncertain")
                 if recovering:
                     # Never dispatch a paid model or external tool after an
                     # uncertain in-flight step. Exact persisted answer only.
@@ -950,7 +981,7 @@ async def execute_phase(goal_id,app_state):
                     # Acquire a sandbox reservation and the phase fence in ONE
                     # transaction. If capacity is full no model/tool is invoked.
                     await authorize()
-                    if plan.allow_computer:
+                    if phase_computer:
                         if os.getenv("DRAGONZPYDER_NATIVE_DURABLE_COMPUTER_ENABLED")!="1":
                             return await stop("unattended_computer_not_approved")
                         from .computer import ScopedComputerTransport,ComputerScope
@@ -1009,34 +1040,55 @@ async def execute_phase(goal_id,app_state):
                         delegated=await managed_catalog_tools(manager=manager,owner=owner,
                             selected_account_ids=plan.mcp_connection_ids,scheduled=True,authorize=authorize)
                     computer_binding=None
-                    if plan.allow_computer:
+                    if phase_computer:
                         from .computer_artifacts import ComputerArtifacts
                         computer_binding=ComputerArtifacts(run=run,db_factory=_conversation_db,
                             owner=owner,run_id=run_id,allowed_ids=selected)
-                    agent=build_agent(model,runtime._checkpointer,parent_job_id=str(goal_id),
-                        delegated_tools=delegated or None,artifact_tools=native_artifacts,
-                        computer_run=run,computer_artifacts=computer_binding,
-                        routing_middleware=route_middleware)
-                    graph_input={"messages":[{"role":"user","content":prompt,"id":str(run_id)}]}
-                    if workspace:
-                        graph_input["files"]=workspace
-                    task=asyncio.create_task(agent.ainvoke(graph_input,config=config))
-                    try:
-                        deadline=asyncio.get_running_loop().time()+(180 if run else 90)
-                        while not task.done():
-                            if asyncio.get_running_loop().time()>=deadline:
-                                raise TimeoutError("Workflow phase deadline")
-                            await asyncio.wait({task},timeout=.5)
-                            if not task.done():await authorize()
-                        current=exact_turn_state(task.result(),turn_id=str(run_id),prompt=prompt,require_answer=True)
-                    finally:
-                        if not task.done():
-                            task.cancel()
-                            await asyncio.gather(task,return_exceptions=True)
-                        if run and not await run.close():
-                            raise RuntimeError("Computer cleanup unconfirmed")
+                    if phase.tool_chain is not None:
+                        from .web_research import scoped_research_tools
+                        chain_tools=list(native_artifacts)
+                        if os.getenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED")=="1":
+                            chain_tools.extend(t for t in scoped_research_tools() if t.name!="web_fetch" or
+                                               os.getenv("DRAGONZPYDER_AGENT_WEB_FETCH_ENABLED")=="1")
+                        if run:
+                            from .computer_run import computer_tools
+                            from .computer_artifacts import computer_artifact_tools
+                            chain_tools.extend(computer_tools(run))
+                            chain_tools.extend(computer_artifact_tools(computer_binding))
+                        origin={"artifacts":[item.model_dump(mode="json") for item in plan.origin_artifacts]}
+                        try:
+                            chain_result=await asyncio.wait_for(execute_chain(phase.tool_chain,tools=chain_tools,
+                                dependencies=chain_dependencies,origin=origin,authorize=authorize,
+                                allow_computer=phase_computer),timeout=180 if run else 90)
+                            current={"messages":chain_result["messages"],"files":workspace}
+                        finally:
+                            if run and not await run.close():
+                                raise RuntimeError("Computer cleanup unconfirmed")
+                    else:
+                        agent=build_agent(model,runtime._checkpointer,parent_job_id=str(goal_id),
+                            delegated_tools=delegated or None,artifact_tools=native_artifacts,
+                            computer_run=run,computer_artifacts=computer_binding,
+                            routing_middleware=route_middleware)
+                        graph_input={"messages":[{"role":"user","content":prompt,"id":str(run_id)}]}
+                        if workspace:
+                            graph_input["files"]=workspace
+                        task=asyncio.create_task(agent.ainvoke(graph_input,config=config))
+                        try:
+                            deadline=asyncio.get_running_loop().time()+(180 if run else 90)
+                            while not task.done():
+                                if asyncio.get_running_loop().time()>=deadline:
+                                    raise TimeoutError("Workflow phase deadline")
+                                await asyncio.wait({task},timeout=.5)
+                                if not task.done():await authorize()
+                            current=exact_turn_state(task.result(),turn_id=str(run_id),prompt=prompt,require_answer=True)
+                        finally:
+                            if not task.done():
+                                task.cancel()
+                                await asyncio.gather(task,return_exceptions=True)
+                            if run and not await run.close():
+                                raise RuntimeError("Computer cleanup unconfirmed")
                 await authorize()
-                summary=summarize_agent_result(current)
+                summary=({"status":"completed",**chain_result} if chain_result is not None else summarize_agent_result(current))
                 if summary["status"]!="completed":
                     return await stop("phase_incomplete")
                 if not required_reads_observed(current["messages"],phase.required_workspace_paths):
@@ -1069,6 +1121,9 @@ async def execute_phase(goal_id,app_state):
                         "recovered_checkpoint":recovering,"acceptance_verified":acceptance_verified,
                         "execution_telemetry":None if recovering else run_telemetry.snapshot(status=summary["status"]),
                         "objective_verified":False}
+                if chain_result is not None:
+                    report["execution_kind"]="tool_chain"
+                    report["chain_output"]=chain_result["output"]
                 if snapshot:
                     report["workspace_snapshot"]=snapshot.model_dump(mode="json")
                 await authorize()
@@ -1093,6 +1148,8 @@ async def execute_phase(goal_id,app_state):
                 cancelled=await db.fetchval("SELECT cancel_requested FROM dz_native_workflows WHERE goal_id=$1",goal_id)
                 if cancelled:
                     return await stop("cancelled","cancelled")
+                if isinstance(exc,(ChainRejected,ChainFailure)):
+                    return await stop("chain_contract_failed")
                 # An explicit gateway rejection is not an ambiguous external
                 # effect. Preserve the existing checkpoint, never replay it.
                 from .personal_bridge import inference_failure_code

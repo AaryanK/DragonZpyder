@@ -22,6 +22,15 @@ def parent_key_ceiling() -> Decimal:
     return MAX_STAGING_TOTAL_USD
 
 
+def workflow_key_ceiling() -> Decimal | None:
+    """Production parent jobs use the existing finite provider key allowance.
+
+    This does not increase or create an OpenRouter key limit. Staging and
+    unrelated provider consumers retain their existing explicit ceilings.
+    """
+    return None if os.getenv("RAILWAY_ENVIRONMENT_NAME")=="production" else MAX_STAGING_TOTAL_USD
+
+
 def _dollar(value):
     if isinstance(value, bool) or not isinstance(value, (str, int, float, Decimal)):
         return None
@@ -32,7 +41,7 @@ def _dollar(value):
     return amount if amount.is_finite() and amount >= 0 else None
 
 
-def evaluate_key_budget(payload: object, *, max_total: Decimal = MAX_STAGING_TOTAL_USD) -> dict:
+def evaluate_key_budget(payload: object, *, max_total: Decimal | None = MAX_STAGING_TOTAL_USD) -> dict:
     """Treat missing, resettable or larger key caps as NOT approved."""
     def denied(reason: str) -> dict:
         return {"approved": False, "reason": reason}
@@ -44,9 +53,11 @@ def evaluate_key_budget(payload: object, *, max_total: Decimal = MAX_STAGING_TOT
     remaining = _dollar(data.get("limit_remaining"))
     if cap is None or cap <= 0:
         return denied("key_has_no_verified_hard_cap")
-    if max_total not in (MAX_STAGING_TOTAL_USD, MAX_PRODUCTION_TOTAL_USD):
+    if max_total is None and os.getenv("RAILWAY_ENVIRONMENT_NAME")!="production":
         return denied("invalid_operator_budget")
-    if cap > max_total:
+    if max_total is not None and max_total not in (MAX_STAGING_TOTAL_USD, MAX_PRODUCTION_TOTAL_USD):
+        return denied("invalid_operator_budget")
+    if max_total is not None and cap > max_total:
         return denied("key_hard_cap_exceeds_approved_total")
     # A resetting key could exceed the approved lifetime total.
     if data.get("limit_reset") is not None:
@@ -64,7 +75,7 @@ def evaluate_key_budget(payload: object, *, max_total: Decimal = MAX_STAGING_TOT
 
 
 async def verify_key_budget(client: httpx.AsyncClient, key: str, *,
-                            max_total: Decimal = MAX_STAGING_TOTAL_USD) -> dict:
+                            max_total: Decimal | None = MAX_STAGING_TOTAL_USD) -> dict:
     if not isinstance(key, str) or len(key) < 20:
         return {"approved": False, "reason": "provider_key_unavailable"}
     # This is a read-only credential check, not a paid generation. Retry
