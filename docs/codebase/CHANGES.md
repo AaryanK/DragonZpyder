@@ -1,5 +1,20 @@
 # Codebase change records
 
+## 2026-12-03 — Android ember glass presentation
+
+- `android/app/src/main/java/xyz/dragonzpyder/android/DragonDesignTokens.kt`: Shared dark/light warm glass gradient, edge, accent and canvas tokens; expose opaque Java palette for legacy host. No backdrop blur dependency.
+- `android/app/src/main/java/xyz/dragonzpyder/android/NativeChatView.kt`: Translucent gradient history drawer, floating header controls, restrained accent glow, chat composer, attachments/receipts and native Library/Activity card styling. Existing callbacks and touch target sizes remain.
+- `android/app/src/main/java/xyz/dragonzpyder/android/NativeCommandPalette.kt`: Rounded glass command dialog, consistent search field.
+- `android/app/src/main/java/xyz/dragonzpyder/android/DragonNavigationRow.kt`: Selected row border and accent icon.
+- `android/app/src/main/java/xyz/dragonzpyder/android/NativeVoiceView.kt`: Shared canvas and muted controls; preserve orb state and callbacks.
+- `android/app/src/main/java/xyz/dragonzpyder/android/MainActivity.java`: Shared gradient buttons, fields, cards, backgrounds and AlertDialog chrome across account/login/recovery, native pickers, connections, approvals, tasks, workflow/goal details and voice consent. No authentication or API change.
+- `android/app/src/main/res/values/dialog_themes.xml`: Align platform dialog colors to shared light/dark palette.
+- `android/app/src/main/java/xyz/dragonzpyder/android/ChatPresentationState.kt`: Match the existing unknown-profile placeholder '?' in MainActivity.
+- `android/app/src/androidTest/java/xyz/dragonzpyder/android/AccountIsolationTest.java`: Expect existing unknown-profile placeholder after reset and explicitly check prior name/photo cleared; retain prior account-state assertions.
+- `android/app/src/androidTest/java/xyz/dragonzpyder/android/NativeChatStateTest.java`: Verify opaque and distinct glass token stops and unknown-profile default; retain draft/stream behavior test.
+- Verification: Android CI and device visual, contrast and accessibility qualification pending. Simulated glass via gradients, not full backdrop blur. Web-only functionality is not added or represented as Android parity.
+
+
 ## 2026-12-03 — Android and web personal chat parity
 
 - `android/app/src/main/java/xyz/dragonzpyder/android/DragonApi.java`: Honor the same advertised automatic-tools capability as the web adapter for ledger-backed first-party chat streams. Keep the existing authenticated endpoint and existing operator-controlled computer/media admission, owner authorization and metering; automatic selection may bind these tools when enabled. Durable workflow consent remains separate.
