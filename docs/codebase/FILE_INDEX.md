@@ -609,6 +609,7 @@ React source, UI components, runtime context, markdown and voice renderer.
 | [`pages.jsx`](../../web/frontend/src/pages.jsx) | React page selection and compatibility-adapter orchestration. | Reviewed |
 | [`runtime.jsx`](../../web/frontend/src/runtime.jsx) | Shared transport, immutable workspace state and request consent. | Reviewed |
 | [`workspace-controller.js`](../../web/frontend/src/workspace-controller.js) | Lifecycle-owned native request orchestration, recovery and compatibility bridges; automatic ordinary tools on supported backend versions. | Reviewed |
+| [`workflow-fixtures.js`](../../web/frontend/src/workflow-fixtures.js) | Synthetic natural-language workflow fixtures and strict observed root tool-order oracle. | Reviewed |
 | [`voice-canvas-renderer.js`](../../web/frontend/src/voice-canvas-renderer.js) | Navigation hint: voice canvas renderer; source behavior not independently reviewed. | Indexed |
 | [`voice-orb.css`](../../web/frontend/src/voice-orb.css) | Stylesheet: voice orb; inspect selectors and importing page. | Indexed |
 | [`workspace-center.css`](../../web/frontend/src/workspace-center.css) | Stylesheet: workspace center; inspect selectors and importing page. | Indexed |
@@ -865,6 +866,7 @@ These entries reconcile paths added after the documented baseline; Indexed descr
 | [`api/agent_platform/migrations/20261126_openrouter_voice.sql`](../../api/agent_platform/migrations/20261126_openrouter_voice.sql) | Durable turn and per-segment attempt fences; no recordings or duplicated transcript storage. | Reviewed |
 | [`web/frontend/src/openrouter-voice.js`](../../web/frontend/src/openrouter-voice.js) | Local AudioWorklet microphone capture, energy VAD with pre-roll, 16 kHz WAV resampling, bounded one-at-a-time turns, prefetch one committed speech segment and stop audio on interruption. | Reviewed |
 | [`api/tests/test_openrouter_voice.py`](../../api/tests/test_openrouter_voice.py) | Offline WAV, modality, session authority, capped key and redacted metering contracts. | Reviewed |
+| [`test-workflow-fixtures.mjs`](../../web/frontend/scripts/test-workflow-fixtures.mjs) | Unit checks for workflow fixture generation, receipt order, recovery and incomplete traces. | Reviewed |
 | [`web/frontend/scripts/test-openrouter-voice.mjs`](../../web/frontend/scripts/test-openrouter-voice.mjs) | Offline WAV encoding, silence/pause and short-noise detector checks. | Reviewed |
 
 

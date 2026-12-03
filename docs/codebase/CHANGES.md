@@ -1,5 +1,12 @@
 # Codebase change records
 
+## 2026-12-03 — Workflow-only acceptance lab
+
+- `web/frontend/src/workflow-fixtures.js`: Natural-language synthetic virtual write/read/compute, revision, isolated computer and deferred four-phase dependency fixtures. Exact output oracles are test-side only; strict root dispatch/terminal order checks distinguish missing trace metadata. No new runtime authority.
+- `web/frontend/src/admin.jsx`: Workflow-only category with serial default, ordered root receipts for immediate workflows and recovery, explicit per-phase successful tool and exact-byte checks for deferred intent fixtures, and retained existing paid consent/owner scoping. No private tool argument or subgraph trace assertion; no forced restart or external-trigger proof.
+- `web/frontend/scripts/test-workflow-fixtures.mjs`: Test positive and negative order, overlap, missing trace and recovery, synthetic prompts. Pure helper smoke assertions passed during authoring; frontend build, CI and paid live acceptance pending.
+- `web/frontend/package.json`: Include workflow fixture unit tests in existing frontend test command.
+
 ## 2026-12-02 — Luna native-harness benchmark configuration
 
 - `api/agent_platform/luna_benchmark.env.sh`: Explicit isolated-shell test profile sets Luna for supervisor and specialists, keeps GPT-OSS as allowlisted control, disables adaptive routing and Jev shadow. Existing runtime/gateway gates and prompts remain unchanged. No automatic production activation; refuses Railway production shell. Shell and integration verification pending.
