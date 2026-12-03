@@ -1,5 +1,12 @@
 # Codebase change records
 
+## 2026-12-03 — Computer capability presentation experiment
+
+- `api/agent_platform/computer_capabilities.py`: Define six richer model-facing tool descriptions and a compact declared sandbox template manifest; default-on operator-controlled wording experiment, not a live inventory or permission grant. No dependency installation or policy changes.
+- `api/agent_platform/computer_run.py`: Apply richer descriptions only when enabled, preserving names, schemas, validation, dispatch, deadlines, cleanup and authorization.
+- `api/agent_platform/harness.py`: Append capability guidance only when the trusted computer run is bound and the experiment enabled; preserve the existing graph and sandbox/virtual-file boundaries.
+- `api/tests/test_native_harness_extensions.py`: Check exact serialized function-schema parity, authorized graph constructor context, baseline toggle and declared template consistency; no provider inference or VM allocation. CI and live matched A/B acceptance pending.
+
 ## 2026-12-03 — Durable workflow testing admission capacity
 
 - `api/agent_platform/native_workflows.py`: Replace two-outstanding-objective restriction with a 100-pending-objective storage/scheduling allowance under the existing owner transaction lock. Uncertain records remain persisted and non-executable; they no longer block new scheduling. Existing Hatchet concurrency, sandbox allocation, identity, immutable inference budgets, cancellation, deadlines and replay fences unchanged. Definitive queue/identity rejection is distinguished from uncertain dispatch; unexpected HTTP exceptions log only status and type.
