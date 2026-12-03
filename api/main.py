@@ -610,7 +610,7 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
                 os.getenv("DRAGONZPYDER_AGENT_TOOL_CALLS_ENABLED") != "1"):
             return denied(403, "Agent runtime authentication required")
         if not parent_budget.active:
-            return denied(503, "Atomic parent budget gateway is disabled")
+            return denied(503, "Atomic parent budget gateway is disabled", code="durable_parent_budget_disabled")
         try:
             raw = await request.body()
             if len(raw) > 512:
@@ -625,11 +625,11 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
             )
             if provider_cap.get("approved") is not True:
                 log.warning("Parent budget admission denied reason=%s", provider_cap.get("reason"))
-                return denied(503, "Provider hard cap not verified")
+                return denied(503, "Provider hard cap not verified", code="durable_provider_cap_not_verified")
             from decimal import Decimal
             if Decimal(str(item["ceiling_usd"])) > Decimal(
                     str(provider_cap["remaining_usd"])):
-                return denied(429, "Approved provider allowance below parent ceiling")
+                return denied(429, "Approved provider allowance below parent ceiling", code="durable_provider_allowance_insufficient")
             await parent_budget.create(job_id=item["job_id"],
                                        ceiling_usd=item["ceiling_usd"])
         except (ValueError, TypeError, KeyError, BudgetExceeded, json.JSONDecodeError):

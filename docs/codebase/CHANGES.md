@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-03 — Durable workflow planning and preflight diagnostics
+
+- `api/main.py`: Fixed private gateway denial codes for unapproved provider key cap, insufficient allowance and disabled parent budget. Existing operator ceilings, provider verification and atomic reservation unchanged.
+- `api/agent_platform/native_workflows.py`: Parse only bounded, allowlisted private gateway rejection codes; no arbitrary provider messages. Clarify model-facing scheduling schema instructions: each phase is a self-contained prompt for the existing separately checkpointed agent with declared inputs and outputs; stored-order execution, no nested dispatch or new authority. Existing phase prompt bytes and persisted schema unchanged for checkpoint recovery.
+- `api/agent_platform/first_party_chat.py`: Surface safe fixed admission messages before agent execution; generic unknown failures remain fail-closed.
+- `api/agent_platform/harness.py`: Foreground planning guidance for scoped agent phase instructions, dependency handoffs and independent verification. Existing Deep Agents/LangGraph and Hatchet remain the only runtime.
+- `api/tests/test_native_harness_extensions.py`: Regression for allowlisted budget rejection codes and malformed/unknown/untrusted errors.
+- Live log diagnosis: production parent admission rejected the current key because its hard cap exceeds the approved lifetime ceiling. No credential rotation, spending ceiling change or paid acceptance run in this increment. CI and live workflow execution pending.
+
 ## 2026-12-03 — Workflow-only acceptance lab
 
 - `web/frontend/src/workflow-fixtures.js`: Natural-language synthetic virtual write/read/compute, revision, isolated computer and deferred four-phase dependency fixtures. Exact output oracles are test-side only; strict root dispatch/terminal order checks distinguish missing trace metadata. No new runtime authority.

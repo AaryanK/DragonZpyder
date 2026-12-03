@@ -394,6 +394,12 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             raise ValueError("Durable workflow tools disabled")
         prompt += ("\nWhen the user explicitly requests later or staged work, use schedule_workflow "
                    "to create a finite plan with clear objectives and earlier dependencies. "
+                   "Each phase runs as a fresh scoped agent instance with its own checkpoint. "
+                   "Compose a self-contained phase prompt: task or specialist role, relevant context, "
+                   "actual dependency inputs, required operations, exact deliverables and acceptance evidence. "
+                   "Pass artifacts or workspace snapshots through declared dependencies, not implicit chat memory. "
+                   "Use a separate verification phase for complex deliverables when useful. "
+                   "Independent phases still execute in stored order; do not promise parallel execution. "
                    "Each phase needs a concrete published artifact or a genuinely specified exact answer. "
                    "Declare actual input workspace paths for verification; do not substitute unrelated research. "
                    "Finish writing required origin files before scheduling; the scheduler captures that immutable snapshot. "

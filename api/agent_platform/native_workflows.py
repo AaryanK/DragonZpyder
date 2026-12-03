@@ -317,6 +317,20 @@ async def verify_authority(owner,session_hash):
         raise PermissionError("Original workflow authority expired or revoked")
 
 
+class WorkflowBudgetAdmissionDenied(RuntimeError):
+    """Fixed public failure category for definitive private gateway rejection."""
+
+    MESSAGES = {
+        "durable_provider_cap_not_verified": "Durable objective blocked: provider key spending cap is not approved.",
+        "durable_provider_allowance_insufficient": "Durable objective blocked: remaining provider allowance is below the objective ceiling.",
+        "durable_parent_budget_disabled": "Durable objective blocked: atomic parent budget gateway is unavailable.",
+    }
+
+    def __init__(self, code):
+        self.code = code
+        super().__init__(self.MESSAGES[code])
+
+
 async def create_budget(goal_id,ceiling,http):
     base=os.getenv("DRAGONZPYDER_AGENT_GATEWAY_BASE_URL","").rstrip("/")
     p=urlsplit(base)
@@ -329,6 +343,16 @@ async def create_budget(goal_id,ceiling,http):
     response=await http.post(base+"/parallel-budget",json={"job_id":str(goal_id),"ceiling_usd":ceiling},
         headers={"Authorization":"Bearer "+token},timeout=20,follow_redirects=False)
     if response.status_code!=200 or len(response.content)>4000:
+        # Only trusted, bounded, fixed denial codes cross the private gateway.
+        # Do not publish provider details, amounts or arbitrary upstream errors.
+        if response.status_code in (429,503) and len(response.content)<=4000:
+            try:
+                body=response.json()
+                code=body.get("error",{}).get("code")
+            except (ValueError,TypeError,AttributeError):
+                code=None
+            if isinstance(code,str) and code in WorkflowBudgetAdmissionDenied.MESSAGES:
+                raise WorkflowBudgetAdmissionDenied(code)
         raise RuntimeError("Parent budget not confirmed")
     result=response.json()
     if result.get("job_id")!=str(goal_id) or result.get("atomic_gateway_enforced") is not True:
@@ -534,6 +558,12 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
     async def schedule_workflow(objective:str,phases:list[DispatchPhase],runtime:ToolRuntime,start_after_minutes:int=1)->dict:
         """Schedule an explicitly requested finite workflow of up to six natural-language phases.
         Each phase has id, objective and earlier dependencies. Scheduling is not completion.
+        Hatchet dispatches a fresh scoped Deep Agents instance for each phase with its own checkpoint.
+        Write each objective as a self-contained instruction for that instance: specify the role or task,
+        relevant context, required input artifacts or workspace paths, permitted operations, output
+        names and success evidence. Use earlier dependencies to pass actual artifacts or observations;
+        do not rely on another phase's conversation memory. Independent phases may be listed separately
+        but this engine executes them in stored order, not concurrently. Do not nest new schedules.
         No external mutations or unattended media generation. Use selected reviewed read capabilities,
         authorized compute if granted, and publish artifacts for later phases.
         Declare required_workspace_paths for files a phase must read, and

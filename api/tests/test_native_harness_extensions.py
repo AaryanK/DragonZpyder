@@ -660,3 +660,28 @@ def test_requested_direct_source_requires_matching_read_hash():
     assert telemetry.requested_source_evidence(prompt)=={digest.hexdigest():False}
     telemetry._direct_sources.add(digest.digest())
     assert telemetry.requested_source_evidence(prompt)=={digest.hexdigest():True}
+
+
+def test_workflow_budget_admission_propagates_only_fixed_gateway_rejections(monkeypatch):
+    from agent_platform import native_workflows as w
+    from types import SimpleNamespace
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_GATEWAY_BASE_URL","https://gateway.example/internal/agent/v1")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_GATEWAY_TOKEN","x"*40)
+    class Client:
+        def __init__(self,code,status=503):
+            self.code=code
+            self.status=status
+        async def post(self,*args,**kwargs):
+            return SimpleNamespace(status_code=self.status,content=b"{}",
+                json=lambda:{"error":{"code":self.code,"message":"untrusted upstream detail"}})
+    for code in w.WorkflowBudgetAdmissionDenied.MESSAGES:
+        with pytest.raises(w.WorkflowBudgetAdmissionDenied) as exc:
+            asyncio.run(w.create_budget(uuid4(),"0.50",Client(code)))
+        assert exc.value.code==code
+        assert str(exc.value)==w.WorkflowBudgetAdmissionDenied.MESSAGES[code]
+        assert "untrusted upstream detail" not in str(exc.value)
+    for code in ("unknown",["malformed"],None):
+        with pytest.raises(RuntimeError,match="Parent budget not confirmed"):
+            asyncio.run(w.create_budget(uuid4(),"0.50",Client(code)))
+    with pytest.raises(RuntimeError,match="Parent budget not confirmed"):
+        asyncio.run(w.create_budget(uuid4(),"0.50",Client("durable_provider_cap_not_verified",500)))

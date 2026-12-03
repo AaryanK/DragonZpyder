@@ -1047,11 +1047,13 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             workflow_tools=[]
             origin_budget=None
             if payload.allow_durable:
-                from .native_workflows import native_workflow_tools,session_reference,admit_origin
+                from .native_workflows import native_workflow_tools,session_reference,admit_origin,WorkflowBudgetAdmissionDenied
                 session_hash=session_reference(request)
                 try:
                     origin_budget=await admit_origin(owner=user,request_id=payload.request_id,
                         session_hash=session_hash,http=request.app.state.http)
+                except WorkflowBudgetAdmissionDenied as denied:
+                    raise HTTPException(503,str(denied)) from None
                 except Exception:
                     raise HTTPException(503,"Durable objective budget unavailable before execution") from None
                 workflow_tools=native_workflow_tools(owner=user,session_hash=session_hash,
