@@ -1,5 +1,7 @@
 # Implementation and execution flows
 
+Current investigation: [latest engineering findings (2026-12-03)](LATEST_FINDINGS.md). The dated report distinguishes observed live failures, source/CI evidence and unverified targets; it does not replace the V4 contract.
+
 ## 2026-11-29 — Acceptance lab V2
 
 Acceptance lab V2: 30 families × 200 = 6,000 cases. First batch defaults to one per category. Adds independent randomized text/CSV/PDF/DOCX/XLSX/ZIP uploads, exact secret readback with inspect_attachment, automatic Python and text artifact fixtures, native PDF/DOCX/PPTX and four-format artifact pack checks (authenticated download SHA-256 plus native structural receipts), reasoning/authoring route tier and actual gateway model receipts, and Jev shadow candidate plus metered decision receipt checks. No applied Jev claim, cross-document semantic or visual quality claim, or live qualification. Uploaded fixtures are retained and count against storage; use a dedicated account. Ledger recovery verifies completed responses without resubmission.

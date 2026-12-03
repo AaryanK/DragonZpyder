@@ -2,6 +2,7 @@
 
 | Added path | Responsibility | Evidence |
 | --- | --- | --- |
+| [`docs/codebase/LATEST_FINDINGS.md`](LATEST_FINDINGS.md) | Dated engineering findings, observed failures and next capability-layer acceptance priorities. | Assessment; not runtime verification |
 | [`schema_operator_test_manual.sql`](../../api/identity/schema_operator_test_manual.sql) | Explicit operator-only expiring Personal test identities, bounded provisioning, reserved identifiers and restrictive runtime RLS. | Reviewed |
 | [`test_identity_operator_test_postgres.py`](../../api/tests/test_identity_operator_test_postgres.py) | Disposable real PostgreSQL login/CSRF/expiry/least-privilege tests preserving imported-user activation fences. | Reviewed |
 | [`production_acceptance_probe.ts`](../../scripts/production_acceptance_probe.ts) | Private normal-auth production HTTP probe with fixed test cases, durable request readback and logout. | Reviewed |

@@ -4,6 +4,10 @@
 
 Baseline: [develop at d38aa819af86](https://github.com/AaryanK/DragonZpyder/tree/d38aa819af869c3b4f5d979939441b711324d3e5).
 
+## Latest engineering findings
+
+See [2026-12-03 findings and capability-layer roadmap](docs/codebase/LATEST_FINDINGS.md) for the current test evidence, blockers and prioritized next work. This is an assessment, not a new architecture contract.
+
 ## Start with the smallest relevant context
 
 1. Read the goal and mandatory guardrails in [AGENTS.md](AGENTS.md).
