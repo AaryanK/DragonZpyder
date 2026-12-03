@@ -72,7 +72,7 @@ execution and broader format qualification are not yet established.
 
 ## P2 React V3 integration
 
-Automatic ordinary tool selection is advertised by the first-party status API. The React workspace controller sends the request field only when supported, and the composer retains explicit scheduling consent. The retired imperative controller stays deleted; generated native artifacts retain immutable editor metadata as well as structural quality receipts. No Android build or live qualification is implied.
+Automatic ordinary tool selection is advertised by the first-party status API. The React workspace controller and Android `DragonApi.streamAgent` send the request field only when supported by the authenticated ledger-backed stream, and the composer retains explicit scheduling consent. The retired imperative controller stays deleted; generated native artifacts retain immutable editor metadata as well as structural quality receipts. No Android build or live qualification is implied.
 
 ## P2 rendered-image review
 
