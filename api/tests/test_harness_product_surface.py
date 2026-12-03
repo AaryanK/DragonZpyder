@@ -25,6 +25,10 @@ def test_one_shared_harness_but_distinct_product_presentation(monkeypatch):
         object(), object(), product_surface="operly")
     assert default["backend"].__class__ is branded["backend"].__class__
     assert "DragonZpyder's general-purpose autonomous agent" in prompts[0]
+    assert "identify the application as DragonZpyder" in prompts[0]
+    assert "underlying model or provider" in prompts[0]
+    assert "brief conversational replies and tool-bearing tasks" in prompts[0]
+    assert "identify the application as DragonZpyder" not in prompts[1]
     assert "Operly AI assistant inside the Operly" not in prompts[0]
     assert "Operly AI assistant inside the Operly" in prompts[1]
     assert "underlying agent execution platform" in prompts[1]
