@@ -21,7 +21,8 @@ import androidx.compose.ui.unit.dp
         onClick=onClick, enabled=enabled,
         color=if(selected)t.bubble else androidx.compose.ui.graphics.Color.Transparent,
         contentColor=if(enabled)t.ink else t.muted,
-        shape=RoundedCornerShape(10.dp),
+        shape=RoundedCornerShape(16.dp),
+        border=if(selected)androidx.compose.foundation.BorderStroke(1.dp,t.glassEdge) else null,
         modifier=Modifier.fillMaxWidth().heightIn(min=DragonSizes.touch).semantics{
             if(selected)this.selected=true
         }
@@ -29,7 +30,7 @@ import androidx.compose.ui.unit.dp
         Row(Modifier.padding(horizontal=12.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
             if(icon!=null){
                 Box(Modifier.width(32.dp),contentAlignment=Alignment.CenterStart){
-                    NavigationGlyph(icon,if(enabled)t.ink else t.muted,DragonSizes.icon)
+                    NavigationGlyph(icon,if(selected&&enabled)t.accent else if(enabled)t.ink else t.muted,DragonSizes.icon)
                 }
                 Spacer(Modifier.width(12.dp))
             }
