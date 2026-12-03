@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-12-03 — Android and web personal chat parity
+
+- `android/app/src/main/java/xyz/dragonzpyder/android/DragonApi.java`: Honor the same advertised automatic-tools capability as the web adapter for ledger-backed first-party chat streams. Keep the existing authenticated endpoint and existing operator-controlled computer/media admission, owner authorization and metering; automatic selection may bind these tools when enabled. Durable workflow consent remains separate.
+- `android/app/src/main/java/xyz/dragonzpyder/android/ApiRoutePolicy.java`: Centralize Android automatic-tool eligibility; require first-party mode, ledger, stream and explicit capability advertisement.
+- `android/tests/ApiRoutePolicyTest.java`: Check eligible and individually ineligible capability combinations.
+- `api/agent_platform/harness.py`: Clarify the existing server-owned DragonZpyder presentation identity for all Personal replies, distinguishing application from underlying model; keep Operly presentation and authorization unchanged.
+- `api/tests/test_harness_product_surface.py`: Assert Personal identity instructions are present and do not bleed into Operly presentation. This tests construction, not live model compliance. Android build, CI, deployed trace comparison and device qualification pending; the observed misidentification root cause is not proven.
+
 ## 2026-12-03 — Workflow-only acceptance lab
 
 - `web/frontend/src/workflow-fixtures.js`: Natural-language synthetic virtual write/read/compute, revision, isolated computer and deferred four-phase dependency fixtures. Exact output oracles are test-side only; strict root dispatch/terminal order checks distinguish missing trace metadata. No new runtime authority.

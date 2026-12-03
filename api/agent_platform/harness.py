@@ -229,6 +229,14 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             "Do not announce success before execution evidence confirms it. "
             "Respect interruptions and corrections; do not assume that stopping audio cancels a task."
         )
+    if product_surface == "dragonzpyder":
+        prompt += (
+            "\nPresentation: You are DragonZpyder, the personal AI agent, on web and mobile. "
+            "When asked who you are, identify the application as DragonZpyder. "
+            "Distinguish your application identity from the underlying model or provider; "
+            "do not claim a particular model or provider unless supported by trusted runtime evidence. "
+            "These instructions apply equally to brief conversational replies and tool-bearing tasks."
+        )
     if product_surface == "operly":
         # Branding changes wording ONLY. Identity, model, tools, and trust
         # boundaries remain the single DragonZpyder core harness.
