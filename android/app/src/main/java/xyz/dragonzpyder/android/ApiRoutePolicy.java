@@ -34,6 +34,7 @@ final class ApiRoutePolicy {
         if(value.matches("/dz/internal/mcp/connections/[a-z][a-z0-9_-]{1,30}/native/start"))return value;
         return null;
     }
+    static boolean useAutomaticTools(boolean firstParty,boolean ledger,boolean stream,boolean advertised){return firstParty&&ledger&&stream&&advertised;}
     static boolean nativePreauth(boolean firstParty,String path){return firstParty&&FIRST_PARTY_PREAUTH.contains(path);}
     static String csrfHeader(boolean firstParty){return firstParty?"X-DZ-CSRF":"X-CSRF-Token";}
 }
