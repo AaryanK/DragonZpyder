@@ -31,3 +31,6 @@ Release signing uses `DZ_ANDROID_KEYSTORE`, `DZ_ANDROID_STORE_PASSWORD`, `DZ_AND
 The brand preparation command generates `R.drawable.brand_icon` as a vector from the shared `web/frontend/src/dz-mark.svg`; Android build and device verification are still required for changes.
 
 V3 native parity foundation: Library and Activity use native Compose inventory views, backed by existing authenticated API records. Restored chat includes generated file receipts. Core palette matches web; voice remains separately available while drafting where supported. Native workflow detail and cancellation still use the existing host dialogs. Full device verification and APK build pending.
+
+## Ember glass presentation
+Dark and light glass-gradient tokens are shared by the Compose shell and transitional native host. Drawer, composer, cards, commands, Library, Activity, voice, sign-in/account and native dialogs use the same warm palette. Glass is simulated with layered gradients and limited translucency rather than guaranteed backdrop blur. Existing Android features and authorization remain unchanged; device screenshots, contrast, performance and web-only feature parity remain unqualified.
