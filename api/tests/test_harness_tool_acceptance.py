@@ -752,3 +752,179 @@ def test_bootstrap_failure_preserves_vm_for_cleanup_and_does_not_replay():
         assert await run.close()
         assert transport.creates==transport.destroys==1
     asyncio.run(exercise())
+
+
+# Model-independent span acceptance. This is deliberately a local runner
+# transport: real helper operations and bytes, not a Railway VM/security test.
+# No credentials, external network, paid inference, or production mutation.
+def _span_local_helper(tmp_path, monkeypatch):
+    import importlib.util
+    helper_path = Path(__file__).resolve().parents[2] / "apps/sandbox_runner/computer_tool.py"
+    spec = importlib.util.spec_from_file_location("dz_span_local_helper", helper_path)
+    helper = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(helper)
+    root = tmp_path / "work"
+    root.mkdir()
+    monkeypatch.setattr(helper, "ROOT", root)
+    monkeypatch.setattr(helper, "STATE", tmp_path / "state")
+    # CI uses its installed Python environment, not the provider's root-owned
+    # /opt startup. Only trusted fixed test programs are executed here.
+    monkeypatch.setattr(helper, "application_argv",
+                        lambda code: [sys.executable, "-I", "-B", "-c", code])
+    return helper, root
+
+
+def test_span_direct_real_file_operations_and_binary_roundtrip(tmp_path, monkeypatch):
+    import base64
+    import hashlib
+    import pytest
+    h, root = _span_local_helper(tmp_path, monkeypatch)
+    content = "Unicode: café, गणित, 中文\nsecond line"
+    h.dispatch("files.write", {"path": "nested/input.txt", "content": content})
+    read = h.dispatch("files.read", {"path": "nested/input.txt"})
+    assert read["content"] == content and not read["truncated"]
+    assert h.dispatch("files.list", {"path": "nested"})["items"][0]["path"] == "nested/input.txt"
+    assert any(x.get("line") == 2 for x in h.dispatch("files.search", {
+        "path": ".", "query": "second line"})["matches"])
+    binary = bytes(range(256)) * 16
+    digest = hashlib.sha256(binary).hexdigest()
+    receipt = h.dispatch("artifact.import", {"path": "data.bin",
+        "content_base64": base64.b64encode(binary).decode("ascii")})
+    assert receipt["sha256"] == digest
+    exported = h.dispatch("artifact.export", {"path": "data.bin"})
+    assert base64.b64decode(exported["content_base64"]) == binary
+    assert exported["sha256"] == digest
+    assert h.dispatch("files.read", {"path": "nested/input.txt", "max_bytes": 8})["truncated"]
+    with pytest.raises(ValueError):
+        h.dispatch("files.read", {"path": "../outside"})
+    with pytest.raises(FileNotFoundError):
+        h.dispatch("files.read", {"path": "missing"})
+    with (root / "too-large.bin").open("wb") as f:
+        f.truncate(h.MAX_ARTIFACT_BYTES + 1)
+    with pytest.raises(ValueError, match="export limit"):
+        h.dispatch("artifact.export", {"path": "too-large.bin"})
+
+
+def _span_local_transport(helper, expected_scope):
+    class LocalTransport:
+        def __init__(self):
+            self.calls = []
+        async def create(self, **kwargs):
+            assert kwargs["scope"] == expected_scope
+            self.calls.append("create")
+            return {"id": "local-span-test"}
+        async def execute_authorized(self, *, sandbox_id, scope, tool_id, args):
+            assert sandbox_id == "local-span-test" and scope == expected_scope
+            self.calls.append(tool_id)
+            # The real helper is invoked. Only the remote allocation/HTTP/HMAC
+            # layer is substituted. Never use this adapter in production.
+            try:
+                result = await asyncio.to_thread(helper.dispatch, tool_id, args)
+            except (ValueError, OSError) as e:
+                return {"ok": False, "error": type(e).__name__}
+            return {"ok": True, **result}
+        async def destroy_authorized(self, sandbox_id, *, scope):
+            assert sandbox_id == "local-span-test" and scope == expected_scope
+            self.calls.append("destroy")
+            return {"destroyed": True}
+    return LocalTransport()
+
+
+def test_span_scripted_graph_real_document_and_data_composition(tmp_path, monkeypatch):
+    import csv
+    import json
+    from docx import Document
+    from openpyxl import load_workbook
+    from langchain_core.messages import ToolMessage
+    from agent_platform.computer import ComputerScope
+    from agent_platform.computer_run import ComputerRun, ComputerRunGrant
+    helper, root = _span_local_helper(tmp_path, monkeypatch)
+    scope = ComputerScope("personal", "span-test-owner", "span-test-task")
+    transport = _span_local_transport(helper, scope)
+    program = """
+import csv, json
+from pathlib import Path
+from docx import Document
+from openpyxl import Workbook
+with open('scores.csv', newline='') as f:
+    rows = list(csv.DictReader(f))
+scores = [int(r['score']) for r in rows]
+book = Workbook()
+sheet = book.active
+sheet.append(['Name', 'Score'])
+for r in rows: sheet.append([r['name'], int(r['score'])])
+sheet['B5'] = '=SUM(B2:B4)'
+book.save('scores.xlsx')
+doc = Document()
+doc.add_heading('Score report', 0)
+doc.add_paragraph('Total: ' + str(sum(scores)))
+doc.save('report.docx')
+Path('result.json').write_text(json.dumps({'total': sum(scores), 'count': len(scores)}))
+"""
+    async def scenario():
+        run = ComputerRun(transport, ComputerRunGrant(scope, max_calls=5))
+        graph = build_frontier_agent(ToolScript(responses=[
+            scripted_call("computer_write_file", {"path": "scores.csv", "content": "name,score\nA,12\nB,30\nC,18\n"}),
+            scripted_call("computer_python", {"code": program}),
+            scripted_call("computer_list_files", {"path": "."}),
+            scripted_call("computer_search_files", {"query": "total", "path": "result.json"}),
+            scripted_call("computer_read_file", {"path": "result.json"}),
+            AIMessage(content="Test complete."),
+        ]), MemorySaver(), computer_run=run)
+        try:
+            state = await graph.ainvoke({"messages": [{"role": "user", "content": "Create score report."}]},
+                config={"configurable": {"thread_id": "span-real-file-composition"}, "recursion_limit": 128})
+            messages = [m for m in state["messages"] if isinstance(m, ToolMessage)]
+            assert len(messages) == 5 and all(m.status == "success" for m in messages)
+            assert transport.calls == ["create", "files.write", "python.exec", "files.list", "files.search", "files.read"]
+            # Independent checks of actual bytes, not model assertions.
+            assert json.loads((root / "result.json").read_text()) == {"total": 60, "count": 3}
+            workbook = load_workbook(root / "scores.xlsx")
+            try:
+                sheet = workbook.active
+                assert [sheet.cell(i, 2).value for i in range(2, 5)] == [12, 30, 18]
+                assert sheet["B5"].value == "=SUM(B2:B4)"
+            finally:
+                workbook.close()
+            assert any(p.text == "Total: 60" for p in Document(root / "report.docx").paragraphs)
+        finally:
+            assert await run.close()
+        assert transport.calls[-1] == "destroy"
+    monkeypatch.setenv("DRAGONZPYDER_SYNTHETIC_TOOLS_ENABLED", "1")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED", "0")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_QUICKJS_ENABLED", "0")
+    asyncio.run(scenario())
+
+
+def test_span_direct_ffmpeg_static_vs_motion_and_audio(tmp_path, monkeypatch):
+    import json
+    import shutil
+    import pytest
+    from fractions import Fraction
+    helper, root = _span_local_helper(tmp_path, monkeypatch)
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("FFmpeg/ffprobe not installed in this CI runner")
+    common = "ffmpeg -hide_banner -loglevel error -y "
+    commands = {
+        "static": common + "-f lavfi -i color=c=navy:s=640x360:r=60:d=2 -c:v libx264 -threads 2 -pix_fmt yuv420p static.mp4",
+        "motion": common + "-f lavfi -i testsrc2=s=640x360:r=60:d=2 -f lavfi -i sine=frequency=440:duration=2 -c:v libx264 -threads 2 -pix_fmt yuv420p -c:a aac -shortest motion.mp4",
+    }
+    for name, command in commands.items():
+        result = helper.dispatch("terminal.exec", {"command": command, "timeout_seconds": 30})
+        assert result["exit_code"] == 0 and not result["timed_out"], result["stderr"]
+        path = name + ".mp4"
+        result = helper.dispatch("terminal.exec", {"command":
+            "ffprobe -v error -count_frames -show_entries stream=codec_type,avg_frame_rate,nb_read_frames,width,height -of json " + path})
+        assert result["exit_code"] == 0
+        streams = json.loads(result["stdout"])["streams"]
+        video = next(s for s in streams if s["codec_type"] == "video")
+        assert Fraction(video["avg_frame_rate"]) == 60
+        assert int(video["nb_read_frames"]) == 120
+        assert (video["width"], video["height"]) == (640, 360)
+        assert any(s["codec_type"] == "audio" for s in streams) == (name == "motion")
+        result = helper.dispatch("terminal.exec", {"command":
+            "ffmpeg -v error -i " + path + " -an -vf fps=1 -f framemd5 -"})
+        assert result["exit_code"] == 0
+        checksums = {line.split(",")[-1].strip() for line in result["stdout"].splitlines() if line and not line.startswith("#")}
+        assert len(checksums) == (1 if name == "static" else 2)
+        assert helper.dispatch("artifact.export", {"path": path})["size_bytes"] == (root / path).stat().st_size
