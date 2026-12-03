@@ -96,15 +96,18 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private LinearLayout column(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
     private LinearLayout row(){LinearLayout l=new LinearLayout(this);l.setGravity(Gravity.CENTER_VERTICAL);return l;}
     private GradientDrawable surface(int color,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;}
+    /** Shared glass gradient for native account, settings and dialog surfaces. */
+    private GradientDrawable glassSurface(int radius){int[] g=DragonDesignTokens.of(dark).legacyGlassColors();GradientDrawable d=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{g[0],g[1]});d.setCornerRadius(dp(radius));d.setStroke(dp(1),g[2]);return d;}
+    private GradientDrawable canvasSurface(){int[] g=DragonDesignTokens.of(dark).legacyGlassColors();return new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{g[3],BG,BG});}
     private TextView text(String s,int size,int color){TextView v=new TextView(this);v.setText(s);v.setTextSize(size);v.setTextColor(color);return v;}
     private TextView heading(String s,int size){TextView t=text(s,size,TEXT);t.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));t.setLetterSpacing(-.035f);return t;}
     private TextView serif(String s,int size){TextView t=text(s,size,TEXT);t.setTypeface(Typeface.create("serif",Typeface.NORMAL));t.setLetterSpacing(-.035f);return t;}
     private ImageView logo(int size){ImageView image=new ImageView(this);image.setImageResource(R.drawable.brand_icon);image.setScaleType(ImageView.ScaleType.FIT_CENTER);image.setLayoutParams(new LinearLayout.LayoutParams(dp(size),dp(size)));image.setContentDescription("DragonZpyder");return image;}
-    private Button button(String s,Runnable action){Button b=new Button(this);b.setAllCaps(false);b.setText(s);b.setTextColor(TEXT);b.setTextSize(14);b.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));b.setMinHeight(dp(48));b.setMinimumHeight(dp(48));b.setMinWidth(dp(48));b.setMinimumWidth(dp(48));b.setPadding(dp(12),0,dp(12),0);b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22ffffff),surface(CHIP,10),null));b.setOnClickListener(v->{if(!busy)action.run();});return b;}
-    private Button primary(String s,Runnable action){Button b=button(s,action);b.setTextColor(dark?0xff17110d:Color.WHITE);b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22000000),surface(ACCENT,11),null));return b;}
-    private EditText field(String hint,boolean secret){EditText e=new EditText(this);e.setHint(hint);e.setHintTextColor(MUTED);e.setTextColor(TEXT);e.setTextSize(16);e.setPadding(dp(14),dp(12),dp(14),dp(12));GradientDrawable d=surface(PANEL,16);d.setStroke(dp(1),LINE);e.setBackground(d);if(secret)SecurePasswordField.configure(e);else e.setInputType(android.text.InputType.TYPE_CLASS_TEXT);return e;}
+    private Button button(String s,Runnable action){Button b=new Button(this);b.setAllCaps(false);b.setText(s);b.setTextColor(TEXT);b.setTextSize(14);b.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));b.setMinHeight(dp(48));b.setMinimumHeight(dp(48));b.setMinWidth(dp(48));b.setMinimumWidth(dp(48));b.setPadding(dp(12),0,dp(12),0);b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22ffffff),glassSurface(16),null));b.setOnClickListener(v->{if(!busy)action.run();});return b;}
+    private Button primary(String s,Runnable action){Button b=button(s,action);b.setTextColor(dark?0xff17110d:Color.WHITE);b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22000000),surface(ACCENT,24),null));return b;}
+    private EditText field(String hint,boolean secret){EditText e=new EditText(this);e.setHint(hint);e.setHintTextColor(MUTED);e.setTextColor(TEXT);e.setTextSize(16);e.setPadding(dp(14),dp(12),dp(14),dp(12));e.setBackground(glassSurface(18));if(secret)SecurePasswordField.configure(e);else e.setInputType(android.text.InputType.TYPE_CLASS_TEXT);return e;}
     private void gap(LinearLayout l,int height){l.addView(new View(this),new LinearLayout.LayoutParams(1,dp(height)));}
-    private void reset(){root=column();root.setBackgroundColor(BG);root.setPadding(dp(12),dp(8),dp(12),dp(8));setContentView(root);root.setOnApplyWindowInsetsListener((v,insets)->{int left,top,right,bottom;if(android.os.Build.VERSION.SDK_INT>=30){android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());left=bars.left;top=bars.top;right=bars.right;bottom=bars.bottom;}else{left=insets.getSystemWindowInsetLeft();top=insets.getSystemWindowInsetTop();right=insets.getSystemWindowInsetRight();bottom=insets.getSystemWindowInsetBottom();}v.setPadding(dp(12)+left,dp(8)+top,dp(12)+right,dp(8)+bottom);return insets;});root.requestApplyInsets();}
+    private void reset(){root=column();root.setBackground(canvasSurface());root.setPadding(dp(12),dp(8),dp(12),dp(8));setContentView(root);root.setOnApplyWindowInsetsListener((v,insets)->{int left,top,right,bottom;if(android.os.Build.VERSION.SDK_INT>=30){android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());left=bars.left;top=bars.top;right=bars.right;bottom=bars.bottom;}else{left=insets.getSystemWindowInsetLeft();top=insets.getSystemWindowInsetTop();right=insets.getSystemWindowInsetRight();bottom=insets.getSystemWindowInsetBottom();}v.setPadding(dp(12)+left,dp(8)+top,dp(12)+right,dp(8)+bottom);return insets;});root.requestApplyInsets();}
     private String authMode="login", authEmail="", challengeId="", profileInitial="?";
     private String profileName="",profileLoadedFor="";
     private android.graphics.Bitmap profilePhoto;
@@ -124,7 +127,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         parent.addView(e);gap(parent,16);return e;
     }
     private LinearLayout accountCard(){
-        LinearLayout card=column();card.setPadding(dp(18),dp(18),dp(18),dp(18));GradientDrawable bg=surface(PANEL,18);bg.setStroke(dp(1),LINE);card.setBackground(bg);accountPage.addView(card,new LinearLayout.LayoutParams(-1,-2));return card;
+        LinearLayout card=column();card.setPadding(dp(18),dp(18),dp(18),dp(18));card.setBackground(glassSurface(24));accountPage.addView(card,new LinearLayout.LayoutParams(-1,-2));return card;
     }
     private String value(EditText field){return field.getText().toString().trim();}
     private boolean emailValid(String email){if(!android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches()){setStatus("Enter a valid email address.");return false;}return true;}
@@ -152,7 +155,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(dp(9),0,0,0);
         row.addView(label,lp);TextView arrow=text("›",23,MUTED);
         row.addView(arrow,new LinearLayout.LayoutParams(dp(18),-2));
-        GradientDrawable bg=surface(dark?0xff292427:0xffffffff,16);bg.setStroke(dp(1),LINE);
+        GradientDrawable bg=glassSurface(18);
         row.setBackground(new android.graphics.drawable.RippleDrawable(
             android.content.res.ColorStateList.valueOf(dark?0x33ffffff:0x18000000),bg,null));
         row.setContentDescription(title);row.setClickable(true);row.setFocusable(true);
@@ -370,7 +373,16 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         });
     }
     private void setStatus(String value){if(status!=null)status.setText(value);if(chatUi!=null&&signedIn&&!accountOpen)chatUi.setStatusText(value);}
-    private AlertDialog.Builder alert(){return new AlertDialog.Builder(this,dark?R.style.DragonDialogDark:R.style.DragonDialogLight);}
+    private AlertDialog.Builder alert(){
+        return new AlertDialog.Builder(this,dark?R.style.DragonDialogDark:R.style.DragonDialogLight){
+            @Override public AlertDialog create(){
+                AlertDialog dialog=super.create();
+                Window window=dialog.getWindow();
+                if(window!=null)window.setBackgroundDrawable(new android.graphics.drawable.InsetDrawable(glassSurface(26),dp(12)));
+                return dialog;
+            }
+        };
+    }
     private TextView navRow(String symbol,String label,boolean selected,Runnable action){
         TextView v=text(symbol+"   "+label,14,TEXT);v.setGravity(Gravity.CENTER_VERTICAL);v.setMinHeight(dp(48));
         v.setPadding(dp(12),dp(8),dp(12),dp(8));v.setMaxLines(2);v.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -872,13 +884,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         },r->{JSONObject data=(JSONObject)r;renderApprovals(data.getJSONArray("rows"),data.getJSONArray("unavailable"));},true);
     }
     private void renderApprovals(JSONArray rows,JSONArray unavailable){
-        Dialog dialog=new Dialog(this);LinearLayout page=column();page.setPadding(dp(18),dp(20),dp(18),dp(12));page.setBackgroundColor(BG);
+        Dialog dialog=new Dialog(this);LinearLayout page=column();page.setPadding(dp(18),dp(20),dp(18),dp(12));page.setBackground(canvasSurface());
         page.addView(heading("Pending approvals",26));gap(page,10);page.addView(text("Review the exact action and arguments before allowing execution.",14,MUTED));gap(page,16);
         ScrollView area=new ScrollView(this);LinearLayout list=column();area.addView(list);page.addView(area,new LinearLayout.LayoutParams(-1,0,1));
         if(unavailable.length()>0)list.addView(text("Some approval sources are unavailable. Refresh before reviewing or executing actions. "+unavailable,14,MUTED));
         if(rows.length()==0&&unavailable.length()==0)list.addView(text("No Personal actions are waiting for approval.",14,MUTED));
         for(int i=0;i<rows.length();i++){JSONObject item=rows.optJSONObject(i);if(item==null)continue;
-            LinearLayout card=column();GradientDrawable bg=surface(PANEL,16);bg.setStroke(dp(1),LINE);card.setBackground(bg);card.setPadding(dp(14),dp(14),dp(14),dp(14));
+            LinearLayout card=column();card.setBackground(glassSurface(20));card.setPadding(dp(14),dp(14),dp(14),dp(14));
             card.addView(heading(item.optString("capability_id","Personal action"),18));gap(card,8);card.addView(text("Approval: "+item.optString("id"),12,MUTED));
             if(item.has("arguments_hash"))card.addView(text("Review hash: "+item.optString("arguments_hash"),12,MUTED));
             if(item.has("expires_at"))card.addView(text("Expires: "+item.optString("expires_at"),12,MUTED));
@@ -916,14 +928,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         submit("Checking connections…",()->api.call("/api/personal-connectors",null),result->{
             JSONArray rows=result instanceof JSONArray?(JSONArray)result:result instanceof JSONObject?((JSONObject)result).optJSONArray("connectors"):null;
             if(rows==null)throw new Exception("Connection catalog unavailable.");
-            Dialog dialog=new Dialog(this);LinearLayout page=column();page.setPadding(dp(18),dp(20),dp(18),dp(12));page.setBackgroundColor(BG);
+            Dialog dialog=new Dialog(this);LinearLayout page=column();page.setPadding(dp(18),dp(20),dp(18),dp(12));page.setBackground(canvasSurface());
             page.addView(heading("Connections & tools",25));gap(page,8);
             page.addView(text("Manage services already authorized for your Personal account. Sign-in does not automatically grant access to connected services.",14,MUTED));gap(page,14);
             ScrollView area=new ScrollView(this);LinearLayout list=column();area.addView(list);page.addView(area,new LinearLayout.LayoutParams(-1,0,1));
             if(rows.length()==0)list.addView(text("No authorized connections returned. New provider authorization is not yet available in this Android preview.",14,MUTED));
             for(int i=0;i<rows.length();i++){
                 JSONObject c=rows.optJSONObject(i);if(c==null)continue;String id=c.optString("id");if(id.isEmpty())continue;
-                LinearLayout card=column();GradientDrawable skin=surface(PANEL,16);skin.setStroke(dp(1),LINE);card.setBackground(skin);card.setPadding(dp(14),dp(14),dp(14),dp(14));
+                LinearLayout card=column();card.setBackground(glassSurface(20));card.setPadding(dp(14),dp(14),dp(14),dp(14));
                 String name=c.optString("displayName",c.optString("provider","Connection"));
                 card.addView(heading(name,18));gap(card,6);card.addView(text(c.optString("account","Account details unavailable"),14,MUTED));gap(card,8);card.addView(text(c.optString("healthStatus",c.optString("status","Status unavailable"))+" · "+(c.optBoolean("enabled")?"Enabled":"Not enabled"),13,TEXT));
                 if(!c.optString("lastError").isEmpty())card.addView(text(c.optString("lastError"),13,MUTED));
@@ -1091,7 +1103,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void showVoice(){
         if(!signedIn||busy||!api.supportsVoice()){setStatus("Live voice is unavailable for this session.");return;}
-        new android.app.AlertDialog.Builder(this).setTitle("Live voice")
+        alert().setTitle("Live voice")
             .setMessage("Microphone audio is sent to the realtime voice provider. Your transcript is sent to the DragonZpyder harness using your current conversation and selected connections. Audio closes when you leave the app.")
             .setNegativeButton("Cancel",null).setPositiveButton("Start",(d,w)->{
                 if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
