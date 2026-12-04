@@ -1,5 +1,11 @@
 # Codebase change records
 
+## 2026-12-03 — Ollama hosted web search cutover
+
+- `api/agent_platform/web_research.py`: add fixed-origin Ollama REST POST search with bounded JSON response, normalized citation candidates, two server-side credentials (secondary only after HTTP 401), no retry on rate-limit or uncertain failure, no legacy-provider fallback on the Ollama path. Both interactive search tools prefer Ollama when configured. Existing direct public HTTPS source reading and per-run grants remain intact; historical explicit monitor providers are retained for compatibility.
+- `api/tests/test_agent_web_monitor.py`: mocked transport checks for exact request and auth, unsafe source rejection, bounded failure, credential non-disclosure, rate-limit refusal and both interactive entrypoints. Live provider and production verification pending.
+
+
 ## 2026-12-03 — Bounded warm-computer lease pilot (off by default)
 
 - `api/agent_platform/computer_run.py`: Optionally adopt the original signed VM scope and admission hold on the first authorized computer call; bound deadline by original expiry; optionally park healthy completed turns. Preserve default destruction and uncertain-operation fences.

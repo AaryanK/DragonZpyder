@@ -1,5 +1,10 @@
 # Web Research and Change Monitoring — Staging
 
+## Ollama cutover (2026-12-03)
+
+Interactive `web_search` prefers Ollama hosted REST when `OLLAMA_API_KEY_1`, `OLLAMA_API_KEY` or `OLLAMA_API_KEY_2` is configured. A second distinct credential is tried only after HTTP 401, not after a rate limit or transport error. With Ollama selected, search does not fall back to Brave, SearXNG or Wikipedia. Credentials stay on the trusted service. Existing direct public HTTPS source reads preserve URL grants, byte limits and DNS pinning; Ollama web_fetch is not part of this search-only cutover. The legacy provider notes below apply to explicit historical monitor/staging configurations, not the new configured interactive path. Source CI is not live provider acceptance.
+
+
 ## Web research in the agent
 
 - The existing V2 Deep Agents supervisor and `researcher` subagent receive an optional `web_search` tool. It is not a separate agent framework.

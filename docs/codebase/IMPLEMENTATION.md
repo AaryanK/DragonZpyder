@@ -1,5 +1,10 @@
 # Implementation and execution flows
 
+## 2026-12-03 — Ollama search cutover
+
+The canonical agent search entrypoints prefer Ollama when server credentials are configured. Fixed REST search, bounded response, candidate screening and existing source reads are separate stages. Secondary credentials are tried only on definitive HTTP 401; HTTP 429 and other errors stop that search without legacy fallback. No inference-model dependency. Old explicit staging monitor provider contracts remain callable until migration; live provider verification and worker credential wiring are separate from source CI.
+
+
 Current investigation: [latest engineering findings (2026-12-03)](LATEST_FINDINGS.md). The dated report distinguishes observed live failures, source/CI evidence and unverified targets; it does not replace the V4 contract.
 
 ## 2026-11-29 — Acceptance lab V2

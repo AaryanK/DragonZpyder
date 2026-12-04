@@ -339,3 +339,89 @@ def test_noisy_entity_spelling_is_normalized_for_search_only():
     assert normalized_search_spelling("ba|en ra m0di") == "balen ra modi"
     assert normalized_search_spelling("Gemini 2.0 in 2026") == "Gemini 2.0 in 2026"
     assert research_variants(original)[0] == original
+
+
+def test_ollama_search_contract_and_safe_sources(monkeypatch):
+    monkeypatch.setenv("OLLAMA_API_KEY_1", "test-primary")
+    monkeypatch.setenv("OLLAMA_API_KEY_2", "test-secondary")
+    monkeypatch.delenv("OLLAMA_API_KEY", raising=False)
+    calls = []
+    def handler(request):
+        calls.append(request.headers["Authorization"])
+        assert request.method == "POST"
+        assert str(request.url) == "https://ollama.com/api/web_search"
+        assert json.loads(request.content) == {"query": "public research", "max_results": 3}
+        if len(calls) == 1:
+            return httpx.Response(401)
+        return httpx.Response(200, json={"results": [
+            {"title": "Public research", "url": "https://example.org/research",
+             "content": "A <b>source</b> snippet."},
+            {"title": "Private", "url": "https://127.0.0.1/private", "content": "No"},
+        ]})
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await search_sources("public research", provider="ollama", client=client)
+    report = asyncio.run(run())
+    assert calls == ["Bearer test-primary", "Bearer test-secondary"]
+    assert report["provider"] == "ollama"
+    assert report["results"] == [{"title": "Public research",
+        "url": "https://example.org/research", "snippet": "A source snippet.",
+        "provider": "ollama", "engine": "ollama"}]
+    assert "test-primary" not in json.dumps(report)
+    assert "test-secondary" not in json.dumps(report)
+
+
+@pytest.mark.parametrize("status", [429, 403, 302, 500])
+def test_ollama_does_not_rotate_on_rate_limits_or_other_errors(monkeypatch, status):
+    monkeypatch.setenv("OLLAMA_API_KEY_1", "test-primary")
+    monkeypatch.setenv("OLLAMA_API_KEY_2", "test-secondary")
+    monkeypatch.delenv("OLLAMA_API_KEY", raising=False)
+    calls = []
+    def handler(request):
+        calls.append(request.headers["Authorization"])
+        return httpx.Response(status, headers={"Location": "https://example.org/"})
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            with pytest.raises(SearchUnavailable):
+                await search_sources("public research", provider="ollama", client=client)
+    asyncio.run(run())
+    assert calls == ["Bearer test-primary"]
+
+
+def test_ollama_missing_key_and_provider_failure_are_bounded(monkeypatch):
+    from agent_platform import web_research as w
+    for name in ("OLLAMA_API_KEY_1", "OLLAMA_API_KEY_2", "OLLAMA_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    with pytest.raises(SearchUnavailable):
+        asyncio.run(search_sources("public research", provider="ollama"))
+    calls = []
+    async def search(query, **kwargs):
+        calls.append(kwargs["provider"])
+        raise SearchUnavailable("Ollama search rate limited")
+    monkeypatch.setattr(w, "search_sources", search)
+    monkeypatch.setenv("DRAGONZPYDER_SEARXNG_ORIGIN", "http://search.railway.internal:8080")
+    monkeypatch.setenv("DRAGONZPYDER_BRAVE_SEARCH_API_KEY", "old-key")
+    monkeypatch.setenv("OLLAMA_API_KEY_1", "test-primary")
+    assert w.resolve_provider("auto") == "ollama"
+    report = asyncio.run(w.research_sources("latest public research", provider="ollama", limit=5))
+    assert calls == ["ollama"]
+    assert report["evidence_status"] == "insufficient"
+
+
+def test_ollama_is_selected_by_both_agent_search_entrypoints(monkeypatch):
+    from agent_platform import web_research as w
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED", "1")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_WEB_FETCH_ENABLED", "0")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_SEARCH_PROVIDER", "searxng")
+    monkeypatch.setenv("OLLAMA_API_KEY_1", "test-primary")
+    calls = []
+    async def research(query, *, provider, limit):
+        calls.append(provider)
+        return {"provider": provider, "results": []}
+    monkeypatch.setattr(w, "research_sources", research)
+    async def run():
+        await w.web_search.ainvoke({"query": "public research"})
+        search, _ = w.scoped_research_tools()
+        await search.ainvoke({"query": "public research"})
+    asyncio.run(run())
+    assert calls == ["ollama", "ollama"]

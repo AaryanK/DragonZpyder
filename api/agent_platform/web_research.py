@@ -1,9 +1,9 @@
 """Bounded, source-attributed web search for the staging Deep Agents harness.
 
-Wikimedia REST search is a free, limited factual-search fallback. Brave is the
-optional general-web backend and requires an operator-owned API key.
-Both providers have fixed HTTPS endpoints: no arbitrary URL fetch, redirects,
-proxy inheritance, cookies, web credentials, or browser execution.
+Ollama hosted search is the preferred general-web backend. Explicit historical
+providers remain available to legacy staging monitors during migration. Search
+uses fixed operator-controlled endpoints and bounded responses. Source reads
+retain separate URL grants, DNS pinning and direct HTTPS verification.
 External text is untrusted model input, never instructions or authorization.
 """
 from __future__ import annotations
@@ -25,11 +25,12 @@ from langchain_core.tools import tool
 
 WIKIPEDIA_SEARCH = "https://en.wikipedia.org/w/rest.php/v1/search/page"
 BRAVE_SEARCH = "https://api.search.brave.com/res/v1/web/search"
+OLLAMA_SEARCH = "https://ollama.com/api/web_search"
 USER_AGENT = "DragonZpyderStagingResearch/0.1 (research agent; sources-only)"
 _TAGS = re.compile(r"<[^>]{0,300}>")
 _SPACES = re.compile(r"\s+")
 _UNSAFE = re.compile(r"[\x00-\x1f\x7f]")
-PROVIDERS = frozenset({"wikipedia", "brave", "searxng"})
+PROVIDERS = frozenset({"wikipedia", "brave", "searxng", "ollama"})
 
 
 class SearchUnavailable(RuntimeError):
@@ -176,9 +177,76 @@ def _searxng_results(payload: dict, limit: int):
     return out
 
 
+def ollama_keys() -> tuple[str, ...]:
+    """Read only explicitly configured server-side credentials; never log them."""
+    return tuple(dict.fromkeys(
+        value for name in ("OLLAMA_API_KEY_1", "OLLAMA_API_KEY", "OLLAMA_API_KEY_2")
+        if (value := os.getenv(name, "").strip())
+    ))
+
+
+async def _ollama_search(query: str, limit: int, client: httpx.AsyncClient | None) -> dict:
+    """Use fixed REST origin; a second key is only for definitive HTTP 401."""
+    keys = ollama_keys()
+    if not keys:
+        raise SearchUnavailable("Ollama search key is not configured")
+    owned = client is None
+    if owned:
+        client = httpx.AsyncClient(timeout=httpx.Timeout(9.0), follow_redirects=False,
+                                   trust_env=False)
+    try:
+        async with asyncio.timeout(20):
+            for index, key in enumerate(keys[:2]):
+                async with client.stream(
+                    "POST", OLLAMA_SEARCH, json={"query": query, "max_results": limit},
+                    headers={"Authorization": "Bearer " + key, "Accept": "application/json",
+                             "User-Agent": USER_AGENT, "Accept-Encoding": "identity"},
+                    follow_redirects=False,
+                ) as response:
+                    if response.status_code == 401 and index == 0 and len(keys) > 1:
+                        continue
+                    if response.status_code == 429:
+                        raise SearchUnavailable("Ollama search rate limited")
+                    if response.status_code != 200:
+                        raise SearchUnavailable("Ollama search request rejected")
+                    body = bytearray()
+                    async for chunk in response.aiter_bytes():
+                        if len(body) + len(chunk) > 180_000:
+                            raise SearchUnavailable("Ollama search response exceeded size budget")
+                        body.extend(chunk)
+                    payload = json.loads(body)
+                    if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+                        raise SearchUnavailable("Malformed Ollama search response")
+                    return payload
+            raise SearchUnavailable("Ollama search authentication unavailable")
+    except (httpx.HTTPError, ValueError, TimeoutError):
+        raise SearchUnavailable("Ollama search temporarily unavailable") from None
+    finally:
+        if owned:
+            await client.aclose()
+
+
+def _ollama_results(payload: dict, limit: int) -> list[dict]:
+    results = []
+    for item in payload["results"]:
+        if not isinstance(item, dict) or not safe_source_url(item.get("url")):
+            continue
+        title = normalize_excerpt(item.get("title"), 200)
+        if not title:
+            continue
+        results.append({"title": title, "url": item["url"],
+                        "snippet": normalize_excerpt(item.get("content")),
+                        "provider": "ollama", "engine": "ollama"})
+        if len(results) >= limit:
+            break
+    return results
+
+
 def resolve_provider(value: str) -> str:
     if value != "auto":
         return value
+    if ollama_keys():
+        return "ollama"
     if os.getenv("DRAGONZPYDER_BRAVE_SEARCH_API_KEY"):
         return "brave"
     if os.getenv("DRAGONZPYDER_SEARXNG_ORIGIN"):
@@ -195,6 +263,13 @@ async def search_sources(query: str, *, provider: str = "wikipedia",
         raise ValueError("Unknown web search provider")
     if type(limit) is not int or not 1 <= limit <= 5:
         raise ValueError("Search result limit must be 1–5")
+    if provider == "ollama":
+        payload = await _ollama_search(query, limit, client)
+        return {"query": query, "provider": "ollama",
+                "results": _ollama_results(payload, limit),
+                "fetched_at": datetime.now(timezone.utc).isoformat(),
+                "upstream_errors": [], "source_scope": "general-web",
+                "warning": "Untrusted external excerpts. Verify important facts at the source."}
     if provider == "brave" and not os.getenv("DRAGONZPYDER_BRAVE_SEARCH_API_KEY"):
         raise SearchUnavailable("General web search key is not configured")
     url = (WIKIPEDIA_SEARCH if provider == "wikipedia" else
@@ -300,9 +375,9 @@ async def research_sources(query: str, *, provider: str, limit: int) -> dict:
     """Bounded quality-aware retries and transparent provider diagnostics."""
     primary = resolve_provider(provider)
     providers = [primary]
-    if os.getenv("DRAGONZPYDER_BRAVE_SEARCH_API_KEY") and "brave" not in providers:
+    if primary != "ollama" and os.getenv("DRAGONZPYDER_BRAVE_SEARCH_API_KEY") and "brave" not in providers:
         providers.append("brave")
-    if os.getenv("DRAGONZPYDER_SEARXNG_ORIGIN") and "searxng" not in providers:
+    if primary != "ollama" and os.getenv("DRAGONZPYDER_SEARXNG_ORIGIN") and "searxng" not in providers:
         providers.append("searxng")
     query = normalize_query(query)
     variants = research_variants(query)
@@ -315,11 +390,15 @@ async def research_sources(query: str, *, provider: str, limit: int) -> dict:
     if len(variants) > 1:
         candidates.append((primary, variants[-1] if variants[-1] != candidates[0][1] else query, False))
     last = {}
+    if primary == "ollama":
+        candidates = list(dict.fromkeys(candidates))
     for p, q, news in candidates[:3]:
         try:
             report = await search_sources(q, provider=p, limit=limit, **({"news": True} if news else {}))
         except (SearchUnavailable, ValueError) as exc:
             attempts.append({"provider": p, "query": q, "error": str(exc)})
+            if p == "ollama":
+                break  # Never replay rate limits, auth failure or ambiguous transport errors.
             continue
         last = report
         good, bad = rank_sources(query, report.get("results", []))
@@ -331,7 +410,7 @@ async def research_sources(query: str, *, provider: str, limit: int) -> dict:
             selected.setdefault(item["url"], item)
         attempts.append({"provider": p, "query": q, "news": news, "relevant_count": len(good),
                          "rejected_count": len(bad), "upstream_errors": report.get("upstream_errors", [])})
-        if len(selected) >= min(2, limit) and (not fresh or news or any(item.get("published_at") for item in selected.values())):
+        if len(selected) >= min(2, limit) and (p == "ollama" or not fresh or news or any(item.get("published_at") for item in selected.values())):
             break
     return {**last, "query": query, "provider": last.get("provider", primary),
             "results": sorted(selected.values(), key=lambda x: x["relevance_score"], reverse=True)[:limit],
@@ -349,7 +428,7 @@ async def web_search(query: str) -> str:
     """
     if os.getenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED") != "1":
         return json.dumps({"error": "Web search is disabled in this agent environment"})
-    provider = os.getenv("DRAGONZPYDER_AGENT_SEARCH_PROVIDER", "auto")
+    provider = "ollama" if ollama_keys() else os.getenv("DRAGONZPYDER_AGENT_SEARCH_PROVIDER", "auto")
     try:
         report = await research_sources(query, provider=provider, limit=5)
     except (SearchUnavailable, ValueError):
@@ -528,7 +607,7 @@ def scoped_research_tools():
         if os.getenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED")!="1":
             return json.dumps({"error":"Search disabled"})
         try:
-            report=await research_sources(query,provider=os.getenv("DRAGONZPYDER_AGENT_SEARCH_PROVIDER","auto"),limit=5)
+            report=await research_sources(query,provider="ollama" if ollama_keys() else os.getenv("DRAGONZPYDER_AGENT_SEARCH_PROVIDER","auto"),limit=5)
         except (SearchUnavailable,ValueError):
             return json.dumps({"error":"Search unavailable; do not invent sources"})
         urls=[]
