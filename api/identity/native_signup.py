@@ -1,9 +1,9 @@
 """Explicit Google-verified signup for first-party DragonZpyder identities.
 
 Existing Operly-linked subjects are never matched, claimed or merged by email.
-The separate /google/signup route expresses explicit new-account intent;
+Both Google entry points can call this function after exact provider lookup;
 proof signatures, client audience, nonce, state and browser binding are
-validated in provider_http BEFORE calling this method.
+validated BEFORE calling this method.
 """
 from __future__ import annotations
 

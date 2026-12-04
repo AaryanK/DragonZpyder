@@ -1,6 +1,6 @@
-"""Feature-gated Google/Discord login, only for pre-linked ACTIVE accounts.
+"""Google login/registration and pre-linked Discord login.
 
-No signup or account merging. Login challenges are persisted, browser bound
+No automatic account merging. Login challenges are persisted, browser bound
 and consumed once. Google requires signed ID token and nonce; Discord requires
 server-to-server OAuth code exchange and state-bound browser callback.
 """
@@ -79,7 +79,28 @@ class GoogleComplete(BaseModel):
     credential: str = Field(min_length=1, max_length=8192)
 
 
-async def _google_login_or_signup(payload: GoogleComplete, request: Request, *, register: bool):
+async def resolve_google_account(conn, proof):
+    """Resolve a verified provider subject or register an entirely new identity.
+
+    Never use an email to authenticate an existing account. The registration
+    function rejects every existing provider/email collision and honors its
+    signup flag. On a concurrent successful registration, retry only the
+    original immutable provider subject, never an email or inactive identity.
+    """
+    try:
+        return await find_login_account(conn, proof)
+    except ProviderProofDenied:
+        pass
+    try:
+        return await register_native_google_account(conn, proof)
+    except ProviderProofDenied as registration_error:
+        try:
+            return await find_login_account(conn, proof)
+        except ProviderProofDenied:
+            raise registration_error from None
+
+
+async def _google_login_or_signup(payload: GoogleComplete, request: Request):
     _enabled()
     _origin_check(request)
     stage = "challenge"
@@ -93,10 +114,9 @@ async def _google_login_or_signup(payload: GoogleComplete, request: Request, *, 
             raise ProviderProofDenied("Google nonce missing")
         stage = "token_verification"
         proof = await asyncio.to_thread(verify_google_identity_token, payload.credential, expected_nonce=challenge.nonce)
-        stage = "account_registration" if register else "account_lookup"
+        stage = "account_resolution"
         async with _identity_db() as conn:
-            subject = (await register_native_google_account(conn, proof)
-                       if register else await find_login_account(conn, proof))
+            subject = await resolve_google_account(conn, proof)
             await save_google_avatar(conn, subject, proof)
             session = await create_browser_session(conn, authenticated_subject=subject)
     except ProviderProofDenied:
@@ -107,14 +127,13 @@ async def _google_login_or_signup(payload: GoogleComplete, request: Request, *, 
 
 @router.post("/google/complete", include_in_schema=False)
 async def complete_google(payload: GoogleComplete, request: Request):
-    return await _google_login_or_signup(payload, request, register=False)
+    return await _google_login_or_signup(payload, request)
 
 
 @router.post("/google/signup", include_in_schema=False)
 async def signup_google(payload: GoogleComplete, request: Request):
-    # Explicit new-account intent; an existing email/provider ID is never
-    # matched to another account or silently merged by signup.
-    return await _google_login_or_signup(payload, request, register=True)
+    # Compatibility alias for clients with separate sign-up screens.
+    return await _google_login_or_signup(payload, request)
 
 
 @router.get("/discord/callback", include_in_schema=False)
