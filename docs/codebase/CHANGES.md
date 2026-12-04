@@ -1,5 +1,20 @@
 # Codebase change records
 
+## 2026-12-04 — Frontend audit first increment (candidate)
+
+- `web/frontend/src/PersonalTemplate.jsx`: dismiss consent popover on outside pointer/Escape, show official assistant brand, clarify clipboard action, structure memory dialog, and provide browser-native image/media previews and unambiguous conversation-metadata-based sandbox-link resolution. Owner-scoped file route retained; no arbitrary HTML execution. Existing consent contract retained.
+- `web/frontend/src/UiIcon.jsx`: add clipboard glyph.
+- `web/frontend/src/NativeGoals.jsx`: reveal selected workflow/goal details and stop/cancel confirmation within the existing modal; state colors reflect recorded status only.
+- `web/frontend/src/NativeMcpCenter.jsx`: reveal selected Library preview without scrolling manually through the list; existing readback, revision and authorization behavior retained.
+- `web/frontend/src/WorkspaceControls.jsx`: compact attachment menu and replace stale workspace destinations with existing Library and Memory routes; remove nonfunctional placeholders.
+- `web/frontend/src/design-tokens.css`: shared theme, scroll, memory, composer, artifact, workflow, profile, authentication and account visual refinements. Existing preference contract remains extensible; no conversational settings API.
+- `web/frontend/src/HomeTemplate.jsx`: primary onboarding CTA, current Personal capabilities with deployment qualification, constrained responsive hero and refined navigation.
+- `web/frontend/src/AccountTemplate.jsx`: distinguish Discord OAuth button from primary email action.
+- `web/frontend/tests/ui.spec.js`: assert existing Library and Memory destinations and absence of the obsolete Agents entry.
+
+All changes are source candidates; no local browser/build or production acceptance was run (local GitHub DNS unavailable). Native workflow consent removal, authoritative citation metadata, complete document rendering, 404-theme persistence, Android parity, and broader visual qualification remain outstanding. No deployment or authorization flag changes. Existing paths only; generated source index not regenerated in this environment.
+
+
 ## 2026-11-30 — Timed native workflow triggers (phase 1)
 
 - `api/agent_platform/native_workflows.py`: Add offset-aware absolute starts (30-day horizon) and persistent inter-phase waits (up to seven days). Normalize the plan to UTC while preserving historical digests when new fields are absent. Guard early wakes before inference/compute, derive delayed phases from committed receipt timestamps, and dispatch through the existing Hatchet task with bounded maintenance-lease recovery. Keep owner authority, cancellation, budget and checkpoint fences. Return next timed wake in workflow detail; maintenance cleanup failure does not prevent due-workflow lease selection.

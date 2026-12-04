@@ -146,11 +146,11 @@ function PersonalMemoryPanel() {
   React.useEffect(()=>{if(!open)return;const key=e=>{if(e.key==="Escape"&&!busy)close();};window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key);},[open,busy]);
   React.useEffect(()=>{if(new URLSearchParams(location.search).get("panel")==="memory"){setOpen(true);load();}},[]);
   return <><button id="personal-memory-open" type="button" className="nav-link dz-center-nav-link" onClick={()=>{setOpen(true);load();}}><span className="nav-glyph"><UiIcon name="idea"/></span> Personal memory</button>
-    {open&&createPortal(<div className="camera-capture-backdrop"><section ref={dialogRef} className="camera-capture-panel" role="dialog" aria-modal="true" aria-label="Personal memory">
+    {open&&createPortal(<div className="camera-capture-backdrop"><section ref={dialogRef} className="camera-capture-panel dz-memory-panel" role="dialog" aria-modal="true" aria-label="Personal memory">
       <div className="camera-capture-header"><h2>Personal memory</h2><button type="button" aria-label="Close memory" disabled={busy} onClick={close}>×</button></div>
       <p>Save only information you choose. Memories allowed in chat may be sent to the model. Removing a memory does not remove older chat history.</p>
-      <textarea aria-label="New memory" maxLength={2000} value={draft} disabled={busy} onChange={e=>{setDraft(e.target.value);pendingId.current=null;}} placeholder="A fact or preference to remember" />
-      <label><input type="checkbox" checked={recall} disabled={busy} onChange={e=>{setRecall(e.target.checked);pendingId.current=null;}}/> Allow recall in future personal chats</label>
+      <textarea rows={4} aria-label="New memory" maxLength={2000} value={draft} disabled={busy} onChange={e=>{setDraft(e.target.value);pendingId.current=null;}} placeholder="A fact or preference to remember" />
+      <label className="dz-memory-recall"><input type="checkbox" checked={recall} disabled={busy} onChange={e=>{setRecall(e.target.checked);pendingId.current=null;}}/> Allow recall in future personal chats</label>
       <button className="camera-capture-action" type="button" disabled={busy||!draft.trim()} onClick={save}>Save memory</button>
       {error&&<p role="alert" className="camera-capture-error">{error}</p>}
       <div style={{maxHeight:"32vh",overflowY:"auto"}}>{items.map(item=><div key={item.id} style={{padding:"8px 0",borderBottom:"1px solid currentColor"}}><p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{item.content}</p><small>{item.recall_in_chat?"Chat recall allowed":"Stored only"}</small><button type="button" disabled={busy} onClick={()=>remove(item.id)}>Remove</button></div>)}</div>
@@ -179,6 +179,14 @@ export function PersonalTemplate() {
   const automatic=state.nativeCapabilities.automatic_tools_enabled===true&&state.nativeCapabilities.request_ledger_enabled===true&&state.nativeCapabilities.agent_stream_enabled===true;
   const toolOptions=[["computer","computer_enabled","Use isolated computer"],["media","media_enabled","Use media tools"],["durable","durable_workflows_enabled","Allow scheduled work"]].filter(([key,cap])=>state.nativeCapabilities[cap]===true&&(!automatic||key==="durable"));
   const toolCount=toolOptions.filter(([key])=>state.consent[key]).length;
+  React.useEffect(()=>{
+    const menu=document.getElementById("dz-tools-menu");
+    if(!menu)return;
+    const away=e=>{if(menu.open&&!menu.contains(e.target))menu.open=false;};
+    const escape=e=>{if(menu.open&&e.key==="Escape"){menu.open=false;menu.querySelector("summary")?.focus();}};
+    document.addEventListener("pointerdown",away);document.addEventListener("keydown",escape);
+    return()=>{document.removeEventListener("pointerdown",away);document.removeEventListener("keydown",escape);};
+  },[]);
   React.useEffect(()=>{const input=document.getElementById("message-input");if(input){input.style.height="auto";input.style.height=Math.min(input.scrollHeight,170)+"px";}},[state.draft]);
   const initials=String(state.profile?.displayName||"").trim().split(/\s+/).filter(Boolean).slice(0,2).map(p=>Array.from(p)[0]).join("").toUpperCase()||"?";
   return (
@@ -305,7 +313,7 @@ function ExecutionCard({store}){
     {items.length>0&&<><small>Detected file formats from your request. File integrity is not content or objective verification.</small><progress aria-label="Detected requested file formats published" max={items.length} value={items.filter(x=>x.file).length}/><div>{items.map(({name,file})=><div className="dz-execution-row" key={name}><span>{name}</span><small>{file?(file.verified?"Integrity verified":"Published; integrity not confirmed"):snapshot.finished?"Not confirmed":"Awaiting evidence"}</small></div>)}</div></>}
     {!!snapshot.plan.length&&<div className="dz-execution-plan"><strong>Agent task plan (reported, not independently verified)</strong>{snapshot.plan.map((item,index)=><div className="dz-execution-row" key={index}><span>{item.title}</span><small>{{pending:"Pending",in_progress:"In progress",completed:"Reported complete"}[item.status]}</small></div>)}</div>}
     {!!snapshot.steps.length&&<ol className="dz-execution-tools" aria-label="Recorded tool activity">{snapshot.steps.map(item=><li key={item.id}><span>{item.name}</span><small>{{dispatched:"Dispatched",returned:"Returned",failed:"Failed",unconfirmed:"Unconfirmed"}[item.status]}{Number.isFinite(item.elapsed_ms)?" · "+(item.elapsed_ms/1000).toFixed(1)+"s":""}</small></li>)}</ol>}
-    {snapshot.files.map(({info,verified})=><div className="dz-artifact-card" key={info.id}><span className="dz-artifact-kind">{info.filename.split(".").pop().slice(0,5).toUpperCase()}</span><div className="dz-artifact-details"><strong>{info.filename}</strong><small>{fileSize(info.size)} · {verified?"Readback checked":"Readback unconfirmed"}</small></div><a className="dz-artifact-download" href={"/dz/v2/personal/files/"+encodeURIComponent(info.id)} download={info.filename} aria-label={"Download "+info.filename}>Download</a></div>)}
+    {snapshot.files.map(({info,verified})=><ArtifactCard key={info.id} info={info} verified={verified}/>)}
   </section>;
 }
 export function createExecutionProgress(prompt){
@@ -378,32 +386,42 @@ export function addTranscriptRow(role,content,options={}){
   publishTranscript({visible:true,rows:[...transcript.rows,{id,role,content:String(content||""),...options}]});
   return {id,update(patch){if(transcript.rows.some(row=>row.id===id))publishTranscript({rows:transcript.rows.map(row=>row.id===id?{...row,...patch}:row)});}};
 }
-function MarkdownBody({text,plain,streaming,error}){
+function MarkdownBody({text,plain,streaming,error,files=[]}){
   const ref=React.useRef(null);
-  React.useEffect(()=>{if(!plain&&!streaming&&ref.current)renderMarkdown(ref.current,String(text||"").replace(/\r\n?/g,"\n").replace(/^\s*(?:\*\*Operly:\*\*|\*\*Operly\*\*:|Operly:)\s*/i,""));},[text,plain,streaming]);
+  React.useEffect(()=>{if(!plain&&!streaming&&ref.current)renderMarkdown(ref.current,resolveArtifactLinks(String(text||""),files).replace(/\r\n?/g,"\n").replace(/^\s*(?:\*\*Operly:\*\*|\*\*Operly\*\*:|Operly:)\s*/i,""));},[text,plain,streaming,files]);
   return <div ref={ref} className={"message-content"+(error?" error":"")} style={plain||streaming?{whiteSpace:"pre-wrap"}:undefined}>{plain||streaming?text:null}</div>;
 }
 function MessageCopy({text}){
-  const [label,setLabel]=React.useState("Copy"),timer=React.useRef(null);
+  const [label,setLabel]=React.useState("Copy response"),timer=React.useRef(null);
   React.useEffect(()=>()=>clearTimeout(timer.current),[]);
-  async function copy(){try{await navigator.clipboard.writeText(text);setLabel("Copied");}catch{setLabel("Copy unavailable");}clearTimeout(timer.current);timer.current=setTimeout(()=>setLabel("Copy"),1800);}
-  return <div className="dz-message-actions"><button type="button" className="dz-message-copy" aria-label="Copy assistant response" onClick={copy}>{label}</button></div>;
+  async function copy(){try{await navigator.clipboard.writeText(text);setLabel("Copied");}catch{setLabel("Copy unavailable");}clearTimeout(timer.current);timer.current=setTimeout(()=>setLabel("Copy response"),1800);}
+  return <div className="dz-message-actions"><button type="button" className="dz-message-copy" aria-label="Copy assistant response" title={label} onClick={copy}><UiIcon name={label==="Copied"?"check":"copy"} size={16}/> {label}</button></div>;
+}
+function ArtifactCard({info,verified}){
+  const [open,setOpen]=React.useState(false),[error,setError]=React.useState(false);
+  const ext=info.filename.split(".").pop().toLowerCase();
+  const url="/dz/v2/personal/files/"+encodeURIComponent(info.id);
+  const image=/^(png|jpe?g|webp|gif)$/.test(ext),media=/^(mp4|webm|mp3|wav|ogg)$/.test(ext);
+  return <div className="dz-artifact-shell"><div className="dz-artifact-card"><span className="dz-artifact-kind">{ext.slice(0,5).toUpperCase()}</span><div className="dz-artifact-details"><strong>{info.filename}</strong><small>{fileSize(info.size)}{verified===undefined?"":verified?" · Readback checked":" · Readback unconfirmed"}</small></div>{(image||media)&&<button type="button" className="dz-artifact-download" aria-expanded={open} onClick={()=>{setOpen(!open);setError(false);}}>{open?"Close preview":"Preview"}</button>}<a className="dz-artifact-download" href={url} download={info.filename} aria-label={"Download "+info.filename}>Download</a></div>{open&&!error&&<div className="dz-artifact-preview">{image?<img src={url} alt={info.filename} onError={()=>setError(true)}/>: /^(mp4|webm)$/.test(ext)?<video src={url} controls preload="metadata" onError={()=>setError(true)}/>:<audio src={url} controls preload="metadata" onError={()=>setError(true)}/>}</div>}{open&&error&&<p role="alert">Preview unavailable. Try downloading the file.</p>}</div>;
 }
 function ArtifactLinks({files}){
-  return files.filter(validArtifact).slice(0,100).map(info=><div className="dz-artifact-card" key={info.id}><span className="dz-artifact-kind">{info.filename.split(".").pop().slice(0,5).toUpperCase()}</span><div className="dz-artifact-details"><strong>{info.filename}</strong><small>{fileSize(info.size)}</small></div><a className="dz-artifact-download" href={"/dz/v2/personal/files/"+encodeURIComponent(info.id)} download={info.filename} aria-label={"Download "+info.filename}>Download</a></div>);
+  return files.filter(validArtifact).slice(0,100).map(info=><ArtifactCard key={info.id} info={info}/>);
 }
 function RecoveryActions({check}){
   const [busy,setBusy]=React.useState(false),[note,setNote]=React.useState(""),[dismissed,setDismissed]=React.useState(false);
   if(dismissed)return null;
   return <div className="dz-message-actions"><button type="button" disabled={busy} onClick={async()=>{setBusy(true);try{setNote(await check());}catch{setNote("Status unavailable. Do not automatically resend.");}finally{setBusy(false);}}}>Check request status</button><button type="button" onClick={()=>setDismissed(true)}>Dismiss notice</button><small role="status">{note}</small></div>;
 }
-function TranscriptRow({row}){
+function resolveArtifactLinks(text,files){
+  return text.replace(/\]\((?:sandbox:)?\/mnt\/data\/([^\s)]+)\)/g,(match,encoded)=>{try{const name=decodeURIComponent(encoded);const matches=files.filter(f=>validArtifact(f)&&f.filename===name);return matches.length===1?"](/dz/v2/personal/files/"+encodeURIComponent(matches[0].id)+")":match;}catch{return match;}});
+}
+function TranscriptRow({row,files}){
   const isUser=row.role==="user",pending=row.pending===true;
   const names=Array.isArray(row.receipts?.tool_names)?row.receipts.tool_names.filter(x=>typeof x==="string"&&/^[A-Za-z_][A-Za-z0-9_-]{0,79}$/.test(x)).slice(0,40):[];
   const failures=Number.isInteger(row.receipts?.failed_tool_count)&&row.receipts.failed_tool_count>=0&&row.receipts.failed_tool_count<=100?row.receipts.failed_tool_count:0;
-  return <article className={"message "+(isUser?"user":"assistant")+(pending?" dz-running":"")}><div className="message-avatar">{isUser?"You":"✳"}</div><div className="message-body"><div className="message-role">{isUser?"You":"DragonZpyder"}</div>
+  return <article className={"message "+(isUser?"user":"assistant")+(pending?" dz-running":"")}><div className="message-avatar">{isUser?"You":<img className="dz-assistant-mark" src="/brand-icon.png" alt=""/>}</div><div className="message-body"><div className="message-role">{isUser?"You":"DragonZpyder"}</div>
     {row.progress&&<ExecutionCard store={row.progress.store}/>}
-    {pending&&!row.content?<div className="message-content"><span className="thinking"><i/><i/><i/></span></div>:<MarkdownBody text={row.content} plain={isUser||row.plain||row.error} streaming={pending} error={row.error}/>}
+    {pending&&!row.content?<div className="message-content"><span className="thinking"><i/><i/><i/></span></div>:<MarkdownBody text={row.content} plain={isUser||row.plain||row.error} streaming={pending} error={row.error} files={files}/>}
     {!isUser&&!pending&&<MessageCopy text={row.content}/>}
     {row.meta&&<div className="message-meta">{row.meta}</div>}
     {row.receipts&&<details className="dz-execution-evidence"><summary>{failures?"Tool execution · "+failures+" failed":"Tool execution · View receipts"}</summary>{!!names.length&&<ul>{names.map((name,i)=><li key={i}>{name}</li>)}</ul>}<p>Backend-reported tool activity only. The overall objective has not been independently verified.</p></details>}
@@ -415,7 +433,7 @@ function NativeTranscript(){
   const data=React.useSyncExternalStore(subscribeTranscript,()=>transcript,()=>initialTranscript);
   return <section className={"messages"+(data.visible&&!data.mesh?" active":"")} id="messages" aria-live="polite" hidden={data.mesh}>
     {data.archived&&<p className="message-meta">Read-only Operly archive. Start a new chat to use DragonZpyder.</p>}
-    {data.rows.map(row=><TranscriptRow key={row.id} row={row}/>)}
+    {data.rows.map(row=><TranscriptRow key={row.id} row={row} files={data.files}/>)}
     {data.notice&&<p role="status">{data.notice}</p>}
     {!!data.files.length&&<section className="dz-conversation-outputs"><h3>Files from this conversation</h3><ArtifactLinks files={data.files}/></section>}
   </section>;

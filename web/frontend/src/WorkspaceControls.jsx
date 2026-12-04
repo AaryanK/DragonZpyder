@@ -306,20 +306,20 @@ export function QuickAddMenu({ camera }) {
       aria-expanded={open} aria-controls="dz-add-menu" aria-haspopup="true"
       onClick={() => setOpen(value => !value)} aria-label="Open attachment and input menu"><UiIcon name="plus"/></button>
     <div className="dz-add-menu" id="dz-add-menu" role="group" aria-label="Input options" hidden={!open}>
-      <div className="dz-menu-label">Add to this conversation</div>
+      
       <label id="mesh-file-label" className="dz-menu-action" role="button" tabIndex={open ? 0 : -1}
         title="Attach an image or document">
-        <span aria-hidden="true">▤</span><span><strong>Attach files</strong><small>Images, documents, audio</small></span>
+        <span aria-hidden="true">▤</span><span><strong>Add photos &amp; files</strong><small>Upload from your device</small></span>
         <input id="mesh-upload" type="file" multiple
           accept="image/png,image/jpeg,image/webp,.pdf,.docx,.xlsx,.pptx,.txt,.md,.csv,.json,.py,.log,audio/*"
           aria-label="Choose files to attach" onChange={() => setOpen(false)}/>
       </label>
       {camera}
       <ScreenCapture />
-      <button type="button" className="dz-menu-action" onClick={() => { setOpen(false); openWorkspace(); }}>
-        <span aria-hidden="true">◈</span><span><strong>More capabilities</strong><small>Agents, projects and tools</small></span>
+      <button type="button" className="dz-menu-action" onClick={() => { setOpen(false); openCenter("connections"); }}>
+        <span aria-hidden="true">◈</span><span><strong>Connections &amp; tools</strong><small>Manage connected capabilities</small></span>
       </button>
-      <p className="dz-menu-foot">Selected files stay in your draft until Send. Available processing tools depend on your authorized runtime.</p>
+
     </div>
   </div>;
 }
@@ -330,11 +330,9 @@ const HUB_SECTIONS = [
   { title: "Connections", icon: "⌘", status: "Available", detail: "Manage your linked accounts, test connections, and revoke access.", action: () => openCenter("connections") },
   { title: "Personal tools", icon: "✦", status: "Available", detail: "Search the live capability registry for your authorized Personal scope.", action: () => openCenter("capabilities") },
   { title: "Business workspaces", icon: "▦", status: "Available", detail: "View the workspaces attached to your account.", action: () => openCenter("workspaces") },
-  { title: "Models", icon: "✦", status: "Available in Mesh", detail: "Switch to AI Mesh to select a supported model and see its pricing.", action: () => document.getElementById("mesh-switch")?.focus() },
-  { title: "Agents", icon: "◇", status: "Integration planned", detail: "Agent-team configuration and orchestration are not wired into this chat yet." },
   { title: "Jobs & automations", icon: "◷", status: "View status", detail: "Read your Personal goals and execution history where the current runtime supports them.", action: () => openCenter("tasks") },
-  { title: "Projects & files", icon: "▤", status: "Planned", detail: "Permanent projects and a cross-chat artifact library are not yet released." },
-  { title: "Memory", icon: "◈", status: "Planned", detail: "A dedicated memory review and controls page is not yet available." },
+  { title: "Library", icon: "▤", status: "Open", detail: "Browse uploaded and generated files.", action: () => openCenter("library") },
+  { title: "Memory", icon: "◈", status: "Open", detail: "Manage your saved memories.", action: () => act("personal-memory-open") },
 ];
 
 /**

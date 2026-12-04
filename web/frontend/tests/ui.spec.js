@@ -72,6 +72,9 @@ test("workspace navigation discloses planned items rather than promising working
   await expect(drawer).toBeVisible();
   await expect(drawer.getByRole("button",{name:/Jobs & automations/})).toBeEnabled();
   await expect(drawer.getByRole("button",{name:/Conversations/})).toBeEnabled();
+  await expect(drawer.getByRole("button",{name:/Library/})).toBeEnabled();
+  await expect(drawer.getByRole("button",{name:/Memory/})).toBeEnabled();
+  await expect(drawer.getByRole("button",{name:/^Agents/})).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(drawer).toHaveCount(0);
 });
