@@ -558,7 +558,10 @@ async def status_by_request(request_id:UUID,request:Request):
 @router.get("/v2/personal/workflows")
 async def list_workflows(request:Request):
     """Owner-scoped readback of durable work; no scheduler inference."""
-    owner=await _owner(request,changing=False)
+    return await list_owned_workflows(await _owner(request,changing=False))
+
+
+async def list_owned_workflows(owner):
     async with _conversation_db() as db:
         rows=await db.fetch("""SELECT w.goal_id,w.conversation_id,w.state,w.next_sequence,
             w.plan,w.blocked_reason,w.cancel_requested,w.created_at,w.updated_at,
@@ -710,21 +713,34 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
                     return {"state":"outcome_unconfirmed","objective_verified":False}
                 raise ToolException("Workflow unavailable at "+stage+"; do not retry this request.") from None
 
+    @tool("list_workflows")
+    async def list_native_workflows()->dict:
+        """List actual persisted workflows belonging to the current authenticated user."""
+        try:
+            await verify_authority(owner,session_hash)
+            return await list_owned_workflows(owner)
+        except Exception:
+            raise ToolException("Workflow list unavailable") from None
+
     @tool
     async def inspect_workflow(goal_id:str)->dict:
         """Inspect actual persisted phase receipts for an owned workflow."""
-        try:return await workflow_status(owner,UUID(goal_id))
+        try:
+            await verify_authority(owner,session_hash)
+            return await workflow_status(owner,UUID(goal_id))
         except Exception:raise ToolException("Workflow status unavailable") from None
 
     @tool
     async def stop_workflow(goal_id:str)->dict:
         """Request cancellation of an owned workflow. Already dispatched operations may need reconciliation."""
-        try:return await cancel_workflow(owner,UUID(goal_id))
+        try:
+            await verify_authority(owner,session_hash)
+            return await cancel_workflow(owner,UUID(goal_id))
         except Exception:raise ToolException("Workflow cancellation unavailable") from None
 
-    for t in (schedule_workflow,inspect_workflow,stop_workflow):t.handle_tool_error=True
+    for t in (schedule_workflow,inspect_workflow,stop_workflow,list_native_workflows):t.handle_tool_error=True
     schedule_workflow.handle_validation_error="Invalid workflow arguments. Each phase must explicitly include required_artifact_names (list, possibly empty) and expected_answer (exact text or null); at least one must be nonempty. Correct before dispatch."
-    return [schedule_workflow,inspect_workflow,stop_workflow]
+    return [schedule_workflow,inspect_workflow,stop_workflow,list_native_workflows]
 
 
 def _worker_endpoint():

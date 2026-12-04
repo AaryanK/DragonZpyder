@@ -1,5 +1,10 @@
 # Implementation and execution flows
 
+## Native workflow discovery without a per-message toggle
+
+Authenticated Personal text turns with request identity receive owned workflow reads when the existing feature gate and browser-session authority are valid. A conservative direct scheduling/cancellation instruction from the current user text controls the mutating tool set; attachment and tool text do not grant authority. New schedules admit a bounded parent budget at dispatch; legacy explicit grants retain compatibility. Web composer no longer submits the manual scheduling flag. Recurrence, multilingual intent coverage, completion notifications and live elapsed-time acceptance remain separate. Android uses the same backend when authenticated request-ledger and session requirements are met; no APK parity claim without live testing.
+
+
 ## Native timed trigger increment
 
 The native workflow plan accepts an optional explicit-offset `start_at` (within 30 days for new schedules), or the existing relative `start_after_minutes`. Later phases may declare `wait_after_previous_minutes` (0–10,080). The execution guard compares UTC against the absolute trigger or committed prior phase receipt plus delay, before any model or computer dispatch. Early wakes persist a timed wait in the existing due-lease mechanism; the existing Hatchet task schedules the next wake and periodic maintenance leases due waits for recovery. No worker sleeps across the wait. Existing immutable budgets, identity rechecks, cancellation and phase fences still apply. Receipt timestamps and the next timed phase are returned in workflow detail. This is bounded one-shot/staged timing, not recurring subscriptions or external events. Build, elapsed-time and production acceptance pending.
