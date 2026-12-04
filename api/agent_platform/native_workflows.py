@@ -211,6 +211,7 @@ class WorkflowPhase(BaseModel):
     expected_answer:str|None=Field(default=None,min_length=1,max_length=2000)
     required_input_artifact_names:list[str]=Field(default_factory=list,max_length=5)
     tool_chain:ToolChain|None=None
+    wait_after_previous_minutes:int=Field(default=0,ge=0,le=10080,strict=True)
 
 
 class DispatchPhase(WorkflowPhase):
@@ -225,6 +226,7 @@ class WorkflowPlan(BaseModel):
     objective:str=Field(min_length=1,max_length=4000)
     phases:list[WorkflowPhase]=Field(min_length=1,max_length=MAX_STEPS)
     start_after_minutes:int=Field(default=1,ge=1,le=1440,strict=True)
+    start_at:datetime|None=None
     conversation_id:UUID
     request_id:UUID
     attachment_ids:list[UUID]=Field(default_factory=list,max_length=5)
@@ -244,9 +246,36 @@ def plan_digest(plan):
     return hashlib.sha256(json.dumps(plan,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest()
 
 
+def absolute_start(plan,now):
+    """Explicit offset-bearing one-shot trigger, normalized to UTC."""
+    if plan.start_at is None:
+        return None
+    if plan.start_at.tzinfo is None or plan.start_at.utcoffset() is None or plan.start_after_minutes!=1:
+        raise WorkflowPlanRejected("invalid_absolute_start")
+    start=plan.start_at.astimezone(timezone.utc)
+    if start>now+timedelta(days=30):
+        raise WorkflowPlanRejected("absolute_start_outside_horizon")
+    return start
+
+
+def phase_due_at(plan,sequence,previous_receipt_at=None):
+    """No model clock or mutable timer; elapsed waits derive from committed receipts."""
+    if sequence==0:
+        return plan.start_at.astimezone(timezone.utc) if plan.start_at is not None else None
+    minutes=plan.phases[sequence].wait_after_previous_minutes
+    if not minutes:
+        return None
+    if previous_receipt_at is None or previous_receipt_at.tzinfo is None:
+        raise ValueError("Missing committed prior receipt timestamp")
+    return previous_receipt_at+timedelta(minutes=minutes)
+
+
 def validate_plan(plan:WorkflowPlan):
     from .artifact_evidence import _workspace_path
     from .artifacts import filename
+    absolute_start(plan,datetime.now(timezone.utc))
+    if plan.phases[0].wait_after_previous_minutes:
+        raise WorkflowPlanRejected("first_phase_wait_requires_start_trigger")
     seen=set()
     for phase in plan.phases:
         if (phase.id in seen or not phase.objective.strip() or
@@ -280,6 +309,10 @@ def validate_plan(plan:WorkflowPlan):
             or any(not re.fullmatch(r"c[a-f0-9]{30}",x) for x in plan.mcp_connection_ids)):
         raise WorkflowPlanRejected("invalid_account_selection")
     frozen=plan.model_dump(mode="json")
+    if plan.start_at is None:
+        frozen.pop("start_at")
+    else:
+        frozen["start_at"]=plan.start_at.astimezone(timezone.utc).isoformat().replace("+00:00","Z")
     if plan.acceptance_version==0:
         frozen.pop("acceptance_version")
     if not plan.origin_artifacts:
@@ -290,7 +323,7 @@ def validate_plan(plan:WorkflowPlan):
     for phase in frozen["phases"]:
         if phase.get("tool_chain") is None:
             phase.pop("tool_chain",None)
-        for field in ("required_workspace_paths","required_artifact_names","expected_answer","required_input_artifact_names"):
+        for field in ("required_workspace_paths","required_artifact_names","expected_answer","required_input_artifact_names","wait_after_previous_minutes"):
             if not phase[field]:
                 phase.pop(field)
     return frozen
@@ -396,6 +429,8 @@ async def schedule(*,owner,session_hash,plan,http,origin_budget=None):
     ceiling=require_gate()
     plan=plan.model_copy(update={"acceptance_version":2})
     require_acceptance(plan)
+    now=datetime.now(timezone.utc)
+    requested_start=absolute_start(plan,now)
     await verify_authority(owner,session_hash)
     from . import artifacts
     async with _conversation_db() as db:
@@ -425,6 +460,8 @@ async def schedule(*,owner,session_hash,plan,http,origin_budget=None):
                     raise WorkflowAdmissionRejected(409,"workflow_request_conflict","Workflow request identity conflict")
                 return {"goal_id":str(existing["goal_id"]),"state":existing["state"],
                         "objective_verified":False}
+            if requested_start is not None and requested_start<=datetime.now(timezone.utc)+timedelta(seconds=10):
+                raise WorkflowPlanRejected("absolute_start_must_be_future")
             await require_queue_capacity(db,owner)
             goal_id=objective_id(owner,plan.request_id)
             if origin_budget is not None:
@@ -441,7 +478,7 @@ async def schedule(*,owner,session_hash,plan,http,origin_budget=None):
             await create_budget(goal_id,ceiling,http)
         from hatchet_sdk import Hatchet
         task=make_native_workflow_task(Hatchet())
-        scheduled_at=datetime.now(timezone.utc)+timedelta(minutes=plan.start_after_minutes)
+        scheduled_at=requested_start or datetime.now(timezone.utc)+timedelta(minutes=plan.start_after_minutes)
         await task.aio_schedule(run_at=scheduled_at,
                                 input=WorkflowWake(goal_id=goal_id))
         async with _conversation_db() as db:
@@ -502,6 +539,7 @@ async def workflow_status(owner,goal_id):
     return {"goal_id":str(goal_id),"state":row["state"],"completed_phases":row["next_sequence"],
             "total_phases":len(plan_phases),"blocked_reason":row["blocked_reason"],
             "scheduled_wake_at":row.get("scheduled_wake_at") if row["state"]=="active" and row["next_sequence"]==0 else None,
+            "next_timed_phase_at":(phase_due_at(WorkflowPlan.model_validate(as_json(row["plan"])),row["next_sequence"],phases[-1]["created_at"] if phases else None).isoformat() if row["state"]=="active" and row["blocked_reason"]=="timed_phase_wait" and row["next_sequence"]<len(plan_phases) else None),
             "phase_plan":[{"id":p["id"],"title":p["objective"][:400],
                 "required_artifact_names":p.get("required_artifact_names",[])[:20]} for p in plan_phases],
             "phase_receipts":results,"created_at":row["created_at"].isoformat(),"updated_at":row["updated_at"].isoformat(),
@@ -585,9 +623,10 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
     dispatch_closed=False
 
     @tool
-    async def schedule_workflow(objective:str,phases:list[DispatchPhase],runtime:ToolRuntime,start_after_minutes:int=1)->dict:
+    async def schedule_workflow(objective:str,phases:list[DispatchPhase],runtime:ToolRuntime,start_after_minutes:int=1,start_at:datetime|None=None)->dict:
         """Schedule an explicitly requested finite workflow of up to six natural-language phases.
         Each phase has id, objective and earlier dependencies. Scheduling is not completion.
+        Use start_after_minutes for relative starts, or start_at with an explicit UTC offset for a one-shot calendar time within 30 days (leave start_after_minutes at its default). For later phases only, wait_after_previous_minutes persists a delay of up to seven days from the preceding committed receipt; it does not occupy a worker while waiting. Never guess the user timezone.
         Omit tool_chain for a fresh scoped agent instance. For deterministic work, call
         discover_workflow_tools and supply tool_chain with steps and a result reference.
         References use source=earlier step ID, origin, or phase:<dependency ID>,
@@ -634,7 +673,7 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
                         raise ValueError("Origin artifact handoff exceeds bound")
                     snapshot=await save_workspace(db,owner,request_id,runtime.state.get("files",{}))
                 stage="plan_validation"
-                plan=WorkflowPlan(objective=objective,phases=[WorkflowPhase.model_validate(p.model_dump()) for p in phases],start_after_minutes=start_after_minutes,
+                plan=WorkflowPlan(objective=objective,phases=[WorkflowPhase.model_validate(p.model_dump()) for p in phases],start_after_minutes=start_after_minutes,start_at=start_at,
                     conversation_id=conversation_id,request_id=request_id,attachment_ids=selected,
                     mcp_connection_ids=mcp_connection_ids,allow_computer=allow_computer,workspace_snapshot=snapshot)
                 require_acceptance(plan)
@@ -654,7 +693,7 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
                 raise ToolException("Workflow plan rejected before dispatch: "+exc.code+". Correct the plan once only; no goal was scheduled.") from None
             except ValidationError as exc:
                 # Do not export input values, exception context, or arbitrary locations.
-                fields={"objective","phases","id","depends_on","expected_answer","required_workspace_paths","required_artifact_names","required_input_artifact_names","start_after_minutes","tool_chain","steps","tool","arguments","bindings","source","path","when","on_error","result"}
+                fields={"objective","phases","id","depends_on","expected_answer","required_workspace_paths","required_artifact_names","required_input_artifact_names","start_after_minutes","start_at","wait_after_previous_minutes","tool_chain","steps","tool","arguments","bindings","source","path","when","on_error","result"}
                 invalid=sorted({part for item in exc.errors(include_input=False,include_context=False,include_url=False) for part in item.get("loc",()) if isinstance(part,str) and part in fields})
                 log.warning("Workflow plan schema rejected fields=%s",",".join(invalid))
                 if schedule_attempts>=2 or stage!="plan_validation":
@@ -712,6 +751,17 @@ def make_native_workflow_task(hatchet):
                 if response.status_code!=200 or len(response.content)>16000:
                     raise RuntimeError("Workflow wake outcome unavailable")
                 result=response.json()
+                if result.get("state")=="active" and result.get("reason")=="timed_phase_wait":
+                    # Schedule the exact persisted due time using the existing
+                    # Hatchet task. If scheduling is ambiguous, the durable
+                    # maintenance lease can recover it; phase fences prevent replay.
+                    due=datetime.fromisoformat(result["next_wake_at"])
+                    try:
+                        await run.aio_schedule(run_at=max(due,datetime.now(timezone.utc)+timedelta(seconds=1)),
+                                               input=WorkflowWake(goal_id=input.goal_id))
+                    except Exception:
+                        log.warning("DZ_TIMED_WAIT_DISPATCH_UNCONFIRMED")
+                    return result
                 if result.get("state")!="active" or result.get("reason")=="sandbox_capacity_wait":
                     # The persisted wait marker is picked up by Hatchet maintenance.
                     # Do not hold an execution slot or replay an in-flight phase.
@@ -745,9 +795,9 @@ async def claim_capacity_waiters(db_factory):
     async with db_factory() as db:
         rows=await db.fetch("""WITH due AS (
             SELECT goal_id FROM dz_native_workflows WHERE state='active'
-              AND blocked_reason='sandbox_capacity_wait' AND NOT cancel_requested
+              AND blocked_reason IN ('sandbox_capacity_wait','timed_phase_wait') AND NOT cancel_requested
               AND capacity_retry_at<=now()
-            ORDER BY capacity_wait_since,goal_id LIMIT 8 FOR UPDATE SKIP LOCKED
+            ORDER BY capacity_retry_at,goal_id LIMIT 8 FOR UPDATE SKIP LOCKED
         ) UPDATE dz_native_workflows AS w
           SET capacity_retry_at=now()+interval '2 minutes',updated_at=now()
           FROM due WHERE w.goal_id=due.goal_id
@@ -800,9 +850,18 @@ async def sandbox_maintenance(payload:SandboxMaintenanceInput,request:Request):
     try:
         from .computer_admission import release_stale_undispatched
         async def maintain():
-            released=await release_stale_undispatched(_conversation_db)
-            result=await sandbox_maintenance_batch(_conversation_db,ScopedComputerTransport.from_environment())
-            result["released_undispatched"]=released
+            async def sandbox_cleanup():
+                released=await release_stale_undispatched(_conversation_db)
+                result=await sandbox_maintenance_batch(_conversation_db,ScopedComputerTransport.from_environment())
+                result["released_undispatched"]=released
+                return result
+            try:
+                result=await asyncio.wait_for(sandbox_cleanup(),timeout=60)
+            except Exception:
+                # Timed waits do not require a sandbox and must not be
+                # stranded by cleanup or provider configuration failures.
+                log.warning("DZ_SANDBOX_MAINTENANCE_UNAVAILABLE")
+                result={"cleanup_unconfirmed":True}
             result["wake_goal_ids"]=await claim_capacity_waiters(_conversation_db)
             return result
         return await asyncio.wait_for(maintain(),timeout=90)
@@ -909,10 +968,16 @@ async def execute_phase(goal_id,app_state):
             if not 0<=seq<len(plan.phases):
                 return await stop("phase_cursor_invalid")
             phase=plan.phases[seq]
-            prior=await db.fetch("""SELECT sequence,phase_id,report,report_sha256
+            prior=await db.fetch("""SELECT sequence,phase_id,report,report_sha256,created_at
                 FROM dz_native_workflow_phases WHERE goal_id=$1 ORDER BY sequence""",goal_id)
             if len(prior)!=seq:
                 return await stop("phase_receipt_gap")
+            due=phase_due_at(plan,seq,prior[-1]["created_at"] if prior and phase.wait_after_previous_minutes else None)
+            if row["state"]=="active" and due is not None and datetime.now(timezone.utc)<due:
+                await db.execute("""UPDATE dz_native_workflows SET blocked_reason='timed_phase_wait',
+                    capacity_retry_at=$2,updated_at=now() WHERE goal_id=$1 AND state='active'
+                    AND NOT cancel_requested""",goal_id,due)
+                return {"goal_id":str(goal_id),"state":"active","reason":"timed_phase_wait","next_wake_at":due.isoformat()}
             inputs=[]
             chain_dependencies={}
             attachments=list(plan.attachment_ids)
@@ -1155,7 +1220,7 @@ async def execute_phase(goal_id,app_state):
                 async with db.transaction():
                     # Finalize the receipt and advance the cursor atomically.
                     committed=await db.fetchval("""UPDATE dz_native_workflows
-                        SET state=$3,next_sequence=next_sequence+1,updated_at=now()
+                        SET state=$3,next_sequence=next_sequence+1,blocked_reason=NULL,capacity_retry_at=NULL,updated_at=now()
                         WHERE goal_id=$1 AND next_sequence=$2 AND state='inflight'
                         AND NOT cancel_requested RETURNING goal_id""",goal_id,seq,terminal)
                     if committed!=goal_id:
