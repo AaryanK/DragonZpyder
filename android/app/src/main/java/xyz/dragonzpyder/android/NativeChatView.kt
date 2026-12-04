@@ -27,6 +27,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.painterResource
@@ -156,11 +158,11 @@ class NativeChatView(context: Context, private val dark: Boolean, private val ac
             val drawerScope=rememberCoroutineScope()
             LaunchedEffect(drawerRequest){if(drawerRequest>0)drawer.open()}
             ModalNavigationDrawer(drawerState=drawer,gesturesEnabled=!busy,drawerContent={
-                ModalDrawerSheet(drawerState=drawer,modifier=Modifier.widthIn(max=320.dp).fillMaxWidth(.88f),drawerContainerColor=bg,drawerContentColor=ink){
+                ModalDrawerSheet(drawerState=drawer,modifier=Modifier.widthIn(max=320.dp).fillMaxWidth(.88f),drawerContainerColor=panel,drawerContentColor=ink){
                     NavigationDrawerContent(close={drawerScope.launch{drawer.close()}},select={action->drawerScope.launch{drawer.close();action()}})
                 }
             }){
-            Column(Modifier.fillMaxSize().background(bg)) {
+            Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(tokens.glassHaze,bg,bg)))) {
                 Row(Modifier.fillMaxWidth().heightIn(min=58.dp).padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){
                     ToolButton("menu","Conversations",actions::menu)
                     Column(Modifier.weight(1f).padding(horizontal=6.dp)){
@@ -223,7 +225,7 @@ class NativeChatView(context: Context, private val dark: Boolean, private val ac
         }
     }
     @Composable private fun ToolButton(symbol:String,label:String,click:()->Unit) {
-        IconButton(onClick=click,enabled=!busy,modifier=Modifier.size(DragonSizes.touch).semantics{contentDescription=label}){
+        IconButton(onClick=click,enabled=!busy,modifier=Modifier.size(DragonSizes.touch).semantics{contentDescription=label},colors=IconButtonDefaults.iconButtonColors(containerColor=tokens.glassPanel,contentColor=ink)){
             NavigationGlyph(symbol,ink)
         }
     }
@@ -347,7 +349,7 @@ class NativeChatView(context: Context, private val dark: Boolean, private val ac
         }
     }
     @Composable private fun Composer() {
-        Surface(modifier=Modifier.widthIn(max=DragonSizes.contentMax).fillMaxWidth(),shape=RoundedCornerShape(22.dp),color=panel,border=BorderStroke(1.dp,line),shadowElevation=0.dp) {
+        Surface(modifier=Modifier.widthIn(max=DragonSizes.contentMax).fillMaxWidth().shadow(8.dp,RoundedCornerShape(22.dp),ambientColor=tokens.glassGlow,spotColor=tokens.glassGlow),shape=RoundedCornerShape(22.dp),color=tokens.glassPanel,border=BorderStroke(1.dp,tokens.glassEdge),shadowElevation=4.dp) {
             Column(Modifier.padding(horizontal=9.dp,vertical=6.dp)) {
                 BasicTextField(value=draft,onValueChange={draft=it},modifier=Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=9.dp).semantics { contentDescription="Message input"; testTag="message_input" },minLines=1,maxLines=5,textStyle=TextStyle(color=ink,fontSize=16.sp,lineHeight=23.sp),cursorBrush=SolidColor(accent),decorationBox={inner->Box{if(draft.isEmpty())Text("Message DragonZpyder…",color=muted,fontSize=14.sp,lineHeight=23.sp);inner()}})
                 if(draft.length>(if(modeLabel=="AI Mesh") 5000 else 12000)) Text("Message exceeds this mode’s input limit. Shorten it before sending.",color=MaterialTheme.colorScheme.error,fontSize=12.sp,modifier=Modifier.padding(horizontal=8.dp))
@@ -363,7 +365,7 @@ class NativeChatView(context: Context, private val dark: Boolean, private val ac
                     Spacer(Modifier.weight(1f))
                     ToolButton("mic","Dictate",actions::dictate)
                     if(voiceAvailable&&!busy) ToolButton("voice","Live voice",actions::voice)
-                    if(streaming||draft.isNotBlank()||attachmentLabel.isNotBlank()||!voiceAvailable) Button(onClick={if(streaming)actions.stop() else actions.send()},enabled=streaming||(!busy&&(draft.isNotBlank()||((modeLabel=="AI Mesh"||filesAvailable)&&attachmentLabel.isNotBlank()))&&draft.length<=(if(modeLabel=="AI Mesh") 5000 else 12000)),shape=RoundedCornerShape(50),contentPadding=PaddingValues(0.dp),modifier=Modifier.size(DragonSizes.touch).semantics{contentDescription=if(streaming)"Stop response" else "Send message"},colors=ButtonDefaults.buttonColors(containerColor=accent,contentColor=tokens.onAccent,disabledContainerColor=line.copy(alpha=.35f),disabledContentColor=muted)) { NavigationGlyph(if(streaming)"stop" else "send",if(streaming||draft.isNotBlank()||attachmentLabel.isNotBlank())tokens.onAccent else muted) }
+                    if(streaming||draft.isNotBlank()||attachmentLabel.isNotBlank()||!voiceAvailable) Button(onClick={if(streaming)actions.stop() else actions.send()},enabled=streaming||(!busy&&(draft.isNotBlank()||((modeLabel=="AI Mesh"||filesAvailable)&&attachmentLabel.isNotBlank()))&&draft.length<=(if(modeLabel=="AI Mesh") 5000 else 12000)),shape=RoundedCornerShape(50),contentPadding=PaddingValues(0.dp),modifier=Modifier.size(DragonSizes.touch).shadow(4.dp,CircleShape,ambientColor=tokens.glassGlow,spotColor=tokens.glassGlow).semantics{contentDescription=if(streaming)"Stop response" else "Send message"},colors=ButtonDefaults.buttonColors(containerColor=accent,contentColor=tokens.onAccent,disabledContainerColor=line.copy(alpha=.35f),disabledContentColor=muted)) { NavigationGlyph(if(streaming)"stop" else "send",if(streaming||draft.isNotBlank()||attachmentLabel.isNotBlank())tokens.onAccent else muted) }
                 }
                 }
                 }
