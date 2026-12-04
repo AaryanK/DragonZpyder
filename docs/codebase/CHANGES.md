@@ -1,5 +1,16 @@
 # Codebase change records
 
+## 2026-12-03 — Aurora glass cross-platform UI foundation
+
+- `web/frontend/src/design-tokens.css`: Adds matched warm haze, glass surfaces and primary-action glow to the existing Personal workspace and account shell; retains existing React event handlers, responsive layout and auth boundaries. Includes opaque fallbacks, focus-visible and reduced transparency rules.
+- `android/app/src/main/java/xyz/dragonzpyder/android/DragonDesignTokens.kt`: Adds matching glass colors while preserving existing opaque Java host palette and contrast contract.
+- `android/app/src/main/java/xyz/dragonzpyder/android/NativeChatView.kt`: Uses warm gradient, translucent composer, outlined glass surface and restrained glow for composer and action controls; retains native callbacks, state and accessibility labels.
+- `android/app/src/main/java/xyz/dragonzpyder/android/DragonNavigationRow.kt`: Adds selected glass row treatment without changing navigation semantics.
+- `android/app/src/test/java/xyz/dragonzpyder/android/DesignContractTest.kt`: Adds composite glass text contrast checks for light/dark background endpoints. Not run in authoring environment.
+
+This is a first design increment, not a complete all-screen redesign. Browser blur and Android translucent surfaces are intentionally platform-specific; Java account panels, voice and remaining dialogs need visual qualification. No new permissions, API endpoints, prompt routing, credential access or deployment. Build, screenshot, accessibility, cross-device parity and generated source index checks pending; do not merge or publish until qualified.
+
+
 ## 2026-12-03 — Parallel anonymous search pilot
 
 - `api/agent_platform/web_research.py`: add fixed HTTPS anonymous Parallel MCP search adapter; bounded initialization, schema discovery, invocation, JSON/SSE normalization, explicit opt-in provider selection, no redirects or credential forwarding, safe HTTP diagnostics, and no legacy-provider replay after failure. Source grants and direct reader unchanged. No generic MCP permissions expanded.

@@ -2,6 +2,7 @@ package xyz.dragonzpyder.android
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.compositeOver
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -26,6 +27,16 @@ class DesignContractTest {
         assertEquals("In flight (last recorded)",NativeChatView.WorkInventory.stateLabel("inflight"))
         assertEquals("Outcome unconfirmed",NativeChatView.WorkInventory.stateLabel("uncertain"))
         assertEquals("Completed",NativeChatView.WorkInventory.stateLabel("completed"))
+    }
+    @Test fun glassSurfaceRetainsTextContrastAcrossBackgrounds(){
+        for(dark in listOf(false,true)){
+            val t=DragonDesignTokens.of(dark)
+            for(base in listOf(t.background,t.glassHaze)){
+                val glass=t.glassPanel.compositeOver(base)
+                assertTrue(contrast(t.ink,glass)>=4.5f)
+                assertTrue(contrast(t.muted,glass)>=4.5f)
+            }
+        }
     }
     @Test fun sizingContract(){
         assertTrue(DragonSizes.touch.value>=48)
