@@ -981,7 +981,7 @@ def test_native_workflow_intent_requires_direct_current_user_instruction():
         "Please schedule a report for tomorrow.",
         "Remind me in two minutes.",
         "Can you schedule a workflow for tomorrow?",
-        "Exactly 2 minutes from now, calculate Fibonacci numbers.",
+        "Exactly two minutes from now, calculate Fibonacci numbers.",
         "Every 5 minutes, check for updates.",
     ):
         assert native_workflow_intent(request) == (True, False), request
