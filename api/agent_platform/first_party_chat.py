@@ -932,7 +932,7 @@ def native_workflow_intent(message: str) -> tuple[bool, bool]:
     """
     text = message.strip().casefold()
     prefix = r"(?:please\s+|(?:can|could|would|will) you\s+)?"
-    schedule = bool(re.match(prefix + r"(?:schedule\b|remind me\b|notify me\b|(?:create|start|set up|run|execute|launch)\b[^.!?\n]{0,100}\b(?:workflow|reminder|schedule|later|tomorrow|minutes? from now)\b|(?:in|after)\s+\d+\s+(?:minutes?|hours?|days?)\b|(?:every|exactly)\s+\d+\s+(?:minutes?|hours?|days?)\b)", text))
+    schedule = bool(re.match(prefix + r"(?:schedule\b|remind me\b|notify me\b|(?:create|start|set up|run|execute|launch)\b[^.!?\n]{0,100}\b(?:workflow|reminder|schedule|later|tomorrow|minutes? from now)\b|(?:in|after)\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(?:minutes?|hours?|days?)\b|(?:every|exactly)\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(?:minutes?|hours?|days?)\b)", text))
     cancel = bool(re.match(prefix + r"(?:cancel|stop)\b[^.!?\n]{0,160}\b(?:workflow|scheduled|reminder|goal)\b", text))
     return schedule, cancel
 
