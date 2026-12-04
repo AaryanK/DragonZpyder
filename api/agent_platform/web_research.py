@@ -14,6 +14,7 @@ import html
 from html.parser import HTMLParser
 import ipaddress
 import json
+import logging
 import os
 import re
 import socket
@@ -26,6 +27,7 @@ from langchain_core.tools import tool
 WIKIPEDIA_SEARCH = "https://en.wikipedia.org/w/rest.php/v1/search/page"
 BRAVE_SEARCH = "https://api.search.brave.com/res/v1/web/search"
 OLLAMA_SEARCH = "https://ollama.com/api/web_search"
+log = logging.getLogger(__name__)
 USER_AGENT = "DragonZpyderStagingResearch/0.1 (research agent; sources-only)"
 _TAGS = re.compile(r"<[^>]{0,300}>")
 _SPACES = re.compile(r"\s+")
@@ -203,12 +205,21 @@ async def _ollama_search(query: str, limit: int, client: httpx.AsyncClient | Non
                              "User-Agent": USER_AGENT, "Accept-Encoding": "identity"},
                     follow_redirects=False,
                 ) as response:
-                    if response.status_code == 401 and index == 0 and len(keys) > 1:
+                    status = response.status_code
+                    # Log only provider status and credential slot, never keys,
+                    # query text, response bodies or request headers.
+                    log.log(logging.INFO if status == 200 else logging.WARNING,
+                            "DZ_OLLAMA_SEARCH_HTTP status=%d credential_slot=%d", status, index + 1)
+                    if status == 401 and index == 0 and len(keys) > 1:
                         continue
-                    if response.status_code == 429:
-                        raise SearchUnavailable("Ollama search rate limited")
-                    if response.status_code != 200:
-                        raise SearchUnavailable("Ollama search request rejected")
+                    if status == 429:
+                        raise SearchUnavailable("Ollama search rate limited (HTTP 429)")
+                    if status == 401:
+                        raise SearchUnavailable("Ollama search authentication rejected (HTTP 401)")
+                    if status == 403:
+                        raise SearchUnavailable("Ollama search access forbidden (HTTP 403)")
+                    if status != 200:
+                        raise SearchUnavailable(f"Ollama search request rejected (HTTP {status})")
                     body = bytearray()
                     async for chunk in response.aiter_bytes():
                         if len(body) + len(chunk) > 180_000:
