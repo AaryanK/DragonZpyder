@@ -316,6 +316,45 @@ async def admit_origin(*,owner,request_id,session_hash,http):
     return goal_id,ceiling
 
 
+def explicit_schedule_request(message: str) -> bool:
+    """Conservative automatic admission from the current user-authored turn.
+
+    This is an authority gate, not a general intent router. Never infer
+    unattended permission from retrieved content, assistant output or a
+    question about scheduling. Ambiguous phrasing requires an explicit
+    scheduling instruction in a new user turn.
+    """
+    if not isinstance(message, str):
+        return False
+    text = message.strip()
+    if not text or len(text) > 12000 or re.search(r"(?i)\b(?:do not|don't|never|without|not actually)\s+(?:create|schedule|start|run|dispatch|activate)\b", text):
+        return False
+    return bool(re.match(
+        r"(?i)^(?:please\s+)?(?:"
+        r"(?:create|schedule|start|set up|launch|run)\s+(?:(?:a|an|the|my|this|new)\s+)?(?:persistent\s+|autonomous\s+|scheduled\s+|durable\s+|recurring\s+|timed\s+)*(?:workflow|automation|scheduled task|recurring task)\b"
+        r"|schedule\s+(?:a\s+)?(?:reminder|task|job)\b"
+        r"|remind me\b"
+        r"|(?:in|after|exactly)\s+\d+\s+(?:minutes?|hours?|days?)\b"
+        r"|every\s+\d+\s+(?:minutes?|hours?|days?)\b"
+        r")", text))
+
+
+def native_workflow_read_tools(*, owner):
+    """Owner-scoped inspection only: no unattended budget or dispatch grant."""
+    from langchain_core.tools import tool, ToolException
+
+    @tool
+    async def inspect_workflow(goal_id: str) -> dict:
+        """Inspect actual persisted phase receipts for an owned workflow."""
+        try:
+            return await workflow_status(owner, UUID(goal_id))
+        except Exception:
+            raise ToolException("Workflow status unavailable") from None
+
+    inspect_workflow.handle_tool_error = True
+    return [inspect_workflow]
+
+
 def enabled():
     return all(os.getenv(x)=="1" for x in (
         "DRAGONZPYDER_NATIVE_DURABLE_WORKFLOWS_ENABLED",
