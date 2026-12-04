@@ -72,7 +72,7 @@ def test_native_workflow_commits_and_recovers_exact_phase_without_replay(monkeyp
             required_workspace_paths=["/workspace/report.md"],required_artifact_names=["result.txt"],
             required_input_artifact_names=["origin.txt"]),
         w.WorkflowPhase(id="review",objective="Review the evidence",depends_on=["prepare"],
-            expected_answer="Reviewed the persisted report.")]
+            expected_answer="Reviewed the persisted report.",wait_after_previous_minutes=1)]
     dispatches=[]
     budgets=[]
     async def dispatch(**kwargs):
@@ -139,6 +139,17 @@ def test_native_workflow_commits_and_recovers_exact_phase_without_replay(monkeyp
                 async with db_factory() as db:
                     _,raw=await artifacts.get(db,owner=owner,file_id=__import__("uuid").UUID(report["artifacts"][0]["id"]))
                     assert raw==b"independent bytes"
+                early=await w.execute_phase(goal,state)
+                assert early["state"]=="active" and early["reason"]=="timed_phase_wait"
+                assert len(model_builds)==1
+                waiting=await w.workflow_status(owner,goal)
+                assert waiting["completed_phases"]==1 and waiting["next_timed_phase_at"]
+                assert str(goal) not in await w.claim_capacity_waiters(db_factory)
+                async with db_factory() as db:
+                    await db.execute("UPDATE dz_native_workflow_phases SET created_at=now()-interval '2 minutes' WHERE goal_id=$1 AND sequence=0",goal)
+                    await db.execute("UPDATE dz_native_workflows SET capacity_retry_at=now()-interval '1 second' WHERE goal_id=$1",goal)
+                assert str(goal) in await w.claim_capacity_waiters(db_factory)
+                async with db_factory() as db:
                     await db.execute("UPDATE dz_native_workflows SET state='inflight' WHERE goal_id=$1",goal)
                 # Simulate process loss after an exact final checkpoint but
                 # BEFORE the phase-receipt transaction. No second execution.

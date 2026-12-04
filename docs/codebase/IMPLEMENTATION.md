@@ -1,5 +1,11 @@
 # Implementation and execution flows
 
+## Native timed trigger increment
+
+The native workflow plan accepts an optional explicit-offset `start_at` (within 30 days for new schedules), or the existing relative `start_after_minutes`. Later phases may declare `wait_after_previous_minutes` (0–10,080). The execution guard compares UTC against the absolute trigger or committed prior phase receipt plus delay, before any model or computer dispatch. Early wakes persist a timed wait in the existing due-lease mechanism; the existing Hatchet task schedules the next wake and periodic maintenance leases due waits for recovery. No worker sleeps across the wait. Existing immutable budgets, identity rechecks, cancellation and phase fences still apply. Receipt timestamps and the next timed phase are returned in workflow detail. This is bounded one-shot/staged timing, not recurring subscriptions or external events. Build, elapsed-time and production acceptance pending.
+
+
+
 ## Parallel anonymous search pilot (2026-12-03)
 
 Set `DRAGONZPYDER_AGENT_SEARCH_PROVIDER=parallel` only for an authorized personal/test trial. The existing search tool uses a fixed anonymous Streamable HTTP endpoint, discovers and validates `web_search`, accepts JSON/SSE structured results, caps responses and duration, and retains direct source-grant reads. It sends only the search query, no authentication headers. No fallback on provider error, no paid API key. Roll back by restoring `ollama` (existing credentials required). No general MCP access is enabled. Live acceptance and suitability for commercial/multi-user traffic are not established.

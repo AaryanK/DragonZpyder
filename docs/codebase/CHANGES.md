@@ -1,5 +1,15 @@
 # Codebase change records
 
+## 2026-11-30 — Timed native workflow triggers (phase 1)
+
+- `api/agent_platform/native_workflows.py`: Add offset-aware absolute starts (30-day horizon) and persistent inter-phase waits (up to seven days). Normalize the plan to UTC while preserving historical digests when new fields are absent. Guard early wakes before inference/compute, derive delayed phases from committed receipt timestamps, and dispatch through the existing Hatchet task with bounded maintenance-lease recovery. Keep owner authority, cancellation, budget and checkpoint fences. Return next timed wake in workflow detail; maintenance cleanup failure does not prevent due-workflow lease selection.
+- `api/tests/test_native_harness_extensions.py`: Test UTC normalization, legacy plan digest shape, invalid/ambiguous times and deterministic receipt-relative delays.
+- `api/tests/test_native_workflows_postgres.py`: Extend checkpoint recovery integration coverage with early-wake rejection, durable wait receipt, due lease and recovery after controlled DB-time adjustment. No real paid calls or actual elapsed multi-day acceptance.
+
+CI and deployment are pending. Recurring/event/conditional trigger subscriptions and generalized unattended tool authority are separate increments.
+
+
+
 ## 2026-12-03 — Parallel anonymous search pilot
 
 - `api/agent_platform/web_research.py`: add fixed HTTPS anonymous Parallel MCP search adapter; bounded initialization, schema discovery, invocation, JSON/SSE normalization, explicit opt-in provider selection, no redirects or credential forwarding, safe HTTP diagnostics, and no legacy-provider replay after failure. Source grants and direct reader unchanged. No generic MCP permissions expanded.
