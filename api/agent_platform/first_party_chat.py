@@ -947,7 +947,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         artifact_tools = artifacts.native_tools(_conversation_db,owner=user,allowed_ids=payload.attachment_ids,run_id=artifact_run,quality_receipts=quality_receipts,**({"authorize":authority} if authority else {}))
     automatic = bool(payload.automatic_tools and payload.request_id is not None and authority is None)
     from .native_workflows import enabled as workflows_enabled, explicit_schedule_request
-    native_workflows = bool(automatic and payload.interaction_modality == "text" and workflows_enabled())
+    native_workflows = bool(payload.request_id is not None and authority is None and payload.interaction_modality == "text" and workflows_enabled())
     durable_requested = bool(payload.allow_durable or (native_workflows and explicit_schedule_request(payload.message)))
     media_run=None
     from .media_tools import enabled as automatic_media_enabled
