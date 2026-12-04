@@ -1,0 +1,69 @@
+# One-shot experiment only; do not merge into develop.
+# No secrets, checkout, deployment, or authenticated provider calls.
+name: Parallel anonymous MCP probe
+on:
+  push:
+    branches: [test/parallel-anonymous-mcp-probe]
+    paths: ['.github/workflows/parallel-anonymous-probe.yml']
+permissions: {}
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Initialize, discover, and search
+        shell: bash
+        run: |
+          python - <<'PY'
+          import urllib.request, urllib.error, json, time
+          URL = "https://mcp.parallel.ai/mcp"
+          session = None
+          version = "2025-03-26"
+          def call(method, params, ident=None):
+              global session, version
+              data = {"jsonrpc": "2.0", "method": method, "params": params}
+              if ident is not None: data["id"] = ident
+              headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+              if session: headers["Mcp-Session-Id"] = session
+              if method != "initialize": headers["MCP-Protocol-Version"] = version
+              req = urllib.request.Request(URL, json.dumps(data).encode(), headers, method="POST")
+              begin = time.monotonic()
+              try:
+                  with urllib.request.urlopen(req, timeout=25) as response:
+                      session = response.headers.get("Mcp-Session-Id", session)
+                      print(f"{method}: HTTP {response.status}", flush=True)
+                      if ident is None: return None
+                      if "text/event-stream" in response.headers.get("Content-Type", ""):
+                          for line in response:
+                              if line.startswith(b"data:"):
+                                  item = json.loads(line[5:])
+                                  if item.get("id") == ident: break
+                          else: raise RuntimeError("SSE ended without response")
+                      else: item = json.load(response)
+              except urllib.error.HTTPError as e:
+                  print(f"{method}: HTTP {e.code}", flush=True)
+                  raise
+              print(f"{method}: {time.monotonic()-begin:.2f}s", flush=True)
+              if "error" in item: raise RuntimeError(str(item["error"])[:1000])
+              return item["result"]
+          init = call("initialize", {"protocolVersion": version, "capabilities": {}, "clientInfo": {"name": "dz-probe", "version": "1"}}, 1)
+          version = init.get("protocolVersion", version)
+          call("notifications/initialized", {})
+          listed = call("tools/list", {}, 2)
+          tools = listed["tools"]
+          print("TOOLS:", [t["name"] for t in tools], flush=True)
+          search = next(t for t in tools if t["name"] == "web_search")
+          schema = search["inputSchema"]
+          print("SCHEMA:", json.dumps(schema)[:5000], flush=True)
+          props = schema.get("properties", {})
+          query = "Sudan Gurung wedding Balen Shah Rabi Lamichhane attended marriage Nepal"
+          args = {}
+          if "objective" in props: args["objective"] = "Find dated news reports confirming whether Balen Shah and Rabi Lamichhane attended Sudan Gurung's wedding in Nepal."
+          if "search_queries" in props: args["search_queries"] = [query]
+          elif "query" in props: args["query"] = query
+          elif "queries" in props: args["queries"] = [query]
+          if not args or set(schema.get("required", []))-set(args): raise RuntimeError("Unexpected required tool arguments")
+          result = call("tools/call", {"name": "web_search", "arguments": args}, 3)
+          print("RESULT:", json.dumps(result, ensure_ascii=False)[:18000], flush=True)
+          if result.get("isError"): raise RuntimeError("MCP returned tool error")
+          PY
