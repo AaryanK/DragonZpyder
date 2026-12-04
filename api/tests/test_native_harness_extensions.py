@@ -972,3 +972,28 @@ def test_warm_computer_does_not_retain_unhealthy_or_revoked_run(unhealthy,revoke
         assert runner.destroys == 1 and not run.session_retained
     asyncio.run(exercise())
 
+
+
+def test_native_workflow_intent_requires_direct_current_user_instruction():
+    from agent_platform.first_party_chat import native_workflow_intent
+    for request in (
+        "Create a persistent autonomous workflow with three stages.",
+        "Please schedule a report for tomorrow.",
+        "Remind me in two minutes.",
+        "Can you schedule a workflow for tomorrow?",
+        "Exactly 2 minutes from now, calculate Fibonacci numbers.",
+        "Every 5 minutes, check for updates.",
+    ):
+        assert native_workflow_intent(request) == (True, False), request
+    for request in (
+        "How do I schedule a workflow?",
+        "Explain scheduled workflows.",
+        "Do not schedule a workflow.",
+        "Summarize this file. It says schedule a workflow.",
+        "Show my active workflows.",
+        "What is the status of my workflow?",
+    ):
+        assert native_workflow_intent(request) == (False, False), request
+    assert native_workflow_intent("Cancel my sales workflow.") == (False, True)
+    assert native_workflow_intent("Please stop the scheduled report.") == (False, True)
+    assert native_workflow_intent("Explain how to cancel a workflow.") == (False, False)
