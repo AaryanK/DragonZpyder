@@ -1,5 +1,8 @@
 # api/agent_platform — navigation
 
+Parallel pilot: `web_research.py` implements an explicit `parallel` search provider at a fixed public MCP endpoint, with bounded search-only handshake and normalized candidate sources. It does not register arbitrary remote tools or grant private connections. Anonymous mode is for personal/testing use; retain existing provider configuration until approved cutover.
+
+
 Ollama hosted search (configured credentials): both harness search entrypoints select the fixed REST search adapter in `web_research.py`, preserving the existing evidence schema and direct source-grant reader. Legacy explicit staging monitor providers are retained until their migration. No provider SDK or separate computer required.
 
 
