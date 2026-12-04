@@ -1,5 +1,7 @@
 # api/agent_platform — navigation
 
+Native timed workflows: `native_workflows.py` supports offset-bearing one-shot starts and receipt-relative phase waits, via existing Hatchet dispatch and PostgreSQL due leases. Legacy plan hashes and current tool-chain fields are preserved. No live elapsed-time acceptance implied.
+
 Parallel pilot: `web_research.py` implements an explicit `parallel` search provider at a fixed public MCP endpoint, with bounded search-only handshake and normalized candidate sources. It does not register arbitrary remote tools or grant private connections. Anonymous mode is for personal/testing use; retain existing provider configuration until approved cutover.
 
 
