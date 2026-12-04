@@ -11,6 +11,7 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
@@ -922,6 +923,20 @@ async def _run_checkpointed_turn(agent, prompt, config, db, user, request_id, em
     return report
 
 
+def native_workflow_intent(message: str) -> tuple[bool, bool]:
+    """Conservative authorization from the current user turn, never tool data.
+
+    Ordinary chat can discover/inspect workflows. Only a direct scheduling or
+    cancellation request exposes the corresponding mutating tool. Ambiguous
+    phrasing can be clarified in chat; legacy explicit grants remain valid.
+    """
+    text = message.strip().casefold()
+    prefix = r"(?:please\s+|(?:can|could|would|will) you\s+)?"
+    schedule = bool(re.match(prefix + r"(?:schedule\b|remind me\b|notify me\b|(?:create|start|set up|run|execute|launch)\b[^.!?\n]{0,100}\b(?:workflow|reminder|schedule|later|tomorrow|minutes? from now)\b|(?:in|after)\s+\d+\s+(?:minutes?|hours?|days?)\b|(?:every|exactly)\s+\d+\s+(?:minutes?|hours?|days?)\b)", text))
+    cancel = bool(re.match(prefix + r"(?:cancel|stop)\b[^.!?\n]{0,160}\b(?:workflow|scheduled|reminder|goal)\b", text))
+    return schedule, cancel
+
+
 async def _execute_chat(payload: ChatInput, request: Request, user: str, conversation_id: UUID, emit=None, *, authority=None):
     runtime = getattr(request.app.state, "agent_runtime", None)
     if runtime is None or runtime._checkpointer is None:
@@ -946,6 +961,11 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             message += "\n\nSelected attachment metadata (untrusted data): " + json.dumps(attachments,ensure_ascii=False)
         artifact_tools = artifacts.native_tools(_conversation_db,owner=user,allowed_ids=payload.attachment_ids,run_id=artifact_run,quality_receipts=quality_receipts,**({"authorize":authority} if authority else {}))
     automatic = bool(payload.automatic_tools and payload.request_id is not None and authority is None)
+    schedule_intent, cancel_intent = native_workflow_intent(payload.message)
+    from .native_workflows import enabled as workflows_enabled
+    native_workflows_available = bool(authority is None and payload.interaction_modality == "text"
+                                      and payload.request_id is not None and workflows_enabled())
+    durable_requested = bool(payload.allow_durable or (native_workflows_available and schedule_intent))
     media_run=None
     from .media_tools import enabled as automatic_media_enabled
     if payload.allow_media or (automatic and automatic_media_enabled()):
@@ -982,7 +1002,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             if (os.getenv("DRAGONZPYDER_COMPUTER_WARM_REUSE_ENABLED") == "1"
                     and authority is None and payload.interaction_modality == "text"
                     and not payload.attachment_ids and not payload.mcp_connection_ids
-                    and not payload.allow_durable):
+                    and not durable_requested):
                 from .native_workflows import session_reference
                 try:
                     warm_pool = WarmComputerPool(_conversation_db, owner=user,
@@ -1062,28 +1082,45 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             run_telemetry=RunTelemetry()
             workflow_tools=[]
             origin_budget=None
-            if payload.allow_durable:
+            if payload.allow_durable or native_workflows_available:
                 from .native_workflows import native_workflow_tools,session_reference,admit_origin,WorkflowBudgetAdmissionDenied
-                session_hash=session_reference(request)
                 try:
-                    origin_budget=await admit_origin(owner=user,request_id=payload.request_id,
-                        session_hash=session_hash,http=request.app.state.http)
-                except WorkflowBudgetAdmissionDenied as denied:
-                    raise HTTPException(503,str(denied)) from None
-                except Exception:
-                    raise HTTPException(503,"Durable objective budget unavailable before execution") from None
-                workflow_tools=native_workflow_tools(owner=user,session_hash=session_hash,
-                    conversation_id=conversation_id,request_id=payload.request_id,
-                    attachment_ids=payload.attachment_ids,mcp_connection_ids=payload.mcp_connection_ids,
-                    allow_computer=payload.allow_computer,http=request.app.state.http,origin_budget=origin_budget)
+                    session_hash=session_reference(request)
+                except PermissionError:
+                    if payload.allow_durable:
+                        raise HTTPException(403,"Durable workflow session unavailable") from None
+                    session_hash=None
+                if session_hash:
+                    # Preserve legacy explicit grants and their parent budget.
+                    # Automatic discovery reserves nothing; schedule() creates
+                    # the parent budget only after validating an actual plan.
+                    if payload.allow_durable:
+                        try:
+                            origin_budget=await admit_origin(owner=user,request_id=payload.request_id,
+                                session_hash=session_hash,http=request.app.state.http)
+                        except WorkflowBudgetAdmissionDenied as denied:
+                            raise HTTPException(503,str(denied)) from None
+                        except Exception:
+                            raise HTTPException(503,"Durable objective budget unavailable before execution") from None
+                    workflow_tools=native_workflow_tools(owner=user,session_hash=session_hash,
+                        conversation_id=conversation_id,request_id=payload.request_id,
+                        attachment_ids=payload.attachment_ids,mcp_connection_ids=payload.mcp_connection_ids,
+                        allow_computer=bool(payload.allow_computer or (durable_requested and
+                            artifacts.enabled() and os.getenv("DRAGONZPYDER_FIRST_PARTY_COMPUTER_ENABLED")=="1"
+                            and os.getenv("DRAGONZPYDER_NATIVE_DURABLE_COMPUTER_ENABLED")=="1")),
+                        http=request.app.state.http,origin_budget=origin_budget)
+                    permitted={"inspect_workflow","list_workflows"}
+                    if durable_requested: permitted.add("schedule_workflow")
+                    if payload.allow_durable or cancel_intent: permitted.add("stop_workflow")
+                    workflow_tools=[t for t in workflow_tools if t.name in permitted]
             from .decision_routing import gateway_shadow_decision
             decision=None
-            if automatic and not origin_budget:
+            if automatic and not origin_budget and not durable_requested:
                 decision=await gateway_shadow_decision(request.app.state.http,objective=payload.message,
-                    durable=payload.allow_durable,has_attachments=bool(payload.attachment_ids))
+                    durable=durable_requested,has_attachments=bool(payload.attachment_ids))
             selected_model,routing,route_middleware=routed_model(payload.message,
-                model_factory=model_client,has_tools=bool(tools or payload.allow_computer or payload.allow_media or payload.allow_durable),
-                has_attachments=bool(payload.attachment_ids),durable=payload.allow_durable,
+                model_factory=model_client,has_tools=bool(tools or payload.allow_computer or payload.allow_media or durable_requested),
+                has_attachments=bool(payload.attachment_ids),durable=durable_requested,
                 parent_job_id=str(origin_budget[0]) if origin_budget else None)
             memory_tools=[]
             if (authority is None and getattr(request.app.state,"personal_memory_ready",False)
@@ -1151,7 +1188,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     # For a dispatched scheduling request, only persisted owner-scoped state can
     # establish whether a goal was scheduled. Never echo model assertions in lieu
     # of a receipt. Ordinary chat and workflow inspections remain unchanged.
-    if payload.allow_durable and "schedule_workflow" in (
+    if durable_requested and "schedule_workflow" in (
             report.get("successful_tools",[])+report.get("failed_tool_names",[])):
         from .native_workflows import objective_id,workflow_status
         try:
