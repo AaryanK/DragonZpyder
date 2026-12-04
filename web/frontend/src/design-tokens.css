@@ -14,3 +14,50 @@ html[data-workspace-theme="light"] {
 :root {--dz-font:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;--dz-space:4px;--dz-radius-control:8px;--dz-radius-panel:16px;--dz-target:44px}
 html[data-dz-reduced-motion="true"] *,html[data-dz-reduced-motion="true"] *::before,html[data-dz-reduced-motion="true"] *::after {animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
 @media(prefers-reduced-motion:reduce){html {scroll-behavior:auto}}
+
+/* Aurora glass: presentation only. Opaque fallbacks retain contrast without blur. */
+:root {
+ --dz-glass-base:#141415;--dz-glass-haze:#251a17;--dz-glass-panel:rgba(29,29,32,.92);
+ --dz-glass-edge:rgba(238,129,77,.35);--dz-glass-glow:rgba(238,129,77,.16);
+ --dz-glass-action:#ee814d;--dz-glass-action-ink:#1b130e;
+}
+html[data-workspace-theme="light"] {
+ --dz-glass-base:#fafaf9;--dz-glass-haze:#f9e8dc;--dz-glass-panel:rgba(255,255,255,.94);
+ --dz-glass-edge:rgba(184,67,27,.35);--dz-glass-glow:rgba(184,67,27,.12);
+ --dz-glass-action:#b8431b;--dz-glass-action-ink:#fff;
+}
+#app-shell, body:has(.account-card) {
+ background:radial-gradient(ellipse at 85% 0%,var(--dz-glass-haze),transparent 55%),var(--dz-glass-base);
+}
+#app-shell .workspace,#app-shell .chat-main,#app-shell .composer-wrap {background:transparent}
+#app-shell .sidebar,#app-shell .workspace-head,#app-shell .composer,
+#app-shell .prompt-chip,#app-shell .sidebar-search-wrap,
+#app-shell .dz-tools-popover,.camera-capture-panel,.account-card {
+ background:var(--dz-shell-surface);
+ border-color:var(--dz-glass-edge);
+ box-shadow:inset 0 1px 0 var(--dz-glass-edge),0 8px 28px var(--dz-glass-glow);
+}
+@supports (backdrop-filter:blur(12px)) {
+ #app-shell .sidebar,#app-shell .workspace-head,#app-shell .composer,
+ #app-shell .prompt-chip,#app-shell .sidebar-search-wrap,
+ #app-shell .dz-tools-popover,.camera-capture-panel,.account-card {
+  background:var(--dz-glass-panel);backdrop-filter:blur(12px);
+ }
+}
+#app-shell .composer {border-radius:22px;border:1px solid var(--dz-glass-edge)}
+#app-shell .composer:focus-within {border-color:var(--dz-glass-action);box-shadow:0 0 24px var(--dz-glass-glow)}
+#app-shell .new-chat,#app-shell .send-button,.account-card .submit,.camera-capture-action {
+ background:var(--dz-glass-action);color:var(--dz-glass-action-ink);
+ box-shadow:0 0 16px var(--dz-glass-glow);
+}
+#app-shell button:focus-visible,#app-shell a:focus-visible,.account-card button:focus-visible,.account-card a:focus-visible {
+ outline:2px solid var(--dz-glass-action);outline-offset:2px;
+}
+#app-shell .new-chat:disabled,#app-shell .send-button:disabled,.account-card .submit:disabled {box-shadow:none}
+@media (prefers-reduced-transparency:reduce),(forced-colors:active) {
+ #app-shell .sidebar,#app-shell .workspace-head,#app-shell .composer,
+ #app-shell .prompt-chip,#app-shell .sidebar-search-wrap,
+ #app-shell .dz-tools-popover,.camera-capture-panel,.account-card {
+  backdrop-filter:none;background:var(--dz-shell-surface);box-shadow:none;
+ }
+}
