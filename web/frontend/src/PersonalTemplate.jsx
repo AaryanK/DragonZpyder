@@ -177,7 +177,7 @@ export function PersonalTemplate() {
   const ledger=Boolean(state.firstParty&&state.session&&state.nativeCapabilities.request_ledger_enabled===true&&state.lastRequestId);
   const pending=Boolean(state.draft.trim()||state.agentFiles.length||state.meshAttachments);
   const automatic=state.nativeCapabilities.automatic_tools_enabled===true&&state.nativeCapabilities.request_ledger_enabled===true&&state.nativeCapabilities.agent_stream_enabled===true;
-  const toolOptions=[["computer","computer_enabled","Use isolated computer"],["media","media_enabled","Use media tools"],["durable","durable_workflows_enabled","Allow scheduled work"]].filter(([key,cap])=>state.nativeCapabilities[cap]===true&&(!automatic||key==="durable"));
+  const toolOptions=[["computer","computer_enabled","Use isolated computer"],["media","media_enabled","Use media tools"]].filter(([,cap])=>state.nativeCapabilities[cap]===true&&!automatic);
   const toolCount=toolOptions.filter(([key])=>state.consent[key]).length;
   React.useEffect(()=>{const input=document.getElementById("message-input");if(input){input.style.height="auto";input.style.height=Math.min(input.scrollHeight,170)+"px";}},[state.draft]);
   const initials=String(state.profile?.displayName||"").trim().split(/\s+/).filter(Boolean).slice(0,2).map(p=>Array.from(p)[0]).join("").toUpperCase()||"?";
