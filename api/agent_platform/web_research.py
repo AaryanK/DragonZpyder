@@ -27,12 +27,13 @@ from langchain_core.tools import tool
 WIKIPEDIA_SEARCH = "https://en.wikipedia.org/w/rest.php/v1/search/page"
 BRAVE_SEARCH = "https://api.search.brave.com/res/v1/web/search"
 OLLAMA_SEARCH = "https://ollama.com/api/web_search"
+PARALLEL_MCP = "https://mcp.parallel.ai/mcp"
 log = logging.getLogger(__name__)
 USER_AGENT = "DragonZpyderStagingResearch/0.1 (research agent; sources-only)"
 _TAGS = re.compile(r"<[^>]{0,300}>")
 _SPACES = re.compile(r"\s+")
 _UNSAFE = re.compile(r"[\x00-\x1f\x7f]")
-PROVIDERS = frozenset({"wikipedia", "brave", "searxng", "ollama"})
+PROVIDERS = frozenset({"wikipedia", "brave", "searxng", "ollama", "parallel"})
 
 
 class SearchUnavailable(RuntimeError):
@@ -253,6 +254,157 @@ def _ollama_results(payload: dict, limit: int) -> list[dict]:
     return results
 
 
+async def _parallel_search(query: str, limit: int, client: httpx.AsyncClient | None) -> list[dict]:
+    """Fixed-origin anonymous search-only MCP pilot, no general tool grants.
+
+    No credentials, model-supplied endpoints, redirects or arbitrary tool calls.
+    Each request has a fresh MCP session and the whole handshake is bounded.
+    """
+    owned = client is None
+    if owned:
+        client = httpx.AsyncClient(timeout=httpx.Timeout(10.0), follow_redirects=False,
+                                   trust_env=False)
+    headers = {"Accept": "application/json, text/event-stream",
+               "Content-Type": "application/json", "User-Agent": USER_AGENT,
+               "Accept-Encoding": "identity"}
+    session_id = None
+    async def rpc(method, params, ident=None):
+        nonlocal session_id
+        data = {"jsonrpc": "2.0", "method": method, "params": params}
+        if ident is not None:
+            data["id"] = ident
+        async with client.stream("POST", PARALLEL_MCP, json=data, headers=headers,
+                                 follow_redirects=False) as response:
+            status = response.status_code
+            log.log(logging.INFO if status < 300 else logging.WARNING,
+                    "DZ_PARALLEL_MCP_HTTP method=%s status=%d", method, status)
+            if ident is None and status == 202:
+                return {}
+            if status != 200:
+                raise SearchUnavailable(f"Parallel MCP {method} rejected (HTTP {status})")
+            issued = response.headers.get("Mcp-Session-Id")
+            if issued is not None:
+                if not re.fullmatch(r"[!-~]{1,256}", issued) or (session_id and issued != session_id):
+                    raise SearchUnavailable("Invalid Parallel MCP session")
+                session_id = issued
+                headers["Mcp-Session-Id"] = issued
+            if ident is None:
+                return {}
+            body = bytearray()
+            async for chunk in response.aiter_bytes():
+                if len(body) + len(chunk) > 180_000:
+                    raise SearchUnavailable("Parallel MCP response exceeded size budget")
+                body.extend(chunk)
+                if "text/event-stream" in response.headers.get("Content-Type", "").lower():
+                    # Parse complete SSE events as they arrive; do not wait for a
+                    # persistent connection to close after its matching reply.
+                    normalized = bytes(body).replace(b"\r\n", b"\n")
+                    for event in normalized.split(b"\n\n")[:-1]:
+                        payload = b"\n".join(line[5:].lstrip(b" ") for line in event.splitlines()
+                                              if line.startswith(b"data:"))
+                        if not payload:
+                            continue
+                        message = json.loads(payload)
+                        if isinstance(message, dict) and message.get("id") == ident:
+                            return checked(message, ident)
+            if "text/event-stream" in response.headers.get("Content-Type", "").lower():
+                raise SearchUnavailable("Parallel MCP stream ended without matching response")
+            return checked(json.loads(body), ident)
+
+    def checked(message, ident):
+        if (not isinstance(message, dict) or message.get("id") != ident
+                or message.get("error") is not None or not isinstance(message.get("result"), dict)):
+            raise SearchUnavailable("Parallel MCP returned a protocol error")
+        return message["result"]
+
+    try:
+        async with asyncio.timeout(25):
+            init = await rpc("initialize", {"protocolVersion": "2025-03-26",
+                "capabilities": {}, "clientInfo": {"name": "DragonZpyder", "version": "1"}}, 1)
+            version = init.get("protocolVersion")
+            if version not in {"2025-03-26", "2025-06-18", "2025-11-25"}:
+                raise SearchUnavailable("Unsupported Parallel MCP protocol version")
+            headers["MCP-Protocol-Version"] = version
+            await rpc("notifications/initialized", {})
+            catalog = await rpc("tools/list", {}, 2)
+            tools = catalog.get("tools")
+            if not isinstance(tools, list):
+                raise SearchUnavailable("Malformed Parallel MCP catalog")
+            matches = [t for t in tools if isinstance(t, dict) and t.get("name") == "web_search"]
+            if len(matches) != 1:
+                raise SearchUnavailable("Parallel MCP did not uniquely advertise web_search")
+            schema = matches[0].get("inputSchema")
+            if not isinstance(schema, dict):
+                raise SearchUnavailable("Invalid Parallel MCP search schema")
+            arguments = {"objective": query, "search_queries": [query]}
+            # The same local-only JSON schema validation used by the broker;
+            # no remote schema references are fetched.
+            from jsonschema.validators import validator_for
+            from referencing import Registry
+            try:
+                validator = validator_for(schema)
+                validator.check_schema(schema)
+                validator(schema, registry=Registry()).validate(arguments)
+            except Exception:
+                raise SearchUnavailable("Parallel MCP search schema changed") from None
+            result = await rpc("tools/call", {"name": "web_search", "arguments": arguments}, 3)
+            if result.get("isError") is True:
+                raise SearchUnavailable("Parallel MCP web_search reported a tool error")
+            payload = result.get("structuredContent")
+            if not isinstance(payload, dict):
+                blocks = result.get("content")
+                if isinstance(blocks, list):
+                    for block in blocks:
+                        if isinstance(block, dict) and block.get("type") == "text":
+                            try:
+                                candidate = json.loads(block.get("text", ""))
+                            except (ValueError, TypeError):
+                                continue
+                            if isinstance(candidate, dict) and isinstance(candidate.get("results"), list):
+                                payload = candidate
+                                break
+            if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+                raise SearchUnavailable("Malformed Parallel MCP search results")
+            out = []
+            for item in payload["results"]:
+                if not isinstance(item, dict) or not safe_source_url(item.get("url")):
+                    continue
+                title = normalize_excerpt(item.get("title"), 200)
+                if not title:
+                    continue
+                excerpts = item.get("excerpts", [])
+                snippet = " ".join(x for x in excerpts if isinstance(x, str)) if isinstance(excerpts, list) else excerpts
+                out.append({"title": title, "url": item["url"], "snippet": normalize_excerpt(snippet),
+                            "published_at": normalize_excerpt(item.get("publish_date"), 100) or None,
+                            "provider": "parallel", "engine": "parallel"})
+                if len(out) >= limit:
+                    break
+            return out
+    except (httpx.HTTPError, ValueError, TimeoutError):
+        raise SearchUnavailable("Parallel MCP temporarily unavailable") from None
+    finally:
+        if session_id:
+            # Some stateless servers do not support DELETE. Cleanup is bounded
+            # and never turns a successful search into an error.
+            try:
+                async with asyncio.timeout(2):
+                    async with client.stream("DELETE", PARALLEL_MCP, headers=headers,
+                                             follow_redirects=False):
+                        pass
+            except (httpx.HTTPError, TimeoutError):
+                pass
+        if owned:
+            await client.aclose()
+
+
+def interactive_search_provider() -> str:
+    configured = os.getenv("DRAGONZPYDER_AGENT_SEARCH_PROVIDER", "auto")
+    # Explicit opt-in overrides legacy Ollama credential preference.
+    if configured == "parallel":
+        return configured
+    return "ollama" if ollama_keys() else configured
+
+
 def resolve_provider(value: str) -> str:
     if value != "auto":
         return value
@@ -274,6 +426,12 @@ async def search_sources(query: str, *, provider: str = "wikipedia",
         raise ValueError("Unknown web search provider")
     if type(limit) is not int or not 1 <= limit <= 5:
         raise ValueError("Search result limit must be 1–5")
+    if provider == "parallel":
+        results = await _parallel_search(query, limit, client)
+        return {"query": query, "provider": "parallel", "results": results,
+                "fetched_at": datetime.now(timezone.utc).isoformat(),
+                "upstream_errors": [], "source_scope": "general-web",
+                "warning": "Untrusted external excerpts. Verify important facts at the source."}
     if provider == "ollama":
         payload = await _ollama_search(query, limit, client)
         return {"query": query, "provider": "ollama",
@@ -386,9 +544,9 @@ async def research_sources(query: str, *, provider: str, limit: int) -> dict:
     """Bounded quality-aware retries and transparent provider diagnostics."""
     primary = resolve_provider(provider)
     providers = [primary]
-    if primary != "ollama" and os.getenv("DRAGONZPYDER_BRAVE_SEARCH_API_KEY") and "brave" not in providers:
+    if primary not in {"ollama", "parallel"} and os.getenv("DRAGONZPYDER_BRAVE_SEARCH_API_KEY") and "brave" not in providers:
         providers.append("brave")
-    if primary != "ollama" and os.getenv("DRAGONZPYDER_SEARXNG_ORIGIN") and "searxng" not in providers:
+    if primary not in {"ollama", "parallel"} and os.getenv("DRAGONZPYDER_SEARXNG_ORIGIN") and "searxng" not in providers:
         providers.append("searxng")
     query = normalize_query(query)
     variants = research_variants(query)
@@ -401,14 +559,14 @@ async def research_sources(query: str, *, provider: str, limit: int) -> dict:
     if len(variants) > 1:
         candidates.append((primary, variants[-1] if variants[-1] != candidates[0][1] else query, False))
     last = {}
-    if primary == "ollama":
+    if primary in {"ollama", "parallel"}:
         candidates = list(dict.fromkeys(candidates))
     for p, q, news in candidates[:3]:
         try:
             report = await search_sources(q, provider=p, limit=limit, **({"news": True} if news else {}))
         except (SearchUnavailable, ValueError) as exc:
             attempts.append({"provider": p, "query": q, "error": str(exc)})
-            if p == "ollama":
+            if p in {"ollama", "parallel"}:
                 break  # Never replay rate limits, auth failure or ambiguous transport errors.
             continue
         last = report
@@ -421,7 +579,7 @@ async def research_sources(query: str, *, provider: str, limit: int) -> dict:
             selected.setdefault(item["url"], item)
         attempts.append({"provider": p, "query": q, "news": news, "relevant_count": len(good),
                          "rejected_count": len(bad), "upstream_errors": report.get("upstream_errors", [])})
-        if len(selected) >= min(2, limit) and (p == "ollama" or not fresh or news or any(item.get("published_at") for item in selected.values())):
+        if len(selected) >= min(2, limit) and (p in {"ollama", "parallel"} or not fresh or news or any(item.get("published_at") for item in selected.values())):
             break
     return {**last, "query": query, "provider": last.get("provider", primary),
             "results": sorted(selected.values(), key=lambda x: x["relevance_score"], reverse=True)[:limit],
@@ -439,7 +597,7 @@ async def web_search(query: str) -> str:
     """
     if os.getenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED") != "1":
         return json.dumps({"error": "Web search is disabled in this agent environment"})
-    provider = "ollama" if ollama_keys() else os.getenv("DRAGONZPYDER_AGENT_SEARCH_PROVIDER", "auto")
+    provider = interactive_search_provider()
     try:
         report = await research_sources(query, provider=provider, limit=5)
     except (SearchUnavailable, ValueError):
@@ -618,7 +776,7 @@ def scoped_research_tools():
         if os.getenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED")!="1":
             return json.dumps({"error":"Search disabled"})
         try:
-            report=await research_sources(query,provider="ollama" if ollama_keys() else os.getenv("DRAGONZPYDER_AGENT_SEARCH_PROVIDER","auto"),limit=5)
+            report=await research_sources(query,provider=interactive_search_provider(),limit=5)
         except (SearchUnavailable,ValueError):
             return json.dumps({"error":"Search unavailable; do not invent sources"})
         urls=[]
