@@ -1,5 +1,6 @@
 package xyz.dragonzpyder.android
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -19,7 +20,8 @@ import androidx.compose.ui.unit.dp
     val t=DragonDesignTokens.of(dark)
     Surface(
         onClick=onClick, enabled=enabled,
-        color=if(selected)t.bubble else androidx.compose.ui.graphics.Color.Transparent,
+        color=if(selected)t.glassPanel else androidx.compose.ui.graphics.Color.Transparent,
+        border=if(selected)BorderStroke(1.dp,t.glassEdge) else null,
         contentColor=if(enabled)t.ink else t.muted,
         shape=RoundedCornerShape(10.dp),
         modifier=Modifier.fillMaxWidth().heightIn(min=DragonSizes.touch).semantics{
