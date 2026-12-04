@@ -372,7 +372,7 @@ def test_ollama_search_contract_and_safe_sources(monkeypatch):
 
 
 @pytest.mark.parametrize("status", [429, 403, 302, 500])
-def test_ollama_does_not_rotate_on_rate_limits_or_other_errors(monkeypatch, status):
+def test_ollama_does_not_rotate_on_rate_limits_or_other_errors(monkeypatch, status, caplog):
     monkeypatch.setenv("OLLAMA_API_KEY_1", "test-primary")
     monkeypatch.setenv("OLLAMA_API_KEY_2", "test-secondary")
     monkeypatch.delenv("OLLAMA_API_KEY", raising=False)
@@ -382,10 +382,12 @@ def test_ollama_does_not_rotate_on_rate_limits_or_other_errors(monkeypatch, stat
         return httpx.Response(status, headers={"Location": "https://example.org/"})
     async def run():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-            with pytest.raises(SearchUnavailable):
+            with pytest.raises(SearchUnavailable, match=f"HTTP {status}"):
                 await search_sources("public research", provider="ollama", client=client)
     asyncio.run(run())
     assert calls == ["Bearer test-primary"]
+    assert f"status={status} credential_slot=1" in caplog.text
+    assert "test-primary" not in caplog.text and "test-secondary" not in caplog.text
 
 
 def test_ollama_missing_key_and_provider_failure_are_bounded(monkeypatch):

@@ -1,5 +1,11 @@
 # Codebase change records
 
+## 2026-12-03 — Ollama HTTP rejection diagnostics
+
+- `api/agent_platform/web_research.py`: distinguish exact HTTP status in bounded provider failure messages and log only status and credential slot; preserve authentication-only failover and no rate-limit replay. No credentials, query text, headers or upstream body in diagnostic logs.
+- `api/tests/test_agent_web_monitor.py`: assert HTTP error classification, sanitized logs and no rotation on forbidden, redirected, rate-limited or server-error requests. CI/live diagnosis pending.
+
+
 ## 2026-12-03 — Ollama hosted web search cutover
 
 - `api/agent_platform/web_research.py`: add fixed-origin Ollama REST POST search with bounded JSON response, normalized citation candidates, two server-side credentials (secondary only after HTTP 401), no retry on rate-limit or uncertain failure, no legacy-provider fallback on the Ollama path. Both interactive search tools prefer Ollama when configured. Existing direct public HTTPS source reading and per-run grants remain intact; historical explicit monitor providers are retained for compatibility.
