@@ -450,7 +450,7 @@ async function streamNativeRequest(body,requestId,onEvent){
   return await recoverNativeRequest(requestId,onEvent);
 }
 
-async function submitViaClientAdapter(message,requestId,{files=[],allowComputer=false,allowMedia=false,allowDurable=false,onEvent}={}){
+async function submitViaClientAdapter(message,requestId,{files=[],allowComputer=false,allowMedia=false,onEvent}={}){
   const body={message};
   if(state.conversationId)body.conversation_id=state.conversationId;
   if(state.firstParty){
@@ -464,7 +464,6 @@ async function submitViaClientAdapter(message,requestId,{files=[],allowComputer=
       body.allow_computer=true;
     }
     if(allowMedia){if(!body.request_id||!state.nativeCapabilities.media_enabled)throw new ApiError("Media execution unavailable",{status:503});body.allow_media=true;}
-    if(allowDurable){if(!body.request_id||!state.nativeCapabilities.durable_workflows_enabled)throw new ApiError("Durable workflows unavailable",{status:503});body.allow_durable=true;}
     if(body.request_id&&state.nativeCapabilities.agent_stream_enabled)
       return await streamNativeRequest(body,requestId,onEvent);
     try{return await api("/dz/v2/personal/chat",{method:"POST",body});}
@@ -483,7 +482,6 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
   const automatic=state.nativeCapabilities.automatic_tools_enabled===true&&state.nativeCapabilities.request_ledger_enabled===true&&state.nativeCapabilities.agent_stream_enabled===true;
   const allowComputer=Boolean(!automatic&&state.firstParty&&fromComposer&&state.consent.computer&&state.nativeCapabilities.computer_enabled===true);
   const allowMedia=Boolean(!automatic&&state.firstParty&&fromComposer&&state.consent.media&&state.nativeCapabilities.media_enabled===true);
-  const allowDurable=Boolean(state.firstParty&&fromComposer&&state.consent.durable&&state.nativeCapabilities.durable_workflows_enabled===true);
   const clean = String(message || "").trim() || (selectedFiles.length?"Inspect the attached files.":"");
   if (!clean || state.sending) { if (companion) throw Error("Personal agent is busy"); return; }
   if (!state.session) { showAuth(); if (companion) throw Error("Sign in first"); return; }
@@ -514,7 +512,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
 
   try {
     let preview="";
-    const result = voiceTurn ? await api("/dz/v2/personal/voice/"+encodeURIComponent(voiceTurn.sessionId)+"/turn",{method:"POST",body:{event_id:voiceTurn.eventId,transcript:clean}}) : await submitViaClientAdapter(clean, requestId,{files:selectedFiles,allowComputer,allowMedia,allowDurable,onEvent:event=>{
+    const result = voiceTurn ? await api("/dz/v2/personal/voice/"+encodeURIComponent(voiceTurn.sessionId)+"/turn",{method:"POST",body:{event_id:voiceTurn.eventId,transcript:clean}}) : await submitViaClientAdapter(clean, requestId,{files:selectedFiles,allowComputer,allowMedia,onEvent:event=>{
       progress.event(event);
       if(event.type==="reset"){preview="";pending.update({content:""});}
       if(event.type==="delta"&&typeof event.text==="string"){preview=(preview+event.text).slice(0,16000);pending.update({content:preview});}
