@@ -1,5 +1,10 @@
 # Web Research and Change Monitoring — Staging
 
+## Parallel pilot
+
+Explicit `DRAGONZPYDER_AGENT_SEARCH_PROVIDER=parallel` overrides the historical interactive Ollama preference. Anonymous Parallel MCP search is a limited personal/test option, without a key or payment. The fixed endpoint is `https://mcp.parallel.ai/mcp`; only `web_search` is called after schema validation. HTTP rejections include the safe status code; tool-level errors fail closed. No automatic fallback, no credentials forwarded, no change to source-read grants. Do not assume commercial or unrestricted availability. Existing monitoring configuration remains unchanged.
+
+
 ## Ollama cutover (2026-12-03)
 
 Interactive `web_search` prefers Ollama hosted REST when `OLLAMA_API_KEY_1`, `OLLAMA_API_KEY` or `OLLAMA_API_KEY_2` is configured. A second distinct credential is tried only after HTTP 401, not after a rate limit or transport error. With Ollama selected, search does not fall back to Brave, SearXNG or Wikipedia. Credentials stay on the trusted service. Existing direct public HTTPS source reads preserve URL grants, byte limits and DNS pinning; Ollama web_fetch is not part of this search-only cutover. The legacy provider notes below apply to explicit historical monitor/staging configurations, not the new configured interactive path. Source CI is not live provider acceptance.

@@ -427,3 +427,90 @@ def test_ollama_is_selected_by_both_agent_search_entrypoints(monkeypatch):
         await search.ainvoke({"query": "public research"})
     asyncio.run(run())
     assert calls == ["ollama", "ollama"]
+
+
+@pytest.mark.parametrize("sse", [False, True])
+def test_parallel_anonymous_mcp_search_contract(sse):
+    from agent_platform import web_research as w
+    methods = []
+    def handler(request):
+        assert str(request.url) == "https://mcp.parallel.ai/mcp"
+        assert "Authorization" not in request.headers
+        if request.method == "DELETE":
+            methods.append("cleanup")
+            assert request.headers["Mcp-Session-Id"] == "test-session"
+            return httpx.Response(204)
+        payload = json.loads(request.content)
+        method = payload["method"]
+        methods.append(method)
+        if method == "initialize":
+            result = {"protocolVersion": "2025-03-26", "capabilities": {"tools": {}}}
+        else:
+            assert request.headers["Mcp-Session-Id"] == "test-session"
+            assert request.headers["MCP-Protocol-Version"] == "2025-03-26"
+            if method == "notifications/initialized":
+                return httpx.Response(202)
+            if method == "tools/list":
+                result = {"tools": [{"name": "web_search", "inputSchema": {
+                    "type": "object", "properties": {"objective": {"type": "string"},
+                        "search_queries": {"type": "array", "items": {"type": "string"}}},
+                    "required": ["objective", "search_queries"]}},
+                    {"name": "web_decisions", "inputSchema": {}}]}
+            else:
+                assert method == "tools/call"
+                assert payload["params"] == {"name": "web_search", "arguments": {
+                    "objective": "Nepal wedding report", "search_queries": ["Nepal wedding report"]}}
+                rows = {"results": [
+                    {"title": "Nepal wedding report", "url": "https://example.org/report",
+                     "excerpts": ["Public <b>report</b>"], "publish_date": "2026-12-01"},
+                    {"title": "Private", "url": "https://127.0.0.1/private", "excerpts": ["private"]}]}
+                result = {"content": [{"type": "text", "text": json.dumps(rows)}]} if sse else {"structuredContent": rows}
+        message = {"jsonrpc": "2.0", "id": payload["id"], "result": result}
+        headers = {"Mcp-Session-Id": "test-session"}
+        if sse:
+            headers["Content-Type"] = "text/event-stream"
+            return httpx.Response(200, headers=headers, text="event: message\ndata: " + json.dumps(message) + "\n\n")
+        return httpx.Response(200, headers=headers, json=message)
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await w.search_sources("Nepal wedding report", provider="parallel", client=client)
+    report = asyncio.run(run())
+    assert report["provider"] == "parallel"
+    assert methods == ["initialize", "notifications/initialized", "tools/list", "tools/call", "cleanup"]
+    assert len(report["results"]) == 1
+    assert report["results"][0]["snippet"] == "Public report"
+    assert report["results"][0]["published_at"] == "2026-12-01"
+
+
+@pytest.mark.parametrize("status", [302, 401, 402, 429, 503])
+def test_parallel_http_rejection_fails_closed(status):
+    from agent_platform import web_research as w
+    calls = []
+    def handler(request):
+        calls.append(str(request.url))
+        return httpx.Response(status, headers={"Location": "https://example.org/"})
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            with pytest.raises(SearchUnavailable, match=f"HTTP {status}"):
+                await w.search_sources("public research", provider="parallel", client=client)
+    asyncio.run(run())
+    assert calls == ["https://mcp.parallel.ai/mcp"]
+
+
+def test_parallel_explicit_selection_and_no_fallback(monkeypatch):
+    from agent_platform import web_research as w
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_SEARCH_PROVIDER", "parallel")
+    monkeypatch.setenv("OLLAMA_API_KEY_1", "synthetic")
+    monkeypatch.setenv("DRAGONZPYDER_SEARXNG_ORIGIN", "http://search.railway.internal:8080")
+    monkeypatch.setenv("DRAGONZPYDER_BRAVE_SEARCH_API_KEY", "synthetic")
+    assert w.interactive_search_provider() == "parallel"
+    calls = []
+    async def failed(query, **kwargs):
+        calls.append(kwargs["provider"])
+        raise SearchUnavailable("Parallel MCP initialize rejected (HTTP 429)")
+    monkeypatch.setattr(w, "search_sources", failed)
+    report = asyncio.run(w.research_sources("latest public research", provider="parallel", limit=5))
+    assert calls == ["parallel"]
+    assert report["evidence_status"] == "insufficient"
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_SEARCH_PROVIDER", "ollama")
+    assert w.interactive_search_provider() == "ollama"
