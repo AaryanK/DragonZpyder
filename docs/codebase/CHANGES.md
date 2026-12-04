@@ -6,6 +6,7 @@
 - `api/agent_platform/native_workflows.py`: Give the existing bounded pre-dispatch correction attempt explicit reference guidance. Persist recognized internal error codes rather than generic chain failure; refuse older malformed immutable plans without rewriting or replaying.
 - `api/agent_platform/harness.py`: Share the canonical reference guidance with the model-facing workflow instructions.
 - `api/tests/test_workflow_reference_contract.py`: Cover the production literal-value regression, arithmetic bindings, true/false branches, invalid paths, dynamic nested results and discovery metadata.
+- `.github/workflows/dragonzpyder-api.yml`: Run the new reference contract regression suite in the agent-stack CI job.
 
 No scheduler, authorization, budget, or database changes. Existing blocked workflows remain untouched. CI and production-equivalent acceptance are required before deployment. Durable per-step receipts and richer orchestration metrics are separate follow-ups.
 
