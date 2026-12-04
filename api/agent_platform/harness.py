@@ -402,6 +402,8 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             raise ValueError("Durable workflow tools disabled")
         from .workflow_chains import discovery_tool
         workflow_tools.append(discovery_tool([*search_tools,*native_computer_tools,*artifact_tools]))
+        prompt += "\nUse inspect_workflow and list_owned_workflows to inspect actual persisted workflow state when available. Never infer scheduling from prose."
+    if any(getattr(t,"name","")=="schedule_workflow" for t in workflow_tools):
         prompt += ("\nWhen the user explicitly requests later or staged work, use schedule_workflow "
                    "to create a finite plan with clear objectives and earlier dependencies. "
                    "Prefer deterministic tool_chain phases for known executable procedures. "
@@ -414,6 +416,8 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
                    "Pass artifacts or workspace snapshots through declared dependencies, not implicit chat memory. "
                    "Use a separate verification phase for complex deliverables when useful. "
                    "Independent phases still execute in stored order; do not promise parallel execution. "
+                   "Use wait_after_previous_minutes for explicitly requested delays between committed phases; use an offset-bearing start_at for a calendar time. "
+                   "Persist intermediate inputs as named artifacts and bind those artifacts to later phases. "
                    "Each phase needs a concrete published artifact or a genuinely specified exact answer. "
                    "Declare actual input workspace paths for verification; do not substitute unrelated research. "
                    "Finish writing required origin files before scheduling; the scheduler captures that immutable snapshot. "
