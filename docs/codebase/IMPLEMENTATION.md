@@ -1,5 +1,10 @@
 # Implementation and execution flows
 
+## Parallel anonymous search pilot (2026-12-03)
+
+Set `DRAGONZPYDER_AGENT_SEARCH_PROVIDER=parallel` only for an authorized personal/test trial. The existing search tool uses a fixed anonymous Streamable HTTP endpoint, discovers and validates `web_search`, accepts JSON/SSE structured results, caps responses and duration, and retains direct source-grant reads. It sends only the search query, no authentication headers. No fallback on provider error, no paid API key. Roll back by restoring `ollama` (existing credentials required). No general MCP access is enabled. Live acceptance and suitability for commercial/multi-user traffic are not established.
+
+
 ## 2026-12-03 — Ollama search cutover
 
 The canonical agent search entrypoints prefer Ollama when server credentials are configured. Fixed REST search, bounded response, candidate screening and existing source reads are separate stages. Secondary credentials are tried only on definitive HTTP 401; HTTP 429 and other errors stop that search without legacy fallback. No inference-model dependency. Old explicit staging monitor provider contracts remain callable until migration; live provider verification and worker credential wiring are separate from source CI.
