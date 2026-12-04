@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-03 — Native workflow discovery in ordinary Personal chat
+
+- `api/agent_platform/first_party_chat.py`: authenticated text turns with request identity can discover/list/inspect owned workflows without a UI consent switch. Expose scheduling/cancellation only for a direct current-user instruction or legacy explicit grant; ordinary turns reserve no durable parent budget. New scheduling validates and admits the budget at dispatch. Unattended computer authority retains operator controls.
+- `api/agent_platform/native_workflows.py`: share owner-scoped workflow listing with the native tool; recheck session authority for list/inspect/cancel.
+- `api/agent_platform/harness.py`: describe only authorized workflow tools and acknowledge unsupported recurrence/events.
+- `web/frontend/src/PersonalTemplate.jsx`, `web/frontend/src/workspace-controller.js`: remove the per-message scheduled-work checkbox and legacy flag submission from normal chat.
+- `api/tests/test_native_harness_extensions.py`: regression coverage of conservative direct scheduling/cancellation intent. English authorization patterns are deliberately conservative; ambiguous/multilingual requests may require a direct clarification. Live web and Android scheduling and notification acceptance pending.
+
+
 ## 2026-11-30 — Timed native workflow triggers (phase 1)
 
 - `api/agent_platform/native_workflows.py`: Add offset-aware absolute starts (30-day horizon) and persistent inter-phase waits (up to seven days). Normalize the plan to UTC while preserving historical digests when new fields are absent. Guard early wakes before inference/compute, derive delayed phases from committed receipt timestamps, and dispatch through the existing Hatchet task with bounded maintenance-lease recovery. Keep owner authority, cancellation, budget and checkpoint fences. Return next timed wake in workflow detail; maintenance cleanup failure does not prevent due-workflow lease selection.
