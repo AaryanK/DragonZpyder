@@ -482,3 +482,73 @@ def test_undispatched_recovery_does_not_release_unknown_or_dispatched_holds():
             await admin.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
             await admin.close()
     asyncio.run(exercise())
+
+
+def test_warm_computer_lease_postgres_owner_conversation_session_and_atomic_claim():
+    from contextlib import asynccontextmanager
+    from datetime import datetime, timedelta, timezone
+    from agent_platform.computer import ComputerScope
+    from agent_platform.computer_admission import (
+        ComputerAdmission, ComputerAdmissionPolicy, WarmComputerPool,
+        reconcile_stale_allocations,
+    )
+    dsn = os.environ.get("DRAGONZPYDER_BUDGET_TEST_DSN")
+    if not dsn:
+        pytest.skip("PostgreSQL integration DSN required")
+    async def exercise():
+        owner = "warm-test-" + uuid4().hex
+        conversation = uuid4()
+        allocation = uuid4()
+        session_hash = "a" * 64
+        expiry = datetime.now(timezone.utc) + timedelta(minutes=7)
+        policy = ComputerAdmissionPolicy("0.01", "0.02", "0.10")
+        db = await asyncpg.connect(dsn)
+        @asynccontextmanager
+        async def factory():
+            conn = await asyncpg.connect(dsn)
+            try: yield conn
+            finally: await conn.close()
+        class Runner:
+            destroys = 0
+            async def destroy_authorized(self, sandbox_id, *, scope):
+                assert sandbox_id == "vm-warm-test"
+                assert scope == original.scope
+                self.destroys += 1
+                return {"destroyed":True}
+        runner = Runner()
+        try:
+            sql = Path(__file__).resolve().parents[1]/"agent_platform/migrations/20261126_computer_admission.sql"
+            await db.execute(sql.read_text())
+            await db.execute("""INSERT INTO dz_computer_allocations
+              (run_id,owner_id,client_session_id,held_usd,state,sandbox_id,dispatch_started)
+              VALUES($1,$2,$3,0.01,'active','vm-warm-test',true)""",
+              allocation, owner, str(allocation))
+            original = ComputerAdmission(factory,scope=ComputerScope("personal",owner,str(allocation)),
+                                         run_id=allocation,policy=policy)
+            def pool(who=owner, conv=conversation, session=session_hash):
+                return WarmComputerPool(factory,owner=who,conversation_id=conv,session_hash=session,policy=policy)
+            assert await pool().park(original,"vm-warm-test",expiry)
+            assert await pool(who=owner+"-other").claim() is None
+            assert await pool(conv=uuid4()).claim() is None
+            assert await pool(session="b"*64).claim() is None
+            a,b = await asyncio.gather(pool().claim(),pool().claim())
+            assert (a is None) != (b is None)
+            lease = a or b
+            assert lease.admission.run_id == allocation and lease.expires_at == expiry
+            assert not await pool().park(original,"vm-warm-test",expiry+timedelta(minutes=1))
+            await reconcile_stale_allocations(factory,runner,owner_id=owner,reclaim_idle=True)
+            assert runner.destroys == 0  # checked-out VM is not idle
+            assert await pool().park(original,"vm-warm-test",expiry)
+            await db.execute("UPDATE dz_computer_allocations SET warm_until=now()-interval '1 second' WHERE run_id=$1",allocation)
+            assert await pool().claim() is None
+            row = await db.fetchrow("SELECT state,held_usd,warm_hard_expires_at FROM dz_computer_allocations WHERE run_id=$1",allocation)
+            assert row["state"] == "active" and float(row["held_usd"]) == 0.01
+            assert row["warm_hard_expires_at"] == expiry
+            await reconcile_stale_allocations(factory,runner,owner_id=owner)
+            assert runner.destroys == 1
+            assert await db.fetchval("SELECT state FROM dz_computer_allocations WHERE run_id=$1",allocation) == "destroyed"
+        finally:
+            await db.execute("DELETE FROM dz_computer_allocations WHERE owner_id=$1",owner)
+            await db.close()
+    asyncio.run(exercise())
+

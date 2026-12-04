@@ -17,3 +17,11 @@ CREATE INDEX IF NOT EXISTS dz_computer_allocations_active
   ON dz_computer_allocations(state) WHERE state IN ('reserved','active','uncertain');
 -- NULL means a legacy/unknown dispatch outcome; only explicit FALSE is safely reclaimable.
 ALTER TABLE dz_computer_allocations ADD COLUMN IF NOT EXISTS dispatch_started boolean;
+
+-- Optional short-lived Personal browser conversation lease, not new authority.
+ALTER TABLE dz_computer_allocations
+  ADD COLUMN IF NOT EXISTS warm_conversation_id uuid,
+  ADD COLUMN IF NOT EXISTS warm_session_hash text,
+  ADD COLUMN IF NOT EXISTS warm_until timestamptz,
+  ADD COLUMN IF NOT EXISTS warm_hard_expires_at timestamptz;
+

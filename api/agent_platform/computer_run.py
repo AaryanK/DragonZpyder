@@ -7,7 +7,8 @@ No host shell, provider tokens, raw runtime IDs or network access are exposed.
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import datetime
 import json
 from pathlib import PurePosixPath
 from time import monotonic
@@ -67,7 +68,14 @@ class ComputerRun:
     A failed allocation can leave an orphan until provider TTL; no cleanup
     claim is made without a signed destroy receipt.
     """
-    def __init__(self, transport: ScopedComputerTransport, grant: ComputerRunGrant, *, admission=None, authorize=None, pre_reserved=False):
+    def __init__(self, transport: ScopedComputerTransport, grant: ComputerRunGrant, *, admission=None, authorize=None, pre_reserved=False, warm_pool=None):
+        if warm_pool is not None and (admission is None or not callable(authorize) or pre_reserved):
+            raise ValueError("Warm reuse requires fresh trusted Personal admission and authority")
+        self._warm_pool = warm_pool
+        self._warm_expires_at = None
+        self._warm_healthy = True
+        self.session_reused = False
+        self.session_retained = False
         self._transport = transport
         self._admission = admission
         self._authorize = authorize
@@ -91,6 +99,43 @@ class ComputerRun:
     @property
     def scope(self) -> ComputerScope:
         return self._grant.scope
+
+    @property
+    def warm_reuse_enabled(self):
+        return self._warm_pool is not None
+
+    def disable_warm_reuse(self):
+        # Trusted first-party binding, before any invocation.
+        if self._allocation_attempted:
+            raise RuntimeError("Cannot change warm policy after dispatch")
+        self._warm_pool = None
+
+    async def _claim_warm(self):
+        if self._warm_pool is None:
+            return
+        lease = await asyncio.wait_for(self._warm_pool.claim(), timeout=self._time_left())
+        if lease is None:
+            return
+        # Adopt the original signed scope and budget reservation, never a
+        # client/model-supplied ID. An ambiguous claim must not allocate again.
+        self._admission = lease.admission
+        self._grant = replace(self._grant, scope=lease.admission.scope)
+        self._sandbox_id = lease.sandbox_id
+        self._allocation_attempted = True
+        self._reservation_attempted = True
+        self._warm_expires_at = lease.expires_at
+        self._deadline = min(self._deadline, monotonic() + lease.seconds_left - 2)
+        status = await asyncio.wait_for(
+            self._transport.status(self._sandbox_id, scope=self.scope),
+            timeout=self._time_left())
+        if (status.get("id") != self._sandbox_id or status.get("state") != "active"
+                or status.get("expired") is not False
+                or status.get("private_network") is not False
+                or status.get("network_policy") != "off"
+                or datetime.fromisoformat(status["expires_at"]) != self._warm_expires_at):
+            raise RuntimeError("Warm sandbox scope or lifetime unconfirmed")
+        self.session_reused = True
+        log.info("DZ_COMPUTER_WARM_REUSED")
 
     def _time_left(self):
         remaining = self._deadline - monotonic()
@@ -170,6 +215,8 @@ class ComputerRun:
                 if self._authorize is not None:
                     await asyncio.wait_for(self._authorize(),timeout=self._time_left())
                 if self._sandbox_id is None:
+                    await self._claim_warm()
+                if self._sandbox_id is None:
                     if self._admission is not None and not self._pre_reserved:
                         await self._reserve_with_backpressure()
                     # Waiting for capacity must not carry stale authorization
@@ -185,13 +232,25 @@ class ComputerRun:
                             ttl_seconds=max(60, min(1800, self._grant.deadline_seconds + 120))),
                         timeout=remaining)
                     self._sandbox_id = allocated["id"]
+                    if self._warm_pool is not None:
+                        try:
+                            expiry = datetime.fromisoformat(allocated["expires_at"])
+                            if expiry.tzinfo is not None:
+                                self._warm_expires_at = expiry
+                        except (KeyError, TypeError, ValueError):
+                            pass  # No signed lifetime: use ordinary destruction.
                     if self._admission is not None:
                         await asyncio.wait_for(self._admission.allocated(self._sandbox_id),timeout=self._time_left())
                 if self._authorize is not None:
                     await asyncio.wait_for(self._authorize(),timeout=self._time_left())
-                return await asyncio.wait_for(self._transport.execute_authorized(
+                output = await asyncio.wait_for(self._transport.execute_authorized(
                     sandbox_id=self._sandbox_id, scope=self._grant.scope,
                     tool_id=tool_id, args=args), timeout=self._time_left())
+                if (not isinstance(output, dict) or output.get('ok') is not True
+                        or output.get('timed_out') is True
+                        or ('exit_code' in output and output['exit_code'] != 0)):
+                    self._warm_healthy = False
+                return output
             except ComputerAdmissionDenied as denied:
                 if denied.code == "duplicate_allocation":
                     self._reservation_attempted = False
@@ -218,11 +277,26 @@ class ComputerRun:
                 self._blocked = True
                 raise
 
-    async def close(self) -> bool:
+    async def close(self, *, keep_warm=False) -> bool:
         async with self._lock:
             if self._closed:
                 return self.cleanup_confirmed is True
             self._closed = True
+            if (keep_warm and self._warm_pool is not None and self._warm_healthy
+                    and not self._blocked and self._sandbox_id is not None
+                    and self._warm_expires_at is not None):
+                try:
+                    await asyncio.wait_for(self._authorize(), timeout=5)
+                    if await asyncio.wait_for(self._warm_pool.park(
+                            self._admission, self._sandbox_id, self._warm_expires_at), timeout=5):
+                        self.session_retained = True
+                        log.info("DZ_COMPUTER_WARM_RETAINED")
+                        # Retained is NOT a confirmed destroy receipt. The
+                        # original allocation stays active with its full hold.
+                        return False
+                except Exception:
+                    log.warning("DZ_COMPUTER_WARM_PARK_UNCONFIRMED")
+                    # Ordinary scoped cleanup follows; no ambiguous reuse.
             if self._sandbox_id is None:
                 confirmed = not self._allocation_attempted or self._allocation_cleanup_confirmed
             else:

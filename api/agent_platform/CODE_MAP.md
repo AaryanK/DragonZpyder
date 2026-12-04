@@ -156,3 +156,5 @@ Native personal memory: `memory.py` provides exact, explicitly entered PostgreSQ
 The existing native workflow worker registers periodic sandbox maintenance; `computer_admission.py` provides bounded original-scope cleanup and configured provider headroom. No new queue or scheduler. Live qualification pending.
 
 Explicit durable computer phases reserve before inference and persist capacity-wait markers for Hatchet maintenance re-dispatch. The admission ledger marks provider dispatch before creation; old never-dispatched reservations are reclaimed without assuming unknown outcomes. See implementation flow and migration guides.
+
+Warm computer pilot: `computer_admission.py` owns short-lived browser-conversation leases and the existing hold; `computer_run.py` adopts the original signed scope only after atomic claim and live authorization; `first_party_chat.py` gates the pilot off by default. No additional scheduler or service. Tests and live acceptance pending.

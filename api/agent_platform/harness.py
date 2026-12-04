@@ -348,6 +348,11 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         from .computer_capabilities import enabled as rich_computer_context, ENVIRONMENT_CONTEXT
         if rich_computer_context():
             prompt += "\n" + ENVIRONMENT_CONTEXT + "\n"
+        if computer_run.warm_reuse_enabled:
+            prompt += ("\nThis authorized browser conversation may reuse a recent "
+                       "isolated computer workspace. It is not durable storage. Inspect "
+                       "actual files before relying on earlier outputs, never assume a VM "
+                       "survived, and publish deliverables for durable access.")
         from langchain.agents.middleware import wrap_model_call
         @wrap_model_call
         async def stop_blocked_computer_retries(request, handler):

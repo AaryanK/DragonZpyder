@@ -969,16 +969,31 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 or payload.request_id is None or not artifacts.enabled()):
             raise HTTPException(503,"Authorized isolated computer unavailable")
         from .computer import ScopedComputerTransport
-        from .computer_admission import admitted_run, ComputerAdmissionPolicy
+        from .computer_admission import admitted_run, ComputerAdmissionPolicy, WarmComputerPool
         from .computer_artifacts import ComputerArtifacts
         async def authorize_computer():
             if await _owner(request,changing=True) != user:
                 raise PermissionError("Computer authority revoked")
         try:
             policy = ComputerAdmissionPolicy.from_environment()
+            warm_pool = None
+            # Narrow pilot: same authenticated browser conversation; no
+            # selected attachments/accounts, voice or durable authority.
+            if (os.getenv("DRAGONZPYDER_COMPUTER_WARM_REUSE_ENABLED") == "1"
+                    and authority is None and payload.interaction_modality == "text"
+                    and not payload.attachment_ids and not payload.mcp_connection_ids
+                    and not payload.allow_durable):
+                from .native_workflows import session_reference
+                try:
+                    warm_pool = WarmComputerPool(_conversation_db, owner=user,
+                        conversation_id=conversation_id, session_hash=session_reference(request),
+                        policy=policy)
+                except (PermissionError, ValueError, RuntimeError):
+                    pass
             computer_run=admitted_run(db_factory=_conversation_db,owner=user,
                 run_id=payload.request_id,policy=policy,
                 transport=ScopedComputerTransport.from_environment(),authorize=authorize_computer,
+                **({"warm_pool":warm_pool} if warm_pool is not None else {}),
                 deadline_seconds=360 if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else 180)
             computer_artifacts=ComputerArtifacts(run=computer_run,db_factory=_conversation_db,
                 owner=user,run_id=artifact_run,allowed_ids=payload.attachment_ids)
@@ -1040,6 +1055,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         from .inference_telemetry import origin_context, modality_context
         origin_token=origin_context.set((user,artifact_run,None))
         modality_token=modality_context.set(payload.interaction_modality)
+        keep_warm = False
         try:
             from .adaptive_routing import routed_model
             from .run_telemetry import RunTelemetry
@@ -1078,6 +1094,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         if await _owner(request,changing=True)!=user:
                             raise PermissionError("Memory authority revoked")
                     memory_tools=native_memory_tools(owner=user,db_factory=_conversation_db,authorize=authorize_memory)
+            if computer_run is not None and memory_tools and getattr(computer_run, 'warm_reuse_enabled', False):
+                computer_run.disable_warm_reuse()
             agent = build_agent(
                 selected_model, runtime._checkpointer,
                 **({"parent_job_id":str(origin_budget[0])} if origin_budget else {}),
@@ -1118,12 +1136,16 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 """UPDATE dz_first_party_conversations SET updated_at=now()
                    WHERE id=$1 AND owner_id=$2""", conversation_id, user,
             )
+            keep_warm = report.get("status") == "completed" and not report.get("failed_tool_names")
         finally:
             modality_context.reset(modality_token)
             origin_context.reset(origin_token)
             try:
                 if computer_run is not None:
-                    await computer_run.close()
+                    if keep_warm and getattr(computer_run, 'warm_reuse_enabled', False):
+                        await computer_run.close(keep_warm=True)
+                    else:
+                        await computer_run.close()
             finally:
                 await db.execute("SELECT pg_advisory_unlock(hashtextextended($1, 0))", lock_key)
     # For a dispatched scheduling request, only persisted owner-scoped state can
@@ -1240,6 +1262,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         "research_evidence": research,
         "workflow":workflow,
         "computer_cleanup_confirmed": computer_run.cleanup_confirmed if computer_run else None,
+        "computer_session_reused": getattr(computer_run, 'session_reused', False),
+        "computer_session_retained": getattr(computer_run, 'session_retained', False),
         "computer_failure_code": computer_run.failure_code if computer_run else None,
         "computer_bootstrap_exit_code": computer_run.bootstrap_exit_code if computer_run else None,
         "conversation_id": str(conversation_id),
