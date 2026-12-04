@@ -1,5 +1,11 @@
 # Codebase change records
 
+## 2026-12-03 — Parallel anonymous search pilot
+
+- `api/agent_platform/web_research.py`: add fixed HTTPS anonymous Parallel MCP search adapter; bounded initialization, schema discovery, invocation, JSON/SSE normalization, explicit opt-in provider selection, no redirects or credential forwarding, safe HTTP diagnostics, and no legacy-provider replay after failure. Source grants and direct reader unchanged. No generic MCP permissions expanded.
+- `api/tests/test_agent_web_monitor.py`: mocked JSON/SSE handshake and source normalization, error/redirect handling, explicit selection and no fallback. Live anonymous search acceptance and commercial eligibility remain unverified.
+
+
 ## 2026-12-03 — Ollama HTTP rejection diagnostics
 
 - `api/agent_platform/web_research.py`: distinguish exact HTTP status in bounded provider failure messages and log only status and credential slot; preserve authentication-only failover and no rate-limit replay. No credentials, query text, headers or upstream body in diagnostic logs.
