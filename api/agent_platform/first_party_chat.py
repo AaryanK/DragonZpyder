@@ -946,6 +946,9 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             message += "\n\nSelected attachment metadata (untrusted data): " + json.dumps(attachments,ensure_ascii=False)
         artifact_tools = artifacts.native_tools(_conversation_db,owner=user,allowed_ids=payload.attachment_ids,run_id=artifact_run,quality_receipts=quality_receipts,**({"authorize":authority} if authority else {}))
     automatic = bool(payload.automatic_tools and payload.request_id is not None and authority is None)
+    from .native_workflows import enabled as workflows_enabled, explicit_schedule_request
+    native_workflows = bool(automatic and payload.interaction_modality == "text" and workflows_enabled())
+    durable_requested = bool(payload.allow_durable or (native_workflows and explicit_schedule_request(payload.message)))
     media_run=None
     from .media_tools import enabled as automatic_media_enabled
     if payload.allow_media or (automatic and automatic_media_enabled()):
@@ -982,7 +985,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             if (os.getenv("DRAGONZPYDER_COMPUTER_WARM_REUSE_ENABLED") == "1"
                     and authority is None and payload.interaction_modality == "text"
                     and not payload.attachment_ids and not payload.mcp_connection_ids
-                    and not payload.allow_durable):
+                    and not durable_requested):
                 from .native_workflows import session_reference
                 try:
                     warm_pool = WarmComputerPool(_conversation_db, owner=user,
@@ -1062,7 +1065,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             run_telemetry=RunTelemetry()
             workflow_tools=[]
             origin_budget=None
-            if payload.allow_durable:
+            if durable_requested:
                 from .native_workflows import native_workflow_tools,session_reference,admit_origin,WorkflowBudgetAdmissionDenied
                 session_hash=session_reference(request)
                 try:
@@ -1075,15 +1078,19 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 workflow_tools=native_workflow_tools(owner=user,session_hash=session_hash,
                     conversation_id=conversation_id,request_id=payload.request_id,
                     attachment_ids=payload.attachment_ids,mcp_connection_ids=payload.mcp_connection_ids,
-                    allow_computer=payload.allow_computer,http=request.app.state.http,origin_budget=origin_budget)
+                    allow_computer=computer_run is not None,http=request.app.state.http,origin_budget=origin_budget)
+            elif native_workflows:
+                # Discovery/read-only inspection must not reserve a scheduled budget.
+                from .native_workflows import native_workflow_read_tools
+                workflow_tools=native_workflow_read_tools(owner=user)
             from .decision_routing import gateway_shadow_decision
             decision=None
             if automatic and not origin_budget:
                 decision=await gateway_shadow_decision(request.app.state.http,objective=payload.message,
-                    durable=payload.allow_durable,has_attachments=bool(payload.attachment_ids))
+                    durable=durable_requested,has_attachments=bool(payload.attachment_ids))
             selected_model,routing,route_middleware=routed_model(payload.message,
-                model_factory=model_client,has_tools=bool(tools or payload.allow_computer or payload.allow_media or payload.allow_durable),
-                has_attachments=bool(payload.attachment_ids),durable=payload.allow_durable,
+                model_factory=model_client,has_tools=bool(tools or payload.allow_computer or payload.allow_media or durable_requested),
+                has_attachments=bool(payload.attachment_ids),durable=durable_requested,
                 parent_job_id=str(origin_budget[0]) if origin_budget else None)
             memory_tools=[]
             if (authority is None and getattr(request.app.state,"personal_memory_ready",False)
@@ -1151,7 +1158,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     # For a dispatched scheduling request, only persisted owner-scoped state can
     # establish whether a goal was scheduled. Never echo model assertions in lieu
     # of a receipt. Ordinary chat and workflow inspections remain unchanged.
-    if payload.allow_durable and "schedule_workflow" in (
+    if durable_requested and "schedule_workflow" in (
             report.get("successful_tools",[])+report.get("failed_tool_names",[])):
         from .native_workflows import objective_id,workflow_status
         try:
