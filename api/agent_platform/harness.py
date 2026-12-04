@@ -400,26 +400,33 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
     if workflow_tools:
         if os.getenv("DRAGONZPYDER_NATIVE_DURABLE_WORKFLOWS_ENABLED")!="1":
             raise ValueError("Durable workflow tools disabled")
-        from .workflow_chains import discovery_tool
-        workflow_tools.append(discovery_tool([*search_tools,*native_computer_tools,*artifact_tools]))
-        prompt += ("\nWhen the user explicitly requests later or staged work, use schedule_workflow "
-                   "to create a finite plan with clear objectives and earlier dependencies. "
-                   "Prefer deterministic tool_chain phases for known executable procedures. "
-                   "Discover actual tools and schemas using discover_workflow_tools; bind actual earlier outputs "
-                   "to subsequent inputs by reference, use boolean conditions and assertions, and stop on uncertain effects. "
-                   "Use a fresh scoped agent phase only where interpretation, generation, or adaptation is needed. "
-                   "Each agent phase has its own checkpoint. "
-                   "Compose a self-contained phase prompt: task or specialist role, relevant context, "
-                   "actual dependency inputs, required operations, exact deliverables and acceptance evidence. "
-                   "Pass artifacts or workspace snapshots through declared dependencies, not implicit chat memory. "
-                   "Use a separate verification phase for complex deliverables when useful. "
-                   "Independent phases still execute in stored order; do not promise parallel execution. "
-                   "Each phase needs a concrete published artifact or a genuinely specified exact answer. "
-                   "Declare actual input workspace paths for verification; do not substitute unrelated research. "
-                   "Finish writing required origin files before scheduling; the scheduler captures that immutable snapshot. "
-                   "It runs through Hatchet and this same harness. A schedule receipt is not completion; "
-                   "inspect_workflow reads actual phase receipts, stop_workflow requests cancellation. "
-                   "A pre-dispatch plan rejection allows one corrected attempt; uncertain dispatch or admission failure must not be replayed.")
+        names={t.name for t in workflow_tools}
+        prompt += ("\nNative workflows are available through authorized tools. Use list_workflows and inspect_workflow for actual owned state when available. Never invent a workflow ID, status or receipt.")
+        if "stop_workflow" in names:
+            prompt += ("\nUse stop_workflow only for the explicitly requested cancellation of a specific owned workflow.")
+        if "schedule_workflow" not in names:
+            prompt += ("\nIf the user wants to schedule work but scheduling is not authorized on this turn, request a clear direct scheduling instruction in chat, not a settings toggle. Do not promise future execution.")
+        else:
+            from .workflow_chains import discovery_tool
+            workflow_tools.append(discovery_tool([*search_tools,*native_computer_tools,*artifact_tools]))
+            prompt += ("\nWhen the user explicitly requests later or staged work, use schedule_workflow "
+                       "to create a finite plan with clear objectives and earlier dependencies. Use timed phase waits rather than sleeping. Recurring/event subscriptions are not supported by this finite scheduler; do not misrepresent them as recurring. "
+                       "Prefer deterministic tool_chain phases for known executable procedures. "
+                       "Discover actual tools and schemas using discover_workflow_tools; bind actual earlier outputs "
+                       "to subsequent inputs by reference, use boolean conditions and assertions, and stop on uncertain effects. "
+                       "Use a fresh scoped agent phase only where interpretation, generation, or adaptation is needed. "
+                       "Each agent phase has its own checkpoint. "
+                       "Compose a self-contained phase prompt: task or specialist role, relevant context, "
+                       "actual dependency inputs, required operations, exact deliverables and acceptance evidence. "
+                       "Pass artifacts or workspace snapshots through declared dependencies, not implicit chat memory. "
+                       "Use a separate verification phase for complex deliverables when useful. "
+                       "Independent phases still execute in stored order; do not promise parallel execution. "
+                       "Each phase needs a concrete published artifact or a genuinely specified exact answer. "
+                       "Declare actual input workspace paths for verification; do not substitute unrelated research. "
+                       "Finish writing required origin files before scheduling; the scheduler captures that immutable snapshot. "
+                       "It runs through Hatchet and this same harness. A schedule receipt is not completion; "
+                       "inspect_workflow reads actual phase receipts, stop_workflow requests cancellation. "
+                       "A pre-dispatch plan rejection allows one corrected attempt; uncertain dispatch or admission failure must not be replayed.")
     memory_tools=list(memory_tools or [])
     if memory_tools:
         if product_surface!="dragonzpyder" or any(getattr(t,"name","")!="memory_search" for t in memory_tools):
