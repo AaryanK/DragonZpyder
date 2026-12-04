@@ -41,6 +41,47 @@ CONTRACTS = {
 }
 MAX_RESULT_BYTES = 64000
 
+# The addressable step result is an executor envelope, not the raw tool output.
+# Unknown provider payloads stay open rather than inventing output schemas.
+PURE_RESULT_PROPERTIES = {
+    "workflow_clock": {"utc": {"type": "string"}},
+    "workflow_value": {"value": {}},
+    "workflow_compare": {"value": {"type": "boolean"}},
+    "workflow_sum": {"value": {"type": "number"}},
+    "workflow_assert": {"value": {"type": "boolean", "const": True}},
+}
+STEP_ENVELOPE_FIELDS = frozenset({"ok", "result", "skipped", "error"})
+REFERENCE_HELP = (
+    'Step paths address the execution envelope: {"ok":true,"result":<tool output>}. '
+    'Use ["result","value"] for workflow_value, workflow_sum, workflow_compare '
+    'and workflow_assert; ["ok"] checks success. Skipped steps have '
+    '{"ok":false,"skipped":true}; known continued failures have '
+    '{"ok":false,"error":"tool_failed"}. Guard conditional references.'
+)
+
+
+def step_output_schema(tool_name):
+    properties = PURE_RESULT_PROPERTIES.get(tool_name)
+    raw = {"type": "object"} if properties is None else {
+        "type": "object", "properties": properties,
+        "required": list(properties), "additionalProperties": False,
+    }
+    return {"oneOf": [
+        {"type": "object", "properties": {"ok": {"const": True}, "result": raw},
+         "required": ["ok", "result"], "additionalProperties": False},
+        {"type": "object", "properties": {"ok": {"const": False}, "skipped": {"const": True}},
+         "required": ["ok", "skipped"], "additionalProperties": False},
+        {"type": "object", "properties": {"ok": {"const": False}, "error": {"type": "string"}},
+         "required": ["ok", "error"], "additionalProperties": False},
+    ]}
+
+
+def reference_examples(tool_name):
+    paths = {"success": ["ok"], "raw_output": ["result"]}
+    for key in PURE_RESULT_PROPERTIES.get(tool_name, {}):
+        paths[key] = ["result", key]
+    return paths
+
 class ChainRef(BaseModel):
     model_config = ConfigDict(extra="forbid")
     source: str = Field(pattern=r"^(?:origin|phase:[a-z][a-z0-9_]{0,39}|[a-z][a-z0-9_]{0,39})$")
@@ -75,8 +116,44 @@ def packed(value):
         raise ChainFailure("chain_result_bound")
     return raw
 
+def validate_step_reference(ref, previous_steps, *, require_boolean=False):
+    """Reject provably invalid paths; unknown payloads are checked at runtime."""
+    if ref.source not in previous_steps:
+        return
+    tool_name = previous_steps[ref.source]
+    path = ref.path
+    if not path:
+        if require_boolean:
+            raise ChainRejected("chain_condition_not_boolean")
+        return
+    first = path[0]
+    if first not in STEP_ENVELOPE_FIELDS:
+        raise ChainRejected("chain_reference_path_invalid")
+    if first != "result":
+        if len(path) != 1:
+            raise ChainRejected("chain_reference_path_invalid")
+        if require_boolean and first == "error":
+            raise ChainRejected("chain_condition_not_boolean")
+        return
+    properties = PURE_RESULT_PROPERTIES.get(tool_name)
+    if len(path) == 1:
+        if require_boolean:
+            raise ChainRejected("chain_condition_not_boolean")
+        return
+    if properties is None:
+        return
+    if not isinstance(path[1], str) or path[1] not in properties:
+        raise ChainRejected("chain_reference_path_invalid")
+    kind = properties[path[1]].get("type")
+    if kind and len(path) > 2:
+        raise ChainRejected("chain_reference_path_invalid")
+    if require_boolean and kind and kind != "boolean":
+        raise ChainRejected("chain_condition_not_boolean")
+
+
 def validate_chain(chain: ToolChain, *, dependencies, allow_computer, available=None):
     seen={"origin",*("phase:"+name for name in dependencies)}
+    previous_steps={}
     for step in chain.steps:
         if step.id in seen or step.tool not in CONTRACTS or (available is not None and step.tool not in available):
             raise ChainRejected("chain_tool_or_id_unavailable")
@@ -90,9 +167,12 @@ def validate_chain(chain: ToolChain, *, dependencies, allow_computer, available=
         for ref in [*step.bindings.values(),*([step.when] if step.when else [])]:
             if ref.source not in seen:
                 raise ChainRejected("chain_reference_not_ready")
+            validate_step_reference(ref, previous_steps, require_boolean=ref is step.when)
         seen.add(step.id)
+        previous_steps[step.id]=step.tool
     if chain.result.source not in seen:
         raise ChainRejected("chain_result_not_ready")
+    validate_step_reference(chain.result, previous_steps)
     try:
         packed(chain.model_dump(mode="json"))
     except ChainFailure as exc:
@@ -164,9 +244,11 @@ def discovery_tool(tools):
             if q and not any(word in (name+" "+t.description+" "+output).casefold() for word in q.split()):
                 continue
             matches.append({"name":name,"description":t.description,"input_schema":t.args_schema.model_json_schema(),
-                            "output_contract":output,"effect":risk,"bindable_arguments":list(bindings),
+                            "output_contract":output,"output_schema":step_output_schema(name),
+                            "reference_examples":reference_examples(name),
+                            "effect":risk,"bindable_arguments":list(bindings),
                             "on_error":["stop","continue"] if risk in {"pure","read"} else ["stop"]})
-        return {"tools":matches,"agent_phase":"Omit tool_chain to invoke the canonical scoped agent.",
+        return {"tools":matches,"reference_contract":REFERENCE_HELP,"agent_phase":"Omit tool_chain to invoke the canonical scoped agent.",
                 "wait":"Hatchet schedules the initial wake; in-chain durable waits are not implemented."}
     return discover_workflow_tools
 
