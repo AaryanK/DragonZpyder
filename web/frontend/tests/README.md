@@ -23,3 +23,5 @@ V4 secondary navigation regression checks use embedded region or legacy dialog a
 V4 secondary pages: Memory, Approvals and Customize use existing authorized operations; settings uses responsive card layout. Personal project folders are owner-scoped, additive PostgreSQL storage with authenticated CRUD and assignment; folder deletion preserves conversations; no folder-based execution authority. CI and production checks pending.
 
 V4 canonical shell regression covers the four-card welcome, current navigation item and explicit V3 rollback. Existing mobile scroll and offline-disabled assertions recognize either welcome variant. Integrated execution and visual comparisons pending.
+
+The project fixture also exercises V4 sidebar navigation and verifies a draft survives opening the Tasks workspace from the composer. No paid inference or actual scheduling occurs.
