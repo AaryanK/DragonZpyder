@@ -517,6 +517,7 @@ const server = http.createServer(async (req, res) => {
       service: "dragonzpyder-sandbox-runner",
       protocol: "scoped-v2",
       computer_runtime: true,
+      legacy_vm_create_enabled: process.env.DRAGONZPYDER_RUNNER_VM_CREATE_ENABLED === "1",
       isolation: "railway-sandbox",
       private_network_default: false,
       replay_protection: true,
@@ -532,7 +533,14 @@ const server = http.createServer(async (req, res) => {
     await authenticate(req, pathname, raw);
     res.dzNonce = String(req.headers["x-operly-nonce"]).trim();
     const payload = parseJson(raw);
-    if (pathname === "/v2/computer/sessions" && req.method === "POST") return sendJson(res, 201, await coordinatedCreate(payload));
+    if (pathname === "/v2/computer/sessions" && req.method === "POST") {
+      // Legacy VM retirement: new allocations explicitly disabled by default.
+      // Keep signed status/destruction/reconciliation available for old holds.
+      if (process.env.DRAGONZPYDER_RUNNER_VM_CREATE_ENABLED !== "1") {
+        return sendJson(res,503,{detail:"Legacy VM allocations retired",allocation_cleanup_confirmed:true});
+      }
+      return sendJson(res,201,await coordinatedCreate(payload));
+    }
     // Signed internal-only readback; no VM access or destructive action.
     // Only a known ledger ID may be submitted by the API reconciliation path.
     if (pathname === "/v2/computer/reconcile-absence" && req.method === "POST") {
@@ -575,5 +583,5 @@ if (coordination) {
 } else { console.warn("Runner uses process-local coordination: keep exactly one replica"); }
 server.listen(PORT, "0.0.0.0", () => {
   console.log(`DragonZpyder Sandbox Runner listening on :${PORT}`);
-  void ensureComputerTemplateWarm().catch(() => {});
+  if (process.env.DRAGONZPYDER_RUNNER_VM_CREATE_ENABLED === "1") void ensureComputerTemplateWarm().catch(() => {});
 });
