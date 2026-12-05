@@ -172,3 +172,59 @@ def test_discord_browser_uses_same_origin_callback_and_isolated_cookie(monkeypat
         replay = c.get(path, follow_redirects=False)
         assert replay.status_code == 303 and replay.headers["location"].startswith("/login?")
         assert "__Host-dz_identity=" not in replay.headers["set-cookie"]
+
+
+@pytest.mark.parametrize("linked,enabled,route,collision,expected,created", [
+    (True, False, "continue", False, 200, False),
+    (True, True, "continue", False, 200, False),
+    (False, True, "continue", False, 200, True),
+    (False, False, "continue", False, 401, False),
+    (False, True, "complete", False, 401, False),
+    (False, True, "continue", True, 401, True),
+])
+def test_google_continue_preserves_login_and_gates_creation(monkeypatch, linked, enabled, route, collision, expected, created):
+    monkeypatch.setenv("DRAGONZPYDER_IDENTITY_HTTP_ENABLED", "1")
+    monkeypatch.setenv("DRAGONZPYDER_NATIVE_GOOGLE_SIGNUP_ENABLED", "1" if enabled else "0")
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", "staging")
+    monkeypatch.setenv("DRAGONZPYDER_IDENTITY_ISSUER", ISSUER)
+    monkeypatch.setenv("DRAGONZPYDER_IDENTITY_GOOGLE_CLIENT_ID", "verified-client")
+    calls = []
+    @asynccontextmanager
+    async def fake_db():
+        yield object()
+    async def start(conn, *, provider):
+        return ProviderChallenge(provider, "s" * 48, "b" * 48, "google-nonce")
+    async def consume(conn, *, provider, state, binding):
+        assert state == "s" * 48 and binding == "b" * 48
+        return ProviderChallenge(provider, state, binding, "google-nonce")
+    def verify(token, *, expected_nonce):
+        assert token == "test-token" and expected_nonce == "google-nonce"
+        return ProviderProof("google", "verified-sub", "verified@example.test")
+    async def find(conn, proof):
+        if not linked:
+            raise ProviderProofDenied("No active provider link")
+        return "existing-sub"
+    async def register(conn, proof):
+        calls.append("create")
+        if collision:
+            raise ProviderProofDenied("Identity collision")
+        return "new-sub"
+    async def session(conn, *, authenticated_subject):
+        calls.append("session")
+        assert authenticated_subject == ("existing-sub" if linked else "new-sub")
+        return BrowserSession("opaque-session", "opaque-csrf", datetime.now(timezone.utc) + timedelta(days=7))
+    for name, value in (("_identity_db", fake_db), ("create_provider_challenge", start),
+                        ("consume_provider_challenge", consume), ("verify_google_identity_token", verify),
+                        ("find_login_account", find), ("register_native_google_account", register),
+                        ("create_browser_session", session)):
+        monkeypatch.setattr(p, name, value)
+    with TestClient(app, base_url=ISSUER) as c:
+        first = c.post("/identity/v1/provider/google/start", headers={"Origin": ISSUER})
+        assert first.json()["signup_enabled"] is enabled
+        result = c.post("/identity/v1/provider/google/" + route,
+                        json={"state": "s" * 48, "credential": "test-token"},
+                        headers={"Origin": ISSUER})
+        assert result.status_code == expected
+        assert ("create" in calls) is created
+        assert ("session" in calls) is (expected == 200)
+        assert ("__Host-dz_identity=" in result.headers.get("set-cookie", "")) is (expected == 200)
