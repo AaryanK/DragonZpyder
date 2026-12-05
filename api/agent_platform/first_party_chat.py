@@ -1319,7 +1319,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         workflow=None
         if event_subscription["state"]=="draft":
             sid=event_subscription["subscription_id"]
-            summary={k:event_subscription[k] for k in ("event_type","filters","objective","phases","authorization")}
+            summary={k:event_subscription[k] for k in ("event_type","filters","objective","phases","include_event_file","authorization")}
             report["answer"]="Event workflow draft (not active): "+sid+"\n\n"+json.dumps(summary,ensure_ascii=False,indent=2)+"\n\nTo activate this exact one-shot draft, send: confirm event workflow "+sid
         elif confirmed_id and event_subscription["state"] in ("active","claimed","scheduled"):
             report["answer"]="Event subscription confirmed. ID: "+str(confirmed_id)+". State: "+event_subscription["state"]+". Expires: "+event_subscription["expires_at"]+" or when the original session expires. Execution is not yet confirmed."
