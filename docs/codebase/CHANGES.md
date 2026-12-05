@@ -1,5 +1,21 @@
 # Codebase change records
 
+## 2026-12-05 — Exact user-approved MCP actions
+
+- `api/agent_platform/mcp_actions.py`: Inert encrypted action drafts, exact payload/policy/schema/description digests, short expiry, owner limits, atomic one-shot claim, live authorization and broker dispatch. A timeout or interrupted invocation is uncertain, never automatically replayed.
+- `api/agent_platform/mcp_connections.py`: Separate modern provider action allowlist, required OAuth scopes rechecked before and after token refresh; existing read/scheduled grants cannot access write actions. Operly-specific authority unchanged.
+- `api/agent_platform/mcp_managed_catalog.py`: Interactive selected-account-only action discovery/description/draft tools using existing quotas; no model approval or dispatch tool, no unattended mutations.
+- `api/agent_platform/mcp_connection_http.py`: Authenticated owner-scoped review, CSRF-checked explicit approve/cancel, private no-store responses.
+- `api/agent_platform/harness.py`: Explicit action draft guidance, no inferred approval or mutation completion.
+- `api/agent_platform/migrations/20261205_mcp_action_approvals.sql`: Additive manual migration on dedicated OAuth credential database; no worker credential access.
+- `web/frontend/src/NativeMcpCenter.jsx`: Pending actions review with exact arguments, account and required scopes; approve once/reject, disable stale approval on ambiguous response.
+- `api/tests/test_mcp_actions.py`: Offline policy/digest/tool-boundary and isolated PostgreSQL concurrent claim, cancel and ambiguity tests.
+- `api/tests/test_mcp_connections.py`: Recheck exact live owner, scope, revocation and read/action separation.
+- `.github/workflows/mcp-connections.yml`: Run action tests both offline and against isolated PostgreSQL.
+- `api/agent_platform/MCP_HOST_ARCHITECTURE.md`: Document action gate and continuation milestones.
+
+This is an interactive one-shot action foundation only. Requires manual schema migration, modern SDK deployment and actual egress enforcement, reviewed provider policy, OAuth consent and the separate `DRAGONZPYDER_MCP_APPROVED_ACTIONS_ENABLED=1` gate. No production activation or provider registrations. No automatic approval, workflow continuation, indefinite grants, or verified business effect. Retention/cleanup and recovery reconciliation remain pending. Android approval UI and real-provider acceptance are not implemented by this increment.
+
 ## 2026-12-05 — Immediate wake for already-fired native triggers
 
 - `api/agent_platform/native_workflows.py`: Add an internal trigger-fired dispatch path that commits active state and recovery due time after budget admission, then submits the existing Hatchet task without a second timer; preserve explicit timing, phase waits and stale-active maintenance recovery. Never overwrite a claimed or completed phase on ambiguous submission.
