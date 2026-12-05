@@ -12,9 +12,9 @@ const text=v=>typeof v==="string"&&v.length<=1024;
 const escapeControls=v=>String(v).replace(/[\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f]/g,ch=>"\\u"+ch.charCodeAt(0).toString(16).padStart(4,"0"));
 const validQuestion=q=>{
   const schema=q?.schema,props=schema?.properties;
-  if(!object(q)||!Number.isInteger(q.round)||q.round<1||!text(q.message)||!object(schema)||schema.type!=="object"||schema.additionalProperties!==false||!object(props)||!Array.isArray(schema.required))return false;
+  if(!object(q)||!Number.isInteger(q.round)||q.round<1||q.round>3||!text(q.message)||!object(schema)||schema.type!=="object"||schema.additionalProperties!==false||!object(props)||!Array.isArray(schema.required))return false;
   const entries=Object.entries(props);
-  if(!entries.length||entries.length>20||!schema.required.every(k=>typeof k==="string"&&Object.hasOwn(props,k)))return false;
+  if(!entries.length||entries.length>8||!schema.required.every(k=>typeof k==="string"&&Object.hasOwn(props,k)))return false;
   return entries.every(([name,v])=>/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(name)&&object(v)&&(!Object.hasOwn(v,"title")||text(v.title))&&(!Object.hasOwn(v,"description")||text(v.description))&&(
     v.type==="boolean"||v.type==="integer"&&Number.isInteger(v.minimum)&&Number.isInteger(v.maximum)&&v.minimum>=-1000000&&v.maximum<=1000000&&v.minimum<=v.maximum||
     v.type==="string"&&Array.isArray(v.enum)&&v.enum.length>=1&&v.enum.length<=20&&v.enum.every(text)&&new Set(v.enum).size===v.enum.length
