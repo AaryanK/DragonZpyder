@@ -200,3 +200,5 @@ Native text guidance also describes version-3 reply widgets for necessary struct
 Native text guidance describes version-4 live_records for actual account record panels. Only the frontend fixed read-only source catalog and explicit user Load action retrieve records; no generated endpoint, arbitrary MCP invocation or authority. Existing native tool and approval paths remain authoritative.
 
 First-party chat history now projects widget_request_id from the unique exact owner-scoped completed request receipt, independently of research source evidence. This is presentation identity only; no permission or mutation authority.
+
+Native text harness can select a top-level version-5 action_review panel only to surface existing account-wide exact MCP approvals/provider questions. The model cannot supply approval authority or action arguments in UI schemas; the shared native reviewer uses existing backend owner/digest/CSRF/live authorization checks.
