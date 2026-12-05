@@ -175,7 +175,8 @@ def main():
         code, data = call_helper(["--offline-probe"], 25)
         if code or data.strip() != b"DZ_OFFLINE_KERNEL_PROBE_PASS":
             raise RuntimeError("Offline helper qualification failed")
-        print(json.dumps({"probe": True, "pid": 1, "uid": os.getuid(), "cleanup": True}))
+        print(json.dumps({"probe": True, "pid": 1, "uid": os.getuid(), "cleanup": True,
+                          "namespaces": {n: os.readlink("/proc/self/ns/"+n) for n in ("pid","mnt","net","ipc","user","uts")}}))
         return
     if not isinstance(packet, dict) or set(packet) != {"tool", "arguments", "workspace"}:
         raise ValueError("Invalid namespace request")
