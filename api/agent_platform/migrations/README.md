@@ -1,5 +1,7 @@
 # api/agent_platform/migrations
 
+Manual MCP rollout: apply [action approvals](20261205_mcp_action_approvals.sql) to the **dedicated credential DB** only; apply [durable grants](20261205_mcp_durable_grants.sql) to the **personal conversation/workflow DB** only. Verify backups, schema and DML permissions before enabling corresponding features. No worker credential-DB access or role changes.
+
 SQL migrations for Personal goals/chat, request ledger, MCP and native voice/history. Manual scripts need separate authorization.
 
 Read [repository instructions](../../../AGENTS.md) and [codebase navigation](../../../CODEBASE.md). See the [implementation guide](../../../docs/codebase/IMPLEMENTATION.md) and [complete baseline file inventory](../../../docs/codebase/FILE_INDEX.md). This is a navigation note, not proof that a feature is enabled or deployed.
