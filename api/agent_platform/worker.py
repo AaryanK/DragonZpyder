@@ -59,6 +59,9 @@ def main() -> None:
         # its authenticated wake endpoint rechecks those gates on the API.
         if os.getenv("DRAGONZPYDER_NATIVE_CRON_ENABLED")=="1":
             workflows.append(make_cron_task(hatchet))
+        from .hatchet_library_events import enabled_flag,make_event_task
+        if enabled_flag():
+            workflows.append(make_event_task(hatchet))
     worker = hatchet.worker("dragonzpyder-agent-worker", slots=2, workflows=workflows)
     worker.start()
 

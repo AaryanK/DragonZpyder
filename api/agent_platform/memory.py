@@ -148,6 +148,9 @@ async def save_native_memory(db, *, owner, memory_id, content, consent, recall_i
             raise ValueError("Memory capacity reached; remove an existing memory first")
         row=await db.fetchrow("""INSERT INTO dz_personal_memory(owner_id,id,content,recall_in_chat)
             VALUES($1,$2,$3,$4) RETURNING *""",owner,memory_id,content,recall_in_chat)
+        from .hatchet_library_events import publish
+        from uuid import uuid4
+        await publish(db,owner=owner,event_type="memory.created",subject=memory_id,data={},occurrence=uuid4())
         return record(row)
 
 
@@ -158,7 +161,15 @@ async def list_native_memory(db, *, owner):
 
 
 async def delete_native_memory(db, *, owner, memory_id):
-    return await db.fetchval("DELETE FROM dz_personal_memory WHERE owner_id=$1 AND id=$2 RETURNING id",owner,memory_id) is not None
+    from .hatchet_library_events import ready as event_ready,publish
+    if not event_ready():
+        return await db.fetchval("DELETE FROM dz_personal_memory WHERE owner_id=$1 AND id=$2 RETURNING id",owner,memory_id) is not None
+    from uuid import uuid4
+    async with db.transaction():
+        deleted=await db.fetchval("DELETE FROM dz_personal_memory WHERE owner_id=$1 AND id=$2 RETURNING id",owner,memory_id)
+        if deleted is not None:
+            await publish(db,owner=owner,event_type="memory.deleted",subject=memory_id,data={},occurrence=uuid4())
+        return deleted is not None
 
 
 async def has_recall_memory(db, *, owner):

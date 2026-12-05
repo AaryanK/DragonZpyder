@@ -887,6 +887,11 @@ async def sandbox_maintenance(payload:SandboxMaintenanceInput,request:Request):
                 log.warning("DZ_SANDBOX_MAINTENANCE_UNAVAILABLE")
                 result={"cleanup_unconfirmed":True}
             result["wake_goal_ids"]=await claim_capacity_waiters(_conversation_db)
+            from .hatchet_library_events import flush_outbox
+            try:
+                result["library_events_sent"]=await asyncio.wait_for(flush_outbox(),timeout=15)
+            except Exception:
+                result["library_events_sent"]=0
             return result
         return await asyncio.wait_for(maintain(),timeout=90)
     except TimeoutError:
@@ -974,8 +979,16 @@ async def execute_phase(goal_id,app_state):
                         WHERE goal_id=$1 AND owner_id=$2 AND state IN ('active','inflight') AND NOT cancel_requested)""",goal_id,owner)
                 if not allowed:raise PermissionError("Workflow cancelled or blocked")
             async def stop(reason,state="blocked"):
-                await db.execute("""UPDATE dz_native_workflows SET state=$2,blocked_reason=$3,
-                    updated_at=now() WHERE goal_id=$1 AND state IN ('active','inflight')""",goal_id,state,reason)
+                from .hatchet_library_events import ready as event_ready,publish
+                if event_ready() and state in ("blocked","uncertain"):
+                    async with db.transaction():
+                        updated=await db.fetchval("""UPDATE dz_native_workflows SET state=$2,blocked_reason=$3,
+                            updated_at=now() WHERE goal_id=$1 AND state IN ('active','inflight') RETURNING goal_id""",goal_id,state,reason)
+                        if updated:
+                            await publish(db,owner=owner,event_type="workflow.failed",subject=goal_id,data={"state":state})
+                else:
+                    await db.execute("""UPDATE dz_native_workflows SET state=$2,blocked_reason=$3,
+                        updated_at=now() WHERE goal_id=$1 AND state IN ('active','inflight')""",goal_id,state,reason)
                 return {"goal_id":str(goal_id),"state":state,"reason":reason}
             try:
                 await authorize()
@@ -1259,6 +1272,9 @@ async def execute_phase(goal_id,app_state):
                         (goal_id,sequence,phase_id,report,report_sha256)
                         VALUES($1,$2,$3,$4::jsonb,$5)""",goal_id,seq,phase.id,
                         json.dumps(report,ensure_ascii=False),plan_digest(report))
+                    if terminal=="completed":
+                        from .hatchet_library_events import publish
+                        await publish(db,owner=owner,event_type="workflow.completed",subject=goal_id,data={})
                 return {"goal_id":str(goal_id),"state":terminal,"completed_phases":seq+1,
                         "acceptance_verified":terminal=="completed" and acceptance_verified
                             and all(as_json(item["report"]).get("acceptance_verified") is True for item in prior),

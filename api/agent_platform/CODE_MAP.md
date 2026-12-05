@@ -1,5 +1,7 @@
 # api/agent_platform — navigation
 
+Common native event foundation (2026-12-05): `event_registry.py` defines nine implemented event schemas, including the owner-scoped appearance revision event; `hatchet_library_events.py` is now the generic event publisher/outbox, subscription and dispatcher (legacy module path retained). Hatchet receives opaque event IDs; the API validates ownership, typed predicates and exact draft confirmation. One-shot grants reuse native executor and may grant access to only the triggering file. Library, memory, chat and workflow publishers are connected. No independent long-lived grant, general recurrence, arbitrary external source or production qualification yet.
+
 Natural-language timed scheduling (2026-12-05): `execution_contract.py` recognizes explicit clock/calendar timing without workflow keywords; `first_party_chat.py` returns persisted UTC wake receipts and defers future artifact verification to the execution phase. Worker cron registration is independent of API-only feature flags; API still owns admission. Production verification pending.
 
 Hatchet-native cron pilot (2026-12-05): `hatchet_cron.py` binds native SDK 1.x cron creation/deletion, private worker wake and owner-scoped management. Existing finite workflow execution and budgets are reused per Hatchet run. PostgreSQL grants and occurrence receipts do not calculate fire times. Gate and live qualification required.

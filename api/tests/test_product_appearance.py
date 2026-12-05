@@ -43,6 +43,21 @@ def test_isolation_revision_and_no_op():
         assert same==first
     asyncio.run(run())
 
+def test_appearance_emits_only_actual_changes(monkeypatch):
+    from agent_platform import hatchet_library_events
+    publish=AsyncMock()
+    monkeypatch.setattr(hatchet_library_events,"record_appearance_change",publish)
+    async def run():
+        db=DB()
+        await update_appearance(db,owner="a",payload=AppearanceInput(expected_revision=0,patch=AppearancePatch(theme="dark")))
+        publish.assert_awaited_once_with(db,owner="a",revision=1)
+        await update_appearance(db,owner="a",payload=AppearanceInput(expected_revision=1,patch=AppearancePatch(theme="dark")))
+        with pytest.raises(HTTPException):
+            await update_appearance(db,owner="a",payload=AppearanceInput(expected_revision=0,patch=AppearancePatch(theme="light")))
+        assert publish.await_count==1
+    asyncio.run(run())
+
+
 def test_tool_rechecks_authority_before_opening_database():
     async def run():
         authorize=AsyncMock(side_effect=PermissionError("revoked"))
