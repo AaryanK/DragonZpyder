@@ -25,7 +25,7 @@ def test_old_pdf_intent_does_not_activate_directly():
 
 def test_catalogue_and_typed_filters():
     events={x["type"] for x in registry.discover()}
-    assert {"library.file.uploaded","library.file.generated","workflow.completed","workflow.failed"}<=events
+    assert {"library.file.uploaded","library.file.generated","library.file.deleted","memory.created","memory.deleted","chat.request.completed","workflow.completed","workflow.failed"}<=events
     assert registry.discover("nonexistent") == []
     data={"content_type":"application/pdf","size":101,"pdf_header":True}
     filters=[{"field":"content_type","op":"eq","value":"application/pdf"},
@@ -94,13 +94,13 @@ def test_dispatch_filters_owner_scope_and_atomic_claim(monkeypatch):
     now=datetime.now(timezone.utc)
     kind="library.file.uploaded"
     row={"id":wid,"owner_id":"owner-a","session_hash":"session","plan":native.validate_plan(plan),
-         "filters":[{"field":"pdf_header","op":"eq","value":True}]}
+         "filters":[{"field":"pdf_header","op":"eq","value":True}],"include_event_file":False}
     class DB:
         claimed=False
         is_pdf=False
         async def fetchrow(self,sql,*args):
             assert "dz_event_outbox" in sql and args==(eid,)
-            return {"owner_id":"owner-a","created_at":now,"event_type":kind,
+            return {"owner_id":"owner-a","created_at":now,"event_type":kind,"subject":eid,
                     "data":{"content_type":"application/pdf","size":123,"pdf_header":self.is_pdf}}
         async def fetch(self,sql,*args):
             assert args==("owner-a",kind,now)
@@ -130,6 +130,17 @@ def test_dispatch_filters_owner_scope_and_atomic_claim(monkeypatch):
     assert schedule.await_count==1
     assert schedule.await_args.kwargs["owner"]=="owner-a"
     assert schedule.await_args.kwargs["plan"].attachment_ids==[]
+    # A separate confirmed subscription may grant only the actual event file.
+    from agent_platform import artifacts
+    monkeypatch.setattr(artifacts,"get",AsyncMock(return_value=({"direction":"upload","filename":"actual.pdf"},b"%PDF-1.7")))
+    row["include_event_file"]=True
+    row["id"]=uuid4()
+    db.claimed=False
+    assert asyncio.run(event.dispatch(eid,None))=={"state":"processed","scheduled":1}
+    scoped=schedule.await_args.kwargs["plan"]
+    assert scoped.attachment_ids==[eid]
+    assert scoped.phases[0].required_input_artifact_names==["actual.pdf"]
+    assert artifacts.get.await_args.kwargs=={"owner":"owner-a","file_id":eid}
 
 
 def test_confirmation_cannot_activate_other_owners_draft(monkeypatch):
