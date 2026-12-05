@@ -1,5 +1,18 @@
 # Codebase change records
 
+## 2026-12-05 — Bounded MCP resource observation
+
+- `api/agent_platform/mcp_resource_watches.py`: Explicit owner-approved exact modern resource watch, session and provider scope revalidation, SDK listen acknowledgment and refetch, explicit poll mode, persisted snapshot digests, revisioned native events, bounded leases and error backoff.
+- `api/agent_platform/migrations/20261205_mcp_resource_watches.sql`: Manual additive personal conversation DB observation ledger.
+- `api/agent_platform/event_registry.py` and `api/agent_platform/hatchet_library_events.py`: Owner-scoped resource watch discovery, exact watch ID filter and source revalidation before claim.
+- `api/agent_platform/native_workflows.py`: Run bounded watch maintenance concurrently with existing Hatchet maintenance. No new scheduler or worker credential access.
+- `api/main.py`: Register owner-authenticated watch creation/list/revocation.
+- `api/tests/test_mcp_resource_watches.py`: Mocked protocol/notification and exact source scope tests.
+- `.github/workflows/dragonzpyder-api.yml`: Register offline watch tests.
+- `api/agent_platform/MCP_HOST_ARCHITECTURE.md` and `api/agent_platform/migrations/README.md`: Document limits and migration.
+
+Gate `DRAGONZPYDER_MCP_RESOURCE_WATCHES_ENABLED=1` requires native event readiness, modern SDK and qualified egress. Watch requires an existing reviewed exact text resource grant, original active session, explicit mode, and expiry 1–24 hours. Max 3 active watches per owner, 10 globally; two claimed per maintenance wake. Listener streams are bounded observation windows, not continuous delivery. Refetch on each observation; coalesced/transient changes between observations may be missed. No replay or automatic listen-to-poll downgrade. Only observed digest transitions create a typed watch ID/revision event. Existing event workflows remain one-shot, session-bound and exclude private connector access. No raw content handoff, watch UI, real SDK listener conformance, production migration, activation or end-to-end qualification yet.
+
 ## 2026-12-05 — Signed external event ingress
 
 - `api/agent_platform/external_event_ingress.py`: Authenticated source registration/list/revocation and HMAC-SHA256 webhook ingress with exact canonical UUID delivery schema, timestamp window, bounded payload, source-derived secret and durable replay fence.
