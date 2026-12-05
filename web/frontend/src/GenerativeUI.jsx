@@ -71,7 +71,7 @@ function Metrics({items}){
   return <div className="v4-generated-metrics">{items.map((item,i)=><article key={i}><small>{item.label}</small><strong>{item.value}</strong></article>)}</div>;
 }
 function Bars({items}){
-  const max=Math.max(1,...items.map(i=>i.value));
+  const max=Math.max(...items.map(i=>i.value))||1;
   return <div className="v4-generated-bars">{items.map((item,i)=><div key={i} className="v4-generated-bar"><div><span>{item.label}</span><strong>{format(item.value)}</strong></div><meter min={0} max={max} value={item.value} aria-label={item.label}/></div>)}</div>;
 }
 function DataTable({columns,rows}){
@@ -84,7 +84,7 @@ function Line({items}){
   const lo=Math.min(...items.map(i=>i.value)),hi=Math.max(...items.map(i=>i.value));
   const span=hi-lo||1;
   const xy=items.map((i,n)=>[18+n/(items.length-1)*284,hi===lo?76:132-((i.value-lo)/span)*112]);
-  return <><div className="v4-generated-chart-axis"><span>{format(hi)}</span><span>{format(lo)}</span></div><svg className="v4-generated-line" viewBox="0 0 320 150" role="img" aria-label="Line chart; exact values in the data table">
+  return <><div className="v4-generated-chart-axis"><span>Range: {format(lo)} to {format(hi)}</span></div><svg className="v4-generated-line" viewBox="0 0 320 150" role="img" aria-label="Line chart; exact values in the data table">
     {[20,76,132].map(y=><line className="v4-generated-gridline" key={y} x1="18" x2="302" y1={y} y2={y}/>)}
     <polyline className="v4-generated-series" points={xy.map(p=>p.join(",")).join(" ")} fill="none" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round"/>
     {xy.map(([cx,cy],n)=><circle className="v4-generated-point" key={n} cx={cx} cy={cy} r="3.5"><title>{items[n].label}: {format(items[n].value)}</title></circle>)}
