@@ -39,3 +39,5 @@ The V4 Computer fixture exercises read-only recorded allocation counts, refresh 
 Declarative response fixture verifies valid metrics, local checklist state, malformed schema fallback and absence of generated links. No live inference is performed.
 
 Version-2 browser fixture renders three dashboards covering twelve types, checks exact numeric data and responsive stacking, exercises fixed-operation calculation and local form reset, and ensures invalid nesting, actions, arbitrary formulas and zero-total compositions are not rendered. No actual model inference or external execution.
+
+Governed-reply fixture covers choices, form and checklist staging, invalid action keys/version nesting, preserved existing drafts, draft isolation and restoration on chat navigation, and exactly one request only after explicit Send with the original conversation ID and reviewed draft.
