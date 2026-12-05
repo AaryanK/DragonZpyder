@@ -2,8 +2,8 @@
 
 ## 2026-12-05 — Conversation-bound MCP action receipts
 
-- `mcp_actions.py`: Bind new action drafts to the authenticated originating conversation in the existing encrypted digest-protected payload. Read exact receipt state by owner, conversation, action and selected reviewed account/tool pair; no provider call or replay.
-- `mcp_managed_catalog.py` and `first_party_chat.py`: Expose read-only `get_mcp_action_status` only to interactive conversation-bound catalogs. Existing unbound drafts and scheduled callers cannot use the tool. No opaque state, approval digest, answer, arguments or provider content returned.
+- `api/agent_platform/mcp_actions.py`: Bind new action drafts to the authenticated originating conversation in the existing encrypted digest-protected payload. Read exact receipt state by owner, conversation, action and selected reviewed account/tool pair; no provider call or replay.
+- `api/agent_platform/mcp_managed_catalog.py` and `api/agent_platform/first_party_chat.py`: Expose read-only `get_mcp_action_status` only to interactive conversation-bound catalogs. Existing unbound drafts and scheduled callers cannot use the tool. No opaque state, approval digest, answer, arguments or provider content returned.
 - `api/tests/test_mcp_actions.py`: Verify cross-owner/conversation rejection, selected-tool scope, status transitions and absence of duplicate dispatch.
 
 This enables user-initiated follow-up in the originating chat; automatic callback delivery, checkpoint resumption and workflow waits are not implemented. No additional migration or production gate change. CI pending.
