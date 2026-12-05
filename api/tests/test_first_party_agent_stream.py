@@ -299,3 +299,24 @@ def test_malformed_argument_regeneration_is_bounded_and_model_only():
         with pytest.raises(Failure):await repairs.awrap_model_call(request,handler)
         assert len(calls)==5
     asyncio.run(scenario())
+
+
+def test_tool_argument_regeneration_uses_only_configured_token_headroom():
+    from types import SimpleNamespace
+    from agent_platform.harness import bounded_tool_argument_recovery
+    from agent_platform.gateway_protocol import OUTPUT_LIMIT_CODE
+    class Failure(Exception):
+        __module__="openai._exceptions"
+        status_code=502
+        body={"error":{"type":"dragonzpyder_inference_error","code":OUTPUT_LIMIT_CODE}}
+    class Request(SimpleNamespace):
+        def override(self,**kw):return Request(**{**vars(self),**kw})
+    request=Request(tools=[object()],model=SimpleNamespace(max_tokens=4096),model_settings={})
+    calls=[]
+    async def handler(req):
+        calls.append(req.model_settings["max_tokens"])
+        if len(calls)==1:raise Failure()
+        return "ok"
+    assert asyncio.run(bounded_tool_argument_recovery().awrap_model_call(request,handler))=="ok"
+    assert calls==[2048,4096]
+    assert request.model_settings=={}

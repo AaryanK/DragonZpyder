@@ -1123,7 +1123,7 @@ async def execute_phase(goal_id,app_state):
                                     RETURNING goal_id""",goal_id,seq)
                                 if claimed!=goal_id:raise RuntimeError("Phase claim lost")
                         except ComputerAdmissionDenied as denied:
-                            transient=denied.code in ("owner_concurrency_exhausted","global_concurrency_exhausted") or (
+                            transient=denied.code in ("owner_concurrency_exhausted","global_concurrency_exhausted","computer_capacity_queued") or (
                                 policy.outstanding_only and denied.code in ("owner_spend_reservation_exhausted","global_spend_reservation_exhausted"))
                             if not transient:
                                 return await stop("sandbox_"+denied.code)

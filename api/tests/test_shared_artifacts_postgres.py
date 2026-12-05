@@ -653,3 +653,68 @@ def test_namespace_migration_separates_legacy_exposure_and_persists_expected_id(
             await admin.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
             await admin.close()
     asyncio.run(exercise())
+
+
+def test_namespace_fifo_and_slot_time_accounting():
+    from contextlib import asynccontextmanager
+    from agent_platform.computer import ComputerScope,namespace_allocation_id
+    from agent_platform.computer_admission import ComputerAdmission,ComputerAdmissionPolicy
+    from agent_platform.computer_run import ComputerAdmissionDenied
+    dsn=os.environ.get("DRAGONZPYDER_BUDGET_TEST_DSN")
+    if not dsn:pytest.skip("PostgreSQL integration DSN required")
+    schema="dz_fifo_"+uuid4().hex
+    backend="namespace:"+"b"*32
+    @asynccontextmanager
+    async def factory():
+        db=await asyncpg.connect(dsn,server_settings={"search_path":schema})
+        try:yield db
+        finally:await db.close()
+    policy=ComputerAdmissionPolicy("0.01","0.10","0.20",owner_active=1,global_active=1,
+        outstanding_only=True,runtime_backend=backend,owner_daily_slot_seconds=400,global_daily_slot_seconds=800)
+    def new(owner):
+        rid=uuid4()
+        return ComputerAdmission(factory,scope=ComputerScope("personal",owner,str(rid)),run_id=rid,policy=policy,slot_seconds=300)
+    async def scenario():
+        admin=await asyncpg.connect(dsn)
+        try:
+            await admin.execute(f'CREATE SCHEMA "{schema}"')
+            async with factory() as db:
+                await db.execute((Path(__file__).resolve().parents[1]/"agent_platform/migrations/20261126_computer_admission.sql").read_text())
+            a,b,other=new("owner-a"),new("owner-b"),new("owner-c")
+            assert await a.register_waiter(90)
+            assert await b.register_waiter(90)
+            async with factory() as db:
+                assert await db.fetchval("SELECT count(*) FROM dz_computer_allocations")==0
+            with pytest.raises(ComputerAdmissionDenied) as queued:await b.reserve()
+            assert queued.value.code=="computer_capacity_queued"
+            with pytest.raises(ComputerAdmissionDenied):await other.reserve()
+            await a.reserve()
+            await a.mark_dispatched()
+            aid=namespace_allocation_id(a.scope,backend)
+            await a.allocated(aid)
+            with pytest.raises(ComputerAdmissionDenied) as occupied:await b.reserve()
+            assert occupied.value.code=="global_concurrency_exhausted"
+            await a.finish(attempted=True,confirmed=False,sandbox_id=aid)
+            async with factory() as db:
+                row=await db.fetchrow("SELECT slot_seconds_reserved,slot_seconds_settled FROM dz_computer_allocations WHERE run_id=$1",a.run_id)
+                assert tuple(row)==(300,None)
+            await a.finish(attempted=True,confirmed=True,sandbox_id=aid)
+            await b.reserve()
+            await b.release_undispatched()
+            async with factory() as db:
+                assert await db.fetchval("SELECT slot_seconds_settled FROM dz_computer_allocations WHERE run_id=$1",b.run_id)==0
+                assert await db.fetchval("SELECT count(*) FROM dz_computer_waiters")==0
+                assert await db.fetchval("SELECT slot_seconds_settled FROM dz_computer_allocations WHERE run_id=$1",a.run_id)>=1
+                # Simulate a prior confirmed reservation-day occupancy.
+                await db.execute("UPDATE dz_computer_allocations SET slot_seconds_settled=200 WHERE run_id=$1",a.run_id)
+            later=new("owner-a")
+            with pytest.raises(ComputerAdmissionDenied) as exhausted:await later.reserve()
+            assert exhausted.value.code=="owner_slot_time_budget_exhausted"
+            assert await other.register_waiter(90)
+            await other.remove_waiter()
+            async with factory() as db:
+                assert await db.fetchval("SELECT count(*) FROM dz_computer_waiters")==0
+        finally:
+            await admin.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+            await admin.close()
+    asyncio.run(scenario())

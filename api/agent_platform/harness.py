@@ -203,6 +203,8 @@ def bounded_tool_argument_recovery():
     """Regenerate only a gateway-rejected response, before any tool dispatch.
 
     A maximum of two extra inference calls per graph, one per model turn.
+    Start tool-bearing calls at up to 2048 tokens and use remaining configured
+    headroom for a rejected completion; never increase the operator ceiling.
     Existing metering, parent budgets, deadline and tool grants remain intact.
     Do not repair guessed JSON or resend previous tool effects.
     """
@@ -214,16 +216,31 @@ def bounded_tool_argument_recovery():
     @wrap_model_call
     async def repair_invalid_arguments(request, handler):
         nonlocal repairs_left
+        # Use the already configured per-model output ceiling; the
+        # gateway/parent budget still accounts every actual request. Large
+        # calls can use the unused headroom on a typed rejection.
+        ceiling=getattr(getattr(request,"model",None),"max_tokens",None)
+        settings=getattr(request,"model_settings",{})
+        adaptive=bool(request.tools and type(ceiling) is int and 768<=ceiling<=4096 and
+                      isinstance(settings,dict) and hasattr(request,"override"))
+        if adaptive and type(settings.get("max_tokens")) is int:
+            ceiling=min(ceiling,settings["max_tokens"])
+        initial=min(2048,ceiling) if adaptive else None
+        selected=request.override(model_settings={**settings,"max_tokens":initial}) if adaptive else request
         try:
-            return await handler(request)
+            return await handler(selected)
         except Exception as exc:
+            code=inference_failure_code(exc)
+            can_expand=adaptive and initial<ceiling
             if (repairs_left<=0 or not request.tools or
-                    inference_failure_code(exc)!="INFERENCE_MALFORMED_TOOL_ARGUMENTS"):
+                not (code=="INFERENCE_MALFORMED_TOOL_ARGUMENTS" or
+                     (code=="INFERENCE_OUTPUT_LIMIT_REACHED" and can_expand))):
                 raise
             repairs_left -= 1
-            # The gateway never dispatched the rejected batch. Preserve
-            # the original model, tool schemas and checkpointed history.
-            return await handler(request)
+            # No guessed JSON, previous tool replay or new tool authority.
+            # Regenerate with the full authorized ceiling, never exceed it.
+            retry=request.override(model_settings={**settings,"max_tokens":ceiling}) if adaptive else request
+            return await handler(retry)
     return repair_invalid_arguments
 
 

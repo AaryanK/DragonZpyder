@@ -1,5 +1,7 @@
 # api/agent_platform — navigation
 
+Controlled recovery (pre-rollout): typed malformed tool-response errors and bounded inference-only regeneration, configured token headroom, model-facing capability choice guidance, namespace FIFO admission and separate slot-second accounting. See change records for optional policy settings and verification limits.
+
 Outage recovery (2026-12-04): signed exact-ID provider absence readback supplements scoped destroy for stale ledger allocations; generic failures and unidentified absent inventory never release holds. Existing Hatchet maintenance leases overdue confirmed dispatches and stale in-flight workflows through the advisory-lock/checkpoint recovery path, not an independent queue. See change records and restart tests; live recovery is not yet verified.
 
 Native timed workflows: `native_workflows.py` supports offset-bearing one-shot starts and receipt-relative phase waits, via existing Hatchet dispatch and PostgreSQL due leases. Legacy plan hashes and current tool-chain fields are preserved. No live elapsed-time acceptance implied.

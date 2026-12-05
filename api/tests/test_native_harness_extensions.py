@@ -1012,3 +1012,21 @@ def test_namespace_transport_requires_pinned_host_and_never_falls_back(monkeypat
     with pytest.raises(ValueError):transport.for_backend("namespace:"+"f"*32)
     monkeypatch.delenv("DRAGONZPYDER_NAMESPACE_RUNNER_TOKEN")
     with pytest.raises(KeyError):ScopedComputerTransport.from_environment()
+
+
+def test_namespace_policy_keeps_resource_quota_separate(monkeypatch):
+    from agent_platform.computer_admission import ComputerAdmissionPolicy
+    for key,value in {"DRAGONZPYDER_COMPUTER_BACKEND":"namespace",
+        "DRAGONZPYDER_NAMESPACE_HOST_ID":"a"*32,
+        "DRAGONZPYDER_COMPUTER_MAX_SESSION_USD":"0.01",
+        "DRAGONZPYDER_COMPUTER_OWNER_DAILY_USD":"0.10",
+        "DRAGONZPYDER_COMPUTER_GLOBAL_DAILY_USD":"0.20",
+        "DRAGONZPYDER_NAMESPACE_WAIT_SECONDS":"90",
+        "DRAGONZPYDER_NAMESPACE_OWNER_DAILY_SLOT_SECONDS":"1800",
+        "DRAGONZPYDER_NAMESPACE_GLOBAL_DAILY_SLOT_SECONDS":"3600"}.items():
+        monkeypatch.setenv(key,value)
+    p=ComputerAdmissionPolicy.from_environment()
+    assert p.owner_active==p.global_active==1
+    assert (p.namespace_wait_seconds,p.owner_daily_slot_seconds,p.global_daily_slot_seconds)==(90,1800,3600)
+    monkeypatch.setenv("DRAGONZPYDER_NAMESPACE_WAIT_SECONDS","121")
+    with pytest.raises(ValueError):ComputerAdmissionPolicy.from_environment()

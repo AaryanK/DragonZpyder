@@ -1,5 +1,19 @@
 # Codebase change records
 
+## 2026-12-04 — Controlled namespace admission and token headroom
+
+- `api/agent_platform/computer_admission.py`: Add bounded namespace FIFO tickets (two pending per owner, 16 total); enforce queue order inside existing admission lock, charge no reservation while waiting, retain monetary exposure limits. Track namespace slot-seconds reserved and settled separately from USD; optional operator-configured daily owner/global slot limits default disabled. Confirmed release settles DB occupancy, unknown outcomes retain full reservation, historic rows remain unknown. Hot-path/maintenance reconciliation selects active namespace generation instead of deleted VM runner, with explicit legacy audit opt-in.
+- `api/agent_platform/computer_run.py`: Bounded namespace admission waiting (default 90s, max 120, within original run deadline), expiring tickets, scoped cleanup and reauthorization. No retry of dispatched code or unknown allocation outcomes.
+- `api/agent_platform/migrations/20261126_computer_admission.sql`: Add queue and nullable slot-accounting columns, preserving all historical rows; same additive startup schema.
+- `api/agent_platform/native_workflows.py`: Durable phases treat an earlier interactive queue ticket as capacity wait, using existing Hatchet wait mechanism.
+- `api/agent_platform/harness.py`: Use available configured output headroom for typed malformed or truncated tool responses; first tool-bearing call at most 2048 tokens and retry at the already-approved ceiling (max 4096). Existing gateway accounting remains authoritative. No increase to configured ceiling.
+- `api/tests/test_native_harness_extensions.py`: Validate namespace resource policy, capacity remains one.
+- `api/tests/test_shared_artifacts_postgres.py`: Real disposable DB tests for FIFO order, non-reserved wait, uncertainty retention and slot accounting.
+- `api/tests/test_first_party_agent_stream.py`: Test token headroom without exceeding configured cap.
+
+Slot-seconds measure ledger capacity occupancy, not CPU time or Railway billing; new reservations only, no invented historical telemetry. This is bounded interactive admission, not durable chat resumption, and does not increase service concurrency. Production settings unchanged; tests/live rollout pending.
+
+
 ## 2026-12-04 — Controlled tool selection and malformed argument recovery
 
 - `api/agent_platform/gateway_protocol.py`: Reject invalid JSON, non-object, non-text, nonfinite and oversized tool arguments with a distinct response-only typed 502; preserve existing input rejection and tool allowlists. Record only bounded length/category metadata.

@@ -32,6 +32,9 @@ class ComputerAdmissionPolicy:
     global_active: int = 4
     outstanding_only: bool = False
     runtime_backend: str = "railway_vm"
+    namespace_wait_seconds: int = 90
+    owner_daily_slot_seconds: int = 0
+    global_daily_slot_seconds: int = 0
 
     @classmethod
     def from_environment(cls):
@@ -69,13 +72,19 @@ class ComputerAdmissionPolicy:
         effective_global=min(configured_global,provider_limit-headroom) if provider_limit else configured_global
         return cls(str(one),str(owner),str(global_limit),owner_active=min(configured_owner,effective_global),
                    global_active=effective_global,outstanding_only=production,
-                   runtime_backend=backend)
+                   runtime_backend=backend,
+                   namespace_wait_seconds=int(os.getenv("DRAGONZPYDER_NAMESPACE_WAIT_SECONDS","90")),
+                   owner_daily_slot_seconds=int(os.getenv("DRAGONZPYDER_NAMESPACE_OWNER_DAILY_SLOT_SECONDS","0")),
+                   global_daily_slot_seconds=int(os.getenv("DRAGONZPYDER_NAMESPACE_GLOBAL_DAILY_SLOT_SECONDS","0")))
 
     def __post_init__(self):
         one, owner, global_limit=map(amount,(self.maximum_session_usd,self.owner_daily_usd,self.global_daily_usd))
         if (one>owner or owner>global_limit or type(self.owner_active) is not int
                 or type(self.global_active) is not int or type(self.outstanding_only) is not bool
                 or not 1<=self.owner_active<=self.global_active<=100
+                or type(self.namespace_wait_seconds) is not int or not 1<=self.namespace_wait_seconds<=120
+                or any(type(v) is not int or not 0<=v<=86400 for v in (self.owner_daily_slot_seconds,self.global_daily_slot_seconds))
+                or (self.owner_daily_slot_seconds and self.global_daily_slot_seconds and self.owner_daily_slot_seconds>self.global_daily_slot_seconds)
                 or (self.runtime_backend!="railway_vm" and not re.fullmatch(r"namespace:[0-9a-f]{32}",self.runtime_backend))):
             raise ValueError("Invalid sandbox admission policy")
 
@@ -100,6 +109,15 @@ async def prepare_sandbox_capacity_schema():
                     await db.execute("SELECT goal_id FROM dz_native_workflows LIMIT 0")
                     await db.execute("ALTER TABLE dz_computer_allocations ADD COLUMN IF NOT EXISTS dispatch_started boolean")
                     await db.execute("ALTER TABLE dz_computer_allocations ADD COLUMN IF NOT EXISTS runtime_backend text NOT NULL DEFAULT 'railway_vm'")
+                    await db.execute("""ALTER TABLE dz_computer_allocations ADD COLUMN IF NOT EXISTS slot_seconds_reserved integer CHECK(slot_seconds_reserved BETWEEN 60 AND 1800), ADD COLUMN IF NOT EXISTS slot_seconds_settled bigint CHECK(slot_seconds_settled>=0)""")
+                    await db.execute("""CREATE TABLE IF NOT EXISTS dz_computer_waiters (
+    run_id uuid PRIMARY KEY,
+    owner_id text NOT NULL,
+    runtime_backend text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    expires_at timestamptz NOT NULL
+)""")
+                    await db.execute("CREATE INDEX IF NOT EXISTS dz_computer_waiters_backend_order ON dz_computer_waiters(runtime_backend,created_at,run_id)")
                     await db.execute("ALTER TABLE dz_computer_allocations ADD COLUMN IF NOT EXISTS warm_conversation_id uuid, ADD COLUMN IF NOT EXISTS warm_session_hash text, ADD COLUMN IF NOT EXISTS warm_until timestamptz, ADD COLUMN IF NOT EXISTS warm_hard_expires_at timestamptz")
                     await db.execute("ALTER TABLE dz_native_workflows ADD COLUMN IF NOT EXISTS capacity_wait_since timestamptz, ADD COLUMN IF NOT EXISTS capacity_retry_at timestamptz")
         log.info("DZ_SANDBOX_CAPACITY_SCHEMA ready")
@@ -117,7 +135,7 @@ async def release_stale_undispatched(db_factory):
               AND sandbox_id IS NULL AND dispatch_started IS FALSE
               AND updated_at < now()-interval '15 minutes'
             ORDER BY updated_at LIMIT 16 FOR UPDATE SKIP LOCKED
-        ) UPDATE dz_computer_allocations AS a SET state='destroyed',updated_at=now()
+        ) UPDATE dz_computer_allocations AS a SET state='destroyed',updated_at=now(),slot_seconds_settled=CASE WHEN a.slot_seconds_reserved IS NOT NULL THEN 0 END
           FROM candidates AS c WHERE a.run_id=c.run_id AND a.state='reserved'
           AND a.dispatch_started IS FALSE RETURNING a.run_id""")
     return len(rows)
@@ -132,6 +150,13 @@ async def reconcile_stale_allocations(db_factory, transport, *, owner_id=None, r
     # repeated failed attempts (two minutes once uncertain) without holding
     # a DB lock across provider I/O. Claim one so cancellation cannot strand
     # a batch of rows whose provider call never started.
+    # New namespace admission must not poll the retired VM service. The
+    # original records remain untouched; explicit legacy audit is opt-in.
+    active_backend=getattr(transport,"backend",None)
+    if not isinstance(active_backend,str) or not active_backend.startswith("namespace:"):
+        active_backend=None
+    elif os.getenv("DRAGONZPYDER_LEGACY_VM_RECONCILIATION_ENABLED")=="1" and owner_id is None and include_unknown:
+        active_backend=None
     stale = """(created_at < now()-interval '30 minutes'
               AND ((state='uncertain' AND updated_at < now()-interval '2 minutes')
                 OR (state IN ('reserved','active') AND updated_at < now()-interval '30 minutes')))"""
@@ -147,6 +172,7 @@ async def reconcile_stale_allocations(db_factory, transport, *, owner_id=None, r
               AND ({condition})
               AND ($1::text IS NULL OR owner_id=$1)
               AND ($1::text IS NOT NULL OR sandbox_id IS NOT NULL OR $2::boolean)
+              AND ($3::text IS NULL OR runtime_backend=$3)
             ORDER BY (runtime_backend NOT LIKE 'namespace:%'),(sandbox_id IS NULL),updated_at,run_id LIMIT 1 FOR UPDATE SKIP LOCKED
         )
         UPDATE dz_computer_allocations AS a
@@ -155,12 +181,12 @@ async def reconcile_stale_allocations(db_factory, transport, *, owner_id=None, r
         RETURNING a.run_id,a.owner_id,a.client_session_id,a.sandbox_id,a.updated_at,a.runtime_backend"""
     async with db_factory() as db:
         try:
-            rows = await db.fetch(sql.format(condition=stale + " OR " + warm), owner_id, include_unknown)
+            rows = await db.fetch(sql.format(condition=stale + " OR " + warm), owner_id, include_unknown, active_backend)
         except Exception as exc:
             # Compatibility when optional additive schema is not present.
             if getattr(exc, "sqlstate", None) != "42703":
                 raise
-            rows = await db.fetch(sql.format(condition=stale), owner_id, include_unknown)
+            rows = await db.fetch(sql.format(condition=stale), owner_id, include_unknown, active_backend)
     confirmed = 0
     for row in rows:
         try:
@@ -198,7 +224,9 @@ async def reconcile_stale_allocations(db_factory, transport, *, owner_id=None, r
                 continue
             async with db_factory() as db:
                 updated=await db.fetchval("""UPDATE dz_computer_allocations
-                    SET state='destroyed',updated_at=now()
+                    SET state='destroyed',updated_at=now(),slot_seconds_settled=CASE WHEN slot_seconds_reserved IS NULL THEN NULL
+                      WHEN dispatch_started IS FALSE THEN 0
+                      ELSE GREATEST(0,CEIL(EXTRACT(EPOCH FROM clock_timestamp()-created_at)))::bigint END
                     WHERE run_id=$1 AND owner_id=$2 AND state='uncertain'
                       AND sandbox_id=$3 AND updated_at=$4 RETURNING run_id""",
                     row['run_id'],row["owner_id"],sandbox_id,claimed_at)
@@ -211,7 +239,7 @@ async def reconcile_stale_allocations(db_factory, transport, *, owner_id=None, r
 
 
 class ComputerAdmission:
-    def __init__(self, db_factory, *, scope, run_id, policy):
+    def __init__(self, db_factory, *, scope, run_id, policy, slot_seconds=300):
         if (not isinstance(scope,ComputerScope) or scope.kind!="personal"
                 or not isinstance(run_id,UUID) or not isinstance(policy,ComputerAdmissionPolicy)):
             raise ValueError("Trusted Personal computer admission required")
@@ -219,6 +247,42 @@ class ComputerAdmission:
         self.scope=scope
         self.run_id=run_id
         self.policy=policy
+        if type(slot_seconds) is not int or not 60<=slot_seconds<=1800:
+            raise ValueError("Invalid computer slot reservation")
+        self.slot_seconds=slot_seconds if policy.runtime_backend.startswith("namespace:") else None
+
+    async def register_waiter(self, seconds):
+        """Bounded FIFO ticket; does not reserve money, a computer, or a tool call."""
+        if self.slot_seconds is None:
+            return False
+        if type(seconds) is not int or not 1<=seconds<=125:
+            raise ValueError("Invalid computer queue deadline")
+        async with self.db_factory() as db:
+            async with db.transaction():
+                await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
+                                 "dragonzpyder-computer-admission-v1")
+                await db.execute("DELETE FROM dz_computer_waiters WHERE expires_at<=clock_timestamp()")
+                if await db.fetchval("SELECT EXISTS(SELECT 1 FROM dz_computer_allocations WHERE run_id=$1)",self.run_id):
+                    raise ComputerAdmissionDenied("duplicate_allocation")
+                counts=await db.fetchrow("""SELECT COUNT(*) AS total,
+                    COUNT(*) FILTER(WHERE owner_id=$2) AS owned FROM dz_computer_waiters
+                    WHERE runtime_backend=$1""",self.policy.runtime_backend,self.scope.principal_id)
+                if counts["total"]>=16 or counts["owned"]>=2:
+                    raise ComputerAdmissionDenied("computer_queue_full")
+                row=await db.fetchval("""INSERT INTO dz_computer_waiters(run_id,owner_id,runtime_backend,expires_at)
+                    VALUES($1,$2,$3,clock_timestamp()+$4::int*interval '1 second')
+                    ON CONFLICT DO NOTHING RETURNING run_id""",self.run_id,self.scope.principal_id,
+                    self.policy.runtime_backend,seconds)
+                if row!=self.run_id:
+                    raise ComputerAdmissionDenied("duplicate_allocation")
+        return True
+
+    async def remove_waiter(self):
+        """Delete only this trusted request's ticket; expiry handles lost connections."""
+        if self.slot_seconds is not None:
+            async with self.db_factory() as db:
+                await db.execute("""DELETE FROM dz_computer_waiters WHERE run_id=$1 AND owner_id=$2
+                    AND runtime_backend=$3""",self.run_id,self.scope.principal_id,self.policy.runtime_backend)
 
     async def reconcile_known_stale(self, transport):
         """Recover old allocations for this trusted principal, including lost IDs."""
@@ -246,6 +310,14 @@ class ComputerAdmission:
                 previous=await db.fetchrow("SELECT state FROM dz_computer_allocations WHERE run_id=$1",self.run_id)
                 if previous is not None:
                     raise ComputerAdmissionDenied("duplicate_allocation")
+                if self.slot_seconds is not None:
+                    # All admission paths, including durable phases, honor
+                    # existing live tickets. FIFO order is fixed by the DB.
+                    head=await db.fetchval("""SELECT run_id FROM dz_computer_waiters
+                        WHERE runtime_backend=$1 AND expires_at>clock_timestamp()
+                        ORDER BY created_at,run_id LIMIT 1""",self.policy.runtime_backend)
+                    if head is not None and head!=self.run_id:
+                        raise ComputerAdmissionDenied("computer_capacity_queued")
                 totals=await db.fetchrow("""SELECT
                     COUNT(*) FILTER (WHERE runtime_backend=$3 AND state IN ('reserved','active','uncertain')) AS active,
                     COUNT(*) FILTER (WHERE runtime_backend=$3 AND owner_id=$1 AND state='uncertain') AS owner_uncertain,
@@ -257,6 +329,21 @@ class ComputerAdmission:
                     COALESCE(SUM(held_usd) FILTER (WHERE owner_id=$1 AND ($3='railway_vm' OR runtime_backend=$3) AND
                         ((NOT $2::boolean AND quota_day=(now() AT TIME ZONE 'UTC')::date) OR state IN ('reserved','active','uncertain'))),0) AS owner_exposure
                     FROM dz_computer_allocations""",self.scope.principal_id,self.policy.outstanding_only,self.policy.runtime_backend)
+                if self.slot_seconds is not None and (self.policy.owner_daily_slot_seconds or self.policy.global_daily_slot_seconds):
+                    # UTC admission-day quota. Prior-day outstanding holds
+                    # remain reserved; completed old days do not consume today.
+                    usage=await db.fetchrow("""SELECT
+                        COALESCE(SUM(COALESCE(slot_seconds_settled,slot_seconds_reserved)),0) AS total,
+                        COALESCE(SUM(COALESCE(slot_seconds_settled,slot_seconds_reserved))
+                          FILTER(WHERE owner_id=$2),0) AS owned
+                        FROM dz_computer_allocations WHERE runtime_backend=$1
+                          AND (quota_day=(now() AT TIME ZONE 'UTC')::date
+                            OR state IN ('reserved','active','uncertain'))""",
+                        self.policy.runtime_backend,self.scope.principal_id)
+                    if self.policy.owner_daily_slot_seconds and usage["owned"]+self.slot_seconds>self.policy.owner_daily_slot_seconds:
+                        raise ComputerAdmissionDenied("owner_slot_time_budget_exhausted")
+                    if self.policy.global_daily_slot_seconds and usage["total"]+self.slot_seconds>self.policy.global_daily_slot_seconds:
+                        raise ComputerAdmissionDenied("global_slot_time_budget_exhausted")
                 hold=amount(self.policy.maximum_session_usd)
                 reason = None
                 if totals["owner_active"]>=self.policy.owner_active:
@@ -273,9 +360,11 @@ class ComputerAdmission:
                     log.info('DZ_COMPUTER_EXPOSURE owner_held_usd=%s global_held_usd=%s session_hold_usd=%s owner_cap_usd=%s global_cap_usd=%s',totals['owner_exposure'],totals['exposure'],hold,self.policy.owner_daily_usd,self.policy.global_daily_usd)
                     raise ComputerAdmissionDenied(reason)
                 await db.execute("""INSERT INTO dz_computer_allocations
-                    (run_id,owner_id,client_session_id,held_usd,state,dispatch_started,runtime_backend)
-                    VALUES($1,$2,$3,$4,'reserved',false,$5)""",
-                    self.run_id,self.scope.principal_id,self.scope.client_session_id,hold,self.policy.runtime_backend)
+                    (run_id,owner_id,client_session_id,held_usd,state,dispatch_started,runtime_backend,slot_seconds_reserved)
+                    VALUES($1,$2,$3,$4,'reserved',false,$5,$6)""",
+                    self.run_id,self.scope.principal_id,self.scope.client_session_id,hold,self.policy.runtime_backend,self.slot_seconds)
+                if self.slot_seconds is not None:
+                    await db.execute("DELETE FROM dz_computer_waiters WHERE run_id=$1 AND owner_id=$2",self.run_id,self.scope.principal_id)
 
     async def mark_dispatched(self):
         """Persist dispatch fence and deterministic namespace identity before provider I/O."""
@@ -310,7 +399,7 @@ class ComputerAdmission:
         """
         async with self.db_factory() as db:
             await db.execute("""UPDATE dz_computer_allocations
-                SET state='destroyed',updated_at=now()
+                SET state='destroyed',updated_at=now(),slot_seconds_settled=CASE WHEN slot_seconds_reserved IS NOT NULL THEN 0 END
                 WHERE run_id=$1 AND owner_id=$2 AND state='reserved'
                   AND sandbox_id IS NULL AND dispatch_started IS FALSE""", self.run_id,self.scope.principal_id)
             state=await db.fetchval("""SELECT state FROM dz_computer_allocations
@@ -326,7 +415,10 @@ class ComputerAdmission:
         # nonproduction still counts the estimate for the UTC day.
         async with self.db_factory() as db:
             result=await db.fetchval("""UPDATE dz_computer_allocations
-                SET state=$3,sandbox_id=COALESCE(sandbox_id,$4),updated_at=now()
+                SET state=$3,sandbox_id=COALESCE(sandbox_id,$4),updated_at=now(),
+                    slot_seconds_settled=CASE WHEN $3='destroyed' AND slot_seconds_reserved IS NOT NULL
+                        THEN CASE WHEN dispatch_started IS FALSE THEN 0 ELSE GREATEST(0,CEIL(EXTRACT(EPOCH FROM clock_timestamp()-created_at)))::bigint END
+                        ELSE slot_seconds_settled END
                 WHERE run_id=$1 AND owner_id=$2 AND state IN ('reserved','active','uncertain')
                 RETURNING run_id""",self.run_id,self.scope.principal_id,
                 "destroyed" if confirmed else "uncertain",sandbox_id)
@@ -413,6 +505,6 @@ class WarmComputerPool:
 def admitted_run(*, db_factory, owner, run_id, policy, transport,
                  deadline_seconds=180, max_calls=16, authorize=None, pre_reserved=False, warm_pool=None):
     scope=ComputerScope("personal",owner,str(run_id))
-    admission=ComputerAdmission(db_factory,scope=scope,run_id=run_id,policy=policy)
+    admission=ComputerAdmission(db_factory,scope=scope,run_id=run_id,policy=policy,slot_seconds=deadline_seconds+120)
     return ComputerRun(transport,ComputerRunGrant(scope,max_calls=max_calls,
                        deadline_seconds=deadline_seconds),admission=admission,authorize=authorize,pre_reserved=pre_reserved,warm_pool=warm_pool)
