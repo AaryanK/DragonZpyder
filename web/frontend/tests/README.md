@@ -21,3 +21,13 @@ V4: native routing fixtures use the actual new rail (Apps, Tasks, Files), and co
 V4 secondary navigation regression checks use embedded region or legacy dialog according to entry path; Computer test checks the dedicated workspace and return to chat.
 
 V4 secondary pages: Memory, Approvals and Customize use existing authorized operations; settings uses responsive card layout. Personal project folders are owner-scoped, additive PostgreSQL storage with authenticated CRUD and assignment; folder deletion preserves conversations; no folder-based execution authority. CI and production checks pending.
+
+V4 canonical shell regression covers the four-card welcome, current navigation item and explicit V3 rollback. Existing mobile scroll and offline-disabled assertions recognize either welcome variant. Integrated execution and visual comparisons pending.
+
+The project fixture also exercises V4 sidebar navigation and verifies a draft survives opening the Tasks workspace from the composer. No paid inference or actual scheduling occurs.
+
+The assistant panel regression switches between Assistant and Context and verifies draft retention when returning to chat.
+
+Native-routing fixtures now assert workflow output cards attach to their actual response without duplicating conversation-level inventory; phase timeline distinguishes accepted, running (last recorded), and waiting phases. The New task entry returns focus to the chat composer. Tests use synthetic fixtures and do not perform real scheduler mutations.
+
+V4 secondary workspace fixtures cover file category and layout switching, provider search and existing selected-account chat dispatch, read-only memory recall filtering and exact-action approval review. Fixtures do not connect actual external accounts or mutate production memory.
