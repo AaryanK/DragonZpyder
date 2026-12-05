@@ -157,7 +157,7 @@ test("native identity initials are not the device name and unavailable chat cann
   await expect(page.getByText("Conversation history is unavailable while the runtime is offline.")).toBeVisible();
   await page.locator("#message-input").fill("Preserve this draft");
   await expect(page.locator("#send-button")).toBeDisabled();
-  await expect(page.locator(".prompt-chip").first()).toBeDisabled();
+  await expect(page.locator(".prompt-chip, .v4-quick-card").first()).toBeDisabled();
   await page.locator("#composer").evaluate(form=>form.requestSubmit());
   await expect(page.locator("#message-input")).toHaveValue("Preserve this draft");
   expect(submissions).toBe(0);
@@ -541,7 +541,7 @@ test("native React transcript clears selection and does not retain another chat'
   await expect(page.getByRole("link",{name:"Download first.pdf"})).toHaveCount(0);
   await page.locator("#new-chat").click();
   await expect(page.locator("#messages .message")).toHaveCount(0);
-  await expect(page.getByRole("heading",{name:"What shall we work on?"})).toBeVisible();
+  await expect(page.getByRole("heading",{name:/What (shall we work on|can I help you with)\?/})).toBeVisible();
 });
 
 test("conversation CSV preview reads owner-scoped bytes as a table",async({page})=>{
