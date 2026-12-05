@@ -110,7 +110,7 @@ async def release_stale_undispatched(db_factory):
     return len(rows)
 
 
-async def reconcile_stale_allocations(db_factory, transport, *, owner_id=None, reclaim_idle=False):
+async def reconcile_stale_allocations(db_factory, transport, *, owner_id=None, reclaim_idle=False, include_unknown=False):
     """Internal bounded reconciliation using original ledger scope, never request data."""
     # The run grant is at most 600 seconds; 30 minutes is deliberately
     # beyond its execution/cleanup window. Claim old reserved/active rows
@@ -133,7 +133,7 @@ async def reconcile_stale_allocations(db_factory, transport, *, owner_id=None, r
             WHERE state IN ('reserved','active','uncertain')
               AND ({condition})
               AND ($1::text IS NULL OR owner_id=$1)
-              AND ($1::text IS NOT NULL OR sandbox_id IS NOT NULL)
+              AND ($1::text IS NOT NULL OR sandbox_id IS NOT NULL OR $2::boolean)
             ORDER BY updated_at,run_id LIMIT 1 FOR UPDATE SKIP LOCKED
         )
         UPDATE dz_computer_allocations AS a
@@ -142,12 +142,12 @@ async def reconcile_stale_allocations(db_factory, transport, *, owner_id=None, r
         RETURNING a.run_id,a.owner_id,a.client_session_id,a.sandbox_id,a.updated_at"""
     async with db_factory() as db:
         try:
-            rows = await db.fetch(sql.format(condition=stale + " OR " + warm), owner_id)
+            rows = await db.fetch(sql.format(condition=stale + " OR " + warm), owner_id, include_unknown)
         except Exception as exc:
             # Compatibility when optional additive schema is not present.
             if getattr(exc, "sqlstate", None) != "42703":
                 raise
-            rows = await db.fetch(sql.format(condition=stale), owner_id)
+            rows = await db.fetch(sql.format(condition=stale), owner_id, include_unknown)
     confirmed = 0
     for row in rows:
         try:
@@ -155,7 +155,7 @@ async def reconcile_stale_allocations(db_factory, transport, *, owner_id=None, r
             sandbox_id=row["sandbox_id"]
             claimed_at=row["updated_at"]
             if sandbox_id is None:
-                if owner_id is None or not hasattr(transport,"find_allocation"):
+                if (owner_id is None and not include_unknown) or not hasattr(transport,"find_allocation"):
                     continue
                 inventory=await transport.find_allocation(scope=scope)
                 matches=inventory["matches"]
