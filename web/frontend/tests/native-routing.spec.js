@@ -921,7 +921,8 @@ test("V4 declarative response widgets are bounded, local and safely fall back",a
   const metrics={version:1,type:"metrics",title:"Summary metrics",items:[{label:"Total",value:"12 files"}]};
   const checklist={version:1,type:"checklist",title:"Review checklist",items:[{label:"Read the report"},{label:"Check the source"}]};
   const bad={version:1,type:"checklist",title:"Rejected widget",items:[{label:"Not an action",url:"https://example.invalid/"}]};
-  const content=["Useful explanation.",fence(metrics),fence(checklist),fence(bad)].join("\n\n");
+  const bar={version:1,type:"bar",title:"Recorded quantities",items:[{label:"First",value:4},{label:"Second",value:8}]};
+  const content=["Useful explanation.",fence(bad),fence(metrics),fence(checklist),fence(bar),fence({...metrics,title:"Over widget limit"})].join("\n\n");
   await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
   await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
   await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"UI test"}}));
@@ -935,6 +936,8 @@ test("V4 declarative response widgets are bounded, local and safely fall back",a
   const list=page.getByRole("region",{name:"Review checklist"});
   await list.getByRole("checkbox",{name:"Read the report"}).check();
   await expect(list.getByText("1 of 2 checked · local to this view")).toBeVisible();
+  await expect(page.getByRole("region",{name:"Recorded quantities"}).locator("meter")).toHaveCount(2);
+  await expect(page.getByRole("region",{name:"Over widget limit"})).toHaveCount(0);
   await expect(page.getByRole("region",{name:"Rejected widget"})).toHaveCount(0);
   await expect(page.locator(".message-content").getByText(/Rejected widget/)).toBeVisible();
   await expect(page.locator(".v4-generated-ui a")).toHaveCount(0);
