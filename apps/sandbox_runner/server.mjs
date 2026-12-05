@@ -4,6 +4,7 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Sandbox, SandboxNotFoundError } from "railway";
+import { DockerComputerBackend } from "./container_backend.mjs";
 import { openCoordination, coordinationScopeHash } from "./coordination.mjs";
 import { SCOPED_TOOLS, parseCreate, parseScope, verifyScope, parseToolArguments, bootstrapFailure, confirmProviderAbsence } from "./scope.mjs";
 
@@ -13,6 +14,9 @@ const PORT = Math.max(1, Math.min(Number(process.env.PORT || 3000), 65535));
 const RUNNER_TOKEN = String(process.env.DRAGONZPYDER_RUNNER_TOKEN || "").trim();
 const RUNNER_SIGNING_KEY = String(process.env.DRAGONZPYDER_RUNNER_SIGNING_KEY || "").trim();
 const ENVIRONMENT_ID = String(process.env.RAILWAY_ENVIRONMENT_ID || "").trim();
+const RUNNER_BACKEND=process.env.DRAGONZPYDER_RUNNER_BACKEND||"railway_vm";
+if(!["railway_vm","container"].includes(RUNNER_BACKEND))throw new Error("Unsupported runner backend");
+const containerRuntime=RUNNER_BACKEND==="container"?DockerComputerBackend.fromEnvironment():null;
 const MAX_REQUEST_BYTES = 30 * 1024 * 1024;
 const MAX_RESPONSE_BYTES = 25 * 1024 * 1024;
 const MAX_CLOCK_SKEW_MS = Math.max(10000, Math.min(Number(process.env.DRAGONZPYDER_RUNNER_MAX_CLOCK_SKEW_MS || 120000), 300000));
@@ -496,6 +500,49 @@ async function coordinatedSession(id, rawScope, kind, action) {
   }
 }
 
+// A container host runs one trusted controller. The existing PostgreSQL
+// coordination contract supplies restart-safe create/operation fences.
+function containerCreateKey(scope) {
+  return "create:docker:"+containerRuntime.hostId+":"+coordinationScopeHash(scope);
+}
+async function containerCreate(payload) {
+  const scope=parseCreate(payload).scope,scopeHash=coordinationScopeHash(scope);
+  const key=containerCreateKey(scope),token=await coordination.claim(key,scopeHash,"create");
+  try {
+    const result=await containerRuntime.create(payload);
+    await coordination.finish(key,token,"create",true);
+    return result;
+  } catch(error) {
+    try{await coordination.finish(key,token,"create",false);}catch{}
+    throw Object.assign(new Error("Container allocation outcome unconfirmed"),{statusCode:503,allocationId:containerRuntime.expected(scope)});
+  }
+}
+async function containerAbsent(id,rawScope) {
+  const scope=parseScope(rawScope);containerRuntime.checkId(id,scope);
+  // Never retire a live session merely to answer a status question.
+  if(!await containerRuntime.absent(id,scope))return false;
+  if(!await coordination.retireCreate(containerCreateKey(scope),coordinationScopeHash(scope)))return false;
+  return await containerRuntime.absent(id,scope);
+}
+async function containerOperation(id,rawScope,kind,action) {
+  const scope=parseScope(rawScope);containerRuntime.checkId(id,scope);
+  const scopeHash=coordinationScopeHash(scope),key="container:"+id;
+  if(kind==="destroy"){
+    if(await coordination.destroyed(key,scopeHash))return {id,state:"stopped",destroyed:true};
+    if(await containerAbsent(id,scope))return {id,state:"stopped",destroyed:true};
+  }
+  // Identity, original immutable labels and expiry are checked again inside
+  // the runtime. No model input can acquire an arbitrary container handle.
+  const token=await coordination.claim(key,scopeHash,kind);
+  try{
+    const result=await action(scope);
+    await coordination.finish(key,token,kind,kind!=="destroy"||result?.destroyed===true);
+    return result;
+  }catch(error){
+    try{await coordination.finish(key,token,kind,false);}catch{}
+    throw error;
+  }
+}
 function parseJson(raw) {
   if (!raw.length) return {};
   try {
@@ -510,20 +557,21 @@ const server = http.createServer(async (req, res) => {
   let pathname = "/";
   try { pathname = new URL(req.url || "/", "http://runner.invalid").pathname; } catch {}
   if (pathname === "/health" && req.method === "GET") {
-    try { if (coordination) await coordination.ping(); }
+    try { if (coordination) await coordination.ping(); if(containerRuntime)await containerRuntime.host(); }
     catch { return sendJson(res,503,{ok:false,coordination:"unavailable"},{signed:false}); }
     return sendJson(res, 200, {
       ok: true,
       service: "dragonzpyder-sandbox-runner",
       protocol: "scoped-v2",
       computer_runtime: true,
-      isolation: "railway-sandbox",
+      isolation: containerRuntime?"rootless-oci-container":"railway-sandbox",
+      ...(containerRuntime?{container_host_id:containerRuntime.hostId}:{}),
       private_network_default: false,
       replay_protection: true,
       coordination: coordination ? "postgres" : "single-process",
       split_authentication_secrets: true,
       tools: TOOL_IDS.length,
-      computer_template: templateWarmStatus(),
+      computer_template: containerRuntime?{state:"ready",ready:true}:templateWarmStatus(),
     }, { signed: false });
   }
   if (!pathname.startsWith("/v2/computer/")) return sendJson(res, 404, { detail: "Not found" }, { signed: false });
@@ -532,25 +580,30 @@ const server = http.createServer(async (req, res) => {
     await authenticate(req, pathname, raw);
     res.dzNonce = String(req.headers["x-operly-nonce"]).trim();
     const payload = parseJson(raw);
-    if (pathname === "/v2/computer/sessions" && req.method === "POST") return sendJson(res, 201, await coordinatedCreate(payload));
+    if (pathname === "/v2/computer/sessions" && req.method === "POST") {
+      if(containerRuntime)return sendJson(res,201,await containerCreate(payload));
+      if(process.env.DRAGONZPYDER_RUNNER_VM_CREATE_DISABLED==="1")return sendJson(res,503,{detail:"Legacy VM allocations disabled",allocation_cleanup_confirmed:true});
+      return sendJson(res,201,await coordinatedCreate(payload));
+    }
     // Signed internal-only readback; no VM access or destructive action.
     // Only a known ledger ID may be submitted by the API reconciliation path.
     if (pathname === "/v2/computer/reconcile-absence" && req.method === "POST") {
       parseScope(payload.scope);
       const id=cleanId(payload.sandboxId);
+      if(containerRuntime)return sendJson(res,200,{id,absent:await containerAbsent(id,payload.scope)});
       if (!ENVIRONMENT_ID) throw Object.assign(new Error("Runner environment unavailable"), {statusCode:503});
       const absent=await confirmProviderAbsence({id,environmentId:ENVIRONMENT_ID,
         connect,NotFoundError:SandboxNotFoundError});
       if (absent) console.info("DZ_RUNNER_PROVIDER_ABSENCE_CONFIRMED");
       return sendJson(res,200,{id,absent});
     }
-    if (pathname === "/v2/computer/reconcile" && req.method === "POST") return sendJson(res,200,await findScopedAllocation(payload.scope));
+    if (pathname === "/v2/computer/reconcile" && req.method === "POST") return sendJson(res,200,await (containerRuntime?containerRuntime.find(payload.scope):findScopedAllocation(payload.scope)));
     const statusMatch = pathname.match(/^\/v2\/computer\/sessions\/([^/]+)\/status$/);
-    if (statusMatch && req.method === "POST") return sendJson(res, 200, await statusSession(statusMatch[1], payload.scope));
+    if (statusMatch && req.method === "POST") return sendJson(res, 200, await (containerRuntime?containerRuntime.status(statusMatch[1],payload.scope):statusSession(statusMatch[1], payload.scope)));
     const destroyMatch = pathname.match(/^\/v2\/computer\/sessions\/([^/]+)\/destroy$/);
-    if (destroyMatch && req.method === "POST") return sendJson(res, 200, await coordinatedSession(destroyMatch[1], payload.scope, "destroy", () => destroySession(destroyMatch[1], payload.scope)));
+    if (destroyMatch && req.method === "POST") return sendJson(res, 200, await (containerRuntime?containerOperation(destroyMatch[1],payload.scope,"destroy",scope=>containerRuntime.destroy(destroyMatch[1],scope)):coordinatedSession(destroyMatch[1], payload.scope, "destroy", () => destroySession(destroyMatch[1], payload.scope))));
     const toolMatch = pathname.match(/^\/v2\/computer\/sessions\/([^/]+)\/tools\/([^/]+)$/);
-    if (toolMatch && req.method === "POST") return sendJson(res, 200, await coordinatedSession(toolMatch[1], payload.scope, "tool", () => executeTool(toolMatch[1], decodeURIComponent(toolMatch[2]), payload.scope, payload.arguments)));
+    if (toolMatch && req.method === "POST") return sendJson(res, 200, await (containerRuntime?containerOperation(toolMatch[1],payload.scope,"tool",scope=>containerRuntime.execute(toolMatch[1],scope,decodeURIComponent(toolMatch[2]),payload.arguments)):coordinatedSession(toolMatch[1], payload.scope, "tool", () => executeTool(toolMatch[1], decodeURIComponent(toolMatch[2]), payload.scope, payload.arguments))));
     return sendJson(res, 404, { detail: "Computer endpoint not found" });
   } catch (error) {
     const suppliedStatus = Number(error?.statusCode || 503);
@@ -568,12 +621,19 @@ const server = http.createServer(async (req, res) => {
 if (!RUNNER_TOKEN) { console.error("DRAGONZPYDER_RUNNER_TOKEN is required"); process.exit(1); }
 if (!RUNNER_SIGNING_KEY) { console.error("DRAGONZPYDER_RUNNER_SIGNING_KEY is required"); process.exit(1); }
 if (safeEqual(RUNNER_TOKEN, RUNNER_SIGNING_KEY)) { console.error("DRAGONZPYDER_RUNNER_TOKEN and DRAGONZPYDER_RUNNER_SIGNING_KEY must be different"); process.exit(1); }
-if (!ENVIRONMENT_ID) { console.error("RAILWAY_ENVIRONMENT_ID is required"); process.exit(1); }
+if (!containerRuntime && !ENVIRONMENT_ID) { console.error("RAILWAY_ENVIRONMENT_ID is required"); process.exit(1); }
+if(containerRuntime&&!coordination){console.error("Persistent runner coordination required for containers");process.exit(1);}
 if (coordination) {
   try { await coordination.init(); }
   catch { console.error("Runner shared coordination initialization failed"); process.exit(1); }
 } else { console.warn("Runner uses process-local coordination: keep exactly one replica"); }
-server.listen(PORT, "0.0.0.0", () => {
+if(containerRuntime){
+  try{await containerRuntime.init();}
+  catch{console.error("Dedicated container host readiness rejected");process.exit(1);}
+  let reaping=false;
+  setInterval(async()=>{if(reaping)return;reaping=true;try{await containerRuntime.reap();}catch{console.warn("DZ_CONTAINER_REAPER_UNAVAILABLE");}finally{reaping=false;}},30000).unref();
+}
+server.listen(PORT, containerRuntime?"127.0.0.1":"0.0.0.0", () => {
   console.log(`DragonZpyder Sandbox Runner listening on :${PORT}`);
-  void ensureComputerTemplateWarm().catch(() => {});
+  if(!containerRuntime&&process.env.DRAGONZPYDER_RUNNER_VM_CREATE_DISABLED!=="1")void ensureComputerTemplateWarm().catch(() => {});
 });
