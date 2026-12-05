@@ -560,8 +560,36 @@ function ApprovalDrawer({embedded=false,onClose}={}){
 
 // A real availability projection, not an emulated terminal or invented VM metrics.
 function V4ComputerSurface({state,onClose,openFiles}){
- const available=Boolean(state.firstParty&&state.session&&state.nativeCapabilities.computer_enabled===true);
- return <section className="v4-product-body" aria-label="Computer workspace"><header className="v4-page-heading"><div><h2>Computer</h2><p>Run code and work with files using DragonZpyder's isolated computer.</p></div><button type="button" onClick={onClose}>Return to chat</button></header><div className="v4-stat-grid"><article><small>Computer tools</small><strong>{available?"Available":"Unconfirmed"}</strong><span>Server-advertised capability</span></article><article><small>Session</small><strong>Not reported</strong><span>No live session receipt</span></article><article><small>Storage and CPU</small><strong>Not reported</strong><span>Live resource metrics unavailable</span></article></div><h3>Execution workspace</h3><div className="v4-product-grid"><article className="v4-product-card"><h3>Run code</h3><p>Ask DragonZpyder in chat to execute Python or shell commands. The harness controls isolated execution and permissions.</p><button type="button" onClick={onClose}>Open chat</button></article><article className="v4-product-card"><h3>Files</h3><p>Browse your uploaded and generated files. This library is not a live computer filesystem.</p><button type="button" onClick={openFiles}>Open files</button></article></div><h3>Computer settings</h3><article className="v4-product-card"><p>Direct terminal access, live resource metrics and manual session controls require dedicated authenticated runtime endpoints. They are not available on this screen yet.</p></article></section>;
+ const signedIn=Boolean(state.firstParty&&state.session);
+ const available=signedIn&&state.nativeCapabilities.computer_enabled===true;
+ const [ledger,setLedger]=React.useState(null),[loading,setLoading]=React.useState(false),[error,setError]=React.useState("");
+ const request=React.useRef(null);
+ const refresh=React.useCallback(async()=>{
+   if(!signedIn||request.current)return;
+   const c=new AbortController();request.current=c;setLoading(true);setError("");
+   try{
+     const r=await requestJson("/dz/v2/personal/computer/allocations",{signal:c.signal});
+     if(r.source!=="owner_allocation_ledger"||r.live_runtime_verified!==false||!["reserved","active","uncertain","retained"].every(k=>Number.isSafeInteger(r[k])&&r[k]>=0)||r.retained>r.active||!Number.isFinite(Date.parse(r.observed_at)))throw Error("Computer allocation status unavailable.");
+     if(!c.signal.aborted)setLedger(r);
+   }catch(e){if(!c.signal.aborted){setLedger(null);setError("Computer allocation status unavailable. Try refreshing.");}}
+   finally{if(request.current===c)request.current=null;if(!c.signal.aborted)setLoading(false);}
+ },[signedIn]);
+ React.useEffect(()=>{
+   setLedger(null);setError("");
+   if(!signedIn)return;
+   void refresh();
+   const timer=setInterval(()=>{if(document.visibilityState==="visible")void refresh();},15000);
+   return()=>{clearInterval(timer);request.current?.abort();request.current=null;};
+ },[refresh,state.profile?.id,signedIn]);
+ return <section className="v4-product-body v4-computer-page" aria-label="Computer workspace">
+   <header className="v4-page-heading"><div><h2>Computer</h2><p>Isolated execution, files and recorded allocation status.</p></div><button type="button" onClick={onClose}>Return to chat</button></header>
+   <div className="v4-computer-hero"><div className="v4-computer-symbol"><UiIcon name="computer" size={38}/></div><div><h3>DragonZpyder Computer</h3><p>{available?"Computer tools are configured for this account. Execution remains subject to live authorization, capacity and budget.":"Computer tool availability is not confirmed for this session."}</p></div></div>
+   <div className="v4-section-heading"><h3 className="v4-section-title">Recorded allocations</h3>{signedIn&&<button type="button" disabled={loading} onClick={()=>void refresh()}>Refresh computer status</button>}</div>
+   {loading&&!ledger&&<p role="status">Reading allocation ledger…</p>}{error&&<p role="alert">{error}</p>}
+   {ledger?<><div className="v4-stat-grid"><article><small>Reserved</small><strong>{ledger.reserved}</strong><span>Pending allocation records</span></article><article><small>Active records</small><strong>{ledger.active}</strong><span>{ledger.retained} retained lease records</span></article><article><small>Uncertain cleanup</small><strong>{ledger.uncertain}</strong><span>Awaiting reconciliation</span></article></div><p className="dz-center-fineprint">Owner allocation ledger · {new Date(ledger.observed_at).toLocaleString()}. These are recorded accounting states, not live machine or process telemetry.</p></>:!loading&&!error&&<p>{signedIn?"No allocation status received.":"Sign in to read your allocation records."}</p>}
+   <h3 className="v4-section-title">Execution workspace</h3><div className="v4-product-grid"><article className="v4-product-card"><UiIcon name="computer"/><h3>Run code</h3><p>Use Python and shell through the governed chat harness. The computer is allocated when required.</p><button type="button" onClick={onClose}>Open chat</button></article><article className="v4-product-card"><UiIcon name="folder"/><h3>Published files</h3><p>Browse uploaded and generated artifacts. This is not a live computer filesystem.</p><button type="button" onClick={openFiles}>Open files</button></article></div>
+   <h3 className="v4-section-title">Runtime controls</h3><article className="v4-product-card"><p>Direct terminal, session start/stop, live storage and CPU metrics are not exposed by this interface. Allocation status does not verify a live computer.</p></article>
+ </section>;
 }
 
 // Read the same owner-scoped project inventory as the project manager.
