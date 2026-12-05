@@ -188,7 +188,7 @@ test("native Personal goals show server receipts without legacy execution", asyn
   await expect(dialog.getByRole("button",{name:"Confirm cancellation"})).toBeVisible();
   await dialog.getByRole("button",{name:"Keep goal"}).click();
   await expect(dialog.getByRole("button",{name:"Confirm cancellation"})).toHaveCount(0);
-  await page.keyboard.press("Escape");
+  await dialog.getByRole("button",{name:"Close capability center"}).click();
   await expect(dialog).toHaveCount(0);
   expect(legacy).toEqual([]);
 });
@@ -788,4 +788,24 @@ test("V4 account appearance reads remote revision and updates through same-origi
   await expect(page.locator("html")).toHaveAttribute("data-v4-nav","bottom",{timeout:12000});
   await expect.poll(()=>page.evaluate(()=>document.documentElement.style.getPropertyValue("--v4-pref-accent"))).toBe("#438cf0");
   expect(updates).toHaveLength(1);
+});
+
+test("V4 project folders use persisted owner-scoped API and keep chat available",async({page})=>{
+ const id="00000000-0000-4000-8000-000000000099", projects=[];
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Ada",id:"owner-a"}}));
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/projects",r=>{if(r.request().method()==="POST"){const data=r.request().postDataJSON();expect(Object.keys(data).sort()).toEqual(["id","name"]);projects.push({id,name:data.name,conversations:[]});return r.fulfill({json:{id,name:data.name}});}return r.fulfill({json:{projects}});});
+ await page.context().addCookies([{name:"__Host-dz_csrf",value:"test-csrf",url:"http://127.0.0.1:5189",secure:true}]);
+ await page.goto("/app");
+ await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Projects",exact:true}).click();
+ const panel=page.getByRole("region",{name:"Project folders"});
+ await expect(panel.getByText("No projects yet.")).toBeVisible();
+ await panel.getByRole("textbox",{name:"Project name"}).fill("Research");
+ await panel.getByRole("button",{name:"Create project"}).click();
+ await expect(panel.getByRole("heading",{name:"Research",exact:true})).toBeVisible();
+ await panel.getByRole("button",{name:"Back to chat"}).click();
+ await expect(page.getByRole("textbox",{name:"Message DragonZpyder"})).toBeVisible();
 });

@@ -1520,3 +1520,19 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `android/app/src/main/java/xyz/dragonzpyder/android/MainActivity.java`: Expose cached history during Android execution and pass automatic-tools flag when supported.
 - `android/app/src/main/java/xyz/dragonzpyder/android/NativeChatView.kt`: Keep drawer browsable during requests and constrain native inventory scrolling to screen height.
 - `android/app/src/main/java/xyz/dragonzpyder/android/DragonDesignTokens.kt`: Align Android background, surface and orange accent colors with the web design tokens.
+
+## 2026-12-05 — V4 secondary surfaces and persistent projects
+
+- `web/frontend/src/NativeGoals.jsx` — V4 secondary page integration, existing authority retained; see directory notes. Verification pending.
+- `web/frontend/src/NativeMcpCenter.jsx` — V4 secondary page integration, existing authority retained; see directory notes. Verification pending.
+- `web/frontend/src/PersonalTemplate.jsx` — V4 secondary page integration, existing authority retained; see directory notes. Verification pending.
+- `web/frontend/src/AppearanceSettings.jsx` — V4 secondary page integration, existing authority retained; see directory notes. Verification pending.
+- `web/frontend/src/ProductAppearance.jsx` — V4 secondary page integration, existing authority retained; see directory notes. Verification pending.
+- `web/frontend/src/AccountTemplate.jsx` — V4 secondary page integration, existing authority retained; see directory notes. Verification pending.
+- `web/frontend/src/design-tokens.css` — V4 secondary page integration, existing authority retained; see directory notes. Verification pending.
+- `web/frontend/tests/native-routing.spec.js` — V4 secondary page integration, existing authority retained; see directory notes. Verification pending.
+- `web/frontend/tests/ui.spec.js` — V4 secondary page integration, existing authority retained; see directory notes. Verification pending.
+- `web/frontend/src/workspace-controller.js` — V4 secondary page integration, existing authority retained; see directory notes. Verification pending.
+- `api/agent_platform/first_party_chat.py` — V4 secondary page integration, existing authority retained; see directory notes. Verification pending.
+- `api/main.py` — V4 secondary page integration, existing authority retained; see directory notes. Verification pending.
+- `api/tests/test_product_appearance.py` — V4 secondary page integration, existing authority retained; see directory notes. Verification pending.

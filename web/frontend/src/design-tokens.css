@@ -220,3 +220,26 @@ html:is([data-v4-nav="top"],[data-v4-nav="bottom"]) #app-shell.dz-luminous-v4.v4
 html[data-v4-nav="top"] #app-shell.dz-luminous-v4 .v4-secondary-page{grid-column:1/-1;grid-row:3}
 html[data-v4-nav="bottom"] #app-shell.dz-luminous-v4 .v4-secondary-page{grid-column:1/-1;grid-row:2}
 @media(max-width:750px){#app-shell.dz-luminous-v4.v4-secondary-active{grid-template-columns:minmax(0,1fr)!important}#app-shell.dz-luminous-v4 .v4-secondary-page{grid-column:1;grid-row:1}html[data-v4-nav="top"] #app-shell.dz-luminous-v4 .v4-secondary-page{grid-row:2}html[data-v4-nav="bottom"] #app-shell.dz-luminous-v4 .v4-secondary-page{grid-row:1}#app-shell.dz-luminous-v4 :is(.v4-product-grid,.v4-stat-grid){grid-template-columns:minmax(0,1fr)}}
+
+/* V4 account, memory, approvals, project and appearance surfaces. */
+.v4-legacy-memory-list{max-height:32vh;overflow-y:auto}.v4-legacy-memory-item{padding:8px 0;border-bottom:1px solid currentColor}
+#app-shell.dz-luminous-v4 .v4-memory-page textarea{display:block;min-height:110px;width:100%;box-sizing:border-box;margin:12px 0;padding:14px;border:1px solid var(--v4-line);border-radius:var(--v4-pref-radius,20px);background:var(--v4-panel);color:var(--v4-ink);font:inherit;resize:vertical}
+#app-shell.dz-luminous-v4 .v4-memory-page .dz-memory-recall{display:flex;gap:8px;align-items:center;margin:12px 0}
+#app-shell.dz-luminous-v4 .v4-memory-page .v4-product-grid{margin-top:20px}
+#app-shell.dz-luminous-v4 .v4-memory-page .v4-product-card p{white-space:pre-wrap;overflow-wrap:anywhere}
+#app-shell.dz-luminous-v4 .v4-approvals-page .approval-card{background:var(--v4-panel);border:1px solid var(--v4-line);border-radius:var(--v4-pref-radius,20px);color:var(--v4-ink);padding:16px;min-width:0}
+#app-shell.dz-luminous-v4 .v4-approvals-page .argument-row code{white-space:pre-wrap;overflow-wrap:anywhere}
+#app-shell.dz-luminous-v4 .v4-product-body :is(input:not([type=checkbox]):not([type=range]):not([type=color]),select){background:var(--v4-panel);border:1px solid var(--v4-line);border-radius:12px;color:var(--v4-ink);padding:10px;min-width:0;max-width:100%;font:inherit}
+#app-shell.dz-luminous-v4 .v4-product-body .dz-preference-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:16px}
+#app-shell.dz-luminous-v4 .v4-product-body .dz-preference-grid>label{display:flex;flex-direction:column;gap:8px;padding:14px;border-radius:14px;background:var(--v4-panel);border:1px solid var(--v4-line)}
+#app-shell.dz-luminous-v4 .v4-product-body .dz-preference-footer{display:flex;gap:10px;flex-wrap:wrap;margin:18px 0}
+#app-shell.dz-luminous-v4 .v4-product-body .dz-account-group-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.account-card.v4-settings-shell{width:min(1200px,calc(100% - 24px));max-width:none;margin-inline:auto;padding:clamp(14px,3vw,32px);border-radius:var(--v4-pref-radius,24px);background:color-mix(in srgb,var(--dz-shell-surface) 75%,transparent);border:1px solid var(--dz-glass-border);backdrop-filter:blur(var(--v4-pref-blur,18px));box-shadow:var(--dz-glass-shadow);color:var(--dz-shell-text)}
+body:has(.v4-settings-shell){background:radial-gradient(ellipse at 16% 0%,color-mix(in srgb,var(--v4-pref-ambient,#ffad72) 28%,transparent),transparent 55%),radial-gradient(ellipse at 95% 90%,#a58ad529,transparent 55%),var(--dz-shell-bg)}
+.v4-settings-shell .dz-account-dashboard{max-width:none;width:100%;margin:0}
+.v4-settings-shell .dz-account-heading h2{font-size:clamp(28px,4vw,42px);letter-spacing:-.045em}
+.v4-settings-layout{display:grid;grid-template-columns:minmax(145px,205px) minmax(0,1fr);gap:clamp(12px,3vw,26px);align-items:start}
+.v4-settings-shell .dz-account-shortcuts{display:flex;flex-direction:column;position:sticky;top:12px;padding:12px;border:1px solid var(--dz-glass-border);border-radius:18px;background:color-mix(in srgb,var(--dz-shell-surface) 78%,transparent)}
+.v4-settings-content{display:grid;gap:14px;min-width:0}
+.v4-settings-shell .dz-account-group{margin:0;padding:clamp(14px,3vw,24px);border:1px solid var(--dz-glass-border);border-radius:var(--v4-pref-radius,20px);background:color-mix(in srgb,var(--dz-shell-surface) 72%,transparent);scroll-margin-top:12px;min-width:0}
+@media(max-width:720px){.v4-settings-layout{grid-template-columns:minmax(0,1fr)}.v4-settings-shell .dz-account-shortcuts{position:static;flex-direction:row;overflow:auto;flex-wrap:nowrap}.v4-settings-shell .dz-account-shortcuts a{white-space:nowrap}}

@@ -11,6 +11,8 @@ import { VoiceOrb } from "./VoiceOrb.jsx";
 import "./workspace-center.css";
 import { UiIcon } from "./UiIcon.jsx";
 import {useProductAppearance} from "./ProductAppearance.jsx";
+import {AppearanceEditor} from "./AppearanceSettings.jsx";
+import {requestJson} from "./runtime.jsx";
 
 
 /**
@@ -120,11 +122,11 @@ function CameraAttachment() {
 
 // Exact user-entered memories; no model extraction or auto-saving.
 // The first-party API rechecks session/CSRF and owner on every operation.
-function PersonalMemoryPanel({compact=false}={}) {
+function PersonalMemoryPanel({compact=false,embedded=false,onClose}={}) {
   const [open,setOpen]=React.useState(false),[items,setItems]=React.useState([]),[draft,setDraft]=React.useState("");
   const [recall,setRecall]=React.useState(false),[busy,setBusy]=React.useState(false),[error,setError]=React.useState("");
   const dialogRef=React.useRef(null), pendingId=React.useRef(null);
-  useModalFocus(dialogRef,open);
+  useModalFocus(dialogRef,open&&!embedded);
   const request=async(path,method="GET",body)=>{
     const headers={Accept:"application/json"};
     if(method!=="GET"){
@@ -146,20 +148,20 @@ function PersonalMemoryPanel({compact=false}={}) {
   }catch(e){setError(e.message);}finally{setBusy(false);}};
   const remove=async(id)=>{setBusy(true);setError("");try{await request("/"+encodeURIComponent(id),"DELETE");setItems(old=>old.filter(x=>x.id!==id));}catch(e){setError(e.message);}finally{setBusy(false);}};
   const close=()=>{setOpen(false);setItems([]);setDraft("");setRecall(false);setError("");pendingId.current=null;};
-  React.useEffect(()=>{if(!open)return;const key=e=>{if(e.key==="Escape"&&!busy)close();};window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key);},[open,busy]);
-  React.useEffect(()=>{if(new URLSearchParams(location.search).get("panel")==="memory"){setOpen(true);load();}},[]);
-  return <><button id="personal-memory-open" aria-label="Personal memory" type="button" className="nav-link dz-center-nav-link" onClick={()=>{setOpen(true);load();}}><span className="nav-glyph"><UiIcon name="idea"/></span><span>{compact?"Memory":"Personal memory"}</span></button>
-    {open&&createPortal(<div className="camera-capture-backdrop"><section ref={dialogRef} className="camera-capture-panel dz-memory-panel" role="dialog" aria-modal="true" aria-label="Personal memory">
-      <div className="camera-capture-header"><h2>Personal memory</h2><button type="button" aria-label="Close memory" disabled={busy} onClick={close}>×</button></div>
+  React.useEffect(()=>{if(!open||embedded)return;const key=e=>{if(e.key==="Escape"&&!busy)close();};window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key);},[open,busy]);
+  React.useEffect(()=>{if(embedded||new URLSearchParams(location.search).get("panel")==="memory"){setOpen(true);load();}},[embedded]);
+  const trigger=<button id="personal-memory-open" aria-label="Personal memory" type="button" className="nav-link dz-center-nav-link" onClick={()=>{setOpen(true);load();}}><span className="nav-glyph"><UiIcon name="idea"/></span><span>{compact?"Memory":"Personal memory"}</span></button>;
+  const content=<section ref={dialogRef} className={embedded?"v4-product-body v4-memory-page":"camera-capture-panel dz-memory-panel"} role={embedded?"region":"dialog"} aria-modal={embedded?undefined:true} aria-label="Personal memory">
+      <div className="camera-capture-header"><h2>Personal memory</h2><button type="button" aria-label="Close memory" disabled={busy} onClick={embedded?onClose:close}>{embedded?"Back to chat":"×"}</button></div>
       <p>Save only information you choose. Memories allowed in chat may be sent to the model. Removing a memory does not remove older chat history.</p>
       <textarea rows={4} aria-label="New memory" maxLength={2000} value={draft} disabled={busy} onChange={e=>{setDraft(e.target.value);pendingId.current=null;}} placeholder="A fact or preference to remember" />
       <label className="dz-memory-recall"><input type="checkbox" checked={recall} disabled={busy} onChange={e=>{setRecall(e.target.checked);pendingId.current=null;}}/> Allow recall in future personal chats</label>
       <button className="camera-capture-action" type="button" disabled={busy||!draft.trim()} onClick={save}>Save memory</button>
       {error&&<p role="alert" className="camera-capture-error">{error}</p>}
-      <div style={{maxHeight:"32vh",overflowY:"auto"}}>{items.map(item=><div key={item.id} style={{padding:"8px 0",borderBottom:"1px solid currentColor"}}><p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{item.content}</p><small>{item.recall_in_chat?"Chat recall allowed":"Stored only"}</small><button type="button" disabled={busy} onClick={()=>remove(item.id)}>Remove</button></div>)}</div>
+      <div className={embedded?"v4-product-grid":"v4-legacy-memory-list"}>{items.map(item=><div key={item.id} className={embedded?"v4-product-card":"v4-legacy-memory-item"}><p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{item.content}</p><small>{item.recall_in_chat?"Chat recall allowed":"Stored only"}</small><button type="button" disabled={busy} onClick={()=>remove(item.id)}>Remove</button></div>)}</div>
       {!items.length&&!busy&&<p>No saved memories.</p>}
-    </section></div>,document.body)}
-  </>;
+    </section>;
+  return embedded?content:<>{trigger}{open&&createPortal(<div className="camera-capture-backdrop">{content}</div>,document.body)}</>;
 }
 
 // Layout and copy are the existing DragonZpyder design, now authored as JSX.
@@ -176,6 +178,8 @@ export function PersonalTemplate() {
   const showChat=()=>{setSurface("chat");setContextOpen(false);patchWorkspace({sidebarOpen:false});requestAnimationFrame(()=>document.getElementById("message-input")?.focus());};
   React.useEffect(()=>{setSurface("chat");setContextOpen(false);},[state.profile?.id,state.firstParty,Boolean(state.session)]);
   const appearance=useProductAppearance(v4&&state.firstParty?state.session:null);
+  React.useEffect(()=>{if(v4&&state.firstParty&&state.session&&new URLSearchParams(location.search).get("panel")==="memory")setSurface("memory");},[v4,state.firstParty,Boolean(state.session)]);
+  React.useEffect(()=>{if(!v4||surface==="chat")return;const escape=e=>{if(e.key==="Escape"&&!document.querySelector("[aria-modal=true]:not([hidden])")&&!e.defaultPrevented){setSurface("chat");setContextOpen(false);}};window.addEventListener("keydown",escape);return()=>window.removeEventListener("keydown",escape);},[v4,surface]);
   React.useEffect(()=>{if(appearance.receipt)setTheme(appearance.effectiveTheme);},[appearance.receipt,appearance.effectiveTheme]);
   React.useEffect(()=>{setV4(new URLSearchParams(window.location.search).get("ui")!=="v3");},[]);
   const openCenter=page=>{patchWorkspace({sidebarOpen:false});if(v4&&state.firstParty&&state.session){setContextOpen(false);setSurface(page);return;}window.dispatchEvent(new CustomEvent("dragonzpyder:center-open",{detail:{page}}));};
@@ -216,10 +220,12 @@ export function PersonalTemplate() {
       <button type="button" aria-label="Computer" className={surface==="computer"?"v4-current":undefined} aria-current={surface==="computer"?"page":undefined} onClick={()=>{patchWorkspace({sidebarOpen:false});setContextOpen(false);setSurface("computer");}}><UiIcon name="computer"/><span>Computer</span></button>
       <button type="button" aria-label="Files" className={surface==="library"?"v4-current":undefined} aria-current={surface==="library"?"page":undefined} onClick={()=>openCenter("library")}><UiIcon name="folder"/><span>Files</span></button>
       <button type="button" aria-label="Apps" className={surface==="connections"?"v4-current":undefined} aria-current={surface==="connections"?"page":undefined} onClick={()=>openCenter("connections")}><UiIcon name="tools"/><span>Apps</span></button>
-      <PersonalMemoryPanel compact/>
+      <button type="button" id="personal-memory-open" aria-label="Personal memory" className={surface==="memory"?"v4-current":undefined} aria-current={surface==="memory"?"page":undefined} onClick={()=>{setSurface("memory");setContextOpen(false);patchWorkspace({sidebarOpen:false});}}><UiIcon name="idea"/><span>Memory</span></button>
+      <button type="button" aria-label="Projects" className={surface==="projects"?"v4-current":undefined} aria-current={surface==="projects"?"page":undefined} onClick={()=>{setSurface("projects");setContextOpen(false);patchWorkspace({sidebarOpen:false});}}><UiIcon name="folder"/><span>Projects</span></button>
       <button type="button" aria-label="Activity" className={surface==="activity"?"v4-current":undefined} aria-current={surface==="activity"?"page":undefined} onClick={()=>openCenter("activity")}><UiIcon name="activity"/><span>Activity</span></button>
       <div className="v4-spacer"/>
-      <button type="button" aria-label="Approvals" onClick={()=>state.openApprovals?.()}><UiIcon name="shield"/><span>Approvals{state.approvals.length?" ("+state.approvals.length+")":""}</span></button>
+      <button type="button" aria-label="Approvals" className={surface==="approvals"?"v4-current":undefined} aria-current={surface==="approvals"?"page":undefined} onClick={()=>{setSurface("approvals");setContextOpen(false);patchWorkspace({sidebarOpen:false,approvalOpen:false});void state.refreshApprovals?.();}}><UiIcon name="shield"/><span>Approvals{state.approvals.length?" ("+state.approvals.length+")":""}</span></button>
+      <button type="button" aria-label="Customize" className={surface==="customize"?"v4-current":undefined} aria-current={surface==="customize"?"page":undefined} onClick={()=>{setSurface("customize");setContextOpen(false);patchWorkspace({sidebarOpen:false});}}><UiIcon name="sun"/><span>Customize</span></button>
       <a href="/account" aria-label="Settings"><UiIcon name="settings"/><span>Settings</span></a>
     </nav></>}
     <aside className={"sidebar"+(state.sidebarOpen?" open":"")} id="sidebar">
@@ -306,7 +312,7 @@ export function PersonalTemplate() {
       </footer>
     </section>
     {v4&&surface!=="chat"&&<section className="v4-secondary-page" aria-label="Product workspace">
-      {surface==="computer"?<V4ComputerSurface state={state} onClose={showChat} openFiles={()=>openCenter("library")}/>:state.firstParty&&state.session?<NativeMcpCenter key={surface} embedded page={surface} onClose={showChat}/>:<div className="v4-page-heading"><h2>Sign in to use this workspace</h2><button type="button" onClick={showChat}>Return to chat</button></div>}
+      {surface==="computer"?<V4ComputerSurface state={state} onClose={showChat} openFiles={()=>openCenter("library")}/>:surface==="approvals"?<ApprovalDrawer embedded onClose={showChat}/>:state.firstParty&&state.session&&surface==="memory"?<PersonalMemoryPanel key={state.profile?.id||"memory"} embedded onClose={showChat}/>:state.firstParty&&state.session&&surface==="customize"?<section className="v4-product-body"><header className="v4-page-heading"><div><h2>Customize</h2><p>Make DragonZpyder your own. Changes are saved to your account.</p></div><button type="button" onClick={showChat}>Back to chat</button></header><AppearanceEditor ownerId="authenticated" account={appearance}/></section>:state.firstParty&&state.session&&surface==="projects"?<V4Projects state={state} onClose={showChat}/>:state.firstParty&&state.session?<NativeMcpCenter key={surface} embedded page={surface} onClose={showChat}/>:<div className="v4-page-heading"><h2>Sign in to use this workspace</h2><button type="button" onClick={showChat}>Return to chat</button></div>}
     </section>}
     {v4&&surface==="chat"&&contextOpen&&<aside id="v4-context" className="v4-context" aria-label="Assistant panel"><div className="v4-context-heading"><strong>Assistant</strong><button type="button" aria-label="Close assistant panel" onClick={()=>setContextOpen(false)}><UiIcon name="close"/></button></div><h3>DragonZpyder</h3><p>{state.runtime.text}</p><h4>Computer</h4><p>{state.firstParty&&state.session&&state.nativeCapabilities.computer_enabled===true?"Computer tools are available for authorized tasks in chat.":"Computer availability has not been confirmed for this session."}</p><button type="button" onClick={()=>{setContextOpen(false);document.getElementById("message-input")?.focus();}}>Return to chat</button><h4>Current conversation</h4><p>{chatTitle}</p><button type="button" onClick={()=>openCenter("tasks")}>View tasks and activity</button><button type="button" onClick={()=>openCenter("library")}>View files</button></aside>}
   </div>
@@ -514,15 +520,35 @@ function NativeAttachmentChips(){
 }
 
 
-function ApprovalDrawer(){
+function ApprovalDrawer({embedded=false,onClose}={}){
   const s=useWorkspaceState(),ref=React.useRef(null);
-  useModalFocus(ref,s.approvalOpen);
+  useModalFocus(ref,!embedded&&s.approvalOpen);
   const stringify=v=>{if(typeof v==="string")return v;try{return JSON.stringify(v,null,2);}catch{return String(v);}};
-  return <div className="drawer-backdrop" id="approvals-drawer" hidden={!s.approvalOpen} onClick={e=>{if(e.target===e.currentTarget)patchWorkspace({approvalOpen:false});}}><aside ref={ref} className="drawer" role="dialog" aria-modal="true" aria-labelledby="approvals-title"><div className="drawer-head"><div><div className="eyebrow">Human boundary</div><h2 id="approvals-title">Pending approvals</h2></div><button type="button" className="icon-btn" id="close-approvals" aria-label="Close approvals" onClick={()=>patchWorkspace({approvalOpen:false})}>×</button></div><p className="modal-copy">Review the exact action and content before allowing DragonZpyder to execute it.</p><div id="approval-list" className="approval-list">{!s.approvals.length?<div className="empty-approvals">No Personal actions are waiting for approval.</div>:s.approvals.map(a=><article className="approval-card" key={a.id}><div className="approval-top"><div className="approval-capability">{a.capability_id||"Personal action"}</div><div className="approval-state">{a.status||"pending"}</div></div><div className="argument-list">{Object.entries(a.arguments&&typeof a.arguments==="object"?a.arguments:{}).map(([k,v])=><div className="argument-row" key={k}><span>{k}</span><code>{stringify(v)}</code></div>)}{!Object.keys(a.arguments||{}).length&&<div className="message-meta">No arguments were supplied.</div>}</div><div className="approval-meta">{a.arguments_hash&&<span>Review hash: {a.arguments_hash}</span>}{a.expires_at&&<span>Expires: {new Date(a.expires_at).toLocaleString()}</span>}<span>Approval: {a.id}</span></div><div className="approval-actions"><button type="button" className="approve-btn" disabled={Boolean(s.approvalBusy)} onClick={()=>s.approve?.(a)}>Approve exact action</button><button type="button" className="reject-btn" disabled={Boolean(s.approvalBusy)} onClick={()=>s.reject?.(a)}>Reject</button></div></article>)}</div></aside></div>;
+  const content=<aside ref={ref} className={embedded?"v4-product-body v4-approvals-page":"drawer"} role={embedded?"region":"dialog"} aria-modal={embedded?undefined:true} aria-label="Pending approvals"><div className="drawer-head"><div><div className="eyebrow">Human boundary</div><h2 id={embedded?undefined:"approvals-title"}>Pending approvals</h2></div><button type="button" className="icon-btn" id={embedded?undefined:"close-approvals"} aria-label="Close approvals" onClick={embedded?onClose:()=>patchWorkspace({approvalOpen:false})}>{embedded?"Back to chat":"×"}</button></div><p className="modal-copy">Review the exact action and content before allowing DragonZpyder to execute it.</p><div id={embedded?undefined:"approval-list"} className={embedded?"approval-list v4-product-grid":"approval-list"}>{!s.approvals.length?<div className="empty-approvals">{s.firstParty?"No approval requests are exposed by this Personal runtime. Provider-specific approvals remain with their authorized provider.":"No Personal actions are waiting for approval."}</div>:s.approvals.map(a=><article className="approval-card" key={a.id}><div className="approval-top"><div className="approval-capability">{a.capability_id||"Personal action"}</div><div className="approval-state">{a.status||"pending"}</div></div><div className="argument-list">{Object.entries(a.arguments&&typeof a.arguments==="object"?a.arguments:{}).map(([k,v])=><div className="argument-row" key={k}><span>{k}</span><code>{stringify(v)}</code></div>)}{!Object.keys(a.arguments||{}).length&&<div className="message-meta">No arguments were supplied.</div>}</div><div className="approval-meta">{a.arguments_hash&&<span>Review hash: {a.arguments_hash}</span>}{a.expires_at&&<span>Expires: {new Date(a.expires_at).toLocaleString()}</span>}<span>Approval: {a.id}</span></div><div className="approval-actions"><button type="button" className="approve-btn" disabled={s.firstParty||Boolean(s.approvalBusy)} onClick={()=>s.approve?.(a)}>Approve exact action</button><button type="button" className="reject-btn" disabled={s.firstParty||Boolean(s.approvalBusy)} onClick={()=>s.reject?.(a)}>Reject</button></div></article>)}</div></aside>;
+  return embedded?content:<div className="drawer-backdrop" id="approvals-drawer" hidden={!s.approvalOpen} onClick={e=>{if(e.target===e.currentTarget)patchWorkspace({approvalOpen:false});}}>{content}</div>;
 }
 
 // A real availability projection, not an emulated terminal or invented VM metrics.
 function V4ComputerSurface({state,onClose,openFiles}){
  const available=Boolean(state.firstParty&&state.session&&state.nativeCapabilities.computer_enabled===true);
  return <section className="v4-product-body" aria-label="Computer workspace"><header className="v4-page-heading"><div><h2>Computer</h2><p>Run code and work with files using DragonZpyder's isolated computer.</p></div><button type="button" onClick={onClose}>Return to chat</button></header><div className="v4-stat-grid"><article><small>Computer tools</small><strong>{available?"Available":"Unconfirmed"}</strong><span>Server-advertised capability</span></article><article><small>Session</small><strong>Not reported</strong><span>No live session receipt</span></article><article><small>Storage and CPU</small><strong>Not reported</strong><span>Live resource metrics unavailable</span></article></div><h3>Execution workspace</h3><div className="v4-product-grid"><article className="v4-product-card"><h3>Run code</h3><p>Ask DragonZpyder in chat to execute Python or shell commands. The harness controls isolated execution and permissions.</p><button type="button" onClick={onClose}>Open chat</button></article><article className="v4-product-card"><h3>Files</h3><p>Browse your uploaded and generated files. This library is not a live computer filesystem.</p><button type="button" onClick={openFiles}>Open files</button></article></div><h3>Computer settings</h3><article className="v4-product-card"><p>Direct terminal access, live resource metrics and manual session controls require dedicated authenticated runtime endpoints. They are not available on this screen yet.</p></article></section>;
+}
+
+function V4Projects({state,onClose}){
+ const [data,setData]=React.useState(null),[error,setError]=React.useState(""),[busy,setBusy]=React.useState(false),[name,setName]=React.useState(""),[selected,setSelected]=React.useState(null),[rename,setRename]=React.useState(""),[conversation,setConversation]=React.useState("");
+ const controller=React.useRef(null);
+ const route="/dz/v2/personal/projects";
+ const refresh=async(signal)=>{const r=await requestJson(route,{signal});if(!Array.isArray(r.projects))throw Error("Invalid project response");if(!signal?.aborted)setData(r.projects);};
+ React.useEffect(()=>{const c=new AbortController();controller.current=c;refresh(c.signal).catch(e=>{if(!c.signal.aborted)setError(e.message);});return()=>c.abort();},[]);
+ const mutate=async(path,method,body)=>{const c=controller.current;if(!c||c.signal.aborted||busy)return false;setBusy(true);setError("");try{await requestJson(route+path,{method,body,signal:c.signal});await refresh(c.signal);return !c.signal.aborted;}catch(e){if(!c.signal.aborted)setError(e.message);return false;}finally{if(!c.signal.aborted)setBusy(false);}};
+ const active=data?.find(x=>x.id===selected);
+ const native=state.conversations.filter(x=>!x.archived);
+ return <section className="v4-product-body" aria-label="Project folders"><header className="v4-page-heading"><div><h2>Projects</h2><p>Organize your conversations into personal project folders. Folders do not change memory or tool permissions.</p></div><button type="button" onClick={onClose}>Back to chat</button></header>
+ <form className="v4-filter-row" onSubmit={async e=>{e.preventDefault();if(await mutate("","POST",{id:crypto.randomUUID(),name:name.trim()}))setName("");}}><input aria-label="Project name" maxLength={80} required value={name} onChange={e=>setName(e.target.value)} placeholder="New project name"/><button disabled={busy||!data||!name.trim()} type="submit">Create project</button></form>
+ {error&&<p role="alert">{error}</p>}{!data&&!error&&<p role="status">Loading projects…</p>}{data?.length===0&&<p>No projects yet.</p>}
+ <div className="v4-product-grid">{data?.map(x=><article className="v4-product-card" key={x.id}><UiIcon name="folder"/><h3>{x.name}</h3><p>{x.conversations.length} chats</p><button type="button" aria-pressed={selected===x.id} onClick={()=>{setSelected(x.id);setRename(x.name);setConversation("");}}>Open project</button></article>)}</div>
+ {active&&<article className="v4-product-card"><h3>{active.name}</h3><form className="v4-filter-row" onSubmit={async e=>{e.preventDefault();await mutate("/"+active.id,"PATCH",{name:rename.trim()});}}><input aria-label="Rename project" maxLength={80} required value={rename} onChange={e=>setRename(e.target.value)}/><button type="submit" disabled={busy||!rename.trim()||rename.trim()===active.name}>Rename</button></form>
+ <form className="v4-filter-row" onSubmit={async e=>{e.preventDefault();if(await mutate("/"+active.id+"/conversations/"+conversation,"PUT"))setConversation("");}}><select aria-label="Add conversation" value={conversation} onChange={e=>setConversation(e.target.value)}><option value="">Select a conversation</option>{native.filter(x=>!active.conversations.some(y=>y.id===x.id)).map(x=><option key={x.id} value={x.id}>{x.title||"Conversation"}</option>)}</select><button type="submit" disabled={busy||!conversation}>Move to project</button></form>
+ {active.conversations.map(x=><div className="v4-filter-row" key={x.id}><button type="button" onClick={()=>{onClose();void state.openConversation?.(x.id,{archived:false});}}>{x.title||"Conversation"}</button><button disabled={busy} type="button" onClick={()=>void mutate("/"+active.id+"/conversations/"+x.id,"DELETE")}>Remove from folder</button></div>)}
+ <button type="button" disabled={busy} onClick={async()=>{if(window.confirm("Delete this folder? Its conversations will be kept.")&&await mutate("/"+active.id,"DELETE"))setSelected(null);}}>Delete folder</button></article>}</section>;
 }
