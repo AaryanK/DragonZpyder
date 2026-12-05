@@ -1207,6 +1207,7 @@ async def _run_checkpointed_turn(agent, prompt, config, db, user, request_id, em
                 "INFERENCE_LIMIT_REACHED": "inference_limit_reached",
                 "INFERENCE_OUTPUT_LIMIT_REACHED": "inference_output_limit_reached",
                 "INFERENCE_TOOL_SELECTION_REJECTED": "inference_tool_selection_rejected",
+                "INFERENCE_REQUEST_REJECTED": "inference_request_rejected",
                 "INFERENCE_PROVIDER_UNAVAILABLE": "inference_provider_unavailable",
             }.get(inference_failure_code(error))
         if reason is None:
@@ -1599,7 +1600,11 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             emit({"type":"reset"})
     else:
         workflow=None
-        if confirmation_id is not None:
+        if report.get("pre_dispatch_rejected"):
+            # Preserve a definite current-turn rejection; earlier turns are separate.
+            if emit is not None:
+                emit({"type":"reset"})
+        elif confirmation_id is not None:
             report["status"]="incomplete"
             report["termination_reason"]="workflow_confirmation_unconfirmed"
             report["answer"]="No workflow confirmation receipt was recorded. Inspect the original proposal before retrying."
