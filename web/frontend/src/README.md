@@ -138,3 +138,14 @@ Test account storage shows owner file count and byte quota, paginated ready file
 V4 secondary surfaces: native Tasks, Activity, Files and Apps can render inside the Personal shell via NativeMcpCenter embedded mode; legacy modal remains for V3. Computer page displays real capability availability only; direct VM controls and metrics not implemented. Chat DOM stays mounted while secondary pages are active.
 
 V4 secondary pages: Memory, Approvals and Customize use existing authorized operations; settings uses responsive card layout. Personal project folders are owner-scoped, additive PostgreSQL storage with authenticated CRUD and assignment; folder deletion preserves conversations; no folder-based execution authority. CI and production checks pending.
+
+## Canonical Luminous shell increment
+`LuminousShell.jsx` owns the presentation shell and prototype-inspired welcome; `PersonalTemplate.jsx` supplies navigation and chat callbacks, retains the live composer/transcript and secondary surfaces, and keeps the `?ui=v3` rollback. The four quick actions enter the existing chat prompt path and are disabled when sending is unavailable. No standalone demo records or simulated API are imported. Scoped styling lives in design-tokens.css. CI and authenticated browser fidelity remain pending.
+
+The V4 chat sidebar follows the consumer prototype's compact heading and search, with an authenticated project management shortcut and icon-led conversation rows. The composer opens the existing Tasks workspace without submitting or discarding the draft. Actual project folder contents remain in the Projects workspace; no demo list or speculative data is shown. V3 remains available unchanged.
+
+The Luminous assistant/context pane now consumes actual runtime state and draft/request/approval counts. Links use the shared V4 navigation callback, and the Context view does not substitute fake memories or activity.
+
+The V4 transcript displays response-local artifacts only when a validated row explicitly carries the file metadata. Unassociated files remain in conversation outputs; already rendered progress cards are not duplicated inline. Artifact preview/download uses the existing owner-scoped path. Tasks and Activity use recorded workflow/goal state cards and phase plan/receipt timelines. New task returns to chat rather than bypassing the harness or scheduling authorization.
+
+V4 Files displays real inventory as grid/list with extension-based categories, search, source filter and sorting; preview, attachment and revision behavior is unchanged. Apps displays actual connected accounts and reviewed providers with search and existing authorization controls. Memory uses explicit recall consent, storage/recall counts and search; no global preference is fabricated. Approvals displays the current queue and exact-action review with the existing authority boundary.
