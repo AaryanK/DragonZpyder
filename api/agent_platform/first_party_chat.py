@@ -938,7 +938,8 @@ def _make_workflow_draft(kind,plan,cron=None):
                 or type(cron["max_runs"]) is not int or type(cron["days"]) is not int
                 or not 1<=cron["max_runs"]<=MAX_RUNS or not 1<=cron["days"]<=MAX_DAYS
                 or plan.start_at is not None or plan.start_after_minutes!=1
-                or plan.attachment_ids or plan.mcp_connection_ids or plan.allow_computer):
+                or plan.attachment_ids or plan.mcp_connection_ids or plan.allow_computer
+                or any(p.wait_for_mcp_action_id is not None for p in plan.phases)):
             raise ValueError("Invalid bounded recurring proposal")
     if plan.start_at is not None and plan.start_at<=datetime.now(timezone.utc)+timedelta(seconds=10):
         raise ValueError("Requested absolute start has passed")
