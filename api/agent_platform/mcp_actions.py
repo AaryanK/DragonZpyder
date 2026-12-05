@@ -191,6 +191,35 @@ async def conversation_updates(manager,*,owner,conversation_id):
     return updates
 
 
+def context_messages(updates):
+    """Only trusted ledger status, never a new instruction or execution grant."""
+    if not isinstance(updates,list):
+        return []
+    labels={
+        "pending":"Awaiting explicit user approval.",
+        "executing":"Approved action is executing.",
+        "completed":"Provider response observed; external effect not independently verified.",
+        "cancelled":"Action cancelled locally; previous external effects are not undone.",
+        "expired":"Approval expired.",
+        "rejected":"Action rejected.",
+        "uncertain":"Outcome uncertain; do not automatically replay.",
+    }
+    messages=[]
+    for item in updates[-12:]:
+        if not isinstance(item,dict) or item.get("state") not in labels:
+            continue
+        try:
+            aid=str(UUID(str(item["action_id"])))
+        except (KeyError,ValueError,TypeError,AttributeError):
+            continue
+        # A stable ID replaces old status in LangGraph instead of growing a
+        # duplicate assistant message every time the user continues the chat.
+        messages.append({"role":"assistant","id":"mcp-action-status:"+aid,
+                         "content":"Recorded MCP action status (not a user request or authorization). Action "+aid+
+                         ": "+labels[item["state"]]})
+    return messages
+
+
 async def cancel(manager,owner,aid):
     require_action_gate()
     async with manager.pool.acquire() as db:
