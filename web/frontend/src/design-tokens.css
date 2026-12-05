@@ -268,3 +268,32 @@ body:has(.v4-settings-shell){background:radial-gradient(ellipse at 16% 0%,color-
 #app-shell.dz-luminous-v4 .v4-quick-arrow{font-size:16px;color:var(--v4-accent);flex:none}
 @media(max-width:750px){#app-shell.dz-luminous-v4 .v4-welcome-content{padding:0 3px}#app-shell.dz-luminous-v4 .v4-welcome-content h1{font-size:clamp(27px,7vw,38px)}#app-shell.dz-luminous-v4 .v4-quick-grid{grid-template-columns:minmax(0,1fr);gap:7px}#app-shell.dz-luminous-v4 .v4-quick-card{min-height:58px;padding:8px 10px}#app-shell.dz-luminous-v4 .v4-quick-icon{flex-basis:34px;height:34px}#app-shell.dz-luminous-v4 .v4-welcome-content>p{margin-bottom:15px}}
 @media(prefers-reduced-motion:reduce){#app-shell.dz-luminous-v4 .v4-quick-card{transition:none}}
+
+
+/* Consumer prototype sidebar + composer. Scope all changes to the V4 shell;
+   use real conversation, project and task entry points, never demo records. */
+#app-shell.dz-luminous-v4 .v4-sidebar-heading{display:flex;align-items:center;justify-content:space-between;gap:7px;padding:4px 3px 14px;min-height:0;flex-wrap:wrap}
+#app-shell.dz-luminous-v4 .v4-sidebar-heading .v4-chats-title{margin:0;font-size:clamp(21px,2vw,26px);font-weight:680;letter-spacing:-.045em}
+#app-shell.dz-luminous-v4 .v4-sidebar-heading .v4-new-chat{display:inline-flex;align-items:center;justify-content:center;gap:5px;width:auto;min-width:0;min-height:36px;margin:0;padding:8px 10px;border-radius:10px;font-size:12px;font-weight:680;white-space:nowrap;border:1px solid var(--v4-line);background:var(--v4-accent);color:var(--v4-bg);box-shadow:0 5px 16px var(--v4-fill)}
+#app-shell.dz-luminous-v4 .sidebar-search-wrap{display:flex;align-items:center;gap:8px;margin:0 3px 12px;padding:8px 10px;border:1px solid var(--v4-line);border-radius:10px;background:var(--v4-panel);color:var(--v4-muted)}
+#app-shell.dz-luminous-v4 .sidebar-search-wrap input{border:0;background:transparent;color:var(--v4-ink);min-width:0;width:100%;font-size:13px;padding:0}
+#app-shell.dz-luminous-v4 .sidebar-search-wrap:focus-within{outline:1px solid var(--v4-accent)}
+#app-shell.dz-luminous-v4 .v4-sidebar-projects{flex:none;padding:0 3px 12px}
+#app-shell.dz-luminous-v4 .v4-side-section{display:flex;align-items:center;justify-content:space-between;padding:3px 4px 7px;color:var(--v4-muted);font-size:12px;font-weight:600}
+#app-shell.dz-luminous-v4 .v4-side-section button,#app-shell.dz-luminous-v4 .v4-project-link{border:0;background:transparent;color:var(--v4-ink);cursor:pointer;border-radius:9px;font:inherit}
+#app-shell.dz-luminous-v4 .v4-side-section button{display:grid;place-items:center;width:28px;height:28px}
+#app-shell.dz-luminous-v4 .v4-project-link{display:flex;align-items:center;gap:9px;width:100%;padding:9px 6px;text-align:left;font-size:13px}
+#app-shell.dz-luminous-v4 .v4-project-link>span:first-of-type{flex:1;min-width:0}
+#app-shell.dz-luminous-v4 :is(.v4-side-section button,.v4-project-link):hover{background:var(--v4-fill);color:var(--v4-accent)}
+#app-shell.dz-luminous-v4 .conversation-list .conversation-button{display:flex;align-items:center;gap:9px;padding:8px 9px;border-radius:9px;text-align:left;color:var(--v4-ink);font-size:13px}
+#app-shell.dz-luminous-v4 .conversation-list .conversation-button svg{flex:none;color:var(--v4-muted)}
+#app-shell.dz-luminous-v4 .v4-history-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#app-shell.dz-luminous-v4 .conversation-list .conversation-button:is(.active,:hover){background:var(--v4-fill);color:var(--v4-accent)}
+#app-shell.dz-luminous-v4 .conversation-list .conversation-button.active svg{color:var(--v4-accent)}
+#app-shell.dz-luminous-v4 .composer-wrap .composer{padding:10px;border-color:color-mix(in srgb,var(--v4-accent) 60%,transparent);border-radius:var(--v4-pref-radius,17px);box-shadow:0 8px 25px var(--v4-fill),0 0 22px var(--v4-fill),inset 0 1px 0 var(--v4-line)}
+#app-shell.dz-luminous-v4 .composer-wrap .composer:focus-within{border-color:var(--v4-accent);box-shadow:0 0 0 3px var(--v4-fill),0 0 32px var(--v4-fill)}
+#app-shell.dz-luminous-v4 #message-input{font-size:calc(15px * var(--v4-pref-font-scale,1));line-height:1.5;background:transparent;color:var(--v4-ink)}
+#app-shell.dz-luminous-v4 .v4-composer-tasks{display:inline-flex;align-items:center;gap:6px;flex:none;min-height:34px;padding:6px 8px;border:0;border-radius:9px;background:transparent;color:var(--v4-muted);font:inherit;font-size:12px;cursor:pointer}
+#app-shell.dz-luminous-v4 .v4-composer-tasks:hover{background:var(--v4-fill);color:var(--v4-accent)}
+#app-shell.dz-luminous-v4 .v4-composer-tasks:focus-visible{outline:2px solid var(--v4-accent)}
+@media(max-width:750px){#app-shell.dz-luminous-v4 .composer-wrap .composer{padding:8px}#app-shell.dz-luminous-v4 .v4-composer-tasks{padding:5px;min-width:30px;justify-content:center}#app-shell.dz-luminous-v4 .v4-composer-tasks span{display:none}}
