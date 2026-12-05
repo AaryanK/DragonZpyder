@@ -890,3 +890,27 @@ test("V4 memory recall filter uses owner-scoped records without changing recall 
   await expect(panel.getByText("No matching memories.")).toBeVisible();
   expect(methods).toEqual(["GET"]);
 });
+
+test("V4 Computer reads real owner allocation counts without promising live execution",async({page})=>{
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{computer_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Computer test"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  let reads=0;
+  await page.route("**/dz/v2/personal/computer/allocations",r=>{
+    expect(r.request().method()).toBe("GET");
+    reads++;
+    return r.fulfill({json:{source:"owner_allocation_ledger",reserved:1,active:2,uncertain:3,retained:1,observed_at:"2026-12-05T20:00:00Z",live_runtime_verified:false}});
+  });
+  await page.goto("/app");
+  await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Computer",exact:true}).click();
+  const computer=page.getByRole("region",{name:"Computer workspace"});
+  await expect(computer.getByText("1 retained lease records")).toBeVisible();
+  await expect(computer.getByText(/not live machine or process telemetry/)).toBeVisible();
+  await computer.getByRole("button",{name:"Refresh computer status"}).click();
+  await expect.poll(()=>reads).toBeGreaterThanOrEqual(2);
+  await computer.getByRole("button",{name:"Open chat",exact:true}).click();
+  await expect(page.getByRole("textbox",{name:"Message DragonZpyder"})).toBeVisible();
+});
