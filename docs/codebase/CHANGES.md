@@ -1,5 +1,18 @@
 # Codebase change records
 
+## 2026-12-05 — Hatchet-native Library PDF event pilot
+
+- `api/agent_platform/hatchet_library_events.py`: Add owner-bound one-shot subscriptions for the next uploaded PDF, native Hatchet event publication/listening, transactional outbox, bounded delivery retries, atomic event claim, revocation checks and existing metered workflow dispatch. No polling of Library contents.
+- `api/agent_platform/artifacts.py`: Record matching upload event in the same database transaction as the ready artifact, including object storage readback; generated artifacts and revisions do not enter the upload event path.
+- `api/agent_platform/artifact_http.py`: Flush the committed upload outbox through Hatchet without making successful upload depend on event transport.
+- `api/agent_platform/native_workflows.py`: Retry pending outbox publication using the existing Hatchet maintenance task.
+- `api/agent_platform/execution_contract.py`: Admit explicit next-PDF Library event instructions without treating arbitrary conditions or recurring watches as authorized.
+- `api/agent_platform/first_party_chat.py`: Bind Library event registration tools and return persisted watch receipts; future outputs are not expected in the foreground.
+- `api/agent_platform/harness.py`: Explain event semantics and response phase requirements.
+- `api/agent_platform/worker.py`: Register native Hatchet event listener behind worker rollout gate.
+- `api/main.py`: Prepare watch/outbox schema and mount authenticated endpoints.
+- `api/tests/test_hatchet_library_events.py`: Cover prompt admission, provenance, native event payload, owner scope and duplicate event fencing. Live qualification pending.
+
 ## 2026-12-05 — Natural-language timed workflow admission
 
 - `api/agent_platform/execution_contract.py`: Recognize time-first and action-first explicit clock/relative/calendar requests without requiring the word workflow; preserve negative and quoted request guards. This remains a bounded pattern gate, not a universal intent classifier.
