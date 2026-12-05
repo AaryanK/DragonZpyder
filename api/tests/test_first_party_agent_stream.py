@@ -275,3 +275,27 @@ def test_explicit_artifact_contract_requires_verified_current_run_outputs():
     assert explicit_artifact_requirements("Explain what a PDF is") == []
     assert explicit_artifact_requirements("Do not create a PDF") == []
     assert explicit_artifact_requirements("Create a report about PDF compression") == []
+
+
+def test_malformed_argument_regeneration_is_bounded_and_model_only():
+    from types import SimpleNamespace
+    from agent_platform.harness import bounded_tool_argument_recovery
+    from agent_platform.gateway_protocol import MALFORMED_TOOL_CODE
+    class Failure(Exception):
+        __module__="openai._exceptions"
+        status_code=502
+        body={"error":{"type":"dragonzpyder_inference_error","code":MALFORMED_TOOL_CODE}}
+    request=SimpleNamespace(tools=[object()])
+    repairs=bounded_tool_argument_recovery()
+    calls=[]
+    async def handler(value):
+        assert value is request
+        calls.append(value)
+        if len(calls)%2:raise Failure()
+        return "regenerated"
+    async def scenario():
+        assert await repairs.awrap_model_call(request,handler)=="regenerated"
+        assert await repairs.awrap_model_call(request,handler)=="regenerated"
+        with pytest.raises(Failure):await repairs.awrap_model_call(request,handler)
+        assert len(calls)==5
+    asyncio.run(scenario())

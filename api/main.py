@@ -1010,24 +1010,32 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
                         finish = choice.get("finish_reason") if isinstance(choice, dict) else None
                         finish = finish if finish in {"stop", "length", "tool_calls", "content_filter"} else "other"
                         detail = getattr(error, "message", type(error).__name__)
+                        # Provider/model labels only, never raw content or credentials.
+                        def safe_label(value):
+                            return value if isinstance(value,str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_./:-]{0,127}",value) else "unknown"
+                        provider_label=safe_label(provider_response.get("provider")) if isinstance(provider_response,dict) else "unknown"
                         log.warning(
                             "Agent provider shape rejected reason=%s "
                             "finish=%s content_type=%s content_chars=%d "
-                            "tools_type=%s tools_count=%d has_reasoning=%s request_id=%s",
+                            "tools_type=%s tools_count=%d has_reasoning=%s request_id=%s "
+                            "requested_model=%s served_model=%s provider=%s argument_chars=%s parse_category=%s output_limit=%s",
                             detail, finish, type(output).__name__,
                             len(output) if isinstance(output, str) else 0,
                             type(tools).__name__,
                             len(tools) if isinstance(tools, list) else 0,
                             bool(message.get("reasoning") or message.get("reasoning_details")),
-                            request_id,
+                            request_id, safe_label(body.get("model")),safe_label(served_model),provider_label,
+                            getattr(error,"argument_chars",None),getattr(error,"parse_category",None),body.get("max_tokens"),
                         )
                     # Only preserve a fixed, gateway-authored truncation label.
-                    from agent_platform.gateway_protocol import OUTPUT_LIMIT_CODE, TOOL_SELECTION_CODE
+                    from agent_platform.gateway_protocol import OUTPUT_LIMIT_CODE, TOOL_SELECTION_CODE, MALFORMED_TOOL_CODE
                     if agent_protocol and isinstance(error, AgentProtocolError):
                         if error.code == OUTPUT_LIMIT_CODE:
                             raise GatewayError(502, "Model response stopped at output limit", code=OUTPUT_LIMIT_CODE) from None
                         if error.code == TOOL_SELECTION_CODE:
                             raise GatewayError(502, "Model tool selection rejected before dispatch", code=TOOL_SELECTION_CODE) from None
+                        if error.code == MALFORMED_TOOL_CODE:
+                            raise GatewayError(502, "Malformed model tool arguments rejected before dispatch", code=MALFORMED_TOOL_CODE) from None
                     raise GatewayError(502, "Model provider returned unexpected content")
                 served_model = served_model or body["model"]
                 response = JSONResponse(payload)

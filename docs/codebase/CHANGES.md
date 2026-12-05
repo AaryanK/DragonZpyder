@@ -1,5 +1,21 @@
 # Codebase change records
 
+## 2026-12-04 — Controlled tool selection and malformed argument recovery
+
+- `api/agent_platform/gateway_protocol.py`: Reject invalid JSON, non-object, non-text, nonfinite and oversized tool arguments with a distinct response-only typed 502; preserve existing input rejection and tool allowlists. Record only bounded length/category metadata.
+- `api/main.py`: Return the typed pre-dispatch rejection; log fixed parse categories and sanitized requested/served model and reported provider labels (unknown when absent), lengths and token ceilings. Existing provider usage settlement stays before response validation.
+- `api/agent_platform/personal_bridge.py`: Classify typed malformed argument failures and preserve incomplete checkpoint evidence.
+- `api/agent_platform/first_party_chat.py`: Preserve explicit malformed-response termination reason.
+- `api/agent_platform/runtime.py`: Preserve explicit malformed-response termination reason.
+- `api/agent_platform/workspace_bridge.py`: Preserve explicit malformed-response termination reason.
+- `api/agent_platform/run_telemetry.py`: Recognize the typed incomplete outcome.
+- `api/agent_platform/harness.py`: Bound regeneration to two extra model invocations per graph, one per rejected turn. Preserve tool grants, metering, model routing and previously committed effects. Improve model-facing capability choice, real/virtual workspace guidance, and compact tool inputs; retain alternatives and update obsolete VM wording. No automatic arbitrary JSON repair.
+- `api/tests/test_agent_gateway_protocol.py`: Test malformed argument categories, typing and no payload leakage.
+- `api/tests/test_first_party_agent_stream.py`: Test bounded model-only regeneration and exhaustion.
+
+Source changes only; CI and live acceptance pending. No spend cap, provider/model allowlist or production configuration change in this commit.
+
+
 ## 2026-12-04 — Railway-native Computer service (qualification pending)
 
 The dedicated Railway Computer service uses Bubblewrap and Linux namespaces, not a host Docker socket, nested Docker daemon or per-task Railway Sandbox VM. The image build recipe is packaging only. It uses a single live session per service, an unprivileged PID-1 supervisor, private bounded tmpfs workspace, sanitized environment, read-only curated image paths, inherited offline syscall filter and independent watchdog/parent-death handling. Only bounded workspace snapshots cross the process boundary; no guest content is extracted on the controller filesystem. Railway's service CPU and memory limits bound aggregate resources; per-task cgroup delegation was not available in the live probe, so do not claim per-task cgroups or VM-equivalent isolation.

@@ -958,7 +958,8 @@ async def _run_checkpointed_turn(agent, prompt, config, db, user, request_id, em
             reason = {
                 "INFERENCE_LIMIT_REACHED": "inference_limit_reached",
                 "INFERENCE_OUTPUT_LIMIT_REACHED": "inference_output_limit_reached",
-                "INFERENCE_TOOL_SELECTION_REJECTED": "inference_tool_selection_rejected",
+                "INFERENCE_MALFORMED_TOOL_ARGUMENTS":"inference_malformed_tool_arguments",
+                           "INFERENCE_TOOL_SELECTION_REJECTED": "inference_tool_selection_rejected",
                 "INFERENCE_PROVIDER_UNAVAILABLE": "inference_provider_unavailable",
             }.get(inference_failure_code(error))
         if reason is None:

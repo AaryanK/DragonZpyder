@@ -244,3 +244,25 @@ def test_unrelated_models_do_not_get_gpt_oss_reasoning_override():
     }, [other])
     assert "reasoning" not in parsed
     assert parsed["max_tokens"] == 768
+
+
+@pytest.mark.parametrize("arguments,category", [
+    ('{"path":', "incomplete_or_unterminated"),
+    ('{"path":"unterminated', "incomplete_or_unterminated"),
+    ('{path:1}', "invalid_syntax"),
+    ('{"path":NaN}', "invalid_constant_or_depth"),
+    ('[]', "not_object"),
+    ({"path":"x"}, "not_text"),
+])
+def test_malformed_arguments_are_typed_without_exposing_payload(arguments,category):
+    from agent_platform.gateway_protocol import MALFORMED_TOOL_CODE
+    response={"choices":[{"message":{"role":"assistant","content":None,
+      "tool_calls":[{"id":"call_x","type":"function","function":{"name":"read_file","arguments":arguments}}]},
+      "finish_reason":"tool_calls"}]}
+    with pytest.raises(AgentProtocolError) as e:
+        validate_agent_response(response,MODEL,{"read_file"})
+    assert e.value.status==502 and e.value.code==MALFORMED_TOOL_CODE
+    assert e.value.parse_category==category
+    assert e.value.argument_chars==(len(arguments) if isinstance(arguments,str) else None)
+    assert "unterminated" not in str(e.value).lower()
+    assert "NaN" not in str(e.value)
