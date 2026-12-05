@@ -1,0 +1,97 @@
+# Universal MCP host architecture
+
+The follow-up adds modern SDK exact, operator-reviewed resource URI and argument-free prompt grants via the same encrypted OAuth account manager. Interactive selected accounts may discover/read these with separate `discover_mcp_context` and `read_mcp_context` tools, using existing per-run quotas and live reauthorization; no wildcard URI, provider-directed network fetch, prompt execution, scheduled context access, or implicit tool authority. Only bounded text results are accepted and remote prompt roles discarded. Legacy/Operly tool paths unchanged. The synthetic SDK test now uses an explicit localhost Host allowlist with rebinding protection retained. CI/live qualification pending.
+
+**2026-12-05 — DragonZpyder API first.** Operly and every other provider are optional consumers or suppliers. This is a roadmap plus the first implemented compatibility increment, not a claim of complete MCP conformance.
+
+## Standards baseline
+
+- [MCP 2026-07-28 specification](https://modelcontextprotocol.io/specification/2026-07-28): stateless protocol, negotiated version/features, multi-round-trip requests, subscriptions/listen, formal extensions.
+- [MCP 2025-11-25 specification](https://modelcontextprotocol.io/specification/2025-11-25): maintain handshake-era compatibility, including older servers.
+- [Official Python SDK](https://github.com/modelcontextprotocol/python-sdk/releases): v2.3.0 (2026-10-02) is the exact initial modern qualification target. The SDK's v2 transition changes Python type attributes, HTTP transport and callback lifecycle. Do not replace the existing adapter dependencies in production without integration tests.
+- [Official SDK protocol negotiation](https://py.sdk.modelcontextprotocol.io/protocol-versions/), [subscriptions](https://py.sdk.modelcontextprotocol.io/client/subscriptions/), [transports](https://py.sdk.modelcontextprotocol.io/client/transports/), [migration](https://py.sdk.modelcontextprotocol.io/migration/).
+- [MCP Tasks extension](https://modelcontextprotocol.github.io/ext-tasks/specification/2026-07-28/tasks.html): optional remote asynchronous operation protocol, not a replacement for Hatchet. Never assume an SDK release implements every extension.
+- [MCP Apps](https://github.com/modelcontextprotocol/ext-apps) and [MCP authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization): optional features with separate host security policies.
+
+## One host, several protocol adapters
+
+    Chat / API / scheduled workflow / agent phase
+                     |
+       capability hub + existing MCP run catalog
+                     |
+        owner grants, policy, approvals, budgets
+                     |
+      mcp_broker.py (stable tool/receipt contract)
+                     |
+       mcp_host.py (SDK version/feature boundary)
+          /                          \
+    legacy adapter              official SDK 2.x
+          \                          /
+        reviewed transport + account credentials
+                     |
+          provider-independent MCP endpoint
+
+Existing modules remain authoritative:
+- mcp_connections.py and mcp_connection_http.py: reviewed endpoint, per-account OAuth lifecycle, PKCE, encrypted credential store, refresh and revocation.
+- mcp_managed_catalog.py: selected account IDs, current live reauthorization, operation quotas, redacted receipts.
+- mcp_broker.py: exact capability identity, schema digest, argument validation and invocation receipt.
+- capability_hub.py and harness.py: per-run binding, progressive discovery; no global cache of authenticated tools.
+- native_workflows.py / Hatchet: durable execution, cancellation, checkpoint/recovery and budgets.
+- workflow_chains.py: reviewed deterministic action execution, not a second protocol engine.
+- Event foundation (PR #282, not assumed merged): generic typed events and subscriptions, transactional publication and existing workflow dispatch.
+
+Neither a provider's advertised capabilities nor readOnlyHint/idempotentHint annotations grant permission. No credential may enter a model prompt, application artifact, checkpoint, Hatchet input or browser-readable debug state.
+
+## Current increment
+
+Reviewed provider manifests support `sdk_mode=legacy_adapter` (default) or `sdk_mode=sdk_auto`. The latter requires existing authorization gates, `DRAGONZPYDER_MCP_SDK_AUTO_ENABLED=1`, qualified egress, and installed `mcp==2.3.0`. It uses the official SDK and its negotiation across compatible legacy and modern revisions. Existing SDK adapter remains the default with unchanged requirements; there is no automatic downgrade after an attempted tool execution, and no blanket dependency upgrade.
+
+The current backend supports reviewed read-tool discovery/invocation plus the opt-in exact modern resource/prompt reads described above. Modern discovery is bounded to 12 pages/500 discovered entries, exact approved tool IDs, 32 KB input schema, 30-second operation and 512 KB normalized result (SSE event bound also enforced). The SDK handles protocol framing. No automatic continuation, server-triggered sampling/roots/elicitation, unreviewed resource reads, parameterized prompts, rich app/binary content, subscriptions or write operations are enabled by this increment. Unsupported result forms fail explicitly, not as successful receipts. Existing authorization rechecks remain in the managed catalog; review the legacy paths separately rather than declaring them all hardened by the modern adapter.
+
+Authenticated POST `/internal/mcp/connections/{alias}/probe` accepts an exact independently approved read tool name and returns a capability profile. It uses current owner/session/CSRF verification, fresh OAuth grant, the selected SDK and a bounded handshake. Remote instructions and arbitrary metadata are not returned. Advertised and host-enabled features are separate. No endpoint creation is exposed to the model.
+
+A real pinned SDK HTTP client/server conformance job is isolated from the production dependency graph. Run the legacy connection/security tests and modern qualification before rollout. Production deployment must additionally verify the complete dependency set, actual network controls, provider OAuth and real server behavior. Feature gates are not evidence of network isolation.
+
+## Infrastructure backlog (all providers)
+
+| Layer | Required capability | Existing integration | Current state |
+|---|---|---|---|
+| Transport | Remote Streamable HTTP, version negotiation | mcp_host / broker | Modern source added, qualification pending |
+| Transport | Legacy HTTP+SSE for old providers | Existing adapter supports protocol library, host still restricts it | Separate security/compatibility work |
+| Transport | Local stdio servers, executable/package/image pinning | Existing sandbox/computer service | Isolated connector runner needed; no subprocess in API |
+| Registry | Reviewed provider metadata, versioned manifests, capability inventory and dynamic discovery | Existing provider manifests and per-run catalog | Read-only, bounded; persistent administrative registry and user-submitted review needed |
+| Authentication | OAuth PKCE, client metadata/dynamic/pre-registration, refresh, revocation | Existing account manager | Existing reviewed provider implementation; actual provider qualification pending |
+| Authentication | API-key/service credential vault, public/no-auth, enterprise managed auth, token exchange/mTLS where supported | Credential and policy boundary | Separate explicit credential types; no arbitrary secret headers |
+| Primitives | Tools, input/output schemas, pagination, errors, receipts | Existing broker + modern adapter | Reviewed reads; result schema/content/size coverage needs further qualification |
+| Primitives | Resources and templates, prompts and completion | SDK operations | Exact reviewed text resource and fixed prompt grants implemented; templates/completions, scheduled reads and richer content pending |
+| Host interactions | Elicitation (form and URL), MRTR resume, approvals | Existing chat and approval surface | Persist encrypted/opaque continuation state, exact operation approval, expiration and cancellation |
+| Host interactions | Legacy sampling and roots | Existing model gateway and isolated workspace | Deprecated protocol support only where required; meter sampling, expose only scoped roots, deny by default |
+| Async | Tasks extension, remote job handles/progress/cancel | Hatchet and native workflow receipts | Versioned extension adapter; no blind restart of uncertain remote effects |
+| Events | Negotiated subscriptions/listen, legacy resource notifications | Existing Hatchet and generic event infrastructure | Connection-scoped listener, revocation/reconnect, replay/dedup; integrate after event PR qualifies |
+| Events | Signed webhooks, provider event APIs and polling fallback | Hatchet and existing monitor | Generic event gateway/adapters; MCP capability changes are not arbitrary business events |
+| Rich UI | MCP Apps | Existing web and Android | Sandboxed separate origin/iframe, CSP, constrained host bridge, explicit app permissions, no token exposure |
+| Content | Images/audio/files/embedded resources | Existing artifact and media runtime | Typed adapters with MIME/size limits, storage and safe rendering; no untrusted HTML execution |
+| Safety | Write tools, argument-level approvals, least privilege, idempotency/effect verification | Existing grants/ledger and workflow executor | Explicit action policy and revocable unattended grants required |
+| Production | Egress, tenant isolation, quotas, observability, cancellation, backpressure, audits | Existing trusted API/gateway | Verify actual egress proxy/IP/DNS enforcement, disable private-network access, bound payloads before parse; load and security testing |
+
+## Integration contract
+
+Provider review is separate from account consent. The operator (later developer marketplace review) registers endpoint provenance, SDK/transport profile, credential method, independently classified actions and resource scopes, supported events and subscription strategy. Runtime uses an opaque connection ID, exact primitive identity and current schema/version. The model never selects raw endpoint, authorization headers, shell command, tenant, or approval mode.
+
+Any optional handler needs its own protocol compatibility matrix, policy, audit schema, cancellation behavior, and tests. A provider advertising an extension cannot cause the host to load arbitrary code or enable that extension. Support unknown capabilities as metadata for reviewed future adapters, not executable permissions.
+
+Long-lived workflows store only owner-bound connection and capability references, revocable workflow grant and immutable plan; acquire fresh credentials and policy at each wake. An account disconnect or grant revocation prevents future access. A failure after a possible remote mutation is uncertain until reconciled by provider readback or an independent receipt; do not automatically replay.
+
+Event adapters translate approved MCP resource notifications, webhook deliveries, feed observations and polling deltas to a common typed event envelope. Keep tokens and sensitive payloads off Hatchet. Validate signature/owner/source, deduplicate by occurrence, maintain cursor and expiration, and separate subscription traffic from short-lived tool calls. Use Hatchet for scheduling and dispatch, not one permanent LLM or per-user worker. Webhooks and provider event feeds remain essential even when the provider supplies MCP tools.
+
+## Release gates and implementation order
+
+1. Qualify existing legacy path and new official SDK compatibility path on a real synthetic server without cloud credentials.
+2. Move to a tested compatible production dependency set (or isolate incompatible SDK runtime behind the same broker contract); preserve first-party chat, Android OAuth, Operly delegation and existing workflow behavior.
+3. Implement reviewed resource/prompt primitives and safe rich-result adapters.
+4. Implement scoped action policies, exact approval/MRTR continuation and cancellation; add independently revocable unattended grants. Never treat OAuth scope alone as write approval.
+5. Qualify subscription listeners, connect the native event gateway, handle provider webhooks and polling, then exercise recurring and asynchronous workflows.
+6. Add isolated stdio packaging and optional extension handlers (MCP Apps, Tasks, enterprise auth) after individual conformance/security tests.
+7. Connect actual Google Workspace and GitHub providers through this framework. Provider OAuth registration, privacy disclosures, Google verification/app review, provider scopes and live credentials are deliberately deferred until the host is qualified.
+
+Acceptance requires adversarial endpoints (redirects, DNS/IP bypass, oversized data, duplicate/schema changes, malicious instructions, unexpected callbacks), two owners and two providers with identical tool names, credential refresh/revocation, exact approval, retry/cancel/restart handling and verified event-driven cross-provider workflows. No production claim based only on mocked calls or a successful OAuth sign-in.
