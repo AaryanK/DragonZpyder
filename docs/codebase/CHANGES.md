@@ -20,6 +20,7 @@ Gate `DRAGONZPYDER_MCP_RESOURCE_WATCHES_ENABLED=1` requires native event readine
 - `api/agent_platform/hatchet_library_events.py`: Owner-scoped source discovery, exact source filter validation at draft, confirmation and claim, existing transactional outbox and Hatchet execution.
 - `api/main.py`: Register source management and signed ingress routes.
 - `api/agent_platform/migrations/20261205_external_event_sources.sql`: Manual additive personal database source and delivery ledger migration.
+- `api/tests/test_hatchet_library_events.py`: Fix existing regression fixture to supply explicit `required_artifact_names: []` for an answer-only dispatch phase; production validation unchanged.
 - `api/tests/test_external_event_ingress.py`: Offline signature/schema tests and isolated PostgreSQL ownership, replay and revocation tests.
 - `.github/workflows/dragonzpyder-api.yml`: Register offline and PostgreSQL integration tests.
 - `api/agent_platform/MCP_HOST_ARCHITECTURE.md`: Document source contract and remaining provider adapter work.
