@@ -1788,3 +1788,13 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `web/frontend/tests/native-routing.spec.js`: five-source fixture, reject arbitrary endpoint/source/mixed version, explicit load, read-only methods, bounded projections, failure clears stale data, native workspace navigation and conversation isolation.
 - `api/tests/test_native_harness_extensions.py`: verify native text-only live source catalog and explicit-load guidance.
 - V3 candidate passed all five CI checks. V4 live-read candidate requires fresh CI and authenticated/live-model acceptance. No direct MCP content read, action binding, subscription, persistent widget state or deployment.
+
+## 2026-12-05 — Receipt-scoped tab-session widget memory
+- `api/agent_platform/first_party_chat.py`: restore stable widget request identity only for a unique exact assistant answer and owner-scoped completed ledger receipt; duplicate answers or receipts and invalid IDs fail closed. No new endpoint, schema or authorization.
+- `web/frontend/src/workspace-controller.js`: propagate trusted request identity for completed ledger-backed native responses and history, clear widget memory on session replacement/logout.
+- `web/frontend/src/WidgetState.jsx`: explicit opt-in memory for validated supported widget values, keyed by authenticated session object, conversation, request receipt, component position and exact schema. Bounded to 128 entries in memory, no localStorage, server writes, text-field persistence, automatic submission or durable storage. Explicit forget; no reuse across sign-in sessions or reloads.
+- `web/frontend/src/GenerativeUI.jsx`: remember supported checklist, calculator, reply choices/checklist and forms without text fields. Existing review-to-composer and tool authority unchanged; live records not remembered.
+- `web/frontend/src/PersonalTemplate.jsx`: supply per-response receipt identity and widget position to native UI.
+- `web/frontend/tests/native-routing.spec.js`: verify cross-chat isolation, restored opt-in state, forget, no free-text memory, no automatic submissions and reload clearing.
+- `api/tests/test_first_party_chat.py`: test unique exact history receipt projection and reject ambiguous matches.
+- CI pending; this is session memory, not durable account-level widget storage. Direct governed action binding remains pending.
