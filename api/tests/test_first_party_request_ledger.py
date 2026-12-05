@@ -22,7 +22,9 @@ class LedgerDB:
                               conversation_id=conversation, status="accepted", response=None)
         return rid
 
-    async def fetchrow(self, query, owner, rid):
+    async def fetchrow(self, query, owner, rid, *scope):
+        if "dz_native_crons" in query or "dz_native_workflows" in query:
+            return None
         return self.rows.get((owner, rid))
 
     async def execute(self, query, owner, rid, *args):
