@@ -1,4 +1,5 @@
 import {ApiError,getCookie,errorDetail,requestJson,workspaceState as state,patchWorkspace,setWorkspaceDraft,clearWorkspaceConsent} from "./runtime.jsx";
+import {clearRememberedWidgets} from "./WidgetState.jsx";
 import { createExecutionProgress, clearTranscript, setTranscriptVisibility, setTranscriptFiles, setTranscriptNotice, addTranscriptRow, appendWorkflowResults, retainTranscript, restoreTranscript, releaseTranscript } from "./PersonalTemplate.jsx";
 
 // Browser transport orchestration. React owns the workspace presentation.
@@ -94,6 +95,7 @@ function showAuth(error=""){
 }
 function hideAuth(){patchWorkspace({authError:""});}
 function setSession(session){
+  if(state.session!==session)clearRememberedWidgets();
   patchWorkspace({session,profile:session?{displayName:session.displayName||"",avatarAvailable:session.avatarAvailable===true}:null});
   if(!session){discardAllRuns();patchWorkspace({agentFiles:[],lastRequestId:null,selectedMcpConnections:[],approvals:[],sending:false});clearCapabilityConsent();clearTrackedExecution();}
   setArchiveMode(state.archiveSelected);
