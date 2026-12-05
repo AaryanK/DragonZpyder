@@ -129,7 +129,7 @@ def _decrypt(enc, row, owner, file_id, ciphertext):
     return data
 
 
-async def put(db, *, owner, name, mime, data, direction="upload", run_id=None, artifact_id=None):
+async def put(db, *, owner, name, mime, data, direction="upload", run_id=None, artifact_id=None, publish_library_event=False):
     enc=cipher()
     name=filename(name)
     mime=media_type(mime)
@@ -176,6 +176,9 @@ async def put(db, *, owner, name, mime, data, direction="upload", run_id=None, a
                 owner,file_id,name,mime,len(data),digest,nonce,None if key else encrypted,
                 direction,run_id,key,"pending" if key else "ready")
             created=True
+        if publish_library_event and row["storage_state"]=="ready":
+            from .hatchet_library_events import record_upload
+            await record_upload(db,metadata(row),data)
     if row["storage_state"]=="ready":
         return metadata(row)
     try:
@@ -188,14 +191,18 @@ async def put(db, *, owner, name, mime, data, direction="upload", run_id=None, a
             raise ValueError("Object readback mismatch")
         # A concurrent deletion must not resurrect a publication. Unknown
         # storage effects leave a durable pending reservation in the quota.
-        ready=await db.fetchrow("""UPDATE dz_agent_artifacts SET storage_state='ready'
-            WHERE owner_id=$1 AND id=$2 AND storage_state='pending'
-            RETURNING *""",owner,file_id)
-        if ready is None:
-            ready=await db.fetchrow("""SELECT * FROM dz_agent_artifacts WHERE owner_id=$1
-                AND id=$2 AND storage_state='ready'""",owner,file_id)
-        if ready is None:
-            raise ValueError("Artifact no longer available")
+        async with db.transaction():
+            ready=await db.fetchrow("""UPDATE dz_agent_artifacts SET storage_state='ready'
+                WHERE owner_id=$1 AND id=$2 AND storage_state='pending'
+                RETURNING *""",owner,file_id)
+            if ready is None:
+                ready=await db.fetchrow("""SELECT * FROM dz_agent_artifacts WHERE owner_id=$1
+                    AND id=$2 AND storage_state='ready'""",owner,file_id)
+            if ready is None:
+                raise ValueError("Artifact no longer available")
+            if publish_library_event:
+                from .hatchet_library_events import record_upload
+                await record_upload(db,metadata(ready),data)
         return metadata(ready)
     except Exception:
         # No retry with a new object or deletion of an uncertain object.
