@@ -1,5 +1,19 @@
 # Codebase change records
 
+## 2026-12-05 — Provider-neutral MCP host compatibility foundation
+
+- `api/agent_platform/mcp_host.py`: Add a bounded official MCP SDK 2.3.0 client path, auto protocol negotiation, sanitized capability profile, allowlisted paginated tool discovery, exact schema recheck and structured text result normalization; reject unsupported callbacks, continuation, binary and app content. Remote HTTPS only; same-origin credential boundary and production egress qualification required.
+- `api/agent_platform/mcp_broker.py`: Route trusted SDK selection through the existing broker and preserve it during capability narrowing. Existing legacy adapter remains default.
+- `api/agent_platform/mcp_connections.py`: Accept reviewed `sdk_mode` provider configuration and carry it through current encrypted OAuth grant resolution.
+- `api/agent_platform/mcp_managed_catalog.py`: Preserve the selected SDK path in account-scoped catalog entries.
+- `api/agent_platform/mcp_connection_http.py`: Add authenticated, CSRF-checked negotiated-capability probe on an existing exact reviewed read grant. No user-selected URLs or credential disclosure.
+- `api/tests/test_mcp_host.py`: Offline version, capability, pagination, allowlist, schema drift, failure and legacy probe tests.
+- `api/tests/test_mcp_host_sdk2.py`: Actual pinned SDK client/server HTTP conformance test via isolated ASGI transport, no provider credentials.
+- `.github/workflows/mcp-connections.yml`: Run offline host tests alongside existing security suite; separate exact-version SDK qualification job without changing production dependencies.
+- `api/agent_platform/MCP_HOST_ARCHITECTURE.md`: Define protocol, transport, identity, interaction, event, policy and extension integration milestones and qualification boundaries.
+
+Opt-in `DRAGONZPYDER_MCP_SDK_AUTO_ENABLED=1` plus existing egress and provider gates. No provider registration, production dependency change, live enablement, or general mutation authorization in this increment.
+
 ## 2026-12-05 — V4 secondary surfaces and unified Google access reconciliation
 
 - `api/agent_platform/first_party_chat.py`: Integrate native V4 secondary surfaces and owner-scoped project organization while preserving existing authorized runtime operations.
