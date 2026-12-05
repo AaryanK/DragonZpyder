@@ -207,6 +207,9 @@ async def create_draft(*,owner,session_hash,plan,event_type,filters,include_even
             if event_type=="external.webhook.received":
                 from .external_event_ingress import validate_source
                 await validate_source(db,owner,filters)
+            elif event_type=="mcp.resource.changed":
+                from .mcp_resource_watches import validate_watch
+                await validate_watch(db,owner,filters)
             existing=await db.fetchrow("SELECT * FROM dz_event_subscriptions WHERE owner_id=$1 AND id=$2",owner,sid)
             if existing:
                 if native.as_json(existing["plan"])!=frozen or existing["event_type"]!=event_type or native.as_json(existing["filters"])!=filters or existing["include_event_file"]!=include_event_file:
@@ -245,6 +248,9 @@ async def confirm(*,owner,session_hash,subscription_id):
             if candidate and candidate["event_type"]=="external.webhook.received" and candidate["state"]=="draft":
                 from .external_event_ingress import validate_source
                 await validate_source(db,owner,native.as_json(candidate["filters"]))
+            elif candidate and candidate["event_type"]=="mcp.resource.changed" and candidate["state"]=="draft":
+                from .mcp_resource_watches import validate_watch
+                await validate_watch(db,owner,native.as_json(candidate["filters"]))
             row=await db.fetchrow("""UPDATE dz_event_subscriptions SET state='active',session_hash=$3,
                 activated_at=clock_timestamp(),expires_at=clock_timestamp()+interval '30 days'
                 WHERE id=$1 AND owner_id=$2 AND state='draft' AND expires_at>now() RETURNING *""",
@@ -289,6 +295,17 @@ async def dispatch(event_id,http):
                     try:
                         sid=await validate_source(db,owner,native.as_json(row["filters"]))
                         if sid!=event["subject"] or str(sid)!=data["source_id"]:
+                            continue
+                    except (ValueError,HTTPException):
+                        continue
+                    claimed=await db.fetchval(claim_sql,row["id"],event_id,goal,owner)
+            elif event["event_type"]=="mcp.resource.changed":
+                from .mcp_resource_watches import validate_watch
+                async with db.transaction():
+                    await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1,0))","dz-event-owner:"+owner)
+                    try:
+                        sid=await validate_watch(db,owner,native.as_json(row["filters"]))
+                        if sid!=event["subject"] or str(sid)!=data["watch_id"]:
                             continue
                     except (ValueError,HTTPException):
                         continue
@@ -345,6 +362,19 @@ async def discover_owned(owner,query=""):
                         "event_name":source["event_name"],"required_filter":source["required_filter"]})
         except Exception:
             log.warning("External event discovery unavailable")
+    from .mcp_resource_watches import ready as watch_ready,list_watches
+    if watch_ready():
+        try:
+            for watch in await list_watches(owner):
+                if watch["state"]!="active":continue
+                terms=query.lower().split()[:8]
+                if not terms or any(t in ("mcp resource changed "+watch["resource_uri"]).lower() for t in terms):
+                    result.append({**describe("mcp.resource.changed"),"watch_id":watch["watch_id"],
+                        "connection_id":watch["connection_id"],"resource_uri":watch["resource_uri"],
+                        "mode":watch["mode"],"required_filter":watch["required_filter"],
+                        "observation_delivery":watch["delivery"]})
+        except Exception:
+            log.warning("MCP watch discovery unavailable")
     return result
 
 
@@ -395,7 +425,7 @@ def tools(*,owner,session_hash,conversation_id,request_id,message,claim=None):
     @tool
     async def prepare_event_workflow(event_type:str,filters:list[EventFilter],objective:str,phases:list[native.DispatchPhase],include_event_file:bool=False)->dict:
         """Prepare an inert one-shot workflow draft on a discovered event. Use typed filters only.
-        For external.webhook.received use the exact required source_id equality filter returned by discovery; never invent a source.
+        For external.webhook.received or mcp.resource.changed use the exact required equality filter returned by discovery; never invent a source or watch. MCP changes are observed snapshots, not a complete event history.
         Specify required artifact names or exact answers. Set include_event_file only if the user
         explicitly requests reading the triggering upload/generated file; it becomes the sole origin
         attachment and the first phase must inspect it. Do not guess a filename or ID. For deterministic
