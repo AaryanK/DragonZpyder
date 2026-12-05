@@ -124,7 +124,7 @@ async def approve(db,manager,owner,goal_id,request:ApproveGrant,authorize):
         payload={"version":1,"owner_id":owner,"goal_id":str(goal_id),
                  "plan_sha256":row["plan_sha256"],"accounts":scopes}
         expiry=await db.fetchval("""UPDATE dz_native_workflows SET connector_grant=$3::jsonb,
-            connector_grant_sha256=$4,connector_grant_expires_at=now()+($5*interval '1 hour'),updated_at=now()
+            connector_grant_sha256=$4,connector_grant_expires_at=now()+($5::integer*interval '1 hour'),updated_at=now()
             WHERE owner_id=$1 AND goal_id=$2 AND state='active' AND next_sequence=0
             AND NOT cancel_requested AND connector_grant IS NULL RETURNING connector_grant_expires_at""",
             owner,goal_id,json.dumps(payload),digest(payload),request.expiry_hours)
