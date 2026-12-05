@@ -117,6 +117,10 @@ def clean_env(extra: dict[str, Any] | None = None) -> dict[str, str]:
         'TMPDIR': str(STATE / 'tmp'),
         'LANG': 'C.UTF-8',
         'LC_ALL': 'C.UTF-8',
+        'OPENBLAS_NUM_THREADS': '1',
+        'OMP_NUM_THREADS': '1',
+        'MKL_NUM_THREADS': '1',
+        'NUMEXPR_NUM_THREADS': '1',
         'OPERLY_COMPUTER_NETWORK_POLICY': network_policy(),
     }
     (STATE / 'tmp').mkdir(parents=True, exist_ok=True)
