@@ -404,6 +404,8 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         workflow_tools.append(discovery_tool([*search_tools,*native_computer_tools,*artifact_tools]))
         prompt += ("\nWhen the user explicitly requests later or staged work, use schedule_workflow "
                    "to create a finite plan with clear objectives and earlier dependencies. "
+                   "This tool supports finite one-shot plans only, not indefinite recurring schedules. "
+                   "For an unsupported recurrence, explain the limitation; never silently substitute a finite run. "
                    "Prefer deterministic tool_chain phases for known executable procedures. "
                    "Discover actual tools and schemas using discover_workflow_tools; bind actual earlier outputs "
                    "to subsequent inputs by reference, use boolean conditions and assertions, and stop on uncertain effects. "
