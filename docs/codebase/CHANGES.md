@@ -4,7 +4,9 @@
 
 - `api/agent_platform/mcp_actions.py`: Gated internal exact owner/conversation-bound receipt lookup, distinguish waiting, ready and blocked; poll at most until the original action expiry. Never invoke, approve, expose provider data or grant new scope.
 - `api/agent_platform/native_workflows.py`: Optional immutable phase dependency `wait_for_mcp_action_id`; preserve historical plan hashes when unset. Existing Hatchet timed-wait dispatch and maintenance lease handle waits before inference or compute starts. Ready provides fixed receipt evidence, not independent effect verification; cancelled, expired, rejected, uncertain or missing receipts fail closed. Tool chains and trigger-generated occurrences excluded.
-- `api/agent_platform/hatchet_cron.py`, `api/agent_platform/hatchet_library_events.py`, `api/agent_platform/first_party_chat.py`: Reject MCP action waits in recurring/event plans and cron proposals.
+- `api/agent_platform/hatchet_cron.py`: Reject finite MCP action wait dependencies in recurring cron plans before registration.
+- `api/agent_platform/hatchet_library_events.py`: Reject finite MCP action wait dependencies in event-triggered workflow drafts.
+- `api/agent_platform/first_party_chat.py`: Reject MCP action waits in recurring cron proposals before user confirmation.
 - `api/tests/test_mcp_actions.py`: Real approval ledger pending/complete/uncertain and cross-owner/thread wait checks.
 - `api/tests/test_native_workflows_postgres.py`: Persist wait state, lease recovery, phase cursor preservation and no inference on unconfirmed receipt.
 
@@ -32,10 +34,11 @@ No automatic inference restart, new sandbox, workflow dispatch, provider OAuth o
 ## 2026-12-05 — Conversation-bound MCP action receipts
 
 - `api/agent_platform/mcp_actions.py`: Bind new action drafts to the authenticated originating conversation in the existing encrypted digest-protected payload. Read exact receipt state by owner, conversation, action and selected reviewed account/tool pair; no provider call or replay.
-- `api/agent_platform/mcp_managed_catalog.py` and `api/agent_platform/first_party_chat.py`: Expose read-only `get_mcp_action_status` only to interactive conversation-bound catalogs. Existing unbound drafts and scheduled callers cannot use the tool. No opaque state, approval digest, answer, arguments or provider content returned.
+- `api/agent_platform/mcp_managed_catalog.py`: Expose read-only `get_mcp_action_status` only to interactive conversation-bound catalogs. Existing unbound drafts and scheduled callers cannot use the tool. No opaque state, approval digest, answer, arguments or provider content returned.
+- `api/agent_platform/first_party_chat.py`: Bind the originating conversation to the authorized interactive MCP tool catalog.
 - `api/tests/test_mcp_actions.py`: Verify cross-owner/conversation rejection, selected-tool scope, status transitions and absence of duplicate dispatch.
 
-This enables user-initiated follow-up in the originating chat; automatic callback delivery, checkpoint resumption and workflow waits are not implemented. No additional migration or production gate change. CI pending.
+This increment enabled user-initiated follow-up in the originating chat; the subsequent increments above add polled status delivery and finite workflow waits, while autonomous chat inference remains pending. No additional migration or production gate change. CI pending.
 
 ## 2026-12-05 — Explicit MCP form continuations
 
