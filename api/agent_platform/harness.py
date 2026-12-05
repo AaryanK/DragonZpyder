@@ -409,6 +409,10 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
                        "Only persisted registration proves a schedule, not execution. ")
         prompt += ("\nWhen schedule_workflow is available, use it for explicitly requested later or staged work "
                    "to create a finite plan with clear objectives and earlier dependencies. "
+                   "Natural-language timing requests are scheduling requests, even without the word workflow. "
+                   f"Authoritative current UTC instant: {datetime.now(timezone.utc).isoformat()}. "
+                   "Resolve a specified timezone and date to an offset-bearing future start_at. If the time has passed, or the date/timezone is genuinely ambiguous, ask rather than silently moving it. "
+                   "For a future artifact, declare it in the phase acceptance criteria and do not produce it now. "
                    "Never silently substitute a finite run for recurrence. "
                    "Prefer deterministic tool_chain phases for known executable procedures. "
                    "Discover actual tools and schemas using discover_workflow_tools; bind actual earlier outputs "

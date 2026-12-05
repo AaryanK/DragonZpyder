@@ -1306,6 +1306,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         state=workflow["state"]
         if state in ("active","inflight","completed"):
             report["answer"]="Workflow "+("completed" if state=="completed" else "scheduled")+". Goal ID: "+workflow["goal_id"]+". Persisted state: "+state+"."
+            if workflow.get("scheduled_wake_at"):
+                report["answer"]+=" Scheduled execution (UTC): "+str(workflow["scheduled_wake_at"])+"."
         else:
             report["status"]="incomplete"
             report["termination_reason"]="workflow_not_scheduled" if state=="not_scheduled" else "workflow_outcome_unconfirmed"
@@ -1332,7 +1334,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             elif explicit_scheduling_intent(payload.message) and report.get("status") == "completed":
                 report["status"]="incomplete"
                 report["termination_reason"]="workflow_not_scheduled"
-                report["answer"]="No workflow scheduling receipt was recorded. No schedule is confirmed."
+                # Preserve useful date/timezone clarifications; no success without a receipt.
+                report["answer"]=report["answer"]+"\n\nNo workflow scheduling receipt was recorded. No schedule is confirmed."
                 if emit is not None:
                     emit({"type":"reset"})
     if computer_run is not None and computer_run.failure_code:
@@ -1344,7 +1347,10 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     from .execution_contract import (
         explicit_artifact_requirements, artifact_matches, artifact_delivery_evidence, native_structure_evidence,
     )
-    requirements = explicit_artifact_requirements(payload.message)
+    from .execution_contract import explicit_scheduling_intent
+    deferred_request = payload.allow_durable and explicit_scheduling_intent(payload.message)
+    # Future deliverables belong to durable phase acceptance, not submission.
+    requirements = [] if deferred_request else explicit_artifact_requirements(payload.message)
     verified_outputs = []
     generated = []
     if artifact_tools:
@@ -1391,7 +1397,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     research = run_telemetry.research_evidence()
     research["requested_direct_source_hashes"] = run_telemetry.requested_source_evidence(payload.message)
     methods = report.get("execution_methods", {})
-    if ("web_retrieval" in methods.get("expected",[]) and research["unique_sources"]==0
+    if (not deferred_request and "web_retrieval" in methods.get("expected",[]) and research["unique_sources"]==0
             and not any(report.get("research_evidence",{}).get(k,0) for k in ("snippet_sources","direct_sources"))
             and report["status"]=="completed"):
         report["status"]="incomplete"

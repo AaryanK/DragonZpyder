@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-12-05 — Natural-language timed workflow admission
+
+- `api/agent_platform/execution_contract.py`: Recognize time-first and action-first explicit clock/relative/calendar requests without requiring the word workflow; preserve negative and quoted request guards. This remains a bounded pattern gate, not a universal intent classifier.
+- `api/agent_platform/first_party_chat.py`: Preserve clarifying responses, include persisted UTC wake time in confirmed receipts, and defer foreground artifact and research requirements to the scheduled phase.
+- `api/agent_platform/harness.py`: Supply authoritative UTC instant and clarify timezone/date interpretation and future-artifact acceptance.
+- `api/agent_platform/worker.py`: Register native cron task using worker rollout flag rather than API-only readiness flags. The API still verifies all execution gates.
+- `api/tests/test_first_party_request_ledger.py`: Exact screenshot wording and positive/negative admission regressions. Live verification pending.
+
 ## 2026-12-05 — Hatchet-native cron adapter (bounded pilot)
 
 - `api/agent_platform/hatchet_cron.py`: Hatchet SDK 1.x creates and deletes real cron triggers. A registered task forwards opaque IDs to the private authenticated wake endpoint. PostgreSQL stores owner grants, registration state and occurrence claims, not timing calculations. Each occurrence uses the existing finite workflow admission and independent metered budget. Expiration, explicit caps, revocation and uncertain dispatch fail closed.
