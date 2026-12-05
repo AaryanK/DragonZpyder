@@ -23,7 +23,7 @@ export function AccountTemplate() {
 
 <header className="top"><a href="/" className="brand"><img alt="" src="/brand-icon.png"/>DragonZpyder</a><a className="account-back" href="/app"><UiIcon name="chat" size={18}/> Back to chat</a></header>
 <main>
-<section className="account-card" aria-label="DragonZpyder account">
+<section className={"account-card"+(mode==="profile"&&!loading?" v4-settings-shell":"")} aria-label="DragonZpyder account">
 <a className="dz-auth-brand" href="/" aria-label="DragonZpyder home"><img src="/brand-icon.png" alt="" width="48" height="48"/><span>DragonZpyder</span></a>
 <div className={"message"+(notice.error?" error":"")} id="account-message" role="status" aria-live="polite" hidden={!notice.text}>{notice.text}</div>
 <div id="account-session-loading" role="status" aria-live="polite" className="dz-session-loading" hidden={!loading}><p>Checking your session…</p><progress aria-label="Checking session"/></div>
@@ -65,13 +65,13 @@ export function AccountTemplate() {
 <label htmlFor="reset-password">New password</label><input id="reset-password" type="password" minLength="12" required autoComplete="new-password"/>
 <button className="submit" type="submit" disabled={busy}>Update password</button></form><p className="links"><button type="button" data-mode="login" className={mode==="login"?"selected":undefined} onClick={()=>show("login")}>Back to sign in</button></p></section>
 <section id="profile-panel" className="account-panel dz-account-dashboard" hidden={loading||mode!=="profile"}>
-<div className="dz-account-heading"><h2>Settings</h2></div>
-<nav className="dz-account-shortcuts" aria-label="Account sections">
+<div className="dz-account-heading"><h2>Settings</h2><p>Manage your account, privacy and DragonZpyder experience.</p></div>
+<div className="v4-settings-layout"><nav className="dz-account-shortcuts" aria-label="Account sections">
 <a href="#dz-profile">Profile</a><a href="#dz-appearance">Appearance</a><a href="#dz-capabilities">Capabilities</a><a href="#dz-notifications">Notifications</a><a href="#dz-data">Data &amp; privacy</a><a href="#dz-identities">Sign-in methods</a><a href="#dz-connections">Connections</a><a href="#dz-workspaces">Workspaces</a>
-</nav>
+</nav><div className="v4-settings-content">
 <section className="dz-account-group" id="dz-profile"><div className="dz-account-group-heading"><div><h3>Profile</h3><p id="profile-email" className="muted small">{profile?.email||""}</p></div><span className="dz-account-symbol dz-account-avatar"><span id="account-profile-fallback" hidden={profile?.avatar_available===true&&!avatarFailed}>{profile?.display_name?.trim().split(/\s+/).slice(0,2).map(p=>Array.from(p)[0]).join("").toUpperCase()||"?"}</span><img id="account-profile-avatar" alt="" src={profile?.avatar_available===true&&!avatarFailed?"/dz/identity/v1/avatar":undefined} hidden={!profile?.avatar_available||avatarFailed} onError={()=>setAvatarFailed(true)} referrerPolicy="no-referrer"/></span></div>
 <form id="profile-form" className="dz-account-form" onSubmit={e=>submit(e,"profile")}><label htmlFor="profile-name">Display name</label><input id="profile-name" value={profileName} onChange={e=>setProfileName(e.target.value)} required maxLength="200" autoComplete="name"/><button className="submit" type="submit" disabled={busy}>Save changes</button></form></section>
-<AppearanceSettings ownerId={profile?.id}/>
+{mode==="profile"&&<AppearanceSettings ownerId={profile?.id}/>}
 {mode==="profile"&&<CapabilitySettings/>}
 {mode==="profile"&&<NotificationSettings/>}
 <section className="dz-account-group" id="dz-data"><div className="dz-account-group-heading"><div><h3>Data &amp; privacy</h3><p className="muted small">Manage your stored work and explicitly saved memories.</p></div><span className="dz-account-symbol"><UiIcon name="shield"/></span></div><div className="dz-account-resource-list"><div className="dz-account-resource"><span className="dz-account-resource-mark"><UiIcon name="file"/></span><div><strong>Files and revisions</strong><small>Read and download your generated and uploaded artifacts.</small></div><button type="button" className="dz-account-resource-action" onClick={()=>window.dispatchEvent(new CustomEvent("dragonzpyder:center-open",{detail:{page:"library"}}))}>Open library ↗</button></div><div className="dz-account-resource"><span className="dz-account-resource-mark"><UiIcon name="idea"/></span><div><strong>Personal memory</strong><small>Review or remove stored memories and recall consent.</small></div><a href="/app?panel=memory">Manage memory ↗</a></div></div><p className="footnote"><a href="/privacy.html">Privacy notice</a> · <a href="/terms.html">Terms of use</a></p></section>
@@ -84,7 +84,7 @@ export function AccountTemplate() {
 </div><p className="footnote">Connections are separate from sign-in.</p></section>
 <section className="dz-account-group" id="dz-workspaces"><div className="dz-account-group-heading"><div><h3>Your workspaces</h3></div><span className="dz-account-symbol"><UiIcon name="panel"/></span></div>
 <div id="workspace-list" className="dz-account-workspaces"><p className="muted small">Business workspace access is managed separately.</p></div><a className="business-link" href="https://operly.dragonzpyder.xyz/" target="_blank" rel="noopener noreferrer">Open business workspaces ↗</a></section>
-<div className="dz-account-footer"><a href="/app">Back to chat</a><button id="account-logout" type="button" disabled={busy} onClick={()=>action("logout")}>Sign out</button></div>
+<div className="dz-account-footer"><a href="/app">Back to chat</a><button id="account-logout" type="button" disabled={busy} onClick={()=>action("logout")}>Sign out</button></div></div></div>
 </section>
 <div className="tabs dz-auth-switch" id="mode-tabs" hidden={loading||!["login","signup"].includes(mode)} role="group" aria-label="Account access"><span id="account-mode-prompt">{mode==="signup"?"Already have an account?":"New to DragonZpyder?"}</span><button type="button" data-mode="login" className={mode==="login"?"selected":undefined} onClick={()=>show("login")}>Sign in</button><button type="button" data-mode="signup" className={mode==="signup"?"selected":undefined} onClick={()=>show("signup")}>Create account</button></div>
 </section>

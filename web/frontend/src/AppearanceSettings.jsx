@@ -5,6 +5,9 @@ import {UiIcon} from "./UiIcon.jsx";
 
 export function AppearanceSettings({ownerId}){
  const account=useProductAppearance(ownerId||null);
+ return <AppearanceEditor ownerId={ownerId} account={account}/>;
+}
+export function AppearanceEditor({ownerId,account}){
  const [device,setDevice]=useState(defaultUiPreferences),[message,setMessage]=useState("");
  const [draft,setDraft]=useState(defaultAppearance),[editingBase,setEditingBase]=useState(null);
  useEffect(()=>setDevice(readUiPreferences()),[]);
@@ -30,7 +33,7 @@ export function AppearanceSettings({ownerId}){
  {select("Density","density",[["comfortable","Comfortable"],["compact","Compact"],["spacious","Spacious"]])}
  {slider("Sidebar width","sidebarWidth",210,340)}{slider("Corners","cornerRadius",12,32)}{slider("Glass blur","glassBlur",0,32)}{slider("Message width","messageWidth",600,1100)}
  <label className="dz-preference-checkbox"><input type="checkbox" checked={draft.navLabels} onChange={e=>setDraft(p=>({...p,navLabels:e.target.checked}))}/> Show navigation labels</label>
- </div><div className="dz-preference-footer"><button type="button" disabled={!changed||stale} onClick={()=>{const patch=Object.fromEntries(Object.entries(draft).filter(([k,v])=>v!==editingBase.preferences[k]));void account.update(patch).then(ok=>{if(ok){setEditingBase(null);setMessage("Appearance saved to your account.");}});}}>Save appearance</button><button type="button" onClick={()=>setDraft({...defaultAppearance})}>Restore Luminous</button></div></fieldset>
+ </div><div className="dz-preference-footer"><button type="button" disabled={!changed||stale} onClick={()=>{const patch=Object.fromEntries(Object.entries(draft).filter(([k,v])=>v!==editingBase.preferences[k]));void account.update(patch,editingBase.revision).then(ok=>{if(ok){setEditingBase(null);setMessage("Appearance saved to your account.");}});}}>Save appearance</button><button type="button" onClick={()=>setDraft({...defaultAppearance})}>Restore Luminous</button></div></fieldset>
  {stale&&<p role="status">Appearance changed on another screen. <button type="button" onClick={reload}>Load latest preferences</button></p>}{account.error&&<p role="alert">{account.error}</p>}<p role="status">{message}</p></>}</>:<div className="dz-preference-grid">
  <label>Theme<select value={device.theme} onChange={e=>changeDevice({...device,theme:e.target.value})}><option value="light">Light</option><option value="dark">Dark</option></select></label>
  <label>Layout density<select value={device.density} onChange={e=>changeDevice({...device,density:e.target.value})}><option value="comfortable">Comfortable</option><option value="compact">Compact</option></select></label>

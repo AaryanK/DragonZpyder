@@ -1,5 +1,24 @@
 # Codebase change records
 
+## 2026-12-05 — V4 secondary surfaces and unified Google access reconciliation
+
+- `api/agent_platform/first_party_chat.py`: Integrate native V4 secondary surfaces and owner-scoped project organization while preserving existing authorized runtime operations.
+- `api/main.py`: Integrate native V4 secondary surfaces and owner-scoped project organization while preserving existing authorized runtime operations.
+- `api/tests/test_product_appearance.py`: Integrate native V4 secondary surfaces and owner-scoped project organization while preserving existing authorized runtime operations.
+- `web/frontend/src/AccountTemplate.jsx`: Preserve Google unified account access and migration redirects alongside the V4 settings shell.
+- `web/frontend/src/AppearanceSettings.jsx`: Integrate native V4 secondary surfaces and owner-scoped project organization while preserving existing authorized runtime operations.
+- `web/frontend/src/NativeGoals.jsx`: Integrate native V4 secondary surfaces and owner-scoped project organization while preserving existing authorized runtime operations.
+- `web/frontend/src/NativeMcpCenter.jsx`: Integrate native V4 secondary surfaces and owner-scoped project organization while preserving existing authorized runtime operations.
+- `web/frontend/src/PersonalTemplate.jsx`: Integrate native V4 secondary surfaces and owner-scoped project organization while preserving existing authorized runtime operations.
+- `web/frontend/src/ProductAppearance.jsx`: Integrate native V4 secondary surfaces and owner-scoped project organization while preserving existing authorized runtime operations.
+- `web/frontend/src/design-tokens.css`: Integrate native V4 secondary surfaces and owner-scoped project organization while preserving existing authorized runtime operations.
+- `web/frontend/src/workspace-controller.js`: Integrate native V4 secondary surfaces and owner-scoped project organization while preserving existing authorized runtime operations.
+- `web/frontend/tests/native-routing.spec.js`: Use the established HTTPS secure CSRF cookie fixture and assert the project mutation sends the expected token.
+- `web/frontend/tests/ui.spec.js`: Integrate native V4 secondary surfaces and owner-scoped project organization while preserving existing authorized runtime operations.
+
+- Prior candidate a5c29fe passed all five workflows. This merge preserves current develop cron scheduling and Google access changes. Combined-head CI and production acceptance pending.
+
+
 ## 2026-12-04 — Unified Google account access
 
 - `api/identity/provider_http.py`: explicit opt-in Boolean unifies Google login and signup on existing endpoints after origin, challenge, nonce and token verification. Active exact subject signs in, eligible pending Operly subject receives migration-required without session or activation, and new identity goes through the unchanged transactional registration guard. Existing disabled links, verified-email collisions and disabled signup remain denied. Legacy clients without opt-in retain strict behavior; no schema, credentials, roles or Operly changes.

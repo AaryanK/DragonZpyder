@@ -134,3 +134,7 @@ Test account storage shows owner file count and byte quota, paginated ready file
 
 ## Account appearance increment
 `ProductAppearance.jsx` consumes the first-party GET/PATCH contract and polls on visible screens; `AppearanceSettings.jsx` saves account preferences through the same endpoint as the harness. The V4 shell reads the persisted result and never writes arbitrary CSS. V3 device-local fallback remains. Mobile left navigation falls back to the bottom dock. Live and browser verification pending.
+
+V4 secondary surfaces: native Tasks, Activity, Files and Apps can render inside the Personal shell via NativeMcpCenter embedded mode; legacy modal remains for V3. Computer page displays real capability availability only; direct VM controls and metrics not implemented. Chat DOM stays mounted while secondary pages are active.
+
+V4 secondary pages: Memory, Approvals and Customize use existing authorized operations; settings uses responsive card layout. Personal project folders are owner-scoped, additive PostgreSQL storage with authenticated CRUD and assignment; folder deletion preserves conversations; no folder-based execution authority. CI and production checks pending.

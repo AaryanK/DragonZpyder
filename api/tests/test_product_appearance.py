@@ -53,3 +53,22 @@ def test_tool_rechecks_authority_before_opening_database():
         authorize.assert_awaited_once()
         db_factory.assert_not_called()
     asyncio.run(run())
+
+def test_project_inputs_and_owner_guard():
+    from agent_platform.first_party_chat import ProjectCreate, ProjectRename, _require_project, _project_name
+    from uuid import uuid4
+    with pytest.raises(ValidationError):
+        ProjectCreate(id=uuid4(),name="test",owner_id="other")
+    with pytest.raises(ValidationError):
+        ProjectRename(name="x"*81)
+    with pytest.raises(HTTPException):
+        _project_name("  ")
+    async def run():
+        db=AsyncMock()
+        db.fetchval.return_value=None
+        pid=uuid4()
+        with pytest.raises(HTTPException) as exc:
+            await _require_project(db,"owner-a",pid)
+        assert exc.value.status_code==404
+        assert db.fetchval.await_args.args[1:]==("owner-a",pid)
+    asyncio.run(run())
