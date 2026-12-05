@@ -1698,3 +1698,11 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `web/frontend/src/design-tokens.css`: V4-scoped transcript, file tiles, responsive card and phase timeline presentation using existing appearance tokens.
 - `web/frontend/tests/native-routing.spec.js`: checks explicit workflow output file placement and deduplication, phase acceptance/running/waiting display and return-to-chat focus.
 - CI and authenticated visual comparison pending for current revision. No backend API or deployment changes.
+
+## 2026-12-05 — Files, Apps, Memory and Approvals prototype migration
+- `web/frontend/src/NativeMcpCenter.jsx`: V4 library adds file-category filters and responsive grid/list selection using actual authenticated inventory and existing preview, revision, attach and download operations. Apps adds provider/account search, actual account counts and integration cards; existing OAuth, account selection, scope and disconnect remain authoritative.
+- `web/frontend/src/PersonalTemplate.jsx`: embedded memory gains a hero, actual recall/storage counts, search and recall filters; existing explicit consent and owner-scoped operations retained. Invalid memory list is reported, not rendered as an empty success. Embedded approval queue adds count and authority boundary, refresh and explicit expansion of exact action arguments before exposing existing decision controls. No new approval authority or resolved history is fabricated.
+- `web/frontend/src/design-tokens.css`: bounded V4 file tiles, integration cards, memory hero/list and approval detail styling with responsive layout.
+- `web/frontend/tests/native-routing.spec.js`: exercises file category and layout selection, provider search without losing native connection selection, and read-only recall filter.
+- `web/frontend/tests/ui.spec.js`: exercises exact-action review before showing approval controls, preserving existing Kernel decision authority.
+- Previous transcript/Tasks revision passed core, documentation and web CI. New revision requires validation; no authenticated screenshot comparison or production deployment.
