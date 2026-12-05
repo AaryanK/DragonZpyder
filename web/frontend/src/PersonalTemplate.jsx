@@ -221,22 +221,23 @@ export function PersonalTemplate() {
     if(page==="approvals")void state.refreshApprovals?.();
   }} approvalCount={state.approvals.length} onSearch={()=>window.dispatchEvent(new Event("dragonzpyder:command-open"))}>
     <aside className={"sidebar"+(state.sidebarOpen?" open":"")} id="sidebar">
-      <div className="sidebar-head">
-        {v4?<h2 className="v4-chats-title">Chats</h2>:<a className="brand" href="/" aria-label="DragonZpyder home"><img src="/brand-icon.png" alt=""/><span>DragonZpyder</span></a>}
+      <div className={v4?"sidebar-head v4-sidebar-heading":"sidebar-head"}>
+        {v4?<><h2 className="v4-chats-title">Chats</h2><button className="new-chat v4-new-chat" id="new-chat" type="button" onClick={()=>state.newChat?.()}><UiIcon name="edit" size={16}/> New chat</button></>:<a className="brand" href="/" aria-label="DragonZpyder home"><img src="/brand-icon.png" alt=""/><span>DragonZpyder</span></a>}
         <button className="icon-btn mobile-only" id="close-sidebar" onClick={()=>patchWorkspace({sidebarOpen:false})} aria-label="Close sidebar"><UiIcon name="close"/></button>
       </div>
-      <button className="new-chat" id="new-chat" onClick={()=>state.newChat?.()}><UiIcon name="edit"/> New chat</button>
-      <div className="sidebar-search-wrap"><UiIcon name="search"/><input type="search" id="conversation-search" value={state.conversationQuery||""} onChange={e=>patchWorkspace({conversationQuery:e.target.value})} placeholder="Search chats" aria-label="Find conversations" autoComplete="off"/></div>
+      {!v4&&<button className="new-chat" id="new-chat" onClick={()=>state.newChat?.()}><UiIcon name="edit"/> New chat</button>}
+      <div className="sidebar-search-wrap"><UiIcon name="search"/><input type="search" id="conversation-search" value={state.conversationQuery||""} onChange={e=>patchWorkspace({conversationQuery:e.target.value})} placeholder={v4?"Search conversations…":"Search chats"} aria-label="Find conversations" autoComplete="off"/></div>
       {!v4&&<div className="sidebar-navigation" aria-label="Navigation">
         <button type="button" className="nav-link dz-center-nav-link" onClick={() => window.dispatchEvent(new CustomEvent("dragonzpyder:center-open", { detail: { page: "connections" } }))}><span className="nav-glyph"><UiIcon name="plug"/></span> Connections &amp; tools</button>
         <button type="button" className="nav-link dz-center-nav-link" onClick={() => window.dispatchEvent(new CustomEvent("dragonzpyder:center-open", { detail: { page: "tasks" } }))}><span className="nav-glyph"><UiIcon name="tasks"/></span> Tasks &amp; goals</button>
         <button type="button" className="nav-link dz-center-nav-link" onClick={()=>window.dispatchEvent(new CustomEvent("dragonzpyder:center-open",{detail:{page:"library"}}))}><span className="nav-glyph"><UiIcon name="file"/></span> Library</button>
         <PersonalMemoryPanel />
       </div>}
+      {v4&&state.firstParty&&state.session&&<div className="v4-sidebar-projects"><div className="v4-side-section"><span>Projects</span><button type="button" aria-label="Manage project folders" onClick={()=>{setSurface("projects");setContextOpen(false);patchWorkspace({sidebarOpen:false});}}><UiIcon name="plus" size={16}/></button></div><button type="button" className="v4-project-link" onClick={()=>{setSurface("projects");setContextOpen(false);patchWorkspace({sidebarOpen:false});}}><UiIcon name="folder" size={17}/><span>Project folders</span><span aria-hidden="true">›</span></button></div>}
       <div className="sidebar-label">{v4?"Recent conversations":"Chats"}</div>
       {state.runningRequests.map(run=><button key={run.id} type="button" className="dz-running-chat-link" data-finished={run.finished} aria-label={(run.finished?"Previous request":"Running conversation")+(state.runningRequests.length>1?": "+run.title:"")} onClick={()=>state.returnToRunning?.(run.id)}><span aria-hidden="true" className="dz-running-chat-dot"/><span><strong>{run.finished?"Previous request":"Running"}</strong><small>{run.title}</small></span></button>)}
       {state.recoveredRequests.map(item=><button key={item.id} type="button" className="dz-running-chat-link" onClick={()=>state.openRecoveredRequest?.(item.id)}><span aria-hidden="true" className="dz-recovery-dot"/>{item.title}</button>)}
-      <ConversationList/>
+      <ConversationList v4={v4}/>
       <div className="sidebar-spacer"></div>
       <WorkspaceHub />
       <button className="side-action dz-mobile-commands" type="button" onClick={() => { document.getElementById("close-sidebar")?.click(); window.dispatchEvent(new Event("dragonzpyder:command-open")); }}><span className="dz-footer-icon"><UiIcon name="search"/></span><span>Commands</span></button>
@@ -280,6 +281,7 @@ export function PersonalTemplate() {
             <div className="composer-left">
               <QuickAddMenu camera={<CameraAttachment />} />
               <details id="dz-tools-menu" className="dz-tools-menu" hidden={!state.firstParty||!state.session||state.archiveSelected||!toolOptions.length}><summary><UiIcon name="tools" size={18}/><span id="dz-tools-label">Tools{toolCount?" · "+toolCount:""}</span></summary><div className="dz-tools-popover"><strong>Tools for this message</strong>{toolOptions.map(([key,cap,label])=><label key={key} className="mesh-switch native-consent"><input id={"native-"+key+"-consent"} type="checkbox" checked={state.consent[key]&&state.nativeCapabilities[cap]===true} disabled={busy} onChange={e=>setWorkspaceConsent(key,e.target.checked)}/> {label}</label>)}</div></details>
+              {v4&&state.firstParty&&state.session&&<button type="button" className="v4-composer-tasks" aria-label="Open scheduled tasks" title="Scheduled tasks" onClick={()=>openCenter("tasks")}><UiIcon name="tasks" size={18}/><span>Tasks</span></button>}
               <button type="button" id="mesh-switch" className="mesh-switch" hidden={state.firstParty} aria-pressed="false" title="Switch between permissioned Agent and direct AI Mesh"><span aria-hidden="true">✦</span> Agent</button>
               <div id="mesh-controls" className="mesh-controls" hidden>
                 <select id="mesh-task" className="mesh-select task-select" aria-label="AI Mesh task">
@@ -378,7 +380,7 @@ export function createExecutionProgress(prompt){
 }
 
 
-function ConversationList(){
+function ConversationList({v4=false}){
   const state=useWorkspaceState();
   const data={items:state.conversations,selected:state.conversationId,archived:state.archiveSelected,status:state.historyState,open:state.openConversation};
   const filtered=data.items.filter(x=>(x.title||"Conversation").toLocaleLowerCase().includes((state.conversationQuery||"").trim().toLocaleLowerCase()));
@@ -394,7 +396,7 @@ function ConversationList(){
     {empty&&<p className="conversation-empty" role="status">{empty}</p>}
     {filtered.map((item,i)=><React.Fragment key={(item.archived?"archive:":"native:")+item.id}>
       {(i===0||group(filtered[i-1])!==group(item))&&<div className="dz-conversation-group">{group(item)}</div>}
-      <button type="button" className={"conversation-button"+(item.id===data.selected&&Boolean(item.archived)===data.archived?" active":"")} aria-current={item.id===data.selected&&Boolean(item.archived)===data.archived?"page":undefined} title={(item.archived?"Archive · ":"")+(item.title||"Conversation")} onClick={()=>data.open?.(item.id,{archived:Boolean(item.archived)})}>{item.archived?"Archive · ":""}{item.title||"Conversation"}{!item.archived&&state.runningRequests.some(run=>run.conversationId===item.id&&!run.finished)&&<span aria-hidden="true" className="dz-running-chat-dot dz-conversation-running-dot"/>}</button>
+      <button type="button" className={"conversation-button"+(item.id===data.selected&&Boolean(item.archived)===data.archived?" active":"")} aria-current={item.id===data.selected&&Boolean(item.archived)===data.archived?"page":undefined} title={(item.archived?"Archive · ":"")+(item.title||"Conversation")} onClick={()=>data.open?.(item.id,{archived:Boolean(item.archived)})}>{v4?<><UiIcon name="chat" size={16}/><span className="v4-history-title">{item.archived?"Archive · ":""}{item.title||"Conversation"}</span></>:<>{item.archived?"Archive · ":""}{item.title||"Conversation"}</>}{!item.archived&&state.runningRequests.some(run=>run.conversationId===item.id&&!run.finished)&&<span aria-hidden="true" className="dz-running-chat-dot dz-conversation-running-dot"/>}</button>
     </React.Fragment>)}
   </nav>;
 }
