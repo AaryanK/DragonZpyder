@@ -17,6 +17,10 @@ class EventSpec:
 EVENTS = {
     "library.file.uploaded": EventSpec("library","A new authenticated Library upload is ready",{"content_type":"string","size":"integer","pdf_header":"boolean"}),
     "library.file.generated": EventSpec("library","A generated artifact passed publication integrity checks",{"content_type":"string","size":"integer"}),
+    "library.file.deleted": EventSpec("library","A Library file was deleted",{}),
+    "memory.created": EventSpec("memory","A new consented memory record was saved",{}),
+    "memory.deleted": EventSpec("memory","A memory record was deleted",{}),
+    "chat.request.completed": EventSpec("chat","A foreground chat request completed with a committed receipt, excluding workflow controls",{}),
     "workflow.completed": EventSpec("workflows","All required workflow phases committed their receipts",{}),
     "workflow.failed": EventSpec("workflows","A workflow reached a blocked or uncertain terminal state",{"state":"string"}),
 }
@@ -28,7 +32,7 @@ class EventFilter(BaseModel):
     value: str|int|bool
 
 def _valid(value,kind):
-    return ((kind=="string" and type(value) is str and 0<len(value)<=150)
+    return ((kind=="string" and type(value) is str and 0<len(value)<=200)
             or (kind=="integer" and type(value) is int and 0<=value<=2**53-1)
             or (kind=="boolean" and type(value) is bool))
 
