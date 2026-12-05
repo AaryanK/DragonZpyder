@@ -51,7 +51,12 @@ test("native Agent mode never calls the Operly proxy and scopes MCP aliases", as
   await expect(page.locator("#mesh-switch")).toBeHidden();
   await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Apps",exact:true}).click();
   await expect(page.locator('[aria-label="DragonZpyder MCP connections"][role="region"],[aria-label="DragonZpyder MCP connections"][role="dialog"]')).toBeVisible();
-  await page.locator('[aria-label="DragonZpyder MCP connections"][role="region"],[aria-label="DragonZpyder MCP connections"][role="dialog"]').getByRole("checkbox").check();
+  const apps=page.locator('[aria-label="DragonZpyder MCP connections"][role="region"],[aria-label="DragonZpyder MCP connections"][role="dialog"]');
+  await expect(apps.locator(".v4-app-card")).toHaveCount(1);
+  await apps.getByRole("searchbox",{name:"Search apps"}).fill("missing");
+  await expect(apps.getByText("No matching accounts or providers.")).toBeVisible();
+  await apps.getByRole("searchbox",{name:"Search apps"}).fill("operly");
+  await apps.getByRole("checkbox").check();
   await page.getByRole("button", { name: /Close/ }).last().click();
   await page.locator("#message-input").fill("Research this for me");
   await page.locator("#composer").evaluate(element => element.requestSubmit());
@@ -372,6 +377,13 @@ test("Library lists authenticated files with real download destinations and filt
   const dialog=page.locator('[aria-label="DragonZpyder file library"][role="region"],[aria-label="DragonZpyder file library"][role="dialog"]');
   await expect(dialog.getByRole("link",{name:"Download report.pdf"})).toHaveAttribute("href","/dz/v2/personal/files/"+id);
   await expect(dialog.getByText("2 of 2 files")).toBeVisible();
+  await expect(dialog.locator(".v4-file-card")).toHaveCount(2);
+  await dialog.getByRole("button",{name:"Spreadsheets",exact:true}).click();
+  await expect(dialog.getByText("No matching files")).toBeVisible();
+  await dialog.getByRole("group",{name:"File category"}).getByRole("button",{name:"Documents",exact:true}).click();
+  await expect(dialog.locator(".v4-file-card")).toHaveCount(2);
+  await dialog.getByRole("button",{name:"List",exact:true}).click();
+  await expect(dialog.locator(".v4-file-card")).toHaveCount(0);
   await dialog.getByRole("combobox",{name:"Sort files"}).selectOption("reverse");
   await expect(dialog.locator(".dz-center-row").first()).toContainText("report.pdf");
   await dialog.getByRole("combobox",{name:"Sort files"}).selectOption("name");
@@ -852,4 +864,25 @@ test("workflow receipts are restored in their origin conversation once per execu
   const attached=page.getByRole("region",{name:"Files from this response"});
   await expect(attached.getByRole("link",{name:"Download pulse.csv"})).toHaveAttribute("href","/dz/v2/personal/files/"+file.id);
   await expect(page.getByRole("link",{name:"Download pulse.csv"})).toHaveCount(1);
+});
+
+test("V4 memory recall filter uses owner-scoped records without changing recall permission",async({page})=>{
+  const memories=[{id:"00000000-0000-4000-8000-000000000081",content:"Prefer concise examples",recall_in_chat:true},{id:"00000000-0000-4000-8000-000000000082",content:"Stored project note",recall_in_chat:false}];
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Memory test"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  const methods=[];
+  await page.route("**/dz/v2/personal/memory",r=>{methods.push(r.request().method());return r.fulfill({json:{memories}});});
+  await page.goto("/app");
+  await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Personal memory"}).click();
+  const panel=page.getByRole("region",{name:"Personal memory"});
+  await expect(panel.getByText("Prefer concise examples",{exact:true})).toBeVisible();
+  await expect(panel.getByText("Stored project note",{exact:true})).toBeVisible();
+  await panel.getByRole("group",{name:"Memory recall filter"}).getByRole("button",{name:"Recall allowed",exact:true}).click();
+  await expect(panel.getByText("Stored project note",{exact:true})).toHaveCount(0);
+  await panel.getByRole("searchbox",{name:"Search memories"}).fill("missing");
+  await expect(panel.getByText("No matching memories.")).toBeVisible();
+  expect(methods).toEqual(["GET"]);
 });
