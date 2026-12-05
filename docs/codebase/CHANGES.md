@@ -1677,3 +1677,9 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `web/frontend/tests/ui.spec.js`: update layout assertions for both welcome variants and add V4 navigation/welcome and V3 rollback regression.
 - `web/frontend/tests/native-routing.spec.js`: retain unavailable-runtime disabled quick actions and new conversation welcome assertions for the current presentation.
 - Validation: source transformation and anchors inspected; production build, browser screenshots, integrated tests and authenticated acceptance remain pending. No backend, permission, production deployment or Android changes.
+
+## 2026-12-05 — Consumer prototype sidebar and composer alignment
+- `web/frontend/src/PersonalTemplate.jsx`: V4 places New chat next to Chats, preserves existing new-chat ID and action, exposes an authenticated project-folder management shortcut, adds conversation row icon/title markup, and exposes the existing Tasks workspace from the composer. V3 markup and callbacks retained. No new request or execution authority; project shortcut does not simulate folder contents.
+- `web/frontend/src/design-tokens.css`: port responsive sidebar/header/search/history styling and restrained composer focus glow from the original consumer prototype using existing bounded appearance variables. No unscoped CSS.
+- `web/frontend/tests/native-routing.spec.js`: existing owner-scoped project fixture exercises sidebar management entry and verifies draft preservation across Tasks navigation.
+- Prior shell revision passed core, documentation and web CI; new head requires fresh checks. No authenticated screenshots or deployment.
