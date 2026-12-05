@@ -4,6 +4,37 @@ Outage recovery (2026-12-04): signed exact-ID provider absence readback suppleme
 
 Source migration from Operly's apps/sandbox_runner, adapted to DragonZpyder's scope model. This is source and offline test coverage, not a deployed VM capability. No legacy v1 endpoint is exposed by this service.
 
+## Dedicated OCI computer backend (migration; not live)
+
+The same scoped-v2 API, Deep Agents tools and PostgreSQL admission ledger can target a standard rootless Docker container instead of a Railway Sandbox VM. The runner has an operator-selected backend; a container runner never calls the VM creation path and cannot silently fall back to it. Each run gets its own PID, IPC, network and filesystem namespaces; read-only pinned image; private size-limited tmpfs workspace; 1 CPU, 1 GiB memory/no extra swap and 128 PIDs; no host mounts, Docker socket, network or forwarded secrets. Only the trusted controller invokes Docker. User tools run as UID 10001 with zero effective capabilities, an inherited offline syscall filter and no-new-privileges. A fixed privileged-in-container cleanup operation kills residual UID-10001 processes in that container, or removes the whole container on ambiguous cleanup. A bounded root sleep/init, no restart policy and a host-side expiry reaper prevent abandoned running containers; daemon-owned labels preserve scope outside disposable workspace data. Rootless containers share the host kernel; this is not VM-equivalent isolation.
+
+Migration is opt-in. The ledger records the original backend/daemon generation and deterministic container name **before dispatch**. Reconciliation routes only to that original provider and uses exact name/host readback plus a durable retired create fence. Legacy VM holds remain accounted for; separate provider concurrency does not erase spending exposure. Warm leases cannot cross provider boundaries. The old VM runner may be switched to cleanup-only once the new backend is qualified. No live host, cutover, or actual VM deletion is asserted.
+
+### Host and cutover runbook
+
+Railway application services cannot host a nested Docker engine. Deploy the trusted controller on a dedicated Linux execution host (not the API, not a per-task VM). Provision an operator-owned rootless Docker daemon with cgroup v2, systemd delegation of CPU/memory/PIDs and the standard seccomp profile. Use a dedicated unprivileged system account; no other workloads or sensitive host credentials. The controller checks the socket owner, daemon identity and available limits before listening. Run exactly one controller per daemon using a systemd user service with an exclusive local flock and restart-on-failure. Bind the controller to loopback behind a TLS reverse proxy; never expose Docker itself.
+
+Build and pin the job image locally as that user:
+
+```sh
+cd apps/sandbox_runner
+npm ci
+docker build -f Dockerfile.container -t dragonzpyder-computer:oci-v1 .
+export DRAGONZPYDER_DOCKER_SOCKET="/run/user/$(id -u)/docker.sock"
+export DRAGONZPYDER_CONTAINER_HOST_ID="$(printf '%s' "$(docker info --format '{{.ID}}')" | sha256sum | cut -c1-32)"
+export DRAGONZPYDER_CONTAINER_IMAGE_ID="$(docker image inspect --format '{{.Id}}' dragonzpyder-computer:oci-v1)"
+export DRAGONZPYDER_CONTAINER_MAX_SESSIONS=4
+npm run test:container-live
+````
+
+The live test requires an actual rootless daemon and image; it exercises two separate owners, cross-scope refusal, independent files, nonroot execution, detached-process cleanup, restart readback and destruction. The existing offline CI runs the mock/policy tests and disposable PostgreSQL coordination tests, not this live qualification. Do not mark the backend production-ready unless the live test passes on the target host.
+
+Controller configuration: `DRAGONZPYDER_RUNNER_BACKEND=container`, the three Docker host/image/socket variables above, matching `DRAGONZPYDER_CONTAINER_MAX_SESSIONS`, unique `DRAGONZPYDER_RUNNER_TOKEN` and `DRAGONZPYDER_RUNNER_SIGNING_KEY`, and mandatory `DRAGONZPYDER_RUNNER_COORDINATION_DSN` via a restricted PostgreSQL role over TLS or a private tunnel. Keep credentials only in the trusted service's protected environment; no credentials in the job image or command inputs. Reuse the existing dedicated coordination database if a secure route is available. Start with `npm start` only after host qualification; configure a TLS endpoint and verify signed protocol readback.
+
+API rollout: first deploy the additive ledger schema and preserve `DRAGONZPYDER_COMPUTER_RUNNER_*` legacy credentials. After staging/live qualification, set `DRAGONZPYDER_COMPUTER_BACKEND=container`, matching `DRAGONZPYDER_CONTAINER_HOST_ID` and `DRAGONZPYDER_CONTAINER_MAX_SESSIONS`, and `DRAGONZPYDER_CONTAINER_RUNNER_URL` (HTTPS), `DRAGONZPYDER_CONTAINER_RUNNER_TOKEN`, `DRAGONZPYDER_CONTAINER_RUNNER_SIGNING_KEY`. Set the old runner's `DRAGONZPYDER_RUNNER_VM_CREATE_DISABLED=1` to prevent new VM allocations while preserving signed status/destroy/reconciliation. No automatic fallback. Keep existing spend limits and reconcile all legacy holds through their original provider. After independent confirmation that legacy VMs are destroyed and no consumers remain, decommission the VM runner. Rollback requires explicit operator selection; never resolve a lost container against a replacement daemon. Existing unknown VM IDs require provider/operator evidence; this change does not manufacture proof.
+
+### Legacy VM implementation (until cutover)
+
 ## Contract
 
 - The trusted API constructs a scope: Personal principal + task session, or Workspace principal + workspace + task session. The runner checks the exact scope on every status, execute and destroy request. Personal must not carry a workspace identity.
