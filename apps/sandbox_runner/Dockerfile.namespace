@@ -21,6 +21,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 COPY --chown=0:0 --chmod=0555 computer_tool.py /opt/operly-computer-tool.py
 COPY --chown=0:0 --chmod=0555 namespace_guest.py /opt/dz-namespace-guest.py
+COPY --chown=0:0 --chmod=0555 namespace_launch.py /opt/dz-namespace-launch.py
 COPY --chown=0:0 *.mjs computer_tool.py ./
 USER 0:0
 CMD ["node","namespace_entry.mjs"]
