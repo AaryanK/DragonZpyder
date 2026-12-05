@@ -1,5 +1,17 @@
 # Codebase change records
 
+## 2026-12-05 — Origin conversation delivery and interrupted request recovery
+
+- `api/agent_platform/workflow_conversation.py`: Project digest-verified owner/conversation-scoped workflow phase receipts using stable execution IDs; recover direct scheduling evidence without replay.
+- `api/agent_platform/first_party_chat.py`: Expose workflow result history and polling endpoint, attach scheduling receipts to request status, and supply bounded background context to later text turns.
+- `web/frontend/src/PersonalTemplate.jsx`: Keep the composer available during recovery and deduplicate background workflow result messages by receipt identity.
+- `web/frontend/src/workspace-controller.js`: Poll selected conversation receipts and request status; remove conversation-wide recovery gate while preserving foreground concurrency and idempotency.
+- `api/tests/test_first_party_request_ledger.py`: Cover scope, integrity, delivery identity and read-only scheduling reconciliation.
+- `api/tests/test_first_party_chat.py`: Extend the existing history fixture to cover empty workflow result projection without affecting ordinary message history.
+- `web/frontend/tests/native-routing.spec.js`: Verify composer remains enabled and repeated results from distinct executions appear exactly once in the origin chat.
+
+Existing receipt transaction remains authoritative; no Android changes, no automatic replay, and no claim of completed production acceptance.
+
 ## 2026-12-05 — Immediate wake for already-fired native triggers
 
 - `api/agent_platform/native_workflows.py`: Add an internal trigger-fired dispatch path that commits active state and recovery due time after budget admission, then submits the existing Hatchet task without a second timer; preserve explicit timing, phase waits and stale-active maintenance recovery. Never overwrite a claimed or completed phase on ambiguous submission.
