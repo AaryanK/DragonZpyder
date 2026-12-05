@@ -1750,3 +1750,13 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `web/frontend/src/PersonalTemplate.jsx`: Computer surface displays real reserved/active/uncertain records and retained subset, refreshes only while open/visible, aborts on unmount, distinguishes missing status from zero, and uses existing chat/files navigation.
 - `web/frontend/src/design-tokens.css`: responsive Computer hero. `api/tests/test_native_harness_extensions.py` and `web/frontend/tests/native-routing.spec.js`: owner-scope, unavailable ledger, read-only refresh and navigation fixtures. CI/live acceptance pending.
 - Direct manual terminal, session start/stop, storage/CPU telemetry and interactive browser remain unavailable; no live runtime qualification or deployment.
+
+- `api/tests/test_native_harness_extensions.py`: exercise owner-only Computer allocation aggregation, bounded query timeout and failure as HTTP 503.
+
+## 2026-12-05 — Declarative V4 response presentation
+- `web/frontend/src/GenerativeUI.jsx`: bounded v1 JSON metrics, nonnegative bars and local checklists; exact allowlisted keys and types, at most three top-level complete dz-ui blocks, malformed blocks stay Markdown. No arbitrary HTML, external URLs, code, actions, tool calls or server writes.
+- `web/frontend/src/PersonalTemplate.jsx`: extract only completed V4 assistant Markdown, retain original response for copy and history, preserve ordinary Markdown fallback.
+- `web/frontend/src/design-tokens.css`: scoped responsive generated metrics, bars and checklist styles.
+- `api/agent_platform/harness.py`: optional text-response guidance for the native DragonZpyder product; no new tool, authority or transport.
+- `web/frontend/tests/native-routing.spec.js`: fixture verifies rendered metrics, local checklist interaction and invalid-key fallback.
+- CI and live-model acceptance pending; this is bounded presentation, not an arbitrary application builder or backend action protocol.
