@@ -25,3 +25,5 @@ V4 secondary pages: Memory, Approvals and Customize use existing authorized oper
 V4 canonical shell regression covers the four-card welcome, current navigation item and explicit V3 rollback. Existing mobile scroll and offline-disabled assertions recognize either welcome variant. Integrated execution and visual comparisons pending.
 
 The project fixture also exercises V4 sidebar navigation and verifies a draft survives opening the Tasks workspace from the composer. No paid inference or actual scheduling occurs.
+
+The assistant panel regression switches between Assistant and Context and verifies draft retention when returning to chat.
