@@ -155,6 +155,10 @@ def model_capability_selector(groups):
     all_optional={name for names in registry.values() for name in names}
     selected=set()
     selected_names=set()
+    from .gateway_protocol import MAX_AGENT_TOOLS, AgentProtocolError, TOOL_COUNT_CODE
+    import logging
+    logger = logging.getLogger(__name__)
+    capacity = 0  # Established by the actual model request before selection.
 
     @tool
     async def select_capabilities(families:list[str]|None=None,tool_names:list[str]|None=None,replace:bool=False)->dict:
@@ -171,22 +175,42 @@ def model_capability_selector(groups):
         missing=sorted((set(families)-set(registry)) | (set(tool_names)-all_optional))
         if missing:
             return {"status":"failed","unavailable":missing,"available_families":sorted(registry)}
-        if replace:
-            selected.clear()
-            selected_names.clear()
-        selected.update(families)
-        selected_names.update(tool_names)
+        next_families = (set() if replace else selected) | set(families)
+        next_names = (set() if replace else selected_names) | set(tool_names)
+        requested = next_names | {n for f in next_families for n in registry[f]}
+        if len(requested) > capacity:
+            return {"status":"failed","message":"Selection exceeds available schema slots; use replace=true and select exact tool names.",
+                    "requested_count":len(requested),"optional_slots":capacity,
+                    "tool_limit":MAX_AGENT_TOOLS,"candidate_tools":registry}
+        selected.clear()
+        selected.update(next_families)
+        selected_names.clear()
+        selected_names.update(next_names)
         return {"selected_families":sorted(selected),
-                "selected_tools":sorted(selected_names | {n for f in selected for n in registry[f]}),
+                "optional_slots":capacity,"tool_limit":MAX_AGENT_TOOLS,
+                "selected_tools":sorted(requested),
                 "candidate_tools":registry,
                 "available_families":sorted(registry),
                 "note":"Only already authorized candidate tools can be exposed; live execution guards still apply."}
 
     @wrap_model_call
     async def expose_selected_capabilities(request,handler):
+        nonlocal capacity
+        core=[item for item in request.tools if _capability_name(item) not in all_optional]
+        if len(core) > MAX_AGENT_TOOLS:
+            logger.warning("Tool exposure rejected category=core_tool_count tool_count=%d tool_limit=%d",len(core),MAX_AGENT_TOOLS)
+            raise AgentProtocolError(400, "Core tool count exceeds gateway limit", code=TOOL_COUNT_CODE)
+        capacity = MAX_AGENT_TOOLS - len(core)
         active=selected_names | {name for family in selected for name in registry[family]}
         tools=[item for item in request.tools
                if _capability_name(item) not in all_optional or _capability_name(item) in active]
+        if len(tools) > MAX_AGENT_TOOLS:
+            # A later middleware/guard changed capacity. Return to discovery,
+            # never silently choose an arbitrary subset.
+            logger.warning("Tool selection reset category=tool_count tool_count=%d tool_limit=%d",len(tools),MAX_AGENT_TOOLS)
+            selected.clear()
+            selected_names.clear()
+            tools=core
         return await handler(request.override(tools=tools))
 
     catalog="; ".join(f"{family}: {_CAPABILITY_DESCRIPTIONS[family]}" for family in sorted(registry))
@@ -712,7 +736,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         workflow_docs_tools.append(selector)
         capability_middleware.append(exposure)
         prompt += ("\nSelect optional capabilities yourself with select_capabilities whenever a task "
-                   "needs tools not currently visible. Select relevant families or exact candidate tool names together. "
+                   "needs tools not currently visible. Select relevant families or exact candidate tool names together. If a selection exceeds available schema slots, use replace=true and select fewer exact names. A changed core tool set may require selecting again. "
                    "Do not require a user keyword or toggle; use semantic intent. "
                    "Do not call select_capabilities for a simple response or a direct tool already visible. "
                    "The current candidate catalog is: "+(catalog or "none")+
@@ -749,9 +773,9 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             compact_duplicate_research(),
             *([bounded_inference_recovery()] if routing_middleware is None and os.getenv("DRAGONZPYDER_AGENT_USE_GATEWAY") == "1" else []),
             *computer_failure_guard,
-            *capability_middleware,
             *([routing_middleware] if routing_middleware is not None else []),
             *interpreter,
+            *capability_middleware,
             # This is *per agent*; global/account cost ceilings remain a
             # separate responsibility of the metered gateway.
             ModelCallLimitMiddleware(
