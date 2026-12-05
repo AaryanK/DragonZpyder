@@ -18,6 +18,7 @@ from agent_platform import mcp_broker as broker
 def test_modern_sdk_real_http_negotiation_and_broker(monkeypatch):
     import httpx2
     from mcp.server import MCPServer
+    from mcp.server.transport_security import TransportSecuritySettings
 
     server=MCPServer("dragonzpyder-conformance")
     effects=[]
@@ -29,7 +30,8 @@ def test_modern_sdk_real_http_negotiation_and_broker(monkeypatch):
     @server.tool()
     def ungranted()->str:
         raise AssertionError("Unapproved capability invoked")
-    app=server.streamable_http_app(stateless_http=True,json_response=True)
+    app=server.streamable_http_app(stateless_http=True,json_response=True,
+        transport_security=TransportSecuritySettings(allowed_hosts=["localhost"],allowed_origins=["https://localhost"]))
     real_client=httpx2.AsyncClient
 
     def local_client(*args,**kwargs):
