@@ -914,3 +914,28 @@ test("V4 Computer reads real owner allocation counts without promising live exec
   await computer.getByRole("button",{name:"Open chat",exact:true}).click();
   await expect(page.getByRole("textbox",{name:"Message DragonZpyder"})).toBeVisible();
 });
+
+test("V4 declarative response widgets are bounded, local and safely fall back",async({page})=>{
+  const id="00000000-0000-4000-8000-000000000071";
+  const fence=data=>["```dz-ui",JSON.stringify(data),"```"].join("\n");
+  const metrics={version:1,type:"metrics",title:"Summary metrics",items:[{label:"Total",value:"12 files"}]};
+  const checklist={version:1,type:"checklist",title:"Review checklist",items:[{label:"Read the report"},{label:"Check the source"}]};
+  const bad={version:1,type:"checklist",title:"Rejected widget",items:[{label:"Not an action",url:"https://example.invalid/"}]};
+  const content=["Useful explanation.",fence(metrics),fence(checklist),fence(bad)].join("\n\n");
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"UI test"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id,title:"Visual response"}]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/conversations/"+id+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content}]}}));
+  await page.goto("/app");
+  await page.locator("#sidebar").getByRole("button",{name:"Visual response",exact:true}).click();
+  await expect(page.getByText("Useful explanation.",{exact:true})).toBeVisible();
+  await expect(page.getByRole("region",{name:"Summary metrics"}).getByText("12 files")).toBeVisible();
+  const list=page.getByRole("region",{name:"Review checklist"});
+  await list.getByRole("checkbox",{name:"Read the report"}).check();
+  await expect(list.getByText("1 of 2 checked · local to this view")).toBeVisible();
+  await expect(page.getByRole("region",{name:"Rejected widget"})).toHaveCount(0);
+  await expect(page.locator(".message-content").getByText(/Rejected widget/)).toBeVisible();
+  await expect(page.locator(".v4-generated-ui a")).toHaveCount(0);
+});
