@@ -174,6 +174,16 @@ test("identical legacy and Kernel approval IDs render once with Kernel authority
   await expect(page.locator("#approvals-drawer")).toBeVisible();
   await expect(page.locator("#approval-list .approval-card")).toHaveCount(1);
   await expect(page.locator("#approval-count")).toHaveText("1");
+  await page.getByRole("button",{name:"Close approvals",exact:true}).click();
+  await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Approvals",exact:true}).click();
+  const queue=page.getByRole("region",{name:"Pending approvals"});
+  await expect(queue.locator(".approval-card")).toHaveCount(1);
+  await expect(queue.getByRole("button",{name:"Reject",exact:true})).toHaveCount(0);
+  await queue.getByRole("button",{name:"Review exact action"}).click();
+  await expect(queue.getByText("DragonZpyder MCP Experiment",{exact:true})).toBeVisible();
+  await expect(queue.getByRole("button",{name:"Reject",exact:true})).toBeVisible();
+  await queue.getByRole("button",{name:"Close approvals",exact:true}).click();
+  await page.locator("#approvals-top").click();
   // Mocked login does not set a real CSRF cookie. Exercise the POST path
   // with a synthetic same-origin token; production still checks it server-side.
   await page.evaluate(() => { document.cookie = "operly_csrf=ui-fixture; path=/"; });
