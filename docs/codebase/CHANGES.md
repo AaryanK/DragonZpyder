@@ -1,5 +1,16 @@
 # Codebase change records
 
+## 2026-12-04 — Frontend audit second increment (candidate)
+
+- `web/frontend/src/NativeMcpCenter.jsx`: central bounded, owner-scoped artifact readback shared by chat and Library, with optional SHA-256 verification, blob lifecycle, inert CSV/text tables and structured PDF/DOCX/XLSX/PPTX source display; unsupported binary documents remain download-only.
+- `web/frontend/src/PersonalTemplate.jsx`, `workspace-controller.js`: per-turn artifact metadata and shared preview; response link panel explicitly distinguishes answer hyperlinks from verified retrieval sources. No external favicon requests.
+- `web/frontend/src/WorkspaceControls.jsx`, `UiIcon.jsx`, `design-tokens.css`: Library access from composer; local globe glyph; preview styling.
+- `web/main.py`: branded error page reads only the existing validated local light/dark preference, retaining the HTTP 404 status and API error handling.
+- `web/frontend/tests/native-routing.spec.js`: assert sandbox-link resolution and authenticated inline CSV table including a quoted field.
+
+No new authorization, dependencies, production deployment or agent-controlled preference API. Native binary PDF/Office rendering, provider-verified citation metadata, scheduling consent redesign, Android and authenticated visual acceptance remain outstanding. First increment GitHub CI/Web/Codebase Documentation passed; this increment is unverified until its own checks run.
+
+
 ## 2026-12-04 — Frontend audit first increment (candidate)
 
 - `web/frontend/src/PersonalTemplate.jsx`: dismiss consent popover on outside pointer/Escape, show official assistant brand, clarify clipboard action, structure memory dialog, and provide browser-native image/media previews and unambiguous conversation-metadata-based sandbox-link resolution. Owner-scoped file route retained; no arbitrary HTML execution. Existing consent contract retained.

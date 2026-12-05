@@ -53,3 +53,19 @@ html[data-workspace-theme="light"]{--dz-shell-bg:#f7f5f2;--dz-shell-surface:#fff
 .dz-account-dashboard .dz-account-shortcuts{gap:8px;flex-wrap:wrap}
 
 .account-card .dz-discord-provider{background:transparent;color:var(--dz-shell-text);border:1px solid var(--dz-shell-line)}
+
+/* Safe artifact readback presentation, shared by conversation and Library. */
+.dz-preview-media{display:block;max-width:100%;max-height:50vh;object-fit:contain;margin:auto;border-radius:8px}
+.dz-preview-audio{width:100%}
+.dz-preview-text{white-space:pre-wrap;overflow-wrap:anywhere;max-height:45vh;overflow:auto;font:13px ui-monospace,monospace}
+.dz-preview-table{max-height:42vh;overflow:auto;border:1px solid var(--dz-shell-line);border-radius:10px;margin-block:10px}
+.dz-preview-table table{border-collapse:collapse;min-width:100%;font-size:13px;text-align:left}
+.dz-preview-table th,.dz-preview-table td{padding:7px 10px;border:1px solid var(--dz-shell-line);min-width:56px;max-width:260px;overflow-wrap:anywhere;vertical-align:top}
+.dz-preview-table th{background:var(--dz-shell-raised);color:var(--dz-shell-muted);position:sticky;left:0}
+.dz-document-preview{min-width:0;overflow-wrap:anywhere}
+.dz-preview-paper,.dz-preview-slide{margin:12px 0;padding:clamp(16px,4vw,32px);border:1px solid var(--dz-shell-line);border-radius:14px;background:var(--dz-shell-surface);color:var(--dz-shell-text);max-height:48vh;overflow:auto}
+.dz-preview-slide{min-height:180px;border-top:4px solid var(--dz-shell-accent)}
+.dz-response-links{margin:10px 0;font-size:12px;color:var(--dz-shell-muted)}
+.dz-response-links summary{display:flex;align-items:center;gap:7px;width:max-content;cursor:pointer;border:1px solid var(--dz-shell-line);padding:6px 10px;border-radius:20px}
+.dz-response-links a{display:flex;align-items:center;gap:8px;padding:8px 0;overflow-wrap:anywhere}
+.dz-response-links a small{display:block;color:var(--dz-shell-muted)}

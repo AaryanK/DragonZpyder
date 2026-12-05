@@ -5,6 +5,7 @@ import { useWorkspaceState, patchWorkspace, setWorkspaceDraft, setWorkspaceConse
 import {readUiPreferences,saveUiPreferences} from "./ui-preferences.js";
 import { CommandPalette, QuickAddMenu, WorkspaceHub, SidebarToggle, ModeSwitchConfirm, useModalFocus } from "./WorkspaceControls.jsx";
 import { WorkspaceCenter } from "./WorkspaceCenter.jsx";
+import { ReadOnlyArtifactPreview, supportsArtifactPreview } from "./NativeMcpCenter.jsx";
 import { VoiceOrb } from "./VoiceOrb.jsx";
 import "./workspace-center.css";
 import { UiIcon } from "./UiIcon.jsx";
@@ -388,8 +389,20 @@ export function addTranscriptRow(role,content,options={}){
 }
 function MarkdownBody({text,plain,streaming,error,files=[]}){
   const ref=React.useRef(null);
-  React.useEffect(()=>{if(!plain&&!streaming&&ref.current)renderMarkdown(ref.current,resolveArtifactLinks(String(text||""),files).replace(/\r\n?/g,"\n").replace(/^\s*(?:\*\*Operly:\*\*|\*\*Operly\*\*:|Operly:)\s*/i,""));},[text,plain,streaming,files]);
-  return <div ref={ref} className={"message-content"+(error?" error":"")} style={plain||streaming?{whiteSpace:"pre-wrap"}:undefined}>{plain||streaming?text:null}</div>;
+  const [links,setLinks]=React.useState([]);
+  React.useEffect(()=>{
+    if(plain||streaming||!ref.current){setLinks([]);return;}
+    renderMarkdown(ref.current,resolveArtifactLinks(String(text||""),files).replace(/\r\n?/g,"\n").replace(/^\s*(?:\*\*Operly:\*\*|\*\*Operly\*\*:|Operly:)\s*/i,""));
+    const unique=new Map();
+    for(const a of ref.current.querySelectorAll("a[href]")){
+      try{const u=new URL(a.getAttribute("href"),location.origin);
+        if(!/^https?:$/.test(u.protocol)||u.origin===location.origin||u.username||u.password)continue;
+        if(!unique.has(u.href)&&unique.size<20)unique.set(u.href,{url:u.href,host:u.hostname,title:(a.textContent||u.hostname).trim().slice(0,160)});
+      }catch{}
+    }
+    setLinks([...unique.values()]);
+  },[text,plain,streaming,files]);
+  return <><div ref={ref} className={"message-content"+(error?" error":"")} style={plain||streaming?{whiteSpace:"pre-wrap"}:undefined}>{plain||streaming?text:null}</div>{links.length>0&&!streaming&&!plain&&<details className="dz-response-links"><summary><UiIcon name="globe" size={16}/> Links in response <small>{links.length}</small></summary><p>Links supplied in the answer; retrieval and verification are not independently confirmed here.</p>{links.map(link=><a key={link.url} href={link.url} target="_blank" rel="noopener noreferrer nofollow"><UiIcon name="globe" size={16}/><span>{link.title}<small>{link.host}</small></span></a>)}</details>}</>;
 }
 function MessageCopy({text}){
   const [label,setLabel]=React.useState("Copy response"),timer=React.useRef(null);
@@ -398,11 +411,10 @@ function MessageCopy({text}){
   return <div className="dz-message-actions"><button type="button" className="dz-message-copy" aria-label="Copy assistant response" title={label} onClick={copy}><UiIcon name={label==="Copied"?"check":"copy"} size={16}/> {label}</button></div>;
 }
 function ArtifactCard({info,verified}){
-  const [open,setOpen]=React.useState(false),[error,setError]=React.useState(false);
+  const [open,setOpen]=React.useState(false);
   const ext=info.filename.split(".").pop().toLowerCase();
   const url="/dz/v2/personal/files/"+encodeURIComponent(info.id);
-  const image=/^(png|jpe?g|webp|gif)$/.test(ext),media=/^(mp4|webm|mp3|wav|ogg)$/.test(ext);
-  return <div className="dz-artifact-shell"><div className="dz-artifact-card"><span className="dz-artifact-kind">{ext.slice(0,5).toUpperCase()}</span><div className="dz-artifact-details"><strong>{info.filename}</strong><small>{fileSize(info.size)}{verified===undefined?"":verified?" · Readback checked":" · Readback unconfirmed"}</small></div>{(image||media)&&<button type="button" className="dz-artifact-download" aria-expanded={open} onClick={()=>{setOpen(!open);setError(false);}}>{open?"Close preview":"Preview"}</button>}<a className="dz-artifact-download" href={url} download={info.filename} aria-label={"Download "+info.filename}>Download</a></div>{open&&!error&&<div className="dz-artifact-preview">{image?<img src={url} alt={info.filename} onError={()=>setError(true)}/>: /^(mp4|webm)$/.test(ext)?<video src={url} controls preload="metadata" onError={()=>setError(true)}/>:<audio src={url} controls preload="metadata" onError={()=>setError(true)}/>}</div>}{open&&error&&<p role="alert">Preview unavailable. Try downloading the file.</p>}</div>;
+  return <div className="dz-artifact-shell"><div className="dz-artifact-card"><span className="dz-artifact-kind">{ext.slice(0,5).toUpperCase()}</span><div className="dz-artifact-details"><strong>{info.filename}</strong><small>{fileSize(info.size)}{verified===undefined?"":verified?" · Readback checked":" · Readback unconfirmed"}</small></div>{supportsArtifactPreview(info)&&<button type="button" className="dz-artifact-download" aria-label={"Preview "+info.filename} aria-expanded={open} onClick={()=>setOpen(!open)}>{open?"Close preview":"Preview"}</button>}<a className="dz-artifact-download" href={url} download={info.filename} aria-label={"Download "+info.filename}>Download</a></div>{open&&<div className="dz-artifact-preview"><ReadOnlyArtifactPreview file={info}/></div>}</div>;
 }
 function ArtifactLinks({files}){
   return files.filter(validArtifact).slice(0,100).map(info=><ArtifactCard key={info.id} info={info}/>);
@@ -421,7 +433,7 @@ function TranscriptRow({row,files}){
   const failures=Number.isInteger(row.receipts?.failed_tool_count)&&row.receipts.failed_tool_count>=0&&row.receipts.failed_tool_count<=100?row.receipts.failed_tool_count:0;
   return <article className={"message "+(isUser?"user":"assistant")+(pending?" dz-running":"")}><div className="message-avatar">{isUser?"You":<img className="dz-assistant-mark" src="/brand-icon.png" alt=""/>}</div><div className="message-body"><div className="message-role">{isUser?"You":"DragonZpyder"}</div>
     {row.progress&&<ExecutionCard store={row.progress.store}/>}
-    {pending&&!row.content?<div className="message-content"><span className="thinking"><i/><i/><i/></span></div>:<MarkdownBody text={row.content} plain={isUser||row.plain||row.error} streaming={pending} error={row.error} files={files}/>}
+    {pending&&!row.content?<div className="message-content"><span className="thinking"><i/><i/><i/></span></div>:<MarkdownBody text={row.content} plain={isUser||row.plain||row.error} streaming={pending} error={row.error} files={Array.isArray(row.artifacts)&&row.artifacts.length?row.artifacts:files}/>}
     {!isUser&&!pending&&<MessageCopy text={row.content}/>}
     {row.meta&&<div className="message-meta">{row.meta}</div>}
     {row.receipts&&<details className="dz-execution-evidence"><summary>{failures?"Tool execution · "+failures+" failed":"Tool execution · View receipts"}</summary>{!!names.length&&<ul>{names.map((name,i)=><li key={i}>{name}</li>)}</ul>}<p>Backend-reported tool activity only. The overall objective has not been independently verified.</p></details>}

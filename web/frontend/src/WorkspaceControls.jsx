@@ -314,6 +314,7 @@ export function QuickAddMenu({ camera }) {
           accept="image/png,image/jpeg,image/webp,.pdf,.docx,.xlsx,.pptx,.txt,.md,.csv,.json,.py,.log,audio/*"
           aria-label="Choose files to attach" onChange={() => setOpen(false)}/>
       </label>
+      <button type="button" className="dz-menu-action" onClick={()=>{setOpen(false);openCenter("library");}}><span aria-hidden="true"><UiIcon name="file"/></span><span><strong>Browse library</strong><small>View existing files</small></span></button>
       {camera}
       <ScreenCapture />
       <button type="button" className="dz-menu-action" onClick={() => { setOpen(false); openCenter("connections"); }}>

@@ -320,10 +320,11 @@ test("restored conversation shows trusted downloadable outputs and no empty assi
   await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Test User"}}));
   await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id,title:"Report test",updated_at:"2026-11-29T00:00:00Z"}]}}));
   await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
-  await page.route("**/dz/v2/personal/conversations/"+id+"/messages",r=>r.fulfill({json:{messages:[{role:"user",content:"Create report"},{role:"assistant",content:""},{role:"assistant",content:"Report created."}],artifacts:[{id:file,filename:"report.pdf",size:1234}],artifacts_available:true}}));
+  await page.route("**/dz/v2/personal/conversations/"+id+"/messages",r=>r.fulfill({json:{messages:[{role:"user",content:"Create report"},{role:"assistant",content:""},{role:"assistant",content:"Report created.\n[Open report](sandbox:/mnt/data/report.pdf)"}],artifacts:[{id:file,filename:"report.pdf",size:1234}],artifacts_available:true}}));
   await page.goto("/app");
   await page.getByText("Report test",{exact:true}).click();
-  await expect(page.getByText("Report created.",{exact:true})).toBeVisible();
+  await expect(page.getByText("Report created.",{exact:false}).first()).toBeVisible();
+  await expect(page.getByRole("link",{name:"Open report",exact:true})).toHaveAttribute("href","/dz/v2/personal/files/"+file);
   await expect(page.locator(".message.assistant")).toHaveCount(1);
   await expect(page.getByRole("link",{name:"Download report.pdf"})).toHaveAttribute("href","/dz/v2/personal/files/"+file);
   await expect(page.locator("#native-harness-tests")).toBeHidden();
@@ -539,4 +540,22 @@ test("native React transcript clears selection and does not retain another chat'
   await page.locator("#new-chat").click();
   await expect(page.locator("#messages .message")).toHaveCount(0);
   await expect(page.getByRole("heading",{name:"What shall we work on?"})).toBeVisible();
+});
+
+test("conversation CSV preview reads owner-scoped bytes as a table",async({page})=>{
+  const id="00000000-0000-4000-8000-000000000071",file="00000000-0000-4000-8000-000000000072";
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{artifacts_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Test User"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id,title:"CSV test",updated_at:"2026-12-04T00:00:00Z"}]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/conversations/"+id+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"Data ready."}],artifacts:[{id:file,filename:"sales.csv",size:32}]}}));
+  await page.route("**/dz/v2/personal/files/"+file,r=>r.fulfill({contentType:"text/csv",body:'Name,Amount\n"North, Inc.",42'}));
+  await page.goto("/app");
+  await page.getByText("CSV test",{exact:true}).click();
+  await page.getByRole("button",{name:"Preview sales.csv"}).click();
+  const table=page.getByRole("region",{name:"Data preview"});
+  await expect(table.getByText("North, Inc.",{exact:true})).toBeVisible();
+  await expect(table.getByText("42",{exact:true})).toBeVisible();
 });
