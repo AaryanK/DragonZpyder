@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-05 — V4 secondary workspace surfaces, first increment
+
+- PersonalTemplate: dedicated native secondary surface navigation (Tasks, Activity, Files, Apps, Computer); keep chat mounted; preserve existing authorization and V3 modal entry points.
+- NativeMcpCenter: embedded mode for existing native API-backed content; no modal focus trap in page mode.
+- NativeGoals: real returned workflow counts, status/text filtering, responsive cards; keep receipt and stop/resume semantics. No invented pause/edit/run-now operations.
+- design-tokens.css: scoped glass workspace, grids, cards and controls. Computer page reports capability only, not fake session/CPU/storage values.
+- Browser selectors updated for embedded regions; no live or visual verification yet. Remaining: actual computer lifecycle/terminal endpoints, full Files/Apps card redesign, distinct activity model, Memory/Customize/Settings/project parity and Android.
+
+
 ## 2026-12-05 — V4 launch scope and browser regression alignment
 
 - `web/frontend/tests/ui.spec.js`: preserve four legacy layout/drawer regressions on explicit V3 rollback route, add V4 rail, composer, phone drawer and assistant panel coverage at 320/390/1365 widths in both themes.

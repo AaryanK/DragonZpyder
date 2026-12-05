@@ -189,3 +189,34 @@ html.dz-sidebar-collapsed:is([data-v4-nav="top"],[data-v4-nav="bottom"]) #app-sh
 html.dz-sidebar-collapsed:is([data-v4-nav="top"],[data-v4-nav="bottom"]) #app-shell.dz-luminous-v4 .workspace{grid-column:1}
 }
 @media(max-width:750px){html[data-v4-nav="top"] #app-shell.dz-luminous-v4{grid-template-rows:auto minmax(0,1fr)}html[data-v4-nav="top"] #app-shell.dz-luminous-v4 .v4-rail{grid-row:1}html[data-v4-nav="top"] #app-shell.dz-luminous-v4 .workspace{grid-row:2}}
+
+/* V4 secondary destinations: keep the existing chat mounted for runtime adapters,
+   but give each authenticated product surface the full workspace. */
+#app-shell.dz-luminous-v4.v4-secondary-active .workspace,#app-shell.dz-luminous-v4.v4-secondary-active .sidebar{display:none!important}
+#app-shell.dz-luminous-v4.v4-secondary-active{grid-template-columns:var(--v4-rail) minmax(0,1fr)!important}
+#app-shell.dz-luminous-v4 .v4-secondary-page{grid-column:2/-1;grid-row:2;min-height:0;min-width:0;overflow:hidden;background:var(--v4-panel);color:var(--v4-ink);border:1px solid var(--v4-line);border-radius:var(--v4-pref-radius,20px);backdrop-filter:blur(var(--v4-pref-blur,18px));display:flex;flex-direction:column}
+#app-shell.dz-luminous-v4 .v4-embedded-center{display:flex;width:100%;height:100%;max-width:none;max-height:none;min-height:0;min-width:0;border:0;border-radius:0;box-shadow:none;background:transparent;color:var(--v4-ink)}
+#app-shell.dz-luminous-v4 .v4-embedded-center .dz-center-content{width:100%;min-height:0;display:flex;flex-direction:column;background:transparent;color:inherit}
+#app-shell.dz-luminous-v4 .v4-embedded-center .dz-center-body{flex:1;min-height:0;overflow:auto;padding:clamp(16px,3vw,36px)}
+#app-shell.dz-luminous-v4 .v4-embedded-center .dz-center-top{background:transparent;border-color:var(--v4-line);color:inherit}
+#app-shell.dz-luminous-v4 .v4-product-body{overflow:auto;padding:clamp(16px,3vw,36px);min-height:0}
+#app-shell.dz-luminous-v4 .v4-page-heading{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap;margin-bottom:20px}
+#app-shell.dz-luminous-v4 :is(.v4-page-heading,.v4-embedded-center .dz-center-intro) h2{font-size:clamp(25px,4vw,36px);letter-spacing:-.045em;margin:0 0 8px;color:var(--v4-ink)}
+#app-shell.dz-luminous-v4 :is(.v4-page-heading,.v4-product-card,.v4-embedded-center .dz-center-intro) p{color:var(--v4-muted);line-height:1.55}
+#app-shell.dz-luminous-v4 .v4-stat-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:12px 0 22px}
+#app-shell.dz-luminous-v4 :is(.v4-stat-grid article,.v4-product-card,.v4-embedded-center .dz-center-row,.v4-embedded-center .dz-center-detail){padding:16px;border:1px solid var(--v4-line);border-radius:var(--v4-pref-radius,20px);background:var(--v4-panel);color:var(--v4-ink);box-shadow:0 8px 24px #1b10200b;min-width:0;overflow-wrap:anywhere}
+#app-shell.dz-luminous-v4 .v4-stat-grid article{display:grid;gap:6px}
+#app-shell.dz-luminous-v4 .v4-stat-grid strong{font-size:clamp(18px,2.4vw,28px);letter-spacing:-.03em}
+#app-shell.dz-luminous-v4 .v4-stat-grid :is(small,span){color:var(--v4-muted);font-size:12px}
+#app-shell.dz-luminous-v4 .v4-product-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+#app-shell.dz-luminous-v4 .v4-product-grid .dz-center-row{margin:0;display:flex;flex-wrap:wrap;align-items:flex-start}
+#app-shell.dz-luminous-v4 .v4-product-grid .dz-center-row-actions{flex:1 0 100%;display:flex;flex-wrap:wrap}
+#app-shell.dz-luminous-v4 .v4-filter-row{display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin:12px 0}
+#app-shell.dz-luminous-v4 .v4-filter-row>div{display:flex;gap:6px;flex-wrap:wrap}
+#app-shell.dz-luminous-v4 :is(.v4-product-body,.v4-filter-row,.v4-embedded-center) button{border:1px solid var(--v4-line);border-radius:10px;background:var(--v4-fill);color:var(--v4-ink);padding:8px 12px;min-height:38px;font:inherit;cursor:pointer}
+#app-shell.dz-luminous-v4 .v4-filter-row button[aria-pressed="true"]{background:var(--v4-fill);color:var(--v4-accent);border-color:var(--v4-accent)}
+#app-shell.dz-luminous-v4 .v4-filter-row input{background:var(--v4-panel);color:var(--v4-ink);border:1px solid var(--v4-line);border-radius:12px;padding:10px;min-width:0;max-width:100%}
+html:is([data-v4-nav="top"],[data-v4-nav="bottom"]) #app-shell.dz-luminous-v4.v4-secondary-active{grid-template-columns:minmax(0,1fr)!important}
+html[data-v4-nav="top"] #app-shell.dz-luminous-v4 .v4-secondary-page{grid-column:1/-1;grid-row:3}
+html[data-v4-nav="bottom"] #app-shell.dz-luminous-v4 .v4-secondary-page{grid-column:1/-1;grid-row:2}
+@media(max-width:750px){#app-shell.dz-luminous-v4.v4-secondary-active{grid-template-columns:minmax(0,1fr)!important}#app-shell.dz-luminous-v4 .v4-secondary-page{grid-column:1;grid-row:1}html[data-v4-nav="top"] #app-shell.dz-luminous-v4 .v4-secondary-page{grid-row:2}html[data-v4-nav="bottom"] #app-shell.dz-luminous-v4 .v4-secondary-page{grid-row:1}#app-shell.dz-luminous-v4 :is(.v4-product-grid,.v4-stat-grid){grid-template-columns:minmax(0,1fr)}}

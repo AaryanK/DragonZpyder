@@ -50,8 +50,8 @@ test("native Agent mode never calls the Operly proxy and scopes MCP aliases", as
   await expect(page.locator("#auth-modal")).toBeHidden();
   await expect(page.locator("#mesh-switch")).toBeHidden();
   await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Apps",exact:true}).click();
-  await expect(page.getByRole("dialog", { name: "DragonZpyder MCP connections" })).toBeVisible();
-  await page.getByRole("dialog", { name: "DragonZpyder MCP connections" }).getByRole("checkbox").check();
+  await expect(page.locator('[aria-label="DragonZpyder MCP connections"][role="region"],[aria-label="DragonZpyder MCP connections"][role="dialog"]')).toBeVisible();
+  await page.locator('[aria-label="DragonZpyder MCP connections"][role="region"],[aria-label="DragonZpyder MCP connections"][role="dialog"]').getByRole("checkbox").check();
   await page.getByRole("button", { name: /Close/ }).last().click();
   await page.locator("#message-input").fill("Research this for me");
   await page.locator("#composer").evaluate(element => element.requestSubmit());
@@ -175,7 +175,7 @@ test("native Personal goals show server receipts without legacy execution", asyn
   await page.route("**/dz/v2/personal/goals/"+id,r=>r.fulfill({json:{goal_id:id,state:"active",receipts:[{sequence:1,status:"completed",tool_names:["tasks.list"],at:"2026-11-26T00:00:00Z"}]}}));
   await page.goto("/app");
   await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Tasks",exact:true}).click();
-  const dialog=page.getByRole("dialog",{name:"DragonZpyder Personal goals"});
+  const dialog=page.locator('[aria-label="DragonZpyder Personal goals"][role="region"],[aria-label="DragonZpyder Personal goals"][role="dialog"]');
   await expect(dialog.getByText("2 of 5 scheduled wakes")).toBeVisible();
   await expect(dialog.getByText("Scheduled goal · Weekly research review",{exact:true})).toBeVisible();
   await expect(dialog.getByText("Result not yet verified", {exact:false})).toBeVisible();
@@ -363,7 +363,7 @@ test("Library lists authenticated files with real download destinations and filt
   await page.route("**/dz/v2/personal/files",r=>r.fulfill({json:{files:[{id,filename:"report.pdf",direction:"generated",size:1234},{id:"00000000-0000-4000-8000-000000000044",filename:"notes.txt",direction:"upload",size:80}]}}));
   await page.goto("/app");
   await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Files",exact:true}).click();
-  const dialog=page.getByRole("dialog",{name:"DragonZpyder file library"});
+  const dialog=page.locator('[aria-label="DragonZpyder file library"][role="region"],[aria-label="DragonZpyder file library"][role="dialog"]');
   await expect(dialog.getByRole("link",{name:"Download report.pdf"})).toHaveAttribute("href","/dz/v2/personal/files/"+id);
   await expect(dialog.getByText("2 of 2 files")).toBeVisible();
   await dialog.getByRole("combobox",{name:"Sort files"}).selectOption("reverse");
@@ -470,7 +470,7 @@ test("structured document edits create an immutable linked revision",async({page
   });
   await page.goto("/app");
   await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Files",exact:true}).click();
-  const dialog=page.getByRole("dialog",{name:"DragonZpyder file library"});
+  const dialog=page.locator('[aria-label="DragonZpyder file library"][role="region"],[aria-label="DragonZpyder file library"][role="dialog"]');
   await dialog.getByRole("button",{name:"Preview",exact:true}).click();
   await dialog.getByRole("button",{name:"Edit document",exact:true}).click();
   await dialog.getByLabel("Title",{exact:true}).fill("New title");
@@ -702,7 +702,7 @@ test("binary Word, workbook, and PDF previews open actual owner-scoped files",as
   for(const f of fixtures)await page.route("**/dz/v2/personal/files/"+f.id,r=>r.fulfill({contentType:"application/octet-stream",body:f.bytes}));
   await page.goto("/app");
   await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Files",exact:true}).click();
-  const dialog=page.getByRole("dialog",{name:"DragonZpyder file library"});
+  const dialog=page.locator('[aria-label="DragonZpyder file library"][role="region"],[aria-label="DragonZpyder file library"][role="dialog"]');
   const open=filename=>dialog.locator(".dz-center-row").filter({hasText:filename}).getByRole("button",{name:"Preview",exact:true}).click();
   await open("binary.docx");await expect(dialog.getByText("Binary Word paragraph",{exact:true})).toBeVisible();
   await dialog.getByRole("button",{name:"Close preview"}).click();

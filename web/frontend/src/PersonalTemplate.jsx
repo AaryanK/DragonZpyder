@@ -5,6 +5,7 @@ import { useWorkspaceState, patchWorkspace, setWorkspaceDraft, setWorkspaceConse
 import {readUiPreferences,saveUiPreferences} from "./ui-preferences.js";
 import { CommandPalette, QuickAddMenu, WorkspaceHub, SidebarToggle, ModeSwitchConfirm, useModalFocus } from "./WorkspaceControls.jsx";
 import { WorkspaceCenter } from "./WorkspaceCenter.jsx";
+import { NativeMcpCenter } from "./NativeMcpCenter.jsx";
 import { ReadOnlyArtifactPreview, supportsArtifactPreview } from "./NativeMcpCenter.jsx";
 import { VoiceOrb } from "./VoiceOrb.jsx";
 import "./workspace-center.css";
@@ -171,10 +172,13 @@ export function PersonalTemplate() {
   // the explicit V3 rollback URL is evaluated after mounting.
   const [v4,setV4]=React.useState(false);
   const [contextOpen,setContextOpen]=React.useState(false);
+  const [surface,setSurface]=React.useState("chat");
+  const showChat=()=>{setSurface("chat");setContextOpen(false);patchWorkspace({sidebarOpen:false});requestAnimationFrame(()=>document.getElementById("message-input")?.focus());};
+  React.useEffect(()=>{setSurface("chat");setContextOpen(false);},[state.profile?.id,state.firstParty,Boolean(state.session)]);
   const appearance=useProductAppearance(v4&&state.firstParty?state.session:null);
   React.useEffect(()=>{if(appearance.receipt)setTheme(appearance.effectiveTheme);},[appearance.receipt,appearance.effectiveTheme]);
   React.useEffect(()=>{setV4(new URLSearchParams(window.location.search).get("ui")!=="v3");},[]);
-  const openCenter=page=>{patchWorkspace({sidebarOpen:false});window.dispatchEvent(new CustomEvent("dragonzpyder:center-open",{detail:{page}}));};
+  const openCenter=page=>{patchWorkspace({sidebarOpen:false});if(v4&&state.firstParty&&state.session){setContextOpen(false);setSurface(page);return;}window.dispatchEvent(new CustomEvent("dragonzpyder:center-open",{detail:{page}}));};
   const chatTitle=state.conversations.find(c=>c.id===state.conversationId)?.title||"New chat";
   React.useEffect(()=>setTheme(readUiPreferences().theme),[]);
   function toggleTheme(){const next=theme==="light"?"dark":"light";if(appearance.receipt){void appearance.update({theme:next});return;}if(v4&&state.firstParty&&state.session){patchWorkspace({toast:"Account appearance is unavailable. Try again in Settings."});return;}saveUiPreferences({...readUiPreferences(),theme:next});setTheme(next);}
@@ -204,16 +208,16 @@ export function PersonalTemplate() {
   return (
     <>
 
-  <div className={"app-shell"+(v4?" dz-luminous-v4":"")} id="app-shell">
+  <div className={"app-shell"+(v4?" dz-luminous-v4":"")+(v4&&surface!=="chat"?" v4-secondary-active":"")} id="app-shell">
     {v4&&<><header className="v4-top"><a href="/" className="v4-brand"><img src="/brand-icon.png" alt=""/><strong>DragonZpyder</strong></a><button type="button" onClick={()=>window.dispatchEvent(new Event("dragonzpyder:command-open"))}><UiIcon name="search" size={17}/> Search</button></header>
     <nav className="v4-rail" aria-label="Main navigation">
-      <button type="button" aria-label="Chat" className="v4-current" onClick={()=>{setContextOpen(false);patchWorkspace({sidebarOpen:false});document.getElementById("message-input")?.focus();}} aria-current="page"><UiIcon name="chat"/><span>Chat</span></button>
-      <button type="button" aria-label="Tasks" onClick={()=>openCenter("tasks")}><UiIcon name="tasks"/><span>Tasks</span></button>
-      <button type="button" aria-label="Computer" onClick={()=>{patchWorkspace({sidebarOpen:false});setContextOpen(true);}}><UiIcon name="computer"/><span>Computer</span></button>
-      <button type="button" aria-label="Files" onClick={()=>openCenter("library")}><UiIcon name="folder"/><span>Files</span></button>
-      <button type="button" aria-label="Apps" onClick={()=>openCenter("connections")}><UiIcon name="tools"/><span>Apps</span></button>
+      <button type="button" aria-label="Chat" className={surface==="chat"?"v4-current":undefined} onClick={showChat} aria-current={surface==="chat"?"page":undefined}><UiIcon name="chat"/><span>Chat</span></button>
+      <button type="button" aria-label="Tasks" className={surface==="tasks"?"v4-current":undefined} aria-current={surface==="tasks"?"page":undefined} onClick={()=>openCenter("tasks")}><UiIcon name="tasks"/><span>Tasks</span></button>
+      <button type="button" aria-label="Computer" className={surface==="computer"?"v4-current":undefined} aria-current={surface==="computer"?"page":undefined} onClick={()=>{patchWorkspace({sidebarOpen:false});setContextOpen(false);setSurface("computer");}}><UiIcon name="computer"/><span>Computer</span></button>
+      <button type="button" aria-label="Files" className={surface==="library"?"v4-current":undefined} aria-current={surface==="library"?"page":undefined} onClick={()=>openCenter("library")}><UiIcon name="folder"/><span>Files</span></button>
+      <button type="button" aria-label="Apps" className={surface==="connections"?"v4-current":undefined} aria-current={surface==="connections"?"page":undefined} onClick={()=>openCenter("connections")}><UiIcon name="tools"/><span>Apps</span></button>
       <PersonalMemoryPanel compact/>
-      <button type="button" aria-label="Activity" onClick={()=>openCenter("tasks")}><UiIcon name="activity"/><span>Activity</span></button>
+      <button type="button" aria-label="Activity" className={surface==="activity"?"v4-current":undefined} aria-current={surface==="activity"?"page":undefined} onClick={()=>openCenter("activity")}><UiIcon name="activity"/><span>Activity</span></button>
       <div className="v4-spacer"/>
       <button type="button" aria-label="Approvals" onClick={()=>state.openApprovals?.()}><UiIcon name="shield"/><span>Approvals{state.approvals.length?" ("+state.approvals.length+")":""}</span></button>
       <a href="/account" aria-label="Settings"><UiIcon name="settings"/><span>Settings</span></a>
@@ -241,7 +245,7 @@ export function PersonalTemplate() {
       <button className="side-action" id="approvals-button" onClick={()=>state.openApprovals?.()}><span className="dz-footer-icon"><UiIcon name="shield"/></span><span>Approvals</span><span className="badge-count" id="approval-count" hidden={!state.approvals.length}>{state.approvals.length}</span></button>
       <a className="side-action" href="/account"><span className="dz-footer-icon"><UiIcon name="user"/></span><span>Settings</span></a>
     </aside>
-    <section className="workspace">
+    <section className="workspace" aria-hidden={v4&&surface!=="chat"?true:undefined} inert={v4&&surface!=="chat"?true:undefined}>
       <header className="workspace-head">
         <button className="icon-btn mobile-only" id="open-sidebar" onClick={()=>patchWorkspace({sidebarOpen:true})} aria-label="Open sidebar"><UiIcon name="menu"/></button>
         <SidebarToggle />
@@ -301,7 +305,10 @@ export function PersonalTemplate() {
         <div className="composer-note" id="composer-note">DragonZpyder can make mistakes. Important actions need your review. Use Ctrl/⌘+Shift+C for the camera.</div>
       </footer>
     </section>
-    {v4&&contextOpen&&<aside id="v4-context" className="v4-context" aria-label="Assistant panel"><div className="v4-context-heading"><strong>Assistant</strong><button type="button" aria-label="Close assistant panel" onClick={()=>setContextOpen(false)}><UiIcon name="close"/></button></div><h3>DragonZpyder</h3><p>{state.runtime.text}</p><h4>Computer</h4><p>{state.firstParty&&state.session&&state.nativeCapabilities.computer_enabled===true?"Computer tools are available for authorized tasks in chat.":"Computer availability has not been confirmed for this session."}</p><button type="button" onClick={()=>{setContextOpen(false);document.getElementById("message-input")?.focus();}}>Return to chat</button><h4>Current conversation</h4><p>{chatTitle}</p><button type="button" onClick={()=>openCenter("tasks")}>View tasks and activity</button><button type="button" onClick={()=>openCenter("library")}>View files</button></aside>}
+    {v4&&surface!=="chat"&&<section className="v4-secondary-page" aria-label="Product workspace">
+      {surface==="computer"?<V4ComputerSurface state={state} onClose={showChat} openFiles={()=>openCenter("library")}/>:state.firstParty&&state.session?<NativeMcpCenter key={surface} embedded page={surface} onClose={showChat}/>:<div className="v4-page-heading"><h2>Sign in to use this workspace</h2><button type="button" onClick={showChat}>Return to chat</button></div>}
+    </section>}
+    {v4&&surface==="chat"&&contextOpen&&<aside id="v4-context" className="v4-context" aria-label="Assistant panel"><div className="v4-context-heading"><strong>Assistant</strong><button type="button" aria-label="Close assistant panel" onClick={()=>setContextOpen(false)}><UiIcon name="close"/></button></div><h3>DragonZpyder</h3><p>{state.runtime.text}</p><h4>Computer</h4><p>{state.firstParty&&state.session&&state.nativeCapabilities.computer_enabled===true?"Computer tools are available for authorized tasks in chat.":"Computer availability has not been confirmed for this session."}</p><button type="button" onClick={()=>{setContextOpen(false);document.getElementById("message-input")?.focus();}}>Return to chat</button><h4>Current conversation</h4><p>{chatTitle}</p><button type="button" onClick={()=>openCenter("tasks")}>View tasks and activity</button><button type="button" onClick={()=>openCenter("library")}>View files</button></aside>}
   </div>
   <CommandPalette />
   <WorkspaceCenter />
@@ -512,4 +519,10 @@ function ApprovalDrawer(){
   useModalFocus(ref,s.approvalOpen);
   const stringify=v=>{if(typeof v==="string")return v;try{return JSON.stringify(v,null,2);}catch{return String(v);}};
   return <div className="drawer-backdrop" id="approvals-drawer" hidden={!s.approvalOpen} onClick={e=>{if(e.target===e.currentTarget)patchWorkspace({approvalOpen:false});}}><aside ref={ref} className="drawer" role="dialog" aria-modal="true" aria-labelledby="approvals-title"><div className="drawer-head"><div><div className="eyebrow">Human boundary</div><h2 id="approvals-title">Pending approvals</h2></div><button type="button" className="icon-btn" id="close-approvals" aria-label="Close approvals" onClick={()=>patchWorkspace({approvalOpen:false})}>×</button></div><p className="modal-copy">Review the exact action and content before allowing DragonZpyder to execute it.</p><div id="approval-list" className="approval-list">{!s.approvals.length?<div className="empty-approvals">No Personal actions are waiting for approval.</div>:s.approvals.map(a=><article className="approval-card" key={a.id}><div className="approval-top"><div className="approval-capability">{a.capability_id||"Personal action"}</div><div className="approval-state">{a.status||"pending"}</div></div><div className="argument-list">{Object.entries(a.arguments&&typeof a.arguments==="object"?a.arguments:{}).map(([k,v])=><div className="argument-row" key={k}><span>{k}</span><code>{stringify(v)}</code></div>)}{!Object.keys(a.arguments||{}).length&&<div className="message-meta">No arguments were supplied.</div>}</div><div className="approval-meta">{a.arguments_hash&&<span>Review hash: {a.arguments_hash}</span>}{a.expires_at&&<span>Expires: {new Date(a.expires_at).toLocaleString()}</span>}<span>Approval: {a.id}</span></div><div className="approval-actions"><button type="button" className="approve-btn" disabled={Boolean(s.approvalBusy)} onClick={()=>s.approve?.(a)}>Approve exact action</button><button type="button" className="reject-btn" disabled={Boolean(s.approvalBusy)} onClick={()=>s.reject?.(a)}>Reject</button></div></article>)}</div></aside></div>;
+}
+
+// A real availability projection, not an emulated terminal or invented VM metrics.
+function V4ComputerSurface({state,onClose,openFiles}){
+ const available=Boolean(state.firstParty&&state.session&&state.nativeCapabilities.computer_enabled===true);
+ return <section className="v4-product-body" aria-label="Computer workspace"><header className="v4-page-heading"><div><h2>Computer</h2><p>Run code and work with files using DragonZpyder's isolated computer.</p></div><button type="button" onClick={onClose}>Return to chat</button></header><div className="v4-stat-grid"><article><small>Computer tools</small><strong>{available?"Available":"Unconfirmed"}</strong><span>Server-advertised capability</span></article><article><small>Session</small><strong>Not reported</strong><span>No live session receipt</span></article><article><small>Storage and CPU</small><strong>Not reported</strong><span>Live resource metrics unavailable</span></article></div><h3>Execution workspace</h3><div className="v4-product-grid"><article className="v4-product-card"><h3>Run code</h3><p>Ask DragonZpyder in chat to execute Python or shell commands. The harness controls isolated execution and permissions.</p><button type="button" onClick={onClose}>Open chat</button></article><article className="v4-product-card"><h3>Files</h3><p>Browse your uploaded and generated files. This library is not a live computer filesystem.</p><button type="button" onClick={openFiles}>Open files</button></article></div><h3>Computer settings</h3><article className="v4-product-card"><p>Direct terminal access, live resource metrics and manual session controls require dedicated authenticated runtime endpoints. They are not available on this screen yet.</p></article></section>;
 }
