@@ -45,10 +45,10 @@ async def upload(request: Request, filename: str):
         content.extend(chunk)
     async with _conversation_db() as db:
         info=await artifacts.put(db,owner=owner,name=name,mime=request.headers.get("content-type",""),data=bytes(content),publish_library_event=True)
-    from .hatchet_library_events import ready,flush_outbox
+    from .hatchet_library_events import ready,flush_outbox,event_identity
     if ready():
         try:
-            await asyncio.wait_for(flush_outbox(UUID(info["id"])),timeout=6)
+            await asyncio.wait_for(flush_outbox(event_identity(owner,"library.file.uploaded",UUID(info["id"]))),timeout=6)
         except Exception:
             # The committed outbox is retried by existing Hatchet maintenance.
             pass
