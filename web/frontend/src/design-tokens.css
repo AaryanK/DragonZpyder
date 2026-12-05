@@ -427,3 +427,20 @@ body:has(.v4-settings-shell){background:radial-gradient(ellipse at 16% 0%,color-
 #app-shell.dz-luminous-v4 .v4-computer-hero h3{margin:0 0 6px;font-size:21px;color:var(--v4-ink)}
 #app-shell.dz-luminous-v4 .v4-computer-hero p{margin:0;color:var(--v4-muted);line-height:1.5}
 @media(max-width:750px){#app-shell.dz-luminous-v4 .v4-computer-hero{padding:12px;gap:10px}#app-shell.dz-luminous-v4 .v4-computer-symbol{width:48px;height:48px}}
+
+/* Generated presentation, isolated from execution and authorization controls. */
+#app-shell.dz-luminous-v4 .v4-generated-ui{display:grid;gap:10px;margin-block:14px;padding:14px;border:1px solid var(--v4-line);border-radius:var(--v4-pref-radius,18px);background:var(--v4-panel);color:var(--v4-ink);min-width:0}
+#app-shell.dz-luminous-v4 .v4-generated-ui h3{margin:0;font-size:15px;overflow-wrap:anywhere}
+#app-shell.dz-luminous-v4 .v4-generated-caption{font-size:11px;line-height:1.5;color:var(--v4-muted);margin:0}
+#app-shell.dz-luminous-v4 .v4-generated-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,130px),1fr));gap:8px}
+#app-shell.dz-luminous-v4 .v4-generated-metrics article{display:grid;gap:6px;padding:10px;border:1px solid var(--v4-line);border-radius:10px;background:var(--v4-fill);overflow-wrap:anywhere}
+#app-shell.dz-luminous-v4 .v4-generated-metrics small{color:var(--v4-muted);font-size:12px}
+#app-shell.dz-luminous-v4 .v4-generated-metrics strong{font-size:20px}
+#app-shell.dz-luminous-v4 .v4-generated-bars{display:grid;gap:10px}
+#app-shell.dz-luminous-v4 .v4-generated-bar{display:grid;gap:5px;min-width:0}
+#app-shell.dz-luminous-v4 .v4-generated-bar>div{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:13px;overflow-wrap:anywhere}
+#app-shell.dz-luminous-v4 .v4-generated-bar meter{width:100%;height:12px}
+#app-shell.dz-luminous-v4 .v4-generated-bar meter::-webkit-meter-optimum-value{background:var(--v4-accent)}
+#app-shell.dz-luminous-v4 .v4-generated-bar meter::-moz-meter-bar{background:var(--v4-accent)}
+#app-shell.dz-luminous-v4 .v4-generated-check{display:flex;gap:9px;align-items:flex-start;padding:7px 5px;font-size:13px;overflow-wrap:anywhere}
+#app-shell.dz-luminous-v4 .v4-generated-check input{accent-color:var(--v4-accent);flex:none}
