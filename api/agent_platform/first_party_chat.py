@@ -348,8 +348,50 @@ async def messages(conversation_id: UUID, request: Request):
         except (asyncpg.UndefinedTableError, asyncpg.UndefinedColumnError):
             # Older schemas can still restore text history.
             pass
+    # Restore evidence only when an exact answer identifies a single ledger
+    # receipt and a single visible assistant row. Repeated/ambiguous answers
+    # remain unlabelled, never inherit another turn's source evidence.
+    if os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") == "1":
+        try:
+            async with _conversation_db() as db:
+                evidence_rows = await db.fetch("""SELECT response->>'message' AS message,
+                        response->'research_evidence'->'answer_source_hashes' AS source_hashes
+                    FROM dz_first_party_chat_requests
+                    WHERE owner_id=$1 AND conversation_id=$2 AND status='completed'
+                    ORDER BY updated_at DESC LIMIT 200""", user, conversation_id)
+            _attach_history_source_evidence(rows, evidence_rows)
+        except (asyncpg.UndefinedTableError, asyncpg.UndefinedColumnError):
+            pass
     return {"messages": rows, "artifacts": outputs,
             "artifacts_available": outputs_available}
+
+
+def _attach_history_source_evidence(rows, evidence_rows):
+    from collections import Counter
+    import re
+    counts = Counter(row["content"] for row in rows if row["role"] == "assistant")
+    receipt_counts = Counter(row["message"] for row in evidence_rows)
+    by_message = {}
+    for row in evidence_rows:
+        message = row["message"]
+        if counts[message] != 1 or receipt_counts[message] != 1:
+            continue
+        values = row["source_hashes"]
+        if isinstance(values, str):
+            try:
+                values = json.loads(values)
+            except (ValueError, RecursionError):
+                continue
+        if not isinstance(values, dict):
+            continue
+        valid = {key: value for key, value in list(values.items())[:20]
+                 if isinstance(key, str) and re.fullmatch(r"[0-9a-f]{64}", key)
+                 and value in ("direct_read", "search_result")}
+        if valid:
+            by_message[message] = valid
+    for row in rows:
+        if row["role"] == "assistant" and row["content"] in by_message:
+            row["source_hashes"] = by_message[row["content"]]
 
 
 def _fingerprint(payload: ChatInput) -> str:
@@ -1239,6 +1281,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         report["answer"]="No usable source evidence was observed for the requested web retrieval. The requested research is not verified."
         if emit is not None:
             emit({"type":"reset"})
+    research["answer_source_hashes"] = run_telemetry.answer_source_evidence(report["answer"][:16000])
     usage_evidence = None
     try:
         from usage_ledger import ledger

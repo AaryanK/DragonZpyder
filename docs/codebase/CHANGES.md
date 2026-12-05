@@ -1,5 +1,19 @@
 # Codebase change records
 
+## 2026-12-04 — Source retrieval evidence for answer links (candidate)
+
+- `api/agent_platform/run_telemetry.py`: match bounded answer-visible URL hashes to actual search and direct-read receipts without exporting additional source URLs or content.
+- `api/agent_platform/first_party_chat.py`: include matched hashes in first-party results and restore them only for unique matching owner-scoped completed ledger answers; ambiguous matches are not labelled.
+- `api/tests/test_native_harness_extensions.py`: distinguish direct read, search result, unmentioned and unobserved source hashes.
+- `api/tests/test_first_party_chat.py`: verify unambiguous history association and exclude duplicate answer matches.
+- `web/frontend/src/PersonalTemplate.jsx`: annotate response links by receipt hash, distinguish search and page read from unconfirmed retrieval, and use local domain initials without external favicon requests.
+- `web/frontend/src/workspace-controller.js`: forward source hash evidence only from first-party response and authenticated history metadata.
+- `web/frontend/src/design-tokens.css`: style local source marks using shared appearance tokens.
+- `web/frontend/tests/native-routing.spec.js`: exercise restored source labels and distinguish unconfirmed links.
+
+Retrieval evidence is not claim verification; no third-party requests for favicons. Binary document preview and automatic scheduling authorization remain separate. Candidate pending checks.
+
+
 ## 2026-12-04 — Navigate during native chat execution (candidate)
 
 - `web/frontend/src/PersonalTemplate.jsx`: retain the active transcript by stable row identity, restore it on return, show a running/previous request link, and permit draft composition while viewing another chat.

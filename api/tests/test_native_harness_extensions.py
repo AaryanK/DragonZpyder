@@ -662,6 +662,22 @@ def test_requested_direct_source_requires_matching_read_hash():
     assert telemetry.requested_source_evidence(prompt)=={digest.hexdigest():True}
 
 
+def test_answer_source_evidence_matches_only_observed_answer_urls():
+    from hashlib import sha256
+    from agent_platform.run_telemetry import RunTelemetry
+    telemetry = RunTelemetry()
+    direct = "https://example.org/direct"
+    search = "https://example.org/search"
+    unmentioned = "https://example.org/unmentioned"
+    invented = "https://example.org/invented"
+    digest = lambda url: sha256(url.encode())
+    telemetry._direct_sources.update([digest(direct).digest(), digest(unmentioned).digest()])
+    telemetry._snippet_sources.update([digest(direct).digest(), digest(search).digest()])
+    assert telemetry.answer_source_evidence(
+        f"[Read]({direct}) [Search]({search}) [Unobserved]({invented})"
+    ) == {digest(direct).hexdigest(): "direct_read", digest(search).hexdigest(): "search_result"}
+
+
 def test_absolute_trigger_normalization_and_historical_plan_digest():
     from datetime import datetime, timedelta, timezone
     from agent_platform import native_workflows as w

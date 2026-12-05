@@ -396,22 +396,35 @@ export function addTranscriptRow(role,content,options={}){
     if(transcript.rows.some(row=>row.id===id))publishTranscript({rows:updateRows(transcript.rows)});
   }};
 }
-function MarkdownBody({text,plain,streaming,error,files=[]}){
+function MarkdownBody({text,plain,streaming,error,files=[],sourceHashes}){
   const ref=React.useRef(null);
   const [links,setLinks]=React.useState([]);
   React.useEffect(()=>{
     if(plain||streaming||!ref.current){setLinks([]);return;}
     renderMarkdown(ref.current,resolveArtifactLinks(String(text||""),files).replace(/\r\n?/g,"\n").replace(/^\s*(?:\*\*Operly:\*\*|\*\*Operly\*\*:|Operly:)\s*/i,""));
+    let cancelled=false;
     const unique=new Map();
     for(const a of ref.current.querySelectorAll("a[href]")){
       try{const u=new URL(a.getAttribute("href"),location.origin);
         if(!/^https?:$/.test(u.protocol)||u.origin===location.origin||u.username||u.password)continue;
-        if(!unique.has(u.href)&&unique.size<20)unique.set(u.href,{url:u.href,host:u.hostname,title:(a.textContent||u.hostname).trim().slice(0,160)});
+        if(!unique.has(u.href)&&unique.size<20)unique.set(u.href,{url:u.href,raw:a.getAttribute("href"),host:u.hostname,title:(a.textContent||u.hostname).trim().slice(0,160)});
       }catch{}
     }
-    setLinks([...unique.values()]);
-  },[text,plain,streaming,files]);
-  return <><div ref={ref} className={"message-content"+(error?" error":"")} style={plain||streaming?{whiteSpace:"pre-wrap"}:undefined}>{plain||streaming?text:null}</div>{links.length>0&&!streaming&&!plain&&<details className="dz-response-links"><summary><UiIcon name="globe" size={16}/> Links in response <small>{links.length}</small></summary><p>Links supplied in the answer; retrieval and verification are not independently confirmed here.</p>{links.map(link=><a key={link.url} href={link.url} target="_blank" rel="noopener noreferrer nofollow"><UiIcon name="globe" size={16}/><span>{link.title}<small>{link.host}</small></span></a>)}</details>}</>;
+    const list=[...unique.values()];setLinks(list);
+    if(sourceHashes&&typeof sourceHashes==="object"&&crypto.subtle){
+      Promise.all(list.map(async link=>{
+        for(const value of new Set([link.raw,link.url])){
+          const bytes=new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value)));
+          const digest=Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("");
+          const kind=sourceHashes[digest];
+          if(kind==="direct_read"||kind==="search_result")return {...link,evidence:kind};
+        }
+        return link;
+      })).then(resolved=>{if(!cancelled)setLinks(resolved);}).catch(()=>{});
+    }
+    return()=>{cancelled=true;};
+  },[text,plain,streaming,files,sourceHashes]);
+  return <><div ref={ref} className={"message-content"+(error?" error":"")} style={plain||streaming?{whiteSpace:"pre-wrap"}:undefined}>{plain||streaming?text:null}</div>{links.length>0&&!streaming&&!plain&&<details className="dz-response-links"><summary><UiIcon name="globe" size={16}/> {links.some(link=>link.evidence)?"Sources and links":"Links in response"} <small>{links.length}</small></summary><p>Retrieval labels come from recorded search or page-read receipts. They do not independently verify claims.</p>{links.map(link=><a key={link.url} href={link.url} target="_blank" rel="noopener noreferrer nofollow"><span className="dz-source-mark" aria-hidden="true">{link.host.replace(/^www\./,"").slice(0,1).toUpperCase()}</span><span>{link.title}<small>{link.host} · {link.evidence==="direct_read"?"Page read":link.evidence==="search_result"?"Search result":"Retrieval unconfirmed"}</small></span></a>)}</details>}</>;
 }
 function MessageCopy({text}){
   const [label,setLabel]=React.useState("Copy response"),timer=React.useRef(null);
@@ -442,7 +455,7 @@ function TranscriptRow({row,files}){
   const failures=Number.isInteger(row.receipts?.failed_tool_count)&&row.receipts.failed_tool_count>=0&&row.receipts.failed_tool_count<=100?row.receipts.failed_tool_count:0;
   return <article className={"message "+(isUser?"user":"assistant")+(pending?" dz-running":"")}><div className="message-avatar">{isUser?"You":<img className="dz-assistant-mark" src="/brand-icon.png" alt=""/>}</div><div className="message-body"><div className="message-role">{isUser?"You":"DragonZpyder"}</div>
     {row.progress&&<ExecutionCard store={row.progress.store}/>}
-    {pending&&!row.content?<div className="message-content"><span className="thinking"><i/><i/><i/></span></div>:<MarkdownBody text={row.content} plain={isUser||row.plain||row.error} streaming={pending} error={row.error} files={Array.isArray(row.artifacts)&&row.artifacts.length?row.artifacts:files}/>}
+    {pending&&!row.content?<div className="message-content"><span className="thinking"><i/><i/><i/></span></div>:<MarkdownBody text={row.content} plain={isUser||row.plain||row.error} streaming={pending} error={row.error} files={Array.isArray(row.artifacts)&&row.artifacts.length?row.artifacts:files} sourceHashes={row.sourceHashes}/>}
     {!isUser&&!pending&&<MessageCopy text={row.content}/>}
     {row.meta&&<div className="message-meta">{row.meta}</div>}
     {row.receipts&&<details className="dz-execution-evidence"><summary>{failures?"Tool execution · "+failures+" failed":"Tool execution · View receipts"}</summary>{!!names.length&&<ul>{names.map((name,i)=><li key={i}>{name}</li>)}</ul>}<p>Backend-reported tool activity only. The overall objective has not been independently verified.</p></details>}

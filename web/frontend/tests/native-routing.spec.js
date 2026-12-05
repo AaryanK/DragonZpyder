@@ -624,3 +624,20 @@ test("native request survives navigation without writing into a different conver
   await page.getByRole("button",{name:"Previous request",exact:true}).click();
   await expect(page.getByText("Result belongs to A",{exact:true})).toBeVisible();
 });
+
+test("restored response differentiates observed source from unconfirmed hyperlink",async({page})=>{
+  const id="00000000-0000-4000-8000-000000000083";
+  const {createHash}=await import("node:crypto");
+  const url="https://example.org/read",hash=createHash("sha256").update(url).digest("hex");
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Source test"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id,title:"Sources test"}]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/conversations/"+id+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"[Read]("+url+") [Other](https://example.org/other)",source_hashes:{[hash]:"direct_read"}}]}}));
+  await page.goto("/app");
+  await page.getByRole("button",{name:"Sources test",exact:true}).click();
+  await page.locator(".dz-response-links summary").click();
+  await expect(page.locator(".dz-response-links").getByText("example.org · Page read",{exact:true})).toBeVisible();
+  await expect(page.locator(".dz-response-links").getByText("example.org · Retrieval unconfirmed",{exact:true})).toBeVisible();
+});
