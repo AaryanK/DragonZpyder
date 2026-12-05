@@ -157,5 +157,5 @@ def test_google_issuer_login_isolated_from_consent(app,monkeypatch):
         assert "frame-ancestors 'none'" in page.headers["content-security-policy"]
         script=c.get("/identity/v1/signin/google.js")
         assert script.status_code==200
-        assert "/identity/v1/provider/google/complete" in script.text
+        assert "/identity/v1/provider/google/continue" in script.text
         assert "location.assign" not in script.text
