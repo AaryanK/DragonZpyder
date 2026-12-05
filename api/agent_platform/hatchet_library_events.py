@@ -48,9 +48,10 @@ async def prepare():
                     await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1,0))","dz-native-events-v1")
                     await db.execute("""CREATE TABLE IF NOT EXISTS dz_event_subscriptions (
                         id uuid PRIMARY KEY, owner_id text NOT NULL, session_hash text,
-                        request_id uuid NOT NULL, plan jsonb NOT NULL, event_type text NOT NULL, filters jsonb NOT NULL,
+                        request_id uuid NOT NULL, plan jsonb NOT NULL, event_type text NOT NULL, filters jsonb NOT NULL, include_event_file boolean NOT NULL DEFAULT FALSE,
                         state text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), activated_at timestamptz,
                         expires_at timestamptz NOT NULL, event_id uuid, goal_id uuid, UNIQUE(owner_id,request_id))""")
+                    await db.execute("ALTER TABLE dz_event_subscriptions ADD COLUMN IF NOT EXISTS include_event_file boolean NOT NULL DEFAULT FALSE")
                     await db.execute("""CREATE INDEX IF NOT EXISTS dz_event_sub_owner_type
                         ON dz_event_subscriptions(owner_id,event_type,activated_at) WHERE state='active'""")
                     await db.execute("""CREATE TABLE IF NOT EXISTS dz_event_outbox (
@@ -154,6 +155,7 @@ def public(row):
     plan=native.as_json(row["plan"])
     return {"subscription_id":str(row["id"]),"state":row["state"],"event_type":row["event_type"],
         "filters":native.as_json(row["filters"]),"objective":plan["objective"],"phases":plan["phases"],
+        "include_event_file":row["include_event_file"],
         "expires_at":row["expires_at"].isoformat(),"goal_id":str(row["goal_id"]) if row["goal_id"] else None,
         "authorization":"one_run_original_session"}
 
@@ -166,16 +168,17 @@ async def status(owner,subscription_id):
         return public(row)
 
 
-async def create_draft(*,owner,session_hash,plan,event_type,filters):
+async def create_draft(*,owner,session_hash,plan,event_type,filters,include_event_file=False):
     if not ready():
         raise HTTPException(503,"Native events unavailable")
     native.require_gate()
     await native.verify_authority(owner,session_hash)
     if plan.attachment_ids or plan.mcp_connection_ids or plan.allow_computer or plan.workspace_snapshot or plan.start_at or plan.origin_artifacts:
         raise ValueError("Initial event scope excludes attachments, private connectors and computer")
-    for phase in plan.phases:
-        if phase.required_input_artifact_names or phase.required_workspace_paths:
-            raise ValueError("Event inputs are not automatically attached in this increment")
+    if type(include_event_file) is not bool or (include_event_file and event_type not in ("library.file.uploaded","library.file.generated")):
+        raise ValueError("This event does not provide a readable file")
+    if plan.phases[0].required_input_artifact_names or plan.phases[0].required_workspace_paths:
+        raise ValueError("Do not guess an event file name or initial workspace path")
     native.require_acceptance(plan)
     frozen=native.validate_plan(plan)
     filters=validate_filters(event_type,filters)
@@ -186,7 +189,7 @@ async def create_draft(*,owner,session_hash,plan,event_type,filters):
             await native._require_conversation(db,user=owner,conversation_id=plan.conversation_id)
             existing=await db.fetchrow("SELECT * FROM dz_event_subscriptions WHERE owner_id=$1 AND id=$2",owner,sid)
             if existing:
-                if native.as_json(existing["plan"])!=frozen or existing["event_type"]!=event_type or native.as_json(existing["filters"])!=filters:
+                if native.as_json(existing["plan"])!=frozen or existing["event_type"]!=event_type or native.as_json(existing["filters"])!=filters or existing["include_event_file"]!=include_event_file:
                     raise HTTPException(409,"Event draft request identity conflict")
                 return public(existing)
             count=await db.fetchval("""SELECT count(*) FROM dz_event_subscriptions
@@ -194,9 +197,9 @@ async def create_draft(*,owner,session_hash,plan,event_type,filters):
             if count>=MAX_ACTIVE:
                 raise HTTPException(429,"Event subscription limit reached")
             row=await db.fetchrow("""INSERT INTO dz_event_subscriptions
-                (id,owner_id,request_id,plan,event_type,filters,state,expires_at)
-                VALUES($1,$2,$3,$4::jsonb,$5,$6::jsonb,'draft',now()+interval '1 hour') RETURNING *""",
-                sid,owner,plan.request_id,json.dumps(frozen),event_type,json.dumps(filters))
+                (id,owner_id,request_id,plan,event_type,filters,include_event_file,state,expires_at)
+                VALUES($1,$2,$3,$4::jsonb,$5,$6::jsonb,$7,'draft',now()+interval '1 hour') RETURNING *""",
+                sid,owner,plan.request_id,json.dumps(frozen),event_type,json.dumps(filters),include_event_file)
     return public(row)
 
 
@@ -259,6 +262,19 @@ async def dispatch(event_id,http):
             continue
         try:
             plan=native.WorkflowPlan.model_validate(native.as_json(row["plan"])).model_copy(update={"request_id":rid})
+            if row["include_event_file"]:
+                if event["event_type"] not in ("library.file.uploaded","library.file.generated"):
+                    raise ValueError("Event file grant mismatch")
+                from . import artifacts
+                async with native._conversation_db() as db:
+                    meta,_=await artifacts.get(db,owner=owner,file_id=event["subject"])
+                direction="upload" if event["event_type"]=="library.file.uploaded" else "generated"
+                if meta["direction"]!=direction:
+                    raise ValueError("Event file provenance mismatch")
+                # The confirmed grant is limited to this single actual event file.
+                # Require an observed inspection; no file name or ID is model supplied.
+                first=plan.phases[0].model_copy(update={"required_input_artifact_names":[meta["filename"]]})
+                plan=plan.model_copy(update={"attachment_ids":[event["subject"]],"phases":[first,*plan.phases[1:]]})
             receipt=await native.schedule(owner=owner,session_hash=row["session_hash"],plan=plan,http=http)
             state="scheduled" if receipt.get("state") in ("scheduled","active","inflight","completed") else "uncertain"
         except Exception:
@@ -321,16 +337,18 @@ def tools(*,owner,session_hash,conversation_id,request_id,message):
         return {"events":discover(query)}
 
     @tool
-    async def prepare_event_workflow(event_type:str,filters:list[EventFilter],objective:str,phases:list[native.DispatchPhase])->dict:
+    async def prepare_event_workflow(event_type:str,filters:list[EventFilter],objective:str,phases:list[native.DispatchPhase],include_event_file:bool=False)->dict:
         """Prepare an inert one-shot workflow draft on a discovered event. Use typed filters only.
-        Specify required artifact names or exact answers. Event resources are not automatically
-        attached. Never claim activation until the user explicitly confirms the exact draft ID.
+        Specify required artifact names or exact answers. Set include_event_file only if the user
+        explicitly requests reading the triggering upload/generated file; it becomes the sole origin
+        attachment and the first phase must inspect it. Do not guess a filename or ID. For deterministic
+        inspection use an origin.artifacts[0].id binding. Never claim activation until the user explicitly confirms the exact draft ID.
         Drafts expire in one hour.
         """
         try:
             plan=native.WorkflowPlan(objective=objective,phases=phases,conversation_id=conversation_id,request_id=request_id)
             return await create_draft(owner=owner,session_hash=session_hash,plan=plan,event_type=event_type,
-                                      filters=[f.model_dump() for f in filters])
+                                      filters=[f.model_dump() for f in filters],include_event_file=include_event_file)
         except Exception:
             raise ToolException("Event draft unavailable or unsupported; no subscription activated") from None
 
