@@ -454,7 +454,7 @@ export function addTranscriptRow(role,content,options={}){
     if(transcript.rows.some(row=>row.id===id))publishTranscript({rows:updateRows(transcript.rows)});
   }};
 }
-function MarkdownBody({text,plain,streaming,error,files=[],sourceHashes,allowUI=false}){
+function MarkdownBody({text,plain,streaming,error,files=[],sourceHashes,allowUI=false,onStage}){
   const ref=React.useRef(null);
   const [links,setLinks]=React.useState([]);
   const presentation=React.useMemo(()=>allowUI&&!plain&&!streaming&&!error?extractGenerativeUI(text):{markdown:text,widgets:[]},[allowUI,plain,streaming,error,text]);
@@ -483,7 +483,7 @@ function MarkdownBody({text,plain,streaming,error,files=[],sourceHashes,allowUI=
     }
     return()=>{cancelled=true;};
   },[presentation.markdown,plain,streaming,files,sourceHashes]);
-  return <><div ref={ref} className={"message-content"+(error?" error":"")} style={plain||streaming?{whiteSpace:"pre-wrap"}:undefined}>{plain||streaming?text:null}</div>{presentation.widgets.map((data,i)=><GenerativeUI key={i+":"+JSON.stringify(data)} data={data}/>)}{links.length>0&&!streaming&&!plain&&<details className="dz-response-links"><summary><UiIcon name="globe" size={16}/> {links.some(link=>link.evidence)?"Sources and links":"Links in response"} <small>{links.length}</small></summary><p>Retrieval labels come from recorded search or page-read receipts. They do not independently verify claims.</p>{links.map(link=><a key={link.url} href={link.url} target="_blank" rel="noopener noreferrer nofollow"><span className="dz-source-mark" aria-hidden="true">{link.host.replace(/^www\./,"").slice(0,1).toUpperCase()}</span><span>{link.title}<small>{link.host} · {link.evidence==="direct_read"?"Page read":link.evidence==="search_result"?"Search result":"Retrieval unconfirmed"}</small></span></a>)}</details>}</>;
+  return <><div ref={ref} className={"message-content"+(error?" error":"")} style={plain||streaming?{whiteSpace:"pre-wrap"}:undefined}>{plain||streaming?text:null}</div>{presentation.widgets.map((data,i)=><GenerativeUI key={i+":"+JSON.stringify(data)} data={data} onStage={onStage}/>)}{links.length>0&&!streaming&&!plain&&<details className="dz-response-links"><summary><UiIcon name="globe" size={16}/> {links.some(link=>link.evidence)?"Sources and links":"Links in response"} <small>{links.length}</small></summary><p>Retrieval labels come from recorded search or page-read receipts. They do not independently verify claims.</p>{links.map(link=><a key={link.url} href={link.url} target="_blank" rel="noopener noreferrer nofollow"><span className="dz-source-mark" aria-hidden="true">{link.host.replace(/^www\./,"").slice(0,1).toUpperCase()}</span><span>{link.title}<small>{link.host} · {link.evidence==="direct_read"?"Page read":link.evidence==="search_result"?"Search result":"Retrieval unconfirmed"}</small></span></a>)}</details>}</>;
 }
 function MessageCopy({text}){
   const [label,setLabel]=React.useState("Copy response"),timer=React.useRef(null);
@@ -508,13 +508,13 @@ function RecoveryActions({check}){
 function resolveArtifactLinks(text,files){
   return text.replace(/\]\((?:sandbox:)?\/mnt\/data\/([^\s)]+)\)/g,(match,encoded)=>{try{const name=decodeURIComponent(encoded);const matches=files.filter(f=>validArtifact(f)&&f.filename===name);return matches.length===1?"](/dz/v2/personal/files/"+encodeURIComponent(matches[0].id)+")":match;}catch{return match;}});
 }
-function TranscriptRow({row,files,inlineFiles=[],v4=false}){
+function TranscriptRow({row,files,inlineFiles=[],v4=false,onStage}){
   const isUser=row.role==="user",pending=row.pending===true;
   const names=Array.isArray(row.receipts?.tool_names)?row.receipts.tool_names.filter(x=>typeof x==="string"&&/^[A-Za-z_][A-Za-z0-9_-]{0,79}$/.test(x)).slice(0,40):[];
   const failures=Number.isInteger(row.receipts?.failed_tool_count)&&row.receipts.failed_tool_count>=0&&row.receipts.failed_tool_count<=100?row.receipts.failed_tool_count:0;
   return <article className={"message "+(isUser?"user":"assistant")+(pending?" dz-running":"")}><div className="message-avatar" aria-hidden={v4?true:undefined}>{isUser?(v4?<UiIcon name="user" size={17}/>:"You"):<img className="dz-assistant-mark" src="/brand-icon.png" alt=""/>}</div><div className="message-body"><div className="message-role">{isUser?"You":"DragonZpyder"}{v4&&pending&&<span className="v4-message-status">Working</span>}{v4&&row.workflowResultId&&<span className="v4-message-status">Background workflow</span>}</div>
     {row.progress&&<ExecutionCard store={row.progress.store}/>}
-    {pending&&!row.content?<div className="message-content"><span className="thinking"><i/><i/><i/></span></div>:<MarkdownBody text={row.content} plain={isUser||row.plain||row.error} streaming={pending} error={row.error} files={Array.isArray(row.artifacts)&&row.artifacts.length?row.artifacts:files} sourceHashes={row.sourceHashes} allowUI={v4&&!isUser}/>}
+    {pending&&!row.content?<div className="message-content"><span className="thinking"><i/><i/><i/></span></div>:<MarkdownBody text={row.content} plain={isUser||row.plain||row.error} streaming={pending} error={row.error} files={Array.isArray(row.artifacts)&&row.artifacts.length?row.artifacts:files} sourceHashes={row.sourceHashes} allowUI={v4&&!isUser} onStage={!isUser&&!pending&&!row.error?onStage:undefined}/>}
     {inlineFiles.length>0&&<section className="v4-message-artifacts" aria-label="Files from this response"><h3>Files from this response</h3><ArtifactLinks files={inlineFiles}/></section>}
     {!isUser&&!pending&&<MessageCopy text={row.content}/>}
     {row.meta&&<div className="message-meta">{row.meta}</div>}
@@ -525,6 +525,8 @@ function TranscriptRow({row,files,inlineFiles=[],v4=false}){
 }
 function NativeTranscript({v4=false}){
   const data=React.useSyncExternalStore(subscribeTranscript,()=>transcript,()=>initialTranscript);
+  const state=useWorkspaceState();
+  const onStage=v4&&data.visible&&!data.mesh&&!data.archived&&state.firstParty&&state.session&&state.conversationId&&!state.archiveSelected&&typeof state.stageWidgetReply==="function"?message=>state.stageWidgetReply(message,{session:state.session,conversationId:state.conversationId,selectionVersion:state.selectionVersion}):undefined;
   // Associate only explicit, validated row artifacts. Never infer provenance
   // from filenames, response text or conversation-wide outputs. Progress cards
   // already show their own files, so do not introduce another copy there.
@@ -537,7 +539,7 @@ function NativeTranscript({v4=false}){
   const remaining=data.files.filter(f=>!seen.has(f.id));
   return <section className={"messages"+(data.visible&&!data.mesh?" active":"")} id="messages" aria-live="polite" hidden={data.mesh}>
     {data.archived&&<p className="message-meta">Read-only Operly archive. Start a new chat to use DragonZpyder.</p>}
-    {data.rows.map(row=><TranscriptRow key={row.id} row={row} files={data.files} inlineFiles={inlineByRow.get(row.id)} v4={v4}/>)}
+    {data.rows.map(row=><TranscriptRow key={row.id} row={row} files={data.files} inlineFiles={inlineByRow.get(row.id)} v4={v4} onStage={onStage}/>)}
     {data.notice&&<p role="status">{data.notice}</p>}
     {!!remaining.length&&<section className="dz-conversation-outputs"><h3>Files from this conversation</h3><ArtifactLinks files={remaining}/></section>}
   </section>;
