@@ -1012,3 +1012,81 @@ def test_namespace_transport_requires_pinned_host_and_never_falls_back(monkeypat
     with pytest.raises(ValueError):transport.for_backend("namespace:"+"f"*32)
     monkeypatch.delenv("DRAGONZPYDER_NAMESPACE_RUNNER_TOKEN")
     with pytest.raises(KeyError):ScopedComputerTransport.from_environment()
+
+
+def test_computer_allocation_projection_is_owner_scoped_and_not_live(monkeypatch):
+    from datetime import datetime, timezone
+    from agent_platform import first_party_chat as chat
+    seen = []
+    async def owner(request, *, changing):
+        assert changing is False
+        return "authenticated-owner"
+    class DB:
+        async def fetchrow(self, sql, *args, **kwargs):
+            seen.append((sql, args, kwargs))
+            return {"reserved": 1, "active": 2, "uncertain": 1, "retained": 1,
+                    "observed_at": datetime(2026, 12, 5, tzinfo=timezone.utc)}
+    @asynccontextmanager
+    async def database():
+        yield DB()
+    monkeypatch.setattr(chat, "_owner", owner)
+    monkeypatch.setattr(chat, "_conversation_db", database)
+    result = asyncio.run(chat.computer_allocations(SimpleNamespace()))
+    assert result == {"source": "owner_allocation_ledger", "reserved": 1,
+                      "active": 2, "uncertain": 1, "retained": 1,
+                      "observed_at": "2026-12-05T00:00:00+00:00",
+                      "live_runtime_verified": False}
+    assert "WHERE owner_id=$1" in seen[0][0]
+    assert seen[0][1] == ("authenticated-owner",)
+    assert seen[0][2]["timeout"] == 5
+    assert "sandbox_id" not in seen[0][0]
+    class Unavailable:
+        async def fetchrow(self, *args, **kwargs):
+            raise TimeoutError()
+    @asynccontextmanager
+    async def unavailable():
+        yield Unavailable()
+    monkeypatch.setattr(chat, "_conversation_db", unavailable)
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(chat.computer_allocations(SimpleNamespace()))
+    assert exc.value.status_code == 503
+
+
+def test_rich_ui_component_selection_guidance_only_native_text(monkeypatch):
+    from agent_platform import harness
+    from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+    from langchain_core.messages import AIMessage
+    from langgraph.checkpoint.memory import MemorySaver
+    monkeypatch.setattr(harness, "create_deep_agent", lambda **kw: kw)
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED", "0")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_QUICKJS_ENABLED", "0")
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", "staging")
+    model = FakeMessagesListChatModel(responses=[AIMessage(content="unused")])
+    native = harness.build_frontier_agent(model, MemorySaver())
+    prompt = native["system_prompt"]
+    assert "choose the smallest helpful component by semantic intent" in prompt
+    assert "do not add a widget just for decoration" in prompt
+    for kind in ("metrics", "bar", "line", "donut", "table", "timeline", "cards",
+                 "accordion", "checklist", "form", "calculator", "layout"):
+        assert "- " + kind + ":" in prompt
+    assert "Widget interactions are local" in prompt
+    for kind in ("reply_choices", "reply_form", "reply_checklist"):
+        assert kind in prompt
+    assert "not a trusted " in prompt and "approval receipt" in prompt
+    assert "explicitly press Send" in prompt
+    assert "Version 4 adds source-bound live records" in prompt
+    assert "Load current records" in prompt
+    assert "not automatically passed back to the model" in prompt
+    assert "Version 5 adds a trusted external action review panel" in prompt
+    assert "account-wide approval records" in prompt
+    assert "Never put action IDs" in prompt
+    assert "cannot invent approval requests" in prompt
+    assert "execution_records" in prompt
+    assert "All interactive, source-backed and action components wait for the final response" in prompt
+    for source in ("workflows", "files", "projects", "computer", "connections"):
+        assert "\"" + source + "\"" in prompt
+    voice = harness.build_frontier_agent(model, MemorySaver(), interaction_modality="voice")
+    operly = harness.build_frontier_agent(model, MemorySaver(), product_surface="operly")
+    assert "OPTIONAL GENERATIVE UI" not in voice["system_prompt"]
+    assert "OPTIONAL GENERATIVE UI" not in operly["system_prompt"]
+    assert {t.name for t in native["tools"]} == {t.name for t in voice["tools"]}

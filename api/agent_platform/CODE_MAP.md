@@ -188,3 +188,19 @@ The existing native workflow worker registers periodic sandbox maintenance; `com
 Explicit durable computer phases reserve before inference and persist capacity-wait markers for Hatchet maintenance re-dispatch. The admission ledger marks provider dispatch before creation; old never-dispatched reservations are reclaimed without assuming unknown outcomes. See implementation flow and migration guides.
 
 Warm computer pilot: `computer_admission.py` owns short-lived browser-conversation leases and the existing hold; `computer_run.py` adopts the original signed scope only after atomic claim and live authorization; `first_party_chat.py` gates the pilot off by default. No additional scheduler or service. Tests and live acceptance pending.
+
+V4 Computer status: first_party_chat.py exposes an authenticated, read-only owner allocation aggregate, without runner health probing, credential disclosure, or direct execution authority. Existing ComputerRun and admission remain the only governed execution path; see implementation and change record.
+
+Native DragonZpyder text harness may emit bounded version-1 dz-ui fences as optional response presentation. No execution or mutation authority is conveyed; the web renderer validates the schema. Voice and Operly guidance remain unchanged.
+
+The native text harness gives the model semantic selection guidance and exact version-2 dz-ui schemas for twelve response components, preserving normal prose as default. The renderer, not model claims, validates bounded data and local-only controls; no new tool authority. Offline constructor test checks catalog and product/modality scoping; live model selection still requires qualification.
+
+Native text guidance also describes version-3 reply widgets for necessary structured follow-ups. They prepare editable ordinary questionnaire messages only, not trusted authorization receipts; existing exact confirmations and action approval mechanisms remain authoritative.
+
+Native text guidance describes version-4 live_records for actual account record panels. Only the frontend fixed read-only source catalog and explicit user Load action retrieve records; no generated endpoint, arbitrary MCP invocation or authority. Existing native tool and approval paths remain authoritative.
+
+First-party chat history now projects widget_request_id from the unique exact owner-scoped completed request receipt, independently of research source evidence. This is presentation identity only; no permission or mutation authority.
+
+Native text harness can select a top-level version-5 action_review panel only to surface existing account-wide exact MCP approvals/provider questions. The model cannot supply approval authority or action arguments in UI schemas; the shared native reviewer uses existing backend owner/digest/CSRF/live authorization checks.
+
+The native text harness describes version-6 execution_records and static streaming previews. First-party history projects only bounded current-response receipt metadata from unique exact owner-scoped ledger matches. The existing root public SSE transport excludes raw tool payloads, private reasoning and subordinate state; no new endpoint or tool authority.
