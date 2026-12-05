@@ -12,6 +12,52 @@
 
 Review-branch implementation only. CI/live qualification pending; event integration and end-to-end scheduled execution acceptance not claimed. Do not enable production flags or increase caps.
 
+The follow-up adds modern SDK exact, operator-reviewed resource URI and argument-free prompt grants via the same encrypted OAuth account manager. Interactive selected accounts may discover/read these with separate `discover_mcp_context` and `read_mcp_context` tools, using existing per-run quotas and live reauthorization; no wildcard URI, provider-directed network fetch, prompt execution, scheduled context access, or implicit tool authority. Only bounded text results are accepted and remote prompt roles discarded. Legacy/Operly tool paths unchanged. The synthetic SDK test now uses an explicit localhost Host allowlist with rebinding protection retained. CI/live qualification pending.
+
+## 2026-12-05 — Provider-neutral MCP host compatibility foundation
+
+- `api/agent_platform/mcp_host.py`: Add a bounded official MCP SDK 2.3.0 client path, auto protocol negotiation, sanitized capability profile, allowlisted paginated tool discovery, exact schema recheck and structured text result normalization; reject unsupported callbacks, continuation, binary and app content. Remote HTTPS only; same-origin credential boundary and production egress qualification required.
+- `api/agent_platform/mcp_broker.py`: Route trusted SDK selection through the existing broker and preserve it during capability narrowing. Existing legacy adapter remains default.
+- `api/agent_platform/mcp_connections.py`: Accept reviewed `sdk_mode` provider configuration and carry it through current encrypted OAuth grant resolution.
+- `api/agent_platform/mcp_managed_catalog.py`: Preserve the selected SDK path in account-scoped catalog entries.
+- `api/agent_platform/mcp_connection_http.py`: Add authenticated, CSRF-checked negotiated-capability probe on an existing exact reviewed read grant. No user-selected URLs or credential disclosure.
+- `api/tests/test_mcp_host.py`: Offline version, capability, pagination, allowlist, schema drift, failure and legacy probe tests.
+- `api/tests/test_mcp_host_sdk2.py`: Actual pinned SDK client/server HTTP conformance test via isolated ASGI transport, no provider credentials.
+- `.github/workflows/mcp-connections.yml`: Run offline host tests alongside existing security suite; separate exact-version SDK qualification job without changing production dependencies.
+- `api/agent_platform/MCP_HOST_ARCHITECTURE.md`: Define protocol, transport, identity, interaction, event, policy and extension integration milestones and qualification boundaries.
+
+Opt-in `DRAGONZPYDER_MCP_SDK_AUTO_ENABLED=1` plus existing egress and provider gates. No provider registration, production dependency change, live enablement, or general mutation authorization in this increment.
+
+## 2026-12-05 — Native appearance event and V4 reconciliation
+
+- `api/agent_platform/event_registry.py`: Advertise the ninth reviewed event for a changed committed owner-scoped appearance revision, with only the integer revision filter field.
+- `api/agent_platform/hatchet_library_events.py`: Derive stable scoped appearance subject and per-revision occurrence IDs; reuse the same transactional outbox and native Hatchet listener.
+- `api/agent_platform/product_appearance.py`: Emit a revision event within the successful mutation transaction, never on a no-op or conflict; feature-gated through event readiness.
+- `api/tests/test_hatchet_library_events.py`: Cover appearance event discovery, typed filtering, distinct revision and owner identity, replay and minimal payload.
+- `api/tests/test_product_appearance.py`: Verify only actual appearance changes emit events; no-op and stale revisions do not.
+- `api/agent_platform/first_party_chat.py`: Reconcile event binding, committed chat publisher and persisted subscription receipts with deployed owner-scoped V4 project routes.
+- `api/main.py`: Preserve existing V4 project preparation alongside feature-gated common event initialization.
+
+Existing one-shot grants and independent Operly permissions remain unchanged. CI and live qualification pending; no flags changed or deployment performed.
+
+## 2026-12-05 — Common native Hatchet event foundation (supersedes PDF-only pilot)
+
+- `api/agent_platform/event_registry.py`: Register eight implemented typed event schemas; validate fields and bounded equality/numeric predicates. Catalogue contains only reviewed publishers.
+- `api/agent_platform/hatchet_library_events.py`: Preserve module path but replace Library-only adapter with common transactional outbox, opaque event ID transport, owner-scoped subscription drafts and explicit confirmation, one-shot claim/dispatch, optional single triggering-file grant, and authenticated discovery/status/cancel endpoints. Existing Hatchet maintenance retries delivery; existing native executor runs all response plans.
+- `api/agent_platform/artifacts.py`: Publish upload, generated artifact and confirmed deletion events in the ready/deletion transaction; no content, filename or credentials in the event envelope. Revisions are not misclassified as new uploads.
+- `api/agent_platform/artifact_http.py`: Attempt post-commit native Hatchet delivery of authenticated upload event.
+- `api/agent_platform/memory.py`: Publish actual consented memory creation and deletion; no memory text emitted.
+- `api/agent_platform/native_workflows.py`: Publish verified phase-terminal completion and blocked/uncertain execution outcome transactionally; reuse existing budget, authorization and checkpoint handling. Retry outbox via existing maintenance.
+- `api/agent_platform/execution_contract.py`: Preserve legacy Library request detection only to avoid substituting timed scheduling; no event registration authority is derived from regex intent.
+- `api/agent_platform/first_party_chat.py`: Discover and draft generic event workflows on eligible first-party text turns without frontend toggles; expose confirmation only for exact user draft ID, return persisted draft/activation receipts; emit completed ordinary request metadata after ledger commit.
+- `api/agent_platform/harness.py`: Teach discovery, inert draft/confirmation boundary, typed filters, and explicit single-file grants.
+- `api/agent_platform/worker.py`: Register one native Hatchet event listener, not one per user or event type.
+- `api/main.py`: Prepare common event schema and mount existing API adapter.
+- `api/tests/test_hatchet_library_events.py`: Test schema/filter rejection, explicit confirmation, owner isolation, event IDs, opaque Hatchet payload, duplicate claim fencing and scoped file handoff.
+
+Feature gate: `DRAGONZPYDER_NATIVE_EVENTS_ENABLED=1` on API and worker (old pilot flag accepted as alias). Initial grants are one-shot, at most 30 days and bounded by confirmed session validity; maximum five pending/active subscriptions per owner. Drafts expire in one hour. No dynamic CEL filter registration yet: Hatchet performs event delivery, trusted API evaluates bounded typed predicates. Native cron and timed execution preserved. User-owned polling, long-lived independent grants, identity/other database publishers, connector mutations and recurring events remain later work. CI and live qualification required.
+
+
 ## 2026-12-05 — V4 secondary surfaces and unified Google access reconciliation
 
 - `api/agent_platform/first_party_chat.py`: Integrate native V4 secondary surfaces and owner-scoped project organization while preserving existing authorized runtime operations.

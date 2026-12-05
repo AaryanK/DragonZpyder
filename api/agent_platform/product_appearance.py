@@ -104,7 +104,12 @@ async def update_appearance(db, *, owner, payload: AppearanceInput):
             VALUES($1,$2,$3::jsonb) ON CONFLICT(owner_id) DO UPDATE SET
             revision=EXCLUDED.revision,preferences=EXCLUDED.preferences,updated_at=now()
             RETURNING revision,preferences""", owner, current["revision"]+1, json.dumps(updated))
-        return snapshot(row)
+        result=snapshot(row)
+        # The event outbox is part of this same committed mutation. Disabled
+        # event infrastructure leaves the existing appearance path unchanged.
+        from .hatchet_library_events import record_appearance_change
+        await record_appearance_change(db,owner=owner,revision=result["revision"])
+        return result
 
 def appearance_tools(*, owner, db_factory, authorize):
     """Bind only to a trusted interactive Personal run; recheck live authority each call."""

@@ -129,7 +129,7 @@ def _decrypt(enc, row, owner, file_id, ciphertext):
     return data
 
 
-async def put(db, *, owner, name, mime, data, direction="upload", run_id=None, artifact_id=None):
+async def put(db, *, owner, name, mime, data, direction="upload", run_id=None, artifact_id=None, publish_library_event=False):
     enc=cipher()
     name=filename(name)
     mime=media_type(mime)
@@ -176,6 +176,12 @@ async def put(db, *, owner, name, mime, data, direction="upload", run_id=None, a
                 owner,file_id,name,mime,len(data),digest,nonce,None if key else encrypted,
                 direction,run_id,key,"pending" if key else "ready")
             created=True
+        if row["storage_state"]=="ready" and (publish_library_event or direction=="generated"):
+            from .hatchet_library_events import record_upload,record_generated
+            if direction=="generated":
+                await record_generated(db,metadata(row),owner=owner)
+            elif publish_library_event:
+                await record_upload(db,metadata(row),data,owner=owner)
     if row["storage_state"]=="ready":
         return metadata(row)
     try:
@@ -188,14 +194,21 @@ async def put(db, *, owner, name, mime, data, direction="upload", run_id=None, a
             raise ValueError("Object readback mismatch")
         # A concurrent deletion must not resurrect a publication. Unknown
         # storage effects leave a durable pending reservation in the quota.
-        ready=await db.fetchrow("""UPDATE dz_agent_artifacts SET storage_state='ready'
-            WHERE owner_id=$1 AND id=$2 AND storage_state='pending'
-            RETURNING *""",owner,file_id)
-        if ready is None:
-            ready=await db.fetchrow("""SELECT * FROM dz_agent_artifacts WHERE owner_id=$1
-                AND id=$2 AND storage_state='ready'""",owner,file_id)
-        if ready is None:
-            raise ValueError("Artifact no longer available")
+        async with db.transaction():
+            ready=await db.fetchrow("""UPDATE dz_agent_artifacts SET storage_state='ready'
+                WHERE owner_id=$1 AND id=$2 AND storage_state='pending'
+                RETURNING *""",owner,file_id)
+            if ready is None:
+                ready=await db.fetchrow("""SELECT * FROM dz_agent_artifacts WHERE owner_id=$1
+                    AND id=$2 AND storage_state='ready'""",owner,file_id)
+            if ready is None:
+                raise ValueError("Artifact no longer available")
+            if publish_library_event or direction=="generated":
+                from .hatchet_library_events import record_upload,record_generated
+                if direction=="generated":
+                    await record_generated(db,metadata(ready),owner=owner)
+                elif publish_library_event:
+                    await record_upload(db,metadata(ready),data,owner=owner)
         return metadata(ready)
     except Exception:
         # No retry with a new object or deletion of an uncertain object.
@@ -235,13 +248,22 @@ async def delete(db, *, owner, file_id):
             raise HTTPException(409,"Pending artifact must be reconciled before deletion")
         if row["object_key"] is None:
             await db.execute("DELETE FROM dz_agent_artifacts WHERE owner_id=$1 AND id=$2",owner,file_id)
+            from .hatchet_library_events import publish
+            await publish(db,owner=owner,event_type="library.file.deleted",subject=file_id,data={})
             return
         key=_verified_object_key(row,owner,file_id)
         await db.execute("UPDATE dz_agent_artifacts SET storage_state='deleting' WHERE owner_id=$1 AND id=$2",owner,file_id)
     try:
         from .artifact_object_store import configured_store
         await configured_store().delete(key)
-        await db.execute("UPDATE dz_agent_artifacts SET storage_state='deleted' WHERE owner_id=$1 AND id=$2 AND storage_state='deleting'",owner,file_id)
+        from .hatchet_library_events import ready as event_ready,publish
+        if event_ready():
+            async with db.transaction():
+                updated=await db.fetchval("UPDATE dz_agent_artifacts SET storage_state='deleted' WHERE owner_id=$1 AND id=$2 AND storage_state='deleting' RETURNING id",owner,file_id)
+                if updated:
+                    await publish(db,owner=owner,event_type="library.file.deleted",subject=file_id,data={})
+        else:
+            await db.execute("UPDATE dz_agent_artifacts SET storage_state='deleted' WHERE owner_id=$1 AND id=$2 AND storage_state='deleting'",owner,file_id)
     except Exception:
         raise HTTPException(503,"Artifact deletion unconfirmed") from None
 

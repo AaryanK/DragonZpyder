@@ -159,6 +159,11 @@ async def change_appearance(payload: AppearanceInput, request: Request):
         return await update_appearance(db, owner=owner, payload=payload)
 
 
+def _native_library_events_ready():
+    from .hatchet_library_events import ready
+    return ready()
+
+
 def _native_cron_ready():
     from .hatchet_cron import ready
     return ready()
@@ -323,6 +328,8 @@ async def status():
             "automatic_tools_enabled": enabled and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") == "1",
             "automatic_workflow_selection": enabled and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") == "1",
             "native_cron_enabled": enabled and _native_cron_ready(),
+            "native_library_events_enabled": enabled and _native_library_events_ready(),
+            "native_events_enabled": enabled and _native_library_events_ready(),
             "goal_management_enabled": enabled and os.getenv("DRAGONZPYDER_FIRST_PARTY_GOAL_MANAGEMENT_ENABLED") == "1",
             "web_cutover_enabled": (enabled and
                 os.getenv("DRAGONZPYDER_FIRST_PARTY_WEB_CUTOVER_ENABLED") == "1")}
@@ -858,10 +865,11 @@ def _automatic_durable_requested(payload: ChatInput, authority=None) -> bool:
     Model-selected requests not covered here can propose a fixed plan for
     separate, exact user confirmation. Never authorize from tool output.
     """
-    from .execution_contract import explicit_scheduling_intent
+    from .execution_contract import explicit_scheduling_intent, explicit_library_event_intent
     return bool(_server_automatic_tools(payload, authority)
                 and payload.interaction_modality == "text"
-                and explicit_scheduling_intent(payload.message))
+                and explicit_scheduling_intent(payload.message)
+                and not explicit_library_event_intent(payload.message))
 
 
 
@@ -1025,11 +1033,22 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
             await progress.stop()
             result["progress_events"] = progress.events
         async with _conversation_db() as db:
-            await db.execute(
-                """UPDATE dz_first_party_chat_requests SET status='completed',
-                   response=$3::jsonb, updated_at=now()
-                   WHERE owner_id=$1 AND request_id=$2 AND status='accepted'""",
-                user, request_id, json.dumps(result))
+            from .hatchet_library_events import ready as event_ready,publish
+            if (event_ready() and authority is None and result.get("status")=="completed"
+                    and not any(result.get(k) for k in ("event_subscription","workflow","cron","workflow_draft"))):
+                async with db.transaction():
+                    committed=await db.fetchval("""UPDATE dz_first_party_chat_requests SET status='completed',
+                       response=$3::jsonb, updated_at=now()
+                       WHERE owner_id=$1 AND request_id=$2 AND status='accepted' RETURNING request_id""",
+                        user,request_id,json.dumps(result))
+                    if committed:
+                        await publish(db,owner=user,event_type="chat.request.completed",subject=request_id,data={})
+            else:
+                await db.execute(
+                    """UPDATE dz_first_party_chat_requests SET status='completed',
+                       response=$3::jsonb, updated_at=now()
+                       WHERE owner_id=$1 AND request_id=$2 AND status='accepted'""",
+                    user, request_id, json.dumps(result))
         return result
     except BaseException:
         if isinstance(progress, ExecutionProgress) and progress.active:
@@ -1256,6 +1275,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     workflow_eligible=automatic and payload.interaction_modality=="text"
     workflow_choice={"kind":None,"draft":None,"confirmed_id":None}
     confirmation_id=_workflow_command(payload.message,"confirm") if workflow_eligible else None
+    from .hatchet_library_events import confirmation_id as parse_event_confirmation
+    event_confirmation_id=parse_event_confirmation(payload.message) if workflow_eligible else None
     media_run=None
     from .media_tools import enabled as automatic_media_enabled
     if payload.allow_media or (automatic and automatic_media_enabled()):
@@ -1372,7 +1393,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             run_telemetry=RunTelemetry()
             workflow_tools=[]
             from . import native_workflows as native
-            from .execution_contract import explicit_cron_intent, explicit_cron_grant
+            from .execution_contract import explicit_cron_intent, explicit_cron_grant, explicit_library_event_intent
+            event_requested=workflow_eligible and explicit_library_event_intent(payload.message)
             direct_consent=_automatic_durable_requested(payload,authority)
             recurring_consent=explicit_cron_intent(payload.message) if direct_consent else False
             # Candidate construction depends on trusted identity/readiness, not
@@ -1392,6 +1414,10 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 def claim_workflow(kind):
                     if workflow_choice["kind"] not in (None,kind):
                         raise ToolException("One workflow selection per request; inspect or approve the original proposal")
+                    if recurring_consent and kind!="cron":
+                        raise ToolException("Explicit recurring intent cannot be substituted with another workflow type")
+                    if event_confirmation_id is not None and kind!="event":
+                        raise ToolException("This turn confirms an event subscription only")
                     if confirmation_id is not None and workflow_choice["confirmed_id"] is None:
                         raise ToolException("This turn is an exact approval, not a new proposal")
                     workflow_choice["kind"]=kind
@@ -1407,7 +1433,10 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                             "kind":kind,"digest":record["digest"],
                             "message":"Nothing scheduled. Review the exact plan and confirm in the next user turn."}
 
-                if confirmation_id is None:
+                if event_confirmation_id is not None or event_requested:
+                    # Do not expose time-based scheduling for a recognized event request.
+                    workflow_tools=[]
+                elif confirmation_id is None:
                     workflow_tools=native.native_workflow_tools(owner=user,session_hash=session_hash,
                         conversation_id=conversation_id,request_id=payload.request_id,
                         attachment_ids=payload.attachment_ids,mcp_connection_ids=payload.mcp_connection_ids,
@@ -1453,6 +1482,13 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                             raise ToolException("Workflow confirmation rejected or outcome unconfirmed; inspect before retrying") from None
                     confirm_workflow.handle_tool_error=True
                     workflow_tools=[confirm_workflow]
+                from .hatchet_library_events import ready as event_ready, tools as event_tools
+                if (confirmation_id is None and event_ready() and not payload.attachment_ids
+                        and not payload.mcp_connection_ids):
+                    bound_events=event_tools(owner=user,session_hash=session_hash,
+                        conversation_id=conversation_id,request_id=payload.request_id,message=payload.message,
+                        claim=claim_workflow)
+                    workflow_tools=bound_events if event_confirmation_id else [*workflow_tools,*bound_events]
             from .decision_routing import gateway_shadow_decision
             decision=None
             if automatic:
@@ -1545,10 +1581,36 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     # of a receipt. Ordinary chat and workflow inspections remain unchanged.
     cron=None
     workflow=None
+    event_subscription=None
     workflow_draft=workflow_choice["draft"]
     workflow_tool_names=report.get("successful_tools",[])+report.get("failed_tool_names",[])
     outcome_request_id=workflow_choice["confirmed_id"] or payload.request_id
-    if workflow_draft is not None:
+    if (workflow_choice["kind"]=="event" or (workflow_choice["kind"] is None and (
+            "prepare_event_workflow" in workflow_tool_names or "confirm_event_workflow" in workflow_tool_names or
+            (event_confirmation_id is not None and _native_library_events_ready()
+             and not report.get("pre_dispatch_rejected"))))):
+        from .native_workflows import objective_id
+        from .hatchet_library_events import status as event_status
+        try:
+            event_subscription=await event_status(user,event_confirmation_id or objective_id(user,payload.request_id))
+        except Exception:
+            event_subscription={"state":"unconfirmed"}
+        workflow=None
+        if event_subscription["state"]=="draft":
+            sid=event_subscription["subscription_id"]
+            summary={k:event_subscription[k] for k in ("event_type","filters","objective","phases","include_event_file","authorization")}
+            report["status"]="incomplete"
+            report["termination_reason"]="event_confirmation_required"
+            report["answer"]="Event workflow draft (not active): "+sid+"\n\n"+json.dumps(summary,ensure_ascii=False,indent=2)+"\n\nTo activate this exact one-shot draft, send: confirm event workflow "+sid
+        elif event_confirmation_id and event_subscription["state"] in ("active","claimed","scheduled"):
+            report["answer"]="Event subscription confirmed. ID: "+str(event_confirmation_id)+". State: "+event_subscription["state"]+". Expires: "+event_subscription["expires_at"]+" or when the original session expires. Execution is not yet confirmed."
+        else:
+            report["status"]="incomplete"
+            report["termination_reason"]="event_subscription_unconfirmed"
+            report["answer"]="No event subscription activation is confirmed. Inspect the persisted subscription before retrying."
+        if emit is not None:
+            emit({"type":"reset"})
+    elif workflow_draft is not None:
         report["status"]="incomplete"
         report["termination_reason"]="workflow_confirmation_required"
         report["answer"]=_workflow_draft_message(workflow_draft)
@@ -1610,6 +1672,12 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             report["answer"]="No workflow confirmation receipt was recorded. Inspect the original proposal before retrying."
             if emit is not None:
                 emit({"type":"reset"})
+        elif event_requested or event_confirmation_id is not None:
+            report["status"]="incomplete"
+            report["termination_reason"]="event_not_registered"
+            report["answer"]="No event workflow draft or registration was recorded. Inspect event availability before retrying."
+            if emit is not None:
+                emit({"type":"reset"})
         elif _automatic_durable_requested(payload,authority):
             from .execution_contract import explicit_scheduling_intent, explicit_cron_intent, explicit_cron_grant
             if explicit_cron_intent(payload.message):
@@ -1632,7 +1700,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 report["answer"]=report["answer"]+"\n\nNo workflow scheduling receipt was recorded. No schedule is confirmed."
                 if emit is not None:
                     emit({"type":"reset"})
-    if computer_run is not None and computer_run.failure_code and workflow_draft is None and not (workflow or cron):
+    if computer_run is not None and computer_run.failure_code and workflow_draft is None and not (workflow or cron or event_subscription):
         report["status"]="incomplete"
         report["termination_reason"]="computer_execution_unconfirmed"
         report["answer"]="Native computer execution was blocked or could not be confirmed ("+computer_run.failure_code+"). Any completed output is listed separately; do not treat this as successful execution."
@@ -1641,7 +1709,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     from .execution_contract import (
         explicit_artifact_requirements, artifact_matches, artifact_delivery_evidence, native_structure_evidence,
     )
-    deferred_request = bool(workflow_draft or workflow or cron or confirmation_id or
+    deferred_request = bool(workflow_draft or workflow or cron or event_subscription or event_requested or event_confirmation_id or confirmation_id or
                             _automatic_durable_requested(payload,authority))
     # Future deliverables belong to durable phase acceptance, not submission.
     requirements = [] if deferred_request else explicit_artifact_requirements(payload.message)
@@ -1724,6 +1792,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         "workflow":workflow,
         "cron":cron,
         "workflow_draft":workflow_draft,
+        "event_subscription":event_subscription,
         "computer_cleanup_confirmed": computer_run.cleanup_confirmed if computer_run else None,
         "computer_session_reused": getattr(computer_run, 'session_reused', False),
         "computer_session_retained": getattr(computer_run, 'session_retained', False),
