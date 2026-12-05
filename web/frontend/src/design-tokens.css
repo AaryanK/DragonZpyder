@@ -405,3 +405,18 @@ body:has(.v4-settings-shell){background:radial-gradient(ellipse at 16% 0%,color-
 #app-shell.dz-luminous-v4 .v4-approval-review{display:block;width:100%;text-align:left;margin:12px 0 0}
 #app-shell.dz-luminous-v4 .v4-approvals-page .argument-list{margin-top:14px;max-height:50vh;overflow:auto}
 @media(max-width:750px){#app-shell.dz-luminous-v4 .v4-file-grid,#app-shell.dz-luminous-v4 .v4-app-grid{grid-template-columns:minmax(0,1fr)}#app-shell.dz-luminous-v4 .v4-memory-hero{padding:15px;gap:10px}#app-shell.dz-luminous-v4 .v4-memory-symbol{width:48px;height:48px}#app-shell.dz-luminous-v4 .v4-memory-item{padding:10px;gap:8px}}
+
+
+/* Project navigation reflects only owner-scoped folders and chat records. */
+#app-shell.dz-luminous-v4 .v4-sidebar-projects>small{display:block;padding:5px 8px;color:var(--v4-muted);font-size:11px}
+#app-shell.dz-luminous-v4 .v4-sidebar-folder{min-width:0;margin-block:3px}
+#app-shell.dz-luminous-v4 .v4-sidebar-folder summary{display:flex;align-items:center;gap:8px;padding:7px 8px;cursor:pointer;list-style:none;border-radius:9px;color:var(--v4-ink);font-size:13px}
+#app-shell.dz-luminous-v4 .v4-sidebar-folder summary::-webkit-details-marker{display:none}
+#app-shell.dz-luminous-v4 .v4-sidebar-folder summary>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#app-shell.dz-luminous-v4 .v4-sidebar-folder summary>small{color:var(--v4-muted)}
+#app-shell.dz-luminous-v4 .v4-sidebar-folder summary::after{content:"›";color:var(--v4-muted);transition:transform .15s}
+#app-shell.dz-luminous-v4 .v4-sidebar-folder[open] summary::after{transform:rotate(90deg)}
+#app-shell.dz-luminous-v4 .v4-sidebar-folder>small{display:block;padding:6px 24px;color:var(--v4-muted)}
+#app-shell.dz-luminous-v4 .v4-sidebar-folder>button{display:flex;align-items:center;gap:7px;text-align:left;margin-left:12px;padding:6px 8px;width:calc(100% - 12px);background:transparent;border:0;border-radius:8px;color:var(--v4-ink);font:inherit;font-size:12px;cursor:pointer}
+#app-shell.dz-luminous-v4 .v4-sidebar-folder>button>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#app-shell.dz-luminous-v4 .v4-sidebar-folder summary:hover,#app-shell.dz-luminous-v4 .v4-sidebar-folder>button:hover,#app-shell.dz-luminous-v4 .v4-sidebar-folder>button[aria-current=page]{background:var(--v4-fill);color:var(--v4-accent)}
