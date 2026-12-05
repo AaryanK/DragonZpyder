@@ -1,5 +1,7 @@
 # api/agent_platform — navigation
 
+Model-facing workflow discovery: `harness.py` defines `WORKFLOW_ENGINE_SUMMARY` and `workflow_engine_guide`, bound read-only for authenticated first-party text runs even when scheduling tools are absent. See [workflow capability guide](../../docs/codebase/IMPLEMENTATION.md#model-led-workflow-capability-guide). Scheduling authorization and regex admission remain unchanged; production qualification pending.
+
 Natural-language timed scheduling (2026-12-05): `execution_contract.py` recognizes explicit clock/calendar timing without workflow keywords; `first_party_chat.py` returns persisted UTC wake receipts and defers future artifact verification to the execution phase. Worker cron registration is independent of API-only feature flags; API still owns admission. Production verification pending.
 
 Hatchet-native cron pilot (2026-12-05): `hatchet_cron.py` binds native SDK 1.x cron creation/deletion, private worker wake and owner-scoped management. Existing finite workflow execution and budgets are reused per Hatchet run. PostgreSQL grants and occurrence receipts do not calculate fire times. Gate and live qualification required.
