@@ -979,12 +979,16 @@ async def execute_phase(goal_id,app_state):
                         WHERE goal_id=$1 AND owner_id=$2 AND state IN ('active','inflight') AND NOT cancel_requested)""",goal_id,owner)
                 if not allowed:raise PermissionError("Workflow cancelled or blocked")
             async def stop(reason,state="blocked"):
-                async with db.transaction():
-                    updated=await db.fetchval("""UPDATE dz_native_workflows SET state=$2,blocked_reason=$3,
-                        updated_at=now() WHERE goal_id=$1 AND state IN ('active','inflight') RETURNING goal_id""",goal_id,state,reason)
-                    if updated and state in ("blocked","uncertain"):
-                        from .hatchet_library_events import publish
-                        await publish(db,owner=owner,event_type="workflow.failed",subject=goal_id,data={"state":state})
+                from .hatchet_library_events import ready as event_ready,publish
+                if event_ready() and state in ("blocked","uncertain"):
+                    async with db.transaction():
+                        updated=await db.fetchval("""UPDATE dz_native_workflows SET state=$2,blocked_reason=$3,
+                            updated_at=now() WHERE goal_id=$1 AND state IN ('active','inflight') RETURNING goal_id""",goal_id,state,reason)
+                        if updated:
+                            await publish(db,owner=owner,event_type="workflow.failed",subject=goal_id,data={"state":state})
+                else:
+                    await db.execute("""UPDATE dz_native_workflows SET state=$2,blocked_reason=$3,
+                        updated_at=now() WHERE goal_id=$1 AND state IN ('active','inflight')""",goal_id,state,reason)
                 return {"goal_id":str(goal_id),"state":state,"reason":reason}
             try:
                 await authorize()
