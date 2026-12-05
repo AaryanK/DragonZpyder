@@ -1,5 +1,17 @@
 # Codebase change records
 
+## 2026-12-04 — Automatic workflow routing for explicit requests (candidate)
+
+- `api/agent_platform/execution_contract.py`: recognize conservative explicit user scheduling commands; exclude negation, hypothetical examples and instruction-analysis prompts.
+- `api/agent_platform/first_party_chat.py`: derive effective durable authority only for ledger-backed automatic text requests, preserve original request fingerprint, retain workflow gates, session checks and origin-budget admission; expose rollout capability and prevent unsupported completion assertions.
+- `api/tests/test_first_party_request_ledger.py`: test affirmative and negative scheduling intent, legacy/voice boundaries, exact-request replay and fail-closed disabled gates.
+- `web/frontend/src/PersonalTemplate.jsx`: hide the legacy tools toggle when server advertises automatic workflow selection while retaining compatibility with older servers.
+- `web/frontend/src/workspace-controller.js`: use the native automatic tool selection request rather than manually granting durable work on compatible servers.
+- `web/frontend/tests/native-routing.spec.js`: verify scheduling requests reach the automatic route without any manual tools checkbox.
+
+Finite workflow execution only; ambiguous language and recurring scheduling beyond the existing engine remain limited. This is not a general intent classifier. Existing approval and quota controls are unchanged. Candidate awaits checks.
+
+
 ## 2026-12-04 — Source retrieval evidence for answer links (candidate)
 
 - `api/agent_platform/run_telemetry.py`: match bounded answer-visible URL hashes to actual search and direct-read receipts without exporting additional source URLs or content.

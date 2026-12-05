@@ -502,7 +502,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
   const automatic=state.nativeCapabilities.automatic_tools_enabled===true&&state.nativeCapabilities.request_ledger_enabled===true&&state.nativeCapabilities.agent_stream_enabled===true;
   const allowComputer=Boolean(!automatic&&state.firstParty&&fromComposer&&state.consent.computer&&state.nativeCapabilities.computer_enabled===true);
   const allowMedia=Boolean(!automatic&&state.firstParty&&fromComposer&&state.consent.media&&state.nativeCapabilities.media_enabled===true);
-  const allowDurable=Boolean(state.firstParty&&fromComposer&&state.consent.durable&&state.nativeCapabilities.durable_workflows_enabled===true);
+  const allowDurable=Boolean(state.firstParty&&fromComposer&&state.consent.durable&&state.nativeCapabilities.durable_workflows_enabled===true&&(!automatic||state.nativeCapabilities.automatic_workflow_selection!==true));
   const clean = String(message || "").trim() || (selectedFiles.length?"Inspect the attached files.":"");
   if (!clean || state.sending) { if (companion) throw Error("Personal agent is busy"); return; }
   if (!state.session) { showAuth(); if (companion) throw Error("Sign in first"); return; }

@@ -641,3 +641,25 @@ test("restored response differentiates observed source from unconfirmed hyperlin
   await expect(page.locator(".dz-response-links").getByText("example.org · Page read",{exact:true})).toBeVisible();
   await expect(page.locator(".dz-response-links").getByText("example.org · Retrieval unconfirmed",{exact:true})).toBeVisible();
 });
+
+test("automatic workflow-capable shell does not require manual tool toggles",async({page})=>{
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,agent_stream_enabled:true,automatic_tools_enabled:true,automatic_workflow_selection:true,durable_workflows_enabled:true,computer_enabled:true,media_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Automatic workflow test"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/chat/stream",r=>{
+    const body=r.request().postDataJSON();
+    expect(body.automatic_tools).toBe(true);
+    expect(body.allow_durable).toBeUndefined();
+    expect(body.message).toBe("Schedule a workflow to say hello");
+    return r.fulfill({contentType:"text/event-stream",body:"data: "+JSON.stringify({type:"done",response:{message:"Workflow receipt",status:"completed"}})+"\n\n"});
+  });
+  await page.goto("/app");
+  await expect(page.locator("#dz-tools-menu")).toBeHidden();
+  await page.locator("#message-input").fill("Schedule a workflow to say hello");
+  await page.locator("#composer").evaluate(form=>form.requestSubmit());
+  await expect(page.getByText("Workflow receipt",{exact:true})).toBeVisible();
+});

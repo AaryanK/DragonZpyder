@@ -110,3 +110,52 @@ def test_automatic_capability_selection_is_bound_to_request_identity():
     auto=ChatInput(message="Generate a chart",request_id=rid,automatic_tools=True)
     assert _fingerprint(legacy)!=_fingerprint(auto)
     assert not legacy.automatic_tools and auto.automatic_tools
+
+
+@pytest.mark.parametrize("prompt,expected",[
+    ("Schedule a workflow to say hello in two minutes",True),
+    ("Please remind me in 5 minutes",True),
+    ("In 2 minutes, say hello",True),
+    ("Create a workflow to research this tomorrow",True),
+    ("Explain how to schedule a workflow",False),
+    ("Please do not schedule a workflow",False),
+    ("Schedule a workflow only as an example",False),
+    ('Summarize the quote "schedule a workflow"',False),
+    ("What workflows exist?",False),
+])
+def test_automatic_durable_intent_is_explicit(prompt,expected):
+    payload=native.ChatInput(message=prompt,request_id=uuid4(),automatic_tools=True)
+    assert native._automatic_durable_requested(payload) is expected
+    assert not native._automatic_durable_requested(payload,authority=object())
+    assert not native._automatic_durable_requested(payload.model_copy(update={"interaction_modality":"voice"}))
+    assert not native._automatic_durable_requested(payload.model_copy(update={"request_id":None}))
+
+
+def test_automatic_schedule_reuses_exact_request_identity(ledger,monkeypatch):
+    from agent_platform import native_workflows
+    monkeypatch.setattr(native_workflows,"enabled",lambda:True)
+    async def scenario():
+        execution=AsyncMock(return_value={"message":"receipt"})
+        monkeypatch.setattr(native,"_execute_chat",execution)
+        payload=native.ChatInput(message="Schedule a workflow to say hello",request_id=uuid4(),automatic_tools=True)
+        fingerprint=native._fingerprint(payload)
+        result=await native.chat(payload,object())
+        assert execution.await_args.args[0].allow_durable
+        assert not payload.allow_durable
+        assert ledger.rows[("owner-a",payload.request_id)]["fingerprint"]==fingerprint
+        assert await native.chat(payload,object())==result
+        assert execution.await_count==1
+    asyncio.run(scenario())
+
+
+def test_automatic_schedule_fails_closed_when_gate_disabled(ledger,monkeypatch):
+    from agent_platform import native_workflows
+    monkeypatch.setattr(native_workflows,"enabled",lambda:False)
+    execution=AsyncMock()
+    monkeypatch.setattr(native,"_execute_chat",execution)
+    payload=native.ChatInput(message="Schedule a workflow",request_id=uuid4(),automatic_tools=True)
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(native.chat(payload,object()))
+    assert error.value.status_code==503
+    execution.assert_not_awaited()
+    assert not ledger.rows
