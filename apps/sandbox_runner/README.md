@@ -1,5 +1,7 @@
 # DragonZpyder isolated computer execution plane
 
+**Legacy VM retirement:** new VM creation and startup template warming are disabled unless explicitly re-enabled by the operator with `DRAGONZPYDER_RUNNER_VM_CREATE_ENABLED=1`. Signed cleanup, status and reconciliation remain available for original VM records. The API computer gates stay disabled until an independently qualified replacement is configured; do not clear uncertain allocations or delete provider resources without ownership and termination evidence.
+
 Outage recovery (2026-12-04): signed exact-ID provider absence readback supplements scoped destroy for stale ledger allocations; generic failures and unidentified absent inventory never release holds. Existing Hatchet maintenance leases overdue confirmed dispatches and stale in-flight workflows through the advisory-lock/checkpoint recovery path, not an independent queue. See change records and restart tests; live recovery is not yet verified.
 
 Source migration from Operly's apps/sandbox_runner, adapted to DragonZpyder's scope model. This is source and offline test coverage, not a deployed VM capability. No legacy v1 endpoint is exposed by this service.

@@ -1,5 +1,12 @@
 # Codebase change records
 
+## 2026-12-04 — Legacy VM retirement
+
+- `apps/sandbox_runner/server.mjs`: Default-deny new Railway Sandbox VM allocations and startup template warming; signed rejection attests that no new VM was allocated for the request. Preserve the original signed cleanup and status routes and expose the create gate in health metadata. Explicit operator rollback only.
+- `apps/sandbox_runner/README.md`: Document cleanup-only mode, API gates and independent replacement qualification requirement.
+
+CI pending; production API computer flags have been set to 0 separately. No claim of existing VM destruction or successful replacement.
+
 ## 2026-12-04 — Outage reconciliation
 
 - `apps/sandbox_runner/scope.mjs`: Classify exact-ID, same-environment provider absence using the pinned Railway SDK's typed not-found error or explicit DESTROYED status; never infer absence from a generic failure.
