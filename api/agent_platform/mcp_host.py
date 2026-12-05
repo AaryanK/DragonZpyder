@@ -100,16 +100,16 @@ async def open_sdk_client(grant):
     """Use SDK negotiation on an already reviewed, authorized HTTPS endpoint.
 
     The production egress firewall remains mandatory; application-origin
-    checks alone do not protect against DNS rebinding. Do not follow redirects
-    or forward credentials to another origin, and do not offer callbacks.
+    checks alone do not protect against DNS rebinding. Never forward credentials
+    to another origin or advertise callbacks. The SDK may follow same-origin redirects.
     """
     if not sdk_auto_ready():
         raise McpHostUnavailable("Modern MCP SDK or egress qualification unavailable")
     from .mcp_broker import _connection
     _connection(grant)
     origin=_approved_origin(grant.url)
-    import httpx
     try:
+        import httpx2 as httpx
         from mcp import Client
         from mcp.client.streamable_http import streamable_http_client
     except ImportError:
@@ -123,8 +123,9 @@ async def open_sdk_client(grant):
                 trust_env=False,timeout=httpx.Timeout(20.0,connect=5.0),
                 event_hooks={"request":[check_request]},
                 limits=httpx.Limits(max_connections=4,max_keepalive_connections=2)) as http:
-            transport=streamable_http_client(grant.url,http_client=http)
-            async with Client(transport,mode="auto",read_timeout_seconds=20.0) as client:
+            transport=streamable_http_client(grant.url,http_client=http,max_sse_event_size=MAX_RESULT_BYTES)
+            async with Client(transport,mode="auto",read_timeout_seconds=20.0,
+                    input_required_max_rounds=0) as client:
                 profile(client.protocol_version,client.server_capabilities,backend=MODERN)
                 yield client
     except McpHostUnavailable:
