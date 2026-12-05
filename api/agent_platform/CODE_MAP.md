@@ -1,5 +1,7 @@
 # api/agent_platform — navigation
 
+Hatchet Library event pilot (2026-12-05): `hatchet_library_events.py` registers owner-bound one-shot next-PDF watches, publishes transactional upload outbox entries using Hatchet native events, and invokes existing finite workflow admission after an atomic claim. No Library polling or new scheduler. Opt-in, not production-qualified.
+
 Natural-language timed scheduling (2026-12-05): `execution_contract.py` recognizes explicit clock/calendar timing without workflow keywords; `first_party_chat.py` returns persisted UTC wake receipts and defers future artifact verification to the execution phase. Worker cron registration is independent of API-only feature flags; API still owns admission. Production verification pending.
 
 Hatchet-native cron pilot (2026-12-05): `hatchet_cron.py` binds native SDK 1.x cron creation/deletion, private worker wake and owner-scoped management. Existing finite workflow execution and budgets are reused per Hatchet run. PostgreSQL grants and occurrence receipts do not calculate fire times. Gate and live qualification required.
