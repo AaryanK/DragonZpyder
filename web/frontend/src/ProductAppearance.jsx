@@ -45,7 +45,7 @@ export function useProductAppearance(sessionKey){
   setReceipt(null);setError("");setPending(false);
   if(!sessionKey)return;
   const c=new AbortController(),ctx={c,current:null,writing:false};active.current=ctx;
-  const accept=raw=>{const next=validateSnapshot(raw);if(c.signal.aborted||active.current!==ctx||ctx.current&&next.revision<ctx.current.revision)return;ctx.current=next;setReceipt(next);setEffectiveTheme(apply(next.preferences));};
+  const accept=raw=>{const next=validateSnapshot(raw);if(c.signal.aborted||active.current!==ctx||ctx.current&&next.revision<=ctx.current.revision)return;ctx.current=next;setReceipt(next);setEffectiveTheme(apply(next.preferences));};
   ctx.accept=accept;
   const refresh=async()=>{if(ctx.writing||c.signal.aborted)return;try{const raw=await requestJson(route,{signal:c.signal});if(!c.signal.aborted&&active.current===ctx){accept(raw);setError("");}}catch(e){if(!c.signal.aborted&&active.current===ctx)setError(e.message);}};
   ctx.refresh=refresh;void refresh();
@@ -63,5 +63,6 @@ export function useProductAppearance(sessionKey){
   catch(e){if(!ctx.c.signal.aborted&&active.current===ctx){setError(e.message);if(e.status===409){ctx.writing=false;void ctx.refresh();}}return false;}
   finally{if(active.current===ctx&&!ctx.c.signal.aborted){ctx.writing=false;setPending(false);}}
  }
- return {receipt,error,pending,update,effectiveTheme};
+ function reapply(){const ctx=active.current;if(ctx?.current)setEffectiveTheme(apply(ctx.current.preferences));}
+ return {receipt,error,pending,update,effectiveTheme,reapply};
 }

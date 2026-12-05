@@ -147,7 +147,7 @@ function PersonalMemoryPanel({compact=false}={}) {
   const close=()=>{setOpen(false);setItems([]);setDraft("");setRecall(false);setError("");pendingId.current=null;};
   React.useEffect(()=>{if(!open)return;const key=e=>{if(e.key==="Escape"&&!busy)close();};window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key);},[open,busy]);
   React.useEffect(()=>{if(new URLSearchParams(location.search).get("panel")==="memory"){setOpen(true);load();}},[]);
-  return <><button id="personal-memory-open" type="button" className="nav-link dz-center-nav-link" onClick={()=>{setOpen(true);load();}}><span className="nav-glyph"><UiIcon name="idea"/></span><span>{compact?"Memory":"Personal memory"}</span></button>
+  return <><button id="personal-memory-open" aria-label="Personal memory" type="button" className="nav-link dz-center-nav-link" onClick={()=>{setOpen(true);load();}}><span className="nav-glyph"><UiIcon name="idea"/></span><span>{compact?"Memory":"Personal memory"}</span></button>
     {open&&createPortal(<div className="camera-capture-backdrop"><section ref={dialogRef} className="camera-capture-panel dz-memory-panel" role="dialog" aria-modal="true" aria-label="Personal memory">
       <div className="camera-capture-header"><h2>Personal memory</h2><button type="button" aria-label="Close memory" disabled={busy} onClick={close}>×</button></div>
       <p>Save only information you choose. Memories allowed in chat may be sent to the model. Removing a memory does not remove older chat history.</p>
@@ -207,16 +207,16 @@ export function PersonalTemplate() {
   <div className={"app-shell"+(v4?" dz-luminous-v4":"")} id="app-shell">
     {v4&&<><header className="v4-top"><a href="/" className="v4-brand"><img src="/brand-icon.png" alt=""/><strong>DragonZpyder</strong></a><button type="button" onClick={()=>window.dispatchEvent(new Event("dragonzpyder:command-open"))}><UiIcon name="search" size={17}/> Search</button></header>
     <nav className="v4-rail" aria-label="Main navigation">
-      <button type="button" className="v4-current" onClick={()=>{setContextOpen(false);patchWorkspace({sidebarOpen:false});document.getElementById("message-input")?.focus();}} aria-current="page"><UiIcon name="chat"/><span>Chat</span></button>
-      <button type="button" onClick={()=>openCenter("tasks")}><UiIcon name="tasks"/><span>Tasks</span></button>
-      <button type="button" onClick={()=>{patchWorkspace({sidebarOpen:false});setContextOpen(true);}}><UiIcon name="computer"/><span>Computer</span></button>
-      <button type="button" onClick={()=>openCenter("library")}><UiIcon name="folder"/><span>Files</span></button>
-      <button type="button" onClick={()=>openCenter("connections")}><UiIcon name="tools"/><span>Apps</span></button>
+      <button type="button" aria-label="Chat" className="v4-current" onClick={()=>{setContextOpen(false);patchWorkspace({sidebarOpen:false});document.getElementById("message-input")?.focus();}} aria-current="page"><UiIcon name="chat"/><span>Chat</span></button>
+      <button type="button" aria-label="Tasks" onClick={()=>openCenter("tasks")}><UiIcon name="tasks"/><span>Tasks</span></button>
+      <button type="button" aria-label="Computer" onClick={()=>{patchWorkspace({sidebarOpen:false});setContextOpen(true);}}><UiIcon name="computer"/><span>Computer</span></button>
+      <button type="button" aria-label="Files" onClick={()=>openCenter("library")}><UiIcon name="folder"/><span>Files</span></button>
+      <button type="button" aria-label="Apps" onClick={()=>openCenter("connections")}><UiIcon name="tools"/><span>Apps</span></button>
       <PersonalMemoryPanel compact/>
-      <button type="button" onClick={()=>openCenter("tasks")}><UiIcon name="activity"/><span>Activity</span></button>
+      <button type="button" aria-label="Activity" onClick={()=>openCenter("tasks")}><UiIcon name="activity"/><span>Activity</span></button>
       <div className="v4-spacer"/>
-      <button type="button" onClick={()=>state.openApprovals?.()}><UiIcon name="shield"/><span>Approvals{state.approvals.length?" ("+state.approvals.length+")":""}</span></button>
-      <a href="/account"><UiIcon name="settings"/><span>Settings</span></a>
+      <button type="button" aria-label="Approvals" onClick={()=>state.openApprovals?.()}><UiIcon name="shield"/><span>Approvals{state.approvals.length?" ("+state.approvals.length+")":""}</span></button>
+      <a href="/account" aria-label="Settings"><UiIcon name="settings"/><span>Settings</span></a>
     </nav></>}
     <aside className={"sidebar"+(state.sidebarOpen?" open":"")} id="sidebar">
       <div className="sidebar-head">

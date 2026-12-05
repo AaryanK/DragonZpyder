@@ -1,5 +1,12 @@
 # Codebase change records
 
+## 2026-12-05 — V4 appearance editor concurrent-edit safety
+
+- `web/frontend/src/ProductAppearance.jsx`: ignore unchanged revisions during polling, reapply validated account preferences after device-local accessibility changes.
+- `web/frontend/src/AppearanceSettings.jsx`: keep an explicit editing base and preserve drafts across polling; stale edits require reloading the newer revision. Explicit save; no blind overwrite.
+- `web/frontend/src/PersonalTemplate.jsx`: accessible names remain available for icon-only rail. Integrated browser and CI verification pending.
+
+
 ## 2026-12-05 — Account-scoped V4 appearance increment
 
 - `api/agent_platform/product_appearance.py`: deterministic shared preference service; typed allowlist, owner binding, advisory lock and optimistic revision, additive schema, interactive tool bindings and backend guidance; no provider or arbitrary CSS access.
