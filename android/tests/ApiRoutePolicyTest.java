@@ -35,6 +35,8 @@ public final class ApiRoutePolicyTest {
         require(!ApiRoutePolicy.nativePreauth(true,"/dz/identity/v1/mobile/google/redeem"));
         require(ApiRoutePolicy.nativePreauth(true,"/dz/identity/v1/provider/google/start"));
         require(ApiRoutePolicy.nativePreauth(true,"/dz/identity/v1/provider/google/signup"));
+        require(ApiRoutePolicy.nativePreauth(true,"/dz/identity/v1/provider/google/continue"));
+        require("/dz/identity/v1/provider/google/continue".equals(ApiRoutePolicy.route(true,"/dz/identity/v1/provider/google/continue")));
         require("/dz/identity/v1/mobile/capabilities".equals(ApiRoutePolicy.route(true,"/dz/identity/v1/mobile/capabilities")));
         require(!ApiRoutePolicy.nativePreauth(true,"/dz/identity/v1/mobile/capabilities"));
         require(ApiRoutePolicy.route(true,"/dz/identity/v1/mobile/unknown/redeem")==null);

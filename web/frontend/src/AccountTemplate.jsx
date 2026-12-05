@@ -27,7 +27,7 @@ export function AccountTemplate() {
 <a className="dz-auth-brand" href="/" aria-label="DragonZpyder home"><img src="/brand-icon.png" alt="" width="48" height="48"/><span>DragonZpyder</span></a>
 <div className={"message"+(notice.error?" error":"")} id="account-message" role="status" aria-live="polite" hidden={!notice.text}>{notice.text}</div>
 <div id="account-session-loading" role="status" aria-live="polite" className="dz-session-loading" hidden={!loading}><p>Checking your session…</p><progress aria-label="Checking session"/></div>
-<section id="login-panel" className="account-panel" hidden={loading||mode!=="login"}><h2>Sign in</h2><GoogleProvider {...googleProps} active={loginGoogle&&!loading} hostId="google-provider" label="Google sign-in"/><button className="submit dz-discord-provider" type="button" disabled={busy} onClick={auth.discordLogin}>Continue with Discord</button><div className="divider">or use your email</div><form id="login-form" onSubmit={e=>submit(e,"login")}>
+<section id="login-panel" className="account-panel" hidden={loading||mode!=="login"}><h2>Sign in</h2><p className="dz-auth-hint">Continue with Google to sign in or, when registration is available, create a new account.</p><GoogleProvider {...googleProps} active={loginGoogle&&!loading} hostId="google-provider" label="Google sign-in"/><button className="submit dz-discord-provider" type="button" disabled={busy} onClick={auth.discordLogin}>Continue with Discord</button><div className="divider">or use your email</div><form id="login-form" onSubmit={e=>submit(e,"login")}>
 <label htmlFor="login-email">Email address</label><input id="login-email" type="email" required autoComplete="username"/>
 <label htmlFor="login-password">Password</label><div className="dz-password-field"><input id="login-password" value={loginPassword} onChange={e=>setLoginPassword(e.target.value)} type={passwordVisible?"text":"password"} required autoComplete="current-password"/><button type="button" className="dz-password-toggle" aria-controls="login-password" aria-label={passwordVisible?"Hide password":"Show password"} onClick={()=>setPasswordVisible(v=>!v)}>{passwordVisible?"Hide":"Show"}</button></div>
 <button className="submit" type="submit" disabled={busy}>Sign in</button></form><p className="links"><button type="button" data-mode="forgot" hidden={!activeRecovery} onClick={()=>show("forgot")}>Forgot password?</button></p></section>
@@ -55,7 +55,7 @@ export function AccountTemplate() {
 </form>
 <p className="links"><a href="/account?mode=migration">Return to account verification</a></p>
 </section>
-<section id="signup-panel" className="account-panel" hidden={loading||mode!=="signup"}><h2>Create account</h2><p className="dz-auth-hint">Use your Google account to get started.</p><GoogleProvider {...googleProps} active={signupGoogle&&!loading} hostId="google-provider-signup" label="Google signup"/></section>
+<section id="signup-panel" className="account-panel" hidden={loading||mode!=="signup"}><h2>Create account</h2><p className="dz-auth-hint">Continue with Google to create an account or sign in to an existing linked account. Email/password registration is not yet available.</p><GoogleProvider {...googleProps} active={signupGoogle&&!loading} hostId="google-provider-signup" label="Google signup"/></section>
 <section id="forgot-panel" className="account-panel" hidden={loading||mode!=="forgot"}><h2>Reset password</h2><p className="muted">We'll email reset instructions if there's an account using that address.</p><form id="forgot-form" onSubmit={e=>submit(e,"forgot")}>
 <label htmlFor="forgot-email">Email address</label><input id="forgot-email" type="email" required autoComplete="email"/>
 <button className="submit" type="submit" disabled={busy}>Send reset instructions</button></form><p className="links"><button type="button" data-mode="reset" className={mode==="reset"?"selected":undefined} onClick={()=>show("reset")}>I have a reset code</button><button type="button" data-mode="login" className={mode==="login"?"selected":undefined} onClick={()=>show("login")}>Back to sign in</button></p></section>
@@ -216,7 +216,7 @@ function useAccountController(){
     void run(async()=>{
       try{
         if(expectedMode==="migration"){proof(await request("/dz/identity/v1/import-proof/google/complete",{method:"POST",body:{state,credential}}));}
-        else{await request("/dz/identity/v1/provider/google/"+(expectedMode==="signup"?"signup":"complete"),{method:"POST",body:{state,credential}});await afterSignIn();}
+        else{await request("/dz/identity/v1/provider/google/continue",{method:"POST",body:{state,credential}});await afterSignIn();}
       }catch(error){setGoogleRevision(v=>v+1);throw error;}
     });
   },[]);
@@ -250,14 +250,14 @@ function GoogleProvider({active,mode,revision,credential,busy,hostId,label}){
     (async()=>{
       try{
         const g=await request(mode==="migration"?"/dz/identity/v1/import-proof/google/start":"/dz/identity/v1/provider/google/start",{method:"POST",signal:c.signal});
-        if(c.signal.aborted)return;if(!g?.client_id||!g?.nonce||!g?.state)throw Error("Google challenge unavailable");
+        if(c.signal.aborted)return;if(mode==="signup"&&g.signup_enabled===false){setStatus("disabled");return;}if(!g?.client_id||!g?.nonce||!g?.state)throw Error("Google challenge unavailable");
         sdk=await googleSdk();if(c.signal.aborted||!node)return;
         sdk.initialize({client_id:g.client_id,nonce:g.nonce,callback:result=>{if(!c.signal.aborted)credential(String(result?.credential||""),g.state,mode);},auto_select:false,cancel_on_tap_outside:true});
-        node.replaceChildren();sdk.renderButton(node,{theme:"outline",size:"large",text:"continue_with",shape:"rectangular",width:Math.min(400,Math.max(200,Math.floor(node.clientWidth||300)))});
+        node.replaceChildren();sdk.renderButton(node,{theme:"outline",size:"large",text:mode==="signup"?"signup_with":"continue_with",shape:"rectangular",width:Math.min(400,Math.max(200,Math.floor(node.clientWidth||300)))});
         setStatus("ready");
       }catch(e){if(!c.signal.aborted)setStatus("error");}
     })();
     return()=>{c.abort();node?.replaceChildren();sdk?.cancel?.();};
   },[active,mode,revision,retry,credential]);
-  return <><div ref={host} id={hostId} className="google-provider" aria-label={label} hidden={!active||status!=="ready"} aria-disabled={busy}/>{active&&mode==="signup"&&<p id="signup-provider-status" className="dz-signup-status" role="status" hidden={status==="ready"}>{status==="error"?"Google sign-up is temporarily unavailable.":"Connecting to Google…"}</p>}{active&&status==="error"&&mode!=="login"&&<button id={mode==="signup"?"retry-google-signup":undefined} className="dz-auth-retry" type="button" disabled={busy} onClick={()=>setRetry(v=>v+1)}>Try again</button>}</>;
+  return <><div ref={host} id={hostId} className="google-provider" aria-label={label} hidden={!active||status!=="ready"} aria-disabled={busy}/>{active&&mode==="signup"&&<p id="signup-provider-status" className="dz-signup-status" role="status" hidden={status==="ready"}>{status==="disabled"?"New account registration is currently disabled. Existing users can sign in.":status==="error"?"Google sign-up is temporarily unavailable.":"Connecting to Google…"}</p>}{active&&status==="error"&&<button id={mode==="signup"?"retry-google-signup":undefined} className="dz-auth-retry" type="button" disabled={busy} onClick={()=>setRetry(v=>v+1)}>Try again</button>}</>;
 }

@@ -251,7 +251,7 @@ public final class DragonApi {
         try {
             if(!firstParty)throw unsupported();
             if(googleState.isEmpty())throw new IOException("Google challenge expired");
-            call("/dz/identity/v1/provider/google/"+(signup?"signup":"complete"),new JSONObject().put("state",googleState).put("credential",idToken));
+            call("/dz/identity/v1/provider/google/continue",new JSONObject().put("state",googleState).put("credential",idToken));
             googleState="";
             bootstrapCsrf="";
             ensurePersonal();

@@ -176,7 +176,7 @@ async def issuer_google_signin(request: Request):
 <script defer src="https://accounts.google.com/gsi/client"></script>
 <script defer src="/identity/v1/signin/google.js"></script>
 </head><body><main><h1>Sign in to DragonZpyder</h1>
-<p>Use the Google account already linked to your active DragonZpyder identity.</p>
+<p>Continue with Google to sign in or, when registration is enabled, create a new DragonZpyder account. Existing accounts are never merged by email.</p>
 <div id="google-signin"></div><p id="status" role="status" aria-live="polite"></p>
 <noscript>JavaScript is required for Google sign-in.</noscript>
 </main></body></html>""", headers=headers)

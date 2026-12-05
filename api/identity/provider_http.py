@@ -1,6 +1,6 @@
-"""Feature-gated Google/Discord login, only for pre-linked ACTIVE accounts.
+"""Feature-gated Google/Discord login and explicitly authorized Google signup.
 
-No signup or account merging. Login challenges are persisted, browser bound
+No email-based account merging. Login challenges are persisted, browser bound
 and consumed once. Google requires signed ID token and nonce; Discord requires
 server-to-server OAuth code exchange and state-bound browser callback.
 """
@@ -59,6 +59,7 @@ async def start_provider(provider: str, request: Request):
             raise HTTPException(503, "Google login unavailable")
         data["nonce"] = challenge.nonce
         data["client_id"] = os.getenv("DRAGONZPYDER_IDENTITY_GOOGLE_CLIENT_ID")
+        data["signup_enabled"] = os.getenv("DRAGONZPYDER_NATIVE_GOOGLE_SIGNUP_ENABLED") == "1"
     else:
         client_id = os.getenv("DRAGONZPYDER_IDENTITY_DISCORD_CLIENT_ID", "")
         redirect = DISCORD_BROWSER_CALLBACK
@@ -79,7 +80,7 @@ class GoogleComplete(BaseModel):
     credential: str = Field(min_length=1, max_length=8192)
 
 
-async def _google_login_or_signup(payload: GoogleComplete, request: Request, *, register: bool):
+async def _google_login_or_signup(payload: GoogleComplete, request: Request, *, register: bool, allow_create: bool = False):
     _enabled()
     _origin_check(request)
     stage = "challenge"
@@ -95,8 +96,18 @@ async def _google_login_or_signup(payload: GoogleComplete, request: Request, *, 
         proof = await asyncio.to_thread(verify_google_identity_token, payload.credential, expected_nonce=challenge.nonce)
         stage = "account_registration" if register else "account_lookup"
         async with _identity_db() as conn:
-            subject = (await register_native_google_account(conn, proof)
-                       if register else await find_login_account(conn, proof))
+            if register:
+                subject = await register_native_google_account(conn, proof)
+            else:
+                try:
+                    subject = await find_login_account(conn, proof)
+                except ProviderProofDenied:
+                    if not allow_create or os.getenv("DRAGONZPYDER_NATIVE_GOOGLE_SIGNUP_ENABLED") != "1":
+                        raise
+                    # Explicit creation intent; the signup helper rejects existing
+                    # provider/email collisions, including disabled accounts.
+                    stage = "account_registration"
+                    subject = await register_native_google_account(conn, proof)
             await save_google_avatar(conn, subject, proof)
             session = await create_browser_session(conn, authenticated_subject=subject)
     except ProviderProofDenied:
@@ -108,6 +119,13 @@ async def _google_login_or_signup(payload: GoogleComplete, request: Request, *, 
 @router.post("/google/complete", include_in_schema=False)
 async def complete_google(payload: GoogleComplete, request: Request):
     return await _google_login_or_signup(payload, request, register=False)
+
+
+@router.post("/google/continue", include_in_schema=False)
+async def continue_google(payload: GoogleComplete, request: Request):
+    # Explicit sign-in OR create intent. Existing accounts resolve by verified
+    # Google subject; creation stays feature-gated and collision-safe.
+    return await _google_login_or_signup(payload, request, register=False, allow_create=True)
 
 
 @router.post("/google/signup", include_in_schema=False)
