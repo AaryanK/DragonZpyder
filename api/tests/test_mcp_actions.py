@@ -60,6 +60,8 @@ def test_model_catalog_can_only_prepare(monkeypatch):
     cat=SimpleNamespace(scheduled=False)
     bound=action_catalog_tools(cat,[("c1","update")])
     assert {x.name for x in bound}=={"discover_mcp_actions","describe_mcp_action","prepare_mcp_action"}
+    cat.conversation_id=uuid4()
+    assert {x.name for x in action_catalog_tools(cat,[("c1","update")])}=={"discover_mcp_actions","describe_mcp_action","prepare_mcp_action","get_mcp_action_status"}
     cat.scheduled=True
     assert action_catalog_tools(cat,[("c1","update")])==[]
 
@@ -84,8 +86,9 @@ def test_postgres_exact_approval_and_no_duplicate_dispatch(monkeypatch):
                 await db.execute((Path(__file__).resolve().parents[1]/"agent_platform/migrations/20261205_mcp_action_approvals.sql").read_text())
             manager=SimpleNamespace(pool=pool,cipher=connections.CredentialCipher(Fernet.generate_key().decode()))
             owner=str(uuid4())
+            conversation_id=uuid4()
             async def prepare():
-                return await actions.prepare(manager,owner=owner,alias=alias,capability="update",arguments={"value":42})
+                return await actions.prepare(manager,owner=owner,alias=alias,capability="update",arguments={"value":42},conversation_id=conversation_id)
             async def approve(draft,**overrides):
                 args={"owner":owner,"aid":__import__("uuid").UUID(draft["action_id"]),
                       "approval_digest":draft["approval_digest"],"authorize":AsyncMock()}
@@ -94,6 +97,13 @@ def test_postgres_exact_approval_and_no_duplicate_dispatch(monkeypatch):
             draft=await prepare()
             assert draft["state"]=="pending"
             assert tool.ainvoke.await_count==0
+            receipt_args={"owner":owner,"conversation_id":conversation_id,"aid":draft["action_id"],"allowed_actions":frozenset({(alias,"update")})}
+            receipt=await actions.conversation_receipt(manager,**receipt_args)
+            assert receipt["state"]=="pending" and receipt["requires_user_approval"]
+            assert "approval_digest" not in receipt and "arguments" not in receipt
+            for overrides in ({"owner":"other"},{"conversation_id":uuid4()},{"allowed_actions":frozenset()},{"aid":"bad"}):
+                with pytest.raises(connections.ConnectionDenied):
+                    await actions.conversation_receipt(manager,**{**receipt_args,**overrides})
             with pytest.raises(connections.ConnectionDenied):
                 await approve(draft,owner="other")
             with pytest.raises(connections.ConnectionDenied):
@@ -101,6 +111,10 @@ def test_postgres_exact_approval_and_no_duplicate_dispatch(monkeypatch):
             results=await asyncio.gather(approve(draft),approve(draft),return_exceptions=True)
             assert sum(isinstance(r,dict) and r["state"]=="completed" for r in results)==1
             assert sum(isinstance(r,connections.ConnectionDenied) for r in results)==1
+            assert tool.ainvoke.await_count==1
+            receipt=await actions.conversation_receipt(manager,**receipt_args)
+            assert receipt["state"]=="completed" and receipt["provider_response_observed"]
+            assert not receipt["effect_verified"] and not receipt["requires_user_approval"]
             assert tool.ainvoke.await_count==1
             changed=await prepare()
             tool.description="Changed action"
