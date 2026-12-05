@@ -172,3 +172,86 @@ def test_discord_browser_uses_same_origin_callback_and_isolated_cookie(monkeypat
         replay = c.get(path, follow_redirects=False)
         assert replay.status_code == 303 and replay.headers["location"].startswith("/login?")
         assert "__Host-dz_identity=" not in replay.headers["set-cookie"]
+
+
+@pytest.mark.parametrize("endpoint", ["complete", "signup"])
+@pytest.mark.parametrize("account", ["active", "new", "pending", "disabled", "email_conflict"])
+def test_unified_google_resolution_preserves_identity_boundaries(monkeypatch, endpoint, account):
+    monkeypatch.setenv("DRAGONZPYDER_IDENTITY_HTTP_ENABLED", "1")
+    monkeypatch.setenv("DRAGONZPYDER_NATIVE_GOOGLE_SIGNUP_ENABLED", "1")
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", "staging")
+    monkeypatch.setenv("DRAGONZPYDER_IDENTITY_ISSUER", ISSUER)
+    verified = ProviderProof("google", "verified-sub", "owner@example.test")
+    calls = []
+    class DB:
+        async def fetchval(self, sql, *args):
+            assert args == ("verified-sub",)
+            for predicate in ("p.source='auth'", "p.login_eligible", "a.status='pending'",
+                              "a.source_active", "a.identity_origin='operly_import'",
+                              "a.source_operly_user_id=a.subject"):
+                assert predicate in sql
+            calls.append("pending_lookup")
+            return account == "pending"
+    @asynccontextmanager
+    async def database():
+        yield DB()
+    async def consume(conn, *, provider, state, binding):
+        assert (provider, state, binding) == ("google", "s"*48, "b"*48)
+        return ProviderChallenge(provider, state, binding, "nonce")
+    def verify(token, *, expected_nonce):
+        assert (token, expected_nonce) == ("id-token", "nonce")
+        calls.append("verify")
+        return verified
+    async def find(conn, proof):
+        assert proof is verified
+        calls.append("login")
+        if account == "active":
+            return "original-id"
+        raise ProviderProofDenied("No active login")
+    async def register(conn, proof):
+        assert proof is verified
+        calls.append("register")
+        if account in ("disabled", "email_conflict"):
+            raise ProviderProofDenied("Existing binding or email")
+        assert account == "new"
+        return "new-id"
+    async def avatar(conn, subject, proof):
+        assert proof is verified
+    async def session(conn, *, authenticated_subject):
+        calls.append(("session", authenticated_subject))
+        return BrowserSession("opaque-session", "opaque-csrf", datetime.now(timezone.utc) + timedelta(days=7))
+    monkeypatch.setattr(p, "_identity_db", database)
+    monkeypatch.setattr(p, "consume_provider_challenge", consume)
+    monkeypatch.setattr(p, "verify_google_identity_token", verify)
+    monkeypatch.setattr(p, "find_login_account", find)
+    monkeypatch.setattr(p, "register_native_google_account", register)
+    monkeypatch.setattr(p, "save_google_avatar", avatar)
+    monkeypatch.setattr(p, "create_browser_session", session)
+    with TestClient(app, base_url=ISSUER) as client:
+        client.cookies.set("__Host-dz_provider", "b"*48)
+        response = client.post("/identity/v1/provider/google/" + endpoint,
+                               headers={"Origin": ISSUER},
+                               json={"state":"s"*48,"credential":"id-token","continue_with_google":True})
+    assert calls[:2] == ["verify", "login"]
+    if account == "active":
+        assert response.status_code == 200 and response.json() == {"authenticated":True}
+        assert calls == ["verify","login",("session","original-id")]
+    elif account == "new":
+        assert response.status_code == 200 and response.json() == {"authenticated":True}
+        assert calls == ["verify","login","pending_lookup","register",("session","new-id")]
+    elif account == "pending":
+        assert response.status_code == 200
+        assert response.json() == {"authenticated":False,"status":"migration_required"}
+        assert calls == ["verify","login","pending_lookup"]
+        assert "__Host-dz_identity=" not in response.headers.get("set-cookie","")
+    else:
+        assert response.status_code == 401
+        assert calls == ["verify","login","pending_lookup","register"]
+        assert "__Host-dz_identity=" not in response.headers.get("set-cookie","")
+
+
+def test_unified_consent_is_strict_boolean():
+    from pydantic import ValidationError
+    assert p.GoogleComplete(state="s"*48, credential="token").continue_with_google is False
+    with pytest.raises(ValidationError):
+        p.GoogleComplete(state="s"*48, credential="token", continue_with_google="true")
