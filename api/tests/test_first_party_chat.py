@@ -165,3 +165,20 @@ def test_widget_receipt_identity_requires_unique_exact_history_match():
     native._attach_history_source_evidence(rows,receipts)
     assert rows[0]["widget_request_id"] == str(unique)
     assert all("widget_request_id" not in row for row in rows[1:])
+
+
+def test_widget_execution_receipts_restore_only_bounded_unique_metadata():
+    rows = [{"role":"assistant","content":"unique"},{"role":"assistant","content":"repeat"},
+            {"role":"assistant","content":"repeat"},{"role":"assistant","content":"invalid"}]
+    receipt = {"tool_names":["mcp_fixture_read","<invalid>"],"failed_tool_count":1,
+               "failed_tool_names":["read_file"],"status":"incomplete","objective_verified":False,
+               "raw_result":"private", "arguments":{"private":True}}
+    records = [{"message":"unique","request_id":uuid4(),"source_hashes":None,"execution_receipts":receipt},
+               {"message":"repeat","request_id":uuid4(),"source_hashes":None,"execution_receipts":receipt},
+               {"message":"invalid","request_id":uuid4(),"source_hashes":None,
+                "execution_receipts":{**receipt,"objective_verified":True}}]
+    native._attach_history_source_evidence(rows,records)
+    assert rows[0]["execution_receipts"] == {
+        "tool_names":["mcp_fixture_read"],"failed_tool_names":["read_file"],
+        "failed_tool_count":1,"status":"incomplete","objective_verified":False}
+    assert all("execution_receipts" not in row for row in rows[1:])
