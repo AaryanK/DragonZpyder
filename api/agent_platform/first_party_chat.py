@@ -159,6 +159,11 @@ async def change_appearance(payload: AppearanceInput, request: Request):
         return await update_appearance(db, owner=owner, payload=payload)
 
 
+def _native_cron_ready():
+    from .hatchet_cron import ready
+    return ready()
+
+
 @router.get("/status")
 async def status():
     """Non-authority-bearing rollout signal for the web/Android shells."""
@@ -190,6 +195,7 @@ async def status():
             "agent_stream_enabled": enabled and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") == "1" and os.getenv("DRAGONZPYDER_FIRST_PARTY_STREAM_ENABLED") == "1",
             "automatic_tools_enabled": enabled and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") == "1",
             "automatic_workflow_selection": enabled and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") == "1",
+            "native_cron_enabled": enabled and _native_cron_ready(),
             "goal_management_enabled": enabled and os.getenv("DRAGONZPYDER_FIRST_PARTY_GOAL_MANAGEMENT_ENABLED") == "1",
             "web_cutover_enabled": (enabled and
                 os.getenv("DRAGONZPYDER_FIRST_PARTY_WEB_CUTOVER_ENABLED") == "1")}
@@ -1169,6 +1175,12 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     conversation_id=conversation_id,request_id=payload.request_id,
                     attachment_ids=payload.attachment_ids,mcp_connection_ids=payload.mcp_connection_ids,
                     allow_computer=payload.allow_computer,http=request.app.state.http,origin_budget=origin_budget)
+                from .execution_contract import explicit_cron_intent
+                if explicit_cron_intent(payload.message):
+                    from .hatchet_cron import ready as cron_ready, tools as cron_tools
+                    # Never silently convert a recurring request into a one-shot workflow.
+                    workflow_tools = cron_tools(owner=user,session_hash=session_hash,conversation_id=conversation_id,
+                        request_id=payload.request_id,can_create=True) if (cron_ready() and not payload.attachment_ids and not payload.mcp_connection_ids) else []
             from .decision_routing import gateway_shadow_decision
             decision=None
             if automatic and not origin_budget:
@@ -1261,7 +1273,23 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     # For a dispatched scheduling request, only persisted owner-scoped state can
     # establish whether a goal was scheduled. Never echo model assertions in lieu
     # of a receipt. Ordinary chat and workflow inspections remain unchanged.
-    if payload.allow_durable and "schedule_workflow" in (
+    if payload.allow_durable and "schedule_cron_workflow" in (report.get("successful_tools",[])+report.get("failed_tool_names",[])):
+        from .native_workflows import objective_id
+        from .hatchet_cron import status as cron_status
+        try:
+            cron=await cron_status(user,objective_id(user,payload.request_id))
+        except Exception:
+            cron={"state":"unconfirmed"}
+        workflow=None
+        if cron["state"]=="active":
+            report["answer"]="Hatchet cron registered. Cron ID: "+cron["cron_id"]+". UTC expression: "+cron["expression_utc"]+". Maximum occurrences: "+str(cron["max_runs"])+". Expires: "+cron["expires_at"]+". Execution is not yet confirmed."
+        else:
+            report["status"]="incomplete"
+            report["termination_reason"]="cron_outcome_unconfirmed"
+            report["answer"]="Cron registration is not confirmed. Inspect persisted status before retrying."
+        if emit is not None:
+            emit({"type":"reset"})
+    elif payload.allow_durable and "schedule_workflow" in (
             report.get("successful_tools",[])+report.get("failed_tool_names",[])):
         from .native_workflows import objective_id,workflow_status
         try:
