@@ -830,6 +830,10 @@ test("V4 project folders use persisted owner-scoped API and keep chat available"
  await panel.getByRole("button",{name:"Create project"}).click();
  await expect(panel.getByRole("heading",{name:"Research",exact:true})).toBeVisible();
  await panel.getByRole("button",{name:"Back to chat"}).click();
+ const folder=page.locator("#sidebar .v4-sidebar-folder").filter({hasText:"Research"});
+ await expect(folder).toHaveCount(1);
+ await folder.locator("summary").click();
+ await expect(folder.getByText("No chats yet")).toBeVisible();
  const draft=page.getByRole("textbox",{name:"Message DragonZpyder"});
  await expect(draft).toBeVisible();
  await draft.fill("Keep this draft while viewing tasks");
