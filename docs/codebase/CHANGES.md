@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-05 — V4 launch scope and browser regression alignment
+
+- `web/frontend/tests/ui.spec.js`: preserve four legacy layout/drawer regressions on explicit V3 rollback route, add V4 rail, composer, phone drawer and assistant panel coverage at 320/390/1365 widths in both themes.
+- `web/frontend/tests/native-routing.spec.js`: target V4 navigation and unambiguous conversation buttons while retaining all original backend, workflow, file and authorization assertions; add mock account appearance API write and remote revision synchronization regression.
+- `web/frontend/tests/README.md`: document separation and scope.
+- Prior CI (0ee865f): core, API, docs, React/Vite and FastAPI web passed; Windows and Linux browser jobs failed (43 passed, 13 failed each), reported old navigation locators and two ambiguous conversation titles. New candidate is not yet verified.
+- Release scope: stabilize current V4 React web/mobile and existing production capabilities, account appearance, Android parity, regression/security/staging acceptance. Defer comprehensive generative UI catalogue, progressive native provider expansion, inferred profiling, richer client context and other exploratory features to later increments. No production cutover yet.
+
+
 ## 2026-12-05 — Unified Personal user context, read-only first increment
 
 - `api/agent_platform/user_context.py`: owner-bound facade with lazy profile, session, provider metadata, appearance and memory availability projections; bounded native conversation-title search; no raw IP, tokens, email, archive retrieval or inferred profiling.

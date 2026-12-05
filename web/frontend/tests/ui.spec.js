@@ -67,6 +67,8 @@ test("desktop sidebar collapses and expands without removing chat", async ({page
 });
 
 test("workspace navigation discloses planned items rather than promising working tools", async ({page}) => {
+  await page.goto("/app?ui=v3");
+  await expect(page.locator("#app-shell")).not.toHaveClass(/dz-luminous-v4/);
   await page.locator("#dz-workspace-trigger").click();
   const drawer = page.getByRole("dialog",{name:"Everything, in one place."});
   await expect(drawer).toBeVisible();
@@ -80,6 +82,8 @@ test("workspace navigation discloses planned items rather than promising working
 });
 
 test("workspace drawer traps focus and returns it on close", async ({page}) => {
+  await page.goto("/app?ui=v3");
+  await expect(page.locator("#app-shell")).not.toHaveClass(/dz-luminous-v4/);
   const trigger=page.locator("#dz-workspace-trigger");
   await trigger.click();
   const drawer=page.getByRole("dialog",{name:"Everything, in one place."});
@@ -185,6 +189,8 @@ test("identical legacy and Kernel approval IDs render once with Kernel authority
 });
 
 test("V2 phone shell has compact header, unique connections entry and profile appearance", async ({page}) => {
+  await page.goto("/app?ui=v3");
+  await expect(page.locator("#app-shell")).not.toHaveClass(/dz-luminous-v4/);
   for (const theme of ["light","dark"]) {
     await page.evaluate(mode=>document.documentElement.dataset.workspaceTheme=mode,theme);
     await page.setViewportSize({width:360,height:640});
@@ -217,6 +223,8 @@ test("versioned local appearance preferences use bounded size and motion setting
 });
 
 test("sidebar rows use explicit neutral backgrounds and no native bevel",async({page})=>{
+  await page.goto("/app?ui=v3");
+  await expect(page.locator("#app-shell")).not.toHaveClass(/dz-luminous-v4/);
   await page.setViewportSize({width:360,height:740});
   await page.locator("#open-sidebar").click();
   await page.mouse.move(350,700);
@@ -230,4 +238,35 @@ test("sidebar rows use explicit neutral backgrounds and no native bevel",async({
   }
   await expect(page.locator("#sidebar").getByRole("link",{name:"Settings"})).toBeVisible();
   await expect(page.locator(".workspace-switcher")).toHaveCount(0);
+});
+
+
+test("V4 navigation, phone composer and context panel work in both themes", async ({page})=>{
+  await expect(page.locator("#app-shell")).toHaveClass(/dz-luminous-v4/);
+  const rail=page.getByRole("navigation",{name:"Main navigation"});
+  for(const name of ["Chat","Tasks","Computer","Files","Apps","Personal memory","Activity","Approvals"]){
+    await expect(rail.getByRole("button",{name,exact:true})).toHaveCount(1);
+  }
+  await expect(rail.getByRole("link",{name:"Settings"})).toHaveAttribute("href","/account");
+  for(const width of [320,390,1365]){
+    await page.setViewportSize({width,height:width<500?740:850});
+    for(const theme of ["light","dark"]){
+      await page.evaluate(t=>document.documentElement.dataset.workspaceTheme=t,theme);
+      await expect(page.locator("#composer")).toBeVisible();
+      await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBe(true);
+      const composer=await page.locator("#composer").boundingBox();
+      const dock=await rail.boundingBox();
+      if(width<500)expect(composer.y+composer.height).toBeLessThanOrEqual(dock.y+1);
+      await rail.getByRole("button",{name:"Computer",exact:true}).click();
+      await expect(page.getByRole("complementary",{name:"Assistant panel"})).toBeVisible();
+      await page.getByRole("button",{name:"Close assistant panel"}).click();
+      await expect(page.locator("#v4-context")).toHaveCount(0);
+    }
+    if(width<500){
+      await page.locator("#open-sidebar").click();
+      await expect(page.locator("#sidebar")).toBeVisible();
+      await page.locator("#close-sidebar").click();
+      await expect(page.locator("#sidebar")).toBeHidden();
+    }
+  }
 });

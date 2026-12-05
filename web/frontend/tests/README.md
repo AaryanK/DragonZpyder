@@ -15,3 +15,5 @@ Read [repository instructions](../../../AGENTS.md) and [codebase navigation](../
 | [`workspace-center.spec.js`](workspace-center.spec.js) | Test target: workspace center.spec; inspect assertions and fixtures for the exact contract. | Indexed |
 
 V2 regressions in `ui.spec.js` cover compact phone layouts and account menu access; `native-routing.spec.js` covers identity-derived initials and the unavailable-chat submission guard. These are mocked browser tests, not production qualification.
+
+V4: native routing fixtures use the actual new rail (Apps, Tasks, Files), and conversation selection targets the sidebar button rather than the duplicated header title. V3-only drawer/layout checks use `/app?ui=v3`; V4 tests exercise phone/desktop rail, composer, context panel and mocked revisioned appearance sync. No production API or paid inference in these fixtures.
