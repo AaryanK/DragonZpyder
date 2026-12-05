@@ -1,5 +1,22 @@
 # Codebase change records
 
+## 2026-12-04 — Explicit public Google onboarding
+
+- `api/identity/provider_http.py`: Add an explicit login-or-create Google endpoint after the existing nonce, state, origin and token verification; resolve existing active provider subjects before gated registration, retain old strict login and signup endpoints, and advertise the registration flag. Never merge by email.
+- `api/identity/browser_authorize.py`: Explain the explicit Google sign-in or creation intent on the isolated issuer page.
+- `api/identity/issuer_google_ui.js`: Use the explicit combined endpoint and retain isolated issuer-session confirmation without relying-party redirect.
+- `web/main.py`: Allow the new first-party provider endpoint under existing origin and proxy controls.
+- `web/frontend/src/AccountTemplate.jsx`: Clarify Google account creation intent, use the combined route, report disabled signup, and offer SDK retry.
+- `android/app/src/main/java/xyz/dragonzpyder/android/ApiRoutePolicy.java`: Allow only the new exact first-party preauthentication path.
+- `android/app/src/main/java/xyz/dragonzpyder/android/DragonApi.java`: Use combined Google endpoint with the existing server-bound nonce and first-party session.
+- `android/app/src/main/java/xyz/dragonzpyder/android/MainActivity.java`: Explain Google sign-in or account creation before initiating provider flow.
+- `android/tests/ApiRoutePolicyTest.java`: Assert the exact new preauthentication route is permitted.
+- `android/app/src/androidTest/java/xyz/dragonzpyder/android/AccountIsolationTest.java`: Align the obsolete D avatar expectation with the existing neutral ? placeholder and strengthen profile name, binding and photo reset assertions.
+- `api/tests/test_identity_browser_authorize.py`: Update the isolated issuer-script endpoint assertion.
+- `api/tests/test_identity_provider_http.py`: Regression cases for existing/new users, registration flag off, strict login, and collision denial without session issuance.
+
+No database role, credentials, flags or provider console settings changed. API deployment must precede Web/APK rollout. Real-provider account, live database and Operly projection acceptance are required. Email/password signup and mail delivery remain separately gated work.
+
 ## 2026-12-04 — P0 deterministic workflow reference contract
 
 - `api/agent_platform/workflow_chains.py`: Advertise the actual addressable execution envelope, known pure-tool output schemas and reference examples. Reject statically invalid step paths and provably nonboolean conditions before dispatch; retain runtime checks for dynamic results and dependency paths.

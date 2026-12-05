@@ -24,6 +24,8 @@ public final class AccountIsolationTest {
                     for(String key:new String[]{"conversation","pendingPrompt","lastAnswer","model","authEmail","challengeId","restoredDraft","restoredConversation","attachmentName","transcriptionModel"})
                         field(key).set(activity,"previous-user");
                     field("profileInitial").set(activity,"X");
+                    field("profileName").set(activity,"Previous user");
+                    field("profileLoadedFor").set(activity,"previous-user");
                     field("history").set(activity,new JSONArray().put("private-history"));
                     field("meshMessages").set(activity,new JSONArray().put("private-chat"));
                     field("restorePending").setBoolean(activity,true);
@@ -33,7 +35,10 @@ public final class AccountIsolationTest {
                     reset.setAccessible(true);reset.invoke(activity);
                     for(String key:new String[]{"conversation","pendingPrompt","lastAnswer","model","authEmail","challengeId","restoredDraft","restoredConversation","attachmentName","transcriptionModel"})
                         assertEquals(key,"",field(key).get(activity));
-                    assertEquals("D",field("profileInitial").get(activity));
+                    assertEquals("?",field("profileInitial").get(activity));
+                    assertEquals("",field("profileName").get(activity));
+                    assertEquals("",field("profileLoadedFor").get(activity));
+                    assertNull(field("profilePhoto").get(activity));
                     assertEquals(0,((JSONArray)field("history").get(activity)).length());
                     assertEquals(0,((JSONArray)field("meshMessages").get(activity)).length());
                     assertFalse(field("restorePending").getBoolean(activity));

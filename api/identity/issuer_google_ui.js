@@ -22,7 +22,7 @@ async function post(path, body) {
       if (busy || !result?.credential) return;
       busy = true;
       try {
-        const login = await post("/identity/v1/provider/google/complete", {
+        const login = await post("/identity/v1/provider/google/continue", {
           state: challenge.state, credential: result.credential
         });
         if (login.authenticated !== true) throw Error("Sign-in not confirmed");
@@ -30,7 +30,7 @@ async function post(path, body) {
         statusEl.textContent = "Signed in. Return to your authorization tab and refresh it to continue.";
       } catch {
         host.replaceChildren();
-        statusEl.textContent = "Sign-in could not be verified. Reload this page to retry.";
+        statusEl.textContent = "Sign-in or account creation could not be verified. Reload this page to retry, or use your existing account.";
       }
     }
   });
