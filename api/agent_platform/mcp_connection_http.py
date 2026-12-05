@@ -10,7 +10,7 @@ import re
 from uuid import UUID
 from urllib.parse import parse_qs, urlsplit
 from fastapi import APIRouter, Header, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from .mcp_connections import (ConnectionDenied, NativeCallbackPending, native_mcp_enabled,
@@ -222,7 +222,7 @@ async def list_actions(request:Request):
     if not action_enabled():
         return {"enabled":False,"actions":[]}
     try:
-        return {"enabled":True,"actions":await list_pending(_manager(request),owner)}
+        return JSONResponse({"enabled":True,"actions":await list_pending(_manager(request),owner)},headers={"Cache-Control":"no-store"})
     except Exception:
         raise HTTPException(503,"Action approval store unavailable") from None
 
@@ -237,8 +237,9 @@ async def approve_action(action_id:UUID,payload:ConfirmAction,request:Request):
         if live_owner!=owner:
             raise ConnectionDenied("Action owner changed")
     try:
-        return await approve(_manager(request),owner=owner,aid=action_id,
+        result=await approve(_manager(request),owner=owner,aid=action_id,
                              approval_digest=payload.approval_digest,authorize=authorize)
+        return JSONResponse(result,headers={"Cache-Control":"no-store"})
     except ConnectionDenied:
         raise HTTPException(409,"Action expired, changed, denied or already consumed") from None
     except Exception:
@@ -251,7 +252,7 @@ async def cancel_action(action_id:UUID,request:Request):
     owner,_=await _session(request,changing=True)
     from .mcp_actions import cancel
     try:
-        return await cancel(_manager(request),owner,action_id)
+        return JSONResponse(await cancel(_manager(request),owner,action_id),headers={"Cache-Control":"no-store"})
     except ConnectionDenied:
         raise HTTPException(409,"Action is no longer cancellable") from None
     except Exception:
