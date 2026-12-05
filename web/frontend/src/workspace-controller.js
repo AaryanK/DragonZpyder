@@ -1,4 +1,5 @@
 import {ApiError,getCookie,errorDetail,requestJson,workspaceState as state,patchWorkspace,setWorkspaceDraft,clearWorkspaceConsent} from "./runtime.jsx";
+import {clearRememberedWidgets} from "./WidgetState.jsx";
 import { createExecutionProgress, clearTranscript, setTranscriptVisibility, setTranscriptFiles, setTranscriptNotice, addTranscriptRow, appendWorkflowResults, applyMcpActionUpdates, retainTranscript, restoreTranscript, releaseTranscript } from "./PersonalTemplate.jsx";
 
 // Browser transport orchestration. React owns the workspace presentation.
@@ -94,6 +95,7 @@ function showAuth(error=""){
 }
 function hideAuth(){patchWorkspace({authError:""});}
 function setSession(session){
+  if(state.session!==session)clearRememberedWidgets();
   patchWorkspace({session,profile:session?{displayName:session.displayName||"",avatarAvailable:session.avatarAvailable===true}:null});
   if(!session){discardAllRuns();patchWorkspace({agentFiles:[],lastRequestId:null,selectedMcpConnections:[],approvals:[],sending:false});clearCapabilityConsent();clearTrackedExecution();}
   setArchiveMode(state.archiveSelected);
@@ -334,7 +336,7 @@ async function openConversation(id, { archived = false } = {}) {
     for (const row of Array.isArray(history) ? history : []) {
       if (row.role !== "user" && row.role !== "assistant") continue;
       if(typeof row.content!=="string"||!row.content.trim())continue;
-      appendMessage(row.role === "user" ? "user" : "assistant", row.content, { restoring: true, sourceHashes:state.firstParty?row.source_hashes:undefined });
+      appendMessage(row.role === "user" ? "user" : "assistant", row.content, { restoring: true, sourceHashes:state.firstParty?row.source_hashes:undefined,widgetRequestId:state.firstParty&&validRequestId(row.widget_request_id)?row.widget_request_id:undefined,receipts:state.firstParty?row.execution_receipts:undefined });
     }
     if(state.firstParty&&Array.isArray(rows.artifacts)&&rows.artifacts.length){
       setTranscriptFiles(rows.artifacts);
@@ -695,7 +697,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
       meta="DragonZpyder harness · "+(tools.length?"Reported tools: "+tools.join(", "):"No reported tool calls")+(result.run_id?" · Run: "+String(result.run_id).slice(0,90):"");
     }
     if(blocker)meta+=(meta?" · ":"")+"Blocked: "+blocker;
-    pending.update({content:text,pending:false,error:Boolean(blocker),meta,receipts:trusted?result.execution_receipts:null,sourceHashes:result.dispatch==="dragonzpyder_first_party"?result.research_evidence?.answer_source_hashes:undefined,artifacts:trusted&&Array.isArray(result.artifacts)?result.artifacts:[],approval:result.approval_id?openApprovals:null});
+    pending.update({content:text,pending:false,error:Boolean(blocker),widgetRequestId:result.dispatch==="dragonzpyder_first_party"&&state.nativeCapabilities.request_ledger_enabled===true&&!blocker?requestId:undefined,meta,receipts:trusted?result.execution_receipts:null,sourceHashes:result.dispatch==="dragonzpyder_first_party"?result.research_evidence?.answer_source_hashes:undefined,artifacts:trusted&&Array.isArray(result.artifacts)?result.artifacts:[],approval:result.approval_id?openApprovals:null});
     await Promise.all([loadConversations({ restoreLatest: !run }), refreshApprovals()]);
     // MCP tools may request Kernel approval inside the model run. The agent's
     // visible prose is not a trustworthy approval ID; use only backend rows.
@@ -957,6 +959,16 @@ function autoSizeInput() {
   syncComposerAction();
 }
 
+// A generated reply is ordinary user-editable text, never an execution
+// authority. Check the trusted originating view again at the moment of staging.
+function stageWidgetReply(message,origin){
+  if(!origin||!state.firstParty||!state.session||state.session!==origin.session||!validRequestId(origin.conversationId)||state.conversationId!==origin.conversationId||state.selectionVersion!==origin.selectionVersion||state.archiveSelected||historyLoadingVersion===state.selectionVersion||state.session.nativeChatEnabled===false||window.dragonzpyderMesh?.isActive())return {ok:false,message:"The originating chat is no longer available."};
+  if(state.sending||state.meshBusy||state.runLimitReached||state.recoveryLocked||legacyBusy)return {ok:false,message:"This chat is busy or requires request recovery."};
+  if(state.draft||state.agentFiles.length||Object.values(state.consent).some(Boolean))return {ok:false,message:"Your existing draft, attachments or tool selections are preserved. Finish or clear them first."};
+  if(typeof message!=="string"||message.length>12000||!message.startsWith("My response to the assistant's questionnaire (selected values):\n"))return {ok:false,message:"Invalid questionnaire reply."};
+  setWorkspaceDraft(message);autoSizeInput();messageInput.focus();
+  return {ok:true,message:"Reply prepared in the composer. Review and press Send to continue."};
+}
 function submitDraft(){
   if(state.archiveSelected||state.sending||state.meshBusy||state.runLimitReached)return;
   if(window.dragonzpyderMesh?.isActive())return window.dragonzpyderMesh.submit(state.draft);
@@ -974,7 +986,7 @@ listen(window,"online", () => {
 });
 listen(window,"offline", () => setRuntimeStatus("error", "Offline"));
 
-patchWorkspace({jumpLatest:()=>scrollToBottom(true),openConversation,removeAttachment,newChat:clearConversationSelection,returnToRunning,openRecoveredRequest,openApprovals,refreshApprovals,approve:approveAction,reject:rejectAction,logout,submitDraft,prompt:usePrompt,stopRequest:()=>{if(state.sending)void inspectHarnessRequest(true);}});
+patchWorkspace({jumpLatest:()=>scrollToBottom(true),openConversation,removeAttachment,newChat:clearConversationSelection,returnToRunning,openRecoveredRequest,openApprovals,refreshApprovals,approve:approveAction,reject:rejectAction,logout,submitDraft,stageWidgetReply,prompt:usePrompt,stopRequest:()=>{if(state.sending)void inspectHarnessRequest(true);}});
 autoSizeInput();
 void bootstrapAuth();
 

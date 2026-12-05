@@ -335,6 +335,37 @@ async def status():
                 os.getenv("DRAGONZPYDER_FIRST_PARTY_WEB_CUTOVER_ENABLED") == "1")}
 
 
+@router.get("/computer/allocations")
+async def computer_allocations(request: Request):
+    """Owner-only accounting projection, not a runner health or live session probe."""
+    owner = await _owner(request, changing=False)
+    try:
+        async with _conversation_db() as db:
+            row = await db.fetchrow(
+                """SELECT COUNT(*) FILTER (WHERE state='reserved') AS reserved,
+                          COUNT(*) FILTER (WHERE state='active') AS active,
+                          COUNT(*) FILTER (WHERE state='uncertain') AS uncertain,
+                          COUNT(*) FILTER (WHERE state='active' AND warm_until>now()
+                              AND warm_hard_expires_at>now()) AS retained,
+                          now() AS observed_at
+                   FROM dz_computer_allocations
+                   WHERE owner_id=$1 AND state IN ('reserved','active','uncertain')""",
+                owner, timeout=5)
+    except (asyncpg.PostgresError, TimeoutError, OSError):
+        raise HTTPException(503, "Computer allocation ledger unavailable") from None
+    if row is None:
+        raise HTTPException(503, "Computer allocation ledger unavailable")
+    return {
+        "source": "owner_allocation_ledger",
+        "reserved": int(row["reserved"]),
+        "active": int(row["active"]),
+        "uncertain": int(row["uncertain"]),
+        "retained": int(row["retained"]),
+        "observed_at": row["observed_at"].isoformat(),
+        "live_runtime_verified": False,
+    }
+
+
 @router.get("/session")
 async def session(request: Request):
     # Authentication is independent of the agent rollout. Do not make a valid
@@ -541,8 +572,9 @@ async def messages(conversation_id: UUID, request: Request):
     if os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") == "1":
         try:
             async with _conversation_db() as db:
-                evidence_rows = await db.fetch("""SELECT response->>'message' AS message,
-                        response->'research_evidence'->'answer_source_hashes' AS source_hashes
+                evidence_rows = await db.fetch("""SELECT request_id,response->>'message' AS message,
+                        response->'research_evidence'->'answer_source_hashes' AS source_hashes,
+                        response->'execution_receipts' AS execution_receipts
                     FROM dz_first_party_chat_requests
                     WHERE owner_id=$1 AND conversation_id=$2 AND status='completed'
                     ORDER BY updated_at DESC LIMIT 200""", user, conversation_id)
@@ -563,10 +595,40 @@ def _attach_history_source_evidence(rows, evidence_rows):
     counts = Counter(row["content"] for row in rows if row["role"] == "assistant")
     receipt_counts = Counter(row["message"] for row in evidence_rows)
     by_message = {}
+    request_by_message = {}
+    execution_by_message = {}
     for row in evidence_rows:
         message = row["message"]
         if counts[message] != 1 or receipt_counts[message] != 1:
             continue
+        # The receipt identifier is useful only for a unique exact answer.
+        # This is presentation identity, never a grant or a confirmation.
+        request_id = row.get("request_id")
+        if isinstance(request_id, UUID):
+            request_by_message[message] = str(request_id)
+        # Expose only the existing privacy-minimal receipt projection, not
+        # arbitrary persisted response data, arguments or connector results.
+        execution = row.get("execution_receipts")
+        if isinstance(execution, str):
+            try:
+                execution = json.loads(execution)
+            except (ValueError, RecursionError):
+                execution = None
+        if (isinstance(execution, dict) and execution.get("status") in ("completed", "incomplete")
+                and execution.get("objective_verified") is False
+                and type(execution.get("failed_tool_count")) is int
+                and 0 <= execution["failed_tool_count"] <= 100
+                and isinstance(execution.get("tool_names"), list)):
+            def names(key):
+                items = execution.get(key)
+                return [n for n in items[:40] if isinstance(n, str)
+                        and re.fullmatch(r"[A-Za-z0-9_-]{1,80}", n)] if isinstance(items, list) else []
+            execution_by_message[message] = {
+                "tool_names": names("tool_names"),
+                "failed_tool_names": names("failed_tool_names"),
+                "failed_tool_count": execution["failed_tool_count"],
+                "status": execution["status"], "objective_verified": False,
+            }
         values = row["source_hashes"]
         if isinstance(values, str):
             try:
@@ -581,8 +643,14 @@ def _attach_history_source_evidence(rows, evidence_rows):
         if valid:
             by_message[message] = valid
     for row in rows:
-        if row["role"] == "assistant" and row["content"] in by_message:
+        if row["role"] != "assistant":
+            continue
+        if row["content"] in request_by_message:
+            row["widget_request_id"] = request_by_message[row["content"]]
+        if row["content"] in by_message:
             row["source_hashes"] = by_message[row["content"]]
+        if row["content"] in execution_by_message:
+            row["execution_receipts"] = execution_by_message[row["content"]]
 
 
 def _fingerprint(payload: ChatInput) -> str:

@@ -1755,3 +1755,122 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `android/app/src/main/java/xyz/dragonzpyder/android/MainActivity.java`: Expose cached history during Android execution and pass automatic-tools flag when supported.
 - `android/app/src/main/java/xyz/dragonzpyder/android/NativeChatView.kt`: Keep drawer browsable during requests and constrain native inventory scrolling to screen height.
 - `android/app/src/main/java/xyz/dragonzpyder/android/DragonDesignTokens.kt`: Align Android background, surface and orange accent colors with the web design tokens.
+
+
+## 2026-12-05 — Canonical Luminous V4 shell, prototype parity increment
+- `web/frontend/src/LuminousShell.jsx`: presentation-only top bar, data-driven rail and prototype-inspired welcome actions; no requests, capability grants or demo fixtures. Accepts authorized controller callbacks and retains a stable host element.
+- `web/frontend/src/PersonalTemplate.jsx`: delegates shell presentation and V4 welcome to LuminousShell while preserving existing controller, session, request, composer, transcript and secondary workspace behavior; retains V3 rollback.
+- `web/frontend/src/design-tokens.css`: scoped glass search, active rail and responsive four-card welcome presentation; reuses existing theme/appearance variables and respects reduced motion.
+- `web/frontend/tests/ui.spec.js`: update layout assertions for both welcome variants and add V4 navigation/welcome and V3 rollback regression.
+- `web/frontend/tests/native-routing.spec.js`: retain unavailable-runtime disabled quick actions and new conversation welcome assertions for the current presentation.
+- Validation: source transformation and anchors inspected; production build, browser screenshots, integrated tests and authenticated acceptance remain pending. No backend, permission, production deployment or Android changes.
+
+## 2026-12-05 — Consumer prototype sidebar and composer alignment
+- `web/frontend/src/PersonalTemplate.jsx`: V4 places New chat next to Chats, preserves existing new-chat ID and action, exposes an authenticated project-folder management shortcut, adds conversation row icon/title markup, and exposes the existing Tasks workspace from the composer. V3 markup and callbacks retained. No new request or execution authority; project shortcut does not simulate folder contents.
+- `web/frontend/src/design-tokens.css`: port responsive sidebar/header/search/history styling and restrained composer focus glow from the original consumer prototype using existing bounded appearance variables. No unscoped CSS.
+- `web/frontend/tests/native-routing.spec.js`: existing owner-scoped project fixture exercises sidebar management entry and verifies draft preservation across Tasks navigation.
+- Prior shell revision passed core, documentation and web CI; new head requires fresh checks. No authenticated screenshots or deployment.
+
+## 2026-12-05 — Luminous assistant and context panel
+- `web/frontend/src/LuminousShell.jsx`: separate right pane with Assistant/Context views, factual controller-derived runtime status, draft file and active request counts, and existing workspace links; no demo records or capability grants.
+- `web/frontend/src/PersonalTemplate.jsx`: shared V4 navigation callback and controller-derived right-pane props; preserves composer focus and draft when closing the pane.
+- `web/frontend/src/design-tokens.css`: scoped responsive right-pane styling and active tab indicators using existing appearance variables.
+- `web/frontend/tests/ui.spec.js`: checks pane switching and draft retention.
+- Integrated web CI and authenticated visual acceptance pending for this head.
+
+## 2026-12-05 — Native V4 transcript, artifacts and task workspace
+- `web/frontend/src/PersonalTemplate.jsx`: V4 transcript includes role/status presentation and explicit response-bound file cards, using only validated artifact metadata on existing response/workflow rows. Deduplicate row outputs against conversation inventory by ID; do not infer provenance. Existing progress-card files, Markdown, approval, recovery and owner-scoped preview/download pathways retained. Artifact tile markup shared across both layouts.
+- `web/frontend/src/NativeGoals.jsx`: prototype-inspired workflow/goal cards, recorded phase states and timeline, and New task in chat entry. All list/inspect/cancel/resume requests retain existing authenticated paths, CSRF, validation and confirmation. No schedule creation in this component.
+- `web/frontend/src/NativeMcpCenter.jsx`: embedded Tasks routes New task through existing close-to-chat handler; no new request.
+- `web/frontend/src/design-tokens.css`: V4-scoped transcript, file tiles, responsive card and phase timeline presentation using existing appearance tokens.
+- `web/frontend/tests/native-routing.spec.js`: checks explicit workflow output file placement and deduplication, phase acceptance/running/waiting display and return-to-chat focus.
+- CI and authenticated visual comparison pending for current revision. No backend API or deployment changes.
+
+## 2026-12-05 — Files, Apps, Memory and Approvals prototype migration
+- `web/frontend/src/NativeMcpCenter.jsx`: V4 library adds file-category filters and responsive grid/list selection using actual authenticated inventory and existing preview, revision, attach and download operations. Apps adds provider/account search, actual account counts and integration cards; existing OAuth, account selection, scope and disconnect remain authoritative.
+- `web/frontend/src/PersonalTemplate.jsx`: embedded memory gains a hero, actual recall/storage counts, search and recall filters; existing explicit consent and owner-scoped operations retained. Invalid memory list is reported, not rendered as an empty success. Embedded approval queue adds count and authority boundary, refresh and explicit expansion of exact action arguments before exposing existing decision controls. No new approval authority or resolved history is fabricated.
+- `web/frontend/src/design-tokens.css`: bounded V4 file tiles, integration cards, memory hero/list and approval detail styling with responsive layout.
+- `web/frontend/tests/native-routing.spec.js`: exercises file category and layout selection, provider search without losing native connection selection, and read-only recall filter.
+- `web/frontend/tests/ui.spec.js`: exercises exact-action review before showing approval controls, preserving existing Kernel decision authority.
+- Previous transcript/Tasks revision passed core, documentation and web CI. New revision requires validation; no authenticated screenshot comparison or production deployment.
+
+## 2026-12-05 — Reconcile V4 with concurrent MCP authority changes
+- Preserved upstream exact action approval UI and finite workflow connector grant review, expiry, revocation and authorization while carrying forward PR #288 presentation changes onto current develop. No permission expansion, backend change, or production deployment. New head requires CI and authenticated visual acceptance.
+
+## 2026-12-05 — V4 project folder sidebar inventory
+- `web/frontend/src/PersonalTemplate.jsx`: load actual owner-scoped project records in chat, render expandable folders and native conversation links, refresh on return from manager, abort requests on unmount. No new API or authorization.
+- `web/frontend/src/design-tokens.css`: responsive folder styles. `web/frontend/tests/native-routing.spec.js`: verify newly created project appears in sidebar and expands on return. CI pending.
+
+## 2026-12-05 — V4 Computer owner allocation projection
+- `api/agent_platform/first_party_chat.py`: read-only authenticated `GET /v2/personal/computer/allocations` returns aggregate outstanding owner allocation records and retained-lease subset. No runner identifiers, session secrets, other-owner data, provider calls, allocation, mutation or budget changes. Timeout and missing schema fail closed. Recorded state is not a live computer probe.
+- `web/frontend/src/PersonalTemplate.jsx`: Computer surface displays real reserved/active/uncertain records and retained subset, refreshes only while open/visible, aborts on unmount, distinguishes missing status from zero, and uses existing chat/files navigation.
+- `web/frontend/src/design-tokens.css`: responsive Computer hero. `api/tests/test_native_harness_extensions.py` and `web/frontend/tests/native-routing.spec.js`: owner-scope, unavailable ledger, read-only refresh and navigation fixtures. CI/live acceptance pending.
+- Direct manual terminal, session start/stop, storage/CPU telemetry and interactive browser remain unavailable; no live runtime qualification or deployment.
+
+- `api/tests/test_native_harness_extensions.py`: exercise owner-only Computer allocation aggregation, bounded query timeout and failure as HTTP 503.
+
+## 2026-12-05 — Declarative V4 response presentation
+- `web/frontend/src/GenerativeUI.jsx`: bounded v1 JSON metrics, nonnegative bars and local checklists; exact allowlisted keys and types, at most three top-level complete dz-ui blocks, malformed blocks stay Markdown. No arbitrary HTML, external URLs, code, actions, tool calls or server writes.
+- `web/frontend/src/PersonalTemplate.jsx`: extract only completed V4 assistant Markdown, retain original response for copy and history, preserve ordinary Markdown fallback.
+- `web/frontend/src/design-tokens.css`: scoped responsive generated metrics, bars and checklist styles.
+- `api/agent_platform/harness.py`: optional text-response guidance for the native DragonZpyder product; no new tool, authority or transport.
+- `web/frontend/tests/native-routing.spec.js`: fixture verifies rendered metrics, local checklist interaction and invalid-key fallback.
+- CI and live-model acceptance pending; this is bounded presentation, not an arbitrary application builder or backend action protocol.
+
+## 2026-12-05 — Version-2 generative UI component catalog and semantic selection
+- `web/frontend/src/GenerativeUI.jsx`: version-1 compatibility; version-2 exact schemas for table, line, donut, timeline, cards, accordion, form, calculator and one-level layout in addition to metrics/bar/checklist. Bounded typed values, strict keys, at most three complete fenced objects, max four non-layout children per layout; reject invalid nesting, nonfinite/out-of-bound values, unsupported actions and expressions. Trusted React/SVG primitives, accessible tabular chart values, local-only form/checklist/calculator state, fixed arithmetic operations. No tool execution, links, arbitrary code, styling, network, form submission, persistence or permissions.
+- `web/frontend/src/design-tokens.css`: responsive cards, scrollable tables, charts, timeline, controls, expandable details and dashboard stacking, with app theme tokens.
+- `api/agent_platform/harness.py`: native text-only semantic selection guidance and exact schema catalog; prefer ordinary Markdown where sufficient, avoid redundant or decorative visuals, choose appropriate chart semantics, label assumptions and preserve authorization boundaries. No regex routing of intent or added tool authority.
+- `web/frontend/tests/native-routing.spec.js`: rich component fixture covering all twelve types, invalid nested layouts/actions/zero-total composition/arbitrary calculator operation, exact table values, local interactions and mobile stacking.
+- `api/tests/test_native_harness_extensions.py`: capture harness constructor and verify all twelve selection descriptions, native text-only scope and absence of new tools.
+- Baseline version-1 candidate passed all four checks. New revision needs CI and real-model selection/visual validation. No deploy.
+
+## 2026-12-05 — Version-3 governed questionnaire reply widgets
+- `web/frontend/src/GenerativeUI.jsx`: version-3 reply_choices, reply_form and reply_checklist schemas, compatible earlier presentation types, explicit selection, bounded visible values and fixed JSON-to-chat draft serialization. Reject extra action/destination/command fields and version-2 layouts containing version-3 children. No direct dispatch, external action, persistence or hidden payload.
+- `web/frontend/src/PersonalTemplate.jsx`: pass a trusted host staging callback only from completed native assistant messages in the visible non-archive conversation, bound to current session, conversation ID and selection version. No callback for pending, error, user, legacy or archive content.
+- `web/frontend/src/workspace-controller.js`: recheck trusted origin and availability at staging, preserve existing draft, attachment and capability selections, stage editable text and focus composer. Ordinary explicit Send uses existing authorization and request path; widget itself performs no request. Reject busy, recovered, stale or mesh views. Fixed reply prefix is not an exact privileged confirmation command.
+- `web/frontend/src/design-tokens.css`: responsive reply preparation and visible choice selection styles.
+- `api/agent_platform/harness.py`: teach semantic selection of reply versus local-only widgets, exact version-3 schemas, ordinary question preference, user review and existing approval paths.
+- `web/frontend/tests/native-routing.spec.js`: verify all three reply types, invalid action and version nesting, draft preservation, conversation isolation, zero requests until explicit Send, and original conversation request body.
+- `api/tests/test_native_harness_extensions.py`: verify reply catalog and explicit confirmation guidance remain native text-only.
+- V2 baseline passed four CI checks. New candidate requires fresh checks and live-model/visual qualification. Governed reply staging is not a general-purpose action protocol, persistent widget state or automatic execution.
+
+## 2026-12-05 — Version-4 source-bound live records
+- `web/frontend/src/LiveRecords.jsx`: fixed five-source allowlist (native workflows, file metadata, project folders, computer allocation ledger, active connected account metadata). User-initiated same-origin GET only, validated bounded projections, no model-supplied route/query/ID/method, no automatic provider/tool calls, no secrets, no raw connector content or mutations. Explicit load/refresh, timeout/abort, origin/session/selection check, clear on surface/chat/account change, source and read timestamp, distinguish recorded state from live telemetry. Native workspace navigation uses trusted fixed destinations.
+- `web/frontend/src/GenerativeUI.jsx`: exact version-4 live_records schema and layout compatibility, earlier versions retained; source-bound label distinct from generated values.
+- `web/frontend/src/PersonalTemplate.jsx`: provide origin and trusted navigation only in the visible native chat, suppress on archive/mesh/pending/error/secondary surface; reuse existing composer staging guard.
+- `web/frontend/src/design-tokens.css`: responsive source label, read/refresh controls, bounded record list.
+- `api/agent_platform/harness.py`: semantic selection guidance for actual account records, source-specific scope, no claim of retrieval before user loads, no substitution for required agent-side research, no authorization from generated components.
+- `web/frontend/tests/native-routing.spec.js`: five-source fixture, reject arbitrary endpoint/source/mixed version, explicit load, read-only methods, bounded projections, failure clears stale data, native workspace navigation and conversation isolation.
+- `api/tests/test_native_harness_extensions.py`: verify native text-only live source catalog and explicit-load guidance.
+- V3 candidate passed all five CI checks. V4 live-read candidate requires fresh CI and authenticated/live-model acceptance. No direct MCP content read, action binding, subscription, persistent widget state or deployment.
+
+## 2026-12-05 — Receipt-scoped tab-session widget memory
+- `api/agent_platform/first_party_chat.py`: restore stable widget request identity only for a unique exact assistant answer and owner-scoped completed ledger receipt; duplicate answers or receipts and invalid IDs fail closed. No new endpoint, schema or authorization.
+- `web/frontend/src/workspace-controller.js`: propagate trusted request identity for completed ledger-backed native responses and history, clear widget memory on session replacement/logout.
+- `web/frontend/src/WidgetState.jsx`: explicit opt-in memory for validated supported widget values, keyed by authenticated session object, conversation, request receipt, component position and exact schema. Bounded to 128 entries in memory, no localStorage, server writes, text-field persistence, automatic submission or durable storage. Explicit forget; no reuse across sign-in sessions or reloads.
+- `web/frontend/src/GenerativeUI.jsx`: remember supported checklist, calculator, reply choices/checklist and forms without text fields. Existing review-to-composer and tool authority unchanged; live records not remembered.
+- `web/frontend/src/PersonalTemplate.jsx`: supply per-response receipt identity and widget position to native UI.
+- `web/frontend/tests/native-routing.spec.js`: verify cross-chat isolation, restored opt-in state, forget, no free-text memory, no automatic submissions and reload clearing.
+- `api/tests/test_first_party_chat.py`: test unique exact history receipt projection and reject ambiguous matches.
+- CI pending; this is session memory, not durable account-level widget storage. Direct governed action binding remains pending.
+
+## 2026-12-05 — Shared exact external action review in generated UI
+- `web/frontend/src/McpActionReview.jsx`: single trusted exact-action review component shared by Apps and chat. Fixed owner-scoped approval-store reads; explicit inline load, backend-owned action IDs, digest, tool, account, full arguments, required scopes, expiry, state and bounded provider questions; explicit approval confirmation or rejection through existing CSRF-checked endpoints. Origin/session and request-generation guards prevent stale inline UI use; supplementary browser in-flight lock, no automatic POST retry, fail closed on ambiguous response, authoritative server claim/digest/live authorization unchanged. Account-wide view, not conversation-scoped action authority. No model-generated endpoint, parameters or decisions.
+- `web/frontend/src/NativeMcpCenter.jsx`: reuse the shared action review, preserving existing provider continuation and account management.
+- `web/frontend/src/GenerativeUI.jsx`: exact top-level version-5 action_review schema; reject added action IDs, arguments, digests and nested layout use.
+- `api/agent_platform/harness.py`: semantic selection guidance for genuine recorded action review and provider questions; clarify user confirmation, account scope, no invented requests and no independent provider-effect verification.
+- `web/frontend/tests/native-routing.spec.js`: synthetic approval fixture verifies explicit load, injected schema rejection, dismiss/confirm behavior, original and rotated digests, exact provider answers, CSRF, uncertain outcome handling, chat isolation and shared Apps cancellation.
+- `api/tests/test_native_harness_extensions.py`: check native-only action review guidance and authorization boundary.
+- Synchronized current develop into feature branch through PR #293 (feature branch destination only). Previous widget-memory revision passed five CI checks. New integrated revision requires fresh CI and authenticated provider/visual acceptance. No deployment, new action authority, automatic action preparation, arbitrary MCP data binding or durable widget state.
+
+## 2026-12-05 — Version-6 receipt-bound UI and provisional streaming
+- `web/frontend/src/GenerativeUI.jsx`: preview mode extracts complete validated static presentation fences only (metrics/bar/table/line/donut/timeline/cards and static-only layouts). Interactive, source-bound, approval and receipt widgets remain literal until final rendering; no preview requests, mutations, persistence or execution. Add exact version-6 execution_records schema, current-turn trusted lifecycle store/receipt rendering with bounded names and failure counts, no model-supplied evidence.
+- `web/frontend/src/PersonalTemplate.jsx`: provisional preview label and final-key reconciliation; existing stream reset removes provisional content; no origin/stage/navigation/evidence binding to previews. Final current-response evidence comes from trusted transcript metadata.
+- `api/agent_platform/first_party_chat.py`: project bounded privacy-minimal execution receipt metadata from unique exact owner/conversation-scoped completed ledger match; reject ambiguous and malformed matches; omit raw results, arguments, private state and unverified objectives.
+- `web/frontend/src/workspace-controller.js`: restore current-response execution receipt from the authenticated history projection; preserve the existing SSE and request recovery mechanism.
+- `api/agent_platform/harness.py`: semantic selection of execution_records, provisional presentation and final-only interactive components; no raw MCP result binding or invented execution evidence.
+- `web/frontend/tests/native-routing.spec.js`: controlled SSE fixture verifies split/incomplete fence, valid preview, action and receipt suppression, no unsolicited approval read, reset, and canonical final receipt rendering.
+- `api/tests/test_first_party_chat.py`: bounded unique receipt metadata projection and raw payload exclusion regression.
+- `api/tests/test_native_harness_extensions.py`: verify native-only receipt and streaming guidance.
+- Fresh CI and live authenticated acceptance pending. Existing streaming transport and privacy contract unchanged. No arbitrary connector result exposure, direct new tool execution, dynamic subscriptions, or deployment.

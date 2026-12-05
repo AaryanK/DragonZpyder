@@ -21,3 +21,31 @@ V4: native routing fixtures use the actual new rail (Apps, Tasks, Files), and co
 V4 secondary navigation regression checks use embedded region or legacy dialog according to entry path; Computer test checks the dedicated workspace and return to chat.
 
 V4 secondary pages: Memory, Approvals and Customize use existing authorized operations; settings uses responsive card layout. Personal project folders are owner-scoped, additive PostgreSQL storage with authenticated CRUD and assignment; folder deletion preserves conversations; no folder-based execution authority. CI and production checks pending.
+
+V4 canonical shell regression covers the four-card welcome, current navigation item and explicit V3 rollback. Existing mobile scroll and offline-disabled assertions recognize either welcome variant. Integrated execution and visual comparisons pending.
+
+The project fixture also exercises V4 sidebar navigation and verifies a draft survives opening the Tasks workspace from the composer. No paid inference or actual scheduling occurs.
+
+The assistant panel regression switches between Assistant and Context and verifies draft retention when returning to chat.
+
+Native-routing fixtures now assert workflow output cards attach to their actual response without duplicating conversation-level inventory; phase timeline distinguishes accepted, running (last recorded), and waiting phases. The New task entry returns focus to the chat composer. Tests use synthetic fixtures and do not perform real scheduler mutations.
+
+V4 secondary workspace fixtures cover file category and layout switching, provider search and existing selected-account chat dispatch, read-only memory recall filtering and exact-action approval review. Fixtures do not connect actual external accounts or mutate production memory.
+
+The project fixture also verifies persisted folder visibility and expandable empty-folder presentation after returning to chat.
+
+The V4 Computer fixture exercises read-only recorded allocation counts, refresh and return to chat; it does not allocate a sandbox or verify live runtime health.
+
+Declarative response fixture verifies valid metrics, local checklist state, malformed schema fallback and absence of generated links. No live inference is performed.
+
+Version-2 browser fixture renders three dashboards covering twelve types, checks exact numeric data and responsive stacking, exercises fixed-operation calculation and local form reset, and ensures invalid nesting, actions, arbitrary formulas and zero-total compositions are not rendered. No actual model inference or external execution.
+
+Governed-reply fixture covers choices, form and checklist staging, invalid action keys/version nesting, preserved existing drafts, draft isolation and restoration on chat navigation, and exactly one request only after explicit Send with the original conversation ID and reviewed draft.
+
+The version-4 live records fixture covers all five fixed source projections, user-initiated GET, rejection of arbitrary endpoint/source/version, no credential or private chat title rendering, stale-data clearing, native workspace navigation and conversation isolation. All source payloads are synthetic fixtures, not actual authenticated production reads.
+
+Widget memory regression covers exact receipt and conversation isolation, explicit remember/forget, restoration on navigation, free-text exclusion, no agent submission and clearing on page reload.
+
+The shared action review fixture verifies explicit inline load, rejected model-injected authority fields, dismiss/confirm, exact backend digests and rotated question answers, CSRF, unconfirmed response handling, isolation on conversation navigation and Apps cancellation. Uses synthetic approval responses, not a live external provider.
+
+A controlled ReadableStream fixture verifies incomplete/complete presentation fences, provisional labels, suppression of action/receipt widgets while streaming, reset and final authoritative receipt rendering with no unsolicited approval request. No live model/provider inference is performed.
