@@ -1,5 +1,15 @@
 # Codebase change records
 
+## 2026-12-05 — Hatchet-native cron adapter (bounded pilot)
+
+- `api/agent_platform/hatchet_cron.py`: Hatchet SDK 1.x creates and deletes real cron triggers. A registered task forwards opaque IDs to the private authenticated wake endpoint. PostgreSQL stores owner grants, registration state and occurrence claims, not timing calculations. Each occurrence uses the existing finite workflow admission and independent metered budget. Expiration, explicit caps, revocation and uncertain dispatch fail closed.
+- `api/agent_platform/execution_contract.py`: Distinguish explicit recurring intent and bind a maximum occurrence count and duration to user-supplied text.
+- `api/agent_platform/first_party_chat.py`: Bind the native cron tool only for explicit recurring requests and expose persisted registration receipts, never substitute one-shot execution.
+- `api/agent_platform/harness.py`: Native cron guidance, UTC and bounded pilot limits.
+- `api/agent_platform/worker.py`: Register the Hatchet cron task only under the rollout gate.
+- `api/main.py`: Prepare isolated cron grant storage and mount private wake and owner-scoped management routes.
+- `api/tests/test_hatchet_cron.py`: Offline SDK mocks, ownership, explicit grants, dispatch replay and cap checks. Production verification pending.
+
 ## 2026-12-05 — Revert unused standalone trigger calculations (#277)
 
 - `api/agent_platform/workflow_triggers.py`: Remove unused standalone due-time calculator; Hatchet remains the scheduler.
