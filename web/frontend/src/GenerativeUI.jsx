@@ -1,6 +1,7 @@
 import React from "react";
 import {marked} from "marked";
 import {LiveRecords,validLiveSource} from "./LiveRecords.jsx";
+import {useRememberedWidget,RememberWidget} from "./WidgetState.jsx";
 
 // Only complete top-level, explicitly labeled code fences are candidates.
 // No generated HTML, URLs, scripts, expressions, arbitrary styles or server actions.
@@ -67,10 +68,12 @@ export function extractGenerativeUI(input){
 }
 const format=v=>Number.isFinite(v)?new Intl.NumberFormat(undefined,{maximumSignificantDigits:9}).format(v):"Unavailable";
 
-function Checklist({items}){
-  const [checked,setChecked]=React.useState([]);
+function Checklist({data,origin,path}){
+  const items=data.items;
+  const remembered=useRememberedWidget({origin,path,data,initial:[],valid:v=>Array.isArray(v)&&v.length<=items.length&&new Set(v).size===v.length&&v.every(n=>Number.isInteger(n)&&n>=0&&n<items.length)});
+  const checked=remembered.value,setChecked=remembered.setValue;
   return <><p className="v4-generated-caption">{checked.length} of {items.length} checked · local to this view</p>
-    {items.map((item,i)=><label key={i} className="v4-generated-check"><input type="checkbox" checked={checked.includes(i)} onChange={e=>setChecked(old=>e.target.checked?[...old,i]:old.filter(x=>x!==i))}/><span>{item.label}</span></label>)}</>;
+    {items.map((item,i)=><label key={i} className="v4-generated-check"><input type="checkbox" checked={checked.includes(i)} onChange={e=>setChecked(old=>e.target.checked?[...old,i]:old.filter(x=>x!==i))}/><span>{item.label}</span></label>)}<RememberWidget state={remembered}/></>;
 }
 function Metrics({items}){
   return <div className="v4-generated-metrics">{items.map((item,i)=><article key={i}><small>{item.label}</small><strong>{item.value}</strong></article>)}</div>;
@@ -144,21 +147,25 @@ function StageReply({data,values,onStage}){
     {notice&&<p role="status" className="v4-generated-caption">{notice}</p>}
   </div>;
 }
-function ReplyChoices({data,onStage}){
-  const [selected,setSelected]=React.useState(null);
-  return <div className="v4-generated-form"><div className="v4-generated-choice-group" role="group" aria-label="Select an option">{data.options.map(o=><button type="button" key={o} aria-pressed={selected===o} onClick={()=>setSelected(o)}>{o}</button>)}</div><StageReply data={data} values={selected} onStage={onStage}/></div>;
+function ReplyChoices({data,onStage,origin,path}){
+  const remembered=useRememberedWidget({origin,path,data,initial:null,valid:v=>data.options.includes(v)});
+  const selected=remembered.value,setSelected=remembered.setValue;
+  return <div className="v4-generated-form"><div className="v4-generated-choice-group" role="group" aria-label="Select an option">{data.options.map(o=><button type="button" key={o} aria-pressed={selected===o} onClick={()=>setSelected(o)}>{o}</button>)}</div><StageReply data={data} values={selected} onStage={onStage}/><RememberWidget state={remembered}/></div>;
 }
-function ReplyChecklist({data,onStage}){
-  const [values,setValues]=React.useState(()=>data.items.map(()=>false));
-  return <div className="v4-generated-form">{data.items.map((i,n)=><label key={n} className="v4-generated-check"><input type="checkbox" checked={values[n]} onChange={e=>setValues(old=>old.map((v,k)=>k===n?e.target.checked:v))}/><span>{i.label}</span></label>)}<StageReply data={data} values={values} onStage={onStage}/></div>;
+function ReplyChecklist({data,onStage,origin,path}){
+  const remembered=useRememberedWidget({origin,path,data,initial:data.items.map(()=>false),valid:v=>Array.isArray(v)&&v.length===data.items.length&&v.every(x=>typeof x==="boolean")});
+  const values=remembered.value,setValues=remembered.setValue;
+  return <div className="v4-generated-form">{data.items.map((i,n)=><label key={n} className="v4-generated-check"><input type="checkbox" checked={values[n]} onChange={e=>setValues(old=>old.map((v,k)=>k===n?e.target.checked:v))}/><span>{i.label}</span></label>)}<StageReply data={data} values={values} onStage={onStage}/><RememberWidget state={remembered}/></div>;
 }
-function LocalForm({fields,data,onStage}){
-  const [values,setValues]=React.useState(()=>fields.map(f=>f.initial));
+function LocalForm({data,onStage,origin,path}){
+  const fields=data.fields,reply=data.type==="reply_form";
+  const remembered=useRememberedWidget({origin,path,data,initial:fields.map(f=>f.initial),enabled:fields.every(f=>f.type!=="text"),valid:v=>Array.isArray(v)&&v.length===fields.length&&fields.every((f,i)=>f.type!=="text"&&replyValue(f,v[i]))});
+  const values=remembered.value,setValues=remembered.setValue;
   const change=(i,v)=>setValues(old=>old.map((x,n)=>n===i?v:x));
-  return <div className="v4-generated-form"><p className="v4-generated-caption">{data?"Adjust the visible answers; review before sending. Do not enter secrets.":"Local inputs only. Values are not sent or saved; do not enter secrets."}</p>
+  return <div className="v4-generated-form"><p className="v4-generated-caption">{reply?"Adjust the visible answers; review before sending. Do not enter secrets.":"Local inputs only. Values are not sent automatically; do not enter secrets."}</p>
     {fields.map((f,i)=><label key={i} className="v4-generated-field"><span>{f.label}</span>
       {f.type==="choice"?<select value={values[i]} onChange={e=>change(i,e.target.value)}>{f.options.map(o=><option key={o}>{o}</option>)}</select>:f.type==="range"?<><input type="range" min={f.min} max={f.max} step={f.step} value={values[i]} onChange={e=>change(i,Number(e.target.value))}/><output>{format(values[i])}</output></>:f.type==="toggle"?<input type="checkbox" checked={values[i]} onChange={e=>change(i,e.target.checked)}/>:<input type="text" maxLength={160} value={values[i]} onChange={e=>change(i,e.target.value)}/>}
-    </label>)}<button type="button" onClick={()=>setValues(fields.map(f=>f.initial))}>Reset inputs</button>{data&&<StageReply data={data} values={values} onStage={onStage}/>}</div>;
+    </label>)}<button type="button" onClick={()=>setValues(fields.map(f=>f.initial))}>Reset inputs</button>{reply&&<StageReply data={data} values={values} onStage={onStage}/>}<RememberWidget state={remembered}/></div>;
 }
 function calculate(op,values){
   if(values.some(v=>v===""||!number(Number(v))))return null;
@@ -171,21 +178,22 @@ function calculate(op,values){
   else if(op==="percent_change")result=a[0]===0?NaN:(a[1]-a[0])/Math.abs(a[0])*100;
   return Number.isFinite(result)?result:null;
 }
-function Calculator({data}){
-  const [values,setValues]=React.useState(()=>data.inputs.map(i=>String(i.initial)));
+function Calculator({data,origin,path}){
+  const remembered=useRememberedWidget({origin,path,data,initial:data.inputs.map(i=>String(i.initial)),valid:v=>Array.isArray(v)&&v.length===data.inputs.length&&v.every(x=>typeof x==="string"&&x.length<=64&&x.trim()!==""&&number(Number(x)))});
+  const values=remembered.value,setValues=remembered.setValue;
   const result=calculate(data.operation,values);
   const meaning={sum:"Sum of inputs",product:"Product of inputs",difference:"First minus second",ratio:"First divided by second",percent_change:"(Second − first) / absolute first × 100"}[data.operation];
-  return <div className="v4-generated-form"><p className="v4-generated-caption">{meaning}. Local arithmetic; not saved or sent.</p>
+  return <div className="v4-generated-form"><p className="v4-generated-caption">{meaning}. Local arithmetic; not sent automatically.</p>
     {data.inputs.map((i,n)=><label className="v4-generated-field" key={n}><span>{i.label}</span><input type="number" step="any" min="-1000000000000" max="1000000000000" value={values[n]} onChange={e=>setValues(old=>old.map((v,k)=>k===n?e.target.value:v))}/></label>)}
     <div className="v4-generated-result"><small>{data.resultLabel}</small><output aria-live="polite">{result===null?"Unavailable (check inputs)":format(result)+(data.operation==="percent_change"?"%":"")}</output></div>
-    <button type="button" onClick={()=>setValues(data.inputs.map(i=>String(i.initial)))}>Reset inputs</button>
+    <button type="button" onClick={()=>setValues(data.inputs.map(i=>String(i.initial)))}>Reset inputs</button><RememberWidget state={remembered}/>
   </div>;
 }
-const renderers={metrics:d=><Metrics items={d.items}/>,bar:d=><Bars items={d.items}/>,checklist:d=><Checklist items={d.items}/>,table:d=><DataTable columns={d.columns} rows={d.rows}/>,line:d=><Line items={d.items}/>,donut:d=><Donut items={d.items}/>,timeline:d=><Timeline items={d.items}/>,cards:d=><Cards items={d.items}/>,accordion:d=><Accordion items={d.items}/>,form:d=><LocalForm fields={d.fields}/>,reply_form:(d,onStage)=><LocalForm fields={d.fields} data={d} onStage={onStage}/>,reply_choices:(d,onStage)=><ReplyChoices data={d} onStage={onStage}/>,reply_checklist:(d,onStage)=><ReplyChecklist data={d} onStage={onStage}/>,calculator:d=><Calculator data={d}/>,live_records:(d,onStage,origin,onNavigate)=><LiveRecords source={d.source} origin={origin} onNavigate={onNavigate}/>,layout:(d,onStage,origin,onNavigate)=><div className={"v4-generated-layout v4-generated-cols-"+d.columns}>{d.children.map((child,i)=><GenerativeUI key={i} data={child} nested onStage={onStage} origin={origin} onNavigate={onNavigate}/>)}</div>};
-export function GenerativeUI({data,nested=false,onStage,origin,onNavigate}){
+const renderers={metrics:d=><Metrics items={d.items}/>,bar:d=><Bars items={d.items}/>,checklist:(d,onStage,origin,onNavigate,path)=><Checklist data={d} origin={origin} path={path}/>,table:d=><DataTable columns={d.columns} rows={d.rows}/>,line:d=><Line items={d.items}/>,donut:d=><Donut items={d.items}/>,timeline:d=><Timeline items={d.items}/>,cards:d=><Cards items={d.items}/>,accordion:d=><Accordion items={d.items}/>,form:(d,onStage,origin,onNavigate,path)=><LocalForm data={d} origin={origin} path={path}/>,reply_form:(d,onStage,origin,onNavigate,path)=><LocalForm data={d} onStage={onStage} origin={origin} path={path}/>,reply_choices:(d,onStage,origin,onNavigate,path)=><ReplyChoices data={d} onStage={onStage} origin={origin} path={path}/>,reply_checklist:(d,onStage,origin,onNavigate,path)=><ReplyChecklist data={d} onStage={onStage} origin={origin} path={path}/>,calculator:(d,onStage,origin,onNavigate,path)=><Calculator data={d} origin={origin} path={path}/>,live_records:(d,onStage,origin,onNavigate)=><LiveRecords source={d.source} origin={origin} onNavigate={onNavigate}/>,layout:(d,onStage,origin,onNavigate,path)=><div className={"v4-generated-layout v4-generated-cols-"+d.columns}>{d.children.map((child,i)=><GenerativeUI key={i} data={child} nested onStage={onStage} origin={origin} onNavigate={onNavigate} path={path+"."+i}/>)}</div>};
+export function GenerativeUI({data,nested=false,onStage,origin,onNavigate,path="0"}){
   if(!validGenerativeUI(data,nested))return null;
   return <section className={"v4-generated-ui"+(nested?" v4-generated-nested":"")} aria-label={data.title}>
     <h3>{data.title}</h3>{!nested&&<p className="v4-generated-caption">{data.type==="live_records"?"Source-backed panel · user-initiated read":"Assistant-generated presentation · generated values are not independently verified."}</p>}
-    {renderers[data.type](data,onStage,origin,onNavigate)}
+    {renderers[data.type](data,onStage,origin,onNavigate,path)}
   </section>;
 }
