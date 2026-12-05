@@ -153,7 +153,7 @@ export class DockerComputerBackend {
       isolation:"rootless_oci_container_v1",provider:"docker",profile:meta.profile,
       network_policy:"off",private_network:false,tools:SCOPED_TOOLS};
   }
-  async create(payload) {
+  async create(payload,{authorizeCreate=async()=>{}}={}) {
     const req=parseCreate(payload),id=this.expected(req.scope);
     if(this.creating)throw Object.assign(fail("Container allocation busy",409),{allocationId:id});
     this.creating=true;
@@ -164,11 +164,13 @@ export class DockerComputerBackend {
       const current=(await this.call(["container","ls","--all","--filter","label="+PREFIX+"host="+this.hostId,"--format","{{.Names}}"],{maxBytes:65536})).trim().split(/\s+/).filter(Boolean);
       if(current.length>=this.maxSessions)throw fail("Dedicated container host capacity exhausted",409);
       const expiry=Date.now()+req.ttlSeconds*1000;
+      await authorizeCreate();
       attempted=true;
       await this.call(dockerCreateArgs({name:id,hostId:this.hostId,scopeHash:coordinationScopeHash(req.scope),
         expiry,profile:req.profile,image:this.image,ttl:req.ttlSeconds}));
       const record=await this.inspect(id);
       this.verify(record,id,req.scope);assertIsolation(record,this.image);
+      await authorizeCreate();
       await this.call(["container","start",id]);
       // Execute the same nonroot Python helper used by real tools. Its
       // inherited syscall filter must deny sockets, and packages must load.
@@ -176,6 +178,7 @@ export class DockerComputerBackend {
       if(probe.trim()!=="DZ_OFFLINE_KERNEL_PROBE_PASS")throw fail("Container isolation probe failed");
       const capsProbe=await this.call(["container","exec","--user",USER,id,"/bin/sh","-c","test \"$(id -u)\" = 10001 && grep -q '^CapEff:[[:space:]]*0000000000000000$' /proc/self/status && grep -q '^NoNewPrivs:[[:space:]]*1$' /proc/self/status && printf ok"],{maxBytes:4096});
       if(capsProbe!=="ok")throw fail("Container privilege probe failed");
+      await authorizeCreate();
       const ready=await this.inspect(id);
       const meta=this.verify(ready,id,req.scope);
       assertIsolation(ready,this.image);
