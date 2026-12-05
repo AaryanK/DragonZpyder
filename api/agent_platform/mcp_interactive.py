@@ -103,7 +103,9 @@ def parse_input_required(raw,round_number,secret=""):
     if not isinstance(requests,dict) or len(requests)!=1:
         fail()
     key,request=next(iter(requests.items()))
-    if not isinstance(key,str) or not re.fullmatch(r"[A-Za-z0-9_.$:-]{1,128}",key) or not isinstance(request,dict) or request.get("method")!="elicitation/create":
+    # SDK 2.3 uses Python qualified resolver names containing <locals>.
+    # Preserve the exact bounded identifier; never render or interpret it.
+    if not isinstance(key,str) or not 1<=len(key)<=128 or not re.fullmatch(r"(?:[A-Za-z0-9_.$:-]|<locals>)+",key) or not isinstance(request,dict) or request.get("method")!="elicitation/create":
         fail()
     params=request.get("params")
     if (not isinstance(params,dict) or params.get("mode","form")!="form"
