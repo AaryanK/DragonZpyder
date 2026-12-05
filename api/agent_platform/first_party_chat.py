@@ -826,11 +826,22 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
             await progress.stop()
             result["progress_events"] = progress.events
         async with _conversation_db() as db:
-            await db.execute(
-                """UPDATE dz_first_party_chat_requests SET status='completed',
-                   response=$3::jsonb, updated_at=now()
-                   WHERE owner_id=$1 AND request_id=$2 AND status='accepted'""",
-                user, request_id, json.dumps(result))
+            from .hatchet_library_events import ready as event_ready,publish
+            if (event_ready() and authority is None and result.get("status")=="completed"
+                    and not any(result.get(k) for k in ("event_subscription","workflow","cron"))):
+                async with db.transaction():
+                    committed=await db.fetchval("""UPDATE dz_first_party_chat_requests SET status='completed',
+                       response=$3::jsonb, updated_at=now()
+                       WHERE owner_id=$1 AND request_id=$2 AND status='accepted' RETURNING request_id""",
+                        user,request_id,json.dumps(result))
+                    if committed:
+                        await publish(db,owner=user,event_type="chat.request.completed",subject=request_id,data={})
+            else:
+                await db.execute(
+                    """UPDATE dz_first_party_chat_requests SET status='completed',
+                       response=$3::jsonb, updated_at=now()
+                       WHERE owner_id=$1 AND request_id=$2 AND status='accepted'""",
+                    user, request_id, json.dumps(result))
         return result
     except BaseException:
         if isinstance(progress, ExecutionProgress) and progress.active:
@@ -1297,7 +1308,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     event_subscription=None
     event_tool_names=report.get("successful_tools",[])+report.get("failed_tool_names",[])
     from .hatchet_library_events import confirmation_id
-    confirmed_id=confirmation_id(payload.message)
+    confirmed_id=confirmation_id(payload.message) if (automatic and payload.interaction_modality=="text" and _native_library_events_ready()) else None
     if "prepare_event_workflow" in event_tool_names or confirmed_id is not None:
         from .native_workflows import objective_id
         from .hatchet_library_events import status as event_status
