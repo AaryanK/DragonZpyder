@@ -225,10 +225,17 @@ def explicit_scheduling_intent(prompt: str) -> bool:
         return False
     if "workflow_schedule" in explicit_execution_requirements(prompt):
         return True
-    schedule = r"(?:schedule|create|set up|start)\s+(?:a\s+|an\s+|the\s+|this\s+)?(?:(?:scheduled\s+|delayed\s+|persistent\s+|recurring\s+|repeating\s+)?(?:workflow|reminder)|(?:scheduled|delayed|persistent|recurring|repeating)\s+task)\b"
+    schedule = r"(?:schedule|create|set up|start)\s+(?:a\s+|an\s+|the\s+|this\s+)?(?:(?:scheduled\s+|delayed\s+|persistent\s+|recurring\s+|repeating\s+)?(?:workflow|reminder)|(?:scheduled|delayed|persistent|recurring|repeating)\s+task|cron\s+job)\b"
     remind = r"remind\s+me\b"
     delayed = r"(?:in|after)\s+(?:[1-9]\d{0,3}|one|two|three|four|five|ten|fifteen|twenty|thirty)\s+(?:minutes?|hours?|days?)\s*[,;:]?\s+(?:please\s+)?(?:tell|say|send|remind|check|run|execute|create|generate|research|notify)\b"
     return bool(re.match(_PREFIX + "(?:" + schedule + "|" + remind + "|" + delayed + ")", clause, re.I))
+
+
+def explicit_cron_intent(prompt: str) -> bool:
+    """Conservative recurring request, not authority derived from model output."""
+    return explicit_scheduling_intent(prompt) and bool(re.search(
+        r"\b(?:cron|recurring|repeating|every|daily|weekly|monthly|hourly)\b",
+        re.split(r"[.!?\n]", prompt, maxsplit=1)[0], re.I))
 
 
 def execution_method_evidence(prompt: str, successful_tools: list[str]) -> dict:
