@@ -1014,8 +1014,7 @@ def test_namespace_transport_requires_pinned_host_and_never_falls_back(monkeypat
     with pytest.raises(KeyError):ScopedComputerTransport.from_environment()
 
 
-@pytest.mark.asyncio
-async def test_computer_allocation_projection_is_owner_scoped_and_not_live(monkeypatch):
+def test_computer_allocation_projection_is_owner_scoped_and_not_live(monkeypatch):
     from datetime import datetime, timezone
     from agent_platform import first_party_chat as chat
     seen = []
@@ -1032,7 +1031,7 @@ async def test_computer_allocation_projection_is_owner_scoped_and_not_live(monke
         yield DB()
     monkeypatch.setattr(chat, "_owner", owner)
     monkeypatch.setattr(chat, "_conversation_db", database)
-    result = await chat.computer_allocations(SimpleNamespace())
+    result = asyncio.run(chat.computer_allocations(SimpleNamespace()))
     assert result == {"source": "owner_allocation_ledger", "reserved": 1,
                       "active": 2, "uncertain": 1, "retained": 1,
                       "observed_at": "2026-12-05T00:00:00+00:00",
@@ -1049,5 +1048,5 @@ async def test_computer_allocation_projection_is_owner_scoped_and_not_live(monke
         yield Unavailable()
     monkeypatch.setattr(chat, "_conversation_db", unavailable)
     with pytest.raises(HTTPException) as exc:
-        await chat.computer_allocations(SimpleNamespace())
+        asyncio.run(chat.computer_allocations(SimpleNamespace()))
     assert exc.value.status_code == 503
