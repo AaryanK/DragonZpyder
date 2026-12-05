@@ -1744,3 +1744,9 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 ## 2026-12-05 — V4 project folder sidebar inventory
 - `web/frontend/src/PersonalTemplate.jsx`: load actual owner-scoped project records in chat, render expandable folders and native conversation links, refresh on return from manager, abort requests on unmount. No new API or authorization.
 - `web/frontend/src/design-tokens.css`: responsive folder styles. `web/frontend/tests/native-routing.spec.js`: verify newly created project appears in sidebar and expands on return. CI pending.
+
+## 2026-12-05 — V4 Computer owner allocation projection
+- `api/agent_platform/first_party_chat.py`: read-only authenticated `GET /v2/personal/computer/allocations` returns aggregate outstanding owner allocation records and retained-lease subset. No runner identifiers, session secrets, other-owner data, provider calls, allocation, mutation or budget changes. Timeout and missing schema fail closed. Recorded state is not a live computer probe.
+- `web/frontend/src/PersonalTemplate.jsx`: Computer surface displays real reserved/active/uncertain records and retained subset, refreshes only while open/visible, aborts on unmount, distinguishes missing status from zero, and uses existing chat/files navigation.
+- `web/frontend/src/design-tokens.css`: responsive Computer hero. `api/tests/test_native_harness_extensions.py` and `web/frontend/tests/native-routing.spec.js`: owner-scope, unavailable ledger, read-only refresh and navigation fixtures. CI/live acceptance pending.
+- Direct manual terminal, session start/stop, storage/CPU telemetry and interactive browser remain unavailable; no live runtime qualification or deployment.
