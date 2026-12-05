@@ -1,6 +1,10 @@
 # Implementation and execution flows
 
 
+## Gateway-compatible model-led tool discovery (2026-12-05)
+
+The production three-second cron attempt hit the private inference gateway request-shape guard (`Invalid tool count`, HTTP 400). The gateway and first-party selector share `MAX_AGENT_TOOLS=40`; the selector measures core tools in the actual request, rejects over-cap selections atomically, supports exact-name replacement and resets to core discovery if later capacity shrinks. No arbitrary truncation or new grants. Gateway logs contain only count, limit, category and existing safe shape metadata. Typed request-shape rejection uses current-turn checkpoint evidence to distinguish pre-dispatch rejection from partial or uncertain effects; no automatic replay. Review-branch code, not production acceptance. Verify middleware order, full inventory, initial and later-call rejection, event confirmation parity and cron occurrences before rollout.
+
 ## Model-led workflow capability guide
 
 **Status (2026-12-05):** model-selected capability exposure and lazy durable admission implemented on the review branch; CI and production qualification pending. Not a claim that all trigger classes exist. See [V4](../universal-harness-v4.md), [ownership](../platform-ownership.md), and [issue #276](https://github.com/AaryanK/DragonZpyder/issues/276).
