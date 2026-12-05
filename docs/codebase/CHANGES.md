@@ -1392,3 +1392,8 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `web/frontend/src/WorkspaceControls.jsx`: Route native tools and business workspaces to supported destinations and clarify Library attachment intent.
 - `web/frontend/src/NativeMcpCenter.jsx`: Add an authenticated Library-to-composer attachment action for reusable files.
 - `web/frontend/src/workspace-controller.js`: Reuse existing artifact IDs without uploading bytes again, preserving session and ownership validation.
+
+### Frontend audit — public and account surfaces
+- `web/frontend/src/HomeTemplate.jsx`: Provide responsive mobile navigation and accurately distinguish first-party Personal features from future roadmap.
+- `web/account.css`: Refine authentication glass surfaces, brand controls and scrollable settings shortcuts.
+- `web/frontend/src/AccountTemplate.jsx`: Order settings shortcuts to follow actual dashboard sections.

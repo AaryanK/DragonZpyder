@@ -182,3 +182,14 @@ html[data-workspace-theme] .dz-account-group-heading h3{font-size:18px}
 html[data-workspace-theme] .dz-account-dashboard :is(label,p,button,a,select,input){font-size:14px}
 html[data-workspace-theme] .dz-account-dashboard :is(button,a,select,input):focus-visible{outline:2px solid var(--copper);outline-offset:2px}
 html[data-workspace-theme] #account-logout{min-height:44px;border:1px solid var(--line);border-radius:8px;padding:0 16px;color:var(--text);background:var(--surface);cursor:pointer}
+
+/* Shared warm glass surfaces, with a separate compact authentication layout. */
+html[data-workspace-theme] body:has(#profile-panel[hidden]) #root{background:radial-gradient(ellipse at 50% 8%,color-mix(in srgb,var(--copper) 12%,transparent),transparent 55%)}
+html[data-workspace-theme] body:has(#profile-panel[hidden]) main{width:min(100%,480px);max-width:480px;padding-inline:16px}
+html[data-workspace-theme] body:has(#profile-panel[hidden]) .account-card{max-width:440px;padding:clamp(18px,5vw,32px);border:1px solid var(--line);border-radius:24px;background:color-mix(in srgb,var(--surface) 92%,transparent);box-shadow:0 24px 70px #00000018;backdrop-filter:blur(16px)}
+html[data-workspace-theme] .google-provider{justify-items:center}
+html[data-workspace-theme] body:has(#profile-panel[hidden]) .submit.dz-discord-provider{background:var(--surface);border:1px solid var(--line);color:var(--text);box-shadow:none}
+html[data-workspace-theme] body:has(#profile-panel[hidden]) .submit:not(.dz-discord-provider){background:var(--copper);color:var(--dz-shell-on-accent)}
+html[data-workspace-theme] .dz-account-shortcuts{scrollbar-width:thin;gap:10px;padding:10px 0;position:sticky;top:0;z-index:2;background:var(--surface)}
+html[data-workspace-theme] .dz-account-shortcuts a{padding-inline:12px;border:1px solid var(--line);border-radius:10px}
+html[data-workspace-theme] .dz-account-group{border-radius:18px;scroll-margin-top:82px}
