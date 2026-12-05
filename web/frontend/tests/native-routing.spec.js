@@ -1261,3 +1261,58 @@ test("Generated action review uses real approval records and exact one-shot prov
   await expect(review.getByText(/cancelled · expires/)).toBeVisible();
   expect(posts).toHaveLength(2);
 });
+
+test("Streaming GenUI previews only complete presentation blocks and reconciles final receipts",async({page})=>{
+  const id="00000000-0000-4000-8000-000000000095";
+  const fence=data=>["```dz-ui",JSON.stringify(data),"```"].join("\n");
+  const preview=fence({version:2,type:"metrics",title:"Provisional metrics",items:[{label:"Count",value:"7"}]});
+  const action=fence({version:5,type:"action_review",title:"Deferred approval"});
+  const receipt=fence({version:6,type:"execution_records",title:"Recorded execution"});
+  await page.addInitScript(()=>{
+    const original=window.fetch.bind(window);
+    window.fetch=(input,init)=>{
+      if(input==="/dz/v2/personal/chat/stream"){
+        const encoder=new TextEncoder();
+        const stream=new ReadableStream({start(controller){window.__widgetStream=event=>controller.enqueue(encoder.encode("data: "+JSON.stringify(event)+"\n\n"));}});
+        return Promise.resolve(new Response(stream,{headers:{"Content-Type":"text/event-stream"}}));
+      }
+      return original(input,init);
+    };
+  });
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,agent_stream_enabled:true,automatic_tools_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Streaming UI fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id,title:"Stream chat"}]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/conversations/"+id+"/messages",r=>r.fulfill({json:{messages:[]}}));
+  let approvalReads=0;
+  await page.route("**/dz/internal/mcp/actions",r=>{approvalReads++;return r.fulfill({json:{enabled:true,actions:[]}});});
+  await page.goto("/app");
+  await page.getByRole("button",{name:"Stream chat",exact:true}).click();
+  await page.locator("#message-input").fill("Show metrics and execution evidence");
+  await page.locator("#composer").evaluate(form=>form.requestSubmit());
+  await expect.poll(()=>page.evaluate(()=>typeof window.__widgetStream)).toBe("function");
+  const emit=event=>page.evaluate(e=>window.__widgetStream(e),event);
+  const metric=page.getByRole("region",{name:"Provisional metrics",exact:true});
+  await emit({type:"delta",text:preview.slice(0,-3)});
+  await expect(metric).toHaveCount(0);
+  await emit({type:"delta",text:preview.slice(-3)+"\n\n"+action+"\n\n"+receipt});
+  await expect(metric.getByText("7",{exact:true})).toBeVisible();
+  await expect(page.getByText(/Provisional visual preview/)).toBeVisible();
+  await expect(page.getByRole("region",{name:"Deferred approval",exact:true})).toHaveCount(0);
+  await expect(page.getByRole("region",{name:"Recorded execution",exact:true})).toHaveCount(0);
+  expect(approvalReads).toBe(0);
+  await emit({type:"reset"});
+  await expect(metric).toHaveCount(0);
+  await emit({type:"tool_status",sequence:1,id:"call-1",name:"mcp_fixture_read",status:"returned",elapsed_ms:150});
+  await emit({type:"done",response:{dispatch:"dragonzpyder_first_party",conversation_id:id,status:"completed",message:"Final answer.\n\n"+receipt,execution_receipts:{tool_names:["mcp_fixture_read"],failed_tool_count:0,status:"completed",objective_verified:false}}});
+  const final=page.getByRole("region",{name:"Recorded execution",exact:true});
+  await expect(final.getByText("mcp_fixture_read",{exact:true}).first()).toBeVisible();
+  await expect(final.getByText("Reported successful tool names",{exact:true})).toBeVisible();
+  await expect(final.getByText(/Objective not independently verified/)).toBeVisible();
+  await expect(page.getByText(/Provisional visual preview/)).toHaveCount(0);
+  await expect(metric).toHaveCount(0);
+  expect(approvalReads).toBe(0);
+});
