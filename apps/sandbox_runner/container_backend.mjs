@@ -157,12 +157,14 @@ export class DockerComputerBackend {
     const req=parseCreate(payload),id=this.expected(req.scope);
     if(this.creating)throw Object.assign(fail("Container allocation busy",409),{allocationId:id});
     this.creating=true;
+    let attempted=false;
     try {
       await this.host();
       if(await this.inspect(id))throw fail("Container allocation already exists",409);
       const current=(await this.call(["container","ls","--all","--filter","label="+PREFIX+"host="+this.hostId,"--format","{{.Names}}"],{maxBytes:65536})).trim().split(/\s+/).filter(Boolean);
       if(current.length>=this.maxSessions)throw fail("Dedicated container host capacity exhausted",409);
       const expiry=Date.now()+req.ttlSeconds*1000;
+      attempted=true;
       await this.call(dockerCreateArgs({name:id,hostId:this.hostId,scopeHash:coordinationScopeHash(req.scope),
         expiry,profile:req.profile,image:this.image,ttl:req.ttlSeconds}));
       const record=await this.inspect(id);
@@ -182,7 +184,7 @@ export class DockerComputerBackend {
     } catch(error) {
       // Keep the deterministic ID even if the create response was lost.
       // Never claim absence based on a timeout or a failed cleanup attempt.
-      try{const r=await this.inspect(id);if(r){this.verify(r,id,req.scope,{allowExpired:true});await this.remove(id);}}catch{}
+      if(attempted){try{const r=await this.inspect(id);if(r){this.verify(r,id,req.scope,{allowExpired:true});await this.remove(id);}}catch{}}
       throw Object.assign(fail("Container allocation outcome unconfirmed"),{allocationId:id});
     } finally {this.creating=false;}
   }
