@@ -989,3 +989,26 @@ def test_warm_computer_does_not_retain_unhealthy_or_revoked_run(unhealthy,revoke
         assert runner.destroys == 1 and not run.session_retained
     asyncio.run(exercise())
 
+
+
+def test_container_transport_requires_pinned_host_and_never_falls_back(monkeypatch):
+    import hashlib
+    from agent_platform.computer import ComputerScope,ScopedComputerTransport,container_allocation_id,configured_computer_backend
+    host="0123456789abcdef0123456789abcdef"
+    scope=ComputerScope("personal","alice-123","run-123")
+    canonical=b'{"scopeKind":"personal","principalId":"alice-123","workspaceId":null,"clientSessionId":"run-123"}'
+    monkeypatch.setenv("DRAGONZPYDER_COMPUTER_BACKEND","container")
+    monkeypatch.delenv("DRAGONZPYDER_CONTAINER_HOST_ID",raising=False)
+    with pytest.raises(ValueError):configured_computer_backend()
+    monkeypatch.setenv("DRAGONZPYDER_CONTAINER_HOST_ID",host)
+    assert container_allocation_id(scope,configured_computer_backend())=="ctr-"+host+"-"+hashlib.sha256(canonical).hexdigest()
+    for prefix,url in (("DRAGONZPYDER_COMPUTER_RUNNER_","http://runner.railway.internal"),("DRAGONZPYDER_CONTAINER_RUNNER_","https://execution.example.invalid")):
+        monkeypatch.setenv(prefix+"URL",url)
+        monkeypatch.setenv(prefix+"TOKEN","x"*32)
+        monkeypatch.setenv(prefix+"SIGNING_KEY","y"*32)
+    transport=ScopedComputerTransport.from_environment()
+    assert transport.backend=="docker:"+host
+    assert transport.for_backend("railway_vm").origin=="http://runner.railway.internal"
+    with pytest.raises(ValueError):transport.for_backend("docker:"+"f"*32)
+    monkeypatch.delenv("DRAGONZPYDER_CONTAINER_RUNNER_TOKEN")
+    with pytest.raises(KeyError):ScopedComputerTransport.from_environment()
