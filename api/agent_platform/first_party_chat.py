@@ -559,7 +559,8 @@ async def messages(conversation_id: UUID, request: Request):
         try:
             async with _conversation_db() as db:
                 evidence_rows = await db.fetch("""SELECT request_id,response->>'message' AS message,
-                        response->'research_evidence'->'answer_source_hashes' AS source_hashes
+                        response->'research_evidence'->'answer_source_hashes' AS source_hashes,
+                        response->'execution_receipts' AS execution_receipts
                     FROM dz_first_party_chat_requests
                     WHERE owner_id=$1 AND conversation_id=$2 AND status='completed'
                     ORDER BY updated_at DESC LIMIT 200""", user, conversation_id)
@@ -580,6 +581,7 @@ def _attach_history_source_evidence(rows, evidence_rows):
     receipt_counts = Counter(row["message"] for row in evidence_rows)
     by_message = {}
     request_by_message = {}
+    execution_by_message = {}
     for row in evidence_rows:
         message = row["message"]
         if counts[message] != 1 or receipt_counts[message] != 1:
@@ -589,6 +591,29 @@ def _attach_history_source_evidence(rows, evidence_rows):
         request_id = row.get("request_id")
         if isinstance(request_id, UUID):
             request_by_message[message] = str(request_id)
+        # Expose only the existing privacy-minimal receipt projection, not
+        # arbitrary persisted response data, arguments or connector results.
+        execution = row.get("execution_receipts")
+        if isinstance(execution, str):
+            try:
+                execution = json.loads(execution)
+            except (ValueError, RecursionError):
+                execution = None
+        if (isinstance(execution, dict) and execution.get("status") in ("completed", "incomplete")
+                and execution.get("objective_verified") is False
+                and type(execution.get("failed_tool_count")) is int
+                and 0 <= execution["failed_tool_count"] <= 100
+                and isinstance(execution.get("tool_names"), list)):
+            def names(key):
+                items = execution.get(key)
+                return [n for n in items[:40] if isinstance(n, str)
+                        and re.fullmatch(r"[A-Za-z0-9_-]{1,80}", n)] if isinstance(items, list) else []
+            execution_by_message[message] = {
+                "tool_names": names("tool_names"),
+                "failed_tool_names": names("failed_tool_names"),
+                "failed_tool_count": execution["failed_tool_count"],
+                "status": execution["status"], "objective_verified": False,
+            }
         values = row["source_hashes"]
         if isinstance(values, str):
             try:
@@ -609,6 +634,8 @@ def _attach_history_source_evidence(rows, evidence_rows):
             row["widget_request_id"] = request_by_message[row["content"]]
         if row["content"] in by_message:
             row["source_hashes"] = by_message[row["content"]]
+        if row["content"] in execution_by_message:
+            row["execution_receipts"] = execution_by_message[row["content"]]
 
 
 def _fingerprint(payload: ChatInput) -> str:
