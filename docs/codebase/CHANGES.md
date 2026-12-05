@@ -1683,3 +1683,10 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `web/frontend/src/design-tokens.css`: port responsive sidebar/header/search/history styling and restrained composer focus glow from the original consumer prototype using existing bounded appearance variables. No unscoped CSS.
 - `web/frontend/tests/native-routing.spec.js`: existing owner-scoped project fixture exercises sidebar management entry and verifies draft preservation across Tasks navigation.
 - Prior shell revision passed core, documentation and web CI; new head requires fresh checks. No authenticated screenshots or deployment.
+
+## 2026-12-05 — Luminous assistant and context panel
+- `web/frontend/src/LuminousShell.jsx`: separate right pane with Assistant/Context views, factual controller-derived runtime status, draft file and active request counts, and existing workspace links; no demo records or capability grants.
+- `web/frontend/src/PersonalTemplate.jsx`: shared V4 navigation callback and controller-derived right-pane props; preserves composer focus and draft when closing the pane.
+- `web/frontend/src/design-tokens.css`: scoped responsive right-pane styling and active tab indicators using existing appearance variables.
+- `web/frontend/tests/ui.spec.js`: checks pane switching and draft retention.
+- Integrated web CI and authenticated visual acceptance pending for this head.
