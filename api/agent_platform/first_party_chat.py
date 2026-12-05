@@ -335,6 +335,37 @@ async def status():
                 os.getenv("DRAGONZPYDER_FIRST_PARTY_WEB_CUTOVER_ENABLED") == "1")}
 
 
+@router.get("/computer/allocations")
+async def computer_allocations(request: Request):
+    """Owner-only accounting projection, not a runner health or live session probe."""
+    owner = await _owner(request, changing=False)
+    try:
+        async with _conversation_db() as db:
+            row = await db.fetchrow(
+                """SELECT COUNT(*) FILTER (WHERE state='reserved') AS reserved,
+                          COUNT(*) FILTER (WHERE state='active') AS active,
+                          COUNT(*) FILTER (WHERE state='uncertain') AS uncertain,
+                          COUNT(*) FILTER (WHERE state='active' AND warm_until>now()
+                              AND warm_hard_expires_at>now()) AS retained,
+                          now() AS observed_at
+                   FROM dz_computer_allocations
+                   WHERE owner_id=$1 AND state IN ('reserved','active','uncertain')""",
+                owner, timeout=5)
+    except (asyncpg.PostgresError, TimeoutError, OSError):
+        raise HTTPException(503, "Computer allocation ledger unavailable") from None
+    if row is None:
+        raise HTTPException(503, "Computer allocation ledger unavailable")
+    return {
+        "source": "owner_allocation_ledger",
+        "reserved": int(row["reserved"]),
+        "active": int(row["active"]),
+        "uncertain": int(row["uncertain"]),
+        "retained": int(row["retained"]),
+        "observed_at": row["observed_at"].isoformat(),
+        "live_runtime_verified": False,
+    }
+
+
 @router.get("/session")
 async def session(request: Request):
     # Authentication is independent of the agent rollout. Do not make a valid
