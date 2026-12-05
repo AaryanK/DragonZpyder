@@ -41,3 +41,5 @@ Declarative response fixture verifies valid metrics, local checklist state, malf
 Version-2 browser fixture renders three dashboards covering twelve types, checks exact numeric data and responsive stacking, exercises fixed-operation calculation and local form reset, and ensures invalid nesting, actions, arbitrary formulas and zero-total compositions are not rendered. No actual model inference or external execution.
 
 Governed-reply fixture covers choices, form and checklist staging, invalid action keys/version nesting, preserved existing drafts, draft isolation and restoration on chat navigation, and exactly one request only after explicit Send with the original conversation ID and reviewed draft.
+
+The version-4 live records fixture covers all five fixed source projections, user-initiated GET, rejection of arbitrary endpoint/source/version, no credential or private chat title rendering, stale-data clearing, native workspace navigation and conversation isolation. All source payloads are synthetic fixtures, not actual authenticated production reads.
