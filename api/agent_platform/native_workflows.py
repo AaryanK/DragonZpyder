@@ -1337,12 +1337,7 @@ async def execute_phase(goal_id,app_state):
                         from .computer_artifacts import ComputerArtifacts
                         computer_binding=ComputerArtifacts(run=run,db_factory=_conversation_db,
                             owner=owner,run_id=run_id,allowed_ids=selected)
-                    if phase.wait_for_mcp_action_id is not None:
-            if os.getenv("DRAGONZPYDER_MCP_WORKFLOW_WAIT_ENABLED")!="1":
-                raise WorkflowPlanRejected("mcp_action_wait_unavailable")
-            if phase.tool_chain is not None:
-                raise WorkflowPlanRejected("mcp_action_wait_chain_unsupported")
-        if phase.tool_chain is not None:
+                    if phase.tool_chain is not None:
                         from .web_research import scoped_research_tools
                         chain_tools=list(native_artifacts)
                         if os.getenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED")=="1":
