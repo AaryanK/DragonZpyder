@@ -51,8 +51,17 @@ class ComputerAdmissionPolicy:
         # Reserve slots for template builds, external allocations and cleanup.
         configured_global=int(os.getenv("DRAGONZPYDER_COMPUTER_GLOBAL_ACTIVE", "8" if production else "4"))
         configured_owner=int(os.getenv("DRAGONZPYDER_COMPUTER_OWNER_ACTIVE", "4" if production else "1"))
-        provider_limit=int(os.getenv("DRAGONZPYDER_COMPUTER_PROVIDER_VM_LIMIT", "0"))
-        headroom=int(os.getenv("DRAGONZPYDER_COMPUTER_PROVIDER_HEADROOM", "2"))
+        backend=configured_computer_backend()
+        if backend=="railway_vm":
+            provider_limit=int(os.getenv("DRAGONZPYDER_COMPUTER_PROVIDER_VM_LIMIT", "0"))
+            headroom=int(os.getenv("DRAGONZPYDER_COMPUTER_PROVIDER_HEADROOM", "2"))
+        else:
+            # Do not apply VM inventory limits to a distinct fixed-capacity
+            # Docker daemon. The runner independently enforces the same cap.
+            provider_limit=int(os.getenv("DRAGONZPYDER_CONTAINER_MAX_SESSIONS","4"))
+            if not 1<=provider_limit<=8:
+                raise ValueError("Invalid dedicated container host capacity")
+            headroom=0
         if not 0<=provider_limit<=1000 or not 0<=headroom<=100 or (provider_limit and provider_limit<=headroom):
             raise ValueError("Invalid provider sandbox capacity configuration")
         if not 1<=configured_owner<=configured_global<=100:
@@ -60,7 +69,7 @@ class ComputerAdmissionPolicy:
         effective_global=min(configured_global,provider_limit-headroom) if provider_limit else configured_global
         return cls(str(one),str(owner),str(global_limit),owner_active=min(configured_owner,effective_global),
                    global_active=effective_global,outstanding_only=production,
-                   runtime_backend=configured_computer_backend())
+                   runtime_backend=backend)
 
     def __post_init__(self):
         one, owner, global_limit=map(amount,(self.maximum_session_usd,self.owner_daily_usd,self.global_daily_usd))
