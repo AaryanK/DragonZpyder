@@ -1,23 +1,41 @@
 # Codebase change records
 
-## 2026-12-05 — V4 secondary surfaces, projects and integration reconciliation
+## 2026-12-05 — V4 secondary surfaces and cron reconciliation
 
-- `api/agent_platform/first_party_chat.py`: Integrate native V4 secondary surfaces and project organization with existing authorization and runtime behavior; CI and production acceptance pending.
-- `api/main.py`: Integrate native V4 secondary surfaces and project organization with existing authorization and runtime behavior; CI and production acceptance pending.
-- `api/tests/test_product_appearance.py`: Integrate native V4 secondary surfaces and project organization with existing authorization and runtime behavior; CI and production acceptance pending.
-- `web/frontend/src/AccountTemplate.jsx`: Integrate native V4 secondary surfaces and project organization with existing authorization and runtime behavior; CI and production acceptance pending.
-- `web/frontend/src/AppearanceSettings.jsx`: Integrate native V4 secondary surfaces and project organization with existing authorization and runtime behavior; CI and production acceptance pending.
-- `web/frontend/src/NativeGoals.jsx`: Integrate native V4 secondary surfaces and project organization with existing authorization and runtime behavior; CI and production acceptance pending.
-- `web/frontend/src/NativeMcpCenter.jsx`: Integrate native V4 secondary surfaces and project organization with existing authorization and runtime behavior; CI and production acceptance pending.
-- `web/frontend/src/PersonalTemplate.jsx`: Integrate native V4 secondary surfaces and project organization with existing authorization and runtime behavior; CI and production acceptance pending.
-- `web/frontend/src/ProductAppearance.jsx`: Integrate native V4 secondary surfaces and project organization with existing authorization and runtime behavior; CI and production acceptance pending.
-- `web/frontend/src/design-tokens.css`: Integrate native V4 secondary surfaces and project organization with existing authorization and runtime behavior; CI and production acceptance pending.
-- `web/frontend/src/workspace-controller.js`: Integrate native V4 secondary surfaces and project organization with existing authorization and runtime behavior; CI and production acceptance pending.
-- `web/frontend/tests/native-routing.spec.js`: Integrate native V4 secondary surfaces and project organization with existing authorization and runtime behavior; CI and production acceptance pending.
-- `web/frontend/tests/ui.spec.js`: Integrate native V4 secondary surfaces and project organization with existing authorization and runtime behavior; CI and production acceptance pending.
+- `api/agent_platform/first_party_chat.py`: Integrate native V4 secondary surfaces and owner-scoped project organization while preserving existing authorized runtime operations.
+- `api/main.py`: Integrate native V4 secondary surfaces and owner-scoped project organization while preserving existing authorized runtime operations.
+- `api/tests/test_product_appearance.py`: Integrate native V4 secondary surfaces and owner-scoped project organization while preserving existing authorized runtime operations.
+- `web/frontend/src/AccountTemplate.jsx`: Integrate native V4 secondary surfaces and owner-scoped project organization while preserving existing authorized runtime operations.
+- `web/frontend/src/AppearanceSettings.jsx`: Integrate native V4 secondary surfaces and owner-scoped project organization while preserving existing authorized runtime operations.
+- `web/frontend/src/NativeGoals.jsx`: Integrate native V4 secondary surfaces and owner-scoped project organization while preserving existing authorized runtime operations.
+- `web/frontend/src/NativeMcpCenter.jsx`: Integrate native V4 secondary surfaces and owner-scoped project organization while preserving existing authorized runtime operations.
+- `web/frontend/src/PersonalTemplate.jsx`: Integrate native V4 secondary surfaces and owner-scoped project organization while preserving existing authorized runtime operations.
+- `web/frontend/src/ProductAppearance.jsx`: Integrate native V4 secondary surfaces and owner-scoped project organization while preserving existing authorized runtime operations.
+- `web/frontend/src/design-tokens.css`: Integrate native V4 secondary surfaces and owner-scoped project organization while preserving existing authorized runtime operations.
+- `web/frontend/src/workspace-controller.js`: Integrate native V4 secondary surfaces and owner-scoped project organization while preserving existing authorized runtime operations.
+- `web/frontend/tests/native-routing.spec.js`: Use the established HTTPS secure CSRF cookie fixture and assert the project mutation sends the expected token.
+- `web/frontend/tests/ui.spec.js`: Integrate native V4 secondary surfaces and owner-scoped project organization while preserving existing authorized runtime operations.
 
-- Preserved server-owned capability changes already on develop; merged both histories. Project CRUD is owner-scoped; no new execution authority. Existing approval decision restrictions retained. Browser goal close regression updated for full page navigation.
+- Reconciled the project routes and isolated startup preparation against current native Hatchet scheduling changes. No scheduler behavior removed or overridden. CI and production acceptance pending.
 
+
+## 2026-12-05 — Natural-language timed workflow admission
+
+- `api/agent_platform/execution_contract.py`: Recognize time-first and action-first explicit clock/relative/calendar requests without requiring the word workflow; preserve negative and quoted request guards. This remains a bounded pattern gate, not a universal intent classifier.
+- `api/agent_platform/first_party_chat.py`: Preserve clarifying responses, include persisted UTC wake time in confirmed receipts, and defer foreground artifact and research requirements to the scheduled phase.
+- `api/agent_platform/harness.py`: Supply authoritative UTC instant and clarify timezone/date interpretation and future-artifact acceptance.
+- `api/agent_platform/worker.py`: Register native cron task using worker rollout flag rather than API-only readiness flags. The API still verifies all execution gates.
+- `api/tests/test_first_party_request_ledger.py`: Exact screenshot wording and positive/negative admission regressions. Live verification pending.
+
+## 2026-12-05 — Hatchet-native cron adapter (bounded pilot)
+
+- `api/agent_platform/hatchet_cron.py`: Hatchet SDK 1.x creates and deletes real cron triggers. A registered task forwards opaque IDs to the private authenticated wake endpoint. PostgreSQL stores owner grants, registration state and occurrence claims, not timing calculations. Each occurrence uses the existing finite workflow admission and independent metered budget. Expiration, explicit caps, revocation and uncertain dispatch fail closed.
+- `api/agent_platform/execution_contract.py`: Distinguish explicit recurring intent and bind a maximum occurrence count and duration to user-supplied text.
+- `api/agent_platform/first_party_chat.py`: Bind the native cron tool only for explicit recurring requests and expose persisted registration receipts, never substitute one-shot execution.
+- `api/agent_platform/harness.py`: Native cron guidance, UTC and bounded pilot limits.
+- `api/agent_platform/worker.py`: Register the Hatchet cron task only under the rollout gate.
+- `api/main.py`: Prepare isolated cron grant storage and mount private wake and owner-scoped management routes.
+- `api/tests/test_hatchet_cron.py`: Offline SDK mocks, ownership, explicit grants, dispatch replay and cap checks. Production verification pending.
 
 ## 2026-12-05 — Revert unused standalone trigger calculations (#277)
 

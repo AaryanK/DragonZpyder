@@ -797,8 +797,8 @@ test("V4 project folders use persisted owner-scoped API and keep chat available"
  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Ada",id:"owner-a"}}));
  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
- await page.route("**/dz/v2/personal/projects",r=>{if(r.request().method()==="POST"){const data=r.request().postDataJSON();expect(Object.keys(data).sort()).toEqual(["id","name"]);projects.push({id,name:data.name,conversations:[]});return r.fulfill({json:{id,name:data.name}});}return r.fulfill({json:{projects}});});
- await page.context().addCookies([{name:"__Host-dz_csrf",value:"test-csrf",url:"http://127.0.0.1:5189",secure:true}]);
+ await page.route("**/dz/v2/personal/projects",r=>{if(r.request().method()==="POST"){expect(r.request().headers()["x-dz-csrf"]).toBe("test-csrf");const data=r.request().postDataJSON();expect(Object.keys(data).sort()).toEqual(["id","name"]);projects.push({id,name:data.name,conversations:[]});return r.fulfill({json:{id,name:data.name}});}return r.fulfill({json:{projects}});});
+ await page.context().addCookies([{name:"__Host-dz_csrf",value:"test-csrf",url:"https://127.0.0.1:5189",secure:true,sameSite:"Lax"}]);
  await page.goto("/app");
  await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Projects",exact:true}).click();
  const panel=page.getByRole("region",{name:"Project folders"});

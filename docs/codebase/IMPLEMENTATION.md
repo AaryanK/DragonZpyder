@@ -1,5 +1,13 @@
 # Implementation and execution flows
 
+## Natural-language timed workflow admission
+
+Time-first requests such as when it is 1:25 PM in Nepal, make a PDF, and action-first explicit delayed requests can enter the existing finite workflow path without a frontend flag. The model receives server UTC time and must resolve the requested timezone into an offset-bearing future start, or ask for clarification. Registration receipts report persisted wake time. Foreground delivery guards do not demand artifacts or research scheduled for a later phase. No grant for ambiguous events or quoted instructions. The cron worker registers under its own rollout flag while API readiness remains separately gated. Production test pending.
+
+## Hatchet-native cron pilot (2026-12-05)
+
+`hatchet_cron.py` calls Hatchet SDK 1.x `aio_create_cron` and `hatchet.cron.aio_delete`. Hatchet owns trigger timing; the registered worker forwards the cron ID and Hatchet run UUID to the authenticated API. The application atomically claims the occurrence, rechecks original session authority and submits a new bounded native workflow through existing metered admission. No independent scheduler or clock calculator. An unresolved previous occurrence prevents overlap. Unknown dispatch is not replayed. A lost provider registration may leave an orphan Hatchet trigger; local non-active state prevents work, operator reconciliation may be needed. Cancellation fences future occurrences but already admitted work may continue. Initial rollout requires `DRAGONZPYDER_NATIVE_CRON_ENABLED=1` in API and worker, all existing durable gates, successful schema creation and registered worker. UTC five-field numeric cron only; explicit 1–10 runs over 1–30 days, no computer, attachments or private connectors. Original session expiration ends the grant. List, inspect and cancel through authenticated API; no UI integration, local-time DST conversion, renewable grants, event triggers or parallel DAG changes in this increment. Actual API/worker and elapsed-time tests required before production activation.
+
 ## Server-owned first-party capabilities (2026-12-05)
 
 For ledger-backed first-party chat, capability resolution is server-owned even when `automatic_tools` is omitted. Older non-stream clients receive a server-generated request identity if the ledger is enabled; stable client-generated IDs remain recommended for retries. The original request fingerprint and delegated voice restrictions remain intact. Computer/media configuration and workflow authority, readiness and budgets are checked separately. Explicit recurring intent is recognized, but finite native workflows do not implement subscriptions. Live verification pending.
