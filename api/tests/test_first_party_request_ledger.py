@@ -273,3 +273,52 @@ def test_cron_draft_keeps_exact_bounds_and_rejects_unbounded_scope():
         native._make_workflow_draft("cron",plan,{**cron,"max_runs":100})
     with pytest.raises(ValueError):
         native._make_workflow_draft("cron",plan.model_copy(update={"allow_computer":True}),cron)
+
+
+def test_unmatched_natural_language_can_prepare_without_budget_or_dispatch(monkeypatch):
+    from types import SimpleNamespace
+    from agent_platform import native_workflows as engine
+    rid,cid=uuid4(),uuid4()
+    monkeypatch.setattr(engine,"require_gate",lambda:"0.10")
+    monkeypatch.setattr(engine,"verify_authority",AsyncMock())
+    schedule=AsyncMock()
+    budget=AsyncMock()
+    monkeypatch.setattr(engine,"schedule",schedule)
+    monkeypatch.setattr(engine,"create_budget",budget)
+    prepare=AsyncMock(return_value={"status":"waiting_for_approval"})
+    tools=engine.native_workflow_tools(owner="owner-a",session_hash="synthetic",
+        conversation_id=cid,request_id=rid,attachment_ids=[],mcp_connection_ids=[],
+        allow_computer=False,http=None,dispatch_allowed=False,prepare_draft=prepare)
+    schedule_tool=next(t for t in tools if t.name=="schedule_workflow")
+    budget.assert_not_awaited()
+    result=asyncio.run(schedule_tool.coroutine(objective="Return DZ after two minutes",
+        phases=[engine.DispatchPhase(id="one",objective="Return DZ",
+                                     expected_answer="DZ",required_artifact_names=[])],
+        runtime=SimpleNamespace(state={}),start_after_minutes=2))
+    assert result["status"]=="waiting_for_approval"
+    prepare.assert_awaited_once()
+    assert prepare.await_args.args[0]=="finite"
+    assert prepare.await_args.args[1].request_id==rid
+    assert prepare.await_args.args[1].start_after_minutes==2
+    schedule.assert_not_awaited()
+    budget.assert_not_awaited()
+
+
+def test_cron_candidate_can_prepare_without_regex_grant(monkeypatch):
+    from agent_platform import native_workflows as engine
+    from agent_platform import hatchet_cron as cron
+    monkeypatch.setattr(cron,"require_ready",lambda:None)
+    monkeypatch.setattr(engine,"verify_authority",AsyncMock())
+    create=AsyncMock()
+    monkeypatch.setattr(cron,"create",create)
+    prepare=AsyncMock(return_value={"status":"waiting_for_approval"})
+    tools=cron.tools(owner="owner-a",session_hash="synthetic",
+        conversation_id=uuid4(),request_id=uuid4(),grant=None,prepare_draft=prepare)
+    candidate=next(t for t in tools if t.name=="schedule_cron_workflow")
+    result=asyncio.run(candidate.coroutine(objective="Return DZ every two minutes",
+        phases=[engine.DispatchPhase(id="one",objective="Return DZ",
+                                     expected_answer="DZ",required_artifact_names=[])],
+        expression_utc="*/2 * * * *",max_runs=3,days=1))
+    assert result["status"]=="waiting_for_approval"
+    assert prepare.await_args.kwargs["cron"]=={"expression_utc":"*/2 * * * *","max_runs":3,"days":1}
+    create.assert_not_awaited()
