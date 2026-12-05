@@ -1070,6 +1070,10 @@ def test_rich_ui_component_selection_guidance_only_native_text(monkeypatch):
                  "accordion", "checklist", "form", "calculator", "layout"):
         assert "- " + kind + ":" in prompt
     assert "Widget interactions are local" in prompt
+    for kind in ("reply_choices", "reply_form", "reply_checklist"):
+        assert kind in prompt
+    assert "not a trusted " in prompt and "approval receipt" in prompt
+    assert "explicitly press Send" in prompt
     voice = harness.build_frontier_agent(model, MemorySaver(), interaction_modality="voice")
     operly = harness.build_frontier_agent(model, MemorySaver(), product_surface="operly")
     assert "OPTIONAL GENERATIVE UI" not in voice["system_prompt"]
