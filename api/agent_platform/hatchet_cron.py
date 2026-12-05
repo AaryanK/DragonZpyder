@@ -140,6 +140,8 @@ async def create(*,owner,session_hash,plan,expression,max_runs,days):
         raise ValueError("Cron grant bounds exceeded")
     if plan.attachment_ids or plan.mcp_connection_ids or plan.allow_computer or plan.workspace_snapshot or plan.origin_artifacts:
         raise ValueError("Initial cron scope is native read-only work with no attached files, private connectors or computer")
+    if any(p.wait_for_mcp_action_id is not None for p in plan.phases):
+        raise ValueError("MCP action waits are finite-workflow dependencies only")
     if plan.start_at is not None:
         raise ValueError("Hatchet owns cron timing")
     native.require_acceptance(plan)
