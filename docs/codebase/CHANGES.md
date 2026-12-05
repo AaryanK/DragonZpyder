@@ -1,5 +1,12 @@
 # Codebase change records
 
+## 2026-12-05 — Server-owned first-party capability selection
+
+- `api/agent_platform/first_party_chat.py`: Derive automatic native tool selection for authenticated ledger-backed requests without requiring frontend flags; issue request identity for older clients when the ledger is enabled. Preserve delegated voice restrictions, existing request fingerprints, tool authorization and budgets. Server-generated identities cannot deduplicate a fresh client retry without its original request ID.
+- `api/agent_platform/execution_contract.py`: Recognize explicit recurring/repeating workflow intent; this does not implement recurrence.
+- `api/agent_platform/harness.py`: Disclose finite-only schedule semantics; do not silently substitute a one-shot run for recurrence.
+- `api/tests/test_first_party_request_ledger.py`: Regression coverage for omitted capability flags, server-issued identities, and explicit scheduling authority. Production verification pending.
+
 ## 2026-12-05 — Workflow trigger contract groundwork (issue #276)
 
 - `api/agent_platform/workflow_triggers.py`: Typed one-shot, anchored interval, and local-calendar rules with explicit offset/timezone validation, deterministic DST gap/fold handling, exclusive expiry, and normalized per-occurrence UUIDs.
