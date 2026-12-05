@@ -108,7 +108,7 @@ def inference_failure_code(error: Exception) -> str | None:
                 return "INFERENCE_LIMIT_REACHED"
             if status == 502:
                 # Require the typed internal gateway envelope, never prose.
-                from .gateway_protocol import OUTPUT_LIMIT_CODE, TOOL_SELECTION_CODE
+                from .gateway_protocol import OUTPUT_LIMIT_CODE, TOOL_SELECTION_CODE, MALFORMED_TOOL_CODE
                 body = getattr(current, "body", None)
                 if isinstance(body, dict):
                     detail = body.get("error", body)
@@ -117,6 +117,8 @@ def inference_failure_code(error: Exception) -> str | None:
                             return "INFERENCE_OUTPUT_LIMIT_REACHED"
                         if detail.get("code") == TOOL_SELECTION_CODE:
                             return "INFERENCE_TOOL_SELECTION_REJECTED"
+                        if detail.get("code") == MALFORMED_TOOL_CODE:
+                            return "INFERENCE_MALFORMED_TOOL_ARGUMENTS"
             if status in (502, 503, 504):
                 return "INFERENCE_PROVIDER_UNAVAILABLE"
         current = current.__cause__ or current.__context__
@@ -399,8 +401,8 @@ async def operly_personal_run(
     except Exception as error:
         reason = controlled_termination_reason(error)
         failure_code = inference_failure_code(error) if not reason else None
-        if failure_code in {"INFERENCE_LIMIT_REACHED","INFERENCE_PROVIDER_UNAVAILABLE"}:
-            recovered_reason = ("inference_limit_reached" if failure_code=="INFERENCE_LIMIT_REACHED" else "inference_provider_unavailable")
+        if failure_code in {"INFERENCE_LIMIT_REACHED","INFERENCE_PROVIDER_UNAVAILABLE","INFERENCE_MALFORMED_TOOL_ARGUMENTS"}:
+            recovered_reason = failure_code.lower()
             # Do not silently retry an upstream 429, recreate the model call,
             # or replay authorized MCP actions. Report a paused run ONLY when
             # its new turn was actually recorded in PostgreSQL.

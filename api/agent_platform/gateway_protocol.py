@@ -13,14 +13,18 @@ from typing import Any
 
 OUTPUT_LIMIT_CODE = "agent_output_limit_reached"
 TOOL_SELECTION_CODE = "agent_tool_selection_rejected"
+MALFORMED_TOOL_CODE = "agent_malformed_tool_arguments"
 
 
 class AgentProtocolError(ValueError):
-    def __init__(self, status: int, message: str, *, code: str | None = None):
+    def __init__(self, status: int, message: str, *, code: str | None = None,
+                 argument_chars: int | None = None, parse_category: str | None = None):
         super().__init__(message)
         self.status = status
         self.message = message
         self.code = code
+        self.argument_chars = argument_chars
+        self.parse_category = parse_category
 
 
 _NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]{0,79}$")
@@ -61,13 +65,37 @@ def _tool_call(value: Any) -> dict:
     fn = value.get("function")
     if not isinstance(fn, dict) or not isinstance(fn.get("name"), str) or not _NAME.fullmatch(fn["name"]):
         _reject("Invalid tool call function")
-    arguments = _bounded_text(fn.get("arguments"), limit=32000)
+    raw_arguments = fn.get("arguments")
+    # Never coerce a provider's object, partial JSON or arbitrary content
+    # into an executable function call. No argument text reaches diagnostics.
+    if not isinstance(raw_arguments, str):
+        raise AgentProtocolError(400, "Tool call arguments must be JSON text",
+                                 code=MALFORMED_TOOL_CODE, parse_category="not_text")
+    if len(raw_arguments)>32000:
+        raise AgentProtocolError(413, "Tool call arguments exceed size limit",
+                                 code=MALFORMED_TOOL_CODE, argument_chars=len(raw_arguments),
+                                 parse_category="argument_limit")
+    arguments = raw_arguments
+    def reject_constant(_):
+        raise ValueError("Nonfinite JSON constant")
     try:
-        parsed = json.loads(arguments)
-    except (ValueError, TypeError):
-        _reject("Tool call arguments must be JSON")
+        parsed = json.loads(arguments, parse_constant=reject_constant)
+    except json.JSONDecodeError as exc:
+        category = ("incomplete_or_unterminated" if exc.pos>=len(arguments.rstrip()) or
+                    exc.msg.startswith("Unterminated string") else
+                    "invalid_escape" if exc.msg.startswith(("Invalid \\\\escape","Invalid \\\\u")) else
+                    "invalid_syntax")
+        raise AgentProtocolError(400, "Tool call arguments must be JSON",
+                                 code=MALFORMED_TOOL_CODE, argument_chars=len(arguments),
+                                 parse_category=category) from None
+    except (ValueError, TypeError, RecursionError):
+        raise AgentProtocolError(400, "Tool call arguments must be JSON",
+                                 code=MALFORMED_TOOL_CODE, argument_chars=len(arguments),
+                                 parse_category="invalid_constant_or_depth") from None
     if not isinstance(parsed, dict):
-        _reject("Tool call arguments must be a JSON object")
+        raise AgentProtocolError(400, "Tool call arguments must be a JSON object",
+                                 code=MALFORMED_TOOL_CODE, argument_chars=len(arguments),
+                                 parse_category="not_object")
     return {"id": value["id"], "type": "function", "function": {
         "name": fn["name"], "arguments": arguments,
     }}
@@ -251,6 +279,11 @@ def validate_agent_response(
                 # arguments, reasoning content, or external response data.
                 if error.code == TOOL_SELECTION_CODE:
                     raise
+                if error.code == MALFORMED_TOOL_CODE:
+                    raise AgentProtocolError(502, "Invalid model tool call format: " + error.message,
+                                             code=MALFORMED_TOOL_CODE,
+                                             argument_chars=error.argument_chars,
+                                             parse_category=error.parse_category) from None
                 _reject("Invalid model tool call format: " + error.message, 502)
         elif content is None:
             _reject("Missing model content", 502)

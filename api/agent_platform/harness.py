@@ -39,7 +39,9 @@ def current_research_context() -> str:
 SUPERVISOR_PROMPT = """You are DragonZpyder's general-purpose autonomous agent.
 Accomplish the requested objective using the least necessary computation.
 - Answer simple questions directly. Plan only when useful; research when evidence matters. Stop searching when evidence is exhausted.
-- Virtual /workspace files are checkpointed drafts, not real computer files or externally delivered artifacts.
+- Multiple authorized ways to satisfy an objective are intentional. Compare suitability, authority, reliability, latency and cost. Prefer the simplest path that satisfies all requirements; switch to another authorized method when evidence shows the first is insufficient. Do not execute the same side effect through several tools.
+- Virtual /workspace files are checkpointed drafts, not real computer files or externally delivered artifacts. Choose actual computer files for executable projects or file processing; use virtual files for planning. Discover external capabilities only as needed, and inspect exact schemas before invoking them.
+- Emit valid JSON objects for function arguments. For large scripts or structured inputs, write small coherent pieces, verify them, then execute. Never cram a large project into a truncated tool call. Do not publish fragments as a finished project.
 - Delegate distinct independent analysis or verification only when useful. Treat specialist reports as claims; independently check disputed arithmetic. Do not repeat incomplete assignments or verification cycles without new evidence.
 - Preserve source uncertainty across turns: a rewrite or document conversion must not turn a previously unverified assertion into fact. Cite only retrieved or user-provided evidence; clearly distinguish snippets, direct reads and inference.
 - Validate against acceptance criteria. Bound tool schemas and permissions are authoritative. Never invent access, citations, successful execution or delivery. A failed tool is not success; never substitute a different execution method and claim the required one ran.
@@ -197,6 +199,71 @@ def bounded_inference_recovery():
     return retry_provider_failure
 
 
+def bounded_tool_argument_recovery():
+    """Regenerate only a gateway-rejected response, before any tool dispatch.
+
+    A maximum of two extra inference calls per graph, one per model turn.
+    Start tool-bearing calls at up to 2048 tokens and use remaining configured
+    headroom for a rejected completion; never increase the operator ceiling.
+    Existing metering, parent budgets, deadline and tool grants remain intact.
+    Do not repair guessed JSON or resend previous tool effects.
+    """
+    from langchain.agents.middleware import wrap_model_call
+    from .personal_bridge import inference_failure_code
+
+    repairs_left = 2
+
+    @wrap_model_call
+    async def repair_invalid_arguments(request, handler):
+        nonlocal repairs_left
+        # Use the already configured per-model output ceiling; the
+        # gateway/parent budget still accounts every actual request. Large
+        # calls can use the unused headroom on a typed rejection.
+        ceiling=getattr(getattr(request,"model",None),"max_tokens",None)
+        settings=getattr(request,"model_settings",{})
+        adaptive=bool(request.tools and type(ceiling) is int and 768<=ceiling<=4096 and
+                      isinstance(settings,dict) and hasattr(request,"override"))
+        # Respect any stricter trusted middleware cap, including the alias.
+        for key in ("max_tokens","max_completion_tokens"):
+            if adaptive and type(settings.get(key)) is int and settings[key]>0:
+                ceiling=min(ceiling,settings[key])
+        if "max_completion_tokens" in settings:
+            adaptive=False  # Do not emit competing provider parameter aliases.
+        initial=min(2048,ceiling) if adaptive else None
+        selected=request.override(model_settings={**settings,"max_tokens":initial}) if adaptive else request
+        try:
+            return await handler(selected)
+        except Exception as exc:
+            code=inference_failure_code(exc)
+            can_expand=adaptive and initial<ceiling
+            if (repairs_left<=0 or not request.tools or
+                not (code=="INFERENCE_MALFORMED_TOOL_ARGUMENTS" or
+                     (code=="INFERENCE_OUTPUT_LIMIT_REACHED" and can_expand))):
+                raise
+            repairs_left -= 1
+            # No guessed JSON, previous tool replay or new tool authority.
+            # Regenerate with the full authorized ceiling, never exceed it.
+            retry=request.override(model_settings={**settings,"max_tokens":ceiling}) if adaptive else request
+            return await handler(retry)
+    return repair_invalid_arguments
+
+
+def prioritize_authorized_tools():
+    """Rank actual bound choices; never authorize, remove or execute tools."""
+    from langchain.agents.middleware import wrap_model_call
+    from .progress_guard import current_turn_messages
+    from .tool_relevance import rank_bound_tools
+
+    @wrap_model_call
+    async def prioritize(request, handler):
+        turn=current_turn_messages(request.state.get("messages",[]))
+        objective=getattr(turn[0],"content",None) if turn else None
+        if isinstance(objective,str) and request.tools:
+            return await handler(request.override(tools=rank_bound_tools(objective,request.tools)))
+        return await handler(request)
+    return prioritize
+
+
 def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthetic_tools=None, delegated_tools=None, computer_run=None, computer_artifacts=None, artifact_tools=None, media_run=None, workflow_tools=None, memory_tools=None, routing_middleware=None, product_surface="dragonzpyder", interaction_modality="text"):
     """Compose real LangChain primitives without making a provider request."""
     virtual_state = StateBackend()
@@ -351,7 +418,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         if computer_run.warm_reuse_enabled:
             prompt += ("\nThis authorized browser conversation may reuse a recent "
                        "isolated computer workspace. It is not durable storage. Inspect "
-                       "actual files before relying on earlier outputs, never assume a VM "
+                       "actual files before relying on earlier outputs, never assume an execution workspace "
                        "survived, and publish deliverables for durable access.")
         from langchain.agents.middleware import wrap_model_call
         @wrap_model_call
@@ -363,11 +430,11 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         computer_failure_guard.append(stop_blocked_computer_retries)
         prompt += (
             "\nThe computer_shell, computer_python and computer_* file tools "
-            "operate on a real isolated task VM with networking disabled. Use "
+            "operate on a real isolated task workspace with networking disabled. Use "
             "relative paths. They are distinct from the virtual /workspace "
-            "planning filesystem: virtual files are not visible in the VM. "
+            "planning filesystem: virtual files are not visible in the real execution workspace. "
             "Use native computer tools for executable work, then inspect the "
-            "actual result. A VM file is not yet a downloadable user artifact. "
+            "actual result. A computer file is not yet a downloadable user artifact. "
             "Never blindly repeat an operation with an uncertain outcome. "
             "For explicit Python execution use computer_python directly, not eval "
             "or a text-only specialist. A successful exit and actual output are required."
@@ -377,7 +444,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         if not isinstance(computer_artifacts, ComputerArtifacts) or computer_artifacts.run is not computer_run:
             raise ValueError("Artifact binding must belong to the authorized computer run")
         native_computer_tools.extend(computer_artifact_tools(computer_artifacts))
-        prompt += "\nUse computer_inspect_attachment for bounded format-aware reading of selected PDFs, Office documents, images, ZIP inventories and Parquet schemas. Follow source locations and pagination; distinguish extraction from visual review and do not infer unread pages or cells. When specialized extraction is needed, use computer_import_attachment and the reviewed format guidance to process the actual input in the isolated VM. Use computer_publish_file for completed downloadable outputs. Inspect and verify output content before publishing."
+        prompt += "\nUse computer_inspect_attachment for bounded format-aware reading of selected PDFs, Office documents, images, ZIP inventories and Parquet schemas. Follow source locations and pagination; distinguish extraction from visual review and do not infer unread pages or cells. When specialized extraction is needed, use computer_import_attachment and the reviewed format guidance to process the actual input in the isolated computer. Use computer_publish_file for completed downloadable outputs. Inspect and verify output content before publishing."
     artifact_tools = list(artifact_tools or [])
     if artifact_tools:
         from .decision_routing import authoring_skill_tool
@@ -387,7 +454,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         prompt += "\nUse load_file_skill for the actual format and operation (read, transform, generate, verify). For scanned PDF pages use computer_read_pdf_page with OCR; for figures and equations use computer_inspect_pdf_visual when authorized. Preserve page references and report partial coverage. Never infer unread content."
         if os.getenv("DRAGONZPYDER_AGENT_ARTIFACTS_ENABLED") != "1":
             raise ValueError("Artifact tools disabled")
-        prompt += "\nBound artifact tools operate on selected attachments and authenticated user-owned output storage; only claim delivery from a successful artifact receipt. For straightforward XLSX use create_spreadsheet_artifact with numeric JSON cells and explicit formulas. Do not allocate a VM for a document already supported by native artifact tools. Correct schema errors once, not by repeating the same call. Publish independent requested deliverables as soon as ready, before unrelated computer work. Batch independent artifact tool calls when safe; a single brief plan is sufficient, avoid a separate todo update after each file. If a native renderer rejects a filename twice, continue with other files or an authorized alternative. Do not repeat a published filename unless the user requires a revision. Load the reviewed authoring skill for complex or professional output before creating it. Use create_document_artifact for PDF/DOCX/PPTX, create_spreadsheet_artifact for simple XLSX and create_text_artifact for CSV/JSON/source files. For requirements beyond native schema, use the authorized isolated computer and verify rendered results. Derive related artifacts from a shared verified dataset, not independently invented values. Pass relevant explicit quality_requirements to native document tools; inspect returned structural warnings, fix material defects before claiming success, and never treat structural evidence as visual or semantic approval. Do not claim professional quality or visual review unless supported by actual evidence. Successful eval or virtual writes are not publication receipts. Preserve and report delivered files even when another capability fails."
+        prompt += "\nBound artifact tools operate on selected attachments and authenticated user-owned output storage; only claim delivery from a successful artifact receipt. For straightforward XLSX use create_spreadsheet_artifact with numeric JSON cells and explicit formulas. Prefer native artifact tools when their schemas satisfy the requested document; use the computer if the objective requires capabilities beyond those schemas. Correct schema errors once, not by repeating the same call. Publish independent requested deliverables as soon as ready, before unrelated computer work. Batch independent artifact tool calls when safe; a single brief plan is sufficient, avoid a separate todo update after each file. If a native renderer rejects a filename twice, continue with other files or an authorized alternative. Do not repeat a published filename unless the user requires a revision. Load the reviewed authoring skill for complex or professional output before creating it. Use create_document_artifact for PDF/DOCX/PPTX, create_spreadsheet_artifact for simple XLSX and create_text_artifact for CSV/JSON/source files. For requirements beyond native schema, use the authorized isolated computer and verify rendered results. Derive related artifacts from a shared verified dataset, not independently invented values. Pass relevant explicit quality_requirements to native document tools; inspect returned structural warnings, fix material defects before claiming success, and never treat structural evidence as visual or semantic approval. Do not claim professional quality or visual review unless supported by actual evidence. Successful eval or virtual writes are not publication receipts. Preserve and report delivered files even when another capability fails."
     if not native_computer_tools:
         prompt += "\nNo real shell or Python environment is bound for this run. QuickJS eval is JavaScript only, not Python or a shell. Do not claim it executed Python or published a downloadable file."
     stress_mode = all(os.getenv(key) == "1" for key in (
@@ -438,7 +505,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             from .computer_artifacts import computer_visual_review_tool,computer_pdf_vision_tool
             native_computer_tools.append(computer_visual_review_tool(computer_artifacts,media_run))
             native_computer_tools.append(computer_pdf_vision_tool(computer_artifacts,media_run))
-            prompt += "\nFor professional artifacts produced in the VM, render actual pages or slides to images and call computer_review_render on representative pages (all when feasible). Correct observed defects before publication; never claim comprehensive visual approval from a partial review."
+            prompt += "\nFor professional artifacts produced in the computer, render actual pages or slides to images and call computer_review_render on representative pages (all when feasible). Correct observed defects before publication; never claim comprehensive visual approval from a partial review."
         from langchain.agents.middleware import wrap_model_call
         @wrap_model_call
         async def stop_denied_media_retries(request,handler):
@@ -517,7 +584,9 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             stop_repeating_agent,
             *([reject_unsupported_research] if allow_search else []),
             compact_duplicate_research(),
+            prioritize_authorized_tools(),
             *([bounded_inference_recovery()] if routing_middleware is None and os.getenv("DRAGONZPYDER_AGENT_USE_GATEWAY") == "1" else []),
+            *([bounded_tool_argument_recovery()] if os.getenv("DRAGONZPYDER_AGENT_USE_GATEWAY") == "1" else []),
             *computer_failure_guard,
             *([routing_middleware] if routing_middleware is not None else []),
             *interpreter,

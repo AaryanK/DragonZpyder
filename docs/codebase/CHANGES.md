@@ -1,5 +1,51 @@
 # Codebase change records
 
+## 2026-12-05 — Correct namespace admission test call sites
+
+- `api/tests/test_shared_artifacts_postgres.py`: Restore direct admission for the existing legacy-exposure migration test, which creates no queue ticket; require the live ticket in the FIFO test instead. The previous replacement targeted the wrong test, causing the real PostgreSQL CI failure. No production admission policy or verification gate is relaxed. Fresh CI required.
+
+## 2026-12-04 — Admission and capability selection hardening
+
+- `api/agent_platform/computer_admission.py`: Require an unexpired owned queue ticket on interactive FIFO admission; physical concurrency denial precedes optional slot-time quota evaluation so in-flight reservations can settle before retry.
+- `api/agent_platform/computer_run.py`: Bind interactive reserve call to its queue ticket.
+- `api/agent_platform/harness.py`: Rank already-authorized tools before each model call; retain every alternative and preserve stricter trusted output ceilings and parameter aliases.
+- `api/agent_platform/tool_relevance.py`: Stable deterministic ranking with reviewed native intent aliases; no permission expansion or tool removal. Existing MCP shortlist and lazy discovery remain intact.
+- `api/tests/test_native_harness_extensions.py`: Check ranking preserves every authorized alternative.
+- `api/tests/test_shared_artifacts_postgres.py`: Verify expired/removed ticket cannot be used for interactive reservation.
+
+Source tests pending. This is ranking, not universal lazy discovery; no production flags or monetary ceilings changed.
+
+
+## 2026-12-04 — Controlled namespace admission and token headroom
+
+- `api/agent_platform/computer_admission.py`: Add bounded namespace FIFO tickets (two pending per owner, 16 total); enforce queue order inside existing admission lock, charge no reservation while waiting, retain monetary exposure limits. Track namespace slot-seconds reserved and settled separately from USD; optional operator-configured daily owner/global slot limits default disabled. Confirmed release settles DB occupancy, unknown outcomes retain full reservation, historic rows remain unknown. Hot-path/maintenance reconciliation selects active namespace generation instead of deleted VM runner, with explicit legacy audit opt-in.
+- `api/agent_platform/computer_run.py`: Bounded namespace admission waiting (default 90s, max 120, within original run deadline), expiring tickets, scoped cleanup and reauthorization. No retry of dispatched code or unknown allocation outcomes.
+- `api/agent_platform/migrations/20261126_computer_admission.sql`: Add queue and nullable slot-accounting columns, preserving all historical rows; same additive startup schema.
+- `api/agent_platform/native_workflows.py`: Durable phases treat an earlier interactive queue ticket as capacity wait, using existing Hatchet wait mechanism.
+- `api/agent_platform/harness.py`: Use available configured output headroom for typed malformed or truncated tool responses; first tool-bearing call at most 2048 tokens and retry at the already-approved ceiling (max 4096). Existing gateway accounting remains authoritative. No increase to configured ceiling.
+- `api/tests/test_native_harness_extensions.py`: Validate namespace resource policy, capacity remains one.
+- `api/tests/test_shared_artifacts_postgres.py`: Real disposable DB tests for FIFO order, non-reserved wait, uncertainty retention and slot accounting.
+- `api/tests/test_first_party_agent_stream.py`: Test token headroom without exceeding configured cap.
+
+Slot-seconds measure ledger capacity occupancy, not CPU time or Railway billing; new reservations only, no invented historical telemetry. This is bounded interactive admission, not durable chat resumption, and does not increase service concurrency. Production settings unchanged; tests/live rollout pending.
+
+
+## 2026-12-04 — Controlled tool selection and malformed argument recovery
+
+- `api/agent_platform/gateway_protocol.py`: Reject invalid JSON, non-object, non-text, nonfinite and oversized tool arguments with a distinct response-only typed 502; preserve existing input rejection and tool allowlists. Record only bounded length/category metadata.
+- `api/main.py`: Return the typed pre-dispatch rejection; log fixed parse categories and sanitized requested/served model and reported provider labels (unknown when absent), lengths and token ceilings. Existing provider usage settlement stays before response validation.
+- `api/agent_platform/personal_bridge.py`: Classify typed malformed argument failures and preserve incomplete checkpoint evidence.
+- `api/agent_platform/first_party_chat.py`: Preserve explicit malformed-response termination reason.
+- `api/agent_platform/runtime.py`: Preserve explicit malformed-response termination reason.
+- `api/agent_platform/workspace_bridge.py`: Preserve explicit malformed-response termination reason.
+- `api/agent_platform/run_telemetry.py`: Recognize the typed incomplete outcome.
+- `api/agent_platform/harness.py`: Bound regeneration to two extra model invocations per graph, one per rejected turn. Preserve tool grants, metering, model routing and previously committed effects. Improve model-facing capability choice, real/virtual workspace guidance, and compact tool inputs; retain alternatives and update obsolete VM wording. No automatic arbitrary JSON repair.
+- `api/tests/test_agent_gateway_protocol.py`: Test malformed argument categories, typing and no payload leakage.
+- `api/tests/test_first_party_agent_stream.py`: Test bounded model-only regeneration and exhaustion.
+
+Source changes only; CI and live acceptance pending. No spend cap, provider/model allowlist or production configuration change in this commit.
+
+
 ## 2026-12-04 — Railway-native Computer service (qualification pending)
 
 The dedicated Railway Computer service uses Bubblewrap and Linux namespaces, not a host Docker socket, nested Docker daemon or per-task Railway Sandbox VM. The image build recipe is packaging only. It uses a single live session per service, an unprivileged PID-1 supervisor, private bounded tmpfs workspace, sanitized environment, read-only curated image paths, inherited offline syscall filter and independent watchdog/parent-death handling. Only bounded workspace snapshots cross the process boundary; no guest content is extracted on the controller filesystem. Railway's service CPU and memory limits bound aggregate resources; per-task cgroup delegation was not available in the live probe, so do not claim per-task cgroups or VM-equivalent isolation.

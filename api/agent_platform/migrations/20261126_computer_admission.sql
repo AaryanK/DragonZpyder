@@ -29,3 +29,14 @@ ALTER TABLE dz_computer_allocations
 -- Provider provenance survives migration and rollback. Never resolve old
 -- VM or container holds against an unrelated runtime/daemon generation.
 ALTER TABLE dz_computer_allocations ADD COLUMN IF NOT EXISTS runtime_backend text NOT NULL DEFAULT 'railway_vm';
+
+-- Namespace service capacity accounting (slot occupancy, never a USD invoice).
+ALTER TABLE dz_computer_allocations ADD COLUMN IF NOT EXISTS slot_seconds_reserved integer CHECK(slot_seconds_reserved BETWEEN 60 AND 1800), ADD COLUMN IF NOT EXISTS slot_seconds_settled bigint CHECK(slot_seconds_settled>=0);
+CREATE TABLE IF NOT EXISTS dz_computer_waiters (
+    run_id uuid PRIMARY KEY,
+    owner_id text NOT NULL,
+    runtime_backend text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    expires_at timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS dz_computer_waiters_backend_order ON dz_computer_waiters(runtime_backend,created_at,run_id);

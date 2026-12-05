@@ -168,7 +168,8 @@ async def run_workspace(
             reason = {"INFERENCE_PROVIDER_UNAVAILABLE":"inference_provider_unavailable",
                       "INFERENCE_LIMIT_REACHED":"inference_limit_reached",
                       "INFERENCE_OUTPUT_LIMIT_REACHED":"inference_output_limit_reached",
-                      "INFERENCE_TOOL_SELECTION_REJECTED":"inference_tool_selection_rejected"}.get(inference_failure_code(error))
+                      "INFERENCE_MALFORMED_TOOL_ARGUMENTS":"inference_malformed_tool_arguments",
+                           "INFERENCE_TOOL_SELECTION_REJECTED":"inference_tool_selection_rejected"}.get(inference_failure_code(error))
         if isinstance(error, TimeoutError):
             reason = "execution_deadline"
         if reason is None:
