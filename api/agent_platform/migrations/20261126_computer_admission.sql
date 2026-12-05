@@ -25,3 +25,7 @@ ALTER TABLE dz_computer_allocations
   ADD COLUMN IF NOT EXISTS warm_until timestamptz,
   ADD COLUMN IF NOT EXISTS warm_hard_expires_at timestamptz;
 
+
+-- Provider provenance survives migration and rollback. Never resolve old
+-- VM or container holds against an unrelated runtime/daemon generation.
+ALTER TABLE dz_computer_allocations ADD COLUMN IF NOT EXISTS runtime_backend text NOT NULL DEFAULT 'railway_vm';
