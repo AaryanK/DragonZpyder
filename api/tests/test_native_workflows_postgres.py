@@ -304,3 +304,45 @@ def test_capacity_waiter_claim_is_bounded_durable_and_exclusive():
             await admin.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
             await admin.close()
     asyncio.run(exercise())
+
+
+def test_restart_maintenance_leases_interrupted_and_due_goals_only():
+    """Exercise the real persisted restart-dispatch selection without paid work."""
+    from agent_platform.native_workflows import claim_capacity_waiters
+    dsn=os.environ.get("DRAGONZPYDER_BUDGET_TEST_DSN")
+    if not dsn:pytest.skip("PostgreSQL integration DSN required")
+    schema="dz_restart_workflow_"+uuid4().hex
+    @asynccontextmanager
+    async def factory():
+        db=await asyncpg.connect(dsn,server_settings={"search_path":schema})
+        try:yield db
+        finally:await db.close()
+    async def exercise():
+        admin=await asyncpg.connect(dsn)
+        try:
+            await admin.execute(f'CREATE SCHEMA "{schema}"')
+            async with factory() as db:
+                await db.execute((Path(__file__).resolve().parents[1]/"agent_platform/migrations/20261126_native_workflows.sql").read_text())
+                await db.execute("ALTER TABLE dz_native_workflows ADD COLUMN IF NOT EXISTS scheduled_wake_at timestamptz")
+                ids=[uuid4() for _ in range(7)]
+                cases=[("inflight",0,30,False,-30),("active",1,30,False,-30),
+                       ("active",0,30,False,-30),("active",0,30,False,30),
+                       ("inflight",0,1,False,-1),("uncertain",0,30,False,-30),
+                       ("active",0,30,True,-30)]
+                for gid,(state,seq,age,cancel,offset) in zip(ids,cases):
+                    await db.execute("""INSERT INTO dz_native_workflows
+                        (goal_id,owner_id,session_hash,request_id,conversation_id,plan,plan_sha256,ceiling_usd,state,
+                        next_sequence,updated_at,cancel_requested,scheduled_wake_at)
+                        VALUES($1,'owner-test','test-reference',$2,$3,'{}'::jsonb,$4,0.50,$5,
+                        $6,now()-make_interval(mins=>$7),$8,now()+make_interval(mins=>$9))""",
+                        gid,uuid4(),uuid4(),"0"*64,state,seq,age,cancel,offset)
+            first,second=await asyncio.gather(claim_capacity_waiters(factory),claim_capacity_waiters(factory))
+            assert set(first).isdisjoint(second)
+            assert set(first+second)=={str(x) for x in ids[:3]}
+            assert await claim_capacity_waiters(factory)==[]
+            async with factory() as db:
+                assert await db.fetchval("SELECT state FROM dz_native_workflows WHERE goal_id=$1",ids[0])=="inflight"
+        finally:
+            await admin.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+            await admin.close()
+    asyncio.run(exercise())
