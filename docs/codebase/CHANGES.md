@@ -1,5 +1,17 @@
 # Codebase change records
 
+## 2026-12-04 — Long-list scroll containment and audit correction
+
+- `web/frontend/src/workspace-center.css`: bound desktop modal grid tracks and mobile content heights; independent vertical Activity and Library scrolling, fixed header and scroll containment.
+- `web/frontend/src/design-tokens.css`: constrain workspace grid rows and provide independently scrollable chat history, with whole-sidebar overflow on very short viewports.
+- `web/frontend/tests/native-routing.spec.js`: exercise scroll overflow and pinned modal header with long native workflow and Library fixtures.
+- `web/frontend/src/workspace-controller.js`: prior increment binds returned artifacts to the originating transcript row while preserving session and selection boundaries.
+- `web/frontend/src/WorkspaceControls.jsx`: prior increment adds a Library navigation entry to the composer and preserves authorized account access.
+- `web/frontend/src/UiIcon.jsx`: prior increment provides a local globe glyph for response links rather than fetching external favicons.
+
+Navigation during execution is a separate unresolved architectural issue: clearConversationSelection and openConversation return early while sending, and the current singleton transcript and request completion mutate selected conversation state. Do not remove these guards without isolating execution state and testing cross-conversation result routing. Source changes only; this increment awaits CI and browser acceptance.
+
+
 ## 2026-12-04 — Frontend audit second increment (candidate)
 
 - `web/frontend/src/NativeMcpCenter.jsx`: central bounded, owner-scoped artifact readback shared by chat and Library, with optional SHA-256 verification, blob lifecycle, inert CSV/text tables and structured PDF/DOCX/XLSX/PPTX source display; unsupported binary documents remain download-only.

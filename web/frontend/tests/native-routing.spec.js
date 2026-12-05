@@ -559,3 +559,28 @@ test("conversation CSV preview reads owner-scoped bytes as a table",async({page}
   await expect(table.getByText("North, Inc.",{exact:true})).toBeVisible();
   await expect(table.getByText("42",{exact:true})).toBeVisible();
 });
+
+test("long native Activity and Library panels scroll inside a bounded modal",async({page})=>{
+  await page.setViewportSize({width:1050,height:540});
+  const id=i=>"00000000-0000-4000-8000-"+String(i).padStart(12,"0");
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{artifacts_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Scroll test"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
+  await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:Array.from({length:20},(_,i)=>({goal_id:id(i+1),objective:"Workflow "+i,state:"completed"}))}}));
+  await page.route("**/dz/v2/personal/files",r=>r.fulfill({json:{files:Array.from({length:20},(_,i)=>({id:id(i+30),filename:"file-"+i+".txt",size:80,direction:"generated"})),next_offset:null}}));
+  await page.goto("/app");
+  for(const name of ["Tasks & goals","Library"]){
+    await page.locator(".sidebar").getByRole("button",{name,exact:true}).click();
+    const panel=page.locator(".dz-center-body");
+    await expect(panel.locator(".dz-center-row").first()).toBeVisible();
+    await expect.poll(()=>panel.evaluate(el=>el.scrollHeight>el.clientHeight)).toBe(true);
+    await panel.evaluate(el=>el.scrollTop=el.scrollHeight);
+    await expect.poll(()=>panel.evaluate(el=>el.scrollTop)).toBeGreaterThan(0);
+    await expect(page.locator(".dz-center-top")).toBeInViewport();
+    await page.getByRole("button",{name:"Close capability center"}).click();
+  }
+});

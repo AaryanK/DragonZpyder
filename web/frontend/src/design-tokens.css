@@ -69,3 +69,11 @@ html[data-workspace-theme="light"]{--dz-shell-bg:#f7f5f2;--dz-shell-surface:#fff
 .dz-response-links summary{display:flex;align-items:center;gap:7px;width:max-content;cursor:pointer;border:1px solid var(--dz-shell-line);padding:6px 10px;border-radius:20px}
 .dz-response-links a{display:flex;align-items:center;gap:8px;padding:8px 0;overflow-wrap:anywhere}
 .dz-response-links a small{display:block;color:var(--dz-shell-muted)}
+
+/* Bound the outer grid and let chat history own its scroll independently. On short screens the whole sidebar can also scroll. */
+#app-shell{grid-template-rows:minmax(0,1fr)}
+#app-shell .sidebar{min-height:0;overflow-y:auto;overscroll-behavior-y:contain;scrollbar-width:thin;scrollbar-color:var(--dz-shell-muted) transparent}
+#app-shell .sidebar>*:not(.conversation-list){flex-shrink:0}
+#app-shell .conversation-list{min-height:min(120px,25dvh);align-content:start;scrollbar-gutter:stable;overscroll-behavior-y:contain}
+#app-shell .conversation-list .conversation-button{min-height:36px}
+#app-shell .sidebar-spacer{flex:0 0 8px}
