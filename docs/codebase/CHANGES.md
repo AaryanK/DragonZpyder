@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-12-05 — MCP receipt context for subsequent chat turns
+
+- `api/agent_platform/mcp_actions.py`: Project at most twelve ledger status messages with stable action IDs and fixed server-authored text; no provider content, arguments, answers or grants.
+- `api/agent_platform/first_party_chat.py`: Restore action status alongside workflow context in the existing authenticated chat turn and omit projected messages from raw history to avoid duplicate UI rows. Delegated voice authority path unchanged.
+- `api/tests/test_mcp_actions.py`: Verify stable IDs, bounded context and denial of implicit authorization or sensitive content.
+
+User-initiated continuation only. No autonomous inference, external replay, durable workflow resumption, new service or migration. CI pending.
+
 ## 2026-12-05 — Same-conversation MCP action status delivery
 
 - `api/agent_platform/mcp_actions.py`: Bounded authenticated owner receipt projection, encrypted conversation binding, no arguments or opaque state.
