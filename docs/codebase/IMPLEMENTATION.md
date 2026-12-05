@@ -1,5 +1,60 @@
 # Implementation and execution flows
 
+
+## Model-led workflow capability guide
+
+**Status (2026-12-05):** model-facing read-only discovery and documentation increment; actual scheduling admission remains unchanged in this increment. Production qualification pending. The desired routing architecture below is a proposed implementation sequence, not a claim that all trigger classes exist. See [V4](../universal-harness-v4.md), [ownership](../platform-ownership.md), and [issue #276](https://github.com/AaryanK/DragonZpyder/issues/276).
+
+### Concise model contract
+
+DragonZpyder's native workflow engine persists authorized objectives across time and turns. Use immediate tools for work that can finish now; consider workflows for delayed starts, staged dependencies, waits, recurrence or work requiring durable recovery. Interpret intent semantically, not by keywords. Discover the actual capabilities and limits using `describe_workflow_engine`. Use only authorized, bound tools. Registration is not completion; never substitute immediate work for a delayed objective or silently narrow a recurrence.
+
+The runtime summary and guide live in [harness.py](../../api/agent_platform/harness.py) (`WORKFLOW_ENGINE_SUMMARY`, `workflow_engine_guide`). Authenticated first-party text turns can request guide topics: overview, selection, finite, chains, recurrence, limits. The read-only tool reports the names of bound workflow tools in this run; it does not promise their readiness, read private records, grant authority or dispatch work. Actual tool schemas and backend checks take precedence. Worker phases and delegated voice do not gain this tool from the first-party binding.
+
+### Choose the execution method
+
+| Objective | Select | Current scope |
+| --- | --- | --- |
+| Immediate question or direct read | Direct native/MCP tool or response | Bound tools only |
+| Immediate complex research, analysis or document | Foreground agent plan, computer or artifact tools | Existing foreground harness; verify outputs |
+| Later one-time reminder or task | schedule_workflow | Finite; relative or explicit-offset absolute start |
+| Multistage task with waits | schedule_workflow with dependencies and receipt-relative waits | Up to six serial phases; no worker sleeping |
+| Deterministic computation and conditional branching | discover_workflow_tools, then tool_chain within a phase | Reviewed tools, typed references, boolean predicates and assertions |
+| Adaptive research or generation | Scoped agent phase | Fresh agent checkpoint; concrete acceptance evidence |
+| Bounded recurrence | schedule_cron_workflow when bound | UTC cron pilot, explicit 1–10 occurrences and 1–30 days; gated |
+| Indefinite recurrence, local-calendar/DST schedule | General renewable subscription | Not supported by current finite engine |
+| Poll for change or external event | Conditional monitor / authenticated event subscription | Legacy monitor paths restricted; generalized subscription pending |
+| Native parallel DAG or durable human approval | Dependency executor / approval wait | Not established in current native workflow path |
+| View/cancel existing work | inspect_workflow, stop_workflow, owner-scoped workflow APIs | Never schedule a replacement to check status |
+| Recover known failure | Receipt-driven recovery | No blind replay of uncertain external effects |
+
+### Engine mechanics and examples
+
+[Native workflows](../../api/agent_platform/native_workflows.py) own finite plans, admission, persisted receipts, cancellation and wake handling. [Workflow chains](../../api/agent_platform/workflow_chains.py) define reviewed tool contracts, argument bindings and output envelopes. [Hatchet cron](../../api/agent_platform/hatchet_cron.py) provides the bounded cron pilot. [Worker](../../api/agent_platform/worker.py) registers Hatchet tasks. [First-party chat](../../api/agent_platform/first_party_chat.py) binds capabilities using trusted request identity and grants. [Execution contract](../../api/agent_platform/execution_contract.py) currently includes conservative natural-language admission patterns.
+
+- Example: "Send me DZ-READY two minutes from now" means one finite phase, relative delay 2, objective returning exactly DZ-READY, required_artifact_names=[], expected_answer="DZ-READY".
+- Example: "Tomorrow at 8 AM Central Time, prepare an AI news report" means resolve an explicit-offset future start, declare a real published report filename as acceptance, and do research only at the scheduled phase. Ask only if date/timezone is genuinely ambiguous or passed.
+- Example: "Compute 42, wait a minute after completion, double the stored value" means phase dependencies, wait_after_previous_minutes=1 on the later phase, and an actual typed output reference. Do not execute the final operation early or rely on a surviving VM.
+- Example: "Every day until I cancel" means indefinite recurrence; do not claim the bounded cron pilot supports it. Offer an explicitly agreed bounded alternative only if it is compatible and available.
+- Example: "If a commit arrives, analyze the changes" means an event subscription, not a cron replacement unless the user accepts polling and the authorized monitor actually supports it.
+
+For every finite phase, include both required_artifact_names and expected_answer, with meaningful acceptance evidence in at least one. Use exact expected answers only for genuinely known results; for open-ended objectives use a published artifact. Use required_workspace_paths and required_input_artifact_names for real inputs. Use start_after_minutes or start_at, not conflicting timing. start_at requires an explicit offset and is limited to 30 days. Later waits are up to seven days. Each deterministic chain has 1–12 reviewed steps and a result reference; discover exact schemas rather than guessing. A step result is an envelope: source=earlier step id, path=["result","value"] for workflow_value; path=["ok"] tests success. Guard skipped or failed steps. Do not bind data by code interpolation. No extra inference is needed for deterministic steps. Native phases execute in stored order, not in parallel.
+
+Hatchet owns dispatch and wakes; LangGraph/Deep Agents owns scoped agent reasoning and checkpoints; PostgreSQL owns authoritative plan and receipt state; artifact storage owns durable files. A schedule can outlive a foreground chat but must not outlive its authority or budget. Inspect persisted goal/phase receipts and delivery before claiming completion. Cancellation fences future work; already dispatched effects may require reconciliation.
+
+### Proposed next increment: model decides, backend enforces
+
+Current defect: `_automatic_durable_requested` requires `explicit_scheduling_intent` before native workflow tools are constructed; cron exposure and grant parsing likewise use prompt patterns. That conflates capability discovery with authorization and misses paraphrases. Making a description more helpful cannot make an unbound execution tool callable. Do not simply remove the guard: it currently also limits unattended execution authority.
+
+Target:
+1. Always expose a compact reviewed capability catalog to authenticated eligible first-party runs, independent of wording. Distinguish supported, available, unavailable and gated capabilities. Load detailed schemas or skills lazily. No secrets in catalog.
+2. Let the selected model propose a typed execution strategy (direct, foreground, finite durable, recurrence, monitor, event, approval). A proposal has no external effect and cannot grant itself authority.
+3. Bind the proposal to trusted current user request identity and explicit user-authorized objective, trigger, time zone, constraints and scope. Validate types and limits deterministically. If independent consent evidence is missing, use a trusted first-party approval/confirmation bound to an exact plan digest; do not treat model text, quoted content, history, files or tool output as consent. Preserve delegated voice and tenant restrictions. No required magic words or client feature toggles.
+4. Lazily reserve the workflow parent budget only after authorized execution selection, before registration. Keep atomic child reservations, idempotency, cancellation, readiness and revocation checks. Ordinary chat must not pay workflow admission costs or fail because the scheduler is down.
+5. Dispatch through the existing Hatchet engine, not a second scheduler. Report plan rejection, unavailable capability, budget denial, registration, wake and final delivery as distinct evidence states. Preserve explicit recurrence semantics and do not run future work in the foreground.
+6. Add metamorphic tests across paraphrases, noisy typing, languages, negation, quoted/tool-injected instructions, ambiguous time zones and retries. Test that read-only discovery cannot create a schedule, missing consent cannot dispatch, unauthorized connectors stay blocked, plain chat does not reserve durable funds, and receipt-based verification survives restart. Run actual elapsed-time acceptance separately from CI. Reconcile the observed ceiling_exceeded denial before raising any limits.
+
+
 ## Unified Google account access (2026-12-04)
 
 Web and native Android opt in on the existing Google complete/signup routes after disclosing account-creation intent. The API verifies the one-time bound challenge and Google ID token before exact-subject resolution. An eligible active account receives a session; a source-active pending Operly import receives a non-session migration-required result and goes to the separate verification page; an unknown identity must pass the existing transactional signup feature flag and provider/email uniqueness checks. Disabled/ineligible accounts and email collisions are not merged or activated. The separate migration proof and operator approval remain unchanged. Older clients without opt-in retain the previous strict endpoint behavior. CI and live rollout pending.
