@@ -244,3 +244,27 @@ def test_unrelated_models_do_not_get_gpt_oss_reasoning_override():
     }, [other])
     assert "reasoning" not in parsed
     assert parsed["max_tokens"] == 768
+
+def test_tool_count_is_bounded_and_typed():
+    from agent_platform.gateway_protocol import MAX_AGENT_TOOLS, TOOL_COUNT_CODE
+    tools = [{"type":"function","function":{"name":f"tool_{i}","parameters":{"type":"object","properties":{}}}}
+             for i in range(MAX_AGENT_TOOLS + 1)]
+    body = {"model":MODEL,"messages":[{"role":"user","content":"test"}]}
+    assert len(validate_agent_body({**body,"tools":tools[:-1]},[MODEL])["tools"]) == MAX_AGENT_TOOLS
+    for invalid in (tools, [], "not a tool list"):
+        with pytest.raises(AgentProtocolError) as caught:
+            validate_agent_body({**body,"tools":invalid},[MODEL])
+        assert caught.value.status == 400
+        assert caught.value.code == TOOL_COUNT_CODE
+
+
+def test_only_typed_gateway_shape_rejections_are_classified():
+    import httpx
+    from openai import BadRequestError
+    from agent_platform.gateway_protocol import TOOL_COUNT_CODE
+    from agent_platform.personal_bridge import inference_failure_code
+    response = httpx.Response(400, request=httpx.Request("POST","https://gateway.example.org"))
+    typed = BadRequestError("rejected",response=response,body={"error":{"type":"dragonzpyder_inference_error","code":TOOL_COUNT_CODE}})
+    generic = BadRequestError("Invalid tool count",response=response,body={"error":{"message":"Invalid tool count"}})
+    assert inference_failure_code(typed) == "INFERENCE_REQUEST_REJECTED"
+    assert inference_failure_code(generic) is None

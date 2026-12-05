@@ -345,7 +345,7 @@ async def cancel_subscription(subscription_id:UUID,request:Request):
     return public(row) if row else {"state":"not_cancellable"}
 
 
-def tools(*,owner,session_hash,conversation_id,request_id,message):
+def tools(*,owner,session_hash,conversation_id,request_id,message,claim=None):
     from langchain_core.tools import tool,ToolException
 
     @tool
@@ -363,6 +363,8 @@ def tools(*,owner,session_hash,conversation_id,request_id,message):
         Drafts expire in one hour.
         """
         try:
+            if claim is not None:
+                claim("event")
             plan=native.WorkflowPlan(objective=objective,phases=phases,conversation_id=conversation_id,request_id=request_id)
             return await create_draft(owner=owner,session_hash=session_hash,plan=plan,event_type=event_type,
                                       filters=[f.model_dump() for f in filters],include_event_file=include_event_file)
@@ -377,6 +379,8 @@ def tools(*,owner,session_hash,conversation_id,request_id,message):
         async def confirm_event_workflow()->dict:
             """Activate only the specific persisted event draft explicitly confirmed in this user turn."""
             try:
+                if claim is not None:
+                    claim("event")
                 return await confirm(owner=owner,session_hash=session_hash,subscription_id=cid)
             except Exception:
                 raise ToolException("Event confirmation unavailable; inspect persisted state") from None

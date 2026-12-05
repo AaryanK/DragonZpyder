@@ -106,6 +106,13 @@ def inference_failure_code(error: Exception) -> str | None:
             status = getattr(current, "status_code", None)
             if status == 429:
                 return "INFERENCE_LIMIT_REACHED"
+            if status in (400, 403, 413):
+                from .gateway_protocol import REQUEST_SHAPE_CODE, TOOL_COUNT_CODE
+                body = getattr(current, "body", None)
+                detail = body.get("error", body) if isinstance(body, dict) else None
+                if (isinstance(detail, dict) and detail.get("type") == "dragonzpyder_inference_error"
+                        and detail.get("code") in (REQUEST_SHAPE_CODE, TOOL_COUNT_CODE)):
+                    return "INFERENCE_REQUEST_REJECTED"
             if status == 502:
                 # Require the typed internal gateway envelope, never prose.
                 from .gateway_protocol import OUTPUT_LIMIT_CODE, TOOL_SELECTION_CODE

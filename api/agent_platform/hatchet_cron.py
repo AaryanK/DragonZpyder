@@ -282,26 +282,41 @@ async def stop_cron(cron_id:UUID,request:Request):
     return await cancel(await native._owner(request,changing=True),cron_id)
 
 
-def tools(*,owner,session_hash,conversation_id,request_id,grant):
+def tools(*,owner,session_hash,conversation_id,request_id,grant,prepare_draft=None,claim=None):
     from langchain_core.tools import tool,ToolException
 
     @tool
     async def schedule_cron_workflow(objective:str, phases:list[native.DispatchPhase],
                                      expression_utc:str,max_runs:int,days:int)->dict:
-        """Create a native Hatchet recurring cron in UTC, only on explicit user request.
-        Confirm UTC cadence (including DST limitations), max_runs 1-10 and days 1-30
-        with the user first. Never convert an indefinite request silently.
+        """Propose or create a native Hatchet recurring cron in UTC on explicit user request.
+        Use the exact UTC cadence (including DST limitations), max_runs 1-10 and days 1-30.
+        If existing explicit authority is absent, the backend creates an inert draft for
+        exact user confirmation. Never convert an indefinite request silently.
         Scope: native read-only work, no private connectors, computer or attached files.
         Each phase must declare exact output filenames or an exact expected answer.
         """
-        if grant is None or (max_runs,days)!=grant:
+        direct=grant is not None and (max_runs,days)==grant
+        if not direct and prepare_draft is None:
             raise ToolException("Explicit matching run count and duration required")
         try:
+            require_ready()
+            await native.verify_authority(owner,session_hash)
+            expression=expression_envelope(expression_utc)
+            if type(max_runs) is not int or type(days) is not int or not 1<=max_runs<=MAX_RUNS or not 1<=days<=MAX_DAYS:
+                raise ValueError("Cron grant bounds exceeded")
             plan=native.WorkflowPlan(objective=objective,phases=phases,conversation_id=conversation_id,request_id=request_id)
+            native.require_acceptance(plan)
+            native.validate_plan(plan)
+            if claim is not None:
+                claim("cron")
+            if not direct:
+                return await prepare_draft("cron",plan,cron={"expression_utc":expression,"max_runs":max_runs,"days":days})
             return await create(owner=owner,session_hash=session_hash,plan=plan,
-                                expression=expression_utc,max_runs=max_runs,days=days)
+                                expression=expression,max_runs=max_runs,days=days)
+        except ToolException:
+            raise
         except Exception:
-            raise ToolException("Cron registration unavailable; inspect persisted state before retrying") from None
+            raise ToolException("Cron registration or proposal unavailable; inspect persisted state before retrying") from None
 
     @tool
     async def inspect_cron_workflow(cron_id:str)->dict:
@@ -313,4 +328,4 @@ def tools(*,owner,session_hash,conversation_id,request_id,grant):
 
     for t in (schedule_cron_workflow,inspect_cron_workflow):
         t.handle_tool_error=True
-    return [schedule_cron_workflow,inspect_cron_workflow] if grant is not None else [inspect_cron_workflow]
+    return [schedule_cron_workflow,inspect_cron_workflow] if grant is not None or prepare_draft is not None else [inspect_cron_workflow]

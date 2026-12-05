@@ -21,7 +21,8 @@ from fastapi.responses import JSONResponse
 from observability import setup_telemetry, shutdown_telemetry, inference_span, span_trace_id
 from usage_ledger import ledger, token_usage
 from provider_gateway import provider_request
-from agent_platform.gateway_protocol import validate_agent_body, validate_agent_response, AgentProtocolError
+from agent_platform.gateway_protocol import (validate_agent_body, validate_agent_response, AgentProtocolError,
+                                            MAX_AGENT_TOOLS, REQUEST_SHAPE_CODE)
 from agent_platform.router import router as agent_router
 from identity.router import router as identity_public_keys_router
 from identity.http_bridge import router as identity_http_bridge_router
@@ -804,8 +805,12 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
                                 for item in decoded.get("messages", [])[:20]
                                 if isinstance(item, dict)
                             ] if isinstance(decoded, dict) and isinstance(decoded.get("messages"), list) else []
-                            log.warning("Agent request shape rejection reason=%s shapes=%s", error.message, shapes)
-                            raise GatewayError(error.status, error.message) from None
+                            raw_tools = decoded.get("tools") if isinstance(decoded, dict) else None
+                            tool_count = len(raw_tools) if isinstance(raw_tools, list) else None
+                            code = error.code or REQUEST_SHAPE_CODE
+                            log.warning("Agent request shape rejection category=%s reason=%s tool_count=%s tool_limit=%d shapes=%s",
+                                        code, error.message, tool_count, MAX_AGENT_TOOLS, shapes)
+                            raise GatewayError(error.status, error.message, code=code) from None
                     else:
                         body = valid_body(decoded)
                         if personal_protocol:

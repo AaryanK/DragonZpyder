@@ -473,9 +473,18 @@ async def schedule(*,owner,session_hash,plan,http,origin_budget=None):
                  ceiling_usd,state) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,$8,'preparing')""",
                 goal_id,owner,session_hash,plan.request_id,plan.conversation_id,
                 json.dumps(frozen),plan_digest(frozen),amount(ceiling))
-    try:
-        if origin_budget is None:
+    # A known budget rejection occurs BEFORE any Hatchet dispatch. Do not
+    # classify it as an uncertain scheduler effect, or retry this request.
+    if origin_budget is None:
+        try:
             await create_budget(goal_id,ceiling,http)
+        except Exception as exc:
+            code=exc.code if isinstance(exc,WorkflowBudgetAdmissionDenied) else "workflow_budget_unconfirmed"
+            async with _conversation_db() as db:
+                await db.execute("""UPDATE dz_native_workflows SET state='blocked',blocked_reason=$2,updated_at=now()
+                    WHERE goal_id=$1 AND state='preparing'""",goal_id,code)
+            raise WorkflowAdmissionRejected(503,code,"Workflow budget was not admitted; no Hatchet dispatch attempted") from None
+    try:
         from hatchet_sdk import Hatchet
         task=make_native_workflow_task(Hatchet())
         scheduled_at=requested_start or datetime.now(timezone.utc)+timedelta(minutes=plan.start_after_minutes)
@@ -615,7 +624,14 @@ async def resume(goal_id:UUID,request:Request):
 
 
 def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
-                          attachment_ids,mcp_connection_ids,allow_computer,http,origin_budget=None):
+                          attachment_ids,mcp_connection_ids,allow_computer,http,origin_budget=None,
+                          dispatch_allowed=True,prepare_draft=None,claim=None,
+                          cancel_allowed=None,draft_computer=False):
+    """Bind candidate tools; discovery is not permission to dispatch.
+
+    First-party model-led turns supply a trusted consent decision and an inert
+    draft callback. Older explicitly scoped internal callers keep their contract.
+    """
     from langchain_core.tools import tool,ToolException
     from pydantic import ValidationError
     schedule_lock=asyncio.Lock()
@@ -623,8 +639,12 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
     dispatch_closed=False
 
     @tool
-    async def schedule_workflow(objective:str,phases:list[DispatchPhase],runtime:ToolRuntime,start_after_minutes:int=1,start_at:datetime|None=None)->dict:
-        """Schedule an explicitly requested finite workflow of up to six natural-language phases.
+    async def schedule_workflow(objective:str,phases:list[DispatchPhase],runtime:ToolRuntime,start_after_minutes:int=1,start_at:datetime|None=None,use_computer:bool=False)->dict:
+        """Propose or schedule an explicitly requested finite workflow of up to six phases.
+        Use the real workflow tool for later starts or durable dependencies, not a foreground timer.
+        The backend may return a reviewable draft requiring exact user confirmation before dispatch.
+        Set use_computer only if a future phase needs isolated computation; this does not grant it.
+        Never interpret an approval-required result as a registered schedule.
         Each phase has id, objective and earlier dependencies. Scheduling is not completion.
         Use start_after_minutes for relative starts, or start_at with an explicit UTC offset for a one-shot calendar time within 30 days (leave start_after_minutes at its default). For later phases only, wait_after_previous_minutes persists a delay of up to seven days from the preceding committed receipt; it does not occupy a worker while waiting. Never guess the user timezone.
         Omit tool_chain for a fresh scoped agent instance. For deterministic work, call
@@ -660,6 +680,32 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
             try:
                 require_gate()
                 await verify_authority(owner,session_hash)
+                direct = dispatch_allowed and (not use_computer or allow_computer)
+                if not direct:
+                    if prepare_draft is None:
+                        raise WorkflowAdmissionRejected(403,"workflow_confirmation_required","Explicit workflow authority required")
+                    if use_computer and not (allow_computer or draft_computer):
+                        raise WorkflowAdmissionRejected(403,"workflow_computer_unavailable","Future isolated compute unavailable")
+                    stage="plan_validation"
+                    draft=WorkflowPlan(objective=objective,phases=[WorkflowPhase.model_validate(p.model_dump()) for p in phases],
+                        start_after_minutes=start_after_minutes,start_at=start_at,
+                        conversation_id=conversation_id,request_id=request_id,
+                        attachment_ids=attachment_ids,mcp_connection_ids=mcp_connection_ids,
+                        allow_computer=bool(use_computer or allow_computer))
+                    require_acceptance(draft)
+                    validate_plan(draft)
+                    # No workspace snapshot or artifact publication is performed
+                    # for an unapproved proposal. Confirmed drafts may use only
+                    # explicitly selected attachments and declared dependencies.
+                    if any(p.required_workspace_paths for p in draft.phases):
+                        raise WorkflowPlanRejected("draft_virtual_workspace_unsupported")
+                    if claim is not None:
+                        claim("finite")
+                    result=await prepare_draft("finite",draft)
+                    dispatch_closed=True
+                    return result
+                if claim is not None:
+                    claim("finite")
                 stage="workspace_snapshot"
                 async with _conversation_db() as db:
                     await _require_conversation(db,user=owner,conversation_id=conversation_id)
@@ -723,7 +769,12 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
     @tool
     async def stop_workflow(goal_id:str)->dict:
         """Request cancellation of an owned workflow. Already dispatched operations may need reconciliation."""
-        try:return await cancel_workflow(owner,UUID(goal_id))
+        try:
+            parsed=UUID(goal_id)
+            if cancel_allowed is not None and not cancel_allowed(parsed):
+                return {"status":"approval_required","state":"not_cancelled",
+                        "message":"To cancel this exact workflow, send: cancel workflow "+str(parsed)}
+            return await cancel_workflow(owner,parsed)
         except Exception:raise ToolException("Workflow cancellation unavailable") from None
 
     for t in (schedule_workflow,inspect_workflow,stop_workflow):t.handle_tool_error=True

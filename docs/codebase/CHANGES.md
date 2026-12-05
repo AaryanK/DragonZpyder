@@ -1,5 +1,34 @@
 # Codebase change records
 
+## 2026-12-05 — Gateway tool ceiling and reconciled workflow controls
+
+- `api/agent_platform/gateway_protocol.py`: Share the existing 40-tool ceiling with the harness and provide a typed rejection for invalid tool counts before provider inference.
+- `api/agent_platform/hatchet_library_events.py`: Accept a trusted workflow-type claim callback for draft preparation and exact confirmation; preserve owner-scoped event grants and one-shot dispatch.
+- `api/agent_platform/personal_bridge.py`: Recognize typed internal gateway request-shape rejection separately from provider outages and unclassified SDK errors.
+- `api/agent_platform/runtime.py`: Recover current-turn checkpoint evidence for definite pre-inference rejection without replay; preserve uncertainty when prior tool execution may have occurred.
+- `api/main.py`: Propagate typed request-shape errors and log tool count, limit and rejection category without logging private arguments or prompts.
+- `api/tests/test_agent_gateway_protocol.py`: Exercise the shared ceiling, invalid tool-count envelopes and typed rejection classification.
+- `api/tests/test_first_party_request_ledger.py`: Cover native workflow draft validation, confirmation and current request identity, including non-dispatching proposal paths.
+- `api/tests/test_harness_v2.py`: Exercise per-run capability selection, bounded schema exposure, selection replacement and rejection evidence with prior tool receipts.
+- `api/tests/test_hatchet_library_events.py`: Verify event tools honor the shared workflow claim and classify event drafts as approval-required rather than active.
+- `api/agent_platform/harness.py`: Measure core schema capacity before optional selection and preserve directly visible exact confirmation tools for both workflow families.
+- `api/agent_platform/first_party_chat.py`: Reconcile finite, cron and event candidates, mutually exclusive workflow claims, persisted receipts and chat-completion event exclusions.
+- `api/agent_platform/tool_outcomes.py`: Recognize event drafts and confirmations as native controls without bypassing approval or uncertainty guards.
+
+Reconciled with develop at `b6808503`. No production flags, permissions or ceilings changed. Live recurring execution remains unverified.
+
+## 2026-12-05 — Model-selected capabilities and workflow admission
+
+- `api/agent_platform/harness.py`: compact workflow summary, detailed `describe_workflow_engine`, and `select_capabilities` for first-party text root runs. Per-run middleware reveals model-chosen authorized families or individual schemas, intersecting current tool bindings; no permission widening, no cross-run selection, no changes to worker/voice/specialist grants.
+- `api/agent_platform/first_party_chat.py`: construct workflow candidates independently of natural-language regex and legacy allow_durable flag; ordinary automatic chat no longer reserves a workflow parent budget before the model chooses a tool. Existing patterns retained only for compatibility direct-dispatch consent. Persist bounded validated proposals in the existing owner-scoped completed chat request ledger; exact current-user confirmation, conversation/expiry/digest/live authority checks, original request identity and canonical receipt reporting. Scope/identity cannot be model-supplied on confirmation. No new scheduler or database table.
+- `api/agent_platform/native_workflows.py`: finite tool can prepare an inert proposal when direct dispatch is not authorized; no snapshot or dispatch before approval. Preserve old explicitly scoped callers; optional future computer scope only from trusted binding and approval. Require exact cancellation command for first-party candidate. Reserve parent budget at registration after validated plan; budget rejection before Hatchet dispatch persists blocked state.
+- `api/agent_platform/hatchet_cron.py`: ready bounded cron tool remains a candidate without matching phrase grant; matching explicit consent can register directly, otherwise prepare an inert exact proposal. Preserve caps, UTC expression envelope and restricted scope.
+- `api/agent_platform/tool_outcomes.py`: classify cron and confirmation uncertainty/approval as native control outcomes.
+- `api/tests/test_harness_v2.py` and `api/tests/test_first_party_request_ledger.py`: regression coverage for catalog, family/exact-name selection, run isolation, missing scheduler, unchanged ledger fingerprint, proposal scope/digest/expiry, exact confirmation syntax, finite and cron proposal paths without budget or dispatch.
+- `docs/codebase/IMPLEMENTATION.md`, `CODEBASE.md`, `api/agent_platform/CODE_MAP.md`: current architecture, capability guide and navigation. No new tracked paths.
+
+Review-branch implementation only. CI/live qualification pending; event integration and end-to-end scheduled execution acceptance not claimed. Do not enable production flags or increase caps.
+
 The follow-up adds modern SDK exact, operator-reviewed resource URI and argument-free prompt grants via the same encrypted OAuth account manager. Interactive selected accounts may discover/read these with separate `discover_mcp_context` and `read_mcp_context` tools, using existing per-run quotas and live reauthorization; no wildcard URI, provider-directed network fetch, prompt execution, scheduled context access, or implicit tool authority. Only bounded text results are accepted and remote prompt roles discarded. Legacy/Operly tool paths unchanged. The synthetic SDK test now uses an explicit localhost Host allowlist with rebinding protection retained. CI/live qualification pending.
 
 ## 2026-12-05 — Provider-neutral MCP host compatibility foundation

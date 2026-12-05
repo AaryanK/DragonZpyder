@@ -332,3 +332,146 @@ def test_parallel_guard_cannot_be_bypassed_by_a_budget_claim_env(monkeypatch):
             service_id="staging", thread_id="claimed-budget",
             tracks=[{"id": "a", "prompt": "a"}, {"id": "b", "prompt": "b"}],
         ))
+
+
+def test_workflow_engine_guide_reports_only_bound_names_and_never_grants():
+    import asyncio
+    from types import SimpleNamespace
+    from agent_platform.harness import workflow_engine_guide
+
+    async def run():
+        guide = workflow_engine_guide([])
+        report = await guide.ainvoke({"topic": "recurrence"})
+        assert report["bound_workflow_tools"] == []
+        assert "indefinite" in report["guidance"]
+        assert "not permission" in report["availability_note"]
+        assert "describe_workflow_engine" in report["summary"]
+        guide = workflow_engine_guide([
+            SimpleNamespace(name="schedule_workflow"),
+            SimpleNamespace(name="inspect_workflow"),
+            SimpleNamespace(name="unrelated_private_tool"),
+        ])
+        report = await guide.ainvoke({"topic": "chains"})
+        assert report["bound_workflow_tools"] == ["inspect_workflow", "schedule_workflow"]
+        assert "discover_workflow_tools" in report["guidance"]
+        assert report["engineering_documentation"].endswith("#model-led-workflow-capability-guide")
+        report = await guide.ainvoke({"topic": "unknown"})
+        assert report["topic"] == "overview"
+    asyncio.run(run())
+
+
+def test_authenticated_text_harness_exposes_guide_without_schedule_tools(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from agent_platform import harness
+
+    capture = Mock(return_value=object())
+    monkeypatch.setattr(harness, "create_deep_agent", capture)
+    product = [SimpleNamespace(name="user_context_get"), SimpleNamespace(name="user_chats_search")]
+    harness.build_frontier_agent(object(), object(), product_tools=product)
+    tools = {t.name for t in capture.call_args.kwargs["tools"]}
+    assert "describe_workflow_engine" in tools
+    assert "select_capabilities" in tools
+    assert "schedule_workflow" not in tools
+    assert "schedule_cron_workflow" not in tools
+    assert "describe_workflow_engine" in capture.call_args.kwargs["system_prompt"]
+
+    harness.build_frontier_agent(object(), object())
+    assert "describe_workflow_engine" not in {t.name for t in capture.call_args.kwargs["tools"]}
+    harness.build_frontier_agent(object(), object(), product_tools=product, interaction_modality="voice")
+    assert "describe_workflow_engine" not in {t.name for t in capture.call_args.kwargs["tools"]}
+
+
+def test_model_selected_capabilities_expose_only_authorized_candidates():
+    import asyncio
+    from types import SimpleNamespace
+    from agent_platform.harness import model_capability_selector
+
+    async def run():
+        finite=SimpleNamespace(name="schedule_workflow")
+        cron=SimpleNamespace(name="schedule_cron_workflow")
+        python=SimpleNamespace(name="computer_python")
+        core=SimpleNamespace(name="web_search")
+        select,middleware,catalog=model_capability_selector({
+            "workflows":[finite,cron],"computer":[python],"external_apps":[]})
+        assert "workflows" in catalog and "external_apps" not in catalog
+        async def handler(request):
+            return [t.name for t in request.tools]
+        class Request:
+            def __init__(self,tools):
+                self.tools=tools
+            def override(self,**changes):
+                return Request(changes.get("tools",self.tools))
+        request=Request([finite,cron,python,core,select])
+        assert await middleware.awrap_model_call(request,handler)==["web_search","select_capabilities"]
+        rejected=await select.ainvoke({"families":["external_apps","workflows"]})
+        assert rejected["status"]=="failed"
+        assert await middleware.awrap_model_call(request,handler)==["web_search","select_capabilities"]
+        chosen=await select.ainvoke({"families":["workflows"]})
+        assert chosen["selected_families"]==["workflows"]
+        assert await middleware.awrap_model_call(request,handler)==[
+            "schedule_workflow","schedule_cron_workflow","web_search","select_capabilities"]
+        catalog_result=await select.ainvoke({})
+        assert catalog_result["candidate_tools"]["computer"]==["computer_python"]
+        await select.ainvoke({"tool_names":["computer_python"],"replace":True})
+        assert await middleware.awrap_model_call(request,handler)==[
+            "computer_python","web_search","select_capabilities"]
+        await select.ainvoke({"families":["workflows"]})
+        assert "computer_python" in await middleware.awrap_model_call(request,handler)
+        # A tool removed by a trusted guard must never be reintroduced.
+        assert "computer_python" not in await middleware.awrap_model_call(
+            Request([finite,cron,core,select]),handler)
+        # New run has no retained model selection.
+        new_select,new_middleware,_=model_capability_selector({"workflows":[finite]})
+        assert await new_middleware.awrap_model_call(Request([finite,core,new_select]),handler)==[
+            "web_search","select_capabilities"]
+    asyncio.run(run())
+
+def test_capability_selection_respects_combined_gateway_ceiling():
+    import asyncio
+    from types import SimpleNamespace
+    from agent_platform.gateway_protocol import MAX_AGENT_TOOLS, AgentProtocolError
+    from agent_platform.harness import model_capability_selector
+
+    class Request:
+        def __init__(self,tools):
+            self.tools=tools
+        def override(self,**changes):
+            return Request(changes.get("tools",self.tools))
+
+    async def handler(request):
+        return [t.name for t in request.tools]
+
+    async def run():
+        optional=[SimpleNamespace(name=f"optional_{i}") for i in range(55)]
+        core=[SimpleNamespace(name=f"core_{i}") for i in range(12)]
+        select, middleware, _ = model_capability_selector({"external_apps":optional})
+        request=Request(core+optional+[select])
+        initial=await middleware.awrap_model_call(request,handler)
+        assert len(initial)==13
+        refused=await select.ainvoke({"families":["external_apps"]})
+        assert refused["status"]=="failed" and refused["optional_slots"]==MAX_AGENT_TOOLS-13
+        assert await middleware.awrap_model_call(request,handler)==initial
+        names=[t.name for t in optional[:MAX_AGENT_TOOLS-13]]
+        accepted=await select.ainvoke({"tool_names":names,"replace":True})
+        assert accepted["selected_tools"]==sorted(names)
+        assert len(await middleware.awrap_model_call(request,handler))==MAX_AGENT_TOOLS
+        larger=Request(request.tools+[SimpleNamespace(name="extra_core")])
+        assert len(await middleware.awrap_model_call(larger,handler))==14
+        import pytest
+        with pytest.raises(AgentProtocolError):
+            await middleware.awrap_model_call(Request([SimpleNamespace(name=f"c{i}") for i in range(MAX_AGENT_TOOLS+1)]),handler)
+    asyncio.run(run())
+
+
+def test_request_rejection_keeps_prior_tool_evidence_distinct():
+    from langchain_core.messages import HumanMessage, AIMessage, ToolMessage
+    from agent_platform.runtime import summarize_checkpoint_evidence
+    human=HumanMessage(content="schedule a workflow")
+    reason="inference_request_rejected"
+    clean=summarize_checkpoint_evidence({"messages":[human]},termination_reason=reason)
+    assert clean["pre_dispatch_rejected"] and clean["status"]=="incomplete"
+    previous=summarize_checkpoint_evidence({"messages":[human,AIMessage(content="",tool_calls=[{"name":"schedule_workflow","args":{},"id":"prior"}]),ToolMessage(content="receipt",name="schedule_workflow",tool_call_id="prior")]},termination_reason=reason)
+    assert not previous["pre_dispatch_rejected"]
+    assert previous["status"]=="incomplete"
+    assert not summarize_checkpoint_evidence(None,termination_reason=reason)["pre_dispatch_rejected"]

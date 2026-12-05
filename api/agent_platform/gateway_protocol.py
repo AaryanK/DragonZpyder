@@ -13,6 +13,9 @@ from typing import Any
 
 OUTPUT_LIMIT_CODE = "agent_output_limit_reached"
 TOOL_SELECTION_CODE = "agent_tool_selection_rejected"
+REQUEST_SHAPE_CODE = "agent_request_shape_rejected"
+TOOL_COUNT_CODE = "agent_tool_count_rejected"
+MAX_AGENT_TOOLS = 40
 
 
 class AgentProtocolError(ValueError):
@@ -76,8 +79,8 @@ def _tool_call(value: Any) -> dict:
 def _tools(value: Any) -> list:
     # Deep Agents adds virtual filesystem/delegation tools alongside up to 20
     # independently scoped Personal MCP tools. Preserve a strict finite cap.
-    if not isinstance(value, list) or not 1 <= len(value) <= 40:
-        _reject("Invalid tool count")
+    if not isinstance(value, list) or not 1 <= len(value) <= MAX_AGENT_TOOLS:
+        raise AgentProtocolError(400, "Invalid tool count", code=TOOL_COUNT_CODE)
     out = []
     seen = set()
     for tool in value:

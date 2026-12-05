@@ -198,3 +198,33 @@ def test_discovery_is_not_activation_authority():
     confirmed={t.name for t in event.tools(**kwargs,message="confirm event workflow "+str(sid))}
     assert normal=={"discover_events","prepare_event_workflow"}
     assert confirmed=={"discover_events","confirm_event_workflow"}
+
+def test_event_tool_respects_shared_workflow_claim(monkeypatch):
+    from langchain_core.tools import ToolException
+    draft=AsyncMock()
+    confirm=AsyncMock()
+    monkeypatch.setattr(event,"create_draft",draft)
+    monkeypatch.setattr(event,"confirm",confirm)
+    calls=[]
+    def deny(kind):
+        calls.append(kind)
+        raise ToolException("Another workflow type already claimed")
+    kwargs={"owner":"owner-a","session_hash":"session","conversation_id":uuid4(),"request_id":uuid4(),"claim":deny}
+    async def run():
+        tools={t.name:t for t in event.tools(**kwargs,message="When I upload a file, say hello")}
+        await tools["prepare_event_workflow"].ainvoke({"event_type":"library.file.uploaded","filters":[],
+            "objective":"Say hello","phases":[{"id":"ack","objective":"Say hello","expected_answer":"hello"}]})
+        tools={t.name:t for t in event.tools(**kwargs,message="confirm event workflow "+str(uuid4()))}
+        await tools["confirm_event_workflow"].ainvoke({})
+    asyncio.run(run())
+    assert calls==["event","event"]
+    draft.assert_not_awaited()
+    confirm.assert_not_awaited()
+
+
+def test_event_draft_is_approval_not_activation():
+    from langchain_core.messages import ToolMessage
+    from agent_platform.tool_outcomes import tool_outcome,unresolved_external_control
+    msg=ToolMessage(name="prepare_event_workflow",tool_call_id="draft",content='{"state":"draft"}')
+    assert tool_outcome(msg)=="approval_required"
+    assert unresolved_external_control([msg])=="external_approval_required"

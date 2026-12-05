@@ -20,6 +20,203 @@ from .scientific_oracles import check_quadratic_gradient_step, check_trilinear_i
 VIRTUAL_TOOLS = ("ls", "read_file", "write_file", "edit_file", "glob", "grep")
 
 
+
+# Stable model-facing guidance. This is documentation, never a capability grant.
+WORKFLOW_ENGINE_SUMMARY = (
+    "DragonZpyder's native workflow engine persists authorized objectives across time and turns. "
+    "Use immediate tools for work that can finish now; consider durable workflows for later starts, "
+    "staged dependencies, waits, repeat schedules, or resumable execution. Interpret the user's "
+    "meaning rather than requiring particular keywords. Discover the actual workflow capabilities "
+    "and limitations with describe_workflow_engine. Use only bound tools and explicit user authority; "
+    "never convert future or recurring work into immediate or one-time execution without consent. "
+    "A persisted registration receipt is not an execution or delivery receipt."
+)
+
+_WORKFLOW_GUIDE = {
+    "overview": (
+        "Hatchet dispatches and wakes jobs, LangGraph/Deep Agents executes scoped agent phases, "
+        "PostgreSQL persists plans, receipts, and authority references, and artifact storage carries "
+        "files across phases. DragonZpyder owns native scheduling independently of Operly. "
+        "Immediate multi-tool work can stay in the foreground. For durable work, select the "
+        "appropriate bound workflow capability; the engine validates scope, timing and budgets."
+    ),
+    "finite": (
+        "schedule_workflow supports a finite plan of up to six serial phases. Use start_after_minutes "
+        "for a relative start or start_at with an explicit offset within 30 days. Later phases can "
+        "wait_after_previous_minutes (up to seven days) from the committed earlier receipt. "
+        "Each phase declares id, objective, earlier dependencies, required_artifact_names and "
+        "expected_answer; one acceptance field must be meaningful. For open-ended work use a "
+        "real published artifact, not an invented exact answer. Independent phases are still serial. "
+        "No nested schedules, external mutations or unattended media. Use inspect_workflow "
+        "for persisted evidence and stop_workflow for cancellation."
+    ),
+    "chains": (
+        "For deterministic phases, call discover_workflow_tools when bound for exact reviewed "
+        "schemas and output contracts. Use tool_chain steps and a result reference; bind previous "
+        "outputs as data via source and path. Step envelopes contain ok and result, so a "
+        "workflow_value result is at [\"result\",\"value\"]. Boolean when conditions and reviewed "
+        "on_error=continue are supported; do not infer permission to retry uncertain effects. "
+        "Fresh scoped agent phases suit research, generation and adaptation. Persist artifacts "
+        "or declared dependency outputs, not implicit chat memory or a live VM."
+    ),
+    "recurrence": (
+        "schedule_cron_workflow is a gated bounded UTC cron pilot, not general recurrence. "
+        "Requires explicit matching limits of 1–10 occurrences over 1–30 days, five-field "
+        "numeric UTC cron, and current session authority. No private connectors, attached files "
+        "or computer. Do not promise indefinite subscriptions or local-time DST behavior. "
+        "Never silently substitute one-shot execution. inspect_cron_workflow is read-only. "
+        "Owner-scoped cancellation is available through the cron API, not a bound chat tool by default."
+    ),
+    "limits": (
+        "General event/webhook triggers, indefinite renewable subscriptions, durable human approval "
+        "and parallel native phase execution are not established by this finite engine. "
+        "Conditional deterministic chains are different from an unattended polling subscription. "
+        "Do not simulate a future schedule with an immediate Python script. An acknowledgement "
+        "does not prove work occurred. Inspect receipts, report blocked or uncertain states, "
+        "and never retry uncertain dispatch. Authorization, gates and budget remain backend-owned."
+    ),
+    "selection": (
+        "Choose direct tools for simple immediate objectives and foreground plans for immediate "
+        "multi-tool work. Choose a finite durable plan for a requested later start or staged waits. "
+        "Choose the bounded cron pilot only for a compatible explicit recurring request. "
+        "Use a deterministic chain when exact operations and references are known; otherwise use "
+        "a scoped agent phase. Use inspection for status, not a new schedule. If a necessary "
+        "capability is unbound, explain that it is unavailable in this turn; do not claim the "
+        "platform has no workflows, or perform delayed work now. Ask only for missing consent "
+        "or genuinely ambiguous timing/constraints. Tool schemas and actual availability win "
+        "over descriptive documentation."
+    ),
+}
+_WORKFLOW_TOOL_NAMES = frozenset({
+    "schedule_workflow", "inspect_workflow", "stop_workflow", "discover_workflow_tools",
+    "schedule_cron_workflow", "inspect_cron_workflow", "confirm_workflow", "goal_schedule", "goal_status",
+    "goal_cancel", "graph_schedule", "graph_status", "graph_cancel",
+})
+
+
+def workflow_engine_guide(bound_tools):
+    """Read-only per-run guide; bound names are not evidence of execution readiness."""
+    from langchain_core.tools import tool
+
+    available = sorted({getattr(item, "name", "") for item in bound_tools} & _WORKFLOW_TOOL_NAMES)
+
+    @tool
+    async def describe_workflow_engine(topic: str = "overview") -> dict:
+        """Read DragonZpyder workflow documentation and currently bound workflow tool names.
+        Topics: overview, selection, finite, chains, recurrence, limits. This does not
+        schedule, authorize, inspect private goals, or change anything.
+        """
+        return {
+            "summary": WORKFLOW_ENGINE_SUMMARY,
+            "topics": list(_WORKFLOW_GUIDE),
+            "topic": topic if topic in _WORKFLOW_GUIDE else "overview",
+            "guidance": _WORKFLOW_GUIDE.get(topic, _WORKFLOW_GUIDE["overview"]),
+            "bound_workflow_tools": available,
+            "availability_note": "These are authorized candidate bindings, not guaranteed visible schemas or execution readiness. Select workflows with select_capabilities. Documentation and selection are not permission to dispatch.",
+            "engineering_documentation": "https://github.com/AaryanK/DragonZpyder/blob/develop/docs/codebase/IMPLEMENTATION.md#model-led-workflow-capability-guide",
+        }
+
+    return describe_workflow_engine
+
+
+
+# Optional first-party capabilities are registered only by the trusted caller.
+# The model may select which of those schemas it wants in its own next turn.
+_CAPABILITY_DESCRIPTIONS = {
+    "workflows": "Delayed, staged, recurring, resumable work; workflow inspection and control.",
+    "computer": "Real isolated shell, Python, files, attachment inspection and publication.",
+    "artifacts": "Native document, spreadsheet, presentation, text and file skills.",
+    "media": "Image, speech, transcription and vision operations when authorized.",
+    "external_apps": "Selected authenticated MCP/API app tools, subject to their own permissions.",
+    "memory": "Consent-scoped saved memory reads.",
+    "account": "Current personal context, conversation lookup and supported appearance settings.",
+}
+
+
+def _capability_name(item):
+    if isinstance(item,dict):
+        return (item.get("function") or {}).get("name") or item.get("name")
+    return getattr(item,"name",None)
+
+
+def model_capability_selector(groups):
+    """Per-run schema exposure, not a new authorization or execution layer.
+
+    The tool can select only families already constructed by the trusted API.
+    The middleware intersects the selection with the current ModelRequest,
+    so failure/revocation guards cannot be bypassed by requesting a family.
+    Core tools remain directly available. Selection is reset for each run.
+    """
+    from langchain_core.tools import tool
+    from langchain.agents.middleware import wrap_model_call
+
+    registry={family:sorted({_capability_name(t) for t in items if _capability_name(t)})
+              for family,items in groups.items() if items}
+    all_optional={name for names in registry.values() for name in names}
+    selected=set()
+    selected_names=set()
+    from .gateway_protocol import MAX_AGENT_TOOLS, AgentProtocolError, TOOL_COUNT_CODE
+    import logging
+    logger = logging.getLogger(__name__)
+    capacity = 0  # Established by the actual model request before selection.
+
+    @tool
+    async def select_capabilities(families:list[str]|None=None,tool_names:list[str]|None=None,replace:bool=False)->dict:
+        """Discover and choose optional tool schemas to expose for this run.
+        Request one or more catalog family names, exact candidate tool names,
+        or both. Omit both to list the catalog. Selection is additive unless
+        replace=true. No new permissions, connector grants, scheduling consent,
+        or spending are created. Never select a tool absent from the catalog.
+        """
+        families=families or []
+        tool_names=tool_names or []
+        if len(families)>len(_CAPABILITY_DESCRIPTIONS) or len(tool_names)>len(all_optional):
+            return {"status":"failed","message":"Selection exceeds catalog bounds"}
+        missing=sorted((set(families)-set(registry)) | (set(tool_names)-all_optional))
+        if missing:
+            return {"status":"failed","unavailable":missing,"available_families":sorted(registry)}
+        next_families = (set() if replace else selected) | set(families)
+        next_names = (set() if replace else selected_names) | set(tool_names)
+        requested = next_names | {n for f in next_families for n in registry[f]}
+        if len(requested) > capacity:
+            return {"status":"failed","message":"Selection exceeds available schema slots; use replace=true and select exact tool names.",
+                    "requested_count":len(requested),"optional_slots":capacity,
+                    "tool_limit":MAX_AGENT_TOOLS,"candidate_tools":registry}
+        selected.clear()
+        selected.update(next_families)
+        selected_names.clear()
+        selected_names.update(next_names)
+        return {"selected_families":sorted(selected),
+                "optional_slots":capacity,"tool_limit":MAX_AGENT_TOOLS,
+                "selected_tools":sorted(requested),
+                "candidate_tools":registry,
+                "available_families":sorted(registry),
+                "note":"Only already authorized candidate tools can be exposed; live execution guards still apply."}
+
+    @wrap_model_call
+    async def expose_selected_capabilities(request,handler):
+        nonlocal capacity
+        core=[item for item in request.tools if _capability_name(item) not in all_optional]
+        if len(core) > MAX_AGENT_TOOLS:
+            logger.warning("Tool exposure rejected category=core_tool_count tool_count=%d tool_limit=%d",len(core),MAX_AGENT_TOOLS)
+            raise AgentProtocolError(400, "Core tool count exceeds gateway limit", code=TOOL_COUNT_CODE)
+        capacity = MAX_AGENT_TOOLS - len(core)
+        active=selected_names | {name for family in selected for name in registry[family]}
+        tools=[item for item in request.tools
+               if _capability_name(item) not in all_optional or _capability_name(item) in active]
+        if len(tools) > MAX_AGENT_TOOLS:
+            # A later middleware/guard changed capacity. Return to discovery,
+            # never silently choose an arbitrary subset.
+            logger.warning("Tool selection reset category=tool_count tool_count=%d tool_limit=%d",len(tools),MAX_AGENT_TOOLS)
+            selected.clear()
+            selected_names.clear()
+            tools=core
+        return await handler(request.override(tools=tools))
+
+    catalog="; ".join(f"{family}: {_CAPABILITY_DESCRIPTIONS[family]}" for family in sorted(registry))
+    return select_capabilities,expose_selected_capabilities,catalog
+
+
 def current_research_context() -> str:
     today = datetime.now(timezone.utc).date().isoformat()
     return (f"\nAuthoritative current UTC date: {today}. Interpret latest/recent/today "
@@ -461,6 +658,17 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         if appearance_names <= names:
             from .product_appearance import GUIDANCE as appearance_guidance
             prompt += "\n"+appearance_guidance
+    workflow_docs_tools = []
+    first_party_selection = product_surface == "dragonzpyder" and interaction_modality == "text" and any(
+        getattr(t, "name", "") == "user_context_get" for t in product_tools
+    )
+    # Only trusted first-party text runs receive the selection catalog. Worker
+    # phases, delegated voice and specialists do not gain new capabilities.
+    if first_party_selection:
+        workflow_docs_tools.append(workflow_engine_guide([*workflow_tools, *delegated_tools]))
+        prompt += "\n" + WORKFLOW_ENGINE_SUMMARY
+        if any(t.name=="confirm_workflow" for t in workflow_tools):
+            prompt += "\nThe current user submitted an exact workflow confirmation. Call confirm_workflow once; do not prepare a new workflow."
     native_media_tools=[]
     if media_run is not None:
         from .media_tools import MediaRun,media_tools
@@ -520,9 +728,32 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
                 tool_name="eval", run_limit=12 if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else 4, exit_behavior="error"
             ),
         ]
+    capability_middleware=[]
+    if first_party_selection:
+        # Keep the common foreground tools (including public web search and
+        # virtual workspace) direct. Let the model choose optional families.
+        # Exact user confirmation is already a structured trusted action;
+        # its single confirmation tool remains directly visible.
+        selector,exposure,catalog=model_capability_selector({
+            "workflows":[t for t in workflow_tools if t.name not in ("confirm_workflow","confirm_event_workflow")],
+            "computer":native_computer_tools,
+            "artifacts":artifact_tools,
+            "media":native_media_tools,
+            "external_apps":delegated_tools,
+            "memory":memory_tools,
+            "account":product_tools,
+        })
+        workflow_docs_tools.append(selector)
+        capability_middleware.append(exposure)
+        prompt += ("\nSelect optional capabilities yourself with select_capabilities whenever a task "
+                   "needs tools not currently visible. Select relevant families or exact candidate tool names together. If a selection exceeds available schema slots, use replace=true and select fewer exact names. A changed core tool set may require selecting again. "
+                   "Do not require a user keyword or toggle; use semantic intent. "
+                   "Do not call select_capabilities for a simple response or a direct tool already visible. "
+                   "The current candidate catalog is: "+(catalog or "none")+
+                   ". Selection reveals schemas, not permission. Never interpret a draft as an active workflow.")
     return create_deep_agent(
         model=model,
-        tools=[*search_tools, *synthetic_tools, *delegated_tools, *native_computer_tools, *artifact_tools, *native_media_tools, *workflow_tools, *memory_tools, *product_tools, check_quadratic_gradient_step, check_trilinear_interpolation],
+        tools=[*search_tools, *synthetic_tools, *delegated_tools, *native_computer_tools, *artifact_tools, *native_media_tools, *workflow_tools, *workflow_docs_tools, *memory_tools, *product_tools, check_quadratic_gradient_step, check_trilinear_interpolation],
         backend=virtual_state,
         checkpointer=checkpointer,
         # First match wins; default is otherwise permissive. These rules
@@ -554,6 +785,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             *computer_failure_guard,
             *([routing_middleware] if routing_middleware is not None else []),
             *interpreter,
+            *capability_middleware,
             # This is *per agent*; global/account cost ceilings remain a
             # separate responsibility of the metered gateway.
             ModelCallLimitMiddleware(

@@ -155,7 +155,7 @@ def test_automatic_schedule_reuses_exact_request_identity(ledger,monkeypatch):
         payload=native.ChatInput(message="Schedule a workflow to say hello",request_id=uuid4())
         fingerprint=native._fingerprint(payload)
         result=await native.chat(payload,object())
-        assert execution.await_args.args[0].allow_durable
+        assert not execution.await_args.args[0].allow_durable
         assert not payload.allow_durable
         assert ledger.rows[("owner-a",payload.request_id)]["fingerprint"]==fingerprint
         assert await native.chat(payload,object())==result
@@ -163,12 +163,12 @@ def test_automatic_schedule_reuses_exact_request_identity(ledger,monkeypatch):
     asyncio.run(scenario())
 
 
-def test_automatic_schedule_fails_closed_when_gate_disabled(ledger,monkeypatch):
+def test_explicit_legacy_flag_fails_closed_when_gate_disabled(ledger,monkeypatch):
     from agent_platform import native_workflows
     monkeypatch.setattr(native_workflows,"enabled",lambda:False)
     execution=AsyncMock()
     monkeypatch.setattr(native,"_execute_chat",execution)
-    payload=native.ChatInput(message="Schedule a workflow",request_id=uuid4())
+    payload=native.ChatInput(message="Schedule a workflow",request_id=uuid4(),allow_durable=True)
     with pytest.raises(HTTPException) as error:
         asyncio.run(native.chat(payload,object()))
     assert error.value.status_code==503
@@ -194,8 +194,131 @@ def test_legacy_first_party_request_gets_server_identity(ledger,monkeypatch):
     result=asyncio.run(native.chat(payload,object()))
     effective=execution.await_args.args[0]
     assert effective.request_id is not None
-    assert effective.allow_durable
+    assert not effective.allow_durable
     assert native._server_automatic_tools(effective)
     assert result["request_id"]==str(effective.request_id)
     assert ledger.rows[("owner-a",effective.request_id)]["fingerprint"]==native._fingerprint(payload)
     assert payload.request_id is None
+
+
+@pytest.mark.parametrize("prompt",[
+    "Send me a message containing exactly DZ-TEST-C two minutes from now",
+    "In two minutes, say hello",
+    "Every two minutes, send me a message",
+    "Explain how to schedule a workflow",
+    "Do not schedule a workflow",
+    "hy there",
+])
+def test_model_discovery_never_requires_timing_phrase_or_eager_scheduler(ledger,monkeypatch,prompt):
+    from agent_platform import native_workflows
+    monkeypatch.setattr(native_workflows,"enabled",lambda:False)
+    execution=AsyncMock(return_value={"message":"receipt"})
+    monkeypatch.setattr(native,"_execute_chat",execution)
+    payload=native.ChatInput(message=prompt,request_id=uuid4())
+    asyncio.run(native.chat(payload,object()))
+    assert execution.await_count==1
+    assert execution.await_args.args[0].message==prompt
+    assert not execution.await_args.args[0].allow_durable
+
+
+def test_exact_user_confirmation_is_not_prompt_pattern_admission():
+    ident=uuid4()
+    assert native._workflow_command("confirm workflow "+str(ident),"confirm")==ident
+    assert native._workflow_command("cancel workflow "+str(ident),"cancel")==ident
+    for message in ["do not confirm workflow "+str(ident),
+                    '"confirm workflow '+str(ident)+'"',
+                    "Explain confirm workflow "+str(ident),
+                    "confirm workflow "+str(ident)+" and another",
+                    "confirm workflow invalid"]:
+        assert native._workflow_command(message,"confirm") is None
+
+
+def test_workflow_draft_digest_scope_and_expiry():
+    from copy import deepcopy
+    from datetime import datetime,timezone,timedelta
+    from agent_platform import native_workflows as engine
+    rid,cid=uuid4(),uuid4()
+    plan=engine.WorkflowPlan(objective="Return test",conversation_id=cid,request_id=rid,
+        phases=[engine.WorkflowPhase(id="one",objective="Return DZ",expected_answer="DZ")])
+    draft=native._make_workflow_draft("finite",plan)
+    assert native._validate_workflow_draft(draft,rid,cid)==plan
+    text=native._workflow_draft_message(draft)
+    assert "nothing has been scheduled" in text
+    assert "confirm workflow "+str(rid) in text
+    assert "start_after_confirmation_minutes" in text
+    for wrong in [uuid4(),None]:
+        with pytest.raises(ValueError):
+            native._validate_workflow_draft(draft,rid,wrong)
+    altered=deepcopy(draft)
+    altered["plan"]["objective"]="Unexpected additional action"
+    with pytest.raises(ValueError,match="integrity"):
+        native._validate_workflow_draft(altered,rid,cid)
+    expired=deepcopy(draft)
+    expired["expires_at"]=(datetime.now(timezone.utc)-timedelta(seconds=1)).isoformat()
+    expired["digest"]=engine.plan_digest({k:v for k,v in expired.items() if k!="digest"})
+    with pytest.raises(ValueError,match="expired"):
+        native._validate_workflow_draft(expired,rid,cid)
+
+
+def test_cron_draft_keeps_exact_bounds_and_rejects_unbounded_scope():
+    from agent_platform import native_workflows as engine
+    rid,cid=uuid4(),uuid4()
+    plan=engine.WorkflowPlan(objective="Return test",conversation_id=cid,request_id=rid,
+        phases=[engine.WorkflowPhase(id="one",objective="Return DZ",expected_answer="DZ")])
+    cron={"expression_utc":"*/2 * * * *","max_runs":3,"days":1}
+    draft=native._make_workflow_draft("cron",plan,cron)
+    assert native._validate_workflow_draft(draft,rid,cid)==plan
+    assert draft["cron"]==cron
+    with pytest.raises(ValueError):
+        native._make_workflow_draft("cron",plan,{**cron,"max_runs":100})
+    with pytest.raises(ValueError):
+        native._make_workflow_draft("cron",plan.model_copy(update={"allow_computer":True}),cron)
+
+
+def test_unmatched_natural_language_can_prepare_without_budget_or_dispatch(monkeypatch):
+    from types import SimpleNamespace
+    from agent_platform import native_workflows as engine
+    rid,cid=uuid4(),uuid4()
+    monkeypatch.setattr(engine,"require_gate",lambda:"0.10")
+    monkeypatch.setattr(engine,"verify_authority",AsyncMock())
+    schedule=AsyncMock()
+    budget=AsyncMock()
+    monkeypatch.setattr(engine,"schedule",schedule)
+    monkeypatch.setattr(engine,"create_budget",budget)
+    prepare=AsyncMock(return_value={"status":"waiting_for_approval"})
+    tools=engine.native_workflow_tools(owner="owner-a",session_hash="synthetic",
+        conversation_id=cid,request_id=rid,attachment_ids=[],mcp_connection_ids=[],
+        allow_computer=False,http=None,dispatch_allowed=False,prepare_draft=prepare)
+    schedule_tool=next(t for t in tools if t.name=="schedule_workflow")
+    budget.assert_not_awaited()
+    result=asyncio.run(schedule_tool.coroutine(objective="Return DZ after two minutes",
+        phases=[engine.DispatchPhase(id="one",objective="Return DZ",
+                                     expected_answer="DZ",required_artifact_names=[])],
+        runtime=SimpleNamespace(state={}),start_after_minutes=2))
+    assert result["status"]=="waiting_for_approval"
+    prepare.assert_awaited_once()
+    assert prepare.await_args.args[0]=="finite"
+    assert prepare.await_args.args[1].request_id==rid
+    assert prepare.await_args.args[1].start_after_minutes==2
+    schedule.assert_not_awaited()
+    budget.assert_not_awaited()
+
+
+def test_cron_candidate_can_prepare_without_regex_grant(monkeypatch):
+    from agent_platform import native_workflows as engine
+    from agent_platform import hatchet_cron as cron
+    monkeypatch.setattr(cron,"require_ready",lambda:None)
+    monkeypatch.setattr(engine,"verify_authority",AsyncMock())
+    create=AsyncMock()
+    monkeypatch.setattr(cron,"create",create)
+    prepare=AsyncMock(return_value={"status":"waiting_for_approval"})
+    tools=cron.tools(owner="owner-a",session_hash="synthetic",
+        conversation_id=uuid4(),request_id=uuid4(),grant=None,prepare_draft=prepare)
+    candidate=next(t for t in tools if t.name=="schedule_cron_workflow")
+    result=asyncio.run(candidate.coroutine(objective="Return DZ every two minutes",
+        phases=[engine.DispatchPhase(id="one",objective="Return DZ",
+                                     expected_answer="DZ",required_artifact_names=[])],
+        expression_utc="*/2 * * * *",max_runs=3,days=1))
+    assert result["status"]=="waiting_for_approval"
+    assert prepare.await_args.kwargs["cron"]=={"expression_utc":"*/2 * * * *","max_runs":3,"days":1}
+    create.assert_not_awaited()

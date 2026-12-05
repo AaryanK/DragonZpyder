@@ -223,8 +223,15 @@ def summarize_checkpoint_evidence(values: Any, *, termination_reason: str) -> di
         readbacks = artifact_readback_paths(messages, files)
     except (ValueError, TypeError, KeyError):
         readbacks = []
+    no_tool_dispatch = bool(state and messages) and all(
+        getattr(msg, "type", None) != "tool" and not getattr(msg, "tool_calls", None)
+        and not getattr(msg, "invalid_tool_calls", None) for msg in messages)
+    rejected_before_dispatch = termination_reason in ("inference_request_rejected", "tool_exposure_limit") and no_tool_dispatch
     return {
-        "answer": "Agent stopped before completing the task; checkpoint evidence is partial.",
+        "answer": ("The model request was rejected before inference or tool dispatch. No agent tool calls were recorded for this turn."
+                   if rejected_before_dispatch else
+                   "Agent stopped before completing the task; checkpoint evidence is partial."),
+        "pre_dispatch_rejected": rejected_before_dispatch,
         "status": "incomplete",
         "termination_reason": termination_reason,
         "successful_tools": successful[:80],
@@ -240,6 +247,9 @@ def summarize_checkpoint_evidence(values: Any, *, termination_reason: str) -> di
 def controlled_termination_reason(exc: Exception) -> str | None:
     """Only recognized bounded agent loops qualify for partial recovery."""
     name = type(exc).__name__
+    from .gateway_protocol import AgentProtocolError, TOOL_COUNT_CODE
+    if isinstance(exc, AgentProtocolError) and exc.code == TOOL_COUNT_CODE:
+        return "tool_exposure_limit"
     return {
         "GraphRecursionError": "graph_recursion_limit",
         "ModelCallLimitExceededError": "model_call_limit",
@@ -462,7 +472,8 @@ class AgentRuntime:
                 reason = {"INFERENCE_OUTPUT_LIMIT_REACHED":"inference_output_limit_reached",
                           "INFERENCE_PROVIDER_UNAVAILABLE":"inference_provider_unavailable",
                           "INFERENCE_LIMIT_REACHED":"inference_limit_reached",
-                          "INFERENCE_TOOL_SELECTION_REJECTED":"inference_tool_selection_rejected"}.get(inference_failure_code(exc))
+                          "INFERENCE_TOOL_SELECTION_REJECTED":"inference_tool_selection_rejected",
+                          "INFERENCE_REQUEST_REJECTED":"inference_request_rejected"}.get(inference_failure_code(exc))
             if isinstance(exc, TimeoutError):
                 reason = "execution_deadline"
             if not recover_partial_on_failure or not reason:

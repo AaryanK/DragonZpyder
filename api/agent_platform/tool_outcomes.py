@@ -14,6 +14,8 @@ APPROVAL = frozenset({"approval_required", "waiting_for_approval", "pending_appr
 FAILURE = frozenset({"error", "failed", "denied", "blocked", "cancelled", "timeout"})
 UNKNOWN = frozenset({"unknown", "uncertain", "outcome_unknown", "outcome_unconfirmed"})
 NATIVE_CONTROL = frozenset({"schedule_workflow", "inspect_workflow", "stop_workflow",
+                            "schedule_cron_workflow", "inspect_cron_workflow", "confirm_workflow",
+                            "prepare_event_workflow", "confirm_event_workflow",
                             "inspect_image", "transcribe_audio", "generate_image", "generate_speech"})
 
 
@@ -100,6 +102,8 @@ def tool_outcome(message: Any) -> str:
                     continue
             if isinstance(value, dict):
                 state = value.get("state")
+                if name == "prepare_event_workflow" and state == "draft":
+                    return "approval_required"
                 if isinstance(state, str) and state in UNKNOWN:
                     return "unknown"
                 outcome = _structured_outcome(value)
