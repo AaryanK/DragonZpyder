@@ -145,3 +145,5 @@ V4 secondary pages: Memory, Approvals and Customize use existing authorized oper
 The V4 chat sidebar follows the consumer prototype's compact heading and search, with an authenticated project management shortcut and icon-led conversation rows. The composer opens the existing Tasks workspace without submitting or discarding the draft. Actual project folder contents remain in the Projects workspace; no demo list or speculative data is shown. V3 remains available unchanged.
 
 The Luminous assistant/context pane now consumes actual runtime state and draft/request/approval counts. Links use the shared V4 navigation callback, and the Context view does not substitute fake memories or activity.
+
+The V4 transcript displays response-local artifacts only when a validated row explicitly carries the file metadata. Unassociated files remain in conversation outputs; already rendered progress cards are not duplicated inline. Artifact preview/download uses the existing owner-scoped path. Tasks and Activity use recorded workflow/goal state cards and phase plan/receipt timelines. New task returns to chat rather than bypassing the harness or scheduling authorization.
