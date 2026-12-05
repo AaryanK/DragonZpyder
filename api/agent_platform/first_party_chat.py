@@ -159,6 +159,11 @@ async def change_appearance(payload: AppearanceInput, request: Request):
         return await update_appearance(db, owner=owner, payload=payload)
 
 
+def _native_library_events_ready():
+    from .hatchet_library_events import ready
+    return ready()
+
+
 def _native_cron_ready():
     from .hatchet_cron import ready
     return ready()
@@ -196,6 +201,7 @@ async def status():
             "automatic_tools_enabled": enabled and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") == "1",
             "automatic_workflow_selection": enabled and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") == "1",
             "native_cron_enabled": enabled and _native_cron_ready(),
+            "native_library_events_enabled": enabled and _native_library_events_ready(),
             "goal_management_enabled": enabled and os.getenv("DRAGONZPYDER_FIRST_PARTY_GOAL_MANAGEMENT_ENABLED") == "1",
             "web_cutover_enabled": (enabled and
                 os.getenv("DRAGONZPYDER_FIRST_PARTY_WEB_CUTOVER_ENABLED") == "1")}
@@ -1175,8 +1181,11 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     conversation_id=conversation_id,request_id=payload.request_id,
                     attachment_ids=payload.attachment_ids,mcp_connection_ids=payload.mcp_connection_ids,
                     allow_computer=payload.allow_computer,http=request.app.state.http,origin_budget=origin_budget)
-                from .execution_contract import explicit_cron_intent, explicit_cron_grant
-                if explicit_cron_intent(payload.message):
+                from .execution_contract import explicit_cron_intent, explicit_cron_grant, explicit_library_event_intent
+                if explicit_library_event_intent(payload.message):
+                    from .hatchet_library_events import ready as event_ready, tools as event_tools
+                    workflow_tools=event_tools(owner=user,session_hash=session_hash,conversation_id=conversation_id,request_id=payload.request_id) if (event_ready() and not payload.attachment_ids and not payload.mcp_connection_ids) else []
+                elif explicit_cron_intent(payload.message):
                     from .hatchet_cron import ready as cron_ready, tools as cron_tools
                     # Never silently convert a recurring request into a one-shot workflow.
                     workflow_tools = cron_tools(owner=user,session_hash=session_hash,conversation_id=conversation_id,
@@ -1274,7 +1283,24 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     # establish whether a goal was scheduled. Never echo model assertions in lieu
     # of a receipt. Ordinary chat and workflow inspections remain unchanged.
     cron=None
-    if payload.allow_durable and "schedule_cron_workflow" in (report.get("successful_tools",[])+report.get("failed_tool_names",[])):
+    library_watch=None
+    if payload.allow_durable and "watch_next_library_pdf" in (report.get("successful_tools",[])+report.get("failed_tool_names",[])):
+        from .native_workflows import objective_id
+        from .hatchet_library_events import status as watch_status
+        try:
+            library_watch=await watch_status(user,objective_id(user,payload.request_id))
+        except Exception:
+            library_watch={"state":"unconfirmed"}
+        workflow=None
+        if library_watch["state"] in ("active","claimed","scheduled"):
+            report["answer"]="Library watch registered for the next uploaded PDF. Watch ID: "+library_watch["watch_id"]+". State: "+library_watch["state"]+". Expires: "+library_watch["expires_at"]+" or when the original session authority expires. Response execution is not yet confirmed."
+        else:
+            report["status"]="incomplete"
+            report["termination_reason"]="library_watch_unconfirmed"
+            report["answer"]="Library watch registration is not confirmed. Inspect persisted status before retrying."
+        if emit is not None:
+            emit({"type":"reset"})
+    elif payload.allow_durable and "schedule_cron_workflow" in (report.get("successful_tools",[])+report.get("failed_tool_names",[])):
         from .native_workflows import objective_id
         from .hatchet_cron import status as cron_status
         try:
@@ -1317,8 +1343,17 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     else:
         workflow=None
         if payload.allow_durable:
-            from .execution_contract import explicit_scheduling_intent, explicit_cron_intent, explicit_cron_grant
-            if explicit_cron_intent(payload.message):
+            from .execution_contract import explicit_scheduling_intent, explicit_cron_intent, explicit_cron_grant, explicit_library_event_intent
+            if explicit_library_event_intent(payload.message):
+                report["status"]="incomplete"
+                report["termination_reason"]="library_watch_not_registered"
+                if not _native_library_events_ready():
+                    report["answer"]="Native Hatchet library events are not enabled or ready. No watch was registered."
+                else:
+                    report["answer"]="No persisted library watch registration was recorded. No watch is confirmed."
+                if emit is not None:
+                    emit({"type":"reset"})
+            elif explicit_cron_intent(payload.message):
                 report["status"]="incomplete"
                 report["termination_reason"]="cron_not_scheduled"
                 if not _native_cron_ready():
@@ -1429,6 +1464,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         "research_evidence": research,
         "workflow":workflow,
         "cron":cron,
+        "library_watch":library_watch,
         "computer_cleanup_confirmed": computer_run.cleanup_confirmed if computer_run else None,
         "computer_session_reused": getattr(computer_run, 'session_reused', False),
         "computer_session_retained": getattr(computer_run, 'session_retained', False),
