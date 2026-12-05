@@ -801,15 +801,24 @@ test("V4 project folders use persisted owner-scoped API and keep chat available"
  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
  await page.route("**/dz/v2/personal/projects",r=>{if(r.request().method()==="POST"){expect(r.request().headers()["x-dz-csrf"]).toBe("test-csrf");const data=r.request().postDataJSON();expect(Object.keys(data).sort()).toEqual(["id","name"]);projects.push({id,name:data.name,conversations:[]});return r.fulfill({json:{id,name:data.name}});}return r.fulfill({json:{projects}});});
  await page.context().addCookies([{name:"__Host-dz_csrf",value:"test-csrf",url:"https://127.0.0.1:5189",secure:true,sameSite:"Lax"}]);
+ await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[]}}));
+ await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
  await page.goto("/app");
- await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Projects",exact:true}).click();
+ await expect(page.locator("#sidebar .v4-sidebar-heading #new-chat")).toBeVisible();
+ await page.getByRole("button",{name:"Manage project folders"}).click();
  const panel=page.getByRole("region",{name:"Project folders"});
  await expect(panel.getByText("No projects yet.")).toBeVisible();
  await panel.getByRole("textbox",{name:"Project name"}).fill("Research");
  await panel.getByRole("button",{name:"Create project"}).click();
  await expect(panel.getByRole("heading",{name:"Research",exact:true})).toBeVisible();
  await panel.getByRole("button",{name:"Back to chat"}).click();
- await expect(page.getByRole("textbox",{name:"Message DragonZpyder"})).toBeVisible();
+ const draft=page.getByRole("textbox",{name:"Message DragonZpyder"});
+ await expect(draft).toBeVisible();
+ await draft.fill("Keep this draft while viewing tasks");
+ await page.getByRole("button",{name:"Open scheduled tasks"}).click();
+ await expect(page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Tasks",exact:true})).toHaveAttribute("aria-current","page");
+ await page.getByRole("button",{name:"Close capability center"}).click();
+ await expect(draft).toHaveValue("Keep this draft while viewing tasks");
 });
 
 
