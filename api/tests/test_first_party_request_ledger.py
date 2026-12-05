@@ -117,6 +117,9 @@ def test_automatic_capability_selection_is_bound_to_request_identity():
     ("Please remind me in 5 minutes",True),
     ("In 2 minutes, say hello",True),
     ("Create a workflow to research this tomorrow",True),
+    ("Create a recurring workflow that runs every morning at 8 AM",True),
+    ("Set up a recurring task",True),
+    ("Create a task to summarize this now",False),
     ("Explain how to schedule a workflow",False),
     ("Please do not schedule a workflow",False),
     ("Schedule a workflow only as an example",False),
@@ -124,8 +127,9 @@ def test_automatic_capability_selection_is_bound_to_request_identity():
     ("What workflows exist?",False),
 ])
 def test_automatic_durable_intent_is_explicit(prompt,expected):
-    payload=native.ChatInput(message=prompt,request_id=uuid4(),automatic_tools=True)
+    payload=native.ChatInput(message=prompt,request_id=uuid4())
     assert native._automatic_durable_requested(payload) is expected
+    assert native._automatic_durable_requested(payload.model_copy(update={"automatic_tools":True})) is expected
     assert not native._automatic_durable_requested(payload,authority=object())
     assert not native._automatic_durable_requested(payload.model_copy(update={"interaction_modality":"voice"}))
     assert not native._automatic_durable_requested(payload.model_copy(update={"request_id":None}))
@@ -137,7 +141,7 @@ def test_automatic_schedule_reuses_exact_request_identity(ledger,monkeypatch):
     async def scenario():
         execution=AsyncMock(return_value={"message":"receipt"})
         monkeypatch.setattr(native,"_execute_chat",execution)
-        payload=native.ChatInput(message="Schedule a workflow to say hello",request_id=uuid4(),automatic_tools=True)
+        payload=native.ChatInput(message="Schedule a workflow to say hello",request_id=uuid4())
         fingerprint=native._fingerprint(payload)
         result=await native.chat(payload,object())
         assert execution.await_args.args[0].allow_durable
@@ -153,9 +157,34 @@ def test_automatic_schedule_fails_closed_when_gate_disabled(ledger,monkeypatch):
     monkeypatch.setattr(native_workflows,"enabled",lambda:False)
     execution=AsyncMock()
     monkeypatch.setattr(native,"_execute_chat",execution)
-    payload=native.ChatInput(message="Schedule a workflow",request_id=uuid4(),automatic_tools=True)
+    payload=native.ChatInput(message="Schedule a workflow",request_id=uuid4())
     with pytest.raises(HTTPException) as error:
         asyncio.run(native.chat(payload,object()))
     assert error.value.status_code==503
     execution.assert_not_awaited()
     assert not ledger.rows
+
+
+
+def test_server_automatic_tools_ignore_client_flag():
+    payload=native.ChatInput(message="Compute a result",request_id=uuid4())
+    assert native._server_automatic_tools(payload)
+    assert native._server_automatic_tools(payload.model_copy(update={"automatic_tools":True}))
+    assert not native._server_automatic_tools(payload,authority=object())
+    assert not native._server_automatic_tools(payload.model_copy(update={"request_id":None}))
+
+
+def test_legacy_first_party_request_gets_server_identity(ledger,monkeypatch):
+    from agent_platform import native_workflows
+    monkeypatch.setattr(native_workflows,"enabled",lambda:True)
+    execution=AsyncMock(return_value={"message":"receipt"})
+    monkeypatch.setattr(native,"_execute_chat",execution)
+    payload=native.ChatInput(message="Create a workflow to say hello")
+    result=asyncio.run(native.chat(payload,object()))
+    effective=execution.await_args.args[0]
+    assert effective.request_id is not None
+    assert effective.allow_durable
+    assert native._server_automatic_tools(effective)
+    assert result["request_id"]==str(effective.request_id)
+    assert ledger.rows[("owner-a",effective.request_id)]["fingerprint"]==native._fingerprint(payload)
+    assert payload.request_id is None
