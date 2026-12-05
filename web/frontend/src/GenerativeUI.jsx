@@ -25,7 +25,7 @@ const statuses=["pending","active","completed","blocked"];
 const v1Types=["metrics","bar","checklist"];
 
 export function validGenerativeUI(x,nested=false){
-  if(!object(x)||![1,2].includes(x.version)||!label(x.title))return false;
+  if(!object(x)||![1,2,3].includes(x.version)||!label(x.title))return false;
   if(x.version===1&&!v1Types.includes(x.type))return false;
   if(v1Types.includes(x.type)){
     if(!exact(x,["version","type","title","items"])||!bounded(x.items,1,12))return false;
@@ -33,7 +33,10 @@ export function validGenerativeUI(x,nested=false){
     if(x.type==="bar")return x.items.every(i=>point(i,nonnegative));
     return x.items.every(i=>exact(i,["label"])&&label(i.label,240));
   }
-  if(x.version!==2)return false;
+  if(x.version===1)return false;
+  if(x.type==="reply_form")return x.version===3&&exact(x,["version","type","title","fields"])&&bounded(x.fields,1,6)&&x.fields.every(field)&&new Set(x.fields.map(f=>f.label)).size===x.fields.length;
+  if(x.type==="reply_choices")return x.version===3&&exact(x,["version","type","title","options"])&&bounded(x.options,2,6)&&x.options.every(v=>label(v,120))&&new Set(x.options).size===x.options.length;
+  if(x.type==="reply_checklist")return x.version===3&&exact(x,["version","type","title","items"])&&bounded(x.items,1,12)&&x.items.every(i=>exact(i,["label"])&&label(i.label,240))&&new Set(x.items.map(i=>i.label)).size===x.items.length;
   if(x.type==="table")return exact(x,["version","type","title","columns","rows"])&&bounded(x.columns,1,6)&&x.columns.every(v=>label(v,80))&&bounded(x.rows,1,20)&&x.rows.every(row=>Array.isArray(row)&&row.length===x.columns.length&&row.every(v=>number(v)||typeof v==="string"&&v.length<=240));
   if(x.type==="line")return exact(x,["version","type","title","items"])&&bounded(x.items,2,24)&&x.items.every(i=>point(i,number));
   if(x.type==="donut")return exact(x,["version","type","title","items"])&&bounded(x.items,2,8)&&x.items.every(i=>point(i,nonnegative))&&x.items.some(i=>i.value>0);
@@ -41,7 +44,7 @@ export function validGenerativeUI(x,nested=false){
   if(x.type==="cards"||x.type==="accordion")return exact(x,["version","type","title","items"])&&bounded(x.items,1,8)&&x.items.every(i=>exact(i,["label","detail"])&&label(i.label)&&label(i.detail,400));
   if(x.type==="form")return exact(x,["version","type","title","fields"])&&bounded(x.fields,1,6)&&x.fields.every(field)&&new Set(x.fields.map(f=>f.label)).size===x.fields.length;
   if(x.type==="calculator")return exact(x,["version","type","title","operation","inputs","resultLabel"])&&operations.includes(x.operation)&&label(x.resultLabel)&&bounded(x.inputs,2,["sum","product"].includes(x.operation)?4:2)&&x.inputs.every(calculationInput)&&new Set(x.inputs.map(i=>i.label)).size===x.inputs.length;
-  if(x.type==="layout")return !nested&&exact(x,["version","type","title","columns","children"])&&[1,2].includes(x.columns)&&bounded(x.children,1,4)&&x.children.every(i=>validGenerativeUI(i,true));
+  if(x.type==="layout")return !nested&&exact(x,["version","type","title","columns","children"])&&[1,2].includes(x.columns)&&bounded(x.children,1,4)&&x.children.every(i=>validGenerativeUI(i,true)&&i.version<=x.version);
   return false;
 }
 
@@ -108,13 +111,52 @@ function Cards({items}){
 function Accordion({items}){
   return <div className="v4-generated-accordion">{items.map((i,n)=><details key={n}><summary>{i.label}</summary><p>{i.detail}</p></details>)}</div>;
 }
-function LocalForm({fields}){
+// Reply widgets expose only their visible, validated field values. The host
+// prepares a normal editable chat draft; no model-supplied destination,
+// hidden command, approval, callback, or automatic submission is accepted.
+function replyValue(f,v){
+  if(f.type==="text")return typeof v==="string"&&v.length<=160;
+  if(f.type==="choice")return f.options.includes(v);
+  if(f.type==="toggle")return typeof v==="boolean";
+  return number(v)&&v>=f.min&&v<=f.max&&Math.abs((v-f.min)/f.step-Math.round((v-f.min)/f.step))<=1e-7;
+}
+export function prepareWidgetReply(data,values){
+  if(!validGenerativeUI(data)||data.version!==3)return null;
+  let answers;
+  if(data.type==="reply_form"&&Array.isArray(values)&&values.length===data.fields.length&&data.fields.every((f,i)=>replyValue(f,values[i])))answers=data.fields.map((f,i)=>({label:f.label,value:values[i]}));
+  else if(data.type==="reply_choices"&&data.options.includes(values))answers=[{label:"Selected option",value:values}];
+  else if(data.type==="reply_checklist"&&Array.isArray(values)&&values.length===data.items.length&&values.every(v=>typeof v==="boolean"))answers=data.items.map((f,i)=>({label:f.label,value:values[i]}));
+  else return null;
+  // Visible JSON data only; encode control/bidi characters in the draft.
+  // The fixed prefix cannot be an exact privileged confirmation command.
+  const body=JSON.stringify({title:data.title,answers},null,2).replace(/[\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f]/g,ch=>"\\u"+ch.charCodeAt(0).toString(16).padStart(4,"0"));
+  const message="My response to the assistant's questionnaire (selected values):\n"+body;
+  return message.length<=12000?message:null;
+}
+function StageReply({data,values,onStage}){
+  const [notice,setNotice]=React.useState("");
+  const message=prepareWidgetReply(data,values);
+  return <div className="v4-generated-reply">
+    <p className="v4-generated-caption">{onStage?"Review your selections in the chat composer, then press Send yourself. No external action is authorized by this widget.":"Reply preparation is unavailable in this view."}</p>
+    <button type="button" disabled={!onStage||!message} onClick={()=>{const result=onStage?.(message);setNotice(result?.message||"Could not prepare a reply.");}}>Review reply in composer</button>
+    {notice&&<p role="status" className="v4-generated-caption">{notice}</p>}
+  </div>;
+}
+function ReplyChoices({data,onStage}){
+  const [selected,setSelected]=React.useState(null);
+  return <div className="v4-generated-form"><div className="v4-generated-choice-group" role="group" aria-label="Select an option">{data.options.map(o=><button type="button" key={o} aria-pressed={selected===o} onClick={()=>setSelected(o)}>{o}</button>)}</div><StageReply data={data} values={selected} onStage={onStage}/></div>;
+}
+function ReplyChecklist({data,onStage}){
+  const [values,setValues]=React.useState(()=>data.items.map(()=>false));
+  return <div className="v4-generated-form">{data.items.map((i,n)=><label key={n} className="v4-generated-check"><input type="checkbox" checked={values[n]} onChange={e=>setValues(old=>old.map((v,k)=>k===n?e.target.checked:v))}/><span>{i.label}</span></label>)}<StageReply data={data} values={values} onStage={onStage}/></div>;
+}
+function LocalForm({fields,data,onStage}){
   const [values,setValues]=React.useState(()=>fields.map(f=>f.initial));
   const change=(i,v)=>setValues(old=>old.map((x,n)=>n===i?v:x));
-  return <div className="v4-generated-form"><p className="v4-generated-caption">Local inputs only. Values are not sent or saved; do not enter secrets.</p>
+  return <div className="v4-generated-form"><p className="v4-generated-caption">{data?"Adjust the visible answers; review before sending. Do not enter secrets.":"Local inputs only. Values are not sent or saved; do not enter secrets."}</p>
     {fields.map((f,i)=><label key={i} className="v4-generated-field"><span>{f.label}</span>
       {f.type==="choice"?<select value={values[i]} onChange={e=>change(i,e.target.value)}>{f.options.map(o=><option key={o}>{o}</option>)}</select>:f.type==="range"?<><input type="range" min={f.min} max={f.max} step={f.step} value={values[i]} onChange={e=>change(i,Number(e.target.value))}/><output>{format(values[i])}</output></>:f.type==="toggle"?<input type="checkbox" checked={values[i]} onChange={e=>change(i,e.target.checked)}/>:<input type="text" maxLength={160} value={values[i]} onChange={e=>change(i,e.target.value)}/>}
-    </label>)}<button type="button" onClick={()=>setValues(fields.map(f=>f.initial))}>Reset inputs</button></div>;
+    </label>)}<button type="button" onClick={()=>setValues(fields.map(f=>f.initial))}>Reset inputs</button>{data&&<StageReply data={data} values={values} onStage={onStage}/>}</div>;
 }
 function calculate(op,values){
   if(values.some(v=>v===""||!number(Number(v))))return null;
@@ -137,11 +179,11 @@ function Calculator({data}){
     <button type="button" onClick={()=>setValues(data.inputs.map(i=>String(i.initial)))}>Reset inputs</button>
   </div>;
 }
-const renderers={metrics:d=><Metrics items={d.items}/>,bar:d=><Bars items={d.items}/>,checklist:d=><Checklist items={d.items}/>,table:d=><DataTable columns={d.columns} rows={d.rows}/>,line:d=><Line items={d.items}/>,donut:d=><Donut items={d.items}/>,timeline:d=><Timeline items={d.items}/>,cards:d=><Cards items={d.items}/>,accordion:d=><Accordion items={d.items}/>,form:d=><LocalForm fields={d.fields}/>,calculator:d=><Calculator data={d}/>,layout:d=><div className={"v4-generated-layout v4-generated-cols-"+d.columns}>{d.children.map((child,i)=><GenerativeUI key={i} data={child} nested/>)}</div>};
-export function GenerativeUI({data,nested=false}){
+const renderers={metrics:d=><Metrics items={d.items}/>,bar:d=><Bars items={d.items}/>,checklist:d=><Checklist items={d.items}/>,table:d=><DataTable columns={d.columns} rows={d.rows}/>,line:d=><Line items={d.items}/>,donut:d=><Donut items={d.items}/>,timeline:d=><Timeline items={d.items}/>,cards:d=><Cards items={d.items}/>,accordion:d=><Accordion items={d.items}/>,form:d=><LocalForm fields={d.fields}/>,reply_form:(d,onStage)=><LocalForm fields={d.fields} data={d} onStage={onStage}/>,reply_choices:(d,onStage)=><ReplyChoices data={d} onStage={onStage}/>,reply_checklist:(d,onStage)=><ReplyChecklist data={d} onStage={onStage}/>,calculator:d=><Calculator data={d}/>,layout:(d,onStage)=><div className={"v4-generated-layout v4-generated-cols-"+d.columns}>{d.children.map((child,i)=><GenerativeUI key={i} data={child} nested onStage={onStage}/>)}</div>};
+export function GenerativeUI({data,nested=false,onStage}){
   if(!validGenerativeUI(data,nested))return null;
   return <section className={"v4-generated-ui"+(nested?" v4-generated-nested":"")} aria-label={data.title}>
     <h3>{data.title}</h3>{!nested&&<p className="v4-generated-caption">Assistant-generated presentation · values are not independently verified.</p>}
-    {renderers[data.type](data)}
+    {renderers[data.type](data,onStage)}
   </section>;
 }
