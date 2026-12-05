@@ -23,6 +23,9 @@ MAX_ITEMS = 500
 MAX_SCHEMA_BYTES = 32000
 MAX_RESULT_BYTES = 512000
 MAX_OPERATION_SECONDS = 30
+# SSE bounds and transport signatures were introduced in SDK 2.3.0.
+# Qualify each upgrade explicitly rather than advertising unknown releases.
+MODERN_SDK_VERSION = "2.3.0"
 
 
 class McpHostUnavailable(RuntimeError):
@@ -40,7 +43,7 @@ def sdk_auto_ready():
     installed=sdk_version()
     return (os.getenv("DRAGONZPYDER_MCP_SDK_AUTO_ENABLED")=="1"
             and os.getenv("DRAGONZPYDER_MCP_EGRESS_FIREWALL_ENFORCED")=="1"
-            and installed is not None and installed.split(".")[0]=="2")
+            and installed == MODERN_SDK_VERSION)
 
 
 def _wire(value):
