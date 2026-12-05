@@ -64,3 +64,16 @@ export function bootstrapFailure(stage, error, cleanup = "not_attempted") {
     exit_code:Number.isInteger(exit)&&exit>=0&&exit<=255?exit:null,
     cleanup:cleanups.has(cleanup)?cleanup:"unconfirmed"};
 }
+
+// Provider readback for a known ID from the trusted allocation ledger. This
+// never authorizes execution or destruction of a live VM. A generic 403,
+// FAILED or DESTROYING state is not proof of absence.
+export async function confirmProviderAbsence({id, environmentId, connect, NotFoundError}) {
+  try {
+    const box = await connect(id);
+    return box.id === id && box.status === "DESTROYED";
+  } catch (error) {
+    if (error instanceof NotFoundError && error.id === id && error.environmentId === environmentId) return true;
+    throw error;
+  }
+}
