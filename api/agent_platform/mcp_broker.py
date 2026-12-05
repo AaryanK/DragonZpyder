@@ -39,6 +39,8 @@ class McpGrant:
     headers: Mapping[str, str]
     capability_ids: frozenset[str]
     sdk_mode: str = "legacy_adapter"
+    primitive_kind: str | None = None
+    primitive_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -94,9 +96,15 @@ def _connection(grant: McpGrant) -> dict:
             or not p.path or p.path == "/" or p.username or p.password
             or p.query or p.fragment):
         raise ValueError("MCP endpoint is not explicitly approved")
-    if (not 1 <= len(grant.capability_ids) <= 40
-            or any(not _CAPABILITY.fullmatch(x) for x in grant.capability_ids)):
-        raise ValueError("Invalid MCP capability grant")
+    if grant.primitive_kind is None:
+        if (grant.primitive_id is not None or not 1 <= len(grant.capability_ids) <= 40
+                or any(not _CAPABILITY.fullmatch(x) for x in grant.capability_ids)):
+            raise ValueError("Invalid MCP capability grant")
+    else:
+        from .mcp_host import MODERN,valid_primitive_id
+        if (grant.sdk_mode!=MODERN or grant.capability_ids or
+                not valid_primitive_id(grant.primitive_kind,grant.primitive_id)):
+            raise ValueError("Invalid MCP primitive grant")
     if any(not isinstance(k, str) or not isinstance(v, str)
            or "\r" in k or "\n" in k or "\r" in v or "\n" in v
            for k, v in grant.headers.items()):
@@ -124,6 +132,8 @@ async def discover_granted_mcp_tools(
     aliases: set[str] = set()
     providers: set[str] = set()
     for grant in grants:
+        if grant.primitive_kind is not None:
+            raise PermissionError("Resource/prompt grants do not authorize tools")
         if grant.provider_id in providers:
             raise ValueError("Duplicate MCP provider in same grant")
         providers.add(grant.provider_id)
