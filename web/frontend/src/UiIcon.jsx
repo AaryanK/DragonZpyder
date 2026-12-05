@@ -1,6 +1,7 @@
 import React from "react";
 // Decorative, 24-unit outline icons. The containing control supplies the accessible name.
 const paths = {
+  computer:"M3 4H21V17H3Z M8 21H16 M12 17V21", folder:"M3 5H10L12 7H21V20H3Z", activity:"M3 12H7L10 4L14 20L17 12H21", settings:"M10 2H14L15 5L18 4L20 6L19 9L22 10V14L19 15L20 18L18 20L15 19L14 22H10L9 19L6 20L4 18L5 15L2 14V10L5 9L4 6L6 4L9 5Z M15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12",
   menu:"M4 6H20 M4 12H16 M4 18H20", close:"M6 6L18 18 M18 6L6 18",
   chat:"M4 4H20V16H10L4 21V4Z", plug:"M8 3V8 M16 3V8 M6 8H18V12A6 6 0 0 1 6 12V8Z M12 18V22",
   user:"M12 3A4 4 0 1 0 12 11A4 4 0 1 0 12 3 M4 21V19A8 8 0 0 1 20 19V21",

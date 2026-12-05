@@ -118,7 +118,7 @@ function CameraAttachment() {
 
 // Exact user-entered memories; no model extraction or auto-saving.
 // The first-party API rechecks session/CSRF and owner on every operation.
-function PersonalMemoryPanel() {
+function PersonalMemoryPanel({compact=false}={}) {
   const [open,setOpen]=React.useState(false),[items,setItems]=React.useState([]),[draft,setDraft]=React.useState("");
   const [recall,setRecall]=React.useState(false),[busy,setBusy]=React.useState(false),[error,setError]=React.useState("");
   const dialogRef=React.useRef(null), pendingId=React.useRef(null);
@@ -146,7 +146,7 @@ function PersonalMemoryPanel() {
   const close=()=>{setOpen(false);setItems([]);setDraft("");setRecall(false);setError("");pendingId.current=null;};
   React.useEffect(()=>{if(!open)return;const key=e=>{if(e.key==="Escape"&&!busy)close();};window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key);},[open,busy]);
   React.useEffect(()=>{if(new URLSearchParams(location.search).get("panel")==="memory"){setOpen(true);load();}},[]);
-  return <><button id="personal-memory-open" type="button" className="nav-link dz-center-nav-link" onClick={()=>{setOpen(true);load();}}><span className="nav-glyph"><UiIcon name="idea"/></span> Personal memory</button>
+  return <><button id="personal-memory-open" type="button" className="nav-link dz-center-nav-link" onClick={()=>{setOpen(true);load();}}><span className="nav-glyph"><UiIcon name="idea"/></span><span>{compact?"Memory":"Personal memory"}</span></button>
     {open&&createPortal(<div className="camera-capture-backdrop"><section ref={dialogRef} className="camera-capture-panel dz-memory-panel" role="dialog" aria-modal="true" aria-label="Personal memory">
       <div className="camera-capture-header"><h2>Personal memory</h2><button type="button" aria-label="Close memory" disabled={busy} onClick={close}>×</button></div>
       <p>Save only information you choose. Memories allowed in chat may be sent to the model. Removing a memory does not remove older chat history.</p>
@@ -166,6 +166,13 @@ export function PersonalTemplate() {
   const state=useWorkspaceState();
   const [avatarFailed,setAvatarFailed]=React.useState(false);
   const [theme,setTheme]=React.useState("light");
+  // V4 changes presentation only. Keep identical SSR and hydration markup;
+  // the explicit V3 rollback URL is evaluated after mounting.
+  const [v4,setV4]=React.useState(false);
+  const [contextOpen,setContextOpen]=React.useState(false);
+  React.useEffect(()=>{setV4(new URLSearchParams(window.location.search).get("ui")!=="v3");},[]);
+  const openCenter=page=>{patchWorkspace({sidebarOpen:false});window.dispatchEvent(new CustomEvent("dragonzpyder:center-open",{detail:{page}}));};
+  const chatTitle=state.conversations.find(c=>c.id===state.conversationId)?.title||"New chat";
   React.useEffect(()=>setTheme(readUiPreferences().theme),[]);
   function toggleTheme(){const next=theme==="light"?"dark":"light";saveUiPreferences({...readUiPreferences(),theme:next});setTheme(next);}
   React.useEffect(()=>setAvatarFailed(false),[state.profile]);
@@ -194,21 +201,34 @@ export function PersonalTemplate() {
   return (
     <>
 
-  <div className="app-shell" id="app-shell">
+  <div className={"app-shell"+(v4?" dz-luminous-v4":"")} id="app-shell">
+    {v4&&<><header className="v4-top"><a href="/" className="v4-brand"><img src="/brand-icon.png" alt=""/><strong>DragonZpyder</strong></a><button type="button" onClick={()=>window.dispatchEvent(new Event("dragonzpyder:command-open"))}><UiIcon name="search" size={17}/> Search</button></header>
+    <nav className="v4-rail" aria-label="Main navigation">
+      <button type="button" className="v4-current" onClick={()=>{setContextOpen(false);patchWorkspace({sidebarOpen:false});document.getElementById("message-input")?.focus();}} aria-current="page"><UiIcon name="chat"/><span>Chat</span></button>
+      <button type="button" onClick={()=>openCenter("tasks")}><UiIcon name="tasks"/><span>Tasks</span></button>
+      <button type="button" onClick={()=>{patchWorkspace({sidebarOpen:false});setContextOpen(true);}}><UiIcon name="computer"/><span>Computer</span></button>
+      <button type="button" onClick={()=>openCenter("library")}><UiIcon name="folder"/><span>Files</span></button>
+      <button type="button" onClick={()=>openCenter("connections")}><UiIcon name="tools"/><span>Apps</span></button>
+      <PersonalMemoryPanel compact/>
+      <button type="button" onClick={()=>openCenter("tasks")}><UiIcon name="activity"/><span>Activity</span></button>
+      <div className="v4-spacer"/>
+      <button type="button" onClick={()=>state.openApprovals?.()}><UiIcon name="shield"/><span>Approvals{state.approvals.length?" ("+state.approvals.length+")":""}</span></button>
+      <a href="/account"><UiIcon name="settings"/><span>Settings</span></a>
+    </nav></>}
     <aside className={"sidebar"+(state.sidebarOpen?" open":"")} id="sidebar">
       <div className="sidebar-head">
-        <a className="brand" href="/" aria-label="DragonZpyder home"><img src="/brand-icon.png" alt=""/><span>DragonZpyder</span></a>
+        {v4?<h2 className="v4-chats-title">Chats</h2>:<a className="brand" href="/" aria-label="DragonZpyder home"><img src="/brand-icon.png" alt=""/><span>DragonZpyder</span></a>}
         <button className="icon-btn mobile-only" id="close-sidebar" onClick={()=>patchWorkspace({sidebarOpen:false})} aria-label="Close sidebar"><UiIcon name="close"/></button>
       </div>
       <button className="new-chat" id="new-chat" onClick={()=>state.newChat?.()}><UiIcon name="edit"/> New chat</button>
       <div className="sidebar-search-wrap"><UiIcon name="search"/><input type="search" id="conversation-search" value={state.conversationQuery||""} onChange={e=>patchWorkspace({conversationQuery:e.target.value})} placeholder="Search chats" aria-label="Find conversations" autoComplete="off"/></div>
-      <div className="sidebar-navigation" aria-label="Navigation">
+      {!v4&&<div className="sidebar-navigation" aria-label="Navigation">
         <button type="button" className="nav-link dz-center-nav-link" onClick={() => window.dispatchEvent(new CustomEvent("dragonzpyder:center-open", { detail: { page: "connections" } }))}><span className="nav-glyph"><UiIcon name="plug"/></span> Connections &amp; tools</button>
         <button type="button" className="nav-link dz-center-nav-link" onClick={() => window.dispatchEvent(new CustomEvent("dragonzpyder:center-open", { detail: { page: "tasks" } }))}><span className="nav-glyph"><UiIcon name="tasks"/></span> Tasks &amp; goals</button>
         <button type="button" className="nav-link dz-center-nav-link" onClick={()=>window.dispatchEvent(new CustomEvent("dragonzpyder:center-open",{detail:{page:"library"}}))}><span className="nav-glyph"><UiIcon name="file"/></span> Library</button>
         <PersonalMemoryPanel />
-      </div>
-      <div className="sidebar-label">Chats</div>
+      </div>}
+      <div className="sidebar-label">{v4?"Recent conversations":"Chats"}</div>
       {state.runningRequests.map(run=><button key={run.id} type="button" className="dz-running-chat-link" data-finished={run.finished} aria-label={(run.finished?"Previous request":"Running conversation")+(state.runningRequests.length>1?": "+run.title:"")} onClick={()=>state.returnToRunning?.(run.id)}><span aria-hidden="true" className="dz-running-chat-dot"/><span><strong>{run.finished?"Previous request":"Running"}</strong><small>{run.title}</small></span></button>)}
       {state.recoveredRequests.map(item=><button key={item.id} type="button" className="dz-running-chat-link" onClick={()=>state.openRecoveredRequest?.(item.id)}><span aria-hidden="true" className="dz-recovery-dot"/>{item.title}</button>)}
       <ConversationList/>
@@ -222,8 +242,8 @@ export function PersonalTemplate() {
       <header className="workspace-head">
         <button className="icon-btn mobile-only" id="open-sidebar" onClick={()=>patchWorkspace({sidebarOpen:true})} aria-label="Open sidebar"><UiIcon name="menu"/></button>
         <SidebarToggle />
-        <div className="workspace-heading"><div className="workspace-breadcrumb"><strong>Personal</strong></div><div className="runtime-status"><span id="status-dot" data-state={state.runtime.mode||undefined} className={"status-dot "+(state.runtime.mode||"")}></span><span id="status-text">{state.runtime.text}</span></div></div>
-        <div className="head-actions"><button type="button" className="dz-command-trigger" id="dz-command-trigger" title="Search commands · Ctrl/⌘ K" aria-label="Open command palette" onClick={() => window.dispatchEvent(new Event("dragonzpyder:command-open"))}><UiIcon name="search"/></button><button className="theme-toggle" id="workspace-theme-toggle" type="button" onClick={toggleTheme} aria-pressed={theme==="dark"} aria-label={theme==="light"?"Switch to dark appearance":"Switch to light appearance"} title="Toggle appearance"><span id="workspace-theme-icon" aria-hidden="true"><UiIcon name="moon" className="dz-theme-moon"/><UiIcon name="sun" className="dz-theme-sun"/></span></button> <button className="ghost-btn" id="approvals-top" onClick={()=>state.openApprovals?.()}>Approvals</button><button type="button" className="dz-mobile-new" aria-label="New conversation" onClick={() => document.getElementById("new-chat")?.click()}><UiIcon name="edit"/></button><button className="profile-btn" id="profile-button" onClick={()=>patchWorkspace({profileMenuOpen:!state.profileMenuOpen})} aria-label="Account menu" aria-expanded={Boolean(state.profileMenuOpen)}><span id="profile-initial" aria-hidden="true" hidden={avatar}>{state.session?initials:<UiIcon name="user"/>}</span><img id="profile-avatar" alt="" src={avatar?"/dz/identity/v1/avatar":undefined} hidden={!avatar} onError={()=>setAvatarFailed(true)} referrerPolicy="no-referrer"/></button></div>
+        <div className="workspace-heading"><div className="workspace-breadcrumb"><strong>{v4?chatTitle:"Personal"}</strong></div><div className="runtime-status"><span id="status-dot" data-state={state.runtime.mode||undefined} className={"status-dot "+(state.runtime.mode||"")}></span><span id="status-text">{state.runtime.text}</span></div></div>
+        <div className="head-actions">{v4&&<button type="button" className="v4-panel-toggle" aria-expanded={contextOpen} aria-controls="v4-context" aria-label="Toggle assistant panel" onClick={()=>setContextOpen(x=>!x)}><UiIcon name="panel"/></button>}<button type="button" className="dz-command-trigger" id="dz-command-trigger" title="Search commands · Ctrl/⌘ K" aria-label="Open command palette" onClick={() => window.dispatchEvent(new Event("dragonzpyder:command-open"))}><UiIcon name="search"/></button><button className="theme-toggle" id="workspace-theme-toggle" type="button" onClick={toggleTheme} aria-pressed={theme==="dark"} aria-label={theme==="light"?"Switch to dark appearance":"Switch to light appearance"} title="Toggle appearance"><span id="workspace-theme-icon" aria-hidden="true"><UiIcon name="moon" className="dz-theme-moon"/><UiIcon name="sun" className="dz-theme-sun"/></span></button> <button className="ghost-btn" id="approvals-top" onClick={()=>state.openApprovals?.()}>Approvals</button><button type="button" className="dz-mobile-new" aria-label="New conversation" onClick={() => document.getElementById("new-chat")?.click()}><UiIcon name="edit"/></button><button className="profile-btn" id="profile-button" onClick={()=>patchWorkspace({profileMenuOpen:!state.profileMenuOpen})} aria-label="Account menu" aria-expanded={Boolean(state.profileMenuOpen)}><span id="profile-initial" aria-hidden="true" hidden={avatar}>{state.session?initials:<UiIcon name="user"/>}</span><img id="profile-avatar" alt="" src={avatar?"/dz/identity/v1/avatar":undefined} hidden={!avatar} onError={()=>setAvatarFailed(true)} referrerPolicy="no-referrer"/></button></div>
       </header>
       <main className="chat-main" id="chat-main">
         <section className="empty-state" id="empty-state" hidden={state.welcomeVisible===false} style={state.welcomeVisible===false?{display:"none"}:undefined}>
@@ -278,6 +298,7 @@ export function PersonalTemplate() {
         <div className="composer-note" id="composer-note">DragonZpyder can make mistakes. Important actions need your review. Use Ctrl/⌘+Shift+C for the camera.</div>
       </footer>
     </section>
+    {v4&&contextOpen&&<aside id="v4-context" className="v4-context" aria-label="Assistant panel"><div className="v4-context-heading"><strong>Assistant</strong><button type="button" aria-label="Close assistant panel" onClick={()=>setContextOpen(false)}><UiIcon name="close"/></button></div><h3>DragonZpyder</h3><p>{state.runtime.text}</p><h4>Computer</h4><p>{state.firstParty&&state.session&&state.nativeCapabilities.computer_enabled===true?"Computer tools are available for authorized tasks in chat.":"Computer availability has not been confirmed for this session."}</p><button type="button" onClick={()=>{setContextOpen(false);document.getElementById("message-input")?.focus();}}>Return to chat</button><h4>Current conversation</h4><p>{chatTitle}</p><button type="button" onClick={()=>openCenter("tasks")}>View tasks and activity</button><button type="button" onClick={()=>openCenter("library")}>View files</button></aside>}
   </div>
   <CommandPalette />
   <WorkspaceCenter />

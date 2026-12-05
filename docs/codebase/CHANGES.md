@@ -1,5 +1,15 @@
 # Codebase change records
 
+## 2026-12-05 — V4 Luminous migration, initial web shell
+
+- `web/frontend/src/PersonalTemplate.jsx`: V4 presentation shell uses existing conversation state, center events, memory and approval actions; computer panel only reports server-advertised availability. V3 remains explicit URL rollback; initial SSR markup unchanged. No new authorization or execution path.
+- `web/frontend/src/design-tokens.css`: scoped Luminous glass, responsive rail/dock, dark dropdown styling. No arbitrary style inputs.
+- `web/frontend/src/UiIcon.jsx`: computer, folder, activity and settings outline glyphs.
+- `web/frontend/app.html`: independent consumer metadata; no Operly branding.
+- `web/frontend/src/README.md`: describes the migration and limitations.
+- Validation: standalone prototype's 19 tests passed; these do not certify integrated code. Full build, existing regression suite, cross-device checks and live verification pending. Backend product capability registration and Android parity are separate increments.
+
+
 ## 2026-12-04 — Railway-native Computer service (qualification pending)
 
 The dedicated Railway Computer service uses Bubblewrap and Linux namespaces, not a host Docker socket, nested Docker daemon or per-task Railway Sandbox VM. The image build recipe is packaging only. It uses a single live session per service, an unprivileged PID-1 supervisor, private bounded tmpfs workspace, sanitized environment, read-only curated image paths, inherited offline syscall filter and independent watchdog/parent-death handling. Only bounded workspace snapshots cross the process boundary; no guest content is extracted on the controller filesystem. Railway's service CPU and memory limits bound aggregate resources; per-task cgroup delegation was not available in the live probe, so do not claim per-task cgroups or VM-equivalent isolation.

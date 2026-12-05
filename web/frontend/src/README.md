@@ -128,3 +128,6 @@ V3 foundation: `PersonalTemplate.jsx` and `workspace-controller.js` expose compa
 `NativeMcpCenter.jsx` adds a read-only Library view (search, generated/uploaded filter, authenticated downloads). `WorkspaceCenter.jsx` routes native library navigation without introducing new backend storage.
 
 Test account storage shows owner file count and byte quota, paginated ready files, downloads and explicit selected generated-file deletion. No automatic cleanup; deleting a file removes binary readback while historical receipts remain. Persistent fixtures supply explicit schema fields and distinguish known failed scheduling from uncertain pending work. Admin Product & harness shows live image-key admission without generating images.
+
+## V4 Luminous migration (first increment)
+`PersonalTemplate.jsx` retains existing state, DOM IDs, authenticated requests, voice, artifacts and consent; adds desktop rail, mobile dock and a truthful computer availability panel. `UiIcon.jsx` supplies navigation glyphs; `design-tokens.css` owns scoped glass and dark form rules. V4 selected after hydration; `?ui=v3` restores legacy shell. No new API or native Android functionality in this increment. Build, browser and device tests pending.
