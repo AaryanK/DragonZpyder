@@ -21,3 +21,5 @@ V4: native routing fixtures use the actual new rail (Apps, Tasks, Files), and co
 V4 secondary navigation regression checks use embedded region or legacy dialog according to entry path; Computer test checks the dedicated workspace and return to chat.
 
 V4 secondary pages: Memory, Approvals and Customize use existing authorized operations; settings uses responsive card layout. Personal project folders are owner-scoped, additive PostgreSQL storage with authenticated CRUD and assignment; folder deletion preserves conversations; no folder-based execution authority. CI and production checks pending.
+
+V4 canonical shell regression covers the four-card welcome, current navigation item and explicit V3 rollback. Existing mobile scroll and offline-disabled assertions recognize either welcome variant. Integrated execution and visual comparisons pending.
