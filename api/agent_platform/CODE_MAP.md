@@ -188,3 +188,5 @@ Explicit durable computer phases reserve before inference and persist capacity-w
 Warm computer pilot: `computer_admission.py` owns short-lived browser-conversation leases and the existing hold; `computer_run.py` adopts the original signed scope only after atomic claim and live authorization; `first_party_chat.py` gates the pilot off by default. No additional scheduler or service. Tests and live acceptance pending.
 
 V4 Computer status: first_party_chat.py exposes an authenticated, read-only owner allocation aggregate, without runner health probing, credential disclosure, or direct execution authority. Existing ComputerRun and admission remain the only governed execution path; see implementation and change record.
+
+Native DragonZpyder text harness may emit bounded version-1 dz-ui fences as optional response presentation. No execution or mutation authority is conveyed; the web renderer validates the schema. Voice and Operly guidance remain unchanged.
