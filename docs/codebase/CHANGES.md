@@ -1778,3 +1778,13 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `web/frontend/tests/native-routing.spec.js`: verify all three reply types, invalid action and version nesting, draft preservation, conversation isolation, zero requests until explicit Send, and original conversation request body.
 - `api/tests/test_native_harness_extensions.py`: verify reply catalog and explicit confirmation guidance remain native text-only.
 - V2 baseline passed four CI checks. New candidate requires fresh checks and live-model/visual qualification. Governed reply staging is not a general-purpose action protocol, persistent widget state or automatic execution.
+
+## 2026-12-05 — Version-4 source-bound live records
+- `web/frontend/src/LiveRecords.jsx`: fixed five-source allowlist (native workflows, file metadata, project folders, computer allocation ledger, active connected account metadata). User-initiated same-origin GET only, validated bounded projections, no model-supplied route/query/ID/method, no automatic provider/tool calls, no secrets, no raw connector content or mutations. Explicit load/refresh, timeout/abort, origin/session/selection check, clear on surface/chat/account change, source and read timestamp, distinguish recorded state from live telemetry. Native workspace navigation uses trusted fixed destinations.
+- `web/frontend/src/GenerativeUI.jsx`: exact version-4 live_records schema and layout compatibility, earlier versions retained; source-bound label distinct from generated values.
+- `web/frontend/src/PersonalTemplate.jsx`: provide origin and trusted navigation only in the visible native chat, suppress on archive/mesh/pending/error/secondary surface; reuse existing composer staging guard.
+- `web/frontend/src/design-tokens.css`: responsive source label, read/refresh controls, bounded record list.
+- `api/agent_platform/harness.py`: semantic selection guidance for actual account records, source-specific scope, no claim of retrieval before user loads, no substitution for required agent-side research, no authorization from generated components.
+- `web/frontend/tests/native-routing.spec.js`: five-source fixture, reject arbitrary endpoint/source/mixed version, explicit load, read-only methods, bounded projections, failure clears stale data, native workspace navigation and conversation isolation.
+- `api/tests/test_native_harness_extensions.py`: verify native text-only live source catalog and explicit-load guidance.
+- V3 candidate passed all five CI checks. V4 live-read candidate requires fresh CI and authenticated/live-model acceptance. No direct MCP content read, action binding, subscription, persistent widget state or deployment.
