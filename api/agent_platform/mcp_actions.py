@@ -12,6 +12,7 @@ import hmac
 import json
 import os
 from dataclasses import asdict
+from datetime import datetime,timedelta,timezone
 from uuid import UUID,uuid4
 
 from .mcp_connections import ConnectionDenied, require_gate, reviewed_providers
@@ -136,7 +137,7 @@ async def list_pending(manager,owner):
     return [approval_view(manager,owner,row) for row in rows]
 
 
-async def conversation_receipt(manager,*,owner,conversation_id,aid,allowed_actions):
+async def _bound_receipt(manager,*,owner,conversation_id,aid,allowed_actions=None):
     """Read only the originating chat's exact approval state; never dispatch."""
     require_action_gate()
     try:
@@ -154,7 +155,7 @@ async def conversation_receipt(manager,*,owner,conversation_id,aid,allowed_actio
         raise ConnectionDenied("Action receipt unavailable")
     payload=manager.cipher.open(owner,"action:"+str(aid),row["encrypted_payload"])
     if (digest(payload)!=row["approval_digest"] or payload.get("conversation_id")!=cid
-            or (payload["connection_id"],payload["policy"]["tool"]) not in allowed_actions):
+            or (allowed_actions is not None and (payload["connection_id"],payload["policy"]["tool"]) not in allowed_actions)):
         raise ConnectionDenied("Action receipt unavailable")
     state=row["visible_state"]
     # Only server-generated status fields. No opaque state, user answers,
@@ -163,6 +164,29 @@ async def conversation_receipt(manager,*,owner,conversation_id,aid,allowed_actio
             "provider_response_observed":state=="completed","effect_verified":False,
             "requires_user_approval":state=="pending",
             "review_location":"Connected Apps > Pending actions" if state=="pending" else None}
+
+
+async def conversation_receipt(manager,*,owner,conversation_id,aid,allowed_actions):
+    # A model-callable read always supplies the selected account/tool scope.
+    if allowed_actions is None:
+        raise ConnectionDenied("Action receipt unavailable")
+    return await _bound_receipt(manager,owner=owner,conversation_id=conversation_id,
+                                aid=aid,allowed_actions=allowed_actions)
+
+
+async def workflow_wait(manager,*,owner,conversation_id,aid,now=None):
+    """Internal finite-workflow dependency. No approval, provider call or grant."""
+    if os.getenv("DRAGONZPYDER_MCP_WORKFLOW_WAIT_ENABLED")!="1" or manager is None:
+        raise ConnectionDenied("MCP workflow wait unavailable")
+    receipt=await _bound_receipt(manager,owner=owner,conversation_id=conversation_id,aid=aid)
+    state=receipt["state"]
+    now=now or datetime.now(timezone.utc)
+    expiry=datetime.fromisoformat(receipt["expires_at"])
+    if state=="completed":
+        return {"state":"ready","action_id":receipt["action_id"]}
+    if state in ("pending","executing") and now<expiry:
+        return {"state":"waiting","next_wake_at":min(expiry,now+timedelta(minutes=1))}
+    return {"state":"blocked"}
 
 
 async def conversation_updates(manager,*,owner,conversation_id):
