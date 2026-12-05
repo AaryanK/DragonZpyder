@@ -584,3 +584,43 @@ test("long native Activity and Library panels scroll inside a bounded modal",asy
     await page.getByRole("button",{name:"Close capability center"}).click();
   }
 });
+
+test("native request survives navigation without writing into a different conversation",async({page})=>{
+  const a="00000000-0000-4000-8000-000000000081",b="00000000-0000-4000-8000-000000000082";
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,agent_stream_enabled:true,automatic_tools_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Navigation test"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:a,title:"Chat A"},{id:b,title:"Chat B"}]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/conversations/"+a+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"Original A"}]}}));
+  await page.route("**/dz/v2/personal/conversations/"+b+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"Original B"}]}}));
+  let finish,received=false;
+  const gate=new Promise(resolve=>finish=resolve);
+  await page.route("**/dz/v2/personal/chat/stream",async r=>{
+    expect(r.request().postDataJSON().conversation_id).toBe(a);received=true;await gate;
+    await r.fulfill({contentType:"text/event-stream",body:"data: "+JSON.stringify({type:"done",response:{conversation_id:a,message:"Result belongs to A",status:"completed"}})+"\n\n"});
+  });
+  await page.goto("/app");
+  await page.getByRole("button",{name:"Chat A",exact:true}).click();
+  await expect(page.getByText("Original A",{exact:true})).toBeVisible();
+  await page.locator("#message-input").fill("Long request");
+  await page.locator("#composer").evaluate(form=>form.requestSubmit());
+  try{
+    await expect.poll(()=>received).toBe(true);
+    await page.getByRole("button",{name:"Chat B",exact:true}).click();
+    await expect(page.getByText("Original B",{exact:true})).toBeVisible();
+    await page.getByRole("button",{name:"Running conversation",exact:true}).click();
+    await expect(page.getByRole("region",{name:"Execution progress"})).toBeVisible();
+    await page.getByRole("button",{name:"New chat",exact:true}).click();
+    await page.locator("#message-input").fill("New draft");
+    await page.getByRole("button",{name:"Chat B",exact:true}).click();
+    await expect(page.getByText("Original B",{exact:true})).toBeVisible();
+  }finally{finish();}
+  await expect(page.getByRole("button",{name:"Previous request",exact:true})).toBeVisible();
+  await expect(page.getByText("Original B",{exact:true})).toBeVisible();
+  await expect(page.getByText("Result belongs to A",{exact:true})).toHaveCount(0);
+  await page.getByRole("button",{name:"Previous request",exact:true}).click();
+  await expect(page.getByText("Result belongs to A",{exact:true})).toBeVisible();
+});

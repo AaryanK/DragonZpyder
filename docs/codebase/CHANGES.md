@@ -1,5 +1,15 @@
 # Codebase change records
 
+## 2026-12-04 — Navigate during native chat execution (candidate)
+
+- `web/frontend/src/PersonalTemplate.jsx`: retain the active transcript by stable row identity, restore it on return, show a running/previous request link, and permit draft composition while viewing another chat.
+- `web/frontend/src/workspace-controller.js`: separate active native text request from view selection; guard session and selection on completion; retain original request result without switching the viewed conversation; preserve single-submit and ledger cancellation boundaries.
+- `web/frontend/src/design-tokens.css`: style running conversation navigation and background-request notice using shared theme tokens.
+- `web/frontend/tests/native-routing.spec.js`: hold a synthetic streaming request open while opening a previous chat, returning to live progress, starting a draft, and asserting final output stays in its originating conversation.
+
+This is single active native text request browsing, not concurrent submission or durable execution across reload. Existing legacy/voice execution fences remain. Source candidate; CI and authenticated browser acceptance pending.
+
+
 ## 2026-12-04 — Long-list scroll containment and audit correction
 
 - `web/frontend/src/workspace-center.css`: bound desktop modal grid tracks and mobile content heights; independent vertical Activity and Library scrolling, fixed header and scroll containment.

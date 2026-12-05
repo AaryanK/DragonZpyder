@@ -208,6 +208,7 @@ export function PersonalTemplate() {
         <PersonalMemoryPanel />
       </div>
       <div className="sidebar-label">Chats</div>
+      {state.runningRequest&&<button type="button" className="dz-running-chat-link" onClick={()=>state.returnToRunning?.()}><span aria-hidden="true" className="dz-running-chat-dot"/> {state.runningRequest.finished?"Previous request":"Running conversation"}</button>}
       <ConversationList/>
       <div className="sidebar-spacer"></div>
       <WorkspaceHub />
@@ -239,12 +240,13 @@ export function PersonalTemplate() {
       </main>
       <button type="button" id="dz-jump-latest" className="dz-jump-latest" aria-label="Jump to latest message" onClick={()=>state.jumpLatest?.()} hidden={!state.showJumpLatest}><span aria-hidden="true">↓</span> Latest messages</button>
       <footer className="composer-wrap">
+        {state.sending&&state.runningRequest&&!state.runningRequest.viewing&&<p className="dz-background-run-note" role="status">Another conversation is running. You can browse chats and prepare a draft; sending is available after it finishes.</p>}
         <div id="dz-runtime-notice" role="status" className="dz-runtime-notice" hidden={state.session?.nativeChatEnabled!==false}>Chat is currently unavailable. You are signed in; you can edit your draft, but sending is disabled.</div>
         <span id="dictation-feedback" className="dictation-feedback" role="status" aria-live="polite" hidden></span>
         <form className="composer unified-composer" id="composer" aria-label="Chat message composer" onSubmit={e=>{e.preventDefault();state.submitDraft?.();}}>
           <NativeAttachmentChips/><div id="mesh-attachments" className="mesh-attachments" hidden></div>
           <details id="native-harness-tests" hidden><summary>Engineering tests</summary><a href="/tests">Open test suite</a><p id="native-harness-result" role="status">{state.requestStatus||""}</p></details>
-          <textarea id="message-input" rows="2" maxLength="12000" value={state.draft} onChange={e=>setWorkspaceDraft(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();state.submitDraft?.();}}} disabled={state.archiveSelected||busy} placeholder={state.archiveSelected?"Archived history · start a new chat to continue":"Message DragonZpyder…"} aria-label="Message DragonZpyder"></textarea>
+          <textarea id="message-input" rows="2" maxLength="12000" value={state.draft} onChange={e=>setWorkspaceDraft(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();state.submitDraft?.();}}} disabled={state.archiveSelected||state.meshBusy||(state.sending&&(!state.runningRequest||state.runningRequest.viewing))} placeholder={state.archiveSelected?"Archived history · start a new chat to continue":"Message DragonZpyder…"} aria-label="Message DragonZpyder"></textarea>
           <div className="composer-toolbar">
             <div className="composer-left">
               <QuickAddMenu camera={<CameraAttachment />} />
@@ -266,7 +268,7 @@ export function PersonalTemplate() {
                 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"></rect><path d="M5 10a7 7 0 0 0 14 0M12 17v5m-4 0h8"></path></svg>
               </button>
               <button className="companion-launch composer-voice" id="companion-open" type="button" hidden={!voiceAvailable} disabled={!voiceAvailable||busy} aria-haspopup="dialog" aria-controls="companion-panel" aria-expanded="false" aria-label="Start live AI voice conversation" title="Start a realtime two-way voice conversation"><span className="live-voice-bars" aria-hidden="true"><i></i><i></i><i></i></span><span>Live voice</span></button>
-              <button className="send-button" id="dz-stop-request" type="button" aria-label="Stop running request" title="Stop running request" onClick={()=>state.stopRequest?.()} hidden={!ledger||!state.sending} disabled={!ledger||!state.sending}><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg></button><button className="send-button" id="send-button" type="submit" aria-label="Send message" hidden={state.archiveSelected||!pending||(state.sending&&ledger)} disabled={state.archiveSelected||busy||unavailable}><UiIcon name="send"/></button>
+              <button className="send-button" id="dz-stop-request" type="button" aria-label="Stop running request" title="Stop running request" onClick={()=>state.stopRequest?.()} hidden={!ledger||!state.sending||(state.runningRequest&&!state.runningRequest.viewing)} disabled={!ledger||!state.sending||(state.runningRequest&&!state.runningRequest.viewing)}><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg></button><button className="send-button" id="send-button" type="submit" aria-label="Send message" hidden={state.archiveSelected||!pending||(state.sending&&ledger)} disabled={state.archiveSelected||busy||unavailable}><UiIcon name="send"/></button>
             </div>
           </div>
         </form>
@@ -369,7 +371,10 @@ function ConversationList(){
 // stable identity. Mesh has its own separate DOM surface during its migration.
 const initialTranscript={rows:[],visible:false,mesh:false,archived:false,files:[],notice:""};
 let transcript=initialTranscript,transcriptSequence=0;
-const transcriptListeners=new Set();
+const transcriptListeners=new Set(),retainedTranscripts=new Set();
+export function retainTranscript(){const handle={snapshot:transcript};retainedTranscripts.add(handle);return handle;}
+export function restoreTranscript(handle){if(retainedTranscripts.has(handle))publishTranscript(handle.snapshot);}
+export function releaseTranscript(handle){retainedTranscripts.delete(handle);}
 const subscribeTranscript=fn=>{transcriptListeners.add(fn);return()=>transcriptListeners.delete(fn);};
 function publishTranscript(patch){
   transcript={...transcript,...patch};
@@ -385,7 +390,11 @@ export function setTranscriptNotice(notice){publishTranscript({notice:String(not
 export function addTranscriptRow(role,content,options={}){
   const id=++transcriptSequence;
   publishTranscript({visible:true,rows:[...transcript.rows,{id,role,content:String(content||""),...options}]});
-  return {id,update(patch){if(transcript.rows.some(row=>row.id===id))publishTranscript({rows:transcript.rows.map(row=>row.id===id?{...row,...patch}:row)});}};
+  return {id,update(patch){
+    const updateRows=rows=>rows.map(row=>row.id===id?{...row,...patch}:row);
+    for(const handle of retainedTranscripts)if(handle.snapshot.rows.some(row=>row.id===id))handle.snapshot={...handle.snapshot,rows:updateRows(handle.snapshot.rows)};
+    if(transcript.rows.some(row=>row.id===id))publishTranscript({rows:updateRows(transcript.rows)});
+  }};
 }
 function MarkdownBody({text,plain,streaming,error,files=[]}){
   const ref=React.useRef(null);

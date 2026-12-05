@@ -77,3 +77,7 @@ html[data-workspace-theme="light"]{--dz-shell-bg:#f7f5f2;--dz-shell-surface:#fff
 #app-shell .conversation-list{min-height:min(120px,25dvh);align-content:start;scrollbar-gutter:stable;overscroll-behavior-y:contain}
 #app-shell .conversation-list .conversation-button{min-height:36px}
 #app-shell .sidebar-spacer{flex:0 0 8px}
+
+.dz-running-chat-link{display:flex;align-items:center;gap:8px;min-height:42px;margin:0 0 6px;padding:8px 10px;border:1px solid var(--dz-shell-line);border-radius:9px;background:var(--dz-shell-raised);color:var(--dz-shell-text);text-align:left;font:500 13px var(--dz-font);cursor:pointer}
+.dz-running-chat-dot{width:8px;height:8px;border-radius:50%;background:var(--dz-shell-accent);flex:none}
+.dz-background-run-note{font-size:12px;color:var(--dz-shell-muted);padding:4px 12px;margin:0}

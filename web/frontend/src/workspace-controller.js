@@ -1,5 +1,5 @@
 import {ApiError,getCookie,errorDetail,requestJson,workspaceState as state,patchWorkspace,setWorkspaceDraft,clearWorkspaceConsent} from "./runtime.jsx";
-import { createExecutionProgress, clearTranscript, setTranscriptVisibility, setTranscriptFiles, setTranscriptNotice, addTranscriptRow } from "./PersonalTemplate.jsx";
+import { createExecutionProgress, clearTranscript, setTranscriptVisibility, setTranscriptFiles, setTranscriptNotice, addTranscriptRow, retainTranscript, restoreTranscript, releaseTranscript } from "./PersonalTemplate.jsx";
 
 // Browser transport orchestration. React owns the workspace presentation.
 // Initialize only after the workspace has mounted, never during prerender.
@@ -11,6 +11,24 @@ const listen=(target,type,fn,options={})=>target.addEventListener(type,fn,{...op
 const $=id=>document.getElementById(id);
 const messages=$("messages"),chatMain=$("chat-main"),messageInput=$("message-input");
 const composerWrap=document.querySelector(".composer-wrap");
+let activeRun=null;
+const viewingRun=run=>Boolean(run&&state.session===run.session&&state.selectionVersion===run.viewVersion);
+function syncRunIndicator(){
+  patchWorkspace({runningRequest:activeRun?{viewing:viewingRun(activeRun),finished:activeRun.finished===true}:null});
+}
+function discardRun(){
+  if(activeRun)releaseTranscript(activeRun.transcript);
+  activeRun=null;syncRunIndicator();
+}
+function returnToRunning(){
+  const run=activeRun;
+  if(!run||state.session!==run.session)return;
+  const version=state.selectionVersion+1;run.viewVersion=version;
+  patchWorkspace({selectionVersion:version,conversationId:run.conversationId,sidebarOpen:false,welcomeVisible:false});
+  setArchiveMode(false);restoreTranscript(run.transcript);syncRunIndicator();
+  scrollToBottom(true);
+  if(run.finished)discardRun();
+}
 function clearCapabilityConsent(){clearWorkspaceConsent();const menu=$("dz-tools-menu");if(menu)menu.open=false;}
 
 function sessionCsrf(){
@@ -34,7 +52,7 @@ function showAuth(error=""){
 function hideAuth(){patchWorkspace({authError:""});}
 function setSession(session){
   patchWorkspace({session,profile:session?{displayName:session.displayName||"",avatarAvailable:session.avatarAvailable===true}:null});
-  if(!session){patchWorkspace({agentFiles:[],lastRequestId:null,selectedMcpConnections:[],approvals:[]});clearCapabilityConsent();clearTrackedExecution();}
+  if(!session){discardRun();patchWorkspace({agentFiles:[],lastRequestId:null,selectedMcpConnections:[],approvals:[],sending:false});clearCapabilityConsent();clearTrackedExecution();}
   setArchiveMode(state.archiveSelected);
 }
 
@@ -163,12 +181,12 @@ listen(window,"resize",syncComposerClearance);
 requestAnimationFrame(syncComposerClearance);
 
 function clearConversationSelection() {
-  if(state.sending)return;
+  if(state.sending&&!activeRun)return;
   patchWorkspace({agentFiles:[]}); 
   clearCapabilityConsent();
   patchWorkspace({selectionVersion:state.selectionVersion+1});
   patchWorkspace({conversationId:null});
-  setArchiveMode(false);
+  setArchiveMode(false);syncRunIndicator();
   
   showEmptyState();
   if(window.dragonzpyderMesh?.isActive())window.dragonzpyderMesh.clear();
@@ -231,13 +249,14 @@ async function loadConversations({ restoreLatest = false } = {}) {
 }
 
 async function openConversation(id, { archived = false } = {}) {
-  if (!id || state.sending || (archived && !state.firstParty)) return;
+  if (!id || (state.sending&&!activeRun) || (archived && !state.firstParty)) return;
+  if(activeRun&&!archived&&activeRun.conversationId===id){returnToRunning();return;}
   patchWorkspace({agentFiles:[]}); 
   clearCapabilityConsent();
   const version=state.selectionVersion+1;patchWorkspace({selectionVersion:version});
   setArchiveMode(archived);
   if(window.dragonzpyderMesh?.isActive())window.dragonzpyderMesh.disable();
-  patchWorkspace({conversationId:id});
+  patchWorkspace({conversationId:id});syncRunIndicator();
   
   patchWorkspace({sidebarOpen:false});
   showMessages();
@@ -492,6 +511,11 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
     showToast("Signed in, but native chat is not enabled yet.", 5000);
     return;
   }
+  discardRun();
+  const requestSession=state.session;
+  const requestConversation=state.conversationId;
+  const allowNavigation=state.firstParty&&!companion&&!voiceTurn;
+  if(allowNavigation)patchWorkspace({selectionVersion:state.selectionVersion+1});
   patchWorkspace({sending:true});
   
   // The accepted prompt now lives in the conversation, not in the editor.
@@ -509,19 +533,24 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
   if(state.firstParty&&state.nativeCapabilities.request_ledger_enabled===true)trackExecution(requestId);
   const progress=createExecutionProgress(clean);
   pending.update({progress});
+  const run=allowNavigation?{session:requestSession,conversationId:requestConversation,viewVersion:state.selectionVersion,transcript:retainTranscript(),finished:false}:null;
+  if(run){activeRun=run;syncRunIndicator();}
+  const ownsView=()=>state.session===requestSession&&(!run||viewingRun(run));
 
   syncComposerAction();
 
   try {
     let preview="";
     const result = voiceTurn ? await api("/dz/v2/personal/voice/"+encodeURIComponent(voiceTurn.sessionId)+"/turn",{method:"POST",body:{event_id:voiceTurn.eventId,transcript:clean}}) : await submitViaClientAdapter(clean, requestId,{files:selectedFiles,allowComputer,allowMedia,allowDurable,onEvent:event=>{
+      if(state.session!==requestSession)return;
       progress.event(event);
       if(event.type==="reset"){preview="";pending.update({content:""});}
       if(event.type==="delta"&&typeof event.text==="string"){preview=(preview+event.text).slice(0,16000);pending.update({content:preview});}
       if(event.type==="phase"&&!preview&&typeof event.message==="string")pending.update({content:event.message.slice(0,300)});
     }});
-    if(fromComposer){patchWorkspace({agentFiles:[]});clearCapabilityConsent();}
-    if (result.conversation_id) patchWorkspace({conversationId:String(result.conversation_id)});
+    if(state.session!==requestSession)return;
+    if(fromComposer&&ownsView()){patchWorkspace({agentFiles:[]});clearCapabilityConsent();}
+    if(result.conversation_id){if(run)run.conversationId=String(result.conversation_id);if(ownsView())patchWorkspace({conversationId:String(result.conversation_id)});}
     const blocker = result.error_code ? String(result.error_code) : "";
     const text = runtimeMessage(result);
     progress.finish(result);
@@ -535,25 +564,26 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
     }
     if(blocker)meta+=(meta?" · ":"")+"Blocked: "+blocker;
     pending.update({content:text,pending:false,error:Boolean(blocker),meta,receipts:trusted?result.execution_receipts:null,artifacts:trusted&&Array.isArray(result.artifacts)?result.artifacts:[],approval:result.approval_id?openApprovals:null});
-    await Promise.all([loadConversations({ restoreLatest: true }), refreshApprovals()]);
+    await Promise.all([loadConversations({ restoreLatest: !run }), refreshApprovals()]);
     // MCP tools may request Kernel approval inside the model run. The agent's
     // visible prose is not a trustworthy approval ID; use only backend rows.
     if (state.approvals.some(row => row.approval_source === "kernel"
-        && row.conversation_id === state.conversationId)) {
+        && row.conversation_id === (run?.conversationId||requestConversation||state.conversationId))) {
       pending.update({approval:openApprovals});
     }
     return { message: text, approval_required: Boolean(result.approval_id), blocked: Boolean(blocker), status:result.status||"unknown" };
   } catch (error) {
+    if(state.session!==requestSession)return;
     progress.finish(null,error);
     pending.update({pending:false,error:true});
     // The draft is recoverable on an ordinary failure, but never restore an
     // uncertain-delivery request where pressing Send could duplicate an action.
-    if (fromComposer && !(error instanceof ApiError && error.code === "execution_outcome_uncertain")) {
+    if (fromComposer && ownsView() && !(error instanceof ApiError && error.code === "execution_outcome_uncertain")) {
       setWorkspaceDraft(clean);
       autoSizeInput();
     }
     if (error instanceof ApiError && error.code === "execution_outcome_uncertain") {
-      if(fromComposer){patchWorkspace({agentFiles:[]});clearCapabilityConsent();}
+      if(fromComposer&&ownsView()){patchWorkspace({agentFiles:[]});clearCapabilityConsent();}
       const stable = error.details?.rfc822_message_id ? ` Stable message identity: ${error.details.rfc822_message_id}.` : "";
       pending.update({content:`Delivery may already have happened. Do not send again until it is reconciled.${stable}`,recovery:state.firstParty&&state.nativeCapabilities.request_ledger_enabled===true?()=>checkRequestRecovery(requestId):null});
     } else if (error instanceof ApiError && error.status === 401) {
@@ -565,13 +595,19 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
     }
     if (companion) throw error;
   } finally {
-    patchWorkspace({sending:false});
-    
-  
-    autoSizeInput();
-    // Focusing the textarea reopens the mobile keyboard over the response.
-    if (!companion && !window.matchMedia("(max-width: 820px)").matches) messageInput.focus();
-    scrollToBottom();
+    if(state.session===requestSession){
+      const stillViewing=ownsView();
+      patchWorkspace({sending:false});
+      if(run&&activeRun===run){
+        run.finished=true;
+        if(stillViewing)discardRun();else{syncRunIndicator();showToast("Your previous request returned. Open it to view the recorded outcome.");}
+      }
+      autoSizeInput();
+      if(stillViewing){
+        if(!companion&&!window.matchMedia("(max-width: 820px)").matches)messageInput.focus();
+        scrollToBottom();
+      }
+    }
   }
 }
 window.dragonzpyderDelegatePersonalTask = (request) => sendMessage(request, { companion: true });
@@ -805,12 +841,12 @@ listen(window,"online", () => {
 });
 listen(window,"offline", () => setRuntimeStatus("error", "Offline"));
 
-patchWorkspace({jumpLatest:()=>scrollToBottom(true),openConversation,removeAttachment,newChat:clearConversationSelection,openApprovals,approve:approveAction,reject:rejectAction,logout,submitDraft,prompt:usePrompt,stopRequest:()=>{if(state.sending)void inspectHarnessRequest(true);}});
+patchWorkspace({jumpLatest:()=>scrollToBottom(true),openConversation,removeAttachment,newChat:clearConversationSelection,returnToRunning,openApprovals,approve:approveAction,reject:rejectAction,logout,submitDraft,prompt:usePrompt,stopRequest:()=>{if(state.sending)void inspectHarnessRequest(true);}});
 autoSizeInput();
 void bootstrapAuth();
 
 listen(window,"dragonzpyder:mesh-disabled",()=>{ if(state.conversationId)openConversation(state.conversationId, { archived: state.archiveSelected });else showEmptyState(); });
 
-activeController=()=>{lifetime.abort();resizeObserver?.disconnect();clearInterval(workflowWatchTimer);clearTimeout(showToast.timer);activeController=null;};
+activeController=()=>{discardRun();lifetime.abort();resizeObserver?.disconnect();clearInterval(workflowWatchTimer);clearTimeout(showToast.timer);activeController=null;};
 return activeController;
 }
