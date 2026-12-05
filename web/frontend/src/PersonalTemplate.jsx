@@ -239,7 +239,7 @@ export function PersonalTemplate() {
         <button type="button" className="nav-link dz-center-nav-link" onClick={()=>window.dispatchEvent(new CustomEvent("dragonzpyder:center-open",{detail:{page:"library"}}))}><span className="nav-glyph"><UiIcon name="file"/></span> Library</button>
         <PersonalMemoryPanel />
       </div>}
-      {v4&&state.firstParty&&state.session&&<div className="v4-sidebar-projects"><div className="v4-side-section"><span>Projects</span><button type="button" aria-label="Manage project folders" onClick={()=>{setSurface("projects");setContextOpen(false);patchWorkspace({sidebarOpen:false});}}><UiIcon name="plus" size={16}/></button></div><button type="button" className="v4-project-link" onClick={()=>{setSurface("projects");setContextOpen(false);patchWorkspace({sidebarOpen:false});}}><UiIcon name="folder" size={17}/><span>Project folders</span><span aria-hidden="true">›</span></button></div>}
+      {v4&&state.firstParty&&state.session&&surface==="chat"&&<V4SidebarProjects key={state.profile?.id||"authenticated"} state={state} onManage={()=>navigateV4("projects")}/> }
       <div className="sidebar-label">{v4?"Recent conversations":"Chats"}</div>
       {state.runningRequests.map(run=><button key={run.id} type="button" className="dz-running-chat-link" data-finished={run.finished} aria-label={(run.finished?"Previous request":"Running conversation")+(state.runningRequests.length>1?": "+run.title:"")} onClick={()=>state.returnToRunning?.(run.id)}><span aria-hidden="true" className="dz-running-chat-dot"/><span><strong>{run.finished?"Previous request":"Running"}</strong><small>{run.title}</small></span></button>)}
       {state.recoveredRequests.map(item=><button key={item.id} type="button" className="dz-running-chat-link" onClick={()=>state.openRecoveredRequest?.(item.id)}><span aria-hidden="true" className="dz-recovery-dot"/>{item.title}</button>)}
@@ -564,6 +564,30 @@ function V4ComputerSurface({state,onClose,openFiles}){
  return <section className="v4-product-body" aria-label="Computer workspace"><header className="v4-page-heading"><div><h2>Computer</h2><p>Run code and work with files using DragonZpyder's isolated computer.</p></div><button type="button" onClick={onClose}>Return to chat</button></header><div className="v4-stat-grid"><article><small>Computer tools</small><strong>{available?"Available":"Unconfirmed"}</strong><span>Server-advertised capability</span></article><article><small>Session</small><strong>Not reported</strong><span>No live session receipt</span></article><article><small>Storage and CPU</small><strong>Not reported</strong><span>Live resource metrics unavailable</span></article></div><h3>Execution workspace</h3><div className="v4-product-grid"><article className="v4-product-card"><h3>Run code</h3><p>Ask DragonZpyder in chat to execute Python or shell commands. The harness controls isolated execution and permissions.</p><button type="button" onClick={onClose}>Open chat</button></article><article className="v4-product-card"><h3>Files</h3><p>Browse your uploaded and generated files. This library is not a live computer filesystem.</p><button type="button" onClick={openFiles}>Open files</button></article></div><h3>Computer settings</h3><article className="v4-product-card"><p>Direct terminal access, live resource metrics and manual session controls require dedicated authenticated runtime endpoints. They are not available on this screen yet.</p></article></section>;
 }
 
+// Read the same owner-scoped project inventory as the project manager.
+ // Mount only in Chat so returning from a mutation refreshes the sidebar.
+function V4SidebarProjects({state,onManage}){
+  const [projects,setProjects]=React.useState(null),[error,setError]=React.useState("");
+  React.useEffect(()=>{
+    const c=new AbortController();
+    requestJson("/dz/v2/personal/projects",{signal:c.signal}).then(r=>{
+      if(c.signal.aborted)return;
+      if(!Array.isArray(r.projects))throw Error("Project list unavailable.");
+      setProjects(r.projects.filter(p=>typeof p.id==="string"&&typeof p.name==="string"&&Array.isArray(p.conversations)));
+    }).catch(e=>{if(!c.signal.aborted)setError(e.message||"Project list unavailable.");});
+    return()=>c.abort();
+  },[]);
+  return <div className="v4-sidebar-projects">
+    <div className="v4-side-section"><span>Projects</span><button type="button" aria-label="Manage project folders" onClick={onManage}><UiIcon name="plus" size={16}/></button></div>
+    {!projects&&!error&&<small role="status">Loading folders…</small>}
+    {error&&<small role="status">Folders unavailable. Open project manager to retry.</small>}
+    {projects?.map(p=><details className="v4-sidebar-folder" key={p.id}>
+      <summary><UiIcon name="folder" size={17}/><span>{p.name}</span><small>{p.conversations.length}</small></summary>
+      {p.conversations.length===0?<small>No chats yet</small>:p.conversations.filter(c=>typeof c.id==="string").map(c=><button type="button" key={c.id} aria-current={c.id===state.conversationId&&!state.archiveSelected?"page":undefined} onClick={()=>{patchWorkspace({sidebarOpen:false});void state.openConversation?.(c.id,{archived:false});}}><UiIcon name="chat" size={14}/><span>{c.title||"Conversation"}</span></button>)}
+    </details>)}
+    <button type="button" className="v4-project-link" onClick={onManage}><UiIcon name="folder" size={17}/><span>Project folders</span><span aria-hidden="true">›</span></button>
+  </div>;
+}
 function V4Projects({state,onClose}){
  const [data,setData]=React.useState(null),[error,setError]=React.useState(""),[busy,setBusy]=React.useState(false),[name,setName]=React.useState(""),[selected,setSelected]=React.useState(null),[rename,setRename]=React.useState(""),[conversation,setConversation]=React.useState("");
  const controller=React.useRef(null);
