@@ -151,3 +151,5 @@ The V4 transcript displays response-local artifacts only when a validated row ex
 V4 Files displays real inventory as grid/list with extension-based categories, search, source filter and sorting; preview, attachment and revision behavior is unchanged. Apps displays actual connected accounts and reviewed providers with search and existing authorization controls. Memory uses explicit recall consent, storage/recall counts and search; no global preference is fabricated. Approvals displays the current queue and exact-action review with the existing authority boundary.
 
 The V4 sidebar loads owner-scoped project folders and conversation links using the same project inventory endpoint as the project manager. The sidebar remounts when returning from management, so changes are reread; failures are displayed rather than fabricated.
+
+Computer workspace reads recorded owner allocation counts through the first-party Personal endpoint and refreshes while visible. Counts are not live CPU/storage telemetry, and the screen has no direct terminal or session mutation. Existing governed chat and published-file paths remain authoritative.
