@@ -509,11 +509,16 @@ async function containerCreate(payload) {
   const scope=parseCreate(payload).scope,scopeHash=coordinationScopeHash(scope);
   const key=containerCreateKey(scope),token=await coordination.claim(key,scopeHash,"create");
   try {
-    const result=await containerRuntime.create(payload);
+    const result=await containerRuntime.create(payload,{authorizeCreate:async()=>{
+      if(!await coordination.createStillClaimed(key,scopeHash,token))throw Object.assign(new Error("Container dispatch fence retired"),{statusCode:409});
+    }});
     await coordination.finish(key,token,"create",true);
     return result;
   } catch(error) {
     try{await coordination.finish(key,token,"create",false);}catch{}
+    // A lost create claim can never leave a reusable session; the daemon's
+    // hard TTL/reaper also bounds any ambiguous termination.
+    try{await containerRuntime.destroy(containerRuntime.expected(scope),scope);}catch{}
     throw Object.assign(new Error("Container allocation outcome unconfirmed"),{statusCode:503,allocationId:containerRuntime.expected(scope)});
   }
 }
