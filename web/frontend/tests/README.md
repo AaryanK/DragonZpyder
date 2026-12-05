@@ -33,3 +33,5 @@ Native-routing fixtures now assert workflow output cards attach to their actual 
 V4 secondary workspace fixtures cover file category and layout switching, provider search and existing selected-account chat dispatch, read-only memory recall filtering and exact-action approval review. Fixtures do not connect actual external accounts or mutate production memory.
 
 The project fixture also verifies persisted folder visibility and expandable empty-folder presentation after returning to chat.
+
+The V4 Computer fixture exercises read-only recorded allocation counts, refresh and return to chat; it does not allocate a sandbox or verify live runtime health.
