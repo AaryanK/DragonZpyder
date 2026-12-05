@@ -349,3 +349,22 @@ body:has(.v4-settings-shell){background:radial-gradient(ellipse at 16% 0%,color-
 #app-shell.dz-luminous-v4 .dz-artifact-download:hover{border-color:var(--v4-accent);color:var(--v4-accent)}
 #app-shell.dz-luminous-v4 .dz-artifact-preview{border-color:var(--v4-line);background:var(--v4-panel);overflow:auto}
 @media(max-width:750px){#app-shell.dz-luminous-v4 .messages .message{gap:8px;margin-block:16px}#app-shell.dz-luminous-v4 .messages .message-avatar{flex-basis:28px;width:28px;height:28px}#app-shell.dz-luminous-v4 .dz-artifact-card{gap:7px;padding:8px}#app-shell.dz-luminous-v4 .dz-artifact-kind{min-width:38px;height:44px}}
+
+
+/* Tasks and Activity use the prototype card hierarchy with real scheduler
+   states and recorded phase evidence. No inferred or optimistic progress. */
+#app-shell.dz-luminous-v4 .v4-task-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;flex-wrap:wrap}
+#app-shell.dz-luminous-v4 .v4-task-heading .v4-new-task{display:inline-flex;align-items:center;gap:6px;background:var(--v4-fill);color:var(--v4-accent);border-color:var(--v4-accent);font-size:13px;font-weight:650}
+#app-shell.dz-luminous-v4 .v4-product-grid .v4-task-card{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px;padding:16px;border:1px solid var(--v4-line);border-radius:var(--v4-pref-radius,18px);background:var(--v4-panel);box-shadow:0 5px 18px var(--v4-fill)}
+#app-shell.dz-luminous-v4 .v4-task-card .dz-center-provider{display:grid;place-items:center;width:38px;height:38px;border-radius:10px;background:var(--v4-fill);color:var(--v4-accent)}
+#app-shell.dz-luminous-v4 .v4-task-card .dz-center-row-body{min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:6px}
+#app-shell.dz-luminous-v4 .v4-task-card .dz-center-row-body strong{font-size:15px;overflow-wrap:anywhere}
+#app-shell.dz-luminous-v4 .v4-task-card .dz-center-row-body small{font-size:12px;color:var(--v4-muted)}
+#app-shell.dz-luminous-v4 .v4-task-card .v4-task-status{display:inline-flex;border:1px solid var(--v4-line);border-radius:999px;padding:4px 8px;background:var(--v4-fill);color:var(--v4-accent);font-size:11px}
+#app-shell.dz-luminous-v4 .v4-task-card[data-state=completed] .v4-task-status{color:var(--v4-ink);background:var(--v4-panel)}
+#app-shell.dz-luminous-v4 .v4-task-card progress{width:100%;height:8px;accent-color:var(--v4-accent)}
+#app-shell.dz-luminous-v4 .v4-product-grid .v4-task-card .dz-center-row-actions{grid-column:1/-1;border-top:1px solid var(--v4-line);padding-top:10px;gap:7px}
+#app-shell.dz-luminous-v4 .v4-phase-timeline{position:relative;gap:6px}
+#app-shell.dz-luminous-v4 .v4-phase-timeline>.dz-center-row{display:flex;align-items:flex-start;gap:12px;padding:11px;background:var(--v4-panel);border:1px solid var(--v4-line);border-radius:12px}
+#app-shell.dz-luminous-v4 .v4-phase-number{display:grid;place-items:center;width:30px;height:30px;flex:none;border-radius:50%;font-size:12px;font-weight:650;border:1px solid var(--v4-line);background:var(--v4-panel);color:var(--v4-muted)}
+#app-shell.dz-luminous-v4 .v4-phase-timeline [data-phase-state=verified] .v4-phase-number,#app-shell.dz-luminous-v4 .v4-phase-timeline [data-phase-state=running] .v4-phase-number{background:var(--v4-fill);color:var(--v4-accent);border-color:var(--v4-accent)}
