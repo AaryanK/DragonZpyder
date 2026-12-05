@@ -181,12 +181,61 @@ class ComputerScope:
                 "clientSessionId": self.client_session_id, "workspaceId": self.workspace_id}
 
 
+def configured_computer_backend() -> str:
+    """Operator-selected runtime; legacy VM routing remains cleanup-only after cutover."""
+    choice = os.getenv("DRAGONZPYDER_COMPUTER_BACKEND", "railway_vm")
+    if choice == "railway_vm":
+        return choice
+    host = os.getenv("DRAGONZPYDER_CONTAINER_HOST_ID", "")
+    if choice != "container" or not re.fullmatch(r"[0-9a-f]{32}", host):
+        raise ValueError("Invalid computer backend configuration")
+    return "docker:" + host
+
+
+def container_allocation_id(scope: ComputerScope, backend: str) -> str:
+    """Stable name before dispatch; identical canonical field order to parseScope."""
+    if not isinstance(scope, ComputerScope) or not re.fullmatch(r"docker:[0-9a-f]{32}", backend):
+        raise ValueError("Invalid container allocation scope")
+    canonical_scope = {"scopeKind": scope.kind, "principalId": scope.principal_id,
+                       "workspaceId": scope.workspace_id, "clientSessionId": scope.client_session_id}
+    digest = hashlib.sha256(json.dumps(canonical_scope, separators=(",", ":")).encode()).hexdigest()
+    return "ctr-" + backend.split(":", 1)[1] + "-" + digest
+
+
 class ScopedComputerTransport(ComputerTransport):
     """DragonZpyder v2 runner protocol, with nonce-bound signed responses.
 
     This is a control-plane transport, NOT a model tool or authorization
     service. Every operation requires the same trusted scope, including cleanup.
     """
+
+    def __init__(self, *, base_url: str, token: str, signing_key: str, backend: str = "railway_vm"):
+        if backend != "railway_vm" and (not re.fullmatch(r"docker:[0-9a-f]{32}", backend)
+                or urlsplit(base_url).scheme != "https"):
+            raise ValueError("Dedicated container runner requires a pinned host and HTTPS")
+        super().__init__(base_url=base_url, token=token, signing_key=signing_key)
+        self.backend = backend
+
+    @classmethod
+    def from_environment(cls):
+        return cls.from_backend(configured_computer_backend())
+
+    @classmethod
+    def from_backend(cls, backend: str):
+        if backend == "railway_vm":
+            prefix = "DRAGONZPYDER_COMPUTER_RUNNER_"
+        elif (re.fullmatch(r"docker:[0-9a-f]{32}", backend)
+                and backend == "docker:" + os.getenv("DRAGONZPYDER_CONTAINER_HOST_ID", "")):
+            prefix = "DRAGONZPYDER_CONTAINER_RUNNER_"
+        else:
+            raise ValueError("Original container host unavailable")
+        return cls(base_url=os.environ[prefix+"URL"], token=os.environ[prefix+"TOKEN"],
+                   signing_key=os.environ[prefix+"SIGNING_KEY"], backend=backend)
+
+    def for_backend(self, backend: str):
+        # Legacy and new allocations are reconciled with their ORIGINAL
+        # provider/host, even during rollout or rollback.
+        return self if backend == self.backend else self.from_backend(backend)
 
     async def create(self, *, scope: ComputerScope, profile: str = "general",
                      ttl_seconds: int = 900) -> dict:
@@ -197,6 +246,9 @@ class ScopedComputerTransport(ComputerTransport):
         result = await self._call("POST", "/v2/computer/sessions",
             {"scope": scope.wire(), "profile": profile, "networkPolicy": "off",
              "ttlSeconds": ttl_seconds}, timeout=120)
+        if (self.backend != "railway_vm" and (result.get("id") != container_allocation_id(scope, self.backend)
+                or result.get("provider") != "docker" or result.get("isolation") != "rootless_oci_container_v1")):
+            raise RuntimeError("Container provider receipt mismatch")
         if (not isinstance(result.get("id"), str) or not _SAFE_ID.fullmatch(result["id"])
                 or result.get("state") != "active" or result.get("private_network") is not False
                 or result.get("network_policy") != "off"):
