@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import re
+from uuid import UUID
 from urllib.parse import parse_qs, urlsplit
 from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -206,6 +207,55 @@ async def probe_connection(alias:str,payload:ProbeConnection,request:Request):
         raise HTTPException(403,"MCP connection probe not authorized") from None
     except Exception:
         raise HTTPException(503,"MCP capability probe unsuccessful") from None
+
+
+class ConfirmAction(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    approval_digest:str=Field(pattern=r"^[0-9a-f]{64}$")
+
+
+@router.get("/actions")
+async def list_actions(request:Request):
+    _enabled()
+    owner,_=await _session(request,changing=False)
+    from .mcp_actions import list_pending,action_enabled
+    if not action_enabled():
+        return {"enabled":False,"actions":[]}
+    try:
+        return {"enabled":True,"actions":await list_pending(_manager(request),owner)}
+    except Exception:
+        raise HTTPException(503,"Action approval store unavailable") from None
+
+
+@router.post("/actions/{action_id}/approve")
+async def approve_action(action_id:UUID,payload:ConfirmAction,request:Request):
+    _enabled()
+    owner,_=await _session(request,changing=True)
+    from .mcp_actions import approve
+    async def authorize():
+        live_owner,_=await _session(request,changing=True)
+        if live_owner!=owner:
+            raise ConnectionDenied("Action owner changed")
+    try:
+        return await approve(_manager(request),owner=owner,aid=action_id,
+                             approval_digest=payload.approval_digest,authorize=authorize)
+    except ConnectionDenied:
+        raise HTTPException(409,"Action expired, changed, denied or already consumed") from None
+    except Exception:
+        raise HTTPException(503,"Action outcome unconfirmed; inspect the approval before retrying") from None
+
+
+@router.post("/actions/{action_id}/cancel")
+async def cancel_action(action_id:UUID,request:Request):
+    _enabled()
+    owner,_=await _session(request,changing=True)
+    from .mcp_actions import cancel
+    try:
+        return await cancel(_manager(request),owner,action_id)
+    except ConnectionDenied:
+        raise HTTPException(409,"Action is no longer cancellable") from None
+    except Exception:
+        raise HTTPException(503,"Action cancellation unconfirmed") from None
 
 
 @router.delete("/connections/{alias}")
