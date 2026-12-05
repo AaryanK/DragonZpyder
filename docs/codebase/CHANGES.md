@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-12-04 — Android account-isolation regression correction
+
+- `android/app/src/androidTest/java/xyz/dragonzpyder/android/AccountIsolationTest.java`: align the reset assertion with the existing neutral `?` profile placeholder (already present on develop); additionally verify removal of prior name, profile binding, bitmap and selected connections. No authentication or account reset behavior weakened.
+- `android/app/src/main/java/xyz/dragonzpyder/android/ChatPresentationState.kt`: use the same unknown-identity placeholder before the host provides a profile.
+
+The prior APK workflow compiled and linted but failed one of 19 emulator tests on the stale `D` expectation. Re-run all release-gate checks; this correction is not verified until CI completes. Android remains a separate native client; concurrent navigation/submission and rich artifact viewing are not fully equivalent to web.
+
+
 ## 2026-12-04 — Bounded concurrent native conversation requests (candidate)
 
 - `web/frontend/src/workspace-controller.js`: replace singleton active native request with a request-ID registry, per-view sending and cancellation state, bounded concurrent submission, session fences, per-conversation in-memory drafts, multi-ID ledger recovery and non-hijacking history refresh.
