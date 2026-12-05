@@ -887,6 +887,11 @@ async def sandbox_maintenance(payload:SandboxMaintenanceInput,request:Request):
                 log.warning("DZ_SANDBOX_MAINTENANCE_UNAVAILABLE")
                 result={"cleanup_unconfirmed":True}
             result["wake_goal_ids"]=await claim_capacity_waiters(_conversation_db)
+            from .hatchet_library_events import flush_outbox
+            try:
+                result["library_events_sent"]=await asyncio.wait_for(flush_outbox(),timeout=15)
+            except Exception:
+                result["library_events_sent"]=0
             return result
         return await asyncio.wait_for(maintain(),timeout=90)
     except TimeoutError:
