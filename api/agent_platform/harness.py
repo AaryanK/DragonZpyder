@@ -89,7 +89,7 @@ _WORKFLOW_GUIDE = {
 }
 _WORKFLOW_TOOL_NAMES = frozenset({
     "schedule_workflow", "inspect_workflow", "stop_workflow", "discover_workflow_tools",
-    "schedule_cron_workflow", "inspect_cron_workflow", "goal_schedule", "goal_status",
+    "schedule_cron_workflow", "inspect_cron_workflow", "confirm_workflow", "goal_schedule", "goal_status",
     "goal_cancel", "graph_schedule", "graph_status", "graph_cancel",
 })
 
@@ -112,11 +112,76 @@ def workflow_engine_guide(bound_tools):
             "topic": topic if topic in _WORKFLOW_GUIDE else "overview",
             "guidance": _WORKFLOW_GUIDE.get(topic, _WORKFLOW_GUIDE["overview"]),
             "bound_workflow_tools": available,
-            "availability_note": "Bound tools may still reject execution at runtime; documentation is not permission.",
+            "availability_note": "These are authorized candidate bindings, not guaranteed visible schemas or execution readiness. Select workflows with select_capabilities. Documentation and selection are not permission to dispatch.",
             "engineering_documentation": "https://github.com/AaryanK/DragonZpyder/blob/develop/docs/codebase/IMPLEMENTATION.md#model-led-workflow-capability-guide",
         }
 
     return describe_workflow_engine
+
+
+
+# Optional first-party capabilities are registered only by the trusted caller.
+# The model may select which of those schemas it wants in its own next turn.
+_CAPABILITY_DESCRIPTIONS = {
+    "workflows": "Delayed, staged, recurring, resumable work; workflow inspection and control.",
+    "computer": "Real isolated shell, Python, files, attachment inspection and publication.",
+    "artifacts": "Native document, spreadsheet, presentation, text and file skills.",
+    "media": "Image, speech, transcription and vision operations when authorized.",
+    "external_apps": "Selected authenticated MCP/API app tools, subject to their own permissions.",
+    "memory": "Consent-scoped saved memory reads.",
+    "account": "Current personal context, conversation lookup and supported appearance settings.",
+}
+
+
+def _capability_name(item):
+    if isinstance(item,dict):
+        return (item.get("function") or {}).get("name") or item.get("name")
+    return getattr(item,"name",None)
+
+
+def model_capability_selector(groups):
+    """Per-run schema exposure, not a new authorization or execution layer.
+
+    The tool can select only families already constructed by the trusted API.
+    The middleware intersects the selection with the current ModelRequest,
+    so failure/revocation guards cannot be bypassed by requesting a family.
+    Core tools remain directly available. Selection is reset for each run.
+    """
+    from langchain_core.tools import tool
+    from langchain.agents.middleware import wrap_model_call
+
+    registry={family:sorted({_capability_name(t) for t in items if _capability_name(t)})
+              for family,items in groups.items() if items}
+    all_optional={name for names in registry.values() for name in names}
+    selected=set()
+
+    @tool
+    async def select_capabilities(families:list[str])->dict:
+        """Choose optional tool families to expose to yourself for this run.
+        Use the family names from the current catalog; request several together
+        when helpful. An empty list lists candidates. No new permissions,
+        connector grants, scheduling consent, or spending are created.
+        """
+        if len(families)>len(_CAPABILITY_DESCRIPTIONS):
+            return {"status":"failed","message":"Too many capability families"}
+        missing=sorted(set(families)-set(registry))
+        if missing:
+            return {"status":"failed","unavailable":missing,"available_families":sorted(registry)}
+        selected.update(families)
+        return {"selected_families":sorted(selected),
+                "candidate_tools":{f:registry[f] for f in sorted(selected)},
+                "available_families":sorted(registry),
+                "note":"Only already authorized, currently available tools can be exposed."}
+
+    @wrap_model_call
+    async def expose_selected_capabilities(request,handler):
+        active={name for family in selected for name in registry[family]}
+        tools=[item for item in request.tools
+               if _capability_name(item) not in all_optional or _capability_name(item) in active]
+        return await handler(request.override(tools=tools))
+
+    catalog="; ".join(f"{family}: {_CAPABILITY_DESCRIPTIONS[family]}" for family in sorted(registry))
+    return select_capabilities,expose_selected_capabilities,catalog
 
 
 def current_research_context() -> str:
@@ -551,13 +616,16 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             from .product_appearance import GUIDANCE as appearance_guidance
             prompt += "\n"+appearance_guidance
     workflow_docs_tools = []
-    # Only trusted first-party text runs receive the read-only catalog. No
-    # worker phase, voice or specialist receives new scheduling authority.
-    if product_surface == "dragonzpyder" and interaction_modality == "text" and any(
+    first_party_selection = product_surface == "dragonzpyder" and interaction_modality == "text" and any(
         getattr(t, "name", "") == "user_context_get" for t in product_tools
-    ):
+    )
+    # Only trusted first-party text runs receive the selection catalog. Worker
+    # phases, delegated voice and specialists do not gain new capabilities.
+    if first_party_selection:
         workflow_docs_tools.append(workflow_engine_guide([*workflow_tools, *delegated_tools]))
         prompt += "\n" + WORKFLOW_ENGINE_SUMMARY
+        if any(t.name=="confirm_workflow" for t in workflow_tools):
+            prompt += "\nThe current user submitted an exact workflow confirmation. Call confirm_workflow once; do not prepare a new workflow."
     native_media_tools=[]
     if media_run is not None:
         from .media_tools import MediaRun,media_tools
@@ -617,6 +685,29 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
                 tool_name="eval", run_limit=12 if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else 4, exit_behavior="error"
             ),
         ]
+    capability_middleware=[]
+    if first_party_selection:
+        # Keep the common foreground tools (including public web search and
+        # virtual workspace) direct. Let the model choose optional families.
+        # Exact user confirmation is already a structured trusted action;
+        # its single confirmation tool remains directly visible.
+        selector,exposure,catalog=model_capability_selector({
+            "workflows":[t for t in workflow_tools if t.name!="confirm_workflow"],
+            "computer":native_computer_tools,
+            "artifacts":artifact_tools,
+            "media":native_media_tools,
+            "external_apps":delegated_tools,
+            "memory":memory_tools,
+            "account":product_tools,
+        })
+        workflow_docs_tools.append(selector)
+        capability_middleware.append(exposure)
+        prompt += ("\nSelect optional capabilities yourself with select_capabilities whenever a task "
+                   "needs tools not currently visible. Select all relevant families together. "
+                   "Do not require a user keyword or toggle; use semantic intent. "
+                   "Do not call select_capabilities for a simple response or a direct tool already visible. "
+                   "The current candidate catalog is: "+(catalog or "none")+
+                   ". Selection reveals schemas, not permission. Never interpret a draft as an active workflow.")
     return create_deep_agent(
         model=model,
         tools=[*search_tools, *synthetic_tools, *delegated_tools, *native_computer_tools, *artifact_tools, *native_media_tools, *workflow_tools, *workflow_docs_tools, *memory_tools, *product_tools, check_quadratic_gradient_step, check_trilinear_interpolation],
@@ -649,6 +740,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             compact_duplicate_research(),
             *([bounded_inference_recovery()] if routing_middleware is None and os.getenv("DRAGONZPYDER_AGENT_USE_GATEWAY") == "1" else []),
             *computer_failure_guard,
+            *capability_middleware,
             *([routing_middleware] if routing_middleware is not None else []),
             *interpreter,
             # This is *per agent*; global/account cost ceilings remain a
