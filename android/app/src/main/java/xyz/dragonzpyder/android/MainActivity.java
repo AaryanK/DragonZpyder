@@ -170,8 +170,18 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 info.optString("client_id"),info.optString("nonce"),
                 runnable->runOnUiThread(runnable),
                 token->{if(isDestroyed()||attempt!=googleAttempt||!googleSignInPending)return;googleSignInPending=false;busy=false;submit("Verifying Google account…",()->{
-                    api.loginWithGoogle(token,signup);return Boolean.TRUE;
-                },result->authSuccess(),true);},
+                    return api.loginWithGoogle(token,signup);
+                },result->{
+                    if(Boolean.TRUE.equals(result)){authSuccess();return;}
+                    setStatus("Your existing account needs verification and approval.");
+                    new android.app.AlertDialog.Builder(this).setTitle("Verify your existing account")
+                        .setMessage("Complete Google verification in your browser. Approval is required before you can sign in.")
+                        .setPositiveButton("Verify account",(dialog,which)->{
+                            try{new androidx.browser.customtabs.CustomTabsIntent.Builder().setShowTitle(true).build()
+                                .launchUrl(this,android.net.Uri.parse("https://dragonzpyder.xyz/account?mode=migration"));}
+                            catch(Exception failure){setStatus("Open dragonzpyder.xyz/account?mode=migration in your browser.");}
+                        }).setNegativeButton("Not now",null).show();
+                },true);},
                 reason->{if(isDestroyed()||attempt!=googleAttempt||!googleSignInPending)return;googleSignInPending=false;busy=false;setStatus(reason);
                     // Stay in Credential Manager; a new explicit tap obtains a fresh nonce.
                 });
@@ -271,6 +281,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         card.addView(heading(title,27));gap(card,6);card.addView(text(mode.equals("signup")?"Start personal. Connect workspaces when you choose.":mode.equals("verify")?"Enter the six-digit code emailed to you.":mode.equals("forgot")?"We’ll email reset instructions if an account exists.":mode.equals("reset")?"Use the six-digit code from your password-reset email.":"Continue to your personal DragonZpyder.",14,MUTED));gap(card,20);
         status=text(message,13,message.isEmpty()?MUTED:TEXT);status.setLineSpacing(dp(2),1);card.addView(status);gap(card,8);
         if(mode.equals("login")||mode.equals("signup")){
+            card.addView(text("Continue with Google to sign in or create a new DragonZpyder account if needed.",13,MUTED));
+            gap(card,6);
             card.addView(providerButton("G","Continue with Google",0xff4285f4,this::startGoogleSignIn));
             if(api.isFirstParty()&&mode.equals("signup")){gap(card,12);card.addView(text("Create a DragonZpyder account with Google verification.",14,TEXT));return;}
             gap(card,18);
