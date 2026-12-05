@@ -267,7 +267,7 @@ export function PersonalTemplate() {
           </div>
           </>}
         </section>
-        <NativeTranscript/><section className="messages" id="mesh-messages" aria-live="polite" hidden></section>
+        <NativeTranscript v4={v4}/><section className="messages" id="mesh-messages" aria-live="polite" hidden></section>
       </main>
       <button type="button" id="dz-jump-latest" className="dz-jump-latest" aria-label="Jump to latest message" onClick={()=>state.jumpLatest?.()} hidden={!state.showJumpLatest}><span aria-hidden="true">↓</span> Latest messages</button>
       <footer className="composer-wrap">
@@ -486,9 +486,9 @@ function MessageCopy({text}){
 }
 function ArtifactCard({info,verified}){
   const [open,setOpen]=React.useState(false);
-  const ext=info.filename.split(".").pop().toLowerCase();
+  const ext=info.filename.includes(".")?info.filename.split(".").pop().toLowerCase():"file";
   const url="/dz/v2/personal/files/"+encodeURIComponent(info.id);
-  return <div className="dz-artifact-shell"><div className="dz-artifact-card"><span className="dz-artifact-kind">{ext.slice(0,5).toUpperCase()}</span><div className="dz-artifact-details"><strong>{info.filename}</strong><small>{fileSize(info.size)}{verified===undefined?"":verified?" · Readback checked":" · Readback unconfirmed"}</small></div>{supportsArtifactPreview(info)&&<button type="button" className="dz-artifact-download" aria-label={"Preview "+info.filename} aria-expanded={open} onClick={()=>setOpen(!open)}>{open?"Close preview":"Preview"}</button>}<a className="dz-artifact-download" href={url} download={info.filename} aria-label={"Download "+info.filename}>Download</a></div>{open&&<div className="dz-artifact-preview"><ReadOnlyArtifactPreview file={info}/></div>}</div>;
+  return <div className="dz-artifact-shell"><div className="dz-artifact-card"><span className="dz-artifact-kind" aria-hidden="true"><UiIcon name="file" size={22}/><small>{ext.slice(0,5).toUpperCase()}</small></span><div className="dz-artifact-details"><strong>{info.filename}</strong><small>{fileSize(info.size)}{verified===undefined?"":verified?" · Readback checked":" · Readback unconfirmed"}</small></div>{supportsArtifactPreview(info)&&<button type="button" className="dz-artifact-download" aria-label={"Preview "+info.filename} aria-expanded={open} onClick={()=>setOpen(!open)}>{open?"Close preview":"Preview"}</button>}<a className="dz-artifact-download" href={url} download={info.filename} aria-label={"Download "+info.filename}>Download</a></div>{open&&<div className="dz-artifact-preview"><ReadOnlyArtifactPreview file={info}/></div>}</div>;
 }
 function ArtifactLinks({files}){
   return files.filter(validArtifact).slice(0,100).map(info=><ArtifactCard key={info.id} info={info}/>);
@@ -501,13 +501,14 @@ function RecoveryActions({check}){
 function resolveArtifactLinks(text,files){
   return text.replace(/\]\((?:sandbox:)?\/mnt\/data\/([^\s)]+)\)/g,(match,encoded)=>{try{const name=decodeURIComponent(encoded);const matches=files.filter(f=>validArtifact(f)&&f.filename===name);return matches.length===1?"](/dz/v2/personal/files/"+encodeURIComponent(matches[0].id)+")":match;}catch{return match;}});
 }
-function TranscriptRow({row,files}){
+function TranscriptRow({row,files,inlineFiles=[],v4=false}){
   const isUser=row.role==="user",pending=row.pending===true;
   const names=Array.isArray(row.receipts?.tool_names)?row.receipts.tool_names.filter(x=>typeof x==="string"&&/^[A-Za-z_][A-Za-z0-9_-]{0,79}$/.test(x)).slice(0,40):[];
   const failures=Number.isInteger(row.receipts?.failed_tool_count)&&row.receipts.failed_tool_count>=0&&row.receipts.failed_tool_count<=100?row.receipts.failed_tool_count:0;
-  return <article className={"message "+(isUser?"user":"assistant")+(pending?" dz-running":"")}><div className="message-avatar">{isUser?"You":<img className="dz-assistant-mark" src="/brand-icon.png" alt=""/>}</div><div className="message-body"><div className="message-role">{isUser?"You":"DragonZpyder"}</div>
+  return <article className={"message "+(isUser?"user":"assistant")+(pending?" dz-running":"")}><div className="message-avatar" aria-hidden={v4?true:undefined}>{isUser?(v4?<UiIcon name="user" size={17}/>:"You"):<img className="dz-assistant-mark" src="/brand-icon.png" alt=""/>}</div><div className="message-body"><div className="message-role">{isUser?"You":"DragonZpyder"}{v4&&pending&&<span className="v4-message-status">Working</span>}{v4&&row.workflowResultId&&<span className="v4-message-status">Background workflow</span>}</div>
     {row.progress&&<ExecutionCard store={row.progress.store}/>}
     {pending&&!row.content?<div className="message-content"><span className="thinking"><i/><i/><i/></span></div>:<MarkdownBody text={row.content} plain={isUser||row.plain||row.error} streaming={pending} error={row.error} files={Array.isArray(row.artifacts)&&row.artifacts.length?row.artifacts:files} sourceHashes={row.sourceHashes}/>}
+    {inlineFiles.length>0&&<section className="v4-message-artifacts" aria-label="Files from this response"><h3>Files from this response</h3><ArtifactLinks files={inlineFiles}/></section>}
     {!isUser&&!pending&&<MessageCopy text={row.content}/>}
     {row.meta&&<div className="message-meta">{row.meta}</div>}
     {row.receipts&&<details className="dz-execution-evidence"><summary>{failures?"Tool execution · "+failures+" failed":"Tool execution · View receipts"}</summary>{!!names.length&&<ul>{names.map((name,i)=><li key={i}>{name}</li>)}</ul>}<p>Backend-reported tool activity only. The overall objective has not been independently verified.</p></details>}
@@ -515,13 +516,23 @@ function TranscriptRow({row,files}){
     {row.recovery&&<RecoveryActions check={row.recovery}/>}
   </div></article>;
 }
-function NativeTranscript(){
+function NativeTranscript({v4=false}){
   const data=React.useSyncExternalStore(subscribeTranscript,()=>transcript,()=>initialTranscript);
+  // Associate only explicit, validated row artifacts. Never infer provenance
+  // from filenames, response text or conversation-wide outputs. Progress cards
+  // already show their own files, so do not introduce another copy there.
+  const inlineByRow=new Map(),seen=new Set();
+  if(v4)for(const row of data.rows){
+    if(row.role!=="assistant"||row.pending||row.progress||!Array.isArray(row.artifacts))continue;
+    const files=[];for(const f of row.artifacts.filter(validArtifact).slice(0,100)){if(!seen.has(f.id)){seen.add(f.id);files.push(f);}}
+    if(files.length)inlineByRow.set(row.id,files);
+  }
+  const remaining=data.files.filter(f=>!seen.has(f.id));
   return <section className={"messages"+(data.visible&&!data.mesh?" active":"")} id="messages" aria-live="polite" hidden={data.mesh}>
     {data.archived&&<p className="message-meta">Read-only Operly archive. Start a new chat to use DragonZpyder.</p>}
-    {data.rows.map(row=><TranscriptRow key={row.id} row={row} files={data.files}/>)}
+    {data.rows.map(row=><TranscriptRow key={row.id} row={row} files={data.files} inlineFiles={inlineByRow.get(row.id)} v4={v4}/>)}
     {data.notice&&<p role="status">{data.notice}</p>}
-    {!!data.files.length&&<section className="dz-conversation-outputs"><h3>Files from this conversation</h3><ArtifactLinks files={data.files}/></section>}
+    {!!remaining.length&&<section className="dz-conversation-outputs"><h3>Files from this conversation</h3><ArtifactLinks files={remaining}/></section>}
   </section>;
 }
 
