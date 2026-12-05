@@ -1,5 +1,16 @@
 # Codebase change records
 
+## 2026-12-04 — Browser-native binary artifact previews (candidate)
+
+- `web/frontend/src/BinaryArtifactPreview.jsx`: browser-only bounded ZIP central-directory and XML readback, CRC and expansion checks; inert DOCX text/table, XLSX worksheet/cell, PPTX slide-text and ZIP inventory views; single-page PDF canvas rendering with scripting and annotations disabled.
+- `web/frontend/src/NativeMcpCenter.jsx`: reuse owner-scoped file readback for actual binary content in chat and Library, preserve structured-source editing, and expose optional original binary readback.
+- `web/frontend/package.json`: pin current patched PDF.js 6.5.438 for local bundled PDF page rendering rather than remote viewers.
+- `web/frontend/src/design-tokens.css`: style document preview controls, canvases and contained scroll regions.
+- `web/frontend/tests/native-routing.spec.js`: build stored ZIP and PDF fixtures and exercise binary file readback and rendering.
+
+Office previews are content-oriented, not pixel-identical Word or PowerPoint rendering. Unsupported/encrypted/oversized files remain downloadable; browser feature support and CI verification pending. No server-side binary parsing, external viewer, macro execution or arbitrary HTML injection.
+
+
 ## 2026-12-04 — Automatic workflow routing for explicit requests (candidate)
 
 - `api/agent_platform/execution_contract.py`: recognize conservative explicit user scheduling commands; exclude negation, hypothetical examples and instruction-analysis prompts.
