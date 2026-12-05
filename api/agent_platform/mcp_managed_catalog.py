@@ -25,11 +25,12 @@ from .mcp_connections import ConnectionDenied, OAuthConnectionManager, reviewed_
 
 class ManagedMcpRunCatalog(McpRunCatalog):
     def __init__(self, entries, *, owner: str, manager: OAuthConnectionManager,
-                 scheduled: bool, authorize=None,durable_grant=None):
+                 scheduled: bool, authorize=None,durable_grant=None,conversation_id=None):
         super().__init__(entries)
         self.owner = owner
         self.manager = manager
         self.scheduled = scheduled
+        self.conversation_id = conversation_id
         self._authorize = authorize
         self._durable_accounts={x["connection_id"]:x for x in durable_grant["accounts"]} if durable_grant else {}
         # One quota shared by ordinary tools and QuickJS host calls. A
@@ -180,7 +181,7 @@ def action_catalog_tools(catalog,entries):
                 if catalog._authorize is not None:
                     await catalog._authorize()
                 draft=await mcp_actions.prepare(catalog.manager,owner=catalog.owner,alias=provider_id,
-                    capability=tool_name,arguments=arguments)
+                    capability=tool_name,arguments=arguments,conversation_id=getattr(catalog,"conversation_id",None))
                 return {"action_id":draft["action_id"],"state":"pending_user_approval",
                         "expires_at":draft["expires_at"],"tool_name":draft["tool_name"],
                         "review_location":"Connected Apps > Pending actions","executed":False}
@@ -189,7 +190,27 @@ def action_catalog_tools(catalog,entries):
 
     for t in (describe_mcp_action,prepare_mcp_action):
         t.handle_tool_error=True
-    return [discover_mcp_actions,describe_mcp_action,prepare_mcp_action]
+    bound=[discover_mcp_actions,describe_mcp_action,prepare_mcp_action]
+    if getattr(catalog,"conversation_id",None) is not None:
+        allowed_actions=frozenset(entries)
+        @tool
+        async def get_mcp_action_status(action_id:str)->dict:
+            """Read the exact action receipt from this conversation after user approval.
+            Never executes or retries an action. Pending means user action is still
+            required; completed confirms a provider response, not external effect.
+            """
+            try:
+                async with catalog._operation("describe"):
+                    if catalog._authorize is not None:
+                        await catalog._authorize()
+                    return await mcp_actions.conversation_receipt(catalog.manager,
+                        owner=catalog.owner,conversation_id=catalog.conversation_id,
+                        aid=action_id,allowed_actions=allowed_actions)
+            except Exception:
+                raise ToolException("Action receipt unavailable in this conversation") from None
+        get_mcp_action_status.handle_tool_error=True
+        bound.append(get_mcp_action_status)
+    return bound
 
 
 def primitive_catalog_tools(catalog, entries):
@@ -312,7 +333,7 @@ async def direct_read_tools(catalog, objective: str) -> list:
 async def managed_catalog_tools(
     *, manager: OAuthConnectionManager, owner: str,
     selected_account_ids: list[str], scheduled: bool = False,
-    objective: str | None = None, authorize=None,durable_grant=None,
+    objective: str | None = None, authorize=None,durable_grant=None,conversation_id=None,
 ) -> list:
     """Only a trusted, authenticated caller may choose account IDs.
 
@@ -361,6 +382,7 @@ async def managed_catalog_tools(
         ))
     catalog = ManagedMcpRunCatalog(
         entries, owner=owner, manager=manager, scheduled=scheduled, authorize=authorize,durable_grant=durable_grant,
+        conversation_id=None if scheduled else conversation_id,
     )
     bound = catalog_tools(catalog)
     bound.extend(primitive_catalog_tools(catalog,primitives))
