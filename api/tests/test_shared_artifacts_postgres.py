@@ -645,7 +645,7 @@ def test_namespace_migration_separates_legacy_exposure_and_persists_expected_id(
             # Legacy VM holds remain recorded and cannot be released by this cutover.
             other=uuid4();tight=ComputerAdmissionPolicy("0.10","0.10","0.30",owner_active=1,global_active=1,outstanding_only=True,runtime_backend=backend)
             b=ComputerAdmission(factory,scope=ComputerScope("personal",owner,str(other)),run_id=other,policy=tight)
-            await b.reserve(require_waiter=True)
+            await b.reserve()
             await b.release_undispatched()
             async with factory() as db:
                 assert await db.fetchval("SELECT state FROM dz_computer_allocations WHERE run_id=$1",old)=="uncertain"
@@ -699,7 +699,7 @@ def test_namespace_fifo_and_slot_time_accounting():
                 row=await db.fetchrow("SELECT slot_seconds_reserved,slot_seconds_settled FROM dz_computer_allocations WHERE run_id=$1",a.run_id)
                 assert tuple(row)==(300,None)
             await a.finish(attempted=True,confirmed=True,sandbox_id=aid)
-            await b.reserve()
+            await b.reserve(require_waiter=True)
             await b.release_undispatched()
             async with factory() as db:
                 assert await db.fetchval("SELECT slot_seconds_settled FROM dz_computer_allocations WHERE run_id=$1",b.run_id)==0

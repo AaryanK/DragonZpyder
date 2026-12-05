@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-12-05 — Correct namespace admission test call sites
+
+- `api/tests/test_shared_artifacts_postgres.py`: Restore direct admission for the existing legacy-exposure migration test, which creates no queue ticket; require the live ticket in the FIFO test instead. The previous replacement targeted the wrong test, causing the real PostgreSQL CI failure. No production admission policy or verification gate is relaxed. Fresh CI required.
+
 ## 2026-12-04 — Admission and capability selection hardening
 
 - `api/agent_platform/computer_admission.py`: Require an unexpired owned queue ticket on interactive FIFO admission; physical concurrency denial precedes optional slot-time quota evaluation so in-flight reservations can settle before retry.
