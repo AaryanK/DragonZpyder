@@ -159,6 +159,11 @@ async def change_appearance(payload: AppearanceInput, request: Request):
         return await update_appearance(db, owner=owner, payload=payload)
 
 
+def _native_cron_ready():
+    from .hatchet_cron import ready
+    return ready()
+
+
 @router.get("/status")
 async def status():
     """Non-authority-bearing rollout signal for the web/Android shells."""
@@ -190,6 +195,7 @@ async def status():
             "agent_stream_enabled": enabled and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") == "1" and os.getenv("DRAGONZPYDER_FIRST_PARTY_STREAM_ENABLED") == "1",
             "automatic_tools_enabled": enabled and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") == "1",
             "automatic_workflow_selection": enabled and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") == "1",
+            "native_cron_enabled": enabled and _native_cron_ready(),
             "goal_management_enabled": enabled and os.getenv("DRAGONZPYDER_FIRST_PARTY_GOAL_MANAGEMENT_ENABLED") == "1",
             "web_cutover_enabled": (enabled and
                 os.getenv("DRAGONZPYDER_FIRST_PARTY_WEB_CUTOVER_ENABLED") == "1")}
@@ -1169,6 +1175,12 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     conversation_id=conversation_id,request_id=payload.request_id,
                     attachment_ids=payload.attachment_ids,mcp_connection_ids=payload.mcp_connection_ids,
                     allow_computer=payload.allow_computer,http=request.app.state.http,origin_budget=origin_budget)
+                from .execution_contract import explicit_cron_intent, explicit_cron_grant
+                if explicit_cron_intent(payload.message):
+                    from .hatchet_cron import ready as cron_ready, tools as cron_tools
+                    # Never silently convert a recurring request into a one-shot workflow.
+                    workflow_tools = cron_tools(owner=user,session_hash=session_hash,conversation_id=conversation_id,
+                        request_id=payload.request_id,grant=explicit_cron_grant(payload.message)) if (cron_ready() and not payload.attachment_ids and not payload.mcp_connection_ids) else []
             from .decision_routing import gateway_shadow_decision
             decision=None
             if automatic and not origin_budget:
@@ -1261,7 +1273,24 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     # For a dispatched scheduling request, only persisted owner-scoped state can
     # establish whether a goal was scheduled. Never echo model assertions in lieu
     # of a receipt. Ordinary chat and workflow inspections remain unchanged.
-    if payload.allow_durable and "schedule_workflow" in (
+    cron=None
+    if payload.allow_durable and "schedule_cron_workflow" in (report.get("successful_tools",[])+report.get("failed_tool_names",[])):
+        from .native_workflows import objective_id
+        from .hatchet_cron import status as cron_status
+        try:
+            cron=await cron_status(user,objective_id(user,payload.request_id))
+        except Exception:
+            cron={"state":"unconfirmed"}
+        workflow=None
+        if cron["state"] in ("active","exhausted"):
+            report["answer"]="Hatchet cron registered. Cron ID: "+cron["cron_id"]+". UTC expression: "+cron["expression_utc"]+". Maximum occurrences: "+str(cron["max_runs"])+". Expires: "+cron["expires_at"]+". Execution is not yet confirmed."
+        else:
+            report["status"]="incomplete"
+            report["termination_reason"]="cron_outcome_unconfirmed"
+            report["answer"]="Cron registration is not confirmed. Inspect persisted status before retrying."
+        if emit is not None:
+            emit({"type":"reset"})
+    elif payload.allow_durable and "schedule_workflow" in (
             report.get("successful_tools",[])+report.get("failed_tool_names",[])):
         from .native_workflows import objective_id,workflow_status
         try:
@@ -1286,8 +1315,21 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     else:
         workflow=None
         if payload.allow_durable:
-            from .execution_contract import explicit_scheduling_intent
-            if explicit_scheduling_intent(payload.message) and report.get("status") == "completed":
+            from .execution_contract import explicit_scheduling_intent, explicit_cron_intent, explicit_cron_grant
+            if explicit_cron_intent(payload.message):
+                report["status"]="incomplete"
+                report["termination_reason"]="cron_not_scheduled"
+                if not _native_cron_ready():
+                    report["answer"]="Native Hatchet cron is not enabled or ready. No recurring schedule was created."
+                elif payload.attachment_ids or payload.mcp_connection_ids:
+                    report["answer"]="Initial cron scope does not include attachments or private connectors. No recurring schedule was created."
+                elif explicit_cron_grant(payload.message) is None:
+                    report["answer"]="No cron was registered. Please restate the recurring request with an explicit UTC cadence, for 1–10 runs over 1–30 days (for example, for 3 runs over 7 days)."
+                else:
+                    report["answer"]="No persisted cron registration was recorded. No schedule is confirmed."
+                if emit is not None:
+                    emit({"type":"reset"})
+            elif explicit_scheduling_intent(payload.message) and report.get("status") == "completed":
                 report["status"]="incomplete"
                 report["termination_reason"]="workflow_not_scheduled"
                 report["answer"]="No workflow scheduling receipt was recorded. No schedule is confirmed."
@@ -1380,6 +1422,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         "execution_methods": methods,
         "research_evidence": research,
         "workflow":workflow,
+        "cron":cron,
         "computer_cleanup_confirmed": computer_run.cleanup_confirmed if computer_run else None,
         "computer_session_reused": getattr(computer_run, 'session_reused', False),
         "computer_session_retained": getattr(computer_run, 'session_retained', False),

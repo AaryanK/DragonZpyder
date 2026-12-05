@@ -1,5 +1,7 @@
 # api/agent_platform — navigation
 
+Hatchet-native cron pilot (2026-12-05): `hatchet_cron.py` binds native SDK 1.x cron creation/deletion, private worker wake and owner-scoped management. Existing finite workflow execution and budgets are reused per Hatchet run. PostgreSQL grants and occurrence receipts do not calculate fire times. Gate and live qualification required.
+
 First-party capability admission (2026-12-05): `first_party_chat.py` derives automatic tool selection from authenticated ledger-backed execution rather than a client toggle; `execution_contract.py` recognizes explicit schedule intent, and `harness.py` explains the current finite-only scheduling limit. Provider and owner admission remain separate. Production verification pending.
 
 Outage recovery (2026-12-04): signed exact-ID provider absence readback supplements scoped destroy for stale ledger allocations; generic failures and unidentified absent inventory never release holds. Existing Hatchet maintenance leases overdue confirmed dispatches and stale in-flight workflows through the advisory-lock/checkpoint recovery path, not an independent queue. See change records and restart tests; live recovery is not yet verified.

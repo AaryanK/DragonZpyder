@@ -402,10 +402,14 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             raise ValueError("Durable workflow tools disabled")
         from .workflow_chains import discovery_tool, REFERENCE_HELP
         workflow_tools.append(discovery_tool([*search_tools,*native_computer_tools,*artifact_tools]))
-        prompt += ("\nWhen the user explicitly requests later or staged work, use schedule_workflow "
+        if any(getattr(t,"name","")=="schedule_cron_workflow" for t in workflow_tools):
+            prompt += ("\nUse schedule_cron_workflow for explicitly requested recurrence only. Hatchet owns cron timing. "
+                       "Explain the UTC cadence, expiry and run cap; ask for an explicit bounded request if the requested recurrence exceeds supported bounds. "
+                       "Never silently replace an indefinite or local DST-sensitive schedule with an incompatible UTC schedule. "
+                       "Only persisted registration proves a schedule, not execution. ")
+        prompt += ("\nWhen schedule_workflow is available, use it for explicitly requested later or staged work "
                    "to create a finite plan with clear objectives and earlier dependencies. "
-                   "This tool supports finite one-shot plans only, not indefinite recurring schedules. "
-                   "For an unsupported recurrence, explain the limitation; never silently substitute a finite run. "
+                   "Never silently substitute a finite run for recurrence. "
                    "Prefer deterministic tool_chain phases for known executable procedures. "
                    "Discover actual tools and schemas using discover_workflow_tools; bind actual earlier outputs "
                    "to subsequent inputs by reference, use boolean conditions and assertions, and stop on uncertain effects. "
