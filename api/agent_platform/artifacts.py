@@ -176,9 +176,12 @@ async def put(db, *, owner, name, mime, data, direction="upload", run_id=None, a
                 owner,file_id,name,mime,len(data),digest,nonce,None if key else encrypted,
                 direction,run_id,key,"pending" if key else "ready")
             created=True
-        if publish_library_event and row["storage_state"]=="ready":
-            from .hatchet_library_events import record_upload
-            await record_upload(db,metadata(row),data)
+        if row["storage_state"]=="ready" and (publish_library_event or direction=="generated"):
+            from .hatchet_library_events import record_upload,record_generated
+            if direction=="generated":
+                await record_generated(db,metadata(row),owner=owner)
+            elif publish_library_event:
+                await record_upload(db,metadata(row),data,owner=owner)
     if row["storage_state"]=="ready":
         return metadata(row)
     try:
@@ -200,9 +203,12 @@ async def put(db, *, owner, name, mime, data, direction="upload", run_id=None, a
                     AND id=$2 AND storage_state='ready'""",owner,file_id)
             if ready is None:
                 raise ValueError("Artifact no longer available")
-            if publish_library_event:
-                from .hatchet_library_events import record_upload
-                await record_upload(db,metadata(ready),data)
+            if publish_library_event or direction=="generated":
+                from .hatchet_library_events import record_upload,record_generated
+                if direction=="generated":
+                    await record_generated(db,metadata(ready),owner=owner)
+                elif publish_library_event:
+                    await record_upload(db,metadata(ready),data,owner=owner)
         return metadata(ready)
     except Exception:
         # No retry with a new object or deletion of an uncertain object.
