@@ -1074,6 +1074,11 @@ def test_rich_ui_component_selection_guidance_only_native_text(monkeypatch):
         assert kind in prompt
     assert "not a trusted " in prompt and "approval receipt" in prompt
     assert "explicitly press Send" in prompt
+    assert "Version 4 adds source-bound live records" in prompt
+    assert "Load current records" in prompt
+    assert "not automatically passed back to the model" in prompt
+    for source in ("workflows", "files", "projects", "computer", "connections"):
+        assert "\"" + source + "\"" in prompt
     voice = harness.build_frontier_agent(model, MemorySaver(), interaction_modality="voice")
     operly = harness.build_frontier_agent(model, MemorySaver(), product_surface="operly")
     assert "OPTIONAL GENERATIVE UI" not in voice["system_prompt"]
