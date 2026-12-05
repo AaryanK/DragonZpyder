@@ -770,7 +770,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             "choice {label,type:\"choice\",options:[2–8 unique strings <=80],initial:one option}; "
             "toggle {label,type:\"toggle\",initial:boolean}; text {label,type:\"text\",initial:string<=160}; "
             "range {label,type:\"range\",min:number,max:number,step:positive number,initial:number} "
-            "with min<max, step<=max-min and initial inside bounds. No submission or persistence; "
+            "with min<max, step<=max-min and initial inside bounds on the step grid. No submission or persistence; "
             "ask a normal follow-up if you need the user's answer. Never collect credentials or sensitive data.\n"
             "- calculator: user benefits from adjusting arithmetic assumptions; operation is "
             "sum|product|difference|ratio|percent_change; inputs=[{label,initial:number}] (2–4 for "
