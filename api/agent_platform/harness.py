@@ -20,6 +20,105 @@ from .scientific_oracles import check_quadratic_gradient_step, check_trilinear_i
 VIRTUAL_TOOLS = ("ls", "read_file", "write_file", "edit_file", "glob", "grep")
 
 
+
+# Stable model-facing guidance. This is documentation, never a capability grant.
+WORKFLOW_ENGINE_SUMMARY = (
+    "DragonZpyder's native workflow engine persists authorized objectives across time and turns. "
+    "Use immediate tools for work that can finish now; consider durable workflows for later starts, "
+    "staged dependencies, waits, repeat schedules, or resumable execution. Interpret the user's "
+    "meaning rather than requiring particular keywords. Discover the actual workflow capabilities "
+    "and limitations with describe_workflow_engine. Use only bound tools and explicit user authority; "
+    "never convert future or recurring work into immediate or one-time execution without consent. "
+    "A persisted registration receipt is not an execution or delivery receipt."
+)
+
+_WORKFLOW_GUIDE = {
+    "overview": (
+        "Hatchet dispatches and wakes jobs, LangGraph/Deep Agents executes scoped agent phases, "
+        "PostgreSQL persists plans, receipts, and authority references, and artifact storage carries "
+        "files across phases. DragonZpyder owns native scheduling independently of Operly. "
+        "Immediate multi-tool work can stay in the foreground. For durable work, select the "
+        "appropriate bound workflow capability; the engine validates scope, timing and budgets."
+    ),
+    "finite": (
+        "schedule_workflow supports a finite plan of up to six serial phases. Use start_after_minutes "
+        "for a relative start or start_at with an explicit offset within 30 days. Later phases can "
+        "wait_after_previous_minutes (up to seven days) from the committed earlier receipt. "
+        "Each phase declares id, objective, earlier dependencies, required_artifact_names and "
+        "expected_answer; one acceptance field must be meaningful. For open-ended work use a "
+        "real published artifact, not an invented exact answer. Independent phases are still serial. "
+        "No nested schedules, external mutations or unattended media. Use inspect_workflow "
+        "for persisted evidence and stop_workflow for cancellation."
+    ),
+    "chains": (
+        "For deterministic phases, call discover_workflow_tools when bound for exact reviewed "
+        "schemas and output contracts. Use tool_chain steps and a result reference; bind previous "
+        "outputs as data via source and path. Step envelopes contain ok and result, so a "
+        "workflow_value result is at [\"result\",\"value\"]. Boolean when conditions and reviewed "
+        "on_error=continue are supported; do not infer permission to retry uncertain effects. "
+        "Fresh scoped agent phases suit research, generation and adaptation. Persist artifacts "
+        "or declared dependency outputs, not implicit chat memory or a live VM."
+    ),
+    "recurrence": (
+        "schedule_cron_workflow is a gated bounded UTC cron pilot, not general recurrence. "
+        "Requires explicit matching limits of 1–10 occurrences over 1–30 days, five-field "
+        "numeric UTC cron, and current session authority. No private connectors, attached files "
+        "or computer. Do not promise indefinite subscriptions or local-time DST behavior. "
+        "Never silently substitute one-shot execution. inspect_cron_workflow is read-only. "
+        "Owner-scoped cancellation is available through the cron API, not a bound chat tool by default."
+    ),
+    "limits": (
+        "General event/webhook triggers, indefinite renewable subscriptions, durable human approval "
+        "and parallel native phase execution are not established by this finite engine. "
+        "Conditional deterministic chains are different from an unattended polling subscription. "
+        "Do not simulate a future schedule with an immediate Python script. An acknowledgement "
+        "does not prove work occurred. Inspect receipts, report blocked or uncertain states, "
+        "and never retry uncertain dispatch. Authorization, gates and budget remain backend-owned."
+    ),
+    "selection": (
+        "Choose direct tools for simple immediate objectives and foreground plans for immediate "
+        "multi-tool work. Choose a finite durable plan for a requested later start or staged waits. "
+        "Choose the bounded cron pilot only for a compatible explicit recurring request. "
+        "Use a deterministic chain when exact operations and references are known; otherwise use "
+        "a scoped agent phase. Use inspection for status, not a new schedule. If a necessary "
+        "capability is unbound, explain that it is unavailable in this turn; do not claim the "
+        "platform has no workflows, or perform delayed work now. Ask only for missing consent "
+        "or genuinely ambiguous timing/constraints. Tool schemas and actual availability win "
+        "over descriptive documentation."
+    ),
+}
+_WORKFLOW_TOOL_NAMES = frozenset({
+    "schedule_workflow", "inspect_workflow", "stop_workflow", "discover_workflow_tools",
+    "schedule_cron_workflow", "inspect_cron_workflow", "goal_schedule", "goal_status",
+    "goal_cancel", "graph_schedule", "graph_status", "graph_cancel",
+})
+
+
+def workflow_engine_guide(bound_tools):
+    """Read-only per-run guide; bound names are not evidence of execution readiness."""
+    from langchain_core.tools import tool
+
+    available = sorted({getattr(item, "name", "") for item in bound_tools} & _WORKFLOW_TOOL_NAMES)
+
+    @tool
+    async def describe_workflow_engine(topic: str = "overview") -> dict:
+        """Read DragonZpyder workflow documentation and currently bound workflow tool names.
+        Topics: overview, selection, finite, chains, recurrence, limits. This does not
+        schedule, authorize, inspect private goals, or change anything.
+        """
+        return {
+            "summary": WORKFLOW_ENGINE_SUMMARY,
+            "topics": list(_WORKFLOW_GUIDE),
+            "topic": topic if topic in _WORKFLOW_GUIDE else "overview",
+            "guidance": _WORKFLOW_GUIDE.get(topic, _WORKFLOW_GUIDE["overview"]),
+            "bound_workflow_tools": available,
+            "availability_note": "Bound tools may still reject execution at runtime; documentation is not permission.",
+            "engineering_documentation": "https://github.com/AaryanK/DragonZpyder/blob/develop/docs/codebase/IMPLEMENTATION.md#model-led-workflow-capability-guide",
+        }
+
+    return describe_workflow_engine
+
+
 def current_research_context() -> str:
     today = datetime.now(timezone.utc).date().isoformat()
     return (f"\nAuthoritative current UTC date: {today}. Interpret latest/recent/today "
@@ -451,6 +550,14 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         if appearance_names <= names:
             from .product_appearance import GUIDANCE as appearance_guidance
             prompt += "\n"+appearance_guidance
+    workflow_docs_tools = []
+    # Only trusted first-party text runs receive the read-only catalog. No
+    # worker phase, voice or specialist receives new scheduling authority.
+    if product_surface == "dragonzpyder" and interaction_modality == "text" and any(
+        getattr(t, "name", "") == "user_context_get" for t in product_tools
+    ):
+        workflow_docs_tools.append(workflow_engine_guide([*workflow_tools, *delegated_tools]))
+        prompt += "\n" + WORKFLOW_ENGINE_SUMMARY
     native_media_tools=[]
     if media_run is not None:
         from .media_tools import MediaRun,media_tools
@@ -512,7 +619,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         ]
     return create_deep_agent(
         model=model,
-        tools=[*search_tools, *synthetic_tools, *delegated_tools, *native_computer_tools, *artifact_tools, *native_media_tools, *workflow_tools, *memory_tools, *product_tools, check_quadratic_gradient_step, check_trilinear_interpolation],
+        tools=[*search_tools, *synthetic_tools, *delegated_tools, *native_computer_tools, *artifact_tools, *native_media_tools, *workflow_tools, *workflow_docs_tools, *memory_tools, *product_tools, check_quadratic_gradient_step, check_trilinear_interpolation],
         backend=virtual_state,
         checkpointer=checkpointer,
         # First match wins; default is otherwise permissive. These rules
