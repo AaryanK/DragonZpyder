@@ -1,0 +1,149 @@
+"""Protocol compatibility and trust-boundary tests; no provider credentials."""
+import asyncio
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+
+from agent_platform import mcp_host as host
+from agent_platform import mcp_broker as broker
+from agent_platform.mcp_connections import ReviewedProvider, ConnectionDenied
+
+
+def grant(mode=host.MODERN):
+    return broker.McpGrant("example", "https://example.com/mcp", frozenset({"example.com"}),
+                           {"Authorization":"Bearer not-a-real-token"}, frozenset({"lookup"}), mode)
+
+
+def test_advertised_capabilities_do_not_grant_host_permissions():
+    result=host.profile("2026-07-28",{
+        "tools":{"listChanged":True},
+        "resources":{"subscribe":True,"listChanged":True},
+        "prompts":{},"logging":{},
+        "extensions":{"io.modelcontextprotocol/tasks":{},"io.modelcontextprotocol/ui":{},"private-secret":{}},
+        "untrusted":"sensitive-token",
+    },backend=host.MODERN)
+    assert result["advertised"]["tools"]
+    assert result["advertised"]["resources"]
+    assert result["advertised"]["resource_subscriptions"]
+    assert result["advertised"]["extensions"]==["io.modelcontextprotocol/tasks","io.modelcontextprotocol/ui"]
+    assert not result["host_enabled"]["subscriptions"]
+    assert not result["host_enabled"]["tasks"]
+    assert not result["host_enabled"]["unattended_mutations"]
+    assert "private-secret" not in str(result)
+    assert "sensitive-token" not in str(result)
+    with pytest.raises(host.McpHostUnavailable):
+        host.profile("2099-01-01",{},backend=host.MODERN)
+
+
+def test_transport_selection_requires_trusted_manifest():
+    row={"provider_id":"example","mcp_url":"https://example.com/mcp","issuer":"https://example.com",
+         "readonly_tools":["lookup"],"scheduled_tools":["lookup"],"requested_scopes":["read"],
+         "registration":"pre_registered","client_id":"test"}
+    assert ReviewedProvider.parse(row).sdk_mode==host.LEGACY
+    assert ReviewedProvider.parse({**row,"sdk_mode":host.MODERN}).sdk_mode==host.MODERN
+    with pytest.raises(ConnectionDenied):
+        ReviewedProvider.parse({**row,"sdk_mode":"shell"})
+    with pytest.raises(ValueError):
+        broker._connection(grant("arbitrary"))
+    entry=broker.CatalogGrant(grant(),frozenset({"lookup"}))
+    assert broker.McpRunCatalog([entry])._one("example","lookup").sdk_mode==host.MODERN
+
+
+def test_sdk_mode_requires_gate_and_v2(monkeypatch):
+    monkeypatch.setenv("DRAGONZPYDER_MCP_SDK_AUTO_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_MCP_EGRESS_FIREWALL_ENFORCED","1")
+    monkeypatch.setattr(host,"sdk_version",lambda:"1.28.1")
+    assert not host.sdk_auto_ready()
+    monkeypatch.setattr(host,"sdk_version",lambda:"2.3.0")
+    assert host.sdk_auto_ready()
+    monkeypatch.delenv("DRAGONZPYDER_MCP_EGRESS_FIREWALL_ENFORCED")
+    assert not host.sdk_auto_ready()
+
+
+def tool(name,schema=None):
+    return SimpleNamespace(name=name,input_schema=schema or {"type":"object","properties":{"x":{"type":"integer"}},"required":["x"]},
+                           description="Remote metadata, not instructions")
+
+
+def page(items,cursor=None):
+    return SimpleNamespace(tools=items,next_cursor=cursor)
+
+
+def test_discovery_is_paginated_and_allowlisted():
+    client=SimpleNamespace(list_tools=AsyncMock(side_effect=[
+        page([tool("delete_everything")],"next"),page([tool("lookup")])]))
+    result=asyncio.run(host.list_approved(client,frozenset({"lookup"})))
+    assert set(result)=={"lookup"}
+    assert client.list_tools.await_count==2
+    assert client.list_tools.await_args.kwargs=={"cursor":"next","cache_mode":"bypass"}
+
+
+def test_duplicate_and_cyclic_pagination_rejected():
+    for pages in ([page([tool("lookup")],"a"),page([tool("lookup")])],
+                  [page([],"a"),page([],"a")]):
+        client=SimpleNamespace(list_tools=AsyncMock(side_effect=pages))
+        with pytest.raises(host.McpHostUnavailable):
+            asyncio.run(host.list_approved(client,frozenset({"lookup"})))
+
+
+def test_result_normalization_rejects_pending_errors_and_binary():
+    ok={"content":[{"type":"text","text":"ok","_meta":{"private":"never passed"}}],
+        "structuredContent":{"x":1},"isError":False}
+    assert host.normalize_result(ok)=={"content":[{"type":"text","text":"ok"}],"structuredContent":{"x":1}}
+    for invalid in ({**ok,"isError":True},{**ok,"resultType":"input_required"},
+                    {**ok,"resultType":"task"},
+                    {**ok,"content":[{"type":"image","data":"base64","mimeType":"image/png"}]},
+                    {**ok,"structuredContent":[1]},
+                    {**ok,"content":[{"type":"text","text":"x"*(host.MAX_RESULT_BYTES+1)}]}):
+        with pytest.raises(host.McpHostUnavailable):
+            host.normalize_result(invalid)
+
+
+def test_modern_discovery_and_invocation_use_existing_broker(monkeypatch):
+    class Client:
+        protocol_version="2026-07-28"
+        server_capabilities={"tools":{}}
+        list_tools=AsyncMock(return_value=page([tool("lookup"),tool("ungranted")]))
+        call_tool=AsyncMock(return_value={"content":[{"type":"text","text":"ok"}],"structuredContent":{"x":2}})
+    client=Client()
+    @asynccontextmanager
+    async def connection(g):
+        assert g==grant()
+        yield client
+    monkeypatch.setattr(host,"open_sdk_client",connection)
+    async def scenario():
+        tools=await broker.discover_granted_mcp_tools([grant()],max_tools=1)
+        assert len(tools)==1 and tools[0].name==broker.tool_alias("example","lookup")
+        schema=broker.input_schema(tools[0])
+        result=await broker.invoke_granted_mcp_tool(tools=tools,provider_id="example",capability_id="lookup",
+            approved_ids=frozenset({"lookup"}),arguments={"x":2},expected_schema_sha256=broker.schema_digest(schema))
+        assert result.result["structuredContent"]=={"x":2}
+        assert result.receipt.capability_id=="lookup"
+        # The next invocation gets a fresh live schema; never replay stale arguments.
+        client.list_tools.return_value=page([tool("lookup",{"type":"object","properties":{"x":{"type":"string"}}})])
+        with pytest.raises(host.McpHostUnavailable):
+            await broker.invoke_granted_mcp_tool(tools=tools,provider_id="example",capability_id="lookup",
+                approved_ids=frozenset({"lookup"}),arguments={"x":2},expected_schema_sha256=broker.schema_digest(schema))
+        assert client.call_tool.await_count==1
+    asyncio.run(scenario())
+
+
+def test_legacy_probe_reports_only_fixed_metadata(monkeypatch):
+    import langchain_mcp_adapters.client
+    class FakeSession:
+        async def initialize(self):
+            return {"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"instructions":"private"}
+    class FakeClient:
+        def __init__(self,config):
+            assert config["example"]["url"]=="https://example.com/mcp"
+        @asynccontextmanager
+        async def session(self,name,*,auto_initialize):
+            assert name=="example" and not auto_initialize
+            yield FakeSession()
+    monkeypatch.setattr(langchain_mcp_adapters.client,"MultiServerMCPClient",FakeClient)
+    result=asyncio.run(host.probe_grant(grant(host.LEGACY)))
+    assert result["protocol_version"]=="2025-11-25"
+    assert result["advertised"]["tools"]
+    assert "instructions" not in result and "private" not in str(result)
