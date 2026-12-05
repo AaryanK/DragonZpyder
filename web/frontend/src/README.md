@@ -141,3 +141,5 @@ V4 secondary pages: Memory, Approvals and Customize use existing authorized oper
 
 ## Canonical Luminous shell increment
 `LuminousShell.jsx` owns the presentation shell and prototype-inspired welcome; `PersonalTemplate.jsx` supplies navigation and chat callbacks, retains the live composer/transcript and secondary surfaces, and keeps the `?ui=v3` rollback. The four quick actions enter the existing chat prompt path and are disabled when sending is unavailable. No standalone demo records or simulated API are imported. Scoped styling lives in design-tokens.css. CI and authenticated browser fidelity remain pending.
+
+The V4 chat sidebar follows the consumer prototype's compact heading and search, with an authenticated project management shortcut and icon-led conversation rows. The composer opens the existing Tasks workspace without submitting or discarding the draft. Actual project folder contents remain in the Projects workspace; no demo list or speculative data is shown. V3 remains available unchanged.
