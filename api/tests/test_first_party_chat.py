@@ -112,6 +112,8 @@ def test_history_filters_internal_messages_and_restores_owner_outputs(monkeypatc
     class DB:
         async def fetch(self,query,owner,conversation):
             assert owner=="owner-a" and conversation==cid
+            if "AS source_hashes" in query:
+                return []
             assert "a.owner_id=r.owner_id" in query and "a.storage_state='ready'" in query
             return [dict(id=aid,filename="report.pdf",content_type="application/pdf",
                          byte_count=1234,sha256="a"*64,direction="generated")]
@@ -134,3 +136,13 @@ def test_history_filters_internal_messages_and_restores_owner_outputs(monkeypatc
     assert result["messages"]==[{"role":"user","content":"Create report"},{"role":"assistant","content":"Report created."}]
     assert result["artifacts_available"] is True
     assert result["artifacts"][0]["id"]==str(aid)
+
+
+def test_source_evidence_history_requires_unique_answer_and_receipt():
+    hash_value = "a"*64
+    rows = [{"role":"assistant","content":"unique"},{"role":"assistant","content":"repeat"},{"role":"assistant","content":"repeat"},{"role":"assistant","content":"ambiguous"},{"role":"user","content":"unique"}]
+    source = {hash_value:"direct_read"}
+    evidence = [{"message":"unique","source_hashes":source},{"message":"repeat","source_hashes":source},{"message":"ambiguous","source_hashes":source},{"message":"ambiguous","source_hashes":None}]
+    native._attach_history_source_evidence(rows,evidence)
+    assert rows[0]["source_hashes"] == source
+    assert all("source_hashes" not in row for row in rows[1:])

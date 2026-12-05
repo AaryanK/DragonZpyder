@@ -12,12 +12,13 @@ public final class DragonApi {
     private SessionCookies cookies = new SessionCookies();
     private volatile boolean firstParty=true;
     private volatile boolean modeKnown;
-    private volatile boolean requestLedger,agentStream,voiceEnabled,filesEnabled,goalsEnabled;
+    private volatile boolean requestLedger,agentStream,automaticTools,voiceEnabled,filesEnabled,goalsEnabled;
     boolean supportsFiles(){return firstParty&&filesEnabled&&requestLedger;}
     boolean supportsGoals(){return firstParty&&goalsEnabled;}
     boolean supportsVoice(){return firstParty&&voiceEnabled;}
     boolean supportsRequestLedger(){return firstParty&&requestLedger;}
     boolean supportsAgentStream(){return supportsRequestLedger()&&agentStream;}
+    boolean supportsAutomaticTools(){return supportsAgentStream()&&automaticTools;}
     private String googleState="";
     boolean isFirstParty(){return firstParty;}
     boolean isModeKnown(){return modeKnown;}
@@ -27,8 +28,8 @@ public final class DragonApi {
         // The public Web gateway forwards /dz/ to the first-party API.
         boolean nativeMode=true;
         if(!modeKnown||nativeMode!=firstParty){cookies.clear();cookies=new SessionCookies(nativeMode);authenticated=false;requestBinding="";bootstrapCsrf="";googleState="";firstParty=nativeMode;}
-        requestLedger=false;agentStream=false;voiceEnabled=false;filesEnabled=false;goalsEnabled=false;
-        if(nativeMode){try{JSONObject capabilities=(JSONObject)request("/dz/v2/personal/status","GET",null,true);requestLedger=capabilities.optBoolean("request_ledger_enabled",false);agentStream=capabilities.optBoolean("agent_stream_enabled",false);voiceEnabled=capabilities.optBoolean("voice_enabled",false);filesEnabled=capabilities.optBoolean("artifacts_enabled",false);goalsEnabled=capabilities.optBoolean("goal_management_enabled",false);}catch(Exception unavailable){/* Keep first-party mode; never downgrade identity. */}}
+        requestLedger=false;agentStream=false;automaticTools=false;voiceEnabled=false;filesEnabled=false;goalsEnabled=false;
+        if(nativeMode){try{JSONObject capabilities=(JSONObject)request("/dz/v2/personal/status","GET",null,true);requestLedger=capabilities.optBoolean("request_ledger_enabled",false);agentStream=capabilities.optBoolean("agent_stream_enabled",false);automaticTools=capabilities.optBoolean("automatic_tools_enabled",false);voiceEnabled=capabilities.optBoolean("voice_enabled",false);filesEnabled=capabilities.optBoolean("artifacts_enabled",false);goalsEnabled=capabilities.optBoolean("goal_management_enabled",false);}catch(Exception unavailable){/* Keep first-party mode; never downgrade identity. */}}
         modeKnown=true;
     }
     private void ensureMode() throws Exception {if(!modeKnown)discoverMode();}

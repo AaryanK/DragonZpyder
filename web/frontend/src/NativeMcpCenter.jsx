@@ -3,6 +3,8 @@ import { useModalFocus } from "./WorkspaceControls.jsx";
 import { UiIcon } from "./UiIcon.jsx";
 import { NativeGoals } from "./NativeGoals.jsx";
 import { createPortal } from "react-dom";
+import { BinaryArtifactPreview } from "./BinaryArtifactPreview.jsx";
+import { useWorkspaceState } from "./runtime.jsx";
 
 /** Browser UI for DragonZpyder's own OAuth MCP store. No bearer credentials
  * enter React. Agent tools use only the explicitly selected opaque aliases.
@@ -67,46 +69,153 @@ function StructuredDocumentEditor({kind,spec,onChange,disabled}){
   return <p>Unsupported editor format.</p>;
 }
 
+// Read-only previews use the same authenticated file IDs as the Library editor.
+// No uploaded HTML, SVG, PDF JavaScript, Office macros or arbitrary URL is executed.
+const previewLimit=10*1024*1024;
+const safeFileId=id=>typeof id==="string"&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id);
+const extension=file=>String(file.filename||"").split(".").pop().toLowerCase();
+const mediaTypes={png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg",webp:"image/webp",gif:"image/gif",mp4:"video/mp4",webm:"video/webm",mp3:"audio/mpeg",wav:"audio/wav",ogg:"audio/ogg"};
+const structuredTypes=new Set(["pdf","docx","xlsx","pptx"]);
+const binaryTypes=new Set([...structuredTypes,"zip"]);
+const textTypes=new Set(["txt","md","csv","json","py","js","ts","log","yaml","yml","xml","html","css"]);
+export function supportsArtifactPreview(file){
+  const ext=extension(file);
+  return safeFileId(file.id)&&(Object.hasOwn(mediaTypes,ext)||textTypes.has(ext)||binaryTypes.has(ext));
+}
+async function readPreviewBytes(response){
+  const length=response.headers.get("content-length");
+  if(length!==null&&Number(length)>previewLimit)throw Error("Preview size limit exceeded. Download the complete file.");
+  if(!response.body)throw Error("File content unavailable.");
+  const reader=response.body.getReader(),chunks=[];
+  let total=0;
+  try{
+    for(;;){const {value,done}=await reader.read();if(done)break;
+      total+=value.byteLength;
+      if(total>previewLimit){await reader.cancel();throw Error("Preview size limit exceeded. Download the complete file.");}
+      chunks.push(value);
+    }
+  }finally{reader.releaseLock();}
+  const bytes=new Uint8Array(total);let offset=0;
+  for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
+  return bytes;
+}
+async function readArtifactPreview(file,signal,{preferSource=false}={}){
+  if(!supportsArtifactPreview(file))throw Error("Preview unavailable for this format.");
+  const ext=extension(file),path="/dz/v2/personal/files/"+encodeURIComponent(file.id);
+  const options={credentials:"same-origin",cache:"no-store",redirect:"error",signal};
+  if(preferSource&&structuredTypes.has(ext)&&file.editable_source===true){
+    const response=await fetch(path+"/editor",{...options,headers:{Accept:"application/json"}});
+    if(response.ok){
+      const bytes=await readPreviewBytes(response);
+      const source=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));
+      if(source.kind!==ext||!source.specification||typeof source.specification!=="object"||Array.isArray(source.specification))throw Error("Invalid structured document source.");
+      return {file,document:source};
+    }
+    if(response.status!==404)throw Error("Structured source could not be read.");
+  }
+  if(Number.isSafeInteger(file.size)&&file.size>previewLimit)throw Error("Preview size limit exceeded. Download the complete file.");
+  const response=await fetch(path,options);
+  if(!response.ok)throw Error("File readback failed. Try again or download the file.");
+  const bytes=await readPreviewBytes(response);
+  if(typeof file.sha256==="string"&&/^[a-f0-9]{64}$/i.test(file.sha256)){
+    const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
+    if(digest!==file.sha256.toLowerCase())throw Error("File integrity check failed.");
+  }
+  if(signal.aborted)throw Error("Preview cancelled.");
+  if(binaryTypes.has(ext))return {file,binary:bytes,kind:ext};
+  if(Object.hasOwn(mediaTypes,ext)){
+    return {file,blob:new Blob([bytes],{type:mediaTypes[ext]})};
+  }
+  const truncated=bytes.byteLength>65536;
+  const text=new TextDecoder("utf-8",{fatal:!truncated}).decode(bytes.slice(0,65536));
+  return {file,text,truncated};
+}
+function OriginalFilePreview({file}){
+  const [open,setOpen]=useState(false);
+  return open?<ReadOnlyArtifactPreview file={file}/>:<button type="button" onClick={()=>setOpen(true)}>Load original preview</button>;
+}
+function MediaPreview({url,file}){
+  const [failed,setFailed]=useState(false),ext=extension(file);
+  useEffect(()=>setFailed(false),[url]);
+  if(failed)return <p role="alert">This media could not be decoded by your browser. Download the original.</p>;
+  const onError=()=>setFailed(true);
+  return mediaTypes[ext]?.startsWith("image/")?<img className="dz-preview-media" src={url} alt={file.filename} onError={onError}/>:mediaTypes[ext]?.startsWith("video/")?<video className="dz-preview-media" src={url} controls preload="metadata" onError={onError}/>:<audio className="dz-preview-audio" src={url} controls preload="metadata" onError={onError}/>;
+}
+// Bounded RFC-style CSV display; fields are React text nodes, never formulas.
+function csvRows(text){
+  const rows=[];let row=[],field="",quoted=false;
+  const addField=()=>{if(row.length<40)row.push(field);field="";};
+  const addRow=()=>{addField();if(rows.length<101)rows.push(row);row=[];};
+  for(let i=0;i<text.length&&rows.length<101;i++){
+    const c=text[i];
+    if(c==='"'){
+      if(quoted&&text[i+1]==='"'){field+='"';i++;}
+      else if(quoted||field==="")quoted=!quoted;
+      else field+=c;
+    }else if(!quoted&&c===",")addField();
+    else if(!quoted&&(c==="\n"||c==="\r")){if(c==="\r"&&text[i+1]==="\n")i++;addRow();}
+    else field+=c;
+  }
+  if((field||row.length)&&rows.length<101&&!quoted)addRow();
+  return rows.slice(0,100);
+}
+function PreviewTable({rows}){
+  return <div className="dz-preview-table" tabIndex={0} role="region" aria-label="Data preview"><table><tbody>{rows.map((row,i)=><tr key={i}><th scope="row">{i+1}</th>{row.slice(0,40).map((cell,j)=><td key={j}>{cell==null?"":typeof cell==="object"?JSON.stringify(cell):String(cell)}</td>)}</tr>)}</tbody></table></div>;
+}
+function TextFilePreview({file,text,truncated}){
+  return <>{extension(file)==="csv"?<><PreviewTable rows={csvRows(text)}/><small>Up to 100 rows and 40 columns. Download for the complete data.</small></>:<pre className="dz-preview-text">{text}</pre>}{truncated&&<p>First 64 KiB shown. Download the complete file.</p>}</>;
+}
+function DocumentSourcePreview({document:source}){
+  const spec=source.specification;
+  const [page,setPage]=useState(0);
+  const slides=Array.isArray(spec.slides)?spec.slides:[];
+  const rows=Array.isArray(spec.rows)?spec.rows:[];
+  const index=Math.min(page,Math.max(0,slides.length-1));
+  return <div className="dz-document-preview"><small>Structured source preview · not a pixel-accurate rendering of the original</small>{source.kind==="xlsx"?<><h3>{String(spec.title||"Spreadsheet")}</h3><PreviewTable rows={rows.slice(0,100).filter(Array.isArray)}/><small>Up to 100 rows. Formulas are not evaluated here.</small></>:source.kind==="pptx"?<><div className="dz-preview-slide"><h3>{String(slides[index]?.title||spec.title||"Slide")}</h3><ul>{(Array.isArray(slides[index]?.bullets)?slides[index].bullets:[]).map((v,i)=><li key={i}>{String(v)}</li>)}</ul></div><div className="dz-center-row-actions"><button type="button" disabled={!index} onClick={()=>setPage(index-1)}>Previous slide</button><span>{slides.length?index+1:0} of {slides.length}</span><button type="button" disabled={index+1>=slides.length} onClick={()=>setPage(index+1)}>Next slide</button></div></>:<div className="dz-preview-paper"><h3>{String(spec.title||"Document")}</h3>{(Array.isArray(spec.paragraphs)?spec.paragraphs:[]).map((v,i)=><p key={i}>{String(v)}</p>)}</div>}</div>;
+}
+export function ReadOnlyArtifactPreview({file}){
+  const [value,setValue]=useState(null),[error,setError]=useState("");
+  useEffect(()=>{
+    const c=new AbortController();let url=null;
+    setValue(null);setError("");
+    readArtifactPreview(file,c.signal).then(data=>{
+      if(c.signal.aborted)return;
+      if(data.blob)url=URL.createObjectURL(data.blob);
+      setValue({...data,url});
+    }).catch(e=>{if(!c.signal.aborted)setError(e.message||"Preview unavailable.");});
+    return()=>{c.abort();if(url)URL.revokeObjectURL(url);};
+  },[file.id,file.filename,file.sha256,file.size]);
+  if(error)return <p role="alert">{error}</p>;
+  if(!value)return <p role="status">Reading file…</p>;
+  if(value.url)return <MediaPreview url={value.url} file={file}/>;
+  if(value.document)return <DocumentSourcePreview document={value.document}/>;
+  if(value.binary)return <BinaryArtifactPreview bytes={value.binary} kind={value.kind}/>;
+  return <TextFilePreview file={file} text={value.text} truncated={value.truncated}/>;
+}
+
 // The library uses the same encrypted, owner-scoped artifact store as chat.
-function NativeFileLibrary(){
+function NativeFileLibrary({onClose}){
+  const workspace=useWorkspaceState();
+  const canAttach=workspace.firstParty&&workspace.session&&workspace.nativeCapabilities.artifacts_enabled===true&&!workspace.archiveSelected&&!workspace.sending&&typeof window!=="undefined"&&location.pathname==="/app";
   const [files,setFiles]=useState([]),[query,setQuery]=useState(""),[filter,setFilter]=useState("all"),[loading,setLoading]=useState(true),[error,setError]=useState("");
   const request=useRef(null);
   const [truncated,setTruncated]=useState(false);
   const [preview,setPreview]=useState(null),[previewError,setPreviewError]=useState("");
-  const previewRequest=useRef(null),previewUrl=useRef(null);
+  const previewRequest=useRef(null),previewUrl=useRef(null),previewPanel=useRef(null);
+  const previewId=preview?.file?.id;
+  useEffect(()=>{if(previewId)previewPanel.current?.scrollIntoView({block:"nearest"});},[previewId]);
   const [editing,setEditing]=useState(false),[draft,setDraft]=useState(""),[documentDraft,setDocumentDraft]=useState(null),[saving,setSaving]=useState(false),[saveNotice,setSaveNotice]=useState("");
   const revokePreview=()=>{if(previewUrl.current){URL.revokeObjectURL(previewUrl.current);previewUrl.current=null;}};
   const closePreview=()=>{previewRequest.current?.abort();revokePreview();setPreview(null);setPreviewError("");setEditing(false);setDraft("");setSaveNotice("");};
   useEffect(()=>()=>{previewRequest.current?.abort();revokePreview();},[]);
-  const imageMime=f=>({"png":"image/png","jpg":"image/jpeg","jpeg":"image/jpeg","webp":"image/webp","gif":"image/gif"})[f.filename.split(".").pop().toLowerCase()];
-  const textPreview=f=>/\.(txt|md|csv|json|py|js|ts|log|yaml|yml|xml|html|css)$/i.test(f.filename);
   const previewFile=async file=>{
     previewRequest.current?.abort();revokePreview();const c=new AbortController();previewRequest.current=c;
     setPreview({file,loading:true});setPreviewError("");setEditing(false);setDraft("");setDocumentDraft(null);setSaveNotice("");
     try{
-      if(file.editable_source===true){
-        const response=await fetch("/dz/v2/personal/files/"+encodeURIComponent(file.id)+"/editor",{credentials:"same-origin",cache:"no-store",signal:c.signal,redirect:"error"});
-        if(!response.ok)throw Error("Structured document source unavailable.");
-        const source=await response.json();
-        if(!["pdf","docx","xlsx","pptx"].includes(source.kind)||!source.specification||typeof source.specification!=="object")throw Error("Invalid document source.");
-        if(!c.signal.aborted){setPreview({file,document:source});setDocumentDraft(source.specification);}
-        return;
-      }
-      const res=await fetch("/dz/v2/personal/files/"+encodeURIComponent(file.id),{credentials:"same-origin",cache:"no-store",redirect:"error",signal:c.signal});
-      if(!res.ok)throw Error("File readback failed.");
-      const bytes=await res.arrayBuffer();if(bytes.byteLength>10*1024*1024)throw Error("Preview size limit exceeded.");
-      if(typeof file.sha256==="string"&&/^[a-f0-9]{64}$/i.test(file.sha256)){
-        const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
-        if(digest!==file.sha256.toLowerCase())throw Error("File integrity check failed.");
-      }
+      const data=await readArtifactPreview(file,c.signal,{preferSource:true});
       if(c.signal.aborted)return;
-      if(imageMime(file)){
-        const url=URL.createObjectURL(new Blob([bytes],{type:imageMime(file)}));previewUrl.current=url;setPreview({file,url});
-      }else{
-        const truncated=bytes.byteLength>65536;
-        const text=new TextDecoder("utf-8",{fatal:!truncated}).decode(bytes.slice(0,65536));
-        setPreview({file,text,truncated});
-      }
+      if(data.blob){previewUrl.current=URL.createObjectURL(data.blob);setPreview({...data,url:previewUrl.current});}
+      else{setPreview(data);if(data.document)setDocumentDraft(data.document.specification);}
     }catch(e){if(!c.signal.aborted){setPreview({file});setPreviewError(e.message||"Preview unavailable.");}}
   };
   const saveCopy=async()=>{
@@ -160,8 +269,8 @@ function NativeFileLibrary(){
     <div className="dz-library-toolbar"><div className="dz-library-filters" role="group" aria-label="File type">{[["all","All files"],["generated","Generated"],["upload","Uploaded"]].map(([value,title])=><button type="button" key={value} aria-pressed={filter===value} onClick={()=>setFilter(value)}>{title}</button>)}</div><label className="dz-library-sort">Sort <select aria-label="Sort files" value={sort} onChange={e=>setSort(e.target.value)}><option value="newest">Newest first</option><option value="name">Name A–Z</option><option value="reverse">Name Z–A</option><option value="size">Largest first</option></select></label><button type="button" className="dz-center-small-button" disabled={loading} onClick={()=>void refresh()}>Refresh files</button></div><p role="status">{!loading&&!error?`${shown.length} of ${files.length} files${truncated?" (listing limit reached)":""}`:""}</p>
     {loading&&<p role="status">Loading files…</p>}{error&&<p className="dz-center-error" role="alert">{error}</p>}
     {!loading&&!error&&!shown.length&&<div className="dz-center-empty"><strong>{files.length?"No matching files":"Your library is empty"}</strong><p>{files.length?"Try another search or filter.":"Generated files and uploads will appear here."}</p></div>}
-    {!!shown.length&&<div className="dz-center-list">{shown.slice(currentPage*pageSize,(currentPage+1)*pageSize).map(f=><article className="dz-center-row" key={f.id}><span className="dz-center-provider"><UiIcon name="file"/></span><div className="dz-center-row-body"><strong>{f.filename}</strong><small>{f.direction==="generated"?"Generated":"Uploaded"} · {size(f.size)}</small>{f.parent_artifact_id&&<small>Revision of {files.find(parent=>parent.id===f.parent_artifact_id)?.filename||"earlier file"}</small>}{f.editable_source&&<small>Editable structured document</small>}</div><div className="dz-center-row-actions">{(f.editable_source||textPreview(f)||imageMime(f))&&<button type="button" onClick={()=>void previewFile(f)}>Preview</button>}<a className="dz-center-small-button" aria-label={"Download "+f.filename} href={"/dz/v2/personal/files/"+encodeURIComponent(f.id)} download={f.filename}>Download</a></div></article>)}</div>}
-    {preview&&<section className="dz-center-detail" aria-label="File preview"><div className="dz-center-section-header"><h3>{preview.file.filename}</h3><button type="button" disabled={saving} onClick={closePreview}>Close preview</button></div>{preview.loading&&<p role="status">Reading file…</p>}{previewError&&<p role="alert">{previewError}</p>}{preview.document&&<><p>Structured source preview. Saving renders a new {preview.document.kind.toUpperCase()} file; the original is retained.</p><StructuredDocumentEditor kind={preview.document.kind} spec={documentDraft||preview.document.specification} disabled={saving||!editing} onChange={setDocumentDraft}/><div className="dz-center-row-actions">{editing?<><button type="button" disabled={saving} onClick={()=>void saveCopy()}>Save edited document</button><button type="button" disabled={saving} onClick={()=>{setDocumentDraft(preview.document.specification);setEditing(false);}}>Cancel edit</button></>:<button type="button" onClick={()=>{setDocumentDraft(preview.document.specification);setEditing(true);setSaveNotice("");}}>Edit document</button>}</div>{saveNotice&&<p role="status">{saveNotice}</p>}</>}{preview.url&&<img src={preview.url} alt={preview.file.filename} style={{maxWidth:"100%",maxHeight:"50vh",objectFit:"contain"}}/>}{typeof preview.text==="string"&&<>{editing?<textarea aria-label="Edit text copy" rows={12} value={draft} disabled={saving} onChange={e=>setDraft(e.target.value)} style={{width:"100%",boxSizing:"border-box"}}/>:<pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:"45vh",overflow:"auto"}}>{preview.text}</pre>}{preview.truncated?<p>First 64 KiB shown. Download the complete file.</p>:<div className="dz-center-row-actions">{editing?<><button type="button" disabled={saving} onClick={()=>void saveCopy()}>Save edited copy</button><button type="button" disabled={saving} onClick={()=>setEditing(false)}>Cancel edit</button></>:<button type="button" onClick={()=>{setDraft(preview.text);setEditing(true);setSaveNotice("");}}>Edit a copy</button>}</div>}{saveNotice&&<p role="status">{saveNotice}</p>}</>}</section>}
+    {!!shown.length&&<div className="dz-center-list">{shown.slice(currentPage*pageSize,(currentPage+1)*pageSize).map(f=><article className="dz-center-row" key={f.id}><span className="dz-center-provider"><UiIcon name="file"/></span><div className="dz-center-row-body"><strong>{f.filename}</strong><small>{f.direction==="generated"?"Generated":"Uploaded"} · {size(f.size)}</small>{f.parent_artifact_id&&<small>Revision of {files.find(parent=>parent.id===f.parent_artifact_id)?.filename||"earlier file"}</small>}{f.editable_source&&<small>Editable structured document</small>}</div><div className="dz-center-row-actions">{canAttach&&<button type="button" disabled={workspace.agentFiles.some(file=>file.artifactId===f.id)||workspace.agentFiles.length>=5} onClick={()=>{if(window.dragonzpyderQueueLibraryFile?.(f))onClose?.();}}>Attach to chat</button>}{supportsArtifactPreview(f)&&<button type="button" aria-expanded={previewId===f.id} onClick={()=>void previewFile(f)}>Preview</button>}<a className="dz-center-small-button" aria-label={"Download "+f.filename} href={"/dz/v2/personal/files/"+encodeURIComponent(f.id)} download={f.filename}>Download</a></div></article>)}</div>}
+    {preview&&<section ref={previewPanel} className="dz-center-detail" aria-label="File preview"><div className="dz-center-section-header"><h3>{preview.file.filename}</h3><button type="button" disabled={saving} onClick={closePreview}>Close preview</button></div>{preview.loading&&<p role="status">Reading file…</p>}{previewError&&<p role="alert">{previewError}</p>}{preview.document&&<><p>Structured source preview. Saving renders a new {preview.document.kind.toUpperCase()} file; the original is retained.</p>{editing?<StructuredDocumentEditor key={preview.file.id} kind={preview.document.kind} spec={documentDraft||preview.document.specification} disabled={saving} onChange={setDocumentDraft}/>:<DocumentSourcePreview key={preview.file.id} document={preview.document}/>}<div className="dz-center-row-actions">{editing?<><button type="button" disabled={saving} onClick={()=>void saveCopy()}>Save edited document</button><button type="button" disabled={saving} onClick={()=>{setDocumentDraft(preview.document.specification);setEditing(false);}}>Cancel edit</button></>:<button type="button" onClick={()=>{setDocumentDraft(preview.document.specification);setEditing(true);setSaveNotice("");}}>Edit document</button>}</div>{saveNotice&&<p role="status">{saveNotice}</p>}</>}{preview.binary&&<BinaryArtifactPreview key={preview.file.id} bytes={preview.binary} kind={preview.kind}/>}{preview.document&&!editing&&<details className="dz-original-preview"><summary>Preview original binary file</summary><OriginalFilePreview file={preview.file}/></details>}{preview.url&&<MediaPreview url={preview.url} file={preview.file}/>}{typeof preview.text==="string"&&<>{editing?<textarea aria-label="Edit text copy" rows={12} value={draft} disabled={saving} onChange={e=>setDraft(e.target.value)} style={{width:"100%",boxSizing:"border-box"}}/>:<TextFilePreview file={preview.file} text={preview.text} truncated={false}/>}{preview.truncated?<p>First 64 KiB shown. Download the complete file.</p>:<div className="dz-center-row-actions">{editing?<><button type="button" disabled={saving} onClick={()=>void saveCopy()}>Save edited copy</button><button type="button" disabled={saving} onClick={()=>setEditing(false)}>Cancel edit</button></>:<button type="button" onClick={()=>{setDraft(preview.text);setEditing(true);setSaveNotice("");}}>Edit a copy</button>}</div>}{saveNotice&&<p role="status">{saveNotice}</p>}</>}</section>}
     {shown.length>pageSize&&<div className="dz-center-row-actions" aria-label="File pages"><button type="button" disabled={currentPage===0} onClick={()=>setPageIndex(currentPage-1)}>Previous</button><span role="status">Page {currentPage+1} of {lastPage+1}</span><button type="button" disabled={currentPage===lastPage} onClick={()=>setPageIndex(currentPage+1)}>Next</button></div>}
   </div>;
 }
@@ -249,7 +358,7 @@ export function NativeMcpCenter({ onClose, page = "connections" }) {
       <div className="dz-center-content">
         <header className="dz-center-top"><strong>{activePage==="library"?"Library":activePage==="tasks"?"Activity":"Connections & tools"}</strong><button type="button" onClick={onClose} aria-label="Close capability center"><UiIcon name="close"/> Close</button></header>
         <div className="dz-center-body">
-          {activePage==="library"?<NativeFileLibrary/>:activePage==="tasks"?<NativeGoals/>:<div className="dz-center-stack"><div className="dz-center-intro"><h2>Connected apps</h2><p>Connect an app, then choose which accounts DragonZpyder may use in this conversation.</p></div>
+          {activePage==="library"?<NativeFileLibrary onClose={onClose}/>:activePage==="tasks"?<NativeGoals/>:<div className="dz-center-stack"><div className="dz-center-intro"><h2>Connected apps</h2><p>Connect an app, then choose which accounts DragonZpyder may use in this conversation.</p></div>
           {error && <div className="dz-center-error" role="alert">{error}</div>}
           {success && <p role="status">{success}</p>}
           {!["connections","tasks","library"].includes(page) && <p>Other legacy workspace controls are not

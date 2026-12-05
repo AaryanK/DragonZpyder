@@ -378,9 +378,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         v.setOnClickListener(w->{if(!busy)action.run();});v.setFocusable(true);v.setContentDescription(label);return v;
     }
     private void showMenu(){
-        if(busy||chatUi==null||!signedIn)return;
+        if(chatUi==null||!signedIn)return;
         final NativeChatView target=chatUi;
         target.setConversationHistory(history,conversation);target.openDrawer();
+        if(busy)return; // Keep cached history browsable without interrupting the active request.
         worker.execute(()->{
             try{
                 JSONArray refreshed=(JSONArray)api.call("/api/personal-agent/conversations",null);
@@ -698,7 +699,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         final String id=conversation;
         if(api.supportsRequestLedger()){
             try{
-                final JSONObject body=DragonApi.object("message",prompt);if(!id.isEmpty())body.put("conversation_id",id);
+                final JSONObject body=DragonApi.object("message",prompt);if(!id.isEmpty())body.put("conversation_id",id);if(api.supportsAutomaticTools())body.put("automatic_tools",true);
                 if(!selectedMcpConnections.isEmpty())body.put("mcp_connection_ids",new JSONArray(selectedMcpConnections));
                 if(selectedAttachment!=null)body.put("attachment_ids",new JSONArray().put(selectedAttachment.getString("id")));
                 activeRequestId=UUID.randomUUID().toString();body.put("request_id",activeRequestId);

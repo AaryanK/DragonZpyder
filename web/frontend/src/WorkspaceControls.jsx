@@ -1,6 +1,7 @@
 import { UiIcon } from "./UiIcon.jsx";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useWorkspaceState, workspaceState } from "./runtime.jsx";
 
 // Progressive disclosure for the existing Personal chat. Controls call existing
 // production adapters; they never bypass permission checks or create new APIs.
@@ -14,6 +15,8 @@ const focusSearch = () => {
 const openWorkspace = () => window.dispatchEvent(new Event("dragonzpyder:workspace-open"));
 const openCenter = page => window.dispatchEvent(new CustomEvent("dragonzpyder:center-open", { detail: { page } }));
 
+const openPersonalTools = () => workspaceState.firstParty ? window.open("/account#dz-capabilities","_blank","noopener,noreferrer") : openCenter("capabilities");
+const openBusinessWorkspaces = () => workspaceState.firstParty ? window.open("https://operly.dragonzpyder.xyz/","_blank","noopener,noreferrer") : openCenter("workspaces");
 const COMMANDS = [
   { title: "Start a new conversation", hint: "Chat", words: "new create chat", run: () => act("new-chat") },
   { title: "Find a conversation", hint: "History", words: "search conversation history", run: focusSearch },
@@ -26,9 +29,9 @@ const COMMANDS = [
   { title: "Review pending approvals", hint: "Safety", words: "approve permissions actions", run: () => act("approvals-top") },
   { title: "Open workspace navigation", hint: "Navigate", words: "agents jobs projects memory files automations", run: openWorkspace },
   { title: "Connected apps", hint: "Connections", words: "google canva account tools providers", run: () => openCenter("connections") },
-  { title: "Discover personal tools", hint: "Capabilities", words: "functions tool catalog capabilities", run: () => openCenter("capabilities") },
+  { title: "Discover personal tools", hint: "Capabilities", words: "functions tool catalog capabilities", run: openPersonalTools },
   { title: "Tasks and goals", hint: "Automation", words: "scheduled jobs goals execution", run: () => openCenter("tasks") },
-  { title: "Your workspaces", hint: "Scopes", words: "workspace memberships business", run: () => openCenter("workspaces") },
+  { title: "Your workspaces", hint: "Scopes", words: "workspace memberships business", run: openBusinessWorkspaces },
   { title: "Account and sign-in", hint: "Settings", words: "account identity password settings", run: () => { window.location.href = "/account"; } },
 ];
 
@@ -306,20 +309,21 @@ export function QuickAddMenu({ camera }) {
       aria-expanded={open} aria-controls="dz-add-menu" aria-haspopup="true"
       onClick={() => setOpen(value => !value)} aria-label="Open attachment and input menu"><UiIcon name="plus"/></button>
     <div className="dz-add-menu" id="dz-add-menu" role="group" aria-label="Input options" hidden={!open}>
-      <div className="dz-menu-label">Add to this conversation</div>
+      
       <label id="mesh-file-label" className="dz-menu-action" role="button" tabIndex={open ? 0 : -1}
         title="Attach an image or document">
-        <span aria-hidden="true">▤</span><span><strong>Attach files</strong><small>Images, documents, audio</small></span>
+        <span aria-hidden="true">▤</span><span><strong>Add photos &amp; files</strong><small>Upload from your device</small></span>
         <input id="mesh-upload" type="file" multiple
           accept="image/png,image/jpeg,image/webp,.pdf,.docx,.xlsx,.pptx,.txt,.md,.csv,.json,.py,.log,audio/*"
           aria-label="Choose files to attach" onChange={() => setOpen(false)}/>
       </label>
+      <button type="button" className="dz-menu-action" onClick={()=>{setOpen(false);openCenter("library");}}><span aria-hidden="true"><UiIcon name="file"/></span><span><strong>Add from Library</strong><small>Reuse existing files</small></span></button>
       {camera}
       <ScreenCapture />
-      <button type="button" className="dz-menu-action" onClick={() => { setOpen(false); openWorkspace(); }}>
-        <span aria-hidden="true">◈</span><span><strong>More capabilities</strong><small>Agents, projects and tools</small></span>
+      <button type="button" className="dz-menu-action" onClick={() => { setOpen(false); openCenter("connections"); }}>
+        <span aria-hidden="true">◈</span><span><strong>Connections &amp; tools</strong><small>Manage connected capabilities</small></span>
       </button>
-      <p className="dz-menu-foot">Selected files stay in your draft until Send. Available processing tools depend on your authorized runtime.</p>
+
     </div>
   </div>;
 }
@@ -328,13 +332,11 @@ const HUB_SECTIONS = [
   { title: "Conversations", icon: "▣", status: "Available", detail: "Search your saved chats and start a new conversation.", action: focusSearch },
   { title: "Approvals", icon: "◉", status: "Available", detail: "Review actions before DragonZpyder is allowed to execute them.", action: () => act("approvals-top") },
   { title: "Connections", icon: "⌘", status: "Available", detail: "Manage your linked accounts, test connections, and revoke access.", action: () => openCenter("connections") },
-  { title: "Personal tools", icon: "✦", status: "Available", detail: "Search the live capability registry for your authorized Personal scope.", action: () => openCenter("capabilities") },
-  { title: "Business workspaces", icon: "▦", status: "Available", detail: "View the workspaces attached to your account.", action: () => openCenter("workspaces") },
-  { title: "Models", icon: "✦", status: "Available in Mesh", detail: "Switch to AI Mesh to select a supported model and see its pricing.", action: () => document.getElementById("mesh-switch")?.focus() },
-  { title: "Agents", icon: "◇", status: "Integration planned", detail: "Agent-team configuration and orchestration are not wired into this chat yet." },
+  { title: "Personal tools", icon: "✦", status: "Available", detail: "Search the live capability registry for your authorized Personal scope.", action: openPersonalTools },
+  { title: "Business workspaces", icon: "▦", status: "Available", detail: "View the workspaces attached to your account.", action: openBusinessWorkspaces },
   { title: "Jobs & automations", icon: "◷", status: "View status", detail: "Read your Personal goals and execution history where the current runtime supports them.", action: () => openCenter("tasks") },
-  { title: "Projects & files", icon: "▤", status: "Planned", detail: "Permanent projects and a cross-chat artifact library are not yet released." },
-  { title: "Memory", icon: "◈", status: "Planned", detail: "A dedicated memory review and controls page is not yet available." },
+  { title: "Library", icon: "▤", status: "Open", detail: "Browse uploaded and generated files.", action: () => openCenter("library") },
+  { title: "Memory", icon: "◈", status: "Open", detail: "Manage your saved memories.", action: () => act("personal-memory-open") },
 ];
 
 /**
@@ -385,6 +387,8 @@ export function DesktopInstallAction({ pendingPrompt, consumePrompt }) {
 }
 
 export function WorkspaceHub() {
+  const state=useWorkspaceState();
+  const sections=HUB_SECTIONS.map(section=>state.firstParty&&section.title==="Personal tools"?{...section,status:"Settings",detail:"Inspect server-advertised capabilities in account settings."}:state.firstParty&&section.title==="Business workspaces"?{...section,status:"Operly ↗",detail:"Open the independent business workspace."}:section);
   const [open, setOpen] = useState(false);
   const dialogRef = useRef(null);
   useModalFocus(dialogRef,open);
@@ -411,7 +415,7 @@ export function WorkspaceHub() {
         <div className="dz-hub-top"><div><span className="dz-kicker">DragonZpyder / Workspace</span><h2 id="dz-hub-title">Everything, in one place.</h2></div>
           <button type="button" aria-label="Close workspace navigation" onClick={() => setOpen(false)}>×</button></div>
         <p className="dz-hub-lead">The chat stays minimal. Find your tools, jobs, and settings here without filling the conversation screen.</p>
-        <div className="dz-hub-list">{HUB_SECTIONS.map(section => {
+        <div className="dz-hub-list">{sections.map(section => {
           const actionable = !!section.action;
           return <button key={section.title} type="button" className="dz-hub-row"
             disabled={!actionable} onClick={() => { setOpen(false); section.action?.(); }}>

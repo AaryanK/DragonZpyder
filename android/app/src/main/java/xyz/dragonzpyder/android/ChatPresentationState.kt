@@ -16,7 +16,7 @@ internal data class ChatScreenState(
     val modeLabel:String="Agent",
     val modelLabel:String="",
     val attachmentLabel:String="",
-    val profileInitial:String="D",
+    val profileInitial:String="?",
     val voiceAvailable:Boolean=false,
     val filesAvailable:Boolean=false,
     val goalsAvailable:Boolean=true,
