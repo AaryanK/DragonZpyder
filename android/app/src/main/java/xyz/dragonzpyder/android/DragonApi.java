@@ -245,16 +245,23 @@ public final class DragonApi {
             throw new IOException("Google challenge or client configuration was incomplete");
         return result;
     }
-    synchronized void loginWithGoogle(String idToken,boolean signup) throws Exception {
+    /** Returns false only for a verified pending import that must complete browser verification. */
+    synchronized boolean loginWithGoogle(String idToken,boolean signup) throws Exception {
         if(idToken==null||idToken.isEmpty()||idToken.length()>16000)
             throw new IOException("Invalid Google credential");
         try {
             if(!firstParty)throw unsupported();
             if(googleState.isEmpty())throw new IOException("Google challenge expired");
-            call("/dz/identity/v1/provider/google/"+(signup?"signup":"complete"),new JSONObject().put("state",googleState).put("credential",idToken));
+            JSONObject result=(JSONObject)call("/dz/identity/v1/provider/google/"+(signup?"signup":"complete"),
+                new JSONObject().put("state",googleState).put("credential",idToken).put("continue_with_google",true));
             googleState="";
             bootstrapCsrf="";
+            if("migration_required".equals(result.optString("status"))&&!result.optBoolean("authenticated",false)){
+                clear();return false;
+            }
+            if(!result.optBoolean("authenticated",false))throw new IOException("Google access could not be confirmed");
             ensurePersonal();
+            return true;
         } catch(Exception e) { clear(); throw e; }
     }
     synchronized boolean browserProviderAvailable(String provider) throws Exception {
