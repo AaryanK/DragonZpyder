@@ -79,7 +79,8 @@ async def providers(request: Request):
     await _session(request, changing=False)
     return {"providers": [
         {"provider_id": p.provider_id, "description": p.description,
-         "requested_scopes": list(p.requested_scopes)}
+         "requested_scopes": list(p.requested_scopes),
+         "sdk_mode":p.sdk_mode}
         for p in reviewed_providers().values()
     ]}
 
@@ -185,6 +186,26 @@ async def list_connections(request: Request):
     _enabled()
     owner, _ = await _session(request, changing=False)
     return {"connections": await _manager(request).list_connections(owner)}
+
+
+class ProbeConnection(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    tool_name:str=Field(pattern=r"^[A-Za-z0-9_.:-]{1,160}$")
+
+
+@router.post("/connections/{alias}/probe")
+async def probe_connection(alias:str,payload:ProbeConnection,request:Request):
+    """Inspect live negotiated capabilities using only existing reviewed read authority."""
+    _enabled()
+    owner,_=await _session(request,changing=True)
+    from .mcp_host import probe_grant
+    try:
+        grant=await _manager(request).grant(owner=owner,alias=alias,capability=payload.tool_name,authorized=True)
+        return await probe_grant(grant)
+    except ConnectionDenied:
+        raise HTTPException(403,"MCP connection probe not authorized") from None
+    except Exception:
+        raise HTTPException(503,"MCP capability probe unsuccessful") from None
 
 
 @router.delete("/connections/{alias}")

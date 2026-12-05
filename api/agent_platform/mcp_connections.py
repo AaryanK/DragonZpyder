@@ -97,13 +97,16 @@ class ReviewedProvider:
     token_endpoint_auth_method: str = "none"
     client_id_metadata_url: str = ""
     description: str = ""
+    sdk_mode: str = "legacy_adapter"
+    resource_uris: frozenset[str] = frozenset()
+    prompt_names: frozenset[str] = frozenset()
 
     @classmethod
     def parse(cls, row: dict) -> "ReviewedProvider":
         if not isinstance(row, dict) or set(row) - {
             "provider_id", "mcp_url", "issuer", "readonly_tools", "scheduled_tools", "requested_scopes",
             "registration", "client_id", "client_secret_env", "token_endpoint_auth_method", "client_id_metadata_url",
-            "description",
+            "description", "sdk_mode", "resource_uris", "prompt_names",
         }:
             raise ConnectionDenied("Invalid reviewed provider manifest")
         provider_id = row["provider_id"]
@@ -154,9 +157,21 @@ class ReviewedProvider:
         description = row.get("description", "")
         if not isinstance(description, str) or len(description) > 500:
             raise ConnectionDenied("Invalid provider description")
+        from .mcp_host import SDK_MODES,LEGACY,MODERN,valid_primitive_id
+        sdk_mode=row.get("sdk_mode",LEGACY)
+        if not isinstance(sdk_mode,str) or sdk_mode not in SDK_MODES:
+            raise ConnectionDenied("Unsupported MCP SDK mode")
+        primitives=[]
+        for kind,field in (("resource","resource_uris"),("prompt","prompt_names")):
+            values=row.get(field,[])
+            if (not isinstance(values,list) or len(values)>40
+                    or any(not valid_primitive_id(kind,v) for v in values)
+                    or len(values)!=len(set(values)) or (values and sdk_mode!=MODERN)):
+                raise ConnectionDenied("Invalid reviewed MCP primitive policy")
+            primitives.append(frozenset(values))
         return cls(provider_id, url, issuer, frozenset(tools), frozenset(scheduled),
                    _scopes(row.get("requested_scopes", [])), mode,
-                   client_id, secret_env, auth_method, metadata_url, description)
+                   client_id, secret_env, auth_method, metadata_url, description, sdk_mode,*primitives)
 
 
 def reviewed_providers() -> dict[str, ReviewedProvider]:
@@ -646,7 +661,17 @@ class OAuthConnectionManager:
 
     async def grant(self, *, owner: str, alias: str, capability: str,
                     authorized: bool) -> "McpGrant":
-        """Resolve live DB + OAuth authority for ONE separately approved read."""
+        """Resolve live DB + OAuth authority for ONE separately approved tool read."""
+        return await self._grant(owner=owner,alias=alias,capability=capability,authorized=authorized)
+
+    async def grant_primitive(self,*,owner:str,alias:str,kind:str,identifier:str,authorized:bool):
+        """Resolve a distinct reviewed resource/prompt grant; never authorizes tools."""
+        from .mcp_host import valid_primitive_id,sdk_auto_ready
+        if not sdk_auto_ready() or not valid_primitive_id(kind,identifier):
+            raise ConnectionDenied("MCP primitive unavailable")
+        return await self._grant(owner=owner,alias=alias,capability=identifier,authorized=authorized,primitive_kind=kind)
+
+    async def _grant(self,*,owner,alias,capability,authorized,primitive_kind=None):
         require_gate()
         if not authorized:
             raise ConnectionDenied("DragonZpyder capability policy denied")
@@ -664,10 +689,13 @@ class OAuthConnectionManager:
                 if not row or row["status"] != "active" or row["encrypted_tokens"] is None:
                     raise ConnectionDenied("MCP account unavailable or revoked")
                 provider = reviewed_providers().get(row["provider_id"])
-                if (not provider or provider.mcp_url != row["resource"]
-                        or provider.issuer != row["issuer"]
-                        or capability not in provider.readonly_tools):
-                    raise ConnectionDenied("MCP connection or tool no longer approved")
+                if (not provider or provider.mcp_url != row["resource"] or provider.issuer != row["issuer"]):
+                    raise ConnectionDenied("MCP connection no longer approved")
+                approved=(provider.readonly_tools if primitive_kind is None else
+                          provider.resource_uris if primitive_kind=="resource" else
+                          provider.prompt_names if primitive_kind=="prompt" else frozenset())
+                if capability not in approved or (primitive_kind and provider.sdk_mode!="sdk_auto"):
+                    raise ConnectionDenied("MCP capability no longer approved")
                 tokens = self.cipher.open(owner, alias, row["encrypted_tokens"])
                 expires = row["access_expires_at"]
                 if not expires or expires <= _NOW() + timedelta(seconds=60):
@@ -680,7 +708,9 @@ class OAuthConnectionManager:
             provider_id=alias, url=provider.mcp_url,
             allowed_hosts=frozenset({urlsplit(provider.mcp_url).hostname}),
             headers={"Authorization": "Bearer " + tokens["access_token"]},
-            capability_ids=frozenset({capability}),
+            capability_ids=frozenset({capability}) if primitive_kind is None else frozenset(),
+            sdk_mode=provider.sdk_mode,primitive_kind=primitive_kind,
+            primitive_id=capability if primitive_kind is not None else None,
         )
 
 

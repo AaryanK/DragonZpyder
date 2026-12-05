@@ -38,6 +38,9 @@ class McpGrant:
     allowed_hosts: frozenset[str]
     headers: Mapping[str, str]
     capability_ids: frozenset[str]
+    sdk_mode: str = "legacy_adapter"
+    primitive_kind: str | None = None
+    primitive_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -76,6 +79,9 @@ def tool_alias(provider_id: str, capability_id: str) -> str:
 
 
 def _connection(grant: McpGrant) -> dict:
+    from .mcp_host import SDK_MODES
+    if grant.sdk_mode not in SDK_MODES:
+        raise ValueError("Unreviewed MCP SDK backend")
     if not _PROVIDER.fullmatch(grant.provider_id):
         raise ValueError("Invalid MCP provider identifier")
     p = urlsplit(grant.url)
@@ -90,9 +96,15 @@ def _connection(grant: McpGrant) -> dict:
             or not p.path or p.path == "/" or p.username or p.password
             or p.query or p.fragment):
         raise ValueError("MCP endpoint is not explicitly approved")
-    if (not 1 <= len(grant.capability_ids) <= 40
-            or any(not _CAPABILITY.fullmatch(x) for x in grant.capability_ids)):
-        raise ValueError("Invalid MCP capability grant")
+    if grant.primitive_kind is None:
+        if (grant.primitive_id is not None or not 1 <= len(grant.capability_ids) <= 40
+                or any(not _CAPABILITY.fullmatch(x) for x in grant.capability_ids)):
+            raise ValueError("Invalid MCP capability grant")
+    else:
+        from .mcp_host import MODERN,valid_primitive_id
+        if (grant.sdk_mode!=MODERN or grant.capability_ids or
+                not valid_primitive_id(grant.primitive_kind,grant.primitive_id)):
+            raise ValueError("Invalid MCP primitive grant")
     if any(not isinstance(k, str) or not isinstance(v, str)
            or "\r" in k or "\n" in k or "\r" in v or "\n" in v
            for k, v in grant.headers.items()):
@@ -114,19 +126,24 @@ async def discover_granted_mcp_tools(
     """
     if not grants or not 1 <= max_tools <= 40:
         raise ValueError("Invalid MCP discovery configuration")
-    from langchain_mcp_adapters.client import MultiServerMCPClient
+    from .mcp_host import MODERN,modern_discover
 
     selected = []
     aliases: set[str] = set()
     providers: set[str] = set()
     for grant in grants:
+        if grant.primitive_kind is not None:
+            raise PermissionError("Resource/prompt grants do not authorize tools")
         if grant.provider_id in providers:
             raise ValueError("Duplicate MCP provider in same grant")
         providers.add(grant.provider_id)
-        client = MultiServerMCPClient({
-            grant.provider_id: _connection(grant),
-        })
-        discovered = await client.get_tools()
+        config=_connection(grant)
+        if grant.sdk_mode==MODERN:
+            discovered=await modern_discover(grant)
+        else:
+            from langchain_mcp_adapters.client import MultiServerMCPClient
+            client=MultiServerMCPClient({grant.provider_id:config})
+            discovered=await client.get_tools()
         seen: set[str] = set()
         for item in discovered:
             capability = getattr(item, "name", None)
@@ -352,7 +369,7 @@ class McpRunCatalog:
             raise PermissionError("MCP tool is not authorized for this catalog")
         grant = entry.grant
         return McpGrant(grant.provider_id, grant.url, grant.allowed_hosts,
-                        grant.headers, frozenset({tool_name}))
+                        grant.headers, frozenset({tool_name}), grant.sdk_mode)
 
     async def _resolve(self, provider_id: str, tool_name: str) -> tuple[McpGrant, Any]:
         grant = self._one(provider_id, tool_name)
