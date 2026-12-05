@@ -148,7 +148,7 @@ class ComputerRun:
         """Retry only definitive pre-dispatch capacity denials within the grant.
 
         Each reserve attempt uses the existing atomic PostgreSQL admission
-        transaction. No VM is created until one attempt succeeds. Daily
+        transaction. No computer is allocated until one attempt succeeds. Daily
         cumulative spend denials are not waitable; outstanding exposure can
         become available when another allocation is verifiably destroyed.
         Namespace requests join a bounded PostgreSQL FIFO before reservation.
@@ -173,7 +173,8 @@ class ComputerRun:
             outstanding_only = getattr(getattr(self._admission, "policy", None), "outstanding_only", False)
             while True:
                 try:
-                    await asyncio.wait_for(self._admission.reserve(), timeout=self._time_left())
+                    reservation=self._admission.reserve(require_waiter=True) if ticket else self._admission.reserve()
+                    await asyncio.wait_for(reservation, timeout=self._time_left())
                     if waiting:
                         log.info("DZ_COMPUTER_CAPACITY_ACQUIRED")
                     return

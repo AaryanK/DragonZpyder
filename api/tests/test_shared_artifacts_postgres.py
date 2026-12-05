@@ -645,7 +645,7 @@ def test_namespace_migration_separates_legacy_exposure_and_persists_expected_id(
             # Legacy VM holds remain recorded and cannot be released by this cutover.
             other=uuid4();tight=ComputerAdmissionPolicy("0.10","0.10","0.30",owner_active=1,global_active=1,outstanding_only=True,runtime_backend=backend)
             b=ComputerAdmission(factory,scope=ComputerScope("personal",owner,str(other)),run_id=other,policy=tight)
-            await b.reserve()
+            await b.reserve(require_waiter=True)
             await b.release_undispatched()
             async with factory() as db:
                 assert await db.fetchval("SELECT state FROM dz_computer_allocations WHERE run_id=$1",old)=="uncertain"
@@ -688,7 +688,7 @@ def test_namespace_fifo_and_slot_time_accounting():
             with pytest.raises(ComputerAdmissionDenied) as queued:await b.reserve()
             assert queued.value.code=="computer_capacity_queued"
             with pytest.raises(ComputerAdmissionDenied):await other.reserve()
-            await a.reserve()
+            await a.reserve(require_waiter=True)
             await a.mark_dispatched()
             aid=namespace_allocation_id(a.scope,backend)
             await a.allocated(aid)
@@ -712,6 +712,8 @@ def test_namespace_fifo_and_slot_time_accounting():
             assert exhausted.value.code=="owner_slot_time_budget_exhausted"
             assert await other.register_waiter(90)
             await other.remove_waiter()
+            with pytest.raises(ComputerAdmissionDenied) as expired:await other.reserve(require_waiter=True)
+            assert expired.value.code=="computer_queue_timeout"
             async with factory() as db:
                 assert await db.fetchval("SELECT count(*) FROM dz_computer_waiters")==0
         finally:

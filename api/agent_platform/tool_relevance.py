@@ -78,3 +78,35 @@ def direct_candidates(query: str, entries: Iterable[tuple[str, str, Iterable[str
            for i, a in enumerate(relevant) for b in relevant[i + 1:]):
         return []
     return relevant[:maximum]
+
+
+# Small reviewed intent aliases for common local capabilities. Tool names
+# remain authoritative; no unseen provider is inferred or newly bound.
+_BOUND_HINTS = {
+    "computer_python": "compute calculate simulate numerical statistics analyze data chart plot model physics code execute python",
+    "computer_shell": "run command shell terminal compile test build code software project ffmpeg render video",
+    "computer_write_file": "script source code project implementation actual file",
+    "computer_list_files": "inspect actual workspace files directory",
+    "computer_publish_file": "publish deliver download file artifact",
+    "computer_inspect_attachment": "inspect read uploaded attachment pdf document spreadsheet image",
+    "create_spreadsheet_artifact": "spreadsheet workbook excel xlsx formula table",
+    "create_document_artifact": "report document pdf docx presentation pptx slide",
+    "create_text_artifact": "text csv json markdown source file",
+    "web_search": "research current latest public information source",
+    "schedule_workflow": "schedule later tomorrow timed workflow",
+}
+
+
+def rank_bound_tools(objective: str, tools: Iterable) -> list:
+    """Stable relevance order of already authorized tools, not a permission gate.
+
+    No description or tool arguments are logged or used as instructions.
+    Every original tool object remains available, including generic discovery.
+    """
+    words=terms(objective) - _GENERIC - _MUTATION
+    def score(tool):
+        name=getattr(tool,"name",None)
+        if not isinstance(name,str):
+            return 0
+        return 5*len(terms(name)&words)+2*len(terms(_BOUND_HINTS.get(name,""))&words)
+    return sorted(list(tools),key=score,reverse=True)

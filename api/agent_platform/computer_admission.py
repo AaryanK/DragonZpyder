@@ -300,7 +300,7 @@ class ComputerAdmission:
     async def _reconcile_stale(self, transport, *, owner_id):
         return await reconcile_stale_allocations(self.db_factory, transport, owner_id=owner_id, reclaim_idle=True)
 
-    async def reserve(self):
+    async def reserve(self, *, require_waiter=False):
         # One global lock serializes both global and owner limits across
         # API replicas. This is an allocation path, not a per-token hot path.
         async with self.db_factory() as db:
@@ -311,6 +311,10 @@ class ComputerAdmission:
                 if previous is not None:
                     raise ComputerAdmissionDenied("duplicate_allocation")
                 if self.slot_seconds is not None:
+                    if require_waiter and not await db.fetchval("""SELECT EXISTS(SELECT 1 FROM dz_computer_waiters
+                        WHERE run_id=$1 AND owner_id=$2 AND runtime_backend=$3 AND expires_at>clock_timestamp())""",
+                        self.run_id,self.scope.principal_id,self.policy.runtime_backend):
+                        raise ComputerAdmissionDenied("computer_queue_timeout")
                     # All admission paths, including durable phases, honor
                     # existing live tickets. FIFO order is fixed by the DB.
                     head=await db.fetchval("""SELECT run_id FROM dz_computer_waiters
@@ -329,21 +333,6 @@ class ComputerAdmission:
                     COALESCE(SUM(held_usd) FILTER (WHERE owner_id=$1 AND ($3='railway_vm' OR runtime_backend=$3) AND
                         ((NOT $2::boolean AND quota_day=(now() AT TIME ZONE 'UTC')::date) OR state IN ('reserved','active','uncertain'))),0) AS owner_exposure
                     FROM dz_computer_allocations""",self.scope.principal_id,self.policy.outstanding_only,self.policy.runtime_backend)
-                if self.slot_seconds is not None and (self.policy.owner_daily_slot_seconds or self.policy.global_daily_slot_seconds):
-                    # UTC admission-day quota. Prior-day outstanding holds
-                    # remain reserved; completed old days do not consume today.
-                    usage=await db.fetchrow("""SELECT
-                        COALESCE(SUM(COALESCE(slot_seconds_settled,slot_seconds_reserved)),0) AS total,
-                        COALESCE(SUM(COALESCE(slot_seconds_settled,slot_seconds_reserved))
-                          FILTER(WHERE owner_id=$2),0) AS owned
-                        FROM dz_computer_allocations WHERE runtime_backend=$1
-                          AND (quota_day=(now() AT TIME ZONE 'UTC')::date
-                            OR state IN ('reserved','active','uncertain'))""",
-                        self.policy.runtime_backend,self.scope.principal_id)
-                    if self.policy.owner_daily_slot_seconds and usage["owned"]+self.slot_seconds>self.policy.owner_daily_slot_seconds:
-                        raise ComputerAdmissionDenied("owner_slot_time_budget_exhausted")
-                    if self.policy.global_daily_slot_seconds and usage["total"]+self.slot_seconds>self.policy.global_daily_slot_seconds:
-                        raise ComputerAdmissionDenied("global_slot_time_budget_exhausted")
                 hold=amount(self.policy.maximum_session_usd)
                 reason = None
                 if totals["owner_active"]>=self.policy.owner_active:
@@ -359,6 +348,21 @@ class ComputerAdmission:
                         reason,totals["owner_active"],totals["active"],totals["owner_uncertain"],totals["owner_unknown_id"])
                     log.info('DZ_COMPUTER_EXPOSURE owner_held_usd=%s global_held_usd=%s session_hold_usd=%s owner_cap_usd=%s global_cap_usd=%s',totals['owner_exposure'],totals['exposure'],hold,self.policy.owner_daily_usd,self.policy.global_daily_usd)
                     raise ComputerAdmissionDenied(reason)
+                if self.slot_seconds is not None and (self.policy.owner_daily_slot_seconds or self.policy.global_daily_slot_seconds):
+                    # UTC admission-day quota. Prior-day outstanding holds
+                    # remain reserved; completed old days do not consume today.
+                    usage=await db.fetchrow("""SELECT
+                        COALESCE(SUM(COALESCE(slot_seconds_settled,slot_seconds_reserved)),0) AS total,
+                        COALESCE(SUM(COALESCE(slot_seconds_settled,slot_seconds_reserved))
+                          FILTER(WHERE owner_id=$2),0) AS owned
+                        FROM dz_computer_allocations WHERE runtime_backend=$1
+                          AND (quota_day=(now() AT TIME ZONE 'UTC')::date
+                            OR state IN ('reserved','active','uncertain'))""",
+                        self.policy.runtime_backend,self.scope.principal_id)
+                    if self.policy.owner_daily_slot_seconds and usage["owned"]+self.slot_seconds>self.policy.owner_daily_slot_seconds:
+                        raise ComputerAdmissionDenied("owner_slot_time_budget_exhausted")
+                    if self.policy.global_daily_slot_seconds and usage["total"]+self.slot_seconds>self.policy.global_daily_slot_seconds:
+                        raise ComputerAdmissionDenied("global_slot_time_budget_exhausted")
                 await db.execute("""INSERT INTO dz_computer_allocations
                     (run_id,owner_id,client_session_id,held_usd,state,dispatch_started,runtime_backend,slot_seconds_reserved)
                     VALUES($1,$2,$3,$4,'reserved',false,$5,$6)""",

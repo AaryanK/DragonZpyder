@@ -1,5 +1,17 @@
 # Codebase change records
 
+## 2026-12-04 — Admission and capability selection hardening
+
+- `api/agent_platform/computer_admission.py`: Require an unexpired owned queue ticket on interactive FIFO admission; physical concurrency denial precedes optional slot-time quota evaluation so in-flight reservations can settle before retry.
+- `api/agent_platform/computer_run.py`: Bind interactive reserve call to its queue ticket.
+- `api/agent_platform/harness.py`: Rank already-authorized tools before each model call; retain every alternative and preserve stricter trusted output ceilings and parameter aliases.
+- `api/agent_platform/tool_relevance.py`: Stable deterministic ranking with reviewed native intent aliases; no permission expansion or tool removal. Existing MCP shortlist and lazy discovery remain intact.
+- `api/tests/test_native_harness_extensions.py`: Check ranking preserves every authorized alternative.
+- `api/tests/test_shared_artifacts_postgres.py`: Verify expired/removed ticket cannot be used for interactive reservation.
+
+Source tests pending. This is ranking, not universal lazy discovery; no production flags or monetary ceilings changed.
+
+
 ## 2026-12-04 — Controlled namespace admission and token headroom
 
 - `api/agent_platform/computer_admission.py`: Add bounded namespace FIFO tickets (two pending per owner, 16 total); enforce queue order inside existing admission lock, charge no reservation while waiting, retain monetary exposure limits. Track namespace slot-seconds reserved and settled separately from USD; optional operator-configured daily owner/global slot limits default disabled. Confirmed release settles DB occupancy, unknown outcomes retain full reservation, historic rows remain unknown. Hot-path/maintenance reconciliation selects active namespace generation instead of deleted VM runner, with explicit legacy audit opt-in.

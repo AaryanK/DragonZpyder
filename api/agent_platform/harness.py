@@ -223,8 +223,12 @@ def bounded_tool_argument_recovery():
         settings=getattr(request,"model_settings",{})
         adaptive=bool(request.tools and type(ceiling) is int and 768<=ceiling<=4096 and
                       isinstance(settings,dict) and hasattr(request,"override"))
-        if adaptive and type(settings.get("max_tokens")) is int:
-            ceiling=min(ceiling,settings["max_tokens"])
+        # Respect any stricter trusted middleware cap, including the alias.
+        for key in ("max_tokens","max_completion_tokens"):
+            if adaptive and type(settings.get(key)) is int and settings[key]>0:
+                ceiling=min(ceiling,settings[key])
+        if "max_completion_tokens" in settings:
+            adaptive=False  # Do not emit competing provider parameter aliases.
         initial=min(2048,ceiling) if adaptive else None
         selected=request.override(model_settings={**settings,"max_tokens":initial}) if adaptive else request
         try:
@@ -242,6 +246,22 @@ def bounded_tool_argument_recovery():
             retry=request.override(model_settings={**settings,"max_tokens":ceiling}) if adaptive else request
             return await handler(retry)
     return repair_invalid_arguments
+
+
+def prioritize_authorized_tools():
+    """Rank actual bound choices; never authorize, remove or execute tools."""
+    from langchain.agents.middleware import wrap_model_call
+    from .progress_guard import current_turn_messages
+    from .tool_relevance import rank_bound_tools
+
+    @wrap_model_call
+    async def prioritize(request, handler):
+        turn=current_turn_messages(request.state.get("messages",[]))
+        objective=getattr(turn[0],"content",None) if turn else None
+        if isinstance(objective,str) and request.tools:
+            return await handler(request.override(tools=rank_bound_tools(objective,request.tools)))
+        return await handler(request)
+    return prioritize
 
 
 def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthetic_tools=None, delegated_tools=None, computer_run=None, computer_artifacts=None, artifact_tools=None, media_run=None, workflow_tools=None, memory_tools=None, routing_middleware=None, product_surface="dragonzpyder", interaction_modality="text"):
@@ -564,6 +584,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             stop_repeating_agent,
             *([reject_unsupported_research] if allow_search else []),
             compact_duplicate_research(),
+            prioritize_authorized_tools(),
             *([bounded_inference_recovery()] if routing_middleware is None and os.getenv("DRAGONZPYDER_AGENT_USE_GATEWAY") == "1" else []),
             *([bounded_tool_argument_recovery()] if os.getenv("DRAGONZPYDER_AGENT_USE_GATEWAY") == "1" else []),
             *computer_failure_guard,

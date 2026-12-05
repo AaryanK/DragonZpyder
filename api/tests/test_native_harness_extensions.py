@@ -1030,3 +1030,14 @@ def test_namespace_policy_keeps_resource_quota_separate(monkeypatch):
     assert (p.namespace_wait_seconds,p.owner_daily_slot_seconds,p.global_daily_slot_seconds)==(90,1800,3600)
     monkeypatch.setenv("DRAGONZPYDER_NAMESPACE_WAIT_SECONDS","121")
     with pytest.raises(ValueError):ComputerAdmissionPolicy.from_environment()
+
+
+def test_bound_capability_ranking_preserves_every_authorized_alternative():
+    from types import SimpleNamespace
+    from agent_platform.tool_relevance import rank_bound_tools
+    tools=[SimpleNamespace(name=name) for name in ("ls","eval","computer_shell",
+        "computer_python","create_spreadsheet_artifact","discover_tools")]
+    ranked=rank_bound_tools("Analyze data and simulate orbital physics",tools)
+    assert ranked[0].name=="computer_python"
+    assert {id(t) for t in ranked}=={id(t) for t in tools}
+    assert rank_bound_tools("hello",tools)==tools
