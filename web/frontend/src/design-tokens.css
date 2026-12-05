@@ -420,3 +420,10 @@ body:has(.v4-settings-shell){background:radial-gradient(ellipse at 16% 0%,color-
 #app-shell.dz-luminous-v4 .v4-sidebar-folder>button{display:flex;align-items:center;gap:7px;text-align:left;margin-left:12px;padding:6px 8px;width:calc(100% - 12px);background:transparent;border:0;border-radius:8px;color:var(--v4-ink);font:inherit;font-size:12px;cursor:pointer}
 #app-shell.dz-luminous-v4 .v4-sidebar-folder>button>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #app-shell.dz-luminous-v4 .v4-sidebar-folder summary:hover,#app-shell.dz-luminous-v4 .v4-sidebar-folder>button:hover,#app-shell.dz-luminous-v4 .v4-sidebar-folder>button[aria-current=page]{background:var(--v4-fill);color:var(--v4-accent)}
+
+/* Computer workspace: recorded allocation state, never fabricated metrics. */
+#app-shell.dz-luminous-v4 .v4-computer-hero{display:flex;align-items:center;gap:18px;padding:20px;border:1px solid var(--v4-line);border-radius:var(--v4-pref-radius,20px);background:radial-gradient(ellipse at 0% 0%,var(--v4-fill),transparent 80%),var(--v4-panel)}
+#app-shell.dz-luminous-v4 .v4-computer-symbol{display:grid;place-items:center;flex:none;width:72px;height:72px;border:1px solid var(--v4-line);border-radius:18px;background:var(--v4-fill);color:var(--v4-accent)}
+#app-shell.dz-luminous-v4 .v4-computer-hero h3{margin:0 0 6px;font-size:21px;color:var(--v4-ink)}
+#app-shell.dz-luminous-v4 .v4-computer-hero p{margin:0;color:var(--v4-muted);line-height:1.5}
+@media(max-width:750px){#app-shell.dz-luminous-v4 .v4-computer-hero{padding:12px;gap:10px}#app-shell.dz-luminous-v4 .v4-computer-symbol{width:48px;height:48px}}
