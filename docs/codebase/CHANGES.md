@@ -1,5 +1,24 @@
 # Codebase change records
 
+## 2026-12-04 — Isolated OCI computer migration (pre-cutover)
+
+- `apps/sandbox_runner/container_backend.mjs`: Dedicated local rootless Docker controller; daemon-bound deterministic scope names, fixed resource and network/PID/mount policy, immutable metadata readback, bounded JSON stdin/stdio, per-tool descendant cleanup, TTL and reaper. No host shell interpolation or VM fallback.
+- `apps/sandbox_runner/Dockerfile.container`: Read-only job image with existing offline helper and scientific, file and media dependencies; final image ID is pinned by operator.
+- `apps/sandbox_runner/container_backend.test.mjs`: Offline policy, daemon identity, exact-name absence, persistent retirement-fence tests and explicit opt-in real-host cross-user/process isolation acceptance.
+- `apps/sandbox_runner/package.json`: Include container tests in existing CI; add opt-in live-host qualification command.
+- `apps/sandbox_runner/coordination.mjs`: Retire exact create claim with token fence and reject late completion/replay; recheck active claim before provider dispatch.
+- `apps/sandbox_runner/server.mjs`: Preserve existing nonce-bound signed scoped-v2 protocol, select dedicated OCI backend explicitly, require persistent coordination and host readiness, loopback listener and expiry reaper. Old VM runner supports cleanup-only flag.
+- `apps/sandbox_runner/server_ready.mjs`: Do not install VM creation wrapper for container mode.
+- `api/agent_platform/computer.py`: Operator-selected HTTPS container transport pinned to daemon generation, deterministic pre-dispatch name and provider receipt validation; explicit old-provider cleanup routing and no fallback.
+- `api/agent_platform/computer_admission.py`: Add provider-specific physical concurrency, retain total monetary exposure across providers, tag ledger/warm leases and persist container identity before dispatch; reconcile via original transport and prioritize known allocations.
+- `api/agent_platform/migrations/20261126_computer_admission.sql`: Add backward-compatible runtime backend provenance; legacy rows remain VM records.
+- `api/tests/test_native_harness_extensions.py`: Verify pinned transport identity, canonical name parity and absence of silent fallback.
+- `api/tests/test_shared_artifacts_postgres.py`: Real disposable PostgreSQL test for deterministic dispatch identity, physical capacity separation and preserved legacy budget holds.
+- `apps/sandbox_runner/README.md`, `docs/codebase/FILE_INDEX.md`, `docs/codebase/IMPLEMENTATION.md`, `CODEBASE.md`: Record execution path, new files, deployment gates and old-provider cleanup requirements.
+
+Source and test implementation only; target rootless host and live isolation qualification still required. Existing production provider and spend caps are unchanged. No DB/VM deletions or infrastructure provisioning.
+
+
 ## 2026-12-04 — Outage reconciliation
 
 - `apps/sandbox_runner/scope.mjs`: Classify exact-ID, same-environment provider absence using the pinned Railway SDK's typed not-found error or explicit DESTROYED status; never infer absence from a generic failure.
