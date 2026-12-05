@@ -1,5 +1,7 @@
 # Codebase change records
 
+The follow-up adds modern SDK exact, operator-reviewed resource URI and argument-free prompt grants via the same encrypted OAuth account manager. Interactive selected accounts may discover/read these with separate `discover_mcp_context` and `read_mcp_context` tools, using existing per-run quotas and live reauthorization; no wildcard URI, provider-directed network fetch, prompt execution, scheduled context access, or implicit tool authority. Only bounded text results are accepted and remote prompt roles discarded. Legacy/Operly tool paths unchanged. The synthetic SDK test now uses an explicit localhost Host allowlist with rebinding protection retained. CI/live qualification pending.
+
 ## 2026-12-05 — Provider-neutral MCP host compatibility foundation
 
 - `api/agent_platform/mcp_host.py`: Add a bounded official MCP SDK 2.3.0 client path, auto protocol negotiation, sanitized capability profile, allowlisted paginated tool discovery, exact schema recheck and structured text result normalization; reject unsupported callbacks, continuation, binary and app content. Remote HTTPS only; same-origin credential boundary and production egress qualification required.
