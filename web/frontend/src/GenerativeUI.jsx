@@ -28,7 +28,7 @@ const statuses=["pending","active","completed","blocked"];
 const v1Types=["metrics","bar","checklist"];
 
 export function validGenerativeUI(x,nested=false){
-  if(!object(x)||![1,2,3,4,5].includes(x.version)||!label(x.title))return false;
+  if(!object(x)||![1,2,3,4,5,6].includes(x.version)||!label(x.title))return false;
   if(x.version===1&&!v1Types.includes(x.type))return false;
   if(v1Types.includes(x.type)){
     if(!exact(x,["version","type","title","items"])||!bounded(x.items,1,12))return false;
@@ -37,6 +37,7 @@ export function validGenerativeUI(x,nested=false){
     return x.items.every(i=>exact(i,["label"])&&label(i.label,240));
   }
   if(x.version===1)return false;
+  if(x.type==="execution_records")return x.version===6&&exact(x,["version","type","title"]);
   if(x.type==="action_review")return x.version===5&&!nested&&exact(x,["version","type","title"]);
   if(x.type==="live_records")return x.version===4&&exact(x,["version","type","title","source"])&&validLiveSource(x.source);
   if(x.type==="reply_form")return x.version===3&&exact(x,["version","type","title","fields"])&&bounded(x.fields,1,6)&&x.fields.every(field)&&new Set(x.fields.map(f=>f.label)).size===x.fields.length;
@@ -53,7 +54,9 @@ export function validGenerativeUI(x,nested=false){
   return false;
 }
 
-export function extractGenerativeUI(input){
+const previewTypes=new Set(["metrics","bar","table","line","donut","timeline","cards"]);
+const previewSafe=d=>previewTypes.has(d.type)||d.type==="layout"&&d.children.every(previewSafe);
+export function extractGenerativeUI(input,{preview=false}={}){
   const source=String(input||"");
   if(source.length>16000)return {markdown:source,widgets:[]};
   let tokens;
@@ -64,7 +67,7 @@ export function extractGenerativeUI(input){
     if(t.type!=="code"||t.lang!=="dz-ui"||widgets.length>=3||typeof t.text!=="string"||t.text.length>8192)return t.raw;
     // Marked can recognize an unterminated fence as code. Keep it literal.
     if(!/^ {0,3}\x60{3}dz-ui[ \t]*\n/.test(t.raw)||!/\n {0,3}\x60{3}[ \t]*(?:\n[ \t]*)*$/.test(t.raw))return t.raw;
-    try{const data=JSON.parse(t.text);if(!validGenerativeUI(data))return t.raw;widgets.push(data);return "\n\n";}catch{return t.raw;}
+    try{const data=JSON.parse(t.text);if(!validGenerativeUI(data)||preview&&!previewSafe(data))return t.raw;widgets.push(data);return "\n\n";}catch{return t.raw;}
   });
   return {markdown:parts.join(""),widgets};
 }
@@ -191,11 +194,34 @@ function Calculator({data,origin,path}){
     <button type="button" onClick={()=>setValues(data.inputs.map(i=>String(i.initial)))}>Reset inputs</button><RememberWidget state={remembered}/>
   </div>;
 }
-const renderers={metrics:d=><Metrics items={d.items}/>,bar:d=><Bars items={d.items}/>,checklist:(d,onStage,origin,onNavigate,path)=><Checklist data={d} origin={origin} path={path}/>,table:d=><DataTable columns={d.columns} rows={d.rows}/>,line:d=><Line items={d.items}/>,donut:d=><Donut items={d.items}/>,timeline:d=><Timeline items={d.items}/>,cards:d=><Cards items={d.items}/>,accordion:d=><Accordion items={d.items}/>,form:(d,onStage,origin,onNavigate,path)=><LocalForm data={d} origin={origin} path={path}/>,reply_form:(d,onStage,origin,onNavigate,path)=><LocalForm data={d} onStage={onStage} origin={origin} path={path}/>,reply_choices:(d,onStage,origin,onNavigate,path)=><ReplyChoices data={d} onStage={onStage} origin={origin} path={path}/>,reply_checklist:(d,onStage,origin,onNavigate,path)=><ReplyChecklist data={d} onStage={onStage} origin={origin} path={path}/>,calculator:(d,onStage,origin,onNavigate,path)=><Calculator data={d} origin={origin} path={path}/>,live_records:(d,onStage,origin,onNavigate)=><LiveRecords source={d.source} origin={origin} onNavigate={onNavigate}/>,action_review:(d,onStage,origin)=><McpActionReview inline origin={origin}/>,layout:(d,onStage,origin,onNavigate,path)=><div className={"v4-generated-layout v4-generated-cols-"+d.columns}>{d.children.map((child,i)=><GenerativeUI key={i} data={child} nested onStage={onStage} origin={origin} onNavigate={onNavigate} path={path+"."+i}/>)}</div>};
-export function GenerativeUI({data,nested=false,onStage,origin,onNavigate,path="0"}){
+// Only a trusted current-turn execution receipt or the current run's public
+// progress store may populate this component. Model JSON provides no values.
+const emptyProgress={finished:false,steps:[],phase:""};
+const noProgress={subscribe:()=>()=>{},snapshot:()=>emptyProgress};
+const receiptName=v=>typeof v==="string"&&/^[A-Za-z0-9_-]{1,80}$/.test(v);
+function ExecutionRecords({store,receipt}){
+  const source=store||noProgress;
+  const snapshot=React.useSyncExternalStore(source.subscribe,source.snapshot,source.snapshot);
+  const names=Array.isArray(receipt?.tool_names)?receipt.tool_names.filter(receiptName).slice(0,40):[];
+  const failures=Number.isSafeInteger(receipt?.failed_tool_count)&&receipt.failed_tool_count>=0&&receipt.failed_tool_count<=100?receipt.failed_tool_count:null;
+  const failed=Array.isArray(receipt?.failed_tool_names)?receipt.failed_tool_names.filter(receiptName).slice(0,40):[];
+  const validReceipt=receipt&&["completed","incomplete"].includes(receipt.status)&&receipt.objective_verified===false&&failures!==null&&Array.isArray(receipt.tool_names);
+  const steps=Array.isArray(snapshot.steps)?snapshot.steps.filter(x=>x&&receiptName(x.name)&&["dispatched","returned","failed","unconfirmed"].includes(x.status)).slice(0,40):[];
+  return <div className="v4-generated-live">
+    <p className="v4-generated-caption">Current response only · backend-reported tool activity. No raw tool arguments, connector data or verified objective claim.</p>
+    {store&&<p role="status">{snapshot.finished?"Recorded execution ended":"Receiving execution events"} · {snapshot.phase}</p>}
+    {validReceipt?<><div className="v4-generated-metrics"><article><small>Reported successful tool names</small><strong>{names.length}</strong></article><article><small>Reported failed calls</small><strong>{failures}</strong></article></div>
+      {names.length>0&&<div className="v4-generated-live-list">{names.map((name,i)=><article key={i}><strong>{name}</strong><small>Reported successful</small></article>)}</div>}
+      {failed.length>0&&<p>Reported failed tools: {failed.join(", ")}</p>}
+      <p className="v4-generated-caption">Receipt status: {receipt.status}. Objective not independently verified.</p></>:!steps.length&&<p>No execution receipt is available for this response.</p>}
+    {steps.length>0&&<details className="v4-generated-details" open={!snapshot.finished}><summary>Recorded lifecycle events</summary><div className="v4-generated-live-list">{steps.map((step,i)=><article key={i}><strong>{step.name}</strong><small>{step.status}{Number.isFinite(step.elapsed_ms)?" · "+(step.elapsed_ms/1000).toFixed(1)+" s":""}</small></article>)}</div></details>}
+  </div>;
+}
+const renderers={metrics:d=><Metrics items={d.items}/>,bar:d=><Bars items={d.items}/>,checklist:(d,onStage,origin,onNavigate,path)=><Checklist data={d} origin={origin} path={path}/>,table:d=><DataTable columns={d.columns} rows={d.rows}/>,line:d=><Line items={d.items}/>,donut:d=><Donut items={d.items}/>,timeline:d=><Timeline items={d.items}/>,cards:d=><Cards items={d.items}/>,accordion:d=><Accordion items={d.items}/>,form:(d,onStage,origin,onNavigate,path)=><LocalForm data={d} origin={origin} path={path}/>,reply_form:(d,onStage,origin,onNavigate,path)=><LocalForm data={d} onStage={onStage} origin={origin} path={path}/>,reply_choices:(d,onStage,origin,onNavigate,path)=><ReplyChoices data={d} onStage={onStage} origin={origin} path={path}/>,reply_checklist:(d,onStage,origin,onNavigate,path)=><ReplyChecklist data={d} onStage={onStage} origin={origin} path={path}/>,calculator:(d,onStage,origin,onNavigate,path)=><Calculator data={d} origin={origin} path={path}/>,live_records:(d,onStage,origin,onNavigate)=><LiveRecords source={d.source} origin={origin} onNavigate={onNavigate}/>,action_review:(d,onStage,origin)=><McpActionReview inline origin={origin}/>,execution_records:(d,onStage,origin,onNavigate,path,evidence)=><ExecutionRecords store={evidence?.store} receipt={evidence?.receipt}/>,layout:(d,onStage,origin,onNavigate,path,evidence)=><div className={"v4-generated-layout v4-generated-cols-"+d.columns}>{d.children.map((child,i)=><GenerativeUI key={i} data={child} nested onStage={onStage} origin={origin} onNavigate={onNavigate} path={path+"."+i} evidence={evidence}/>)}</div>};
+export function GenerativeUI({data,nested=false,onStage,origin,onNavigate,path="0",evidence}){
   if(!validGenerativeUI(data,nested))return null;
   return <section className={"v4-generated-ui"+(nested?" v4-generated-nested":"")} aria-label={data.title}>
-    <h3>{data.title}</h3>{!nested&&<p className="v4-generated-caption">{data.type==="live_records"?"Source-backed panel · user-initiated read":data.type==="action_review"?"Backend-owned approval records · explicit review required":"Assistant-generated presentation · generated values are not independently verified."}</p>}
-    {renderers[data.type](data,onStage,origin,onNavigate,path)}
+    <h3>{data.title}</h3>{!nested&&<p className="v4-generated-caption">{data.type==="live_records"?"Source-backed panel · user-initiated read":data.type==="action_review"?"Backend-owned approval records · explicit review required":data.type==="execution_records"?"Backend-reported current-response receipt":"Assistant-generated presentation · generated values are not independently verified."}</p>}
+    {renderers[data.type](data,onStage,origin,onNavigate,path,evidence)}
   </section>;
 }
