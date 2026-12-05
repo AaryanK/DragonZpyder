@@ -1,5 +1,9 @@
 # Implementation and execution flows
 
+## Unified Google account access (2026-12-04)
+
+Web and native Android opt in on the existing Google complete/signup routes after disclosing account-creation intent. The API verifies the one-time bound challenge and Google ID token before exact-subject resolution. An eligible active account receives a session; a source-active pending Operly import receives a non-session migration-required result and goes to the separate verification page; an unknown identity must pass the existing transactional signup feature flag and provider/email uniqueness checks. Disabled/ineligible accounts and email collisions are not merged or activated. The separate migration proof and operator approval remain unchanged. Older clients without opt-in retain the previous strict endpoint behavior. CI and live rollout pending.
+
 ## Natural-language timed workflow admission
 
 Time-first requests such as when it is 1:25 PM in Nepal, make a PDF, and action-first explicit delayed requests can enter the existing finite workflow path without a frontend flag. The model receives server UTC time and must resolve the requested timezone into an offset-bearing future start, or ask for clarification. Registration receipts report persisted wake time. Foreground delivery guards do not demand artifacts or research scheduled for a later phase. No grant for ambiguous events or quoted instructions. The cron worker registers under its own rollout flag while API readiness remains separately gated. Production test pending.
