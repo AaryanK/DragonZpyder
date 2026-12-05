@@ -25,12 +25,13 @@ from .mcp_connections import ConnectionDenied, OAuthConnectionManager, reviewed_
 
 class ManagedMcpRunCatalog(McpRunCatalog):
     def __init__(self, entries, *, owner: str, manager: OAuthConnectionManager,
-                 scheduled: bool, authorize=None):
+                 scheduled: bool, authorize=None,durable_grant=None):
         super().__init__(entries)
         self.owner = owner
         self.manager = manager
         self.scheduled = scheduled
         self._authorize = authorize
+        self._durable_accounts={x["connection_id"]:x for x in durable_grant["accounts"]} if durable_grant else {}
         # One quota shared by ordinary tools and QuickJS host calls. A
         # cancelled or uncertain attempt consumes its slot; no refund/replay.
         self._deadline = monotonic() + 90
@@ -67,10 +68,19 @@ class ManagedMcpRunCatalog(McpRunCatalog):
             provider=reviewed_providers().get(record["provider_id"]) if record else None
             if not provider or tool_name not in provider.scheduled_tools:
                 raise ConnectionDenied("Unattended capability no longer approved")
+        if self._durable_accounts:
+            from .mcp_durable_grants import verify_connector
+            policy=self._durable_accounts.get(provider_id)
+            if not policy or tool_name not in policy["tool_names"]:
+                raise ConnectionDenied("Tool outside exact workflow grant")
+            await verify_connector(self.manager,self.owner,policy)
         grant = await self.manager.grant(
             owner=self.owner, alias=provider_id, capability=tool_name,
             authorized=True,
         )
+        if self._durable_accounts:
+            # Scope reduction during refresh is checked before any discovery.
+            await verify_connector(self.manager,self.owner,policy)
         tools = await asyncio.wait_for(
             discover_granted_mcp_tools([grant], max_tools=1), timeout=20)
         if len(tools) != 1:
@@ -302,7 +312,7 @@ async def direct_read_tools(catalog, objective: str) -> list:
 async def managed_catalog_tools(
     *, manager: OAuthConnectionManager, owner: str,
     selected_account_ids: list[str], scheduled: bool = False,
-    objective: str | None = None, authorize=None,
+    objective: str | None = None, authorize=None,durable_grant=None,
 ) -> list:
     """Only a trusted, authenticated caller may choose account IDs.
 
@@ -319,6 +329,9 @@ async def managed_catalog_tools(
         for x in await manager.list_connections(owner) if x["status"] == "active"
     }
     reviewed = reviewed_providers()
+    scoped={x["connection_id"]:x for x in durable_grant["accounts"]} if durable_grant else {}
+    if durable_grant is not None and (not scheduled or durable_grant["owner_id"]!=owner or set(scoped)!=set(selected_account_ids)):
+        raise ConnectionDenied("Invalid durable MCP grant binding")
     entries = []
     primitives=[]
     actions=[]
@@ -334,6 +347,10 @@ async def managed_catalog_tools(
             primitives.extend((alias,"resource",uri) for uri in sorted(provider.resource_uris))
             primitives.extend((alias,"prompt",name) for name in sorted(provider.prompt_names))
         names = provider.scheduled_tools if scheduled else provider.readonly_tools
+        if durable_grant is not None:
+            from .mcp_durable_grants import verify_connector
+            await verify_connector(manager,owner,scoped[alias])
+            names=frozenset(scoped[alias]["tool_names"])
         if not names:
             raise ConnectionDenied("No separately approved unattended capabilities")
         entries.append(CatalogGrant(
@@ -343,7 +360,7 @@ async def managed_catalog_tools(
             frozenset(names), provider.description,
         ))
     catalog = ManagedMcpRunCatalog(
-        entries, owner=owner, manager=manager, scheduled=scheduled, authorize=authorize,
+        entries, owner=owner, manager=manager, scheduled=scheduled, authorize=authorize,durable_grant=durable_grant,
     )
     bound = catalog_tools(catalog)
     bound.extend(primitive_catalog_tools(catalog,primitives))
