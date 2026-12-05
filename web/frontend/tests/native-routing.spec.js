@@ -1070,3 +1070,67 @@ test("V4 governed reply widgets preserve drafts and send only through explicit c
   expect(sent[0].conversation_id).toBe(id);
   expect(sent[0].message).toBe(draft);
 });
+
+test("V4 live records use only explicit owner-scoped reads and native navigation",async({page})=>{
+  const id="00000000-0000-4000-8000-000000000075";
+  const second="00000000-0000-4000-8000-000000000076";
+  const record="00000000-0000-4000-8000-000000000077";
+  const ui=(source,title)=>({version:4,type:"live_records",source,title});
+  const fence=data=>["```dz-ui",JSON.stringify(data),"```"].join("\n");
+  const dashboard={version:4,type:"layout",title:"Account records",columns:2,children:[ui("workflows","Workflow records"),ui("files","File records"),ui("computer","Allocation records"),ui("connections","App records")]};
+  const content=["Review the current records.",fence({...ui("files","Rejected endpoint"),url:"/dz/internal/mcp/actions"}),fence(ui("unknown","Rejected source")),fence({version:3,type:"layout",title:"Rejected version",columns:1,children:[ui("files","Nested source")]}),fence(dashboard),fence(ui("projects","Project records"))].join("\n\n");
+  const reads={workflows:0,files:0,computer:0,connections:0,projects:0};
+  let failed=false,mutations=0;
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{native_chat_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Live records fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id,title:"Live records chat"},{id:second,title:"Other chat"}]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/conversations/"+id+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content}]}}));
+  await page.route("**/dz/v2/personal/conversations/"+second+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"Other conversation."}]}}));
+  const sources=[
+    ["workflows","**/dz/v2/personal/workflows",{workflows:[{goal_id:record,objective:"Research run",state:"inflight",completed_phases:1,total_phases:3}]}],
+    ["files","**/dz/v2/personal/files",{files:[{id:record,filename:"report.pdf",direction:"generated",size:120}],next_offset:10}],
+    ["computer","**/dz/v2/personal/computer/allocations",{source:"owner_allocation_ledger",reserved:1,active:2,uncertain:3,retained:1,observed_at:"2026-12-05T20:00:00Z",live_runtime_verified:false}],
+    ["connections","**/dz/internal/mcp/connections",{connections:[{connection_id:"c"+"a".repeat(30),provider_id:"fixture",label:"Research account",status:"active",credentials:"DO_NOT_RENDER"}]}],
+    ["projects","**/dz/v2/personal/projects",{projects:[{id:record,name:"Physics",conversations:[{id,title:"Private chat title"}]}]}]
+  ];
+  for(const [name,route,payload] of sources)await page.route(route,r=>{
+    if(r.request().method()!=="GET"){mutations++;return r.fulfill({status:405});}
+    reads[name]++;
+    return name==="files"&&failed?r.fulfill({status:503,json:{detail:"Unavailable"}}):r.fulfill({json:payload});
+  });
+  await page.goto("/app");
+  await page.locator("#sidebar").getByRole("button",{name:"Live records chat",exact:true}).click();
+  const widgets=["Workflow records","File records","Allocation records","App records","Project records"].map(name=>page.getByRole("region",{name,exact:true}));
+  for(const widget of widgets)await expect(widget.getByRole("button",{name:"Load current records"})).toBeVisible();
+  // Projects may also be retrieved by the existing sidebar, independently.
+  for(const name of ["workflows","files","computer","connections"])expect(reads[name]).toBe(0);
+  for(const widget of widgets)await widget.getByRole("button",{name:"Load current records"}).click();
+  await expect(widgets[0].getByText("Research run",{exact:true})).toBeVisible();
+  await expect(widgets[0].getByText(/1 \/ 3 phases recorded/)).toBeVisible();
+  await expect(widgets[1].getByText("report.pdf",{exact:true})).toBeVisible();
+  await expect(widgets[1].getByText(/Additional records may be available/)).toBeVisible();
+  await expect(widgets[2].getByText("Uncertain cleanup",{exact:true})).toBeVisible();
+  await expect(widgets[2].getByText("3",{exact:true})).toBeVisible();
+  await expect(widgets[3].getByText("Research account",{exact:true})).toBeVisible();
+  await expect(widgets[3].getByText("DO_NOT_RENDER",{exact:true})).toHaveCount(0);
+  await expect(widgets[4].getByText("Physics",{exact:true})).toBeVisible();
+  await expect(widgets[4].getByText("1 returned chats",{exact:true})).toBeVisible();
+  await expect(widgets[4].getByText("Private chat title",{exact:true})).toHaveCount(0);
+  for(const name of ["Rejected endpoint","Rejected source","Rejected version"])await expect(page.getByRole("region",{name,exact:true})).toHaveCount(0);
+  failed=true;
+  await widgets[1].getByRole("button",{name:"Refresh records"}).click();
+  await expect(widgets[1].getByRole("alert")).toHaveText("Source unavailable. No current records confirmed.");
+  await expect(widgets[1].getByText("report.pdf",{exact:true})).toHaveCount(0);
+  failed=false;
+  await widgets[2].getByRole("button",{name:"Open workspace"}).click();
+  await expect(page.getByRole("region",{name:"Computer workspace"})).toBeVisible();
+  await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Chat",exact:true}).click();
+  await expect(widgets[2].getByRole("button",{name:"Load current records"})).toBeVisible();
+  await expect(widgets[2].getByText("Uncertain cleanup",{exact:true})).toHaveCount(0);
+  await page.locator("#sidebar").getByRole("button",{name:"Other chat",exact:true}).click();
+  await expect(widgets[0]).toHaveCount(0);
+  expect(mutations).toBe(0);
+});
