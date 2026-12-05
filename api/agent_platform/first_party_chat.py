@@ -1377,9 +1377,16 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             # Candidate construction depends on trusted identity/readiness, not
             # whether an English phrase matches a pattern. No parent budget is
             # reserved just for discovery or foreground model planning.
+            session_hash=None
             if workflow_eligible and native.enabled():
+                try:
+                    session_hash=native.session_reference(request)
+                except (PermissionError,ValueError,AttributeError):
+                    # Do not bind unattended capabilities without a verified
+                    # session reference. Ordinary foreground chat can continue.
+                    pass
+            if session_hash is not None:
                 from langchain_core.tools import tool,ToolException
-                session_hash=native.session_reference(request)
 
                 def claim_workflow(kind):
                     if workflow_choice["kind"] not in (None,kind):
@@ -1546,8 +1553,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         report["answer"]=_workflow_draft_message(workflow_draft)
         if emit is not None:
             emit({"type":"reset"})
-    elif ("schedule_cron_workflow" in workflow_tool_names or
-            (workflow_choice["confirmed_id"] is not None and workflow_choice["kind"]=="cron")):
+    elif (workflow_choice["kind"]=="cron" or
+            (workflow_choice["kind"] is None and "schedule_cron_workflow" in workflow_tool_names)):
         from .native_workflows import objective_id
         from .hatchet_cron import status as cron_status
         try:
@@ -1563,8 +1570,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             report["answer"]="Cron registration is not confirmed. Inspect persisted status before retrying."
         if emit is not None:
             emit({"type":"reset"})
-    elif ("schedule_workflow" in workflow_tool_names or
-            (workflow_choice["confirmed_id"] is not None and workflow_choice["kind"]=="finite")):
+    elif (workflow_choice["kind"]=="finite" or
+            (workflow_choice["kind"] is None and "schedule_workflow" in workflow_tool_names)):
         from .native_workflows import objective_id,workflow_status
         try:
             workflow=await workflow_status(user,objective_id(user,outcome_request_id))
