@@ -190,3 +190,5 @@ Warm computer pilot: `computer_admission.py` owns short-lived browser-conversati
 V4 Computer status: first_party_chat.py exposes an authenticated, read-only owner allocation aggregate, without runner health probing, credential disclosure, or direct execution authority. Existing ComputerRun and admission remain the only governed execution path; see implementation and change record.
 
 Native DragonZpyder text harness may emit bounded version-1 dz-ui fences as optional response presentation. No execution or mutation authority is conveyed; the web renderer validates the schema. Voice and Operly guidance remain unchanged.
+
+The native text harness gives the model semantic selection guidance and exact version-2 dz-ui schemas for twelve response components, preserving normal prose as default. The renderer, not model claims, validates bounded data and local-only controls; no new tool authority. Offline constructor test checks catalog and product/modality scoping; live model selection still requires qualification.
