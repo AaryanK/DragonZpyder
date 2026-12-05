@@ -233,6 +233,8 @@ from agent_platform.hatchet_library_events import router as library_event_router
 app.include_router(library_event_router)
 from agent_platform.external_event_ingress import router as external_event_router
 app.include_router(external_event_router)
+from agent_platform.mcp_resource_watches import router as mcp_resource_watch_router
+app.include_router(mcp_resource_watch_router)
 app.include_router(operly_workspace_bridge_router)
 app.include_router(mcp_connection_router)
 
