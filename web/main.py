@@ -1107,6 +1107,7 @@ async def dispatch(path: str, request: Request):
                 "/identity/v1/provider/google/start",
                 "/identity/v1/provider/google/complete",
                 "/identity/v1/provider/google/signup",
+                "/identity/v1/provider/google/continue",
                 "/identity/v1/provider/discord/start",
                 "/identity/v1/provider/discord/callback",
                 "/identity/v1/mobile/capabilities",
