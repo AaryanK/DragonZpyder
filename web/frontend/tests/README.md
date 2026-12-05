@@ -37,3 +37,5 @@ The project fixture also verifies persisted folder visibility and expandable emp
 The V4 Computer fixture exercises read-only recorded allocation counts, refresh and return to chat; it does not allocate a sandbox or verify live runtime health.
 
 Declarative response fixture verifies valid metrics, local checklist state, malformed schema fallback and absence of generated links. No live inference is performed.
+
+Version-2 browser fixture renders three dashboards covering twelve types, checks exact numeric data and responsive stacking, exercises fixed-operation calculation and local form reset, and ensures invalid nesting, actions, arbitrary formulas and zero-total compositions are not rendered. No actual model inference or external execution.
