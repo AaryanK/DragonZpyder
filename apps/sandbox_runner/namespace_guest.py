@@ -1,0 +1,205 @@
+"""Trusted PID-1 worker inside a fresh, unprivileged Linux namespace.
+
+Only a bounded JSON workspace snapshot crosses the namespace boundary.
+Never extract user-controlled files on the service filesystem. The worker
+has no credentials, network access, host mount, or other user's workspace.
+"""
+from __future__ import annotations
+
+import base64
+import ctypes
+import json
+import os
+import resource
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path, PurePosixPath
+
+ROOT = Path("/workspace/work")
+STATE = Path("/workspace/.operly")
+MAX_FILE = 20_000_000
+MAX_TOTAL = 32_000_000
+MAX_ENTRIES = 1024
+MAX_PACKET = 80 * 1024 * 1024
+HELPER = "/opt/operly-computer-tool.py"
+
+
+def enforce_namespace():
+    if os.getpid() != 1 or os.getuid() != 10001 or os.getgid() != 10001:
+        raise RuntimeError("Private PID namespace and unprivileged UID required")
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.prctl.argtypes = [ctypes.c_int, ctypes.c_ulong, ctypes.c_ulong,
+                           ctypes.c_ulong, ctypes.c_ulong]
+    libc.prctl.restype = ctypes.c_int
+    if libc.prctl(38, 1, 0, 0, 0) or libc.prctl(4, 0, 0, 0, 0):
+        raise RuntimeError("Cannot protect namespace supervisor")
+    status = dict(line.split(":", 1) for line in Path("/proc/self/status").read_text().splitlines() if ":" in line)
+    if int(status["CapEff"].strip(), 16) or status["NoNewPrivs"].strip() != "1":
+        raise RuntimeError("Unexpected namespace privileges")
+    if Path("/var/run/docker.sock").exists() or Path("/sys/fs/cgroup").exists():
+        raise RuntimeError("Unexpected host resources")
+    if any("TOKEN" in key or "SECRET" in key or "DATABASE_URL" in key for key in os.environ):
+        raise RuntimeError("Unexpected credential environment")
+    ROOT.mkdir(parents=True, mode=0o700)
+    STATE.mkdir(parents=True, mode=0o700)
+
+
+def safe_relative(value):
+    if not isinstance(value, str) or not value or len(value) > 512 or "\x00" in value:
+        raise ValueError("Invalid snapshot path")
+    parts = value.split("/")
+    if any(part in ("", ".", "..") for part in parts) or len(parts) > 32:
+        raise ValueError("Invalid snapshot path")
+    return ROOT.joinpath(*PurePosixPath(value).parts)
+
+
+def restore(entries):
+    if not isinstance(entries, list) or len(entries) > MAX_ENTRIES:
+        raise ValueError("Workspace entry bound exceeded")
+    total = 0
+    seen = set()
+    for entry in entries:
+        if not isinstance(entry, dict) or set(entry) - {"path", "kind", "data", "executable"}:
+            raise ValueError("Invalid workspace entry")
+        path = safe_relative(entry.get("path"))
+        if path in seen:
+            raise ValueError("Duplicate workspace path")
+        seen.add(path)
+        if entry.get("kind") == "dir":
+            path.mkdir(parents=True, exist_ok=True, mode=0o700)
+            continue
+        if entry.get("kind") != "file" or not isinstance(entry.get("data"), str):
+            raise ValueError("Invalid workspace file")
+        if len(entry["data"]) > 4 * ((MAX_FILE + 2) // 3):
+            raise ValueError("Workspace file bound exceeded")
+        data = base64.b64decode(entry["data"], validate=True)
+        total += len(data)
+        if len(data) > MAX_FILE or total > MAX_TOTAL:
+            raise ValueError("Workspace byte bound exceeded")
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with path.open("xb") as stream:
+            stream.write(data)
+        path.chmod(0o700 if entry.get("executable") is True else 0o600)
+
+
+def capture():
+    entries = []
+    total = 0
+    for directory, dirs, files in os.walk(ROOT, followlinks=False):
+        dirs.sort()
+        files.sort()
+        for name in dirs + files:
+            path = Path(directory) / name
+            if len(entries) >= MAX_ENTRIES:
+                raise ValueError("Workspace entry bound exceeded")
+            rel = path.relative_to(ROOT).as_posix()
+            safe_relative(rel)
+            info = path.lstat()
+            if stat.S_ISDIR(info.st_mode):
+                entries.append({"path": rel, "kind": "dir"})
+            elif stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+                if info.st_size > MAX_FILE or total + info.st_size > MAX_TOTAL:
+                    raise ValueError("Workspace byte bound exceeded")
+                data = path.read_bytes()
+                if len(data) != info.st_size:
+                    raise ValueError("Workspace changed during capture")
+                total += len(data)
+                entries.append({"path": rel, "kind": "file", "data": base64.b64encode(data).decode("ascii"),
+                                "executable": bool(info.st_mode & stat.S_IXUSR)})
+            else:
+                raise ValueError("Workspace symlinks, hardlinks and special files are not retained")
+    return entries
+
+
+def resource_limits():
+    # Railway caps aggregate service CPU/RAM. One invocation at a time; the
+    # additional per-process limits are not misrepresented as task cgroups.
+    for kind, value in ((resource.RLIMIT_AS, 1024**3), (resource.RLIMIT_NPROC, 96),
+                        (resource.RLIMIT_NOFILE, 256), (resource.RLIMIT_FSIZE, 32 * 1024**2),
+                        (resource.RLIMIT_CPU, 75), (resource.RLIMIT_CORE, 0)):
+        resource.setrlimit(kind, (value, value))
+
+
+def drain_children():
+    # PID 1 in a fresh PID namespace: no process outside it can be targeted.
+    # This also kills double-forked/setsid children that escaped a tool's
+    # process group. Do not snapshot until all descendants are gone.
+    if os.getpid() != 1:
+        raise RuntimeError("Unsafe process cleanup")
+    until = time.monotonic() + 3
+    while time.monotonic() < until:
+        try:
+            os.kill(-1, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        while True:
+            try:
+                pid, _ = os.waitpid(-1, os.WNOHANG)
+                if not pid:
+                    break
+            except ChildProcessError:
+                break
+        if not any(p.isdigit() and p != "1" for p in os.listdir("/proc")):
+            return
+        time.sleep(0.025)
+    raise RuntimeError("Namespace descendant cleanup unconfirmed")
+
+
+def call_helper(argv, timeout):
+    with tempfile.TemporaryFile(dir=STATE) as out, tempfile.TemporaryFile(dir=STATE) as err:
+        try:
+            child = subprocess.Popen(["/usr/bin/python3", "-I", "-B", "-S", HELPER, *argv],
+                                     stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                                     cwd=ROOT, preexec_fn=resource_limits)
+            code = child.wait(timeout=timeout)
+        finally:
+            drain_children()
+        out.seek(0)
+        data = out.read(25 * 1024**2 + 1)
+        if len(data) > 25 * 1024**2:
+            raise ValueError("Helper output exceeds bound")
+        return code, data
+
+
+def main():
+    enforce_namespace()
+    raw = sys.stdin.buffer.read(MAX_PACKET + 1)
+    if len(raw) > MAX_PACKET:
+        raise ValueError("Namespace request exceeds bound")
+    packet = json.loads(raw)
+    if packet == {"probe": True}:
+        code, data = call_helper(["--offline-probe"], 25)
+        if code or data.strip() != b"DZ_OFFLINE_KERNEL_PROBE_PASS":
+            raise RuntimeError("Offline helper qualification failed")
+        print(json.dumps({"probe": True, "pid": 1, "uid": os.getuid(), "cleanup": True,
+                          "namespaces": {n: os.readlink("/proc/self/ns/"+n) for n in ("pid","mnt","net","ipc","user","uts")}}))
+        return
+    if not isinstance(packet, dict) or set(packet) != {"tool", "arguments", "workspace"}:
+        raise ValueError("Invalid namespace request")
+    restore(packet["workspace"])
+    request = STATE / "request.json"
+    request.write_text(json.dumps(packet["arguments"]), encoding="utf-8")
+    os.chmod(request, 0o400)
+    # The trusted supervisor is nondumpable and PID 1. User code is launched
+    # only by the existing helper, which installs inherited seccomp first.
+    code, data = call_helper([packet["tool"], str(request)], 80)
+    result = json.loads(data)
+    if code not in (0, 1) or not isinstance(result, dict) or type(result.get("ok")) is not bool:
+        raise RuntimeError("Tool receipt unavailable")
+    if (code == 0) != result["ok"]:
+        raise RuntimeError("Tool receipt exit mismatch")
+    print(json.dumps({"packet": result, "workspace": capture(), "cleanup": True},
+                     separators=(",", ":"), ensure_ascii=True))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except BaseException:
+        # Never expose arbitrary guest strings, paths or tracebacks.
+        print('{"namespace_failure":true}', flush=True)
+        sys.exit(1)

@@ -1,5 +1,32 @@
 # Codebase change records
 
+## 2026-12-04 — Railway-native Computer service (qualification pending)
+
+The dedicated Railway Computer service uses Bubblewrap and Linux namespaces, not a host Docker socket, nested Docker daemon or per-task Railway Sandbox VM. The image build recipe is packaging only. It uses a single live session per service, an unprivileged PID-1 supervisor, private bounded tmpfs workspace, sanitized environment, read-only curated image paths, inherited offline syscall filter and independent watchdog/parent-death handling. Only bounded workspace snapshots cross the process boundary; no guest content is extracted on the controller filesystem. Railway's service CPU and memory limits bound aggregate resources; per-task cgroup delegation was not available in the live probe, so do not claim per-task cgroups or VM-equivalent isolation.
+
+The provider-scoped admission ledger preserves legacy VM holds and routes their cleanup to the original provider. Namespace reservations have an independent service-capacity budget bucket; they do not release or overwrite the legacy financial records. Logical session and operation states are fenced in PostgreSQL; a lost in-flight invocation is not automatically replayed or declared destroyed. Idle records can be retired atomically; an uncertain running record requires positive termination evidence. One replica, no overlap/draining and no public endpoint are rollout constraints.
+
+Production API computer gates remain OFF until the replacement is independently qualified and the API/service transport is deployed. The legacy runner is cleanup-only; actual old VM destruction remains unconfirmed. The basic Railway namespace test and supervisor capability check passed; full synthetic qualification returned helper exit 102 because root-owned image paths map to overflow UID. The read-only image validation repair requires fresh live qualification. The new service is qualification-only, with no user credentials or traffic. Source and mock CI are not proof of production isolation.
+
+- `apps/sandbox_runner/Dockerfile.namespace`: Build normal service image and preinstall tools; no privileged daemon access.
+- `apps/sandbox_runner/namespace_entry.mjs`: Qualification-only or explicit namespace service startup; never default to the legacy provider.
+- `apps/sandbox_runner/namespace_backend.mjs`: Fixed namespace mounts, bounded child I/O, isolation qualification and signed logical session execution.
+- `apps/sandbox_runner/namespace_guest.py`: PID-1 supervisor; bounded private snapshot restoration/capture and descendant cleanup.
+- `apps/sandbox_runner/namespace_launch.py`: Fixed unprivileged parent-death and timeout launcher.
+- `apps/sandbox_runner/namespace_backend.test.mjs`: Namespace policy, snapshot bounds and real disposable PostgreSQL operation fencing tests.
+- `apps/sandbox_runner/package.json`: Include namespace contract tests in runner CI.
+- `apps/sandbox_runner/coordination.mjs`: Durable namespace logical session and operation fences, single capacity slot, exact retirement tombstones.
+- `apps/sandbox_runner/server.mjs`: Add explicit namespace provider to the existing signed protocol; keep legacy allocation retirement intact.
+- `apps/sandbox_runner/server_ready.mjs`: Skip VM wrapper for namespace mode.
+- `apps/sandbox_runner/computer_tool.py`: Limit numerical library threads in child environment and check immutable read-only image mounts rather than requiring mapped root UID in namespace mode (live synthetic helper code 102 diagnosed); preserve original root-ownership check for legacy mode.
+- `api/agent_platform/computer.py`: Pin private Railway namespace origin and service identity, deterministic allocation IDs; no implicit provider fallback.
+- `api/agent_platform/computer_admission.py`: Tag ledger and warm leases by provider; deterministic ID before dispatch, separate capped namespace reservations and original-provider cleanup.
+- `api/agent_platform/migrations/20261126_computer_admission.sql`: Add backend provenance without changing existing VM records.
+- `api/tests/test_native_harness_extensions.py`: Test exact namespace routing and deterministic identity.
+- `api/tests/test_shared_artifacts_postgres.py`: Test independent namespace capacity and preservation of old VM records.
+- `apps/sandbox_runner/README.md`, `docs/codebase/IMPLEMENTATION.md`, `docs/codebase/FILE_INDEX.md`: Document boundaries, source inventory, qualification and rollout limits.
+
+
 ## 2026-12-04 — Legacy VM retirement
 
 - `apps/sandbox_runner/server.mjs`: Default-deny new Railway Sandbox VM allocations and startup template warming; signed rejection attests that no new VM was allocated for the request. Preserve the original signed cleanup and status routes and expose the create gate in health metadata. Explicit operator rollback only.

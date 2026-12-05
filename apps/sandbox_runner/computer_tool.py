@@ -28,14 +28,32 @@ PYTHON = '/usr/bin/python3'
 # -I -S bypass environment, user-site and automatic .pth/sitecustomize startup.
 # Installed packages are added explicitly only AFTER the parent installs seccomp.
 APPLICATION_STARTUP = r'''
-import os, sys, stat
+import os, sys, stat, json
+namespace_image = False
+try:
+    with open('/opt/dz-computer-public.json', encoding='utf-8') as stream:
+        namespace_image = json.load(stream).get('isolation') == 'railway_linux_namespace_v1'
+except (OSError, ValueError, AttributeError):
+    pass
+if namespace_image and not (os.statvfs('/opt/dz-computer-public.json').f_flag & os.ST_RDONLY):
+    raise SystemExit(102)
 package_dir = '/opt/operly-py/lib/python%d.%d/site-packages' % sys.version_info[:2]
 for path in ('/opt', '/opt/operly-py', '/opt/operly-py/lib', os.path.dirname(package_dir), package_dir):
     try:
         info = os.lstat(path)
     except OSError:
         raise SystemExit(102)
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+    if not stat.S_ISDIR(info.st_mode) or info.st_mode & 0o022:
+        raise SystemExit(102)
+    if namespace_image:
+        # Read-only image binds have unmapped host root (overflow UID)
+        # in a non-root user namespace. The root of the private mount tree
+        # may belong to the mapped UID, but must itself be immutable.
+        if not (os.statvfs(path).f_flag & os.ST_RDONLY):
+            raise SystemExit(102)
+        if path != '/opt' and info.st_uid == os.getuid():
+            raise SystemExit(102)
+    elif info.st_uid != 0:
         raise SystemExit(102)
 sys.path.append(package_dir)
 code = sys.argv[1]
@@ -117,6 +135,10 @@ def clean_env(extra: dict[str, Any] | None = None) -> dict[str, str]:
         'TMPDIR': str(STATE / 'tmp'),
         'LANG': 'C.UTF-8',
         'LC_ALL': 'C.UTF-8',
+        'OPENBLAS_NUM_THREADS': '1',
+        'OMP_NUM_THREADS': '1',
+        'MKL_NUM_THREADS': '1',
+        'NUMEXPR_NUM_THREADS': '1',
         'OPERLY_COMPUTER_NETWORK_POLICY': network_policy(),
     }
     (STATE / 'tmp').mkdir(parents=True, exist_ok=True)

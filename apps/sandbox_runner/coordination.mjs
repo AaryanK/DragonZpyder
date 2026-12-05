@@ -26,6 +26,74 @@ export function openCoordination(dsn) {
           updated_at timestamptz NOT NULL DEFAULT clock_timestamp())`;
       });
     },
+    async initNamespace() {
+      await sql.begin(async tx=>{
+        await tx`SELECT pg_advisory_xact_lock(739184523::bigint)`;
+        await tx`CREATE TABLE IF NOT EXISTS dz_namespace_session (
+          id text PRIMARY KEY, scope_hash text NOT NULL, boot_id uuid NOT NULL,
+          profile text NOT NULL CHECK(profile IN ('general','coding','data')),
+          state text NOT NULL CHECK(state IN ('idle','running','destroyed')),
+          expires_at timestamptz NOT NULL, operation_token uuid,
+          updated_at timestamptz NOT NULL DEFAULT clock_timestamp())`;
+      });
+    },
+    async createNamespace(id,scopeHash,boot,profile,ttl) {
+      // Single live logical workspace per Railway Computer service, even if a
+      // deployment overlaps. An expired idle session has no guest processes.
+      const hostPrefix=id.slice(0,36)+"%";
+      return sql.begin(async tx=>{
+        await tx`SELECT pg_advisory_xact_lock(hashtextextended(${hostPrefix},0))`;
+        await tx`UPDATE dz_namespace_session SET state='destroyed',updated_at=clock_timestamp()
+          WHERE id LIKE ${hostPrefix} AND state='idle' AND expires_at<=clock_timestamp()`;
+        const [capacity]=await tx`SELECT count(*)::int AS count FROM dz_namespace_session
+          WHERE id LIKE ${hostPrefix} AND state<>'destroyed'`;
+        if(capacity.count>=1)throw conflict();
+        const rows=await tx`INSERT INTO dz_namespace_session(id,scope_hash,boot_id,profile,state,expires_at)
+          VALUES(${id},${scopeHash},${boot},${profile},'idle',clock_timestamp()+${ttl}*interval '1 second')
+          ON CONFLICT DO NOTHING RETURNING *`;
+        if(rows.length!==1)throw conflict();
+        return rows[0];
+      });
+    },
+    async namespaceStatus(id,scopeHash) {
+      const rows=await sql`SELECT * FROM dz_namespace_session WHERE id=${id} AND scope_hash=${scopeHash}`;
+      return rows[0]||null;
+    },
+    async namespaceAbsent(id,scopeHash,boot) {
+      // Exact absent identity is retired before issuing a signed receipt.
+      // A delayed create cannot resurrect this ID. Never retire running work.
+      const rows=await sql`INSERT INTO dz_namespace_session(id,scope_hash,boot_id,profile,state,expires_at)
+        VALUES(${id},${scopeHash},${boot},'general','destroyed',clock_timestamp())
+        ON CONFLICT(id) DO UPDATE SET updated_at=clock_timestamp()
+        WHERE dz_namespace_session.scope_hash=excluded.scope_hash AND dz_namespace_session.state='destroyed'
+        RETURNING id`;
+      return rows.length===1;
+    },
+    async destroyNamespace(id,scopeHash,boot) {
+      // An idle row is committed only when the namespace process has exited.
+      // Atomically fence the next tool; uncertain in-flight work stays held.
+      const rows=await sql`INSERT INTO dz_namespace_session(id,scope_hash,boot_id,profile,state,expires_at)
+        VALUES(${id},${scopeHash},${boot},'general','destroyed',clock_timestamp())
+        ON CONFLICT(id) DO UPDATE SET state='destroyed',operation_token=NULL,updated_at=clock_timestamp()
+        WHERE dz_namespace_session.scope_hash=excluded.scope_hash AND dz_namespace_session.state IN ('idle','destroyed')
+        RETURNING id`;
+      return rows.length===1;
+    },
+    async beginNamespaceTool(id,scopeHash,boot) {
+      const token=crypto.randomUUID();
+      const rows=await sql`UPDATE dz_namespace_session SET state='running',operation_token=${token},updated_at=clock_timestamp()
+        WHERE id=${id} AND scope_hash=${scopeHash} AND boot_id=${boot}
+          AND state='idle' AND expires_at>clock_timestamp() RETURNING operation_token`;
+      if(rows.length!==1)throw conflict();
+      return token;
+    },
+    async finishNamespaceTool(id,scopeHash,boot,token,reusable) {
+      const rows=await sql`UPDATE dz_namespace_session SET state=${reusable?"idle":"destroyed"},
+        operation_token=NULL,updated_at=clock_timestamp()
+        WHERE id=${id} AND scope_hash=${scopeHash} AND boot_id=${boot}
+          AND state='running' AND operation_token=${token} RETURNING id`;
+      if(rows.length!==1)throw conflict();
+    },
     async claimNonce(nonce, ttlMs) {
       // Never evict a still-valid nonce, even under pressure.
       await sql.begin(async tx => {

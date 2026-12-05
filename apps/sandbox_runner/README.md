@@ -1,5 +1,20 @@
 # DragonZpyder isolated computer execution plane
 
+## 2026-12-04 — Railway-native Computer service (qualification pending)
+
+The dedicated Railway Computer service uses Bubblewrap and Linux namespaces, not a host Docker socket, nested Docker daemon or per-task Railway Sandbox VM. The image build recipe is packaging only. It uses a single live session per service, an unprivileged PID-1 supervisor, private bounded tmpfs workspace, sanitized environment, read-only curated image paths, inherited offline syscall filter and independent watchdog/parent-death handling. Only bounded workspace snapshots cross the process boundary; no guest content is extracted on the controller filesystem. Railway's service CPU and memory limits bound aggregate resources; per-task cgroup delegation was not available in the live probe, so do not claim per-task cgroups or VM-equivalent isolation.
+
+The provider-scoped admission ledger preserves legacy VM holds and routes their cleanup to the original provider. Namespace reservations have an independent service-capacity budget bucket; they do not release or overwrite the legacy financial records. Logical session and operation states are fenced in PostgreSQL; a lost in-flight invocation is not automatically replayed or declared destroyed. Idle records can be retired atomically; an uncertain running record requires positive termination evidence. One replica, no overlap/draining and no public endpoint are rollout constraints.
+
+Production API computer gates remain OFF until the replacement is independently qualified and the API/service transport is deployed. The legacy runner is cleanup-only; actual old VM destruction remains unconfirmed. The basic Railway namespace test passed; full synthetic qualification did not yet pass. The new service is qualification-only, with no user credentials or traffic. Source and mock CI are not proof of production isolation.
+
+### Railway Computer service deployment gate
+
+Set the root directory to `apps/sandbox_runner`, use `Dockerfile.namespace` as the build input and `node namespace_entry.mjs` as the start command. Qualification runs with `DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1` and no credentials; it must independently verify the exact process boundary, package execution, separate user workspaces, detached process cleanup and snapshot handoff. Stop the test instance on completion. Do not use a Docker socket or privileged workload.
+
+Only after actual qualification, use one replica with no overlap or draining, fixed aggregate CPU/RAM, private network only, `DRAGONZPYDER_RUNNER_BACKEND=namespace`, `DRAGONZPYDER_NAMESPACE_HOST_ID` (stable 32-hex service identity), dedicated runner bearer/HMAC secrets and the restricted coordination DSN. The API must have the matching namespace host ID, private `DRAGONZPYDER_NAMESPACE_RUNNER_*` URL/credentials, `DRAGONZPYDER_COMPUTER_BACKEND=namespace`, and `DRAGONZPYDER_NAMESPACE_MAX_SESSIONS=1`. Enable the computer gates only after signed end-to-end verification. Keep the old runner credentials for original-provider cleanup, with VM creation OFF. Never enable fallback or delete unresolved allocation rows.
+
+
 **Legacy VM retirement:** new VM creation and startup template warming are disabled unless explicitly re-enabled by the operator with `DRAGONZPYDER_RUNNER_VM_CREATE_ENABLED=1`. Signed cleanup, status and reconciliation remain available for original VM records. The API computer gates stay disabled until an independently qualified replacement is configured; do not clear uncertain allocations or delete provider resources without ownership and termination evidence.
 
 Outage recovery (2026-12-04): signed exact-ID provider absence readback supplements scoped destroy for stale ledger allocations; generic failures and unidentified absent inventory never release holds. Existing Hatchet maintenance leases overdue confirmed dispatches and stale in-flight workflows through the advisory-lock/checkpoint recovery path, not an independent queue. See change records and restart tests; live recovery is not yet verified.

@@ -597,3 +597,59 @@ def test_restart_cleanup_requires_exact_provider_absence_or_verified_destroy():
             await admin.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
             await admin.close()
     asyncio.run(exercise())
+
+
+def test_namespace_migration_separates_legacy_exposure_and_persists_expected_id():
+    """Real disposable Postgres; no provider allocations or model calls."""
+    from contextlib import asynccontextmanager
+    from agent_platform.computer import ComputerScope,namespace_allocation_id
+    from agent_platform.computer_admission import ComputerAdmission,ComputerAdmissionPolicy
+    from agent_platform.computer_run import ComputerAdmissionDenied
+    dsn=os.environ.get("DRAGONZPYDER_BUDGET_TEST_DSN")
+    if not dsn:pytest.skip("PostgreSQL integration DSN required")
+    schema="dz_oci_"+uuid4().hex
+    owner="owner-test"
+    backend="namespace:"+"a"*32
+    @asynccontextmanager
+    async def factory():
+        db=await asyncpg.connect(dsn,server_settings={"search_path":schema})
+        try:yield db
+        finally:await db.close()
+    async def exercise():
+        admin=await asyncpg.connect(dsn)
+        try:
+            await admin.execute(f'CREATE SCHEMA "{schema}"')
+            async with factory() as db:
+                await db.execute((Path(__file__).resolve().parents[1]/"agent_platform/migrations/20261126_computer_admission.sql").read_text())
+                old=uuid4()
+                await db.execute("""INSERT INTO dz_computer_allocations
+                    (run_id,owner_id,client_session_id,held_usd,state,sandbox_id)
+                    VALUES($1,$2,$3,0.10,'uncertain','legacy-vm')""",old,owner,str(old))
+            rid=uuid4();scope=ComputerScope("personal",owner,str(rid))
+            policy=ComputerAdmissionPolicy("0.10","0.20","0.30",owner_active=1,global_active=1,outstanding_only=True,runtime_backend=backend)
+            a=ComputerAdmission(factory,scope=scope,run_id=rid,policy=policy)
+            await a.reserve()
+            await a.mark_dispatched()
+            expected=namespace_allocation_id(scope,backend)
+            async with factory() as db:
+                row=await db.fetchrow("SELECT state,sandbox_id,runtime_backend,dispatch_started FROM dz_computer_allocations WHERE run_id=$1",rid)
+                assert tuple(row)==("reserved",expected,backend,True)
+            with pytest.raises(RuntimeError):await a.allocated("wrong-container")
+            await a.allocated(expected)
+            await a.finish(attempted=True,confirmed=False,sandbox_id=None)
+            # The known ID remains recoverable even if a later receipt is lost.
+            async with factory() as db:
+                assert await db.fetchval("SELECT sandbox_id FROM dz_computer_allocations WHERE run_id=$1",rid)==expected
+            await a.finish(attempted=True,confirmed=True,sandbox_id=expected)
+            # The capped namespace service has a separate reservation bucket.
+            # Legacy VM holds remain recorded and cannot be released by this cutover.
+            other=uuid4();tight=ComputerAdmissionPolicy("0.10","0.10","0.30",owner_active=1,global_active=1,outstanding_only=True,runtime_backend=backend)
+            b=ComputerAdmission(factory,scope=ComputerScope("personal",owner,str(other)),run_id=other,policy=tight)
+            await b.reserve()
+            await b.release_undispatched()
+            async with factory() as db:
+                assert await db.fetchval("SELECT state FROM dz_computer_allocations WHERE run_id=$1",old)=="uncertain"
+        finally:
+            await admin.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+            await admin.close()
+    asyncio.run(exercise())
