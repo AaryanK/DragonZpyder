@@ -196,3 +196,5 @@ The native text harness gives the model semantic selection guidance and exact ve
 Native text guidance also describes version-3 reply widgets for necessary structured follow-ups. They prepare editable ordinary questionnaire messages only, not trusted authorization receipts; existing exact confirmations and action approval mechanisms remain authoritative.
 
 Native text guidance describes version-4 live_records for actual account record panels. Only the frontend fixed read-only source catalog and explicit user Load action retrieve records; no generated endpoint, arbitrary MCP invocation or authority. Existing native tool and approval paths remain authoritative.
+
+First-party chat history now projects widget_request_id from the unique exact owner-scoped completed request receipt, independently of research source evidence. This is presentation identity only; no permission or mutation authority.
