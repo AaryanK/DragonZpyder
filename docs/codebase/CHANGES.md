@@ -1397,3 +1397,9 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `web/frontend/src/HomeTemplate.jsx`: Provide responsive mobile navigation and accurately distinguish first-party Personal features from future roadmap.
 - `web/account.css`: Refine authentication glass surfaces, brand controls and scrollable settings shortcuts.
 - `web/frontend/src/AccountTemplate.jsx`: Order settings shortcuts to follow actual dashboard sections.
+
+### Frontend audit — native Android alignment
+- `android/app/src/main/java/xyz/dragonzpyder/android/DragonApi.java`: Honor server-advertised automatic tools for ledger-backed native Android streams.
+- `android/app/src/main/java/xyz/dragonzpyder/android/MainActivity.java`: Expose cached history during Android execution and pass automatic-tools flag when supported.
+- `android/app/src/main/java/xyz/dragonzpyder/android/NativeChatView.kt`: Keep drawer browsable during requests and constrain native inventory scrolling to screen height.
+- `android/app/src/main/java/xyz/dragonzpyder/android/DragonDesignTokens.kt`: Align Android background, surface and orange accent colors with the web design tokens.
