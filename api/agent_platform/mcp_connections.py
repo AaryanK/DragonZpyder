@@ -101,13 +101,14 @@ class ReviewedProvider:
     resource_uris: frozenset[str] = frozenset()
     prompt_names: frozenset[str] = frozenset()
     approval_tools: tuple[tuple[str,tuple[str,...]],...] = ()
+    interactive_action_tools: frozenset[str] = frozenset()
 
     @classmethod
     def parse(cls, row: dict) -> "ReviewedProvider":
         if not isinstance(row, dict) or set(row) - {
             "provider_id", "mcp_url", "issuer", "readonly_tools", "scheduled_tools", "requested_scopes",
             "registration", "client_id", "client_secret_env", "token_endpoint_auth_method", "client_id_metadata_url",
-            "description", "sdk_mode", "resource_uris", "prompt_names", "approval_tools",
+            "description", "sdk_mode", "resource_uris", "prompt_names", "approval_tools", "interactive_action_tools",
         }:
             raise ConnectionDenied("Invalid reviewed provider manifest")
         provider_id = row["provider_id"]
@@ -181,9 +182,13 @@ class ReviewedProvider:
             if not required or not set(required)<=set(_scopes(row.get("requested_scopes", []))):
                 raise ConnectionDenied("Action requires reviewed OAuth scopes")
             action_policy.append((name,tuple(sorted(required))))
+        interactive=row.get("interactive_action_tools",[])
+        if (not isinstance(interactive,list) or len(interactive)>40 or any(not isinstance(x,str) for x in interactive)
+                or len(interactive)!=len(set(interactive)) or not set(interactive)<=set(actions)):
+            raise ConnectionDenied("Interactive actions require separate exact reviewed action policy")
         return cls(provider_id, url, issuer, frozenset(tools), frozenset(scheduled),
                    _scopes(row.get("requested_scopes", [])), mode,
-                   client_id, secret_env, auth_method, metadata_url, description, sdk_mode,*primitives,tuple(sorted(action_policy)))
+                   client_id, secret_env, auth_method, metadata_url, description, sdk_mode,*primitives,tuple(sorted(action_policy)),frozenset(interactive))
 
 
 def reviewed_providers() -> dict[str, ReviewedProvider]:

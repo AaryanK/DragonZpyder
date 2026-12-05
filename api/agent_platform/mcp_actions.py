@@ -45,9 +45,12 @@ def policy_identity(provider,capability):
     scopes=dict(provider.approval_tools).get(capability)
     if not scopes:
         raise ConnectionDenied("Action not reviewed")
-    return {"provider":provider.provider_id,"endpoint":provider.mcp_url,"issuer":provider.issuer,
+    policy={"provider":provider.provider_id,"endpoint":provider.mcp_url,"issuer":provider.issuer,
             "registration":provider.registration,"client":provider.client_id or provider.client_id_metadata_url,
             "mode":provider.sdk_mode,"tool":capability,"required_scopes":list(scopes)}
+    if capability in provider.interactive_action_tools:
+        policy["interactive_form"]=True
+    return policy
 
 
 async def resolve(manager,owner,alias,capability):
@@ -78,7 +81,9 @@ def approval_view(manager,owner,row):
             "tool_name":payload["policy"]["tool"],"arguments":payload["arguments"],
             "schema_sha256":payload["schema_sha256"],"required_scopes":payload["policy"]["required_scopes"],
             "receipt":json.loads(row["receipt"]) if isinstance(row["receipt"],str) else row["receipt"],
-            "effect_verified":False}
+            "effect_verified":False,
+            "interactive_form":payload["policy"].get("interactive_form") is True,
+            "question":payload["continuation"]["question"] if state=="pending" and payload.get("continuation") else None}
 
 
 async def prepare(manager,*,owner,alias,capability,arguments):
@@ -86,6 +91,9 @@ async def prepare(manager,*,owner,alias,capability,arguments):
     if type(arguments) is not dict or len(canonical(arguments))>16000:
         raise ConnectionDenied("Action arguments exceed bound")
     record,policy,grant,tool=await resolve(manager,owner,alias,capability)
+    if policy.get("interactive_form"):
+        from .mcp_interactive import enabled
+        if not enabled():raise ConnectionDenied("Interactive MCP actions unavailable")
     schema=input_schema(tool)
     if len(canonical(schema))>32000:
         raise ConnectionDenied("Action schema exceeds bound")
@@ -135,7 +143,7 @@ async def cancel(manager,owner,aid):
     return approval_view(manager,owner,row)
 
 
-async def approve(manager,*,owner,aid,approval_digest,authorize):
+async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None):
     """Only called by a CSRF-checked interactive user endpoint, never a tool.
 
     Claim before dispatch; no automatic retry even on timeout or process loss.
@@ -152,10 +160,17 @@ async def approve(manager,*,owner,aid,approval_digest,authorize):
                 raise ConnectionDenied("Action approval missing, expired or already consumed")
             view=approval_view(manager,owner,row)
             payload=manager.cipher.open(owner,"action:"+str(aid),row["encrypted_payload"])
+            if payload.get("continuation"):
+                from .mcp_interactive import validate_answers,enabled
+                if not enabled():raise ConnectionDenied("Interactive MCP actions unavailable")
+                validate_answers(payload["continuation"],answers)
+            elif answers is not None:
+                raise ConnectionDenied("No pending question for this action")
             await db.execute("""UPDATE dz_mcp_action_approvals SET state='executing',claimed_at=now()
                 WHERE owner_id=$1 AND id=$2 AND state='pending'""",owner,aid)
     state="rejected"
     receipt=None
+    continuation=None
     try:
         async with asyncio.timeout(60):
             await authorize()
@@ -169,17 +184,38 @@ async def approve(manager,*,owner,aid,approval_digest,authorize):
             # Once invocation begins, every failure may represent a remote
             # side effect; never mark safe-to-retry, and never auto-replay.
             state="uncertain"
-            outcome=await invoke_granted_mcp_tool(tools=[tool],provider_id=payload["connection_id"],
-                capability_id=policy["tool"],approved_ids=grant.capability_ids,
-                arguments=payload["arguments"],expected_schema_sha256=payload["schema_sha256"],timeout_seconds=30)
-            receipt=asdict(outcome.receipt)
-            state="completed"
+            if policy.get("interactive_form"):
+                from .mcp_interactive import invoke_round
+                outcome=await invoke_round(grant,tool,payload,answers)
+                continuation=outcome["continuation"]
+                receipt=outcome["receipt"]
+                if continuation is not None:
+                    payload={**payload,"continuation":continuation}
+                    sealed=manager.cipher.seal(owner,"action:"+str(aid),payload)
+                    fingerprint=digest(payload)
+                    state="pending"
+                else:
+                    state="completed"
+            else:
+                outcome=await invoke_granted_mcp_tool(tools=[tool],provider_id=payload["connection_id"],
+                    capability_id=policy["tool"],approved_ids=grant.capability_ids,
+                    arguments=payload["arguments"],expected_schema_sha256=payload["schema_sha256"],timeout_seconds=30)
+                receipt=asdict(outcome.receipt)
+                state="completed"
     except Exception:
         pass
     async with manager.pool.acquire() as db:
-        final=await db.fetchrow("""UPDATE dz_mcp_action_approvals SET state=$3,receipt=$4::jsonb,finished_at=now()
-            WHERE owner_id=$1 AND id=$2 AND state='executing' RETURNING *""",
-            owner,aid,state,json.dumps(receipt) if receipt else None)
+        if state=="pending":
+            # The original expiry is never extended. Atomically rotate the
+            # encrypted question/state and digest, consuming the old approval.
+            final=await db.fetchrow("""UPDATE dz_mcp_action_approvals SET state='pending',receipt=$3::jsonb,
+                encrypted_payload=$4,approval_digest=$5,claimed_at=NULL
+                WHERE owner_id=$1 AND id=$2 AND state='executing' RETURNING *""",
+                owner,aid,json.dumps(receipt),sealed,fingerprint)
+        else:
+            final=await db.fetchrow("""UPDATE dz_mcp_action_approvals SET state=$3,receipt=$4::jsonb,finished_at=now()
+                WHERE owner_id=$1 AND id=$2 AND state='executing' RETURNING *""",
+                owner,aid,state,json.dumps(receipt) if receipt else None)
     if final is None:
         raise ConnectionDenied("Action completion unconfirmed")
     return approval_view(manager,owner,final)

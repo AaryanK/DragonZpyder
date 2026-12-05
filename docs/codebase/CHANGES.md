@@ -1,5 +1,21 @@
 # Codebase change records
 
+## 2026-12-05 — Explicit MCP form continuations
+
+- `api/agent_platform/mcp_interactive.py`: Single-leg official SDK 2026-07-28 multi-round-trip invocation, restricted form parser and exact answer validation, opaque continuation state, bounded rounds, no automatic retries.
+- `api/agent_platform/mcp_connections.py`: Separate `interactive_action_tools` manifest subset of approved mutation tools.
+- `api/agent_platform/mcp_host.py`: Opt-in form capability for interactive calls only, reject any direct callback, keep SDK auto-continuation disabled.
+- `api/agent_platform/mcp_actions.py`: Atomic claim per approval digest; encrypted question and opaque state are saved to existing ledger with a new digest and unchanged expiry. Same exact action/account/policy/schema per leg. Final receipt or uncertain state; no blind replays.
+- `api/agent_platform/mcp_connection_http.py`: Owner/CSRF checked explicit answer submission on existing approval endpoint.
+- `web/frontend/src/NativeMcpCenter.jsx`: Render supported provider choice form, require user submission/confirmation, local stop.
+- `api/tests/test_mcp_interactive.py`: Restricted form and policy contract tests.
+- `api/tests/test_mcp_actions.py`: Isolated PostgreSQL digest rotation, expiry, private continuation state and concurrent approval tests.
+- `api/tests/test_mcp_host_sdk2.py`: Real pinned SDK resolver fixture for initial form request and a second independent client completing exactly once.
+- `.github/workflows/mcp-connections.yml`: Register contract tests and SDK conformance dependencies.
+- `api/agent_platform/MCP_HOST_ARCHITECTURE.md`: Document interactive scope and remaining capabilities.
+
+Requires the existing action ledger migration and approved action gate, SDK 2.3.0, actual egress qualification, `DRAGONZPYDER_MCP_INTERACTIVE_ACTIONS_ENABLED=1`, and per-provider exact reviewed `interactive_action_tools`. Maximum three form questions, each requiring explicit user approval within the original 15-minute lifetime; one request per round, nonempty bounded server continuation token. Supports enum strings, booleans and bounded integers only. No arbitrary free text, URLs, secrets/credential prompts, sampling, roots, tasks, or legacy callback path. The provider question is untrusted text, not a model instruction. Stopping locally does not undo any already executed provider steps; no remote cancellation claim. Completed means observed provider response, not verified business effect. Workflow/chat automatic continuation and Android UI remain pending. No migration, production gate or credentials changed. CI pending.
+
 ## 2026-12-05 — Explicit durable MCP connector grants
 
 - `api/agent_platform/mcp_durable_grants.py`: Review immutable native finite workflow plan and live reviewed scheduled-read accounts, bind exact selected read capability IDs and provider/account scope identity, approve once under the existing native workflow advisory lock, enforce active owner and expiry independently of browser session, revoke and stop. Refuse in-flight grants, changed scope/provider policy, expiry and fallback to the original session for a granted workflow.

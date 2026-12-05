@@ -11,6 +11,7 @@ on:
       - "api/agent_platform/migrations/20261122_personal_mcp_goal_selections.sql"
       - "api/tests/test_mcp_host*.py"
       - "api/tests/test_mcp_actions.py"
+      - "api/tests/test_mcp_interactive.py"
       - "api/agent_platform/migrations/20261205_mcp_action_approvals.sql"
       - "api/tests/test_mcp_connections.py"
       - "api/tests/test_mcp_connections_postgres.py"
@@ -51,7 +52,7 @@ jobs:
           python -m pytest -q api/tests/test_mcp_connections.py \
             api/tests/test_mcp_schedule_selection.py \
             api/tests/test_mcp_broker.py api/tests/test_universal_mcp_catalog.py \
-            api/tests/test_mcp_host.py api/tests/test_mcp_actions.py
+            api/tests/test_mcp_host.py api/tests/test_mcp_actions.py api/tests/test_mcp_interactive.py
 
   sdk-v2-conformance:
     runs-on: ubuntu-latest
@@ -62,7 +63,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install exact modern SDK for isolated protocol qualification
-        run: python -m pip install "mcp==2.3.0" "pytest>=8,<10" "jsonschema>=4.22,<5"
+        run: python -m pip install "mcp==2.3.0" "pytest>=8,<10" "jsonschema>=4.22,<5" "httpx>=0.27,<1" "cryptography>=44,<50"
       - name: Exercise official SDK and real in-process HTTP protocol
         run: python -m pytest -q api/tests/test_mcp_host_sdk2.py
 

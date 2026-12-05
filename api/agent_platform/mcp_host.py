@@ -120,7 +120,7 @@ def _approved_origin(url):
 
 
 @asynccontextmanager
-async def open_sdk_client(grant):
+async def open_sdk_client(grant,*,interactive_form=False):
     """Use SDK negotiation on an already reviewed, authorized HTTPS endpoint.
 
     The production egress firewall remains mandatory; application-origin
@@ -148,8 +148,11 @@ async def open_sdk_client(grant):
                 event_hooks={"request":[check_request]},
                 limits=httpx.Limits(max_connections=4,max_keepalive_connections=2)) as http:
             transport=streamable_http_client(grant.url,http_client=http,max_sse_event_size=MAX_RESULT_BYTES)
+            async def reject_callback(*args,**kwargs):
+                raise McpHostUnavailable("Unapproved callback")
+            options={"elicitation_callback":reject_callback} if interactive_form else {}
             async with Client(transport,mode="auto",read_timeout_seconds=20.0,
-                    input_required_max_rounds=0) as client:
+                    input_required_max_rounds=0,**options) as client:
                 profile(client.protocol_version,client.server_capabilities,backend=MODERN)
                 yield client
     except McpHostUnavailable:
