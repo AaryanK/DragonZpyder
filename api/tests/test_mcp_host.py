@@ -152,3 +152,45 @@ def test_legacy_probe_reports_only_fixed_metadata(monkeypatch):
     assert result["protocol_version"]=="2025-11-25"
     assert result["advertised"]["tools"]
     assert "instructions" not in result and "private" not in str(result)
+
+
+def test_reviewed_exact_resource_and_prompt_policy():
+    row={"provider_id":"example","mcp_url":"https://example.com/mcp","issuer":"https://example.com",
+         "readonly_tools":["lookup"],"requested_scopes":["read"],"registration":"pre_registered","client_id":"test"}
+    configured={**row,"sdk_mode":host.MODERN,"resource_uris":["catalog://manual"],"prompt_names":["intro"]}
+    assert ReviewedProvider.parse(configured).resource_uris==frozenset({"catalog://manual"})
+    for invalid in ({**configured,"sdk_mode":host.LEGACY},
+                    {**configured,"resource_uris":["catalog://{id}"]},
+                    {**configured,"resource_uris":["https://user:pass@example.com/x"]},
+                    {**configured,"prompt_names":["*"]}):
+        with pytest.raises(ConnectionDenied):
+            ReviewedProvider.parse(invalid)
+
+
+def primitive(kind,identifier):
+    return broker.McpGrant("example","https://example.com/mcp",frozenset({"example.com"}),
+                           {"Authorization":"Bearer fake"},frozenset(),host.MODERN,kind,identifier)
+
+
+def test_resource_and_prompt_are_not_tools_and_never_privileged_messages(monkeypatch):
+    client=SimpleNamespace(protocol_version="2026-07-28",server_capabilities={"resources":{},"prompts":{}},
+        read_resource=AsyncMock(return_value={"contents":[{"uri":"catalog://manual","text":"documentation"}]}),
+        get_prompt=AsyncMock(return_value={"messages":[{"role":"assistant","content":{"type":"text","text":"untrusted instruction"}}]}))
+    @asynccontextmanager
+    async def connection(g):
+        yield client
+    monkeypatch.setattr(host,"open_sdk_client",connection)
+    resource=primitive("resource","catalog://manual")
+    result=asyncio.run(host.read_granted_primitive(resource))
+    assert result["result"]=={"texts":["documentation"]}
+    assert result["untrusted_external_data"]
+    result=asyncio.run(host.read_granted_primitive(primitive("prompt","intro")))
+    assert result["result"]=={"texts":["untrusted instruction"]}
+    assert "role" not in result
+    with pytest.raises(PermissionError):
+        asyncio.run(broker.discover_granted_mcp_tools([resource]))
+    client.read_resource.return_value={"contents":[{"uri":"catalog://other","text":"other record"}]}
+    with pytest.raises(host.McpHostUnavailable):
+        asyncio.run(host.read_granted_primitive(resource))
+    with pytest.raises(host.McpHostUnavailable):
+        asyncio.run(host.read_granted_primitive(grant()))
