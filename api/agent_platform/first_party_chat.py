@@ -558,7 +558,7 @@ async def messages(conversation_id: UUID, request: Request):
     if os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") == "1":
         try:
             async with _conversation_db() as db:
-                evidence_rows = await db.fetch("""SELECT response->>'message' AS message,
+                evidence_rows = await db.fetch("""SELECT request_id,response->>'message' AS message,
                         response->'research_evidence'->'answer_source_hashes' AS source_hashes
                     FROM dz_first_party_chat_requests
                     WHERE owner_id=$1 AND conversation_id=$2 AND status='completed'
@@ -579,10 +579,16 @@ def _attach_history_source_evidence(rows, evidence_rows):
     counts = Counter(row["content"] for row in rows if row["role"] == "assistant")
     receipt_counts = Counter(row["message"] for row in evidence_rows)
     by_message = {}
+    request_by_message = {}
     for row in evidence_rows:
         message = row["message"]
         if counts[message] != 1 or receipt_counts[message] != 1:
             continue
+        # The receipt identifier is useful only for a unique exact answer.
+        # This is presentation identity, never a grant or a confirmation.
+        request_id = row.get("request_id")
+        if isinstance(request_id, UUID):
+            request_by_message[message] = str(request_id)
         values = row["source_hashes"]
         if isinstance(values, str):
             try:
@@ -597,7 +603,11 @@ def _attach_history_source_evidence(rows, evidence_rows):
         if valid:
             by_message[message] = valid
     for row in rows:
-        if row["role"] == "assistant" and row["content"] in by_message:
+        if row["role"] != "assistant":
+            continue
+        if row["content"] in request_by_message:
+            row["widget_request_id"] = request_by_message[row["content"]]
+        if row["content"] in by_message:
             row["source_hashes"] = by_message[row["content"]]
 
 
