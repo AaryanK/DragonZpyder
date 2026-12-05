@@ -942,3 +942,65 @@ test("V4 declarative response widgets are bounded, local and safely fall back",a
   await expect(page.locator(".message-content").getByText(/Rejected widget/)).toBeVisible();
   await expect(page.locator(".v4-generated-ui a")).toHaveCount(0);
 });
+
+test("V4 rich UI supports responsive layouts, exact data, local input and rejects unsafe schemas",async({page})=>{
+  const id="00000000-0000-4000-8000-000000000072";
+  const ui=(type,title,props)=>({version:2,type,title,...props});
+  const fence=data=>["```dz-ui",JSON.stringify(data),"```"].join("\n");
+  const metrics=ui("metrics","Headline",{items:[{label:"Total",value:"30"}]});
+  const chart=ui("line","Monthly trend",{items:[{label:"Jan",value:-5},{label:"Feb",value:0},{label:"Mar",value:12}]});
+  const donut=ui("donut","Composition",{items:[{label:"A",value:20},{label:"B",value:10}]});
+  const table=ui("table","Exact data",{columns:["Name","Value"],rows:[["Measured",123456789.123]]});
+  const dashboard=ui("layout","Results dashboard",{columns:2,children:[metrics,chart,donut,table]});
+  const plan=ui("layout","Plan",{columns:2,children:[
+    ui("timeline","Stages",{items:[{label:"Research",detail:"Collect sources.",status:"pending"}]}),
+    ui("cards","Alternatives",{items:[{label:"Option A",detail:"Simple approach."}]}),
+    ui("accordion","Details",{items:[{label:"Why this?",detail:"Additional context."}]}),
+    ui("checklist","Review",{items:[{label:"Read report"}]})]});
+  const worksheet=ui("layout","Worksheet",{columns:2,children:[
+    ui("calculator","Adjust budget",{operation:"product",inputs:[{label:"Units",initial:3},{label:"Unit cost",initial:10}],resultLabel:"Total cost"}),
+    ui("form","Preferences",{fields:[{label:"Mode",type:"choice",options:["Basic","Advanced"],initial:"Basic"},{label:"Enabled",type:"toggle",initial:false},{label:"Count",type:"range",min:0,max:10,step:1,initial:4},{label:"Note",type:"text",initial:""}]}),
+    ui("bar","Comparison",{items:[{label:"First",value:4},{label:"Second",value:8}]})]});
+  const invalidNested=ui("layout","Rejected nesting",{columns:2,children:[dashboard]});
+  const invalidAction=ui("form","Rejected action",{fields:[{label:"Action",type:"text",initial:"",url:"https://example.invalid/"}]});
+  const invalidNumber=ui("donut","Rejected zero total",{items:[{label:"A",value:0},{label:"B",value:0}]});
+  const invalidFormula=ui("calculator","Rejected expression",{operation:"eval",inputs:[{label:"A",initial:1},{label:"B",initial:2}],resultLabel:"Result"});
+  const content=["Compare the illustrative values.",fence(invalidNested),fence(invalidAction),fence(invalidNumber),fence(invalidFormula),fence(dashboard),fence(plan),fence(worksheet)].join("\n\n");
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Rich UI fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id,title:"Rich presentation"}]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/conversations/"+id+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content}]}}));
+  let submissions=0;
+  await page.route("**/dz/v2/personal/chat*",r=>{submissions++;return r.fulfill({status:500});});
+  await page.goto("/app");
+  await page.locator("#sidebar").getByRole("button",{name:"Rich presentation",exact:true}).click();
+  const dash=page.getByRole("region",{name:"Results dashboard",exact:true});
+  await expect(dash.getByRole("region",{name:"Monthly trend"}).locator("svg polyline")).toHaveCount(1);
+  await expect(dash.getByRole("region",{name:"Composition"}).getByText("20 · 66.7%")).toBeVisible();
+  await expect(dash.getByRole("region",{name:"Exact data"}).getByRole("cell",{name:"123456789.123"})).toBeVisible();
+  const details=page.getByRole("region",{name:"Details",exact:true});
+  await details.getByText("Why this?",{exact:true}).click();
+  await expect(details.getByText("Additional context.")).toBeVisible();
+  const calc=page.getByRole("region",{name:"Adjust budget",exact:true});
+  await expect(calc.locator("output")).toHaveText("30");
+  await calc.getByRole("spinbutton",{name:"Units"}).fill("5");
+  await expect(calc.locator("output")).toHaveText("50");
+  const form=page.getByRole("region",{name:"Preferences",exact:true});
+  await form.getByRole("combobox",{name:"Mode"}).selectOption("Advanced");
+  await form.getByRole("checkbox",{name:"Enabled"}).check();
+  await form.getByRole("textbox",{name:"Note"}).fill("Local only");
+  await form.getByRole("button",{name:"Reset inputs"}).click();
+  await expect(form.getByRole("combobox",{name:"Mode"})).toHaveValue("Basic");
+  await expect(form.getByRole("checkbox",{name:"Enabled"})).not.toBeChecked();
+  await expect(form.getByRole("textbox",{name:"Note"})).toHaveValue("");
+  for(const name of ["Rejected nesting","Rejected action","Rejected zero total","Rejected expression"]){
+    await expect(page.getByRole("region",{name,exact:true})).toHaveCount(0);
+  }
+  await expect(page.locator(".v4-generated-ui a")).toHaveCount(0);
+  await expect(page.locator(".v4-generated-ui form")).toHaveCount(0);
+  expect(submissions).toBe(0);
+  await page.setViewportSize({width:390,height:844});
+  await expect(dash.locator(".v4-generated-layout").first()).toHaveCSS("grid-template-columns",/^[0-9.]+px$/);
+});
