@@ -374,10 +374,21 @@ window.dragonzpyderQueueAgentFiles=(files)=>{
   return true;
 };
 
+window.dragonzpyderQueueLibraryFile=(file)=>{
+  if(!state.firstParty||!state.session||state.sending||state.archiveSelected||state.nativeCapabilities.artifacts_enabled!==true)return false;
+  if(!validRequestId(file?.id)||typeof file.filename!=="string"||!file.filename||!Number.isSafeInteger(file.size)||file.size<1||file.size>10*1024*1024){showToast("This file cannot be attached.");return false;}
+  if(state.agentFiles.length>=5){showToast("Attach at most five files.");return false;}
+  if(state.agentFiles.some(item=>item.artifactId===file.id))return false;
+  patchWorkspace({agentFiles:[...state.agentFiles,{artifactId:file.id,name:file.filename,size:file.size}]});
+  return true;
+};
+
 async function uploadAgentFiles(files,session){
   const ids=[];
   for(const file of files){
     if(state.session!==session)throw Error("Session changed before file upload.");
+    // Existing artifact IDs are verified against the authenticated owner by the server.
+    if(validRequestId(file.artifactId)){ids.push(file.artifactId);continue;}
     const csrf=sessionCsrf();
     if(!csrf)throw new ApiError("Sign in again before uploading files.",{status:401});
     const response=await fetch("/dz/v2/personal/files?filename="+encodeURIComponent(file.name),{

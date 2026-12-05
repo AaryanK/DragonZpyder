@@ -1387,3 +1387,8 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 ### 2026-11-29 — Google registration diagnostics
 - `api/identity/native_signup.py`: log fixed categorical denial reasons (configuration, verified proof, provider or email collision, unique/check constraint), never identifiers, tokens or DB exception contents. Authorization and collision rejection are unchanged.
 - `api/tests/test_identity_native_signup.py`: assert distinct collision reasons and absence of provider subject/email in log output. CI and production retry required.
+
+### Frontend audit — Library reuse and workspace routes
+- `web/frontend/src/WorkspaceControls.jsx`: Route native tools and business workspaces to supported destinations and clarify Library attachment intent.
+- `web/frontend/src/NativeMcpCenter.jsx`: Add an authenticated Library-to-composer attachment action for reusable files.
+- `web/frontend/src/workspace-controller.js`: Reuse existing artifact IDs without uploading bytes again, preserving session and ownership validation.
