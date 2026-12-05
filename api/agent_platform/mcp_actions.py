@@ -165,6 +165,32 @@ async def conversation_receipt(manager,*,owner,conversation_id,aid,allowed_actio
             "review_location":"Connected Apps > Pending actions" if state=="pending" else None}
 
 
+async def conversation_updates(manager,*,owner,conversation_id):
+    """Bounded, read-only projection for an authenticated chat viewer."""
+    require_action_gate()
+    cid=str(UUID(str(conversation_id)))
+    async with manager.pool.acquire() as db:
+        rows=await db.fetch("""SELECT *,CASE WHEN state='pending' AND expires_at<=now() THEN 'expired'
+            WHEN state='executing' AND claimed_at<now()-interval '2 minutes' THEN 'uncertain'
+            ELSE state END AS visible_state
+            FROM dz_mcp_action_approvals WHERE owner_id=$1 AND created_at>now()-interval '7 days'
+            ORDER BY created_at DESC LIMIT 175""",owner)
+    updates=[]
+    for row in reversed(rows):
+        payload=manager.cipher.open(owner,"action:"+str(row["id"]),row["encrypted_payload"])
+        if digest(payload)!=row["approval_digest"]:
+            raise ConnectionDenied("Action integrity mismatch")
+        if payload.get("conversation_id")!=cid:
+            continue
+        state=row["visible_state"]
+        if state not in ("pending","executing","completed","cancelled","expired","rejected","uncertain"):
+            continue
+        updates.append({"action_id":str(row["id"]),"conversation_id":cid,"state":state,
+                        "expires_at":row["expires_at"].isoformat(),
+                        "provider_response_observed":state=="completed","effect_verified":False})
+    return updates
+
+
 async def cancel(manager,owner,aid):
     require_action_gate()
     async with manager.pool.acquire() as db:
