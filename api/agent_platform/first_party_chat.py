@@ -453,13 +453,27 @@ async def conversations(request: Request):
     ]}
 
 
+async def _conversation_mcp_updates(request,owner,conversation_id):
+    from .mcp_actions import action_enabled,conversation_updates
+    manager=getattr(request.app.state,"mcp_connections",None)
+    if manager is None or not action_enabled():
+        return []
+    # Optional integration must not break core history/workflow restoration.
+    try:
+        return await conversation_updates(manager,owner=owner,conversation_id=conversation_id)
+    except Exception:
+        return None
+
+
 @router.get("/conversations/{conversation_id}/workflow-results")
 async def conversation_workflow_results(conversation_id: UUID, request: Request):
     user = await _owner(request, changing=False)
     from .workflow_conversation import results
     async with _conversation_db() as db:
         await _require_conversation(db, user=user, conversation_id=conversation_id)
-        return {"workflow_results": await results(db, user, conversation_id)}
+        background=await results(db,user,conversation_id)
+    return {"workflow_results":background,
+            "mcp_action_updates":await _conversation_mcp_updates(request,user,conversation_id)}
 
 
 @router.get("/conversations/{conversation_id}/messages")
@@ -539,7 +553,8 @@ async def messages(conversation_id: UUID, request: Request):
     async with _conversation_db() as db:
         background = await workflow_results(db, user, conversation_id)
     return {"messages": rows, "artifacts": outputs,
-            "artifacts_available": outputs_available, "workflow_results": background}
+            "artifacts_available": outputs_available, "workflow_results": background,
+            "mcp_action_updates":await _conversation_mcp_updates(request,user,conversation_id)}
 
 
 def _attach_history_source_evidence(rows, evidence_rows):
