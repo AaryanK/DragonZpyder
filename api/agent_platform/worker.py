@@ -54,8 +54,10 @@ def main() -> None:
         _worker_endpoint()
         workflows.append(make_native_workflow_task(hatchet))
         workflows.append(make_sandbox_maintenance_task(hatchet))
-        from .hatchet_cron import enabled as cron_enabled, make_cron_task
-        if cron_enabled():
+        from .hatchet_cron import make_cron_task
+        # The worker does not need API-only artifact or gateway feature flags;
+        # its authenticated wake endpoint rechecks those gates on the API.
+        if os.getenv("DRAGONZPYDER_NATIVE_CRON_ENABLED")=="1":
             workflows.append(make_cron_task(hatchet))
     worker = hatchet.worker("dragonzpyder-agent-worker", slots=2, workflows=workflows)
     worker.start()
