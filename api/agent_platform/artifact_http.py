@@ -44,7 +44,15 @@ async def upload(request: Request, filename: str):
             raise HTTPException(413,"Attachment exceeds 10 MiB")
         content.extend(chunk)
     async with _conversation_db() as db:
-        return await artifacts.put(db,owner=owner,name=name,mime=request.headers.get("content-type",""),data=bytes(content))
+        info=await artifacts.put(db,owner=owner,name=name,mime=request.headers.get("content-type",""),data=bytes(content),publish_library_event=True)
+    from .hatchet_library_events import ready,flush_outbox
+    if ready():
+        try:
+            await asyncio.wait_for(flush_outbox(UUID(info["id"])),timeout=6)
+        except Exception:
+            # The committed outbox is retried by existing Hatchet maintenance.
+            pass
+    return info
 
 
 @router.get("/{file_id}")
