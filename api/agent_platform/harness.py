@@ -154,28 +154,37 @@ def model_capability_selector(groups):
               for family,items in groups.items() if items}
     all_optional={name for names in registry.values() for name in names}
     selected=set()
+    selected_names=set()
 
     @tool
-    async def select_capabilities(families:list[str])->dict:
-        """Choose optional tool families to expose to yourself for this run.
-        Use the family names from the current catalog; request several together
-        when helpful. An empty list lists candidates. No new permissions,
-        connector grants, scheduling consent, or spending are created.
+    async def select_capabilities(families:list[str]|None=None,tool_names:list[str]|None=None,replace:bool=False)->dict:
+        """Discover and choose optional tool schemas to expose for this run.
+        Request one or more catalog family names, exact candidate tool names,
+        or both. Omit both to list the catalog. Selection is additive unless
+        replace=true. No new permissions, connector grants, scheduling consent,
+        or spending are created. Never select a tool absent from the catalog.
         """
-        if len(families)>len(_CAPABILITY_DESCRIPTIONS):
-            return {"status":"failed","message":"Too many capability families"}
-        missing=sorted(set(families)-set(registry))
+        families=families or []
+        tool_names=tool_names or []
+        if len(families)>len(_CAPABILITY_DESCRIPTIONS) or len(tool_names)>len(all_optional):
+            return {"status":"failed","message":"Selection exceeds catalog bounds"}
+        missing=sorted((set(families)-set(registry)) | (set(tool_names)-all_optional))
         if missing:
             return {"status":"failed","unavailable":missing,"available_families":sorted(registry)}
+        if replace:
+            selected.clear()
+            selected_names.clear()
         selected.update(families)
+        selected_names.update(tool_names)
         return {"selected_families":sorted(selected),
-                "candidate_tools":{f:registry[f] for f in sorted(selected)},
+                "selected_tools":sorted(selected_names | {n for f in selected for n in registry[f]}),
+                "candidate_tools":registry,
                 "available_families":sorted(registry),
-                "note":"Only already authorized, currently available tools can be exposed."}
+                "note":"Only already authorized candidate tools can be exposed; live execution guards still apply."}
 
     @wrap_model_call
     async def expose_selected_capabilities(request,handler):
-        active={name for family in selected for name in registry[family]}
+        active=selected_names | {name for family in selected for name in registry[family]}
         tools=[item for item in request.tools
                if _capability_name(item) not in all_optional or _capability_name(item) in active]
         return await handler(request.override(tools=tools))
@@ -703,7 +712,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         workflow_docs_tools.append(selector)
         capability_middleware.append(exposure)
         prompt += ("\nSelect optional capabilities yourself with select_capabilities whenever a task "
-                   "needs tools not currently visible. Select all relevant families together. "
+                   "needs tools not currently visible. Select relevant families or exact candidate tool names together. "
                    "Do not require a user keyword or toggle; use semantic intent. "
                    "Do not call select_capabilities for a simple response or a direct tool already visible. "
                    "The current candidate catalog is: "+(catalog or "none")+
