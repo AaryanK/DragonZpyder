@@ -153,3 +153,5 @@ V4 Files displays real inventory as grid/list with extension-based categories, s
 The V4 sidebar loads owner-scoped project folders and conversation links using the same project inventory endpoint as the project manager. The sidebar remounts when returning from management, so changes are reread; failures are displayed rather than fabricated.
 
 Computer workspace reads recorded owner allocation counts through the first-party Personal endpoint and refreshes while visible. Counts are not live CPU/storage telemetry, and the screen has no direct terminal or session mutation. Existing governed chat and published-file paths remain authoritative.
+
+`GenerativeUI.jsx` recognizes complete top-level `dz-ui` fenced v1 objects only in completed V4 assistant Markdown. Valid bounded metrics, bars and local checklists render through trusted React; malformed, unknown and excess blocks remain code. Original response stays canonical. No generated HTML, network calls, tool actions or durable local widget state.
