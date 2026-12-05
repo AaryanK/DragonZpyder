@@ -13,6 +13,7 @@ import { UiIcon } from "./UiIcon.jsx";
 import {useProductAppearance} from "./ProductAppearance.jsx";
 import {AppearanceEditor} from "./AppearanceSettings.jsx";
 import {LuminousShell,LuminousWelcome,LuminousContextPanel} from "./LuminousShell.jsx";
+import {extractGenerativeUI,GenerativeUI} from "./GenerativeUI.jsx";
 import {requestJson} from "./runtime.jsx";
 
 
@@ -453,12 +454,13 @@ export function addTranscriptRow(role,content,options={}){
     if(transcript.rows.some(row=>row.id===id))publishTranscript({rows:updateRows(transcript.rows)});
   }};
 }
-function MarkdownBody({text,plain,streaming,error,files=[],sourceHashes}){
+function MarkdownBody({text,plain,streaming,error,files=[],sourceHashes,allowUI=false}){
   const ref=React.useRef(null);
   const [links,setLinks]=React.useState([]);
+  const presentation=React.useMemo(()=>allowUI&&!plain&&!streaming&&!error?extractGenerativeUI(text):{markdown:text,widgets:[]},[allowUI,plain,streaming,error,text]);
   React.useEffect(()=>{
     if(plain||streaming||!ref.current){setLinks([]);return;}
-    renderMarkdown(ref.current,resolveArtifactLinks(String(text||""),files).replace(/\r\n?/g,"\n").replace(/^\s*(?:\*\*Operly:\*\*|\*\*Operly\*\*:|Operly:)\s*/i,""));
+    renderMarkdown(ref.current,resolveArtifactLinks(String(presentation.markdown||""),files).replace(/\r\n?/g,"\n").replace(/^\s*(?:\*\*Operly:\*\*|\*\*Operly\*\*:|Operly:)\s*/i,""));
     let cancelled=false;
     const unique=new Map();
     for(const a of ref.current.querySelectorAll("a[href]")){
@@ -480,8 +482,8 @@ function MarkdownBody({text,plain,streaming,error,files=[],sourceHashes}){
       })).then(resolved=>{if(!cancelled)setLinks(resolved);}).catch(()=>{});
     }
     return()=>{cancelled=true;};
-  },[text,plain,streaming,files,sourceHashes]);
-  return <><div ref={ref} className={"message-content"+(error?" error":"")} style={plain||streaming?{whiteSpace:"pre-wrap"}:undefined}>{plain||streaming?text:null}</div>{links.length>0&&!streaming&&!plain&&<details className="dz-response-links"><summary><UiIcon name="globe" size={16}/> {links.some(link=>link.evidence)?"Sources and links":"Links in response"} <small>{links.length}</small></summary><p>Retrieval labels come from recorded search or page-read receipts. They do not independently verify claims.</p>{links.map(link=><a key={link.url} href={link.url} target="_blank" rel="noopener noreferrer nofollow"><span className="dz-source-mark" aria-hidden="true">{link.host.replace(/^www\./,"").slice(0,1).toUpperCase()}</span><span>{link.title}<small>{link.host} · {link.evidence==="direct_read"?"Page read":link.evidence==="search_result"?"Search result":"Retrieval unconfirmed"}</small></span></a>)}</details>}</>;
+  },[presentation.markdown,plain,streaming,files,sourceHashes]);
+  return <><div ref={ref} className={"message-content"+(error?" error":"")} style={plain||streaming?{whiteSpace:"pre-wrap"}:undefined}>{plain||streaming?text:null}</div>{presentation.widgets.map((data,i)=><GenerativeUI key={i+":"+JSON.stringify(data)} data={data}/>)}{links.length>0&&!streaming&&!plain&&<details className="dz-response-links"><summary><UiIcon name="globe" size={16}/> {links.some(link=>link.evidence)?"Sources and links":"Links in response"} <small>{links.length}</small></summary><p>Retrieval labels come from recorded search or page-read receipts. They do not independently verify claims.</p>{links.map(link=><a key={link.url} href={link.url} target="_blank" rel="noopener noreferrer nofollow"><span className="dz-source-mark" aria-hidden="true">{link.host.replace(/^www\./,"").slice(0,1).toUpperCase()}</span><span>{link.title}<small>{link.host} · {link.evidence==="direct_read"?"Page read":link.evidence==="search_result"?"Search result":"Retrieval unconfirmed"}</small></span></a>)}</details>}</>;
 }
 function MessageCopy({text}){
   const [label,setLabel]=React.useState("Copy response"),timer=React.useRef(null);
@@ -512,7 +514,7 @@ function TranscriptRow({row,files,inlineFiles=[],v4=false}){
   const failures=Number.isInteger(row.receipts?.failed_tool_count)&&row.receipts.failed_tool_count>=0&&row.receipts.failed_tool_count<=100?row.receipts.failed_tool_count:0;
   return <article className={"message "+(isUser?"user":"assistant")+(pending?" dz-running":"")}><div className="message-avatar" aria-hidden={v4?true:undefined}>{isUser?(v4?<UiIcon name="user" size={17}/>:"You"):<img className="dz-assistant-mark" src="/brand-icon.png" alt=""/>}</div><div className="message-body"><div className="message-role">{isUser?"You":"DragonZpyder"}{v4&&pending&&<span className="v4-message-status">Working</span>}{v4&&row.workflowResultId&&<span className="v4-message-status">Background workflow</span>}</div>
     {row.progress&&<ExecutionCard store={row.progress.store}/>}
-    {pending&&!row.content?<div className="message-content"><span className="thinking"><i/><i/><i/></span></div>:<MarkdownBody text={row.content} plain={isUser||row.plain||row.error} streaming={pending} error={row.error} files={Array.isArray(row.artifacts)&&row.artifacts.length?row.artifacts:files} sourceHashes={row.sourceHashes}/>}
+    {pending&&!row.content?<div className="message-content"><span className="thinking"><i/><i/><i/></span></div>:<MarkdownBody text={row.content} plain={isUser||row.plain||row.error} streaming={pending} error={row.error} files={Array.isArray(row.artifacts)&&row.artifacts.length?row.artifacts:files} sourceHashes={row.sourceHashes} allowUI={v4&&!isUser}/>}
     {inlineFiles.length>0&&<section className="v4-message-artifacts" aria-label="Files from this response"><h3>Files from this response</h3><ArtifactLinks files={inlineFiles}/></section>}
     {!isUser&&!pending&&<MessageCopy text={row.content}/>}
     {row.meta&&<div className="message-meta">{row.meta}</div>}
