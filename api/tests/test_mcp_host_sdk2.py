@@ -104,17 +104,6 @@ def test_sdk_form_continuation_uses_separate_client_sessions(monkeypatch):
     monkeypatch.setattr(httpx2,"AsyncClient",local_client)
     for key in ("DRAGONZPYDER_MCP_SDK_AUTO_ENABLED","DRAGONZPYDER_MCP_EGRESS_FIREWALL_ENFORCED","DRAGONZPYDER_MCP_INTERACTIVE_ACTIONS_ENABLED"):
         monkeypatch.setenv(key,"1")
-    # Report only the synthetic local fixture's request identifier and shape.
-    # Never include opaque continuation state, credentials or production data.
-    original_parse=forms.parse_input_required
-    def inspect_fixture(raw,round_number,secret=""):
-        try:
-            return original_parse(raw,round_number,secret)
-        except Exception:
-            requests=raw.get("inputRequests",{})
-            shape=[(key, request) for key,request in requests.items()]
-            pytest.fail(f"Local SDK fixture rejected: inputRequests={shape!r}")
-    monkeypatch.setattr(forms,"parse_input_required",inspect_fixture)
     grant=broker.McpGrant("example","https://localhost/mcp",frozenset({"localhost"}),{},frozenset({"deploy"}),host.MODERN)
     async def exercise():
         async with app.router.lifespan_context(app):
@@ -125,6 +114,9 @@ def test_sdk_form_continuation_uses_separate_client_sessions(monkeypatch):
                      "description_sha256":hashlib.sha256(json.dumps(tool.description,ensure_ascii=True,separators=(",",":")).encode()).hexdigest()}
             first=await forms.invoke_round(grant,tool,payload)
             assert first["continuation"]["question"]["round"]==1
+            assert first["continuation"]["request_key"].endswith(".<locals>.ask")
+            assert "request_key" not in first["continuation"]["question"]
+            assert "request_state" not in first["continuation"]["question"]
             assert effects==[]
             second=await forms.invoke_round(grant,tool,{**payload,"continuation":first["continuation"]},{"region":"eu"})
             assert second["continuation"] is None
