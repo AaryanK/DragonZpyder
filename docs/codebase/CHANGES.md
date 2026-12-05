@@ -1,5 +1,17 @@
 # Codebase change records
 
+## 2026-12-04 — Unified Google account access
+
+- `api/identity/provider_http.py`: explicit opt-in Boolean unifies Google login and signup on existing endpoints after origin, challenge, nonce and token verification. Active exact subject signs in, eligible pending Operly subject receives migration-required without session or activation, and new identity goes through the unchanged transactional registration guard. Existing disabled links, verified-email collisions and disabled signup remain denied. Legacy clients without opt-in retain strict behavior; no schema, credentials, roles or Operly changes.
+- `web/frontend/src/AccountTemplate.jsx`: disclose create-or-sign-in intent and terms/privacy links on both Google buttons, pass opt-in to the existing routes, check authenticated response, and route pending users to the separate purpose-bound migration verification page.
+- `android/app/src/main/java/xyz/dragonzpyder/android/DragonApi.java`: native Credential Manager client requests identical unified resolution; require authenticated success before session readback and return a distinct non-session migration-required outcome.
+- `android/app/src/main/java/xyz/dragonzpyder/android/MainActivity.java`: disclose account-creation intent, handle verified pending identities with an explicit browser verification action, never mark them signed in.
+- `api/tests/test_identity_provider_http.py`: parameterized contract tests for both opt-in endpoints, active/new/pending/disabled/email-collision branches and strict Boolean consent. Existing legacy tests unchanged. CI, actual browser/mobile acceptance and production rollout pending.
+
+The operator-only approval flow, existing 15-minute proof window, account IDs, security boundaries and provider uniqueness remain unchanged. No direct database edits; automatic approval is outside this increment.
+
+
+
 ## 2026-12-05 — Server-owned first-party capability selection
 
 - `api/agent_platform/first_party_chat.py`: Derive automatic native tool selection for authenticated ledger-backed requests without requiring frontend flags; issue request identity for older clients when the ledger is enabled. Preserve delegated voice restrictions, existing request fingerprints, tool authorization and budgets. Server-generated identities cannot deduplicate a fresh client retry without its original request ID.
