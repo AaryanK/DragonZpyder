@@ -51,7 +51,12 @@ test("native Agent mode never calls the Operly proxy and scopes MCP aliases", as
   await expect(page.locator("#mesh-switch")).toBeHidden();
   await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Apps",exact:true}).click();
   await expect(page.locator('[aria-label="DragonZpyder MCP connections"][role="region"],[aria-label="DragonZpyder MCP connections"][role="dialog"]')).toBeVisible();
-  await page.locator('[aria-label="DragonZpyder MCP connections"][role="region"],[aria-label="DragonZpyder MCP connections"][role="dialog"]').getByRole("checkbox").check();
+  const apps=page.locator('[aria-label="DragonZpyder MCP connections"][role="region"],[aria-label="DragonZpyder MCP connections"][role="dialog"]');
+  await expect(apps.locator(".v4-app-card")).toHaveCount(1);
+  await apps.getByRole("searchbox",{name:"Search apps"}).fill("missing");
+  await expect(apps.getByText("No matching accounts or providers.")).toBeVisible();
+  await apps.getByRole("searchbox",{name:"Search apps"}).fill("operly");
+  await apps.getByRole("checkbox").check();
   await page.getByRole("button", { name: /Close/ }).last().click();
   await page.locator("#message-input").fill("Research this for me");
   await page.locator("#composer").evaluate(element => element.requestSubmit());
@@ -157,7 +162,7 @@ test("native identity initials are not the device name and unavailable chat cann
   await expect(page.getByText("Conversation history is unavailable while the runtime is offline.")).toBeVisible();
   await page.locator("#message-input").fill("Preserve this draft");
   await expect(page.locator("#send-button")).toBeDisabled();
-  await expect(page.locator(".prompt-chip").first()).toBeDisabled();
+  await expect(page.locator(".prompt-chip, .v4-quick-card").first()).toBeDisabled();
   await page.locator("#composer").evaluate(form=>form.requestSubmit());
   await expect(page.locator("#message-input")).toHaveValue("Preserve this draft");
   expect(submissions).toBe(0);
@@ -339,7 +344,7 @@ test("Activity presents native workflow receipts and distinguishes requested can
   await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
   await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
   await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[{goal_id:id,objective:"Prepare report",state:"inflight",completed_phases:1,total_phases:3,updated_at:"2026-11-29T00:00:00Z"}]}}));
-  await page.route("**/dz/v2/personal/workflows/"+id,r=>r.fulfill({json:{goal_id:id,state:"inflight",phase_receipts:[{sequence:0,phase_id:"collect",created_at:"2026-11-29T00:00:00Z",report:{answer:"Sources collected"}}],objective_verified:false}}));
+  await page.route("**/dz/v2/personal/workflows/"+id,r=>r.fulfill({json:{goal_id:id,state:"inflight",completed_phases:1,phase_plan:[{id:"collect",title:"Collect sources"},{id:"draft",title:"Draft report"},{id:"finish",title:"Finish report"}],phase_receipts:[{sequence:0,phase_id:"collect",created_at:"2026-11-29T00:00:00Z",report:{answer:"Sources collected",acceptance_verified:true}}],objective_verified:false}}));
   await page.goto("/app");
   await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Tasks",exact:true}).click();
   const activity=page.getByRole("region",{name:"Native workflows"});
@@ -347,10 +352,16 @@ test("Activity presents native workflow receipts and distinguishes requested can
   await expect(activity.getByText("1 of 3 phases recorded")).toBeVisible();
   await activity.getByRole("button",{name:"Workflow details"}).click();
   await expect(activity.getByText("Sources collected")).toBeVisible();
+  const phases=activity.locator(".v4-phase-timeline");
+  await expect(phases.locator("[data-phase-state=verified]")).toContainText("Collect sources");
+  await expect(phases.locator("[data-phase-state=running]")).toContainText("Draft report");
+  await expect(phases.locator("[data-phase-state=waiting]")).toContainText("Finish report");
   await expect(activity.getByText(/Objective not independently verified/)).toBeVisible();
   await activity.getByRole("button",{name:"Stop workflow"}).click();
   await expect(activity.getByRole("button",{name:"Confirm stop"})).toBeVisible();
   await activity.getByRole("button",{name:"Keep workflow"}).click();
+  await page.getByRole("button",{name:"New task in chat"}).click();
+  await expect(page.getByRole("textbox",{name:"Message DragonZpyder"})).toBeFocused();
 });
 
 test("Library lists authenticated files with real download destinations and filters",async({page})=>{
@@ -366,6 +377,13 @@ test("Library lists authenticated files with real download destinations and filt
   const dialog=page.locator('[aria-label="DragonZpyder file library"][role="region"],[aria-label="DragonZpyder file library"][role="dialog"]');
   await expect(dialog.getByRole("link",{name:"Download report.pdf"})).toHaveAttribute("href","/dz/v2/personal/files/"+id);
   await expect(dialog.getByText("2 of 2 files")).toBeVisible();
+  await expect(dialog.locator(".v4-file-card")).toHaveCount(2);
+  await dialog.getByRole("button",{name:"Spreadsheets",exact:true}).click();
+  await expect(dialog.getByText("No matching files")).toBeVisible();
+  await dialog.getByRole("group",{name:"File category"}).getByRole("button",{name:"Documents",exact:true}).click();
+  await expect(dialog.locator(".v4-file-card")).toHaveCount(2);
+  await dialog.getByRole("button",{name:"List",exact:true}).click();
+  await expect(dialog.locator(".v4-file-card")).toHaveCount(0);
   await dialog.getByRole("combobox",{name:"Sort files"}).selectOption("reverse");
   await expect(dialog.locator(".dz-center-row").first()).toContainText("report.pdf");
   await dialog.getByRole("combobox",{name:"Sort files"}).selectOption("name");
@@ -541,7 +559,7 @@ test("native React transcript clears selection and does not retain another chat'
   await expect(page.getByRole("link",{name:"Download first.pdf"})).toHaveCount(0);
   await page.locator("#new-chat").click();
   await expect(page.locator("#messages .message")).toHaveCount(0);
-  await expect(page.getByRole("heading",{name:"What shall we work on?"})).toBeVisible();
+  await expect(page.getByRole("heading",{name:/What (shall we work on|can I help you with)\?/})).toBeVisible();
 });
 
 test("conversation CSV preview reads owner-scoped bytes as a table",async({page})=>{
@@ -801,15 +819,24 @@ test("V4 project folders use persisted owner-scoped API and keep chat available"
  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
  await page.route("**/dz/v2/personal/projects",r=>{if(r.request().method()==="POST"){expect(r.request().headers()["x-dz-csrf"]).toBe("test-csrf");const data=r.request().postDataJSON();expect(Object.keys(data).sort()).toEqual(["id","name"]);projects.push({id,name:data.name,conversations:[]});return r.fulfill({json:{id,name:data.name}});}return r.fulfill({json:{projects}});});
  await page.context().addCookies([{name:"__Host-dz_csrf",value:"test-csrf",url:"https://127.0.0.1:5189",secure:true,sameSite:"Lax"}]);
+ await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[]}}));
+ await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
  await page.goto("/app");
- await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Projects",exact:true}).click();
+ await expect(page.locator("#sidebar .v4-sidebar-heading #new-chat")).toBeVisible();
+ await page.getByRole("button",{name:"Manage project folders"}).click();
  const panel=page.getByRole("region",{name:"Project folders"});
  await expect(panel.getByText("No projects yet.")).toBeVisible();
  await panel.getByRole("textbox",{name:"Project name"}).fill("Research");
  await panel.getByRole("button",{name:"Create project"}).click();
  await expect(panel.getByRole("heading",{name:"Research",exact:true})).toBeVisible();
  await panel.getByRole("button",{name:"Back to chat"}).click();
- await expect(page.getByRole("textbox",{name:"Message DragonZpyder"})).toBeVisible();
+ const draft=page.getByRole("textbox",{name:"Message DragonZpyder"});
+ await expect(draft).toBeVisible();
+ await draft.fill("Keep this draft while viewing tasks");
+ await page.getByRole("button",{name:"Open scheduled tasks"}).click();
+ await expect(page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Tasks",exact:true})).toHaveAttribute("aria-current","page");
+ await page.getByRole("button",{name:"Close capability center"}).click();
+ await expect(draft).toHaveValue("Keep this draft while viewing tasks");
 });
 
 
@@ -817,15 +844,16 @@ test("workflow receipts are restored in their origin conversation once per execu
   const cid="00000000-0000-4000-8000-000000000091";
   const other="00000000-0000-4000-8000-000000000092";
   const goal="00000000-0000-4000-8000-000000000093";
+  const file={id:"00000000-0000-4000-8000-000000000094",filename:"pulse.csv",size:32};
   const row=(sequence,conversation=cid)=>({id:"workflow-result:"+goal+":"+sequence,conversation_id:conversation,
-    goal_id:goal,sequence,content:"PULSE-OK",objective:"Recurring pulse",created_at:"2026-12-05T19:32:00Z",artifacts:[]});
+    goal_id:goal,sequence,content:"PULSE-OK",objective:"Recurring pulse",created_at:"2026-12-05T19:32:00Z",artifacts:sequence===0?[file]:[]});
   await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
   await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,agent_stream_enabled:true,durable_workflows_enabled:true}}));
   await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
   await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Workflow test"}}));
   await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Pulse chat",updated_at:"2026-12-05T19:32:00Z"}]}}));
   await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
-  await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"user",content:"Schedule a pulse"}],workflow_results:[row(0),row(0),row(1),row(2,other)]}}));
+  await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"user",content:"Schedule a pulse"}],artifacts:[file],workflow_results:[row(0),row(0),row(1),row(2,other)]}}));
   await page.route("**/dz/v2/personal/conversations/"+cid+"/workflow-results",r=>r.fulfill({json:{workflow_results:[row(0),row(1),row(2,other),row(3)]}}));
   await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[]}}));
   await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
@@ -833,4 +861,28 @@ test("workflow receipts are restored in their origin conversation once per execu
   await expect(page.getByText("Schedule a pulse",{exact:true})).toBeVisible();
   await expect(page.getByText("PULSE-OK",{exact:true})).toHaveCount(3,{timeout:20000});
   await expect(page.getByText("Recurring pulse",{exact:false})).toHaveCount(3);
+  const attached=page.getByRole("region",{name:"Files from this response"});
+  await expect(attached.getByRole("link",{name:"Download pulse.csv"})).toHaveAttribute("href","/dz/v2/personal/files/"+file.id);
+  await expect(page.getByRole("link",{name:"Download pulse.csv"})).toHaveCount(1);
+});
+
+test("V4 memory recall filter uses owner-scoped records without changing recall permission",async({page})=>{
+  const memories=[{id:"00000000-0000-4000-8000-000000000081",content:"Prefer concise examples",recall_in_chat:true},{id:"00000000-0000-4000-8000-000000000082",content:"Stored project note",recall_in_chat:false}];
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Memory test"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  const methods=[];
+  await page.route("**/dz/v2/personal/memory",r=>{methods.push(r.request().method());return r.fulfill({json:{memories}});});
+  await page.goto("/app");
+  await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Personal memory"}).click();
+  const panel=page.getByRole("region",{name:"Personal memory"});
+  await expect(panel.getByText("Prefer concise examples",{exact:true})).toBeVisible();
+  await expect(panel.getByText("Stored project note",{exact:true})).toBeVisible();
+  await panel.getByRole("group",{name:"Memory recall filter"}).getByRole("button",{name:"Recall allowed",exact:true}).click();
+  await expect(panel.getByText("Stored project note",{exact:true})).toHaveCount(0);
+  await panel.getByRole("searchbox",{name:"Search memories"}).fill("missing");
+  await expect(panel.getByText("No matching memories.")).toBeVisible();
+  expect(methods).toEqual(["GET"]);
 });

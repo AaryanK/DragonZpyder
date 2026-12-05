@@ -137,8 +137,8 @@ test("phone layout has no horizontal overflow and can reach starter actions", as
     viewport:window.innerWidth
   }));
   expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.viewport+1);
-  await page.locator(".prompt-chip").last().scrollIntoViewIfNeeded();
-  await expect(page.locator(".prompt-chip").last()).toBeInViewport();
+  await page.locator(".prompt-chip, .v4-quick-card").last().scrollIntoViewIfNeeded();
+  await expect(page.locator(".prompt-chip, .v4-quick-card").last()).toBeInViewport();
   await page.locator("#open-sidebar").click();
   await expect(page.locator("#sidebar")).toHaveClass(/open/);
 });
@@ -199,8 +199,8 @@ test("V2 phone shell has compact header, unique connections entry and profile ap
     await expect(page.getByRole("button",{name:"New conversation"})).toBeVisible();
     await expect(page.locator("#workspace-theme-toggle")).toBeHidden();
     await expect(page.locator(".sidebar button").filter({hasText:"Connections & tools"})).toHaveCount(1);
-    await page.locator(".prompt-chip").last().scrollIntoViewIfNeeded();
-    const chip=await page.locator(".prompt-chip").last().boundingBox();
+    await page.locator(".prompt-chip, .v4-quick-card").last().scrollIntoViewIfNeeded();
+    const chip=await page.locator(".prompt-chip, .v4-quick-card").last().boundingBox();
     const composer=await page.locator(".composer-wrap").boundingBox();
     expect(chip.y+chip.height).toBeLessThanOrEqual(composer.y+1);
   }
@@ -269,4 +269,31 @@ test("V4 navigation, phone composer and context panel work in both themes", asyn
       await expect(page.locator("#sidebar")).toBeHidden();
     }
   }
+});
+
+test("canonical Luminous welcome presents four real chat entry actions and preserves V3 rollback", async ({page})=>{
+  await expect(page.locator("#app-shell")).toHaveClass(/dz-luminous-v4/);
+  await expect(page.getByRole("heading",{name:"What can I help you with?"})).toBeVisible();
+  await expect(page.locator(".v4-quick-card")).toHaveCount(4);
+  await expect(page.locator("#composer")).toBeVisible();
+  await expect(page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Chat",exact:true})).toHaveAttribute("aria-current","page");
+  await page.goto("/app?ui=v3");
+  await expect(page.locator("#app-shell")).not.toHaveClass(/dz-luminous-v4/);
+  await expect(page.getByRole("heading",{name:"What shall we work on?"})).toBeVisible();
+  await expect(page.locator(".v4-quick-card")).toHaveCount(0);
+});
+
+test("V4 assistant context panel switches views without losing draft",async({page})=>{
+  await page.setViewportSize({width:1365,height:850});
+  await expect(page.locator("#app-shell")).toHaveClass(/dz-luminous-v4/);
+  const draft=page.getByRole("textbox",{name:"Message DragonZpyder"});
+  await draft.fill("Preserve this draft");
+  await page.getByRole("button",{name:"Toggle assistant panel"}).click();
+  const panel=page.getByRole("complementary",{name:"Assistant panel"});
+  await expect(panel.getByRole("button",{name:"Assistant",exact:true})).toHaveAttribute("aria-pressed","true");
+  await panel.getByRole("button",{name:"Context",exact:true}).click();
+  await expect(panel.getByText("Files attached to draft")).toBeVisible();
+  await panel.getByRole("button",{name:"Return to chat"}).click();
+  await expect(panel).toHaveCount(0);
+  await expect(draft).toHaveValue("Preserve this draft");
 });

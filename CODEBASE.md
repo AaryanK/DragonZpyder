@@ -47,3 +47,6 @@ See [web frontend V2](web/frontend/README.md) and [Android implementation and re
 See [adaptive routing](api/agent_platform/adaptive_routing.py), [media tools](api/agent_platform/media_tools.py), [durable workflows](api/agent_platform/native_workflows.py), [artifact service](api/agent_platform/artifacts.py) and [scoped VM runner](apps/sandbox_runner/README.md). These are gated implementation paths, not deployment evidence.
 
 The scoped sandbox runner's optional shared PostgreSQL coordination lives in [coordination.mjs](apps/sandbox_runner/coordination.mjs). See its [rollout contract](apps/sandbox_runner/README.md) before changing replica count.
+
+## V4 presentation shell
+[`LuminousShell.jsx`](web/frontend/src/LuminousShell.jsx) is the presentation-only shell and welcome component; [`PersonalTemplate.jsx`](web/frontend/src/PersonalTemplate.jsx) remains the live controller adapter. See the [frontend guide](web/frontend/src/README.md). This is a first increment, not complete prototype parity.

@@ -532,3 +532,9 @@ Account editor -> same-origin `/dz/v2/personal/appearance` -> existing first-par
 
 ## Unified Personal context (candidate)
 Interactive first-party chat binds UserContext to the authenticated owner, current run and already selected connection aliases. The facade rechecks the existing live session before each read and accesses identity, agent DB and MCP manager only on demand. Model tools receive a section-specific projection, not the facade or credentials. Native title search uses an owner-filtered bounded query; archived records and message content are not searched in this increment. No geolocation or inferred profiling is added. No extra inference is needed for the facade itself.
+
+## V4 shell presentation boundary (2026-12-05)
+PersonalTemplate evaluates the V3 rollback after hydration and passes the active surface, navigation callback, approval count and search callback into LuminousShell. The stable app-shell host contains the existing chat and secondary surfaces; navigation still uses the original state and authorized operations. LuminousWelcome routes quick actions into the same chat prompt callback and receives the existing unavailable/busy guard. No additional API, permission or execution path. Browser and integrated validation pending.
+
+## V4 output and task presentation (2026-12-05)
+NativeTranscript projects validated explicit row artifacts into response-level cards in V4, deduplicating by artifact ID against the conversation file list; rows with progress already have their own execution display. Existing same-origin preview/download and Markdown link resolution remain authoritative. NativeGoals and NativeWorkflowActivity render actual goal/workflow records and phase receipts into the prototype card/timeline layout. NativeMcpCenter supplies the existing return-to-chat handler for New task; no client scheduler or direct execution path is introduced. CI and visual acceptance pending.
