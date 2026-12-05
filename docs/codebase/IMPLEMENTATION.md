@@ -1,5 +1,7 @@
 # Implementation and execution flows
 
+Signed external event source increment (2026-12-05): `external_event_ingress.py` adds owner-authenticated registration, one-time source secret, listing and revocation. A publisher sends only a canonical UUID `delivery_id` JSON body to POST `/v2/webhooks/sources/{source_id}` with `X-DZ-Webhook-Timestamp` (Unix seconds, ±300 seconds) and `X-DZ-Webhook-Signature: sha256=<hex>`. Sign the exact bytes `v1:<canonical-source-uuid>:<timestamp>:<raw-body>` using the returned hex secret as ASCII key bytes. Retry with the same delivery UUID and a fresh signed timestamp. A 202 acknowledges ingress, not execution; duplicate IDs never re-fire, including deliveries predating activation. Source identity, event name, owner and permissions are derived server-side. Existing event discovery exposes only active owned sources; draft/confirmation/claim require the exact source_id equality filter. Revocation cancels unclaimed subscriptions. Uses existing Hatchet outbox and session-bound one-shot execution. Apply `20261205_external_event_sources.sql` manually in the personal conversation/event database. Enable only after configured signing root, migration, edge request limits and live qualification. Root rotation invalidates all previous secrets; revoke and recreate affected sources. No GitHub/Shopify-specific webhook adapters, external payload handoff, recurring grants, MCP subscription transport, source UI or automatic retention yet.
+
 
 ## Already-fired trigger dispatch (2026-12-05)
 
