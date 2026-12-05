@@ -1134,3 +1134,52 @@ test("V4 live records use only explicit owner-scoped reads and native navigation
   await expect(widgets[0]).toHaveCount(0);
   expect(mutations).toBe(0);
 });
+
+test("Widget values are explicitly remembered per receipt and conversation, not for text inputs",async({page})=>{
+  const id="00000000-0000-4000-8000-000000000081";
+  const second="00000000-0000-4000-8000-000000000082";
+  const receipt="00000000-0000-4000-8000-000000000083";
+  const otherReceipt="00000000-0000-4000-8000-000000000084";
+  const fence=data=>["```dz-ui",JSON.stringify(data),"```"].join("\n");
+  const content=[
+    fence({version:2,type:"checklist",title:"Review",items:[{label:"Verify values"},{label:"Read sources"}]}),
+    fence({version:2,type:"calculator",title:"Budget",operation:"product",inputs:[{label:"Units",initial:2},{label:"Price",initial:10}],resultLabel:"Total"}),
+    fence({version:3,type:"reply_form",title:"Notes",fields:[{label:"Note",type:"text",initial:""}]})
+  ].join("\n\n");
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"State test"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id,title:"First state chat"},{id:second,title:"Second state chat"}]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/conversations/"+id+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content,widget_request_id:receipt}]}}));
+  await page.route("**/dz/v2/personal/conversations/"+second+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content,widget_request_id:otherReceipt}]}}));
+  let sends=0;
+  await page.route("**/dz/v2/personal/chat*",r=>{sends++;return r.fulfill({status:500});});
+  await page.goto("/app");
+  const select=title=>page.locator("#sidebar").getByRole("button",{name:title,exact:true}).click();
+  await select("First state chat");
+  const list=page.getByRole("region",{name:"Review",exact:true});
+  const calc=page.getByRole("region",{name:"Budget",exact:true});
+  const notes=page.getByRole("region",{name:"Notes",exact:true});
+  await list.getByRole("checkbox",{name:"Verify values"}).check();
+  await list.getByRole("button",{name:"Remember values for this session"}).click();
+  await calc.getByRole("spinbutton",{name:"Units"}).fill("5");
+  await calc.getByRole("button",{name:"Remember values for this session"}).click();
+  await notes.getByRole("textbox",{name:"Note"}).fill("Not remembered");
+  await expect(notes.getByRole("button",{name:"Remember values for this session"})).toHaveCount(0);
+  await select("Second state chat");
+  await expect(list.getByRole("checkbox",{name:"Verify values"})).not.toBeChecked();
+  await expect(calc.locator("output")).toHaveText("20");
+  await select("First state chat");
+  await expect(list.getByRole("checkbox",{name:"Verify values"})).toBeChecked();
+  await expect(calc.locator("output")).toHaveText("50");
+  await expect(notes.getByRole("textbox",{name:"Note"})).toHaveValue("");
+  await list.getByRole("button",{name:"Forget remembered values"}).click();
+  await select("Second state chat");
+  await select("First state chat");
+  await expect(list.getByRole("checkbox",{name:"Verify values"})).not.toBeChecked();
+  expect(sends).toBe(0);
+  await page.reload();
+  await select("First state chat");
+  await expect(calc.locator("output")).toHaveText("20");
+});
