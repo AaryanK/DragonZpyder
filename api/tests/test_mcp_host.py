@@ -1,11 +1,14 @@
 """Protocol compatibility and trust-boundary tests; no provider credentials."""
 import asyncio
+from pathlib import Path
+import sys
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from agent_platform import mcp_host as host
 from agent_platform import mcp_broker as broker
 from agent_platform.mcp_connections import ReviewedProvider, ConnectionDenied
@@ -56,7 +59,9 @@ def test_sdk_mode_requires_gate_and_v2(monkeypatch):
     monkeypatch.setenv("DRAGONZPYDER_MCP_EGRESS_FIREWALL_ENFORCED","1")
     monkeypatch.setattr(host,"sdk_version",lambda:"1.28.1")
     assert not host.sdk_auto_ready()
-    monkeypatch.setattr(host,"sdk_version",lambda:"2.3.0")
+    monkeypatch.setattr(host,"sdk_version",lambda:"2.0.0")
+    assert not host.sdk_auto_ready()
+    monkeypatch.setattr(host,"sdk_version",lambda:host.MODERN_SDK_VERSION)
     assert host.sdk_auto_ready()
     monkeypatch.delenv("DRAGONZPYDER_MCP_EGRESS_FIREWALL_ENFORCED")
     assert not host.sdk_auto_ready()
