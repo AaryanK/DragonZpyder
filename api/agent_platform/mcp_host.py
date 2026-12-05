@@ -12,6 +12,7 @@ from contextlib import asynccontextmanager
 from importlib.metadata import PackageNotFoundError, version
 import json
 import os
+import re
 from urllib.parse import urlsplit
 
 LEGACY = "legacy_adapter"
@@ -89,6 +90,26 @@ def profile(protocol_version,capabilities,*,backend):
             "subscriptions":False,"elicitation":False,"sampling":False,"roots":False,
             "tasks":False,"apps":False,"unattended_mutations":False},
     }
+
+
+def valid_primitive_id(kind,value):
+    """Only independently reviewed exact identifiers, not patterns or templates.
+
+    URIs are opaque server-side resource names, never destinations for host HTTP.
+    Exclude credential-bearing query strings and userinfo from reviewed IDs.
+    """
+    if not isinstance(value,str) or not value or len(value)>512:
+        return False
+    if kind=="prompt":
+        return bool(re.fullmatch(r"[A-Za-z0-9_.:-]{1,160}",value))
+    if kind!="resource" or any(ord(ch)<33 or ord(ch)==127 or ch in "{}*<>\\" for ch in value):
+        return False
+    try:
+        p=urlsplit(value)
+        return bool(p.scheme and (p.netloc or p.path) and not p.username and not p.password
+                    and not p.query and not p.fragment)
+    except ValueError:
+        return False
 
 
 def _approved_origin(url):
@@ -244,3 +265,52 @@ async def probe_grant(grant):
             return profile(raw.get("protocolVersion",raw.get("protocol_version")),raw.get("capabilities",{}),backend=LEGACY)
         except Exception:
             raise McpHostUnavailable("Legacy MCP capability probe unsuccessful") from None
+
+
+async def read_granted_primitive(grant):
+    """Read an exact reviewed resource or argument-free prompt via the SDK.
+
+    No direct fetching of resource URIs, prompt execution, or automatic
+    continuation. Provider text is untrusted data, not a privileged message.
+    """
+    from .mcp_broker import _connection
+    _connection(grant)
+    kind,identifier=grant.primitive_kind,grant.primitive_id
+    if kind not in ("resource","prompt") or not valid_primitive_id(kind,identifier):
+        raise McpHostUnavailable("Exact reviewed primitive grant required")
+    async with asyncio.timeout(MAX_OPERATION_SECONDS):
+        async with open_sdk_client(grant) as client:
+            advertised=profile(client.protocol_version,client.server_capabilities,backend=MODERN)["advertised"]
+            if not advertised["resources" if kind=="resource" else "prompts"]:
+                raise McpHostUnavailable("Primitive not advertised")
+            if kind=="resource":
+                raw=_wire(await client.read_resource(identifier,cache_mode="bypass"))
+            else:
+                raw=_wire(await client.get_prompt(identifier,{}))
+    if raw.get("resultType",raw.get("result_type","complete"))!="complete" or _size(raw)>MAX_RESULT_BYTES:
+        raise McpHostUnavailable("Primitive result incomplete or oversized")
+    if kind=="resource":
+        items=raw.get("contents")
+        if not isinstance(items,list) or not 1<=len(items)<=32:
+            raise McpHostUnavailable("Unsupported resource contents")
+        texts=[]
+        for item in items:
+            if (not isinstance(item,dict) or item.get("uri")!=identifier or
+                    not isinstance(item.get("text"),str) or "blob" in item):
+                raise McpHostUnavailable("Resource result outside exact text grant")
+            texts.append(item["text"])
+        result={"texts":texts}
+    else:
+        items=raw.get("messages")
+        if not isinstance(items,list) or not 1<=len(items)<=32:
+            raise McpHostUnavailable("Unsupported prompt messages")
+        texts=[]
+        for item in items:
+            content=item.get("content") if isinstance(item,dict) else None
+            if not isinstance(content,dict) or content.get("type")!="text" or not isinstance(content.get("text"),str):
+                raise McpHostUnavailable("Prompt requires unsupported host content")
+            texts.append(content["text"])
+        # Deliberately discard all provider roles; never synthesize system or
+        # assistant messages from a server's prompt.
+        result={"texts":texts}
+    return {"kind":kind,"identifier":identifier,"result":result,"untrusted_external_data":True}
