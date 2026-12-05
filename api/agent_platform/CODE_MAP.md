@@ -2,8 +2,6 @@
 
 First-party capability admission (2026-12-05): `first_party_chat.py` derives automatic tool selection from authenticated ledger-backed execution rather than a client toggle; `execution_contract.py` recognizes explicit schedule intent, and `harness.py` explains the current finite-only scheduling limit. Provider and owner admission remain separate. Production verification pending.
 
-Workflow trigger groundwork (2026-12-05): `workflow_triggers.py` defines deterministic one-shot, interval and local-calendar trigger calculations and stable per-occurrence identities. It is not a dispatcher or an unattended authorization grant. Runtime integration and additional trigger classes remain in issue #276.
-
 Outage recovery (2026-12-04): signed exact-ID provider absence readback supplements scoped destroy for stale ledger allocations; generic failures and unidentified absent inventory never release holds. Existing Hatchet maintenance leases overdue confirmed dispatches and stale in-flight workflows through the advisory-lock/checkpoint recovery path, not an independent queue. See change records and restart tests; live recovery is not yet verified.
 
 Native timed workflows: `native_workflows.py` supports offset-bearing one-shot starts and receipt-relative phase waits, via existing Hatchet dispatch and PostgreSQL due leases. Legacy plan hashes and current tool-chain fields are preserved. No live elapsed-time acceptance implied.
