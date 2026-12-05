@@ -535,3 +535,6 @@ Interactive first-party chat binds UserContext to the authenticated owner, curre
 
 ## V4 shell presentation boundary (2026-12-05)
 PersonalTemplate evaluates the V3 rollback after hydration and passes the active surface, navigation callback, approval count and search callback into LuminousShell. The stable app-shell host contains the existing chat and secondary surfaces; navigation still uses the original state and authorized operations. LuminousWelcome routes quick actions into the same chat prompt callback and receives the existing unavailable/busy guard. No additional API, permission or execution path. Browser and integrated validation pending.
+
+## V4 output and task presentation (2026-12-05)
+NativeTranscript projects validated explicit row artifacts into response-level cards in V4, deduplicating by artifact ID against the conversation file list; rows with progress already have their own execution display. Existing same-origin preview/download and Markdown link resolution remain authoritative. NativeGoals and NativeWorkflowActivity render actual goal/workflow records and phase receipts into the prototype card/timeline layout. NativeMcpCenter supplies the existing return-to-chat handler for New task; no client scheduler or direct execution path is introduced. CI and visual acceptance pending.
