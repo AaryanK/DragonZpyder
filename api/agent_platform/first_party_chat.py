@@ -757,6 +757,8 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
     progress = getattr(emit, "progress", None)
     if isinstance(progress, ExecutionProgress):
         progress.begin()
+    if emit is not None:
+        emit({"type":"request_identity","request_id":str(request_id),"conversation_id":str(conversation_id)})
     # The reservation is committed before execution. A process loss between
     # external side effects and result persistence remains uncertain, never
     # automatically replayed. This is not an exactly-once tool guarantee.

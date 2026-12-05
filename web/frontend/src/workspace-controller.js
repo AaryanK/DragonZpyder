@@ -11,23 +11,66 @@ const listen=(target,type,fn,options={})=>target.addEventListener(type,fn,{...op
 const $=id=>document.getElementById(id);
 const messages=$("messages"),chatMain=$("chat-main"),messageInput=$("message-input");
 const composerWrap=document.querySelector(".composer-wrap");
-let activeRun=null;
+const MAX_RUNNING=3,MAX_RETAINED=12;
+const runs=new Map(),recovered=new Map(),drafts=new Map();
+let legacyBusy=false,legacyRequestId=null,draftScope="new:0",recoveryView=null;
+const validRequestId=id=>typeof id==="string"&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id);
 const viewingRun=run=>Boolean(run&&state.session===run.session&&state.selectionVersion===run.viewVersion);
+const liveRuns=()=>[...runs.values()].filter(run=>!run.finished&&run.session===state.session);
+const parallelAvailable=()=>state.firstParty&&state.nativeCapabilities.request_ledger_enabled===true&&state.nativeCapabilities.agent_stream_enabled===true;
+const selectedRun=()=>[...runs.values()].find(viewingRun);
+const selectedRecovery=()=>[...recovered.values()].find(item=>item.session===state.session&&((item.conversationId&&!state.archiveSelected&&state.conversationId===item.conversationId)||recoveryView?.id===item.id&&recoveryView.version===state.selectionVersion));
 function syncRunIndicator(){
-  patchWorkspace({runningRequest:activeRun?{viewing:viewingRun(activeRun),finished:activeRun.finished===true}:null});
+  const active=liveRuns(),selected=selectedRun(),recovery=selectedRecovery();
+  const limited=active.length>=MAX_RUNNING||runs.size>=MAX_RETAINED||trackedExecutions().length>=MAX_RETAINED||(!parallelAvailable()&&active.length>0);
+  patchWorkspace({
+    runningRequests:[...runs.values()].filter(run=>run.session===state.session).map(run=>({id:run.id,conversationId:run.conversationId,title:run.title,viewing:viewingRun(run),finished:run.finished===true})),
+    recoveredRequests:[...recovered.values()].filter(item=>item.session===state.session).map(item=>({id:item.id,title:item.title,status:item.status})),
+    activeRunCount:active.length,runLimitReached:limited,
+    sending:legacyBusy||Boolean(selected&&!selected.finished),recoveryLocked:Boolean(recovery),
+    lastRequestId:selected?.id||legacyRequestId||recovery?.id||null
+  });
 }
-function discardRun(){
-  if(activeRun)releaseTranscript(activeRun.transcript);
-  activeRun=null;syncRunIndicator();
+function discardRun(run){
+  if(run&&runs.get(run.id)===run){runs.delete(run.id);releaseTranscript(run.transcript);}
+  syncRunIndicator();
 }
-function returnToRunning(){
-  const run=activeRun;
-  if(!run||state.session!==run.session)return;
+function discardAllRuns(){
+  for(const run of runs.values())releaseTranscript(run.transcript);
+  runs.clear();recovered.clear();drafts.clear();legacyBusy=false;legacyRequestId=null;recoveryView=null;draftScope="new:0";
+  syncRunIndicator();
+}
+function switchDraftScope(scope){
+  if(!state.sending&&!state.archiveSelected){
+    if(state.draft||state.agentFiles.length||Object.values(state.consent).some(Boolean)){
+      drafts.set(draftScope,{draft:state.draft,agentFiles:[...state.agentFiles],consent:{...state.consent}});
+      if(drafts.size>30)drafts.delete(drafts.keys().next().value);
+    }else drafts.delete(draftScope);
+  }
+  draftScope=scope;
+  const next=drafts.get(scope);
+  clearCapabilityConsent();
+  patchWorkspace({draft:next?.draft||"",agentFiles:next?.agentFiles||[],consent:next?.consent||{computer:false,media:false,durable:false}});
+}
+function bindRunConversation(run,id){
+  if(!run||!validRequestId(id)||run.conversationId&&run.conversationId!==id)return;
+  const oldScope=run.scope;
+  run.conversationId=id;run.scope="native:"+id;
+  if(oldScope!==run.scope&&drafts.has(oldScope)){drafts.set(run.scope,drafts.get(oldScope));drafts.delete(oldScope);}
+  if(viewingRun(run)){draftScope=run.scope;patchWorkspace({conversationId:id});}
+  syncRunIndicator();
+}
+function returnToRunning(id){
+  const run=runs.get(id);
+  if(!run||state.session!==run.session||legacyBusy)return;
+  switchDraftScope(run.scope);
   const version=state.selectionVersion+1;run.viewVersion=version;
+  recoveryView=null;
   patchWorkspace({selectionVersion:version,conversationId:run.conversationId,sidebarOpen:false,welcomeVisible:false});
   setArchiveMode(false);restoreTranscript(run.transcript);syncRunIndicator();
   scrollToBottom(true);
-  if(run.finished)discardRun();
+  if(run.finished)discardRun(run);
+  autoSizeInput();
 }
 function clearCapabilityConsent(){clearWorkspaceConsent();const menu=$("dz-tools-menu");if(menu)menu.open=false;}
 
@@ -52,7 +95,7 @@ function showAuth(error=""){
 function hideAuth(){patchWorkspace({authError:""});}
 function setSession(session){
   patchWorkspace({session,profile:session?{displayName:session.displayName||"",avatarAvailable:session.avatarAvailable===true}:null});
-  if(!session){discardRun();patchWorkspace({agentFiles:[],lastRequestId:null,selectedMcpConnections:[],approvals:[],sending:false});clearCapabilityConsent();clearTrackedExecution();}
+  if(!session){discardAllRuns();patchWorkspace({agentFiles:[],lastRequestId:null,selectedMcpConnections:[],approvals:[],sending:false});clearCapabilityConsent();clearTrackedExecution();}
   setArchiveMode(state.archiveSelected);
 }
 
@@ -181,10 +224,10 @@ listen(window,"resize",syncComposerClearance);
 requestAnimationFrame(syncComposerClearance);
 
 function clearConversationSelection() {
-  if(state.sending&&!activeRun)return;
-  patchWorkspace({agentFiles:[]}); 
-  clearCapabilityConsent();
-  patchWorkspace({selectionVersion:state.selectionVersion+1});
+  if(legacyBusy)return;
+  const version=state.selectionVersion+1;
+  switchDraftScope("new:"+version);recoveryView=null;
+  patchWorkspace({selectionVersion:version});
   patchWorkspace({conversationId:null});
   setArchiveMode(false);syncRunIndicator();
   
@@ -199,14 +242,15 @@ function setArchiveMode(active) {
   syncComposerAction();
 }
 
+let historyLoadVersion=0;
 async function loadConversations({ restoreLatest = false } = {}) {
-  const session = state.session;
+  const session = state.session,loadVersion=++historyLoadVersion;
   patchWorkspace({historyState:"loading"});
   
   try {
     const rows = await api(state.firstParty
       ? "/dz/v2/personal/conversations" : "/api/personal-agent/conversations", { csrf: false });
-    if (!session || state.session !== session) return;
+    if (!session || state.session !== session || loadVersion!==historyLoadVersion) return;
     patchWorkspace({conversations:state.firstParty?(Array.isArray(rows.conversations)?rows.conversations:[]):(Array.isArray(rows)?rows:[])});
     if (state.firstParty) {
       const live = state.conversations;
@@ -222,15 +266,15 @@ async function loadConversations({ restoreLatest = false } = {}) {
           if (result.next_offset !== offset + 100 || page === 100) throw Error("Archive page limit reached");
           offset = result.next_offset;
         }
-        if (state.session !== session) return;
+        if (state.session !== session || loadVersion!==historyLoadVersion) return;
         patchWorkspace({conversations:[...live,...archived]});
       } catch (error) {
-        if (state.session !== session) return;
+        if (state.session !== session || loadVersion!==historyLoadVersion) return;
         if (error.status === 401) return showAuth();
         if (error.status !== 404) showToast("Archived history unavailable. Live chats are unaffected.", 5000);
       }
     }
-    if (state.session !== session) return;
+    if (state.session !== session || loadVersion!==historyLoadVersion) return;
     patchWorkspace({historyState:"ready"});
     
     // Initial authentication populates the sidebar but otherwise leaves a
@@ -241,7 +285,7 @@ async function loadConversations({ restoreLatest = false } = {}) {
     }
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) return showAuth();
-    if (state.session !== session) return;
+    if (state.session !== session || loadVersion!==historyLoadVersion) return;
     patchWorkspace({historyState:"error"});
     
     console.warn("Could not load conversations", error);
@@ -249,10 +293,10 @@ async function loadConversations({ restoreLatest = false } = {}) {
 }
 
 async function openConversation(id, { archived = false } = {}) {
-  if (!id || (state.sending&&!activeRun) || (archived && !state.firstParty)) return;
-  if(activeRun&&!archived&&activeRun.conversationId===id){returnToRunning();return;}
-  patchWorkspace({agentFiles:[]}); 
-  clearCapabilityConsent();
+  if (!id || legacyBusy || (archived && !state.firstParty)) return;
+  const run=!archived&&[...runs.values()].find(item=>item.session===state.session&&item.conversationId===id);
+  if(run){returnToRunning(run.id);return;}
+  switchDraftScope((archived?"archive:":"native:")+id);recoveryView=null;
   const version=state.selectionVersion+1;patchWorkspace({selectionVersion:version});
   setArchiveMode(archived);
   if(window.dragonzpyderMesh?.isActive())window.dragonzpyderMesh.disable();
@@ -330,9 +374,10 @@ window.dragonzpyderQueueAgentFiles=(files)=>{
   return true;
 };
 
-async function uploadAgentFiles(files){
+async function uploadAgentFiles(files,session){
   const ids=[];
   for(const file of files){
+    if(state.session!==session)throw Error("Session changed before file upload.");
     const csrf=sessionCsrf();
     if(!csrf)throw new ApiError("Sign in again before uploading files.",{status:401});
     const response=await fetch("/dz/v2/personal/files?filename="+encodeURIComponent(file.name),{
@@ -340,6 +385,7 @@ async function uploadAgentFiles(files){
       headers:{"Content-Type":file.type||"application/octet-stream","X-DZ-CSRF":csrf},body:file
     });
     const info=await response.json();
+    if(state.session!==session)throw Error("Session changed during file upload.");
     if(!response.ok)throw errorDetail(info,response.status);
     if(typeof info.id!=="string"||!/^[a-f0-9-]{36}$/.test(info.id))throw Error("Invalid attachment receipt.");
     ids.push(info.id);
@@ -348,40 +394,81 @@ async function uploadAgentFiles(files){
 }
 
 const trackedExecutionKey="dz-v3-active-request";
-function trackExecution(id){try{sessionStorage.setItem(trackedExecutionKey,id);}catch{}}
-function clearTrackedExecution(id){try{if(!id||sessionStorage.getItem(trackedExecutionKey)===id)sessionStorage.removeItem(trackedExecutionKey);}catch{}}
-function trackedExecution(){try{return sessionStorage.getItem(trackedExecutionKey)||"";}catch{return "";}}
-async function restoreTrackedExecution(){
-  const id=trackedExecution(),session=state.session;
-  if(!/^[a-f0-9-]{36}$/i.test(id)||!session||state.sending)return;
+function trackedExecutions(){
   try{
-    const saved=await api("/dz/v2/personal/requests/"+encodeURIComponent(id),{csrf:false});
-    if(state.session!==session||state.sending)return;
-    if(saved.status==="completed"&&saved.response){
-      clearTrackedExecution(id);showToast("Recovered completed request.");
-      if(saved.conversation_id===state.conversationId||!state.conversationId)await openConversation(saved.conversation_id);
-      return;
-    }
-    patchWorkspace({lastRequestId:id});
-  
-    showToast("A previous request is "+(saved.status==="accepted"?"still accepted":"unconfirmed")+". Check its status before resending.",6000);
-    if(saved.conversation_id!==state.conversationId&&state.conversations.some(c=>c.id===saved.conversation_id&&!c.archived))await openConversation(saved.conversation_id);
-    if(state.session!==session||state.sending)return;
-    const host=appendMessage("assistant","Previous request recovered. Do not repeat an unconfirmed action.");
-    const projection=createExecutionProgress("");
-    host.update({progress:projection,recovery:()=>checkRequestRecovery(id)});
-    for(const event of Array.isArray(saved.progress_events)?saved.progress_events:[])projection.event(event);
-    projection.finish(null,true);
-  }catch(error){if(error.status===404||error.status===401)clearTrackedExecution(id);}
+    const raw=sessionStorage.getItem(trackedExecutionKey)||"";
+    if(validRequestId(raw))return [raw]; // Previous client format.
+    const values=JSON.parse(raw||"[]");
+    return Array.isArray(values)?[...new Set(values.filter(validRequestId))].slice(0,MAX_RETAINED):[];
+  }catch{return [];}
+}
+function trackExecution(id){
+  try{
+    const values=trackedExecutions();
+    if(!values.includes(id)&&values.length>=MAX_RETAINED)throw Error("Too many unresolved requests.");
+    sessionStorage.setItem(trackedExecutionKey,JSON.stringify([...new Set([...values,id])]));
+  }catch(error){
+    // Private browsing may deny storage; active in-page state still works.
+    if(trackedExecutions().length>=MAX_RETAINED)throw error;
+  }
+}
+function clearTrackedExecution(id){
+  try{
+    const remaining=id?trackedExecutions().filter(value=>value!==id):[];
+    if(remaining.length)sessionStorage.setItem(trackedExecutionKey,JSON.stringify(remaining));else sessionStorage.removeItem(trackedExecutionKey);
+  }catch{}
+}
+function noteRecovery(id,saved,session,viewVersion=null){
+  recovered.set(id,{id,session,conversationId:validRequestId(saved.conversation_id)?saved.conversation_id:null,
+    status:String(saved.status||"unknown"),title:"Unresolved request "+id.slice(0,8),events:Array.isArray(saved.progress_events)?saved.progress_events:[]});
+  if(viewVersion!==null)recoveryView={id,version:viewVersion};
+  syncRunIndicator();
+}
+async function openRecoveredRequest(id){
+  const item=recovered.get(id),session=state.session;
+  if(!item||item.session!==session||legacyBusy)return;
+  if(item.conversationId)await openConversation(item.conversationId);
+  else clearConversationSelection();
+  if(state.session!==session||state.sending)return;
+  if(item.conversationId&&state.conversationId!==item.conversationId)return;
+  const version=state.selectionVersion;
+  recoveryView={id,version};syncRunIndicator();
+  const host=appendMessage("assistant","Previous request recovered. Do not repeat an unconfirmed action.");
+  const projection=createExecutionProgress("");
+  host.update({progress:projection,recovery:()=>checkRequestRecovery(id)});
+  for(const event of item.events)projection.event(event);
+  projection.finish(null,true);
+}
+async function restoreTrackedExecution(){
+  const ids=trackedExecutions(),session=state.session,version=state.selectionVersion;
+  if(!ids.length||!session)return;
+  for(const id of ids){
+    try{
+      const saved=await api("/dz/v2/personal/requests/"+encodeURIComponent(id),{csrf:false});
+      if(state.session!==session)return;
+      if(saved.status==="completed"&&saved.response){clearTrackedExecution(id);showToast("Recovered completed request. Open its conversation for the result.");continue;}
+      noteRecovery(id,saved,session);
+    }catch(error){if(error.status===404||error.status===401)clearTrackedExecution(id);else if(state.session===session)noteRecovery(id,{status:"unknown"},session);}
+  }
+  syncRunIndicator();
+  if(ids.length===1&&recovered.has(ids[0])&&state.session===session&&state.selectionVersion===version&&!state.sending)await openRecoveredRequest(ids[0]);
+  else if(recovered.size)showToast("Previous requests are unresolved. Check their recorded status before repeating them.",6000);
 }
 async function checkRequestRecovery(id){
-  const session=state.session;
+  const session=state.session,version=state.selectionVersion;
   try{
     const saved=await api("/dz/v2/personal/requests/"+encodeURIComponent(id),{csrf:false});
     if(state.session!==session)return "Session changed.";
-    if(saved.status==="completed"&&saved.response){clearTrackedExecution(id);if(!state.sending)await openConversation(saved.conversation_id);}
+    if(saved.status==="completed"&&saved.response){
+      const current=selectedRecovery()?.id===id;
+      clearTrackedExecution(id);recovered.delete(id);if(recoveryView?.id===id)recoveryView=null;syncRunIndicator();
+      if(current&&state.selectionVersion===version&&!state.sending&&validRequestId(saved.conversation_id))await openConversation(saved.conversation_id);
+    }else noteRecovery(id,saved,session);
     return "Recorded state: "+String(saved.status||"unknown");
-  }catch(error){return error.status===404?"Request not found; no outcome confirmed.":"Status unavailable. Do not automatically resend.";}
+  }catch(error){
+    if(error.status===404&&state.session===session){clearTrackedExecution(id);recovered.delete(id);if(recoveryView?.id===id)recoveryView=null;syncRunIndicator();}
+    return error.status===404?"Request not found; no outcome confirmed.":"Status unavailable. Do not automatically resend.";
+  }
 }
 let workflowWatchTimer=null;
 function startWorkflowWatch(){
@@ -409,12 +496,14 @@ function startWorkflowWatch(){
   };
   timer=setInterval(poll,15000);workflowWatchTimer=timer;void poll();
 }
-async function recoverNativeRequest(requestId,onEvent){
-  const session=state.session,deadline=Date.now()+30000;
+async function recoverNativeRequest(requestId,onEvent,session=state.session){
+  const deadline=Date.now()+30000;
   do {
     try{
       if(!session||state.session!==session)break;
       const saved=await api("/dz/v2/personal/requests/"+encodeURIComponent(requestId),{csrf:false});
+      if(state.session!==session)break;
+      if(validRequestId(saved.conversation_id))onEvent?.({type:"request_identity",request_id:requestId,conversation_id:saved.conversation_id});
       for(const event of Array.isArray(saved.progress_events)?saved.progress_events:[])onEvent?.(event);
       if(saved.status==="completed"&&saved.response){for(const event of Array.isArray(saved.response.progress_events)?saved.response.progress_events:[])onEvent?.(event);return saved.response;}
       if(saved.status!=="accepted")break;
@@ -426,8 +515,9 @@ async function recoverNativeRequest(requestId,onEvent){
     code:"execution_outcome_uncertain",retryable:false});
 }
 
-async function streamNativeRequest(body,requestId,onEvent){
+async function streamNativeRequest(body,requestId,onEvent,session){
   try{
+    if(state.session!==session)throw Error("Session changed before execution.");
     const csrf=sessionCsrf();
     if(!csrf)throw new ApiError("Sign in again.",{status:401});
     const response=await fetch("/dz/v2/personal/chat/stream",{
@@ -438,10 +528,10 @@ async function streamNativeRequest(body,requestId,onEvent){
     if(!response.ok){
       const payload=await response.json();
       if([400,401,403,404,422,429].includes(response.status))throw errorDetail(payload,response.status);
-      return await recoverNativeRequest(requestId,onEvent);
+      return await recoverNativeRequest(requestId,onEvent,session);
     }
     if(!response.body||!response.headers.get("content-type")?.includes("text/event-stream"))
-      return await recoverNativeRequest(requestId,onEvent);
+      return await recoverNativeRequest(requestId,onEvent,session);
     const reader=response.body.getReader(),decoder=new TextDecoder();
     let buffer="";
     try{
@@ -457,7 +547,7 @@ async function streamNativeRequest(body,requestId,onEvent){
           if(!line)continue;
           const event=JSON.parse(line.slice(6));
           if(event.type==="done"&&event.response)return event.response;
-          if(event.type==="error")return await recoverNativeRequest(requestId,onEvent);
+          if(event.type==="error")return await recoverNativeRequest(requestId,onEvent,session);
           onEvent?.(event);
         }
       }
@@ -466,30 +556,32 @@ async function streamNativeRequest(body,requestId,onEvent){
     if(error instanceof ApiError&&[400,401,403,404,422,429].includes(error.status))throw error;
     if(error instanceof ApiError&&error.code==="execution_outcome_uncertain")throw error;
   }
-  return await recoverNativeRequest(requestId,onEvent);
+  return await recoverNativeRequest(requestId,onEvent,session);
 }
 
-async function submitViaClientAdapter(message,requestId,{files=[],allowComputer=false,allowMedia=false,allowDurable=false,onEvent}={}){
-  const body={message};
-  if(state.conversationId)body.conversation_id=state.conversationId;
+async function submitViaClientAdapter(message,requestId,{files=[],allowComputer=false,allowMedia=false,allowDurable=false,onEvent,session,conversationId}={}){
+  const body={message},capabilities=state.nativeCapabilities;
+  if(state.session!==session)throw Error("Session changed before execution.");
+  if(conversationId)body.conversation_id=conversationId;
   if(state.firstParty){
     if(state.selectedMcpConnections.length)body.mcp_connection_ids=[...state.selectedMcpConnections];
-    if(state.nativeCapabilities.request_ledger_enabled)body.request_id=requestId;
-    if(body.request_id&&state.nativeCapabilities.agent_stream_enabled&&state.nativeCapabilities.automatic_tools_enabled===true)body.automatic_tools=true;
-    if(files.length)body.attachment_ids=await uploadAgentFiles(files);
+    if(capabilities.request_ledger_enabled)body.request_id=requestId;
+    if(body.request_id&&capabilities.agent_stream_enabled&&capabilities.automatic_tools_enabled===true)body.automatic_tools=true;
+    if(files.length)body.attachment_ids=await uploadAgentFiles(files,session);
+    if(state.session!==session)throw Error("Session changed before execution.");
     if(allowComputer){
-      if(!state.nativeCapabilities.computer_enabled||!body.request_id||!state.nativeCapabilities.agent_stream_enabled)
+      if(!capabilities.computer_enabled||!body.request_id||!capabilities.agent_stream_enabled)
         throw new ApiError("Isolated computer execution unavailable.",{status:503});
       body.allow_computer=true;
     }
-    if(allowMedia){if(!body.request_id||!state.nativeCapabilities.media_enabled)throw new ApiError("Media execution unavailable",{status:503});body.allow_media=true;}
-    if(allowDurable){if(!body.request_id||!state.nativeCapabilities.durable_workflows_enabled)throw new ApiError("Durable workflows unavailable",{status:503});body.allow_durable=true;}
-    if(body.request_id&&state.nativeCapabilities.agent_stream_enabled)
-      return await streamNativeRequest(body,requestId,onEvent);
+    if(allowMedia){if(!body.request_id||!capabilities.media_enabled)throw new ApiError("Media execution unavailable",{status:503});body.allow_media=true;}
+    if(allowDurable){if(!body.request_id||!capabilities.durable_workflows_enabled)throw new ApiError("Durable workflows unavailable",{status:503});body.allow_durable=true;}
+    if(body.request_id&&capabilities.agent_stream_enabled)
+      return await streamNativeRequest(body,requestId,onEvent,session);
     try{return await api("/dz/v2/personal/chat",{method:"POST",body});}
     catch(error){
       if(body.request_id&&(error.status===0||error.status===409||error.status>=500))
-        return await recoverNativeRequest(requestId,onEvent);
+        return await recoverNativeRequest(requestId,onEvent,session);
       throw error;
     }
   }
@@ -504,25 +596,31 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
   const allowMedia=Boolean(!automatic&&state.firstParty&&fromComposer&&state.consent.media&&state.nativeCapabilities.media_enabled===true);
   const allowDurable=Boolean(state.firstParty&&fromComposer&&state.consent.durable&&state.nativeCapabilities.durable_workflows_enabled===true&&(!automatic||state.nativeCapabilities.automatic_workflow_selection!==true));
   const clean = String(message || "").trim() || (selectedFiles.length?"Inspect the attached files.":"");
-  if (!clean || state.sending) { if (companion) throw Error("Personal agent is busy"); return; }
+  if(!clean)return;
+  const allowNavigation=state.firstParty&&!companion&&!voiceTurn;
+  if(state.sending||state.recoveryLocked||state.runLimitReached||legacyBusy||(!allowNavigation&&liveRuns().length)||(!parallelAvailable()&&liveRuns().length)){
+    if(companion)throw Error("Personal agent is busy");
+    showToast(state.recoveryLocked?"Check the unresolved request before sending again.":"This conversation or the concurrent request limit is busy.");return;
+  }
   if (!state.session) { showAuth(); if (companion) throw Error("Sign in first"); return; }
 
   if (state.firstParty && state.session.nativeChatEnabled === false) {
     showToast("Signed in, but native chat is not enabled yet.", 5000);
     return;
   }
-  discardRun();
   const requestSession=state.session;
   const requestConversation=state.conversationId;
-  const allowNavigation=state.firstParty&&!companion&&!voiceTurn;
+  const requestConsent={...state.consent};
+  const requestScope=draftScope;
   if(allowNavigation)patchWorkspace({selectionVersion:state.selectionVersion+1});
+  else legacyBusy=true;
   patchWorkspace({sending:true});
   
   // The accepted prompt now lives in the conversation, not in the editor.
   // Clear synchronously before awaiting the agent, and preserve unrelated drafts
   // when the request came from a suggestion or voice rather than the composer.
   if (fromComposer) {
-    setWorkspaceDraft("");
+    setWorkspaceDraft("");patchWorkspace({agentFiles:[]});clearCapabilityConsent();drafts.delete(requestScope);
     autoSizeInput();
     if (window.matchMedia("(max-width: 820px)").matches) messageInput.blur();
   }
@@ -533,24 +631,29 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
   if(state.firstParty&&state.nativeCapabilities.request_ledger_enabled===true)trackExecution(requestId);
   const progress=createExecutionProgress(clean);
   pending.update({progress});
-  const run=allowNavigation?{session:requestSession,conversationId:requestConversation,viewVersion:state.selectionVersion,transcript:retainTranscript(),finished:false}:null;
-  if(run){activeRun=run;syncRunIndicator();}
+  const title=state.conversations.find(item=>item.id===requestConversation)?.title||clean.slice(0,80);
+  const run=allowNavigation?{id:requestId,session:requestSession,conversationId:requestConversation,scope:requestScope,title,viewVersion:state.selectionVersion,transcript:retainTranscript(),finished:false}:null;
+  if(run)runs.set(run.id,run);else legacyRequestId=requestId;
+  syncRunIndicator();
   const ownsView=()=>state.session===requestSession&&(!run||viewingRun(run));
 
   syncComposerAction();
 
   try {
     let preview="";
-    const result = voiceTurn ? await api("/dz/v2/personal/voice/"+encodeURIComponent(voiceTurn.sessionId)+"/turn",{method:"POST",body:{event_id:voiceTurn.eventId,transcript:clean}}) : await submitViaClientAdapter(clean, requestId,{files:selectedFiles,allowComputer,allowMedia,allowDurable,onEvent:event=>{
+    const result = voiceTurn ? await api("/dz/v2/personal/voice/"+encodeURIComponent(voiceTurn.sessionId)+"/turn",{method:"POST",body:{event_id:voiceTurn.eventId,transcript:clean}}) : await submitViaClientAdapter(clean, requestId,{files:selectedFiles,allowComputer,allowMedia,allowDurable,session:requestSession,conversationId:requestConversation,onEvent:event=>{
       if(state.session!==requestSession)return;
+      if(event.type==="request_identity"&&event.request_id===requestId){bindRunConversation(run,event.conversation_id);return;}
       progress.event(event);
       if(event.type==="reset"){preview="";pending.update({content:""});}
       if(event.type==="delta"&&typeof event.text==="string"){preview=(preview+event.text).slice(0,16000);pending.update({content:preview});}
       if(event.type==="phase"&&!preview&&typeof event.message==="string")pending.update({content:event.message.slice(0,300)});
     }});
     if(state.session!==requestSession)return;
-    if(fromComposer&&ownsView()){patchWorkspace({agentFiles:[]});clearCapabilityConsent();}
-    if(result.conversation_id){if(run)run.conversationId=String(result.conversation_id);if(ownsView())patchWorkspace({conversationId:String(result.conversation_id)});}
+    if(result.conversation_id){
+      if(run)bindRunConversation(run,String(result.conversation_id));
+      else if(ownsView())patchWorkspace({conversationId:String(result.conversation_id)});
+    }
     const blocker = result.error_code ? String(result.error_code) : "";
     const text = runtimeMessage(result);
     progress.finish(result);
@@ -578,12 +681,12 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
     pending.update({pending:false,error:true});
     // The draft is recoverable on an ordinary failure, but never restore an
     // uncertain-delivery request where pressing Send could duplicate an action.
-    if (fromComposer && ownsView() && !(error instanceof ApiError && error.code === "execution_outcome_uncertain")) {
-      setWorkspaceDraft(clean);
-      autoSizeInput();
+    if(fromComposer&&!(error instanceof ApiError&&error.code==="execution_outcome_uncertain")){
+      if(ownsView()){setWorkspaceDraft(clean);patchWorkspace({agentFiles:selectedFiles,consent:requestConsent});autoSizeInput();}
+      else if(run)drafts.set(run.scope,{draft:clean,agentFiles:selectedFiles,consent:requestConsent});
     }
     if (error instanceof ApiError && error.code === "execution_outcome_uncertain") {
-      if(fromComposer&&ownsView()){patchWorkspace({agentFiles:[]});clearCapabilityConsent();}
+      noteRecovery(requestId,{conversation_id:run?.conversationId||requestConversation,status:"unconfirmed"},requestSession,ownsView()?state.selectionVersion:null);
       const stable = error.details?.rfc822_message_id ? ` Stable message identity: ${error.details.rfc822_message_id}.` : "";
       pending.update({content:`Delivery may already have happened. Do not send again until it is reconciled.${stable}`,recovery:state.firstParty&&state.nativeCapabilities.request_ledger_enabled===true?()=>checkRequestRecovery(requestId):null});
     } else if (error instanceof ApiError && error.status === 401) {
@@ -597,11 +700,11 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
   } finally {
     if(state.session===requestSession){
       const stillViewing=ownsView();
-      patchWorkspace({sending:false});
-      if(run&&activeRun===run){
+      if(run&&runs.get(run.id)===run){
         run.finished=true;
-        if(stillViewing)discardRun();else{syncRunIndicator();showToast("Your previous request returned. Open it to view the recorded outcome.");}
-      }
+        if(stillViewing)discardRun(run);else{syncRunIndicator();showToast("Another request returned. Open its conversation to view the recorded outcome.");}
+      }else if(!run){legacyBusy=false;legacyRequestId=null;syncRunIndicator();}
+      else syncRunIndicator();
       autoSizeInput();
       if(stillViewing){
         if(!companion&&!window.matchMedia("(max-width: 820px)").matches)messageInput.focus();
@@ -612,7 +715,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
 }
 window.dragonzpyderDelegatePersonalTask = (request) => sendMessage(request, { companion: true });
 window.dragonzpyderNativeVoiceStart=async(sessionId,sdp)=>{
-  if(!state.firstParty||!state.session||state.archiveSelected||state.sending||state.nativeCapabilities.voice_agent_enabled!==true)
+  if(!state.firstParty||!state.session||state.archiveSelected||state.sending||liveRuns().length||state.nativeCapabilities.voice_agent_enabled!==true)
     throw Error("Native voice agent unavailable.");
   return api("/dz/v2/personal/voice/start",{method:"POST",body:{
     session_id:sessionId,sdp,agent_mode:true,
@@ -812,7 +915,7 @@ function syncComposerAction(){
 window.dragonzpyderComposerSync = syncComposerAction;
 // UI visibility is advisory; native API independently verifies owner, CSRF,
 // provider allowance and feature gate. Keyboard shortcuts use the same check.
-window.dragonzpyderVoiceContext = () => ({native:state.firstParty,openrouterVoice:state.nativeCapabilities.openrouter_voice_enabled===true,modularVoice:state.nativeCapabilities.modular_voice_enabled===true,agentMode:state.nativeCapabilities.voice_agent_enabled===true,conversationId:state.conversationId||null,mcpConnectionIds:[...state.selectedMcpConnections],available:Boolean(state.session)&&!state.archiveSelected&&(!state.firstParty||state.session.voiceEnabled===true)&&!state.sending&&!window.dragonzpyderMesh?.isBusy?.()});
+window.dragonzpyderVoiceContext = () => ({native:state.firstParty,openrouterVoice:state.nativeCapabilities.openrouter_voice_enabled===true,modularVoice:state.nativeCapabilities.modular_voice_enabled===true,agentMode:state.nativeCapabilities.voice_agent_enabled===true,conversationId:state.conversationId||null,mcpConnectionIds:[...state.selectedMcpConnections],available:Boolean(state.session)&&!state.archiveSelected&&(!state.firstParty||state.session.voiceEnabled===true)&&!state.sending&&!liveRuns().length&&!window.dragonzpyderMesh?.isBusy?.()});
 listen(window,"dragonzpyder:mcp-selection", (event) => {
   const ids = event.detail?.ids;
   patchWorkspace({selectedMcpConnections:Array.isArray(ids)?[...new Set(ids.filter(id=>typeof id==="string"&&/^c[a-f0-9]{30}$/.test(id)))].slice(0,10):[]});
@@ -825,12 +928,12 @@ function autoSizeInput() {
 }
 
 function submitDraft(){
-  if(state.archiveSelected||state.sending||state.meshBusy)return;
+  if(state.archiveSelected||state.sending||state.meshBusy||state.recoveryLocked||state.runLimitReached)return;
   if(window.dragonzpyderMesh?.isActive())return window.dragonzpyderMesh.submit(state.draft);
   return sendMessage(state.draft,{fromComposer:true});
 }
 function usePrompt(prompt){
-  if(state.archiveSelected||state.sending||state.meshBusy)return;
+  if(state.archiveSelected||state.sending||state.meshBusy||state.recoveryLocked||state.runLimitReached)return;
   if(window.dragonzpyderMesh?.isActive()){setWorkspaceDraft(prompt);messageInput.focus();}
   else void sendMessage(prompt);
 }
@@ -841,12 +944,12 @@ listen(window,"online", () => {
 });
 listen(window,"offline", () => setRuntimeStatus("error", "Offline"));
 
-patchWorkspace({jumpLatest:()=>scrollToBottom(true),openConversation,removeAttachment,newChat:clearConversationSelection,returnToRunning,openApprovals,approve:approveAction,reject:rejectAction,logout,submitDraft,prompt:usePrompt,stopRequest:()=>{if(state.sending)void inspectHarnessRequest(true);}});
+patchWorkspace({jumpLatest:()=>scrollToBottom(true),openConversation,removeAttachment,newChat:clearConversationSelection,returnToRunning,openRecoveredRequest,openApprovals,approve:approveAction,reject:rejectAction,logout,submitDraft,prompt:usePrompt,stopRequest:()=>{if(state.sending)void inspectHarnessRequest(true);}});
 autoSizeInput();
 void bootstrapAuth();
 
 listen(window,"dragonzpyder:mesh-disabled",()=>{ if(state.conversationId)openConversation(state.conversationId, { archived: state.archiveSelected });else showEmptyState(); });
 
-activeController=()=>{discardRun();lifetime.abort();resizeObserver?.disconnect();clearInterval(workflowWatchTimer);clearTimeout(showToast.timer);activeController=null;};
+activeController=()=>{discardAllRuns();lifetime.abort();resizeObserver?.disconnect();clearInterval(workflowWatchTimer);clearTimeout(showToast.timer);activeController=null;};
 return activeController;
 }

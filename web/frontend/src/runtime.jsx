@@ -70,7 +70,7 @@ const initialWorkspace=Object.freeze({
   session:null,profile:null,firstParty:false,routingResolved:false,
   selectedMcpConnections:[],nativeCapabilities:{},agentFiles:[],
   conversationId:null,archiveSelected:false,selectionVersion:0,
-  conversations:[],historyState:"loading",approvals:[],sending:false,lastRequestId:null,
+  conversations:[],historyState:"loading",approvals:[],sending:false,lastRequestId:null,runningRequests:[],recoveredRequests:[],activeRunCount:0,runLimitReached:false,recoveryLocked:false,
   runtime:{mode:null,text:"Checking runtime…"},authError:"",toast:"",
   draft:"",consent:{computer:false,media:false,durable:false},
   meshBusy:false,meshAttachments:false,approvalOpen:false,approvalBusy:null,

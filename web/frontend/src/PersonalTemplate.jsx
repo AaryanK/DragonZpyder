@@ -173,6 +173,7 @@ export function PersonalTemplate() {
   React.useEffect(()=>{if(state.authError)document.getElementById("retry-session")?.focus();},[state.authError]);
   const avatar=state.profile?.avatarAvailable===true&&!avatarFailed;
   const busy=state.sending||state.meshBusy;
+  const canSubmit=!state.runLimitReached&&!state.recoveryLocked;
   const unavailable=state.firstParty&&state.session?.nativeChatEnabled===false;
   const voiceAvailable=Boolean(state.session)&&(!state.firstParty||state.session.voiceEnabled===true)&&!state.archiveSelected;
   const ledger=Boolean(state.firstParty&&state.session&&state.nativeCapabilities.request_ledger_enabled===true&&state.lastRequestId);
@@ -208,7 +209,8 @@ export function PersonalTemplate() {
         <PersonalMemoryPanel />
       </div>
       <div className="sidebar-label">Chats</div>
-      {state.runningRequest&&<button type="button" className="dz-running-chat-link" onClick={()=>state.returnToRunning?.()}><span aria-hidden="true" className="dz-running-chat-dot"/> {state.runningRequest.finished?"Previous request":"Running conversation"}</button>}
+      {state.runningRequests.map(run=><button key={run.id} type="button" className="dz-running-chat-link" data-finished={run.finished} aria-label={(run.finished?"Previous request":"Running conversation")+(state.runningRequests.length>1?": "+run.title:"")} onClick={()=>state.returnToRunning?.(run.id)}><span aria-hidden="true" className="dz-running-chat-dot"/><span><strong>{run.finished?"Previous request":"Running"}</strong><small>{run.title}</small></span></button>)}
+      {state.recoveredRequests.map(item=><button key={item.id} type="button" className="dz-running-chat-link" onClick={()=>state.openRecoveredRequest?.(item.id)}><span aria-hidden="true" className="dz-recovery-dot"/>{item.title}</button>)}
       <ConversationList/>
       <div className="sidebar-spacer"></div>
       <WorkspaceHub />
@@ -240,13 +242,13 @@ export function PersonalTemplate() {
       </main>
       <button type="button" id="dz-jump-latest" className="dz-jump-latest" aria-label="Jump to latest message" onClick={()=>state.jumpLatest?.()} hidden={!state.showJumpLatest}><span aria-hidden="true">↓</span> Latest messages</button>
       <footer className="composer-wrap">
-        {state.sending&&state.runningRequest&&!state.runningRequest.viewing&&<p className="dz-background-run-note" role="status">Another conversation is running. You can browse chats and prepare a draft; sending is available after it finishes.</p>}
+        {state.activeRunCount>0&&!state.sending&&<p className="dz-background-run-note" role="status">{state.activeRunCount} other {state.activeRunCount===1?"conversation is":"conversations are"} running. {state.runLimitReached?"Concurrent request limit reached.":"You can start an independent request here."}</p>}{state.recoveryLocked&&<p className="dz-background-run-note" role="status">Check the unresolved request before sending again.</p>}
         <div id="dz-runtime-notice" role="status" className="dz-runtime-notice" hidden={state.session?.nativeChatEnabled!==false}>Chat is currently unavailable. You are signed in; you can edit your draft, but sending is disabled.</div>
         <span id="dictation-feedback" className="dictation-feedback" role="status" aria-live="polite" hidden></span>
         <form className="composer unified-composer" id="composer" aria-label="Chat message composer" onSubmit={e=>{e.preventDefault();state.submitDraft?.();}}>
           <NativeAttachmentChips/><div id="mesh-attachments" className="mesh-attachments" hidden></div>
           <details id="native-harness-tests" hidden><summary>Engineering tests</summary><a href="/tests">Open test suite</a><p id="native-harness-result" role="status">{state.requestStatus||""}</p></details>
-          <textarea id="message-input" rows="2" maxLength="12000" value={state.draft} onChange={e=>setWorkspaceDraft(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();state.submitDraft?.();}}} disabled={state.archiveSelected||state.meshBusy||(state.sending&&(!state.runningRequest||state.runningRequest.viewing))} placeholder={state.archiveSelected?"Archived history · start a new chat to continue":"Message DragonZpyder…"} aria-label="Message DragonZpyder"></textarea>
+          <textarea id="message-input" rows="2" maxLength="12000" value={state.draft} onChange={e=>setWorkspaceDraft(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();state.submitDraft?.();}}} disabled={state.archiveSelected||busy} placeholder={state.archiveSelected?"Archived history · start a new chat to continue":"Message DragonZpyder…"} aria-label="Message DragonZpyder"></textarea>
           <div className="composer-toolbar">
             <div className="composer-left">
               <QuickAddMenu camera={<CameraAttachment />} />
@@ -267,8 +269,8 @@ export function PersonalTemplate() {
               <button className="dictation-button" id="dictation-toggle" type="button" title="Dictate into message" aria-label="Start dictation" aria-pressed="false">
                 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"></rect><path d="M5 10a7 7 0 0 0 14 0M12 17v5m-4 0h8"></path></svg>
               </button>
-              <button className="companion-launch composer-voice" id="companion-open" type="button" hidden={!voiceAvailable} disabled={!voiceAvailable||busy} aria-haspopup="dialog" aria-controls="companion-panel" aria-expanded="false" aria-label="Start live AI voice conversation" title="Start a realtime two-way voice conversation"><span className="live-voice-bars" aria-hidden="true"><i></i><i></i><i></i></span><span>Live voice</span></button>
-              <button className="send-button" id="dz-stop-request" type="button" aria-label="Stop running request" title="Stop running request" onClick={()=>state.stopRequest?.()} hidden={!ledger||!state.sending||(state.runningRequest&&!state.runningRequest.viewing)} disabled={!ledger||!state.sending||(state.runningRequest&&!state.runningRequest.viewing)}><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg></button><button className="send-button" id="send-button" type="submit" aria-label="Send message" hidden={state.archiveSelected||!pending||(state.sending&&ledger)} disabled={state.archiveSelected||busy||unavailable}><UiIcon name="send"/></button>
+              <button className="companion-launch composer-voice" id="companion-open" type="button" hidden={!voiceAvailable} disabled={!voiceAvailable||busy||state.activeRunCount>0} aria-haspopup="dialog" aria-controls="companion-panel" aria-expanded="false" aria-label="Start live AI voice conversation" title="Start a realtime two-way voice conversation"><span className="live-voice-bars" aria-hidden="true"><i></i><i></i><i></i></span><span>Live voice</span></button>
+              <button className="send-button" id="dz-stop-request" type="button" aria-label="Stop running request" title="Stop running request" onClick={()=>state.stopRequest?.()} hidden={!ledger||!state.sending} disabled={!ledger||!state.sending}><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg></button><button className="send-button" id="send-button" type="submit" aria-label="Send message" hidden={state.archiveSelected||!pending||(state.sending&&ledger)} disabled={state.archiveSelected||busy||unavailable||!canSubmit}><UiIcon name="send"/></button>
             </div>
           </div>
         </form>
@@ -361,7 +363,7 @@ function ConversationList(){
     {empty&&<p className="conversation-empty" role="status">{empty}</p>}
     {filtered.map((item,i)=><React.Fragment key={(item.archived?"archive:":"native:")+item.id}>
       {(i===0||group(filtered[i-1])!==group(item))&&<div className="dz-conversation-group">{group(item)}</div>}
-      <button type="button" className={"conversation-button"+(item.id===data.selected&&Boolean(item.archived)===data.archived?" active":"")} aria-current={item.id===data.selected&&Boolean(item.archived)===data.archived?"page":undefined} title={(item.archived?"Archive · ":"")+(item.title||"Conversation")} onClick={()=>data.open?.(item.id,{archived:Boolean(item.archived)})}>{item.archived?"Archive · ":""}{item.title||"Conversation"}</button>
+      <button type="button" className={"conversation-button"+(item.id===data.selected&&Boolean(item.archived)===data.archived?" active":"")} aria-current={item.id===data.selected&&Boolean(item.archived)===data.archived?"page":undefined} title={(item.archived?"Archive · ":"")+(item.title||"Conversation")} onClick={()=>data.open?.(item.id,{archived:Boolean(item.archived)})}>{item.archived?"Archive · ":""}{item.title||"Conversation"}{!item.archived&&state.runningRequests.some(run=>run.conversationId===item.id&&!run.finished)&&<span aria-hidden="true" className="dz-running-chat-dot dz-conversation-running-dot"/>}</button>
     </React.Fragment>)}
   </nav>;
 }

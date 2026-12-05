@@ -1,5 +1,17 @@
 # Codebase change records
 
+## 2026-12-04 — Bounded concurrent native conversation requests (candidate)
+
+- `web/frontend/src/workspace-controller.js`: replace singleton active native request with a request-ID registry, per-view sending and cancellation state, bounded concurrent submission, session fences, per-conversation in-memory drafts, multi-ID ledger recovery and non-hijacking history refresh.
+- `web/frontend/src/PersonalTemplate.jsx`: show independent running and unresolved request navigation with correct composer and stop controls, while keeping voice execution fenced during background text requests.
+- `web/frontend/src/runtime.jsx`: initialize explicit request registry projection, recovery lock and concurrency limit state in the anonymous workspace snapshot.
+- `web/frontend/src/design-tokens.css`: render compact named background request entries and conversation running indicators.
+- `web/frontend/tests/native-routing.spec.js`: hold two independent streams open, verify distinct IDs and selected-request cancellation, and assert isolated final answers.
+- `api/agent_platform/first_party_chat.py`: emit owner-scoped request/conversation identity after ledger acceptance so new conversations can be associated before completion; no changes to the existing per-conversation advisory lock or provider quotas.
+
+Browser-local maximum three simultaneous first-party text requests with ledger-backed streaming; same-conversation and voice/legacy execution stay serialized. Reload recovery does not resubmit or claim execution completion. Source candidate pending tests.
+
+
 ## 2026-12-04 — Browser-native binary artifact previews (candidate)
 
 - `web/frontend/src/BinaryArtifactPreview.jsx`: browser-only bounded ZIP central-directory and XML readback, CRC and expansion checks; inert DOCX text/table, XLSX worksheet/cell, PPTX slide-text and ZIP inventory views; single-page PDF canvas rendering with scripting and annotations disabled.

@@ -711,3 +711,47 @@ test("binary Word, workbook, and PDF previews open actual owner-scoped files",as
   await dialog.getByRole("button",{name:"Close preview"}).click();
   await open("binary.pdf");await expect(dialog.getByLabel("PDF page 1",{exact:true})).toBeVisible({timeout:20000});
 });
+
+test("two independent native chats can execute concurrently with isolated results",async({page})=>{
+  const a="00000000-0000-4000-8000-000000000101",b="00000000-0000-4000-8000-000000000102";
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,agent_stream_enabled:true,automatic_tools_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Parallel test"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:a,title:"First chat"},{id:b,title:"Second chat"}]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  for(const [id,title] of [[a,"History A"],[b,"History B"]])await page.route("**/dz/v2/personal/conversations/"+id+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:title}]}}));
+  const releases={},ids={};
+  const gates=Object.fromEntries([a,b].map(id=>[id,new Promise(resolve=>releases[id]=resolve)]));
+  await page.route("**/dz/v2/personal/chat/stream",async r=>{
+    const body=r.request().postDataJSON();ids[body.conversation_id]=body.request_id;
+    await gates[body.conversation_id];
+    await r.fulfill({contentType:"text/event-stream",body:"data: "+JSON.stringify({type:"done",response:{conversation_id:body.conversation_id,message:body.conversation_id===a?"Answer A":"Answer B",status:"completed"}})+"\n\n"});
+  });
+  let cancelled=null;
+  await page.route("**/dz/v2/personal/requests/*/cancel",r=>{cancelled=new URL(r.request().url()).pathname.split("/").at(-2);return r.fulfill({json:{status:"accepted",cancel_requested:true}});});
+  await page.goto("/app");
+  const send=async(title,history,question)=>{
+    await page.getByRole("button",{name:title,exact:true}).click();
+    await expect(page.getByText(history,{exact:true})).toBeVisible();
+    await page.locator("#message-input").fill(question);
+    await page.locator("#composer").evaluate(form=>form.requestSubmit());
+  };
+  try{
+    await send("First chat","History A","Task A");await expect.poll(()=>Boolean(ids[a])).toBe(true);
+    await send("Second chat","History B","Task B");await expect.poll(()=>Boolean(ids[b])).toBe(true);
+    expect(ids[a]).not.toBe(ids[b]);
+    await expect.poll(()=>page.evaluate(()=>JSON.parse(sessionStorage.getItem("dz-v3-active-request")).length)).toBe(2);
+    await page.getByRole("button",{name:"Stop running request"}).click();
+    await expect.poll(()=>cancelled).toBe(ids[b]);
+    releases[a]();
+    await expect(page.getByRole("button",{name:"Previous request: First chat"})).toBeVisible();
+    await expect(page.getByText("Answer A",{exact:true})).toHaveCount(0);
+    releases[b]();
+    await expect(page.getByText("Answer B",{exact:true})).toBeVisible();
+    await page.getByRole("button",{name:"Previous request",exact:true}).click();
+    await expect(page.getByText("Answer A",{exact:true})).toBeVisible();
+    await expect(page.getByText("Answer B",{exact:true})).toHaveCount(0);
+  }finally{releases[a]();releases[b]();}
+});

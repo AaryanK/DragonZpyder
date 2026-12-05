@@ -90,3 +90,10 @@ html[data-workspace-theme="light"]{--dz-shell-bg:#f7f5f2;--dz-shell-surface:#fff
 .dz-original-preview{margin-top:12px;padding:12px;border:1px solid var(--dz-shell-line);border-radius:10px}
 .dz-original-preview summary{cursor:pointer;font-size:13px}
 .dz-document-preview select{min-width:0;max-width:100%;background:var(--dz-shell-surface);color:var(--dz-shell-text);border:1px solid var(--dz-shell-line);padding:8px;border-radius:8px}
+
+.dz-running-chat-link>span:last-child{min-width:0;display:grid;gap:2px;text-align:left}
+.dz-running-chat-link strong{font-size:12px;font-weight:650}
+.dz-running-chat-link small{font-size:11px;color:var(--dz-shell-muted);white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.dz-running-chat-link[data-finished="true"] .dz-running-chat-dot{background:var(--dz-shell-muted)}
+.dz-recovery-dot{width:8px;height:8px;border-radius:50%;background:#d86c64;flex:none}
+.dz-conversation-running-dot{display:inline-block;margin-inline-start:6px;vertical-align:middle}
