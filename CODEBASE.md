@@ -4,6 +4,10 @@
 
 Baseline: [develop at d38aa819af86](https://github.com/AaryanK/DragonZpyder/tree/d38aa819af869c3b4f5d979939441b711324d3e5).
 
+## Workflow engine: model-facing capability guide
+
+See [the workflow capability and execution guide](docs/codebase/IMPLEMENTATION.md#model-led-workflow-capability-guide) for the concise model contract, current execution modes and limitations, source links, examples, and the review-branch separation of model-led selection from backend execution authorization. The runtime guide and selector in [harness.py](api/agent_platform/harness.py) reveal authorized candidate schemas on demand; they are not scheduling grants. [First-party chat](api/agent_platform/first_party_chat.py) handles exact proposal confirmation, while the existing engine admits budgets at registration.
+
 ## Latest engineering findings
 
 See [2026-12-03 findings and capability-layer roadmap](docs/codebase/LATEST_FINDINGS.md) for the current test evidence, blockers and prioritized next work. This is an assessment, not a new architecture contract.

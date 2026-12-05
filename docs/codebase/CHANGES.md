@@ -1,5 +1,17 @@
 # Codebase change records
 
+## 2026-12-05 — Model-selected capabilities and workflow admission
+
+- `api/agent_platform/harness.py`: compact workflow summary, detailed `describe_workflow_engine`, and `select_capabilities` for first-party text root runs. Per-run middleware reveals model-chosen authorized families or individual schemas, intersecting current tool bindings; no permission widening, no cross-run selection, no changes to worker/voice/specialist grants.
+- `api/agent_platform/first_party_chat.py`: construct workflow candidates independently of natural-language regex and legacy allow_durable flag; ordinary automatic chat no longer reserves a workflow parent budget before the model chooses a tool. Existing patterns retained only for compatibility direct-dispatch consent. Persist bounded validated proposals in the existing owner-scoped completed chat request ledger; exact current-user confirmation, conversation/expiry/digest/live authority checks, original request identity and canonical receipt reporting. Scope/identity cannot be model-supplied on confirmation. No new scheduler or database table.
+- `api/agent_platform/native_workflows.py`: finite tool can prepare an inert proposal when direct dispatch is not authorized; no snapshot or dispatch before approval. Preserve old explicitly scoped callers; optional future computer scope only from trusted binding and approval. Require exact cancellation command for first-party candidate. Reserve parent budget at registration after validated plan; budget rejection before Hatchet dispatch persists blocked state.
+- `api/agent_platform/hatchet_cron.py`: ready bounded cron tool remains a candidate without matching phrase grant; matching explicit consent can register directly, otherwise prepare an inert exact proposal. Preserve caps, UTC expression envelope and restricted scope.
+- `api/agent_platform/tool_outcomes.py`: classify cron and confirmation uncertainty/approval as native control outcomes.
+- `api/tests/test_harness_v2.py` and `api/tests/test_first_party_request_ledger.py`: regression coverage for catalog, family/exact-name selection, run isolation, missing scheduler, unchanged ledger fingerprint, proposal scope/digest/expiry, exact confirmation syntax, finite and cron proposal paths without budget or dispatch.
+- `docs/codebase/IMPLEMENTATION.md`, `CODEBASE.md`, `api/agent_platform/CODE_MAP.md`: current architecture, capability guide and navigation. No new tracked paths.
+
+Review-branch implementation only. CI/live qualification pending; event integration and end-to-end scheduled execution acceptance not claimed. Do not enable production flags or increase caps.
+
 ## 2026-12-05 — V4 secondary surfaces and unified Google access reconciliation
 
 - `api/agent_platform/first_party_chat.py`: Integrate native V4 secondary surfaces and owner-scoped project organization while preserving existing authorized runtime operations.

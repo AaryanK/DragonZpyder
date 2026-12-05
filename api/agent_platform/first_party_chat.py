@@ -12,7 +12,7 @@ import hashlib
 import json
 import os
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
 import asyncpg
@@ -853,10 +853,92 @@ def _server_automatic_tools(payload: ChatInput, authority=None) -> bool:
 
 
 def _automatic_durable_requested(payload: ChatInput, authority=None) -> bool:
+    """Legacy direct-dispatch consent signal, NOT a tool-discovery gate.
+
+    Model-selected requests not covered here can propose a fixed plan for
+    separate, exact user confirmation. Never authorize from tool output.
+    """
     from .execution_contract import explicit_scheduling_intent
     return bool(_server_automatic_tools(payload, authority)
                 and payload.interaction_modality == "text"
                 and explicit_scheduling_intent(payload.message))
+
+
+
+def _workflow_command(message, action):
+    """Exact structured user action; not a natural-language capability gate."""
+    parts=message.strip().split()
+    if len(parts)!=3 or parts[:2]!=[action,"workflow"]:
+        return None
+    try:
+        ident=UUID(parts[2])
+        return ident if parts[2]==str(ident) else None
+    except (ValueError,TypeError):
+        return None
+
+
+def _make_workflow_draft(kind,plan,cron=None):
+    from . import native_workflows as native
+    native.require_acceptance(plan)
+    native.validate_plan(plan)
+    if plan.workspace_snapshot or plan.origin_artifacts or plan.acceptance_version:
+        raise ValueError("Draft cannot contain server-authored state")
+    if any(phase.required_workspace_paths for phase in plan.phases):
+        raise ValueError("Draft cannot carry a virtual workspace")
+    if kind not in ("finite","cron") or (kind=="cron")!=(cron is not None):
+        raise ValueError("Invalid workflow proposal type")
+    if kind=="cron":
+        from .hatchet_cron import expression_envelope,MAX_RUNS,MAX_DAYS
+        if (set(cron)!={"expression_utc","max_runs","days"}
+                or cron["expression_utc"]!=expression_envelope(cron["expression_utc"])
+                or type(cron["max_runs"]) is not int or type(cron["days"]) is not int
+                or not 1<=cron["max_runs"]<=MAX_RUNS or not 1<=cron["days"]<=MAX_DAYS
+                or plan.start_at is not None or plan.start_after_minutes!=1
+                or plan.attachment_ids or plan.mcp_connection_ids or plan.allow_computer):
+            raise ValueError("Invalid bounded recurring proposal")
+    if plan.start_at is not None and plan.start_at<=datetime.now(timezone.utc)+timedelta(seconds=10):
+        raise ValueError("Requested absolute start has passed")
+    record={"kind":kind,"plan":plan.model_dump(mode="json"),"cron":cron,
+            "expires_at":(datetime.now(timezone.utc)+timedelta(minutes=15)).isoformat()}
+    if len(json.dumps(record,ensure_ascii=False))>10000:
+        raise ValueError("Proposal exceeds review bound")
+    return {**record,"digest":native.plan_digest(record)}
+
+
+def _validate_workflow_draft(record,draft_id,conversation_id):
+    """Only call for a server-written completed request-ledger response."""
+    from . import native_workflows as native
+    if not isinstance(record,dict) or set(record)!={"kind","plan","cron","expires_at","digest"}:
+        raise ValueError("Workflow proposal unavailable")
+    data={k:v for k,v in record.items() if k!="digest"}
+    if record["digest"]!=native.plan_digest(data):
+        raise ValueError("Workflow proposal integrity failure")
+    expiry=datetime.fromisoformat(record["expires_at"])
+    if expiry.tzinfo is None or expiry<=datetime.now(timezone.utc):
+        raise ValueError("Workflow proposal expired")
+    plan=native.WorkflowPlan.model_validate(record["plan"])
+    if plan.request_id!=draft_id or plan.conversation_id!=conversation_id:
+        raise ValueError("Workflow proposal identity mismatch")
+    # Revalidate scope, acceptance and timing against current engine rules.
+    _make_workflow_draft(record["kind"],plan,record["cron"])
+    return plan
+
+
+def _workflow_draft_message(record):
+    plan=record["plan"]
+    scope={"isolated_computer":plan["allow_computer"],
+           "selected_attachment_ids":plan["attachment_ids"],
+           "selected_mcp_connections":plan["mcp_connection_ids"]}
+    trigger=(record["cron"] if record["kind"]=="cron" else
+        ({"start_at":plan["start_at"]} if plan.get("start_at") else
+         {"start_after_confirmation_minutes":plan["start_after_minutes"]}))
+    review={"type":record["kind"],"objective":plan["objective"],"trigger":trigger,
+            "phases":plan["phases"],"scope":scope}
+    return ("Workflow proposal only — nothing has been scheduled. Review the exact plan below. "
+            "Relative timing begins after confirmation. Current workflow limits still apply.\n\n"
+            +json.dumps(review,ensure_ascii=False,separators=(",",":"))
+            +"\n\nTo approve this plan in this conversation, send exactly:\nconfirm workflow "
+            +plan["request_id"]+"\nApproval expires at "+record["expires_at"]+" UTC (offset shown).")
 
 
 async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None, *, authority=None):
@@ -887,8 +969,9 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
         from .media_tools import enabled as media_enabled
         if not media_enabled() or payload.request_id is None:
             raise HTTPException(503,"Authorized media execution unavailable")
-    automatic_durable = _automatic_durable_requested(payload, authority)
-    if payload.allow_durable or automatic_durable:
+    # Explicit legacy client capability requests retain their readiness check.
+    # Automatic model discovery does not fail an ordinary chat on scheduler downtime.
+    if payload.allow_durable:
         from .native_workflows import enabled as workflows_enabled
         if not workflows_enabled() or payload.request_id is None:
             raise HTTPException(503,"Durable workflow scheduling unavailable")
@@ -931,11 +1014,8 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
     # external side effects and result persistence remains uncertain, never
     # automatically replayed. This is not an exactly-once tool guarantee.
     try:
-        # Keep the ledger fingerprint tied to the exact submitted request. The
-        # effective grant is derived only after reservation; the existing
-        # origin-budget, session-authority and plan-admission checks still run.
-        if automatic_durable and not payload.allow_durable:
-            payload = payload.model_copy(update={"allow_durable": True})
+        # Preserve the ledger fingerprint of the exact submitted request.
+        # Model discovery is independent of dispatch consent.
         if authority is not None:
             result = await _execute_chat(payload, request, user, conversation_id, emit, authority=authority)
         else:
@@ -1172,6 +1252,9 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             message += "\n\nSelected attachment metadata (untrusted data): " + json.dumps(attachments,ensure_ascii=False)
         artifact_tools = artifacts.native_tools(_conversation_db,owner=user,allowed_ids=payload.attachment_ids,run_id=artifact_run,quality_receipts=quality_receipts,**({"authorize":authority} if authority else {}))
     automatic = _server_automatic_tools(payload, authority)
+    workflow_eligible=automatic and payload.interaction_modality=="text"
+    workflow_choice={"kind":None,"draft":None,"confirmed_id":None}
+    confirmation_id=_workflow_command(payload.message,"confirm") if workflow_eligible else None
     media_run=None
     from .media_tools import enabled as automatic_media_enabled
     if payload.allow_media or (automatic and automatic_media_enabled()):
@@ -1287,36 +1370,96 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             from .run_telemetry import RunTelemetry
             run_telemetry=RunTelemetry()
             workflow_tools=[]
-            origin_budget=None
-            if payload.allow_durable:
-                from .native_workflows import native_workflow_tools,session_reference,admit_origin,WorkflowBudgetAdmissionDenied
-                session_hash=session_reference(request)
+            from . import native_workflows as native
+            from .execution_contract import explicit_cron_intent, explicit_cron_grant
+            direct_consent=_automatic_durable_requested(payload,authority)
+            recurring_consent=explicit_cron_intent(payload.message) if direct_consent else False
+            # Candidate construction depends on trusted identity/readiness, not
+            # whether an English phrase matches a pattern. No parent budget is
+            # reserved just for discovery or foreground model planning.
+            session_hash=None
+            if workflow_eligible and native.enabled():
                 try:
-                    origin_budget=await admit_origin(owner=user,request_id=payload.request_id,
-                        session_hash=session_hash,http=request.app.state.http)
-                except WorkflowBudgetAdmissionDenied as denied:
-                    raise HTTPException(503,str(denied)) from None
-                except Exception:
-                    raise HTTPException(503,"Durable objective budget unavailable before execution") from None
-                workflow_tools=native_workflow_tools(owner=user,session_hash=session_hash,
-                    conversation_id=conversation_id,request_id=payload.request_id,
-                    attachment_ids=payload.attachment_ids,mcp_connection_ids=payload.mcp_connection_ids,
-                    allow_computer=payload.allow_computer,http=request.app.state.http,origin_budget=origin_budget)
-                from .execution_contract import explicit_cron_intent, explicit_cron_grant
-                if explicit_cron_intent(payload.message):
+                    session_hash=native.session_reference(request)
+                except (PermissionError,ValueError,AttributeError):
+                    # Do not bind unattended capabilities without a verified
+                    # session reference. Ordinary foreground chat can continue.
+                    pass
+            if session_hash is not None:
+                from langchain_core.tools import tool,ToolException
+
+                def claim_workflow(kind):
+                    if workflow_choice["kind"] not in (None,kind):
+                        raise ToolException("One workflow selection per request; inspect or approve the original proposal")
+                    if confirmation_id is not None and workflow_choice["confirmed_id"] is None:
+                        raise ToolException("This turn is an exact approval, not a new proposal")
+                    workflow_choice["kind"]=kind
+
+                async def prepare_workflow_draft(kind,plan,cron=None):
+                    if kind=="finite" and recurring_consent:
+                        raise ToolException("Recurring intent cannot be substituted with a finite workflow")
+                    record=_make_workflow_draft(kind,plan,cron)
+                    if workflow_choice["draft"] is not None:
+                        raise ToolException("A workflow proposal already exists; review it")
+                    workflow_choice["draft"]=record
+                    return {"status":"waiting_for_approval","draft_id":str(payload.request_id),
+                            "kind":kind,"digest":record["digest"],
+                            "message":"Nothing scheduled. Review the exact plan and confirm in the next user turn."}
+
+                if confirmation_id is None:
+                    workflow_tools=native.native_workflow_tools(owner=user,session_hash=session_hash,
+                        conversation_id=conversation_id,request_id=payload.request_id,
+                        attachment_ids=payload.attachment_ids,mcp_connection_ids=payload.mcp_connection_ids,
+                        allow_computer=payload.allow_computer,http=request.app.state.http,
+                        dispatch_allowed=direct_consent and not recurring_consent,
+                        prepare_draft=prepare_workflow_draft,claim=claim_workflow,
+                        cancel_allowed=lambda goal:_workflow_command(payload.message,"cancel")==goal,
+                        draft_computer=computer_run is not None)
                     from .hatchet_cron import ready as cron_ready, tools as cron_tools
-                    # Never silently convert a recurring request into a one-shot workflow.
-                    workflow_tools = cron_tools(owner=user,session_hash=session_hash,conversation_id=conversation_id,
-                        request_id=payload.request_id,grant=explicit_cron_grant(payload.message)) if (cron_ready() and not payload.attachment_ids and not payload.mcp_connection_ids) else []
+                    if cron_ready() and not payload.attachment_ids and not payload.mcp_connection_ids:
+                        workflow_tools.extend(cron_tools(owner=user,session_hash=session_hash,
+                            conversation_id=conversation_id,request_id=payload.request_id,
+                            grant=explicit_cron_grant(payload.message) if recurring_consent else None,
+                            prepare_draft=prepare_workflow_draft,claim=claim_workflow))
+                else:
+                    @tool
+                    async def confirm_workflow()->dict:
+                        """Activate only the exact previously persisted workflow proposal approved by the current authenticated user.
+                        No model-supplied plan or identity is accepted. Call once; never replay uncertain dispatch.
+                        """
+                        if workflow_choice["confirmed_id"] is not None:
+                            raise ToolException("Confirmation already attempted; inspect persisted status")
+                        workflow_choice["confirmed_id"]=confirmation_id
+                        try:
+                            await native.verify_authority(user,session_hash)
+                            async with _conversation_db() as draft_db:
+                                row=await draft_db.fetchrow("""SELECT response,conversation_id FROM dz_first_party_chat_requests
+                                    WHERE owner_id=$1 AND request_id=$2 AND status='completed'""",user,confirmation_id)
+                            if row is None or row["conversation_id"]!=conversation_id:
+                                raise ValueError("Proposal not found in this conversation")
+                            response=native.as_json(row["response"])
+                            record=response.get("workflow_draft")
+                            plan=_validate_workflow_draft(record,confirmation_id,conversation_id)
+                            workflow_choice["kind"]=record["kind"]
+                            if record["kind"]=="cron":
+                                from .hatchet_cron import create
+                                params=record["cron"]
+                                return await create(owner=user,session_hash=session_hash,plan=plan,
+                                    expression=params["expression_utc"],max_runs=params["max_runs"],days=params["days"])
+                            return await native.schedule(owner=user,session_hash=session_hash,plan=plan,
+                                http=request.app.state.http)
+                        except Exception:
+                            raise ToolException("Workflow confirmation rejected or outcome unconfirmed; inspect before retrying") from None
+                    confirm_workflow.handle_tool_error=True
+                    workflow_tools=[confirm_workflow]
             from .decision_routing import gateway_shadow_decision
             decision=None
-            if automatic and not origin_budget:
+            if automatic:
                 decision=await gateway_shadow_decision(request.app.state.http,objective=payload.message,
                     durable=payload.allow_durable,has_attachments=bool(payload.attachment_ids))
             selected_model,routing,route_middleware=routed_model(payload.message,
                 model_factory=model_client,has_tools=bool(tools or computer_run or media_run or workflow_tools or artifact_tools),
-                has_attachments=bool(payload.attachment_ids),durable=payload.allow_durable,
-                parent_job_id=str(origin_budget[0]) if origin_budget else None)
+                has_attachments=bool(payload.attachment_ids),durable=payload.allow_durable)
             memory_tools=[]
             if (authority is None and getattr(request.app.state,"personal_memory_ready",False)
                     and os.getenv("DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED", "1") == "1"):
@@ -1346,7 +1489,6 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 computer_run.disable_warm_reuse()
             agent = build_agent(
                 selected_model, runtime._checkpointer,
-                **({"parent_job_id":str(origin_budget[0])} if origin_budget else {}),
                 **({"memory_tools":memory_tools} if memory_tools else {}),
                 **({"product_tools":product_tools} if product_tools else {}),
                 delegated_tools=tools if tools else None,
@@ -1401,11 +1543,22 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     # establish whether a goal was scheduled. Never echo model assertions in lieu
     # of a receipt. Ordinary chat and workflow inspections remain unchanged.
     cron=None
-    if payload.allow_durable and "schedule_cron_workflow" in (report.get("successful_tools",[])+report.get("failed_tool_names",[])):
+    workflow=None
+    workflow_draft=workflow_choice["draft"]
+    workflow_tool_names=report.get("successful_tools",[])+report.get("failed_tool_names",[])
+    outcome_request_id=workflow_choice["confirmed_id"] or payload.request_id
+    if workflow_draft is not None:
+        report["status"]="incomplete"
+        report["termination_reason"]="workflow_confirmation_required"
+        report["answer"]=_workflow_draft_message(workflow_draft)
+        if emit is not None:
+            emit({"type":"reset"})
+    elif (workflow_choice["kind"]=="cron" or
+            (workflow_choice["kind"] is None and "schedule_cron_workflow" in workflow_tool_names)):
         from .native_workflows import objective_id
         from .hatchet_cron import status as cron_status
         try:
-            cron=await cron_status(user,objective_id(user,payload.request_id))
+            cron=await cron_status(user,objective_id(user,outcome_request_id))
         except Exception:
             cron={"state":"unconfirmed"}
         workflow=None
@@ -1417,11 +1570,11 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             report["answer"]="Cron registration is not confirmed. Inspect persisted status before retrying."
         if emit is not None:
             emit({"type":"reset"})
-    elif payload.allow_durable and "schedule_workflow" in (
-            report.get("successful_tools",[])+report.get("failed_tool_names",[])):
+    elif (workflow_choice["kind"]=="finite" or
+            (workflow_choice["kind"] is None and "schedule_workflow" in workflow_tool_names)):
         from .native_workflows import objective_id,workflow_status
         try:
-            workflow=await workflow_status(user,objective_id(user,payload.request_id))
+            workflow=await workflow_status(user,objective_id(user,outcome_request_id))
         except HTTPException as exc:
             if exc.status_code!=404:
                 state="unconfirmed"
@@ -1437,13 +1590,22 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 report["answer"]+=" Scheduled execution (UTC): "+str(workflow["scheduled_wake_at"])+"."
         else:
             report["status"]="incomplete"
-            report["termination_reason"]="workflow_not_scheduled" if state=="not_scheduled" else "workflow_outcome_unconfirmed"
-            report["answer"]="No workflow was scheduled." if state=="not_scheduled" else "Workflow scheduling or completion is not confirmed. Inspect the persisted state before retrying."
+            report["termination_reason"]="workflow_not_scheduled" if state in ("not_scheduled","blocked") else "workflow_outcome_unconfirmed"
+            if state=="blocked":
+                report["answer"]="Workflow blocked: "+str(workflow.get("blocked_reason") or "reason unavailable")+". No successful completion confirmed."
+            else:
+                report["answer"]="No workflow was scheduled." if state=="not_scheduled" else "Workflow scheduling or completion is not confirmed. Inspect the persisted state before retrying."
         if emit is not None:
             emit({"type":"reset"})
     else:
         workflow=None
-        if payload.allow_durable:
+        if confirmation_id is not None:
+            report["status"]="incomplete"
+            report["termination_reason"]="workflow_confirmation_unconfirmed"
+            report["answer"]="No workflow confirmation receipt was recorded. Inspect the original proposal before retrying."
+            if emit is not None:
+                emit({"type":"reset"})
+        elif _automatic_durable_requested(payload,authority):
             from .execution_contract import explicit_scheduling_intent, explicit_cron_intent, explicit_cron_grant
             if explicit_cron_intent(payload.message):
                 report["status"]="incomplete"
@@ -1453,7 +1615,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 elif payload.attachment_ids or payload.mcp_connection_ids:
                     report["answer"]="Initial cron scope does not include attachments or private connectors. No recurring schedule was created."
                 elif explicit_cron_grant(payload.message) is None:
-                    report["answer"]="No cron was registered. Please restate the recurring request with an explicit UTC cadence, for 1–10 runs over 1–30 days (for example, for 3 runs over 7 days)."
+                    report["answer"]+="\n\nNo cron was registered. The current pilot requires an approved UTC cadence, 1–10 runs and 1–30 days."
                 else:
                     report["answer"]="No persisted cron registration was recorded. No schedule is confirmed."
                 if emit is not None:
@@ -1465,7 +1627,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 report["answer"]=report["answer"]+"\n\nNo workflow scheduling receipt was recorded. No schedule is confirmed."
                 if emit is not None:
                     emit({"type":"reset"})
-    if computer_run is not None and computer_run.failure_code:
+    if computer_run is not None and computer_run.failure_code and workflow_draft is None and not (workflow or cron):
         report["status"]="incomplete"
         report["termination_reason"]="computer_execution_unconfirmed"
         report["answer"]="Native computer execution was blocked or could not be confirmed ("+computer_run.failure_code+"). Any completed output is listed separately; do not treat this as successful execution."
@@ -1474,8 +1636,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     from .execution_contract import (
         explicit_artifact_requirements, artifact_matches, artifact_delivery_evidence, native_structure_evidence,
     )
-    from .execution_contract import explicit_scheduling_intent
-    deferred_request = payload.allow_durable and explicit_scheduling_intent(payload.message)
+    deferred_request = bool(workflow_draft or workflow or cron or confirmation_id or
+                            _automatic_durable_requested(payload,authority))
     # Future deliverables belong to durable phase acceptance, not submission.
     requirements = [] if deferred_request else explicit_artifact_requirements(payload.message)
     verified_outputs = []
@@ -1556,6 +1718,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         "research_evidence": research,
         "workflow":workflow,
         "cron":cron,
+        "workflow_draft":workflow_draft,
         "computer_cleanup_confirmed": computer_run.cleanup_confirmed if computer_run else None,
         "computer_session_reused": getattr(computer_run, 'session_reused', False),
         "computer_session_retained": getattr(computer_run, 'session_retained', False),
