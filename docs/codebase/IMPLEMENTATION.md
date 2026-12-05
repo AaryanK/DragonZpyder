@@ -4,9 +4,6 @@
 
 For ledger-backed first-party chat, capability resolution is server-owned even when `automatic_tools` is omitted. Older non-stream clients receive a server-generated request identity if the ledger is enabled; stable client-generated IDs remain recommended for retries. The original request fingerprint and delegated voice restrictions remain intact. Computer/media configuration and workflow authority, readiness and budgets are checked separately. Explicit recurring intent is recognized, but finite native workflows do not implement subscriptions. Live verification pending.
 
-## Workflow trigger contract groundwork
-
-`workflow_triggers.py` separates due-time calculation from execution: a one-shot instant, an anchored interval or a local daily/weekday/month-day rule yields the next UTC instant strictly after the caller's cursor, with optional exclusive expiry. DST gaps are skipped and folds select the earlier instant once. Occurrence IDs are derived from subscription UUID and normalized UTC due time. No runtime code consumes these contracts yet; persistent subscriptions, authority, dispatch/reconciliation, cron/event/condition triggers and end-user tools remain tracked in #276.
 
 Outage recovery (2026-12-04): signed exact-ID provider absence readback supplements scoped destroy for stale ledger allocations; generic failures and unidentified absent inventory never release holds. Existing Hatchet maintenance leases overdue confirmed dispatches and stale in-flight workflows through the advisory-lock/checkpoint recovery path, not an independent queue. See change records and restart tests; live recovery is not yet verified.
 
