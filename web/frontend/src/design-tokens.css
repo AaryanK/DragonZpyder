@@ -499,3 +499,10 @@ body:has(.v4-settings-shell){background:radial-gradient(ellipse at 16% 0%,color-
 #app-shell.dz-luminous-v4 .v4-generated-form>button{justify-self:start}
 @media(max-width:750px){#app-shell.dz-luminous-v4 .v4-generated-cols-2{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:440px){#app-shell.dz-luminous-v4 .v4-generated-donut{grid-template-columns:minmax(0,1fr)}#app-shell.dz-luminous-v4 .v4-generated-donut svg{max-width:135px;margin:auto}#app-shell.dz-luminous-v4 .v4-generated-field{grid-template-columns:minmax(0,1fr)}#app-shell.dz-luminous-v4 .v4-generated-field output{grid-column:1}}
+
+/* Generated replies stage visible user-editable text; never execute an action. */
+#app-shell.dz-luminous-v4 .v4-generated-reply{display:grid;gap:8px;padding-top:12px;margin-top:3px;border-top:1px solid var(--v4-line)}
+#app-shell.dz-luminous-v4 .v4-generated-reply>button{justify-self:start;max-width:100%;white-space:normal;text-align:left}
+#app-shell.dz-luminous-v4 .v4-generated-choice-group{display:flex;flex-wrap:wrap;gap:8px}
+#app-shell.dz-luminous-v4 .v4-generated-choice-group button{min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere;padding:9px 13px;border:1px solid var(--v4-line);border-radius:10px;background:var(--v4-panel);color:var(--v4-ink);cursor:pointer}
+#app-shell.dz-luminous-v4 .v4-generated-choice-group button[aria-pressed=true]{background:var(--v4-fill);color:var(--v4-accent);border-color:var(--v4-accent)}
