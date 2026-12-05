@@ -10,6 +10,7 @@
 - `apps/sandbox_runner/scope.test.mjs`: Test exact ID and environment binding and fail-closed provider states and errors.
 - `api/tests/test_shared_artifacts_postgres.py`: Exercise persisted allocation recovery using disposable Postgres and scripted provider receipts, including unreleased live/unknown allocations.
 - `api/tests/test_native_workflows_postgres.py`: Exercise exclusive bounded restart leases and future/terminal/cancelled exclusions on disposable Postgres.
+- `api/tests/test_native_harness_extensions.py`: Assert internal periodic maintenance opts into trusted unknown-allocation reconciliation while preserving the existing bounded batch and authorization checks.
 
 CI and live acceptance pending. No production allocations have been released by this source change. No new scheduler, schema, permission expansion, database deletion, or automatic replay.
 
