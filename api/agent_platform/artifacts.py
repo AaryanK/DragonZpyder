@@ -248,13 +248,22 @@ async def delete(db, *, owner, file_id):
             raise HTTPException(409,"Pending artifact must be reconciled before deletion")
         if row["object_key"] is None:
             await db.execute("DELETE FROM dz_agent_artifacts WHERE owner_id=$1 AND id=$2",owner,file_id)
+            from .hatchet_library_events import publish
+            await publish(db,owner=owner,event_type="library.file.deleted",subject=file_id,data={})
             return
         key=_verified_object_key(row,owner,file_id)
         await db.execute("UPDATE dz_agent_artifacts SET storage_state='deleting' WHERE owner_id=$1 AND id=$2",owner,file_id)
     try:
         from .artifact_object_store import configured_store
         await configured_store().delete(key)
-        await db.execute("UPDATE dz_agent_artifacts SET storage_state='deleted' WHERE owner_id=$1 AND id=$2 AND storage_state='deleting'",owner,file_id)
+        from .hatchet_library_events import ready as event_ready,publish
+        if event_ready():
+            async with db.transaction():
+                updated=await db.fetchval("UPDATE dz_agent_artifacts SET storage_state='deleted' WHERE owner_id=$1 AND id=$2 AND storage_state='deleting' RETURNING id",owner,file_id)
+                if updated:
+                    await publish(db,owner=owner,event_type="library.file.deleted",subject=file_id,data={})
+        else:
+            await db.execute("UPDATE dz_agent_artifacts SET storage_state='deleted' WHERE owner_id=$1 AND id=$2 AND storage_state='deleting'",owner,file_id)
     except Exception:
         raise HTTPException(503,"Artifact deletion unconfirmed") from None
 
