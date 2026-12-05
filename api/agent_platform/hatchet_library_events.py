@@ -18,7 +18,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict
 
 from . import native_workflows as native
-from .event_registry import discover, validate_data, validate_filters, matches, EventFilter
+from .event_registry import discover, describe, validate_data, validate_filters, matches, EventFilter
 
 router=APIRouter(tags=["native-events"])
 EVENT_KEY="dragonzpyder.native.event.v1"
@@ -204,6 +204,12 @@ async def create_draft(*,owner,session_hash,plan,event_type,filters,include_even
         async with db.transaction():
             await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1,0))","dz-event-owner:"+owner)
             await native._require_conversation(db,user=owner,conversation_id=plan.conversation_id)
+            if event_type=="external.webhook.received":
+                from .external_event_ingress import validate_source
+                await validate_source(db,owner,filters)
+            elif event_type=="mcp.resource.changed":
+                from .mcp_resource_watches import validate_watch
+                await validate_watch(db,owner,filters)
             existing=await db.fetchrow("SELECT * FROM dz_event_subscriptions WHERE owner_id=$1 AND id=$2",owner,sid)
             if existing:
                 if native.as_json(existing["plan"])!=frozen or existing["event_type"]!=event_type or native.as_json(existing["filters"])!=filters or existing["include_event_file"]!=include_event_file:
@@ -238,6 +244,13 @@ async def confirm(*,owner,session_hash,subscription_id):
     async with native._conversation_db() as db:
         async with db.transaction():
             await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1,0))","dz-event-owner:"+owner)
+            candidate=await db.fetchrow("SELECT * FROM dz_event_subscriptions WHERE id=$1 AND owner_id=$2",subscription_id,owner)
+            if candidate and candidate["event_type"]=="external.webhook.received" and candidate["state"]=="draft":
+                from .external_event_ingress import validate_source
+                await validate_source(db,owner,native.as_json(candidate["filters"]))
+            elif candidate and candidate["event_type"]=="mcp.resource.changed" and candidate["state"]=="draft":
+                from .mcp_resource_watches import validate_watch
+                await validate_watch(db,owner,native.as_json(candidate["filters"]))
             row=await db.fetchrow("""UPDATE dz_event_subscriptions SET state='active',session_hash=$3,
                 activated_at=clock_timestamp(),expires_at=clock_timestamp()+interval '30 days'
                 WHERE id=$1 AND owner_id=$2 AND state='draft' AND expires_at>now() RETURNING *""",
@@ -273,8 +286,32 @@ async def dispatch(event_id,http):
         rid=uuid5(row["id"],"native-event:"+str(event_id))
         goal=native.objective_id(owner,rid)
         async with native._conversation_db() as db:
-            claimed=await db.fetchval("""UPDATE dz_event_subscriptions SET state='claimed',event_id=$2,goal_id=$3
-                WHERE id=$1 AND owner_id=$4 AND state='active' AND expires_at>now() RETURNING id""",row["id"],event_id,goal,owner)
+            claim_sql="""UPDATE dz_event_subscriptions SET state='claimed',event_id=$2,goal_id=$3
+                WHERE id=$1 AND owner_id=$4 AND state='active' AND expires_at>now() RETURNING id"""
+            if event["event_type"]=="external.webhook.received":
+                from .external_event_ingress import validate_source
+                async with db.transaction():
+                    await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1,0))","dz-event-owner:"+owner)
+                    try:
+                        sid=await validate_source(db,owner,native.as_json(row["filters"]))
+                        if sid!=event["subject"] or str(sid)!=data["source_id"]:
+                            continue
+                    except (ValueError,HTTPException):
+                        continue
+                    claimed=await db.fetchval(claim_sql,row["id"],event_id,goal,owner)
+            elif event["event_type"]=="mcp.resource.changed":
+                from .mcp_resource_watches import validate_watch
+                async with db.transaction():
+                    await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1,0))","dz-event-owner:"+owner)
+                    try:
+                        sid=await validate_watch(db,owner,native.as_json(row["filters"]))
+                        if sid!=event["subject"] or str(sid)!=data["watch_id"]:
+                            continue
+                    except (ValueError,HTTPException):
+                        continue
+                    claimed=await db.fetchval(claim_sql,row["id"],event_id,goal,owner)
+            else:
+                claimed=await db.fetchval(claim_sql,row["id"],event_id,goal,owner)
         if claimed is None:
             continue
         try:
@@ -309,10 +346,42 @@ async def wake(payload:EventWake,request:Request):
     return await dispatch(payload.event_id,request.app.state.http)
 
 
+async def discover_owned(owner,query=""):
+    result=discover(query)
+    from .external_event_ingress import ready as source_ready,list_sources
+    if source_ready():
+        try:
+            sources=await list_sources(owner)
+            terms=query.lower().split()[:8]
+            for source in sources:
+                if source["state"]!="active":
+                    continue
+                if not terms or any(t in ("external webhook "+source["event_name"]+" "+source["label"]).lower() for t in terms):
+                    result.append({**describe("external.webhook.received"),
+                        "source_id":source["source_id"],"label":source["label"],
+                        "event_name":source["event_name"],"required_filter":source["required_filter"]})
+        except Exception:
+            log.warning("External event discovery unavailable")
+    from .mcp_resource_watches import ready as watch_ready,list_watches
+    if watch_ready():
+        try:
+            for watch in await list_watches(owner):
+                if watch["state"]!="active":continue
+                terms=query.lower().split()[:8]
+                if not terms or any(t in ("mcp resource changed "+watch["resource_uri"]).lower() for t in terms):
+                    result.append({**describe("mcp.resource.changed"),"watch_id":watch["watch_id"],
+                        "connection_id":watch["connection_id"],"resource_uri":watch["resource_uri"],
+                        "mode":watch["mode"],"required_filter":watch["required_filter"],
+                        "observation_delivery":watch["delivery"]})
+        except Exception:
+            log.warning("MCP watch discovery unavailable")
+    return result
+
+
 @router.get("/v2/personal/events")
 async def list_events(request:Request,query:str=""):
-    await native._owner(request,changing=False)
-    return {"events":discover(query) if ready() else []}
+    owner=await native._owner(request,changing=False)
+    return {"events":await discover_owned(owner,query) if ready() else []}
 
 
 @router.get("/v2/personal/event-subscriptions")
@@ -351,11 +420,12 @@ def tools(*,owner,session_hash,conversation_id,request_id,message,claim=None):
     @tool
     async def discover_events(query:str="")->dict:
         """Discover registered user-scoped events, descriptions and typed filter fields."""
-        return {"events":discover(query)}
+        return {"events":await discover_owned(owner,query)}
 
     @tool
     async def prepare_event_workflow(event_type:str,filters:list[EventFilter],objective:str,phases:list[native.DispatchPhase],include_event_file:bool=False)->dict:
         """Prepare an inert one-shot workflow draft on a discovered event. Use typed filters only.
+        For external.webhook.received or mcp.resource.changed use the exact required equality filter returned by discovery; never invent a source or watch. MCP changes are observed snapshots, not a complete event history.
         Specify required artifact names or exact answers. Set include_event_file only if the user
         explicitly requests reading the triggering upload/generated file; it becomes the sole origin
         attachment and the first phase must inspect it. Do not guess a filename or ID. For deterministic

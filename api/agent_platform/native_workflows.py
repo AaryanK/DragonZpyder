@@ -1025,7 +1025,18 @@ async def sandbox_maintenance(payload:SandboxMaintenanceInput,request:Request):
             except Exception:
                 result["library_events_sent"]=0
             return result
-        return await asyncio.wait_for(maintain(),timeout=90)
+        async def observe_mcp():
+            from .mcp_resource_watches import maintenance
+            try:
+                return await asyncio.wait_for(maintenance(getattr(request.app.state,"mcp_connections",None)),timeout=25)
+            except Exception:
+                log.warning("DZ_MCP_OBSERVATION_UNAVAILABLE")
+                return 0
+        async def combined():
+            result,changes=await asyncio.gather(maintain(),observe_mcp())
+            result["mcp_resource_changes"]=changes
+            return result
+        return await asyncio.wait_for(combined(),timeout=90)
     except TimeoutError:
         raise HTTPException(503,"Sandbox maintenance deadline reached") from None
 

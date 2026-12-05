@@ -214,7 +214,7 @@ def test_event_tool_respects_shared_workflow_claim(monkeypatch):
     async def run():
         tools={t.name:t for t in event.tools(**kwargs,message="When I upload a file, say hello")}
         await tools["prepare_event_workflow"].ainvoke({"event_type":"library.file.uploaded","filters":[],
-            "objective":"Say hello","phases":[{"id":"ack","objective":"Say hello","expected_answer":"hello"}]})
+            "objective":"Say hello","phases":[{"id":"ack","objective":"Say hello","required_artifact_names":[],"expected_answer":"hello"}]})
         tools={t.name:t for t in event.tools(**kwargs,message="confirm event workflow "+str(uuid4()))}
         await tools["confirm_event_workflow"].ainvoke({})
     asyncio.run(run())

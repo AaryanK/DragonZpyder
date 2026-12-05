@@ -1,5 +1,33 @@
 # Codebase change records
 
+## 2026-12-05 — Bounded MCP resource observation
+
+- `api/agent_platform/mcp_resource_watches.py`: Explicit owner-approved exact modern resource watch, session and provider scope revalidation, SDK listen acknowledgment and refetch, explicit poll mode, persisted snapshot digests, revisioned native events, bounded leases and error backoff.
+- `api/agent_platform/migrations/20261205_mcp_resource_watches.sql`: Manual additive personal conversation DB observation ledger.
+- `api/agent_platform/event_registry.py` and `api/agent_platform/hatchet_library_events.py`: Owner-scoped resource watch discovery, exact watch ID filter and source revalidation before claim.
+- `api/agent_platform/native_workflows.py`: Run bounded watch maintenance concurrently with existing Hatchet maintenance. No new scheduler or worker credential access.
+- `api/main.py`: Register owner-authenticated watch creation/list/revocation.
+- `api/tests/test_mcp_resource_watches.py`: Mocked protocol/notification and exact source scope tests.
+- `.github/workflows/dragonzpyder-api.yml`: Register offline watch tests.
+- `api/agent_platform/MCP_HOST_ARCHITECTURE.md` and `api/agent_platform/migrations/README.md`: Document limits and migration.
+
+Gate `DRAGONZPYDER_MCP_RESOURCE_WATCHES_ENABLED=1` requires native event readiness, modern SDK and qualified egress. Watch requires an existing reviewed exact text resource grant, original active session, explicit mode, and expiry 1–24 hours. Max 3 active watches per owner, 10 globally; two claimed per maintenance wake. Listener streams are bounded observation windows, not continuous delivery. Refetch on each observation; coalesced/transient changes between observations may be missed. No replay or automatic listen-to-poll downgrade. Only observed digest transitions create a typed watch ID/revision event. Existing event workflows remain one-shot, session-bound and exclude private connector access. No raw content handoff, watch UI, real SDK listener conformance, production migration, activation or end-to-end qualification yet.
+
+## 2026-12-05 — Signed external event ingress
+
+- `api/agent_platform/external_event_ingress.py`: Authenticated source registration/list/revocation and HMAC-SHA256 webhook ingress with exact canonical UUID delivery schema, timestamp window, bounded payload, source-derived secret and durable replay fence.
+- `api/agent_platform/event_registry.py`: Fixed external signal descriptor; discoverable only through active owner sources.
+- `api/agent_platform/hatchet_library_events.py`: Owner-scoped source discovery, exact source filter validation at draft, confirmation and claim, existing transactional outbox and Hatchet execution.
+- `api/main.py`: Register source management and signed ingress routes.
+- `api/agent_platform/migrations/20261205_external_event_sources.sql`: Manual additive personal database source and delivery ledger migration.
+- `api/tests/test_hatchet_library_events.py`: Fix existing regression fixture to supply explicit `required_artifact_names: []` for an answer-only dispatch phase; production validation unchanged.
+- `api/tests/test_external_event_ingress.py`: Offline signature/schema tests and isolated PostgreSQL ownership, replay and revocation tests.
+- `.github/workflows/dragonzpyder-api.yml`: Register offline and PostgreSQL integration tests.
+- `api/agent_platform/MCP_HOST_ARCHITECTURE.md`: Document source contract and remaining provider adapter work.
+- `api/agent_platform/migrations/README.md`: Specify manual migration target.
+
+Feature gated by `DRAGONZPYDER_EXTERNAL_WEBHOOKS_ENABLED=1`, dedicated 32-byte random hex signing root `DRAGONZPYDER_EXTERNAL_WEBHOOK_KEY_HEX`, and native event readiness. Five active sources per owner, ten new sources per day, 100 unique deliveries per source per day, 30-day source expiry. A source only signals its fixed registered event name; no raw provider payload, credential, or external text goes into the workflow. User must explicitly confirm a one-shot event subscription filtered by source ID. Already claimed workflows are not undone by revocation. Provider-specific signature adapters, MCP protocol subscriptions, recurring parent grants, source UI, production edge rate limits, automated retention and live acceptance remain pending. No migration, production gate or credential changes made.
+
 ## 2026-12-05 — Explicit durable MCP connector grants
 
 - `api/agent_platform/mcp_durable_grants.py`: Review immutable native finite workflow plan and live reviewed scheduled-read accounts, bind exact selected read capability IDs and provider/account scope identity, approve once under the existing native workflow advisory lock, enforce active owner and expiry independently of browser session, revoke and stop. Refuse in-flight grants, changed scope/provider policy, expiry and fallback to the original session for a granted workflow.
