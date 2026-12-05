@@ -39,13 +39,19 @@ export function openCoordination(dsn) {
         if (inserted.length !== 1) throw conflict();
       });
     },
+    async createStillClaimed(key,scopeHash,token) {
+      const rows=await sql`SELECT 1 FROM dz_runner_operation
+        WHERE operation_key=${key} AND scope_hash=${scopeHash} AND token=${token}
+          AND kind='create' AND state='inflight'`;
+      return rows.length===1;
+    },
     async retireCreate(key,scopeHash) {
       // Fence a delayed/retried allocation before authoritative absence is
       // reported. Never take over a recent in-flight creation. The runner
       // uses bounded local Docker calls and the normal 30+ minute ledger age.
       const rows=await sql`INSERT INTO dz_runner_operation(operation_key,scope_hash,token,kind,state)
         VALUES(${key},${scopeHash},${crypto.randomUUID()},'create','done')
-        ON CONFLICT(operation_key) DO UPDATE SET state='done',updated_at=clock_timestamp()
+        ON CONFLICT(operation_key) DO UPDATE SET token=excluded.token,state='done',updated_at=clock_timestamp()
         WHERE dz_runner_operation.scope_hash=excluded.scope_hash
           AND dz_runner_operation.kind='create'
           AND (dz_runner_operation.state IN ('done','uncertain')
