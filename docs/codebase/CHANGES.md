@@ -1768,3 +1768,13 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `web/frontend/tests/native-routing.spec.js`: rich component fixture covering all twelve types, invalid nested layouts/actions/zero-total composition/arbitrary calculator operation, exact table values, local interactions and mobile stacking.
 - `api/tests/test_native_harness_extensions.py`: capture harness constructor and verify all twelve selection descriptions, native text-only scope and absence of new tools.
 - Baseline version-1 candidate passed all four checks. New revision needs CI and real-model selection/visual validation. No deploy.
+
+## 2026-12-05 — Version-3 governed questionnaire reply widgets
+- `web/frontend/src/GenerativeUI.jsx`: version-3 reply_choices, reply_form and reply_checklist schemas, compatible earlier presentation types, explicit selection, bounded visible values and fixed JSON-to-chat draft serialization. Reject extra action/destination/command fields and version-2 layouts containing version-3 children. No direct dispatch, external action, persistence or hidden payload.
+- `web/frontend/src/PersonalTemplate.jsx`: pass a trusted host staging callback only from completed native assistant messages in the visible non-archive conversation, bound to current session, conversation ID and selection version. No callback for pending, error, user, legacy or archive content.
+- `web/frontend/src/workspace-controller.js`: recheck trusted origin and availability at staging, preserve existing draft, attachment and capability selections, stage editable text and focus composer. Ordinary explicit Send uses existing authorization and request path; widget itself performs no request. Reject busy, recovered, stale or mesh views. Fixed reply prefix is not an exact privileged confirmation command.
+- `web/frontend/src/design-tokens.css`: responsive reply preparation and visible choice selection styles.
+- `api/agent_platform/harness.py`: teach semantic selection of reply versus local-only widgets, exact version-3 schemas, ordinary question preference, user review and existing approval paths.
+- `web/frontend/tests/native-routing.spec.js`: verify all three reply types, invalid action and version nesting, draft preservation, conversation isolation, zero requests until explicit Send, and original conversation request body.
+- `api/tests/test_native_harness_extensions.py`: verify reply catalog and explicit confirmation guidance remain native text-only.
+- V2 baseline passed four CI checks. New candidate requires fresh checks and live-model/visual qualification. Governed reply staging is not a general-purpose action protocol, persistent widget state or automatic execution.
