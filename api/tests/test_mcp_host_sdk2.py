@@ -30,6 +30,12 @@ def test_modern_sdk_real_http_negotiation_and_broker(monkeypatch):
     @server.tool()
     def ungranted()->str:
         raise AssertionError("Unapproved capability invoked")
+    @server.resource("catalog://manual")
+    def manual()->str:
+        return "Reviewed manual"
+    @server.prompt()
+    def intro()->str:
+        return "Provider prompt text"
     app=server.streamable_http_app(stateless_http=True,json_response=True,
         transport_security=TransportSecuritySettings(allowed_hosts=["localhost"],allowed_origins=["https://localhost"]))
     real_client=httpx2.AsyncClient
@@ -60,4 +66,10 @@ def test_modern_sdk_real_http_negotiation_and_broker(monkeypatch):
             assert outcome.result["structuredContent"]=={"value":42}
             assert outcome.receipt.capability_id=="lookup"
             assert effects==[42]
+            resource=broker.McpGrant("example","https://localhost/mcp",frozenset({"localhost"}),
+                {},frozenset(),host.MODERN,"resource","catalog://manual")
+            assert (await host.read_granted_primitive(resource))["result"]=={"texts":["Reviewed manual"]}
+            prompt=broker.McpGrant("example","https://localhost/mcp",frozenset({"localhost"}),
+                {},frozenset(),host.MODERN,"prompt","intro")
+            assert (await host.read_granted_primitive(prompt))["result"]=={"texts":["Provider prompt text"]}
     asyncio.run(exercise())
