@@ -2,7 +2,8 @@
 
 ## 2026-12-05 — Revert unused standalone trigger calculations (#277)
 
-- Remove `api/agent_platform/workflow_triggers.py` and `api/tests/test_workflow_triggers.py`, which were not integrated into runtime. Hatchet remains the scheduler. No existing finite workflow code, production data, or unrelated commits are reverted. Native Hatchet adapter integration remains tracked in #276.
+- `api/agent_platform/workflow_triggers.py`: Remove unused standalone due-time calculator; Hatchet remains the scheduler.
+- `api/tests/test_workflow_triggers.py`: Remove the corresponding standalone calculator tests. Existing finite workflow code, production data and unrelated commits are unchanged. Native Hatchet adapter integration remains tracked in #276.
 
 ## 2026-12-05 — Server-owned first-party capability selection
 
