@@ -33,7 +33,7 @@ async function waitUntilRunning(box, timeoutMs = 45000) {
   );
 }
 
-Sandbox.create = async (...args) => {
+if(process.env.DRAGONZPYDER_RUNNER_BACKEND!=="namespace") Sandbox.create = async (...args) => {
   let box;
   try { box = await originalCreate(...args); }
   catch (error) {
