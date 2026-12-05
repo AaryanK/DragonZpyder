@@ -2,6 +2,7 @@ import React from "react";
 import {marked} from "marked";
 import {LiveRecords,validLiveSource} from "./LiveRecords.jsx";
 import {useRememberedWidget,RememberWidget} from "./WidgetState.jsx";
+import {McpActionReview} from "./McpActionReview.jsx";
 
 // Only complete top-level, explicitly labeled code fences are candidates.
 // No generated HTML, URLs, scripts, expressions, arbitrary styles or server actions.
@@ -27,7 +28,7 @@ const statuses=["pending","active","completed","blocked"];
 const v1Types=["metrics","bar","checklist"];
 
 export function validGenerativeUI(x,nested=false){
-  if(!object(x)||![1,2,3,4].includes(x.version)||!label(x.title))return false;
+  if(!object(x)||![1,2,3,4,5].includes(x.version)||!label(x.title))return false;
   if(x.version===1&&!v1Types.includes(x.type))return false;
   if(v1Types.includes(x.type)){
     if(!exact(x,["version","type","title","items"])||!bounded(x.items,1,12))return false;
@@ -36,6 +37,7 @@ export function validGenerativeUI(x,nested=false){
     return x.items.every(i=>exact(i,["label"])&&label(i.label,240));
   }
   if(x.version===1)return false;
+  if(x.type==="action_review")return x.version===5&&!nested&&exact(x,["version","type","title"]);
   if(x.type==="live_records")return x.version===4&&exact(x,["version","type","title","source"])&&validLiveSource(x.source);
   if(x.type==="reply_form")return x.version===3&&exact(x,["version","type","title","fields"])&&bounded(x.fields,1,6)&&x.fields.every(field)&&new Set(x.fields.map(f=>f.label)).size===x.fields.length;
   if(x.type==="reply_choices")return x.version===3&&exact(x,["version","type","title","options"])&&bounded(x.options,2,6)&&x.options.every(v=>label(v,120))&&new Set(x.options).size===x.options.length;
@@ -189,11 +191,11 @@ function Calculator({data,origin,path}){
     <button type="button" onClick={()=>setValues(data.inputs.map(i=>String(i.initial)))}>Reset inputs</button><RememberWidget state={remembered}/>
   </div>;
 }
-const renderers={metrics:d=><Metrics items={d.items}/>,bar:d=><Bars items={d.items}/>,checklist:(d,onStage,origin,onNavigate,path)=><Checklist data={d} origin={origin} path={path}/>,table:d=><DataTable columns={d.columns} rows={d.rows}/>,line:d=><Line items={d.items}/>,donut:d=><Donut items={d.items}/>,timeline:d=><Timeline items={d.items}/>,cards:d=><Cards items={d.items}/>,accordion:d=><Accordion items={d.items}/>,form:(d,onStage,origin,onNavigate,path)=><LocalForm data={d} origin={origin} path={path}/>,reply_form:(d,onStage,origin,onNavigate,path)=><LocalForm data={d} onStage={onStage} origin={origin} path={path}/>,reply_choices:(d,onStage,origin,onNavigate,path)=><ReplyChoices data={d} onStage={onStage} origin={origin} path={path}/>,reply_checklist:(d,onStage,origin,onNavigate,path)=><ReplyChecklist data={d} onStage={onStage} origin={origin} path={path}/>,calculator:(d,onStage,origin,onNavigate,path)=><Calculator data={d} origin={origin} path={path}/>,live_records:(d,onStage,origin,onNavigate)=><LiveRecords source={d.source} origin={origin} onNavigate={onNavigate}/>,layout:(d,onStage,origin,onNavigate,path)=><div className={"v4-generated-layout v4-generated-cols-"+d.columns}>{d.children.map((child,i)=><GenerativeUI key={i} data={child} nested onStage={onStage} origin={origin} onNavigate={onNavigate} path={path+"."+i}/>)}</div>};
+const renderers={metrics:d=><Metrics items={d.items}/>,bar:d=><Bars items={d.items}/>,checklist:(d,onStage,origin,onNavigate,path)=><Checklist data={d} origin={origin} path={path}/>,table:d=><DataTable columns={d.columns} rows={d.rows}/>,line:d=><Line items={d.items}/>,donut:d=><Donut items={d.items}/>,timeline:d=><Timeline items={d.items}/>,cards:d=><Cards items={d.items}/>,accordion:d=><Accordion items={d.items}/>,form:(d,onStage,origin,onNavigate,path)=><LocalForm data={d} origin={origin} path={path}/>,reply_form:(d,onStage,origin,onNavigate,path)=><LocalForm data={d} onStage={onStage} origin={origin} path={path}/>,reply_choices:(d,onStage,origin,onNavigate,path)=><ReplyChoices data={d} onStage={onStage} origin={origin} path={path}/>,reply_checklist:(d,onStage,origin,onNavigate,path)=><ReplyChecklist data={d} onStage={onStage} origin={origin} path={path}/>,calculator:(d,onStage,origin,onNavigate,path)=><Calculator data={d} origin={origin} path={path}/>,live_records:(d,onStage,origin,onNavigate)=><LiveRecords source={d.source} origin={origin} onNavigate={onNavigate}/>,action_review:(d,onStage,origin)=><McpActionReview inline origin={origin}/>,layout:(d,onStage,origin,onNavigate,path)=><div className={"v4-generated-layout v4-generated-cols-"+d.columns}>{d.children.map((child,i)=><GenerativeUI key={i} data={child} nested onStage={onStage} origin={origin} onNavigate={onNavigate} path={path+"."+i}/>)}</div>};
 export function GenerativeUI({data,nested=false,onStage,origin,onNavigate,path="0"}){
   if(!validGenerativeUI(data,nested))return null;
   return <section className={"v4-generated-ui"+(nested?" v4-generated-nested":"")} aria-label={data.title}>
-    <h3>{data.title}</h3>{!nested&&<p className="v4-generated-caption">{data.type==="live_records"?"Source-backed panel · user-initiated read":"Assistant-generated presentation · generated values are not independently verified."}</p>}
+    <h3>{data.title}</h3>{!nested&&<p className="v4-generated-caption">{data.type==="live_records"?"Source-backed panel · user-initiated read":data.type==="action_review"?"Backend-owned approval records · explicit review required":"Assistant-generated presentation · generated values are not independently verified."}</p>}
     {renderers[data.type](data,onStage,origin,onNavigate,path)}
   </section>;
 }
