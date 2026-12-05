@@ -434,3 +434,6 @@ Production API computer gates remain OFF until the replacement is independently 
 
 ## V4 appearance flow (candidate)
 Account editor -> same-origin `/dz/v2/personal/appearance` -> existing first-party session/CSRF -> `product_appearance.update_appearance` -> agent PostgreSQL owner/revision. The interactive Personal harness uses the identical service via `appearance_get` and `appearance_update`, with live authority rechecked. Visible React clients poll and apply validated snapshots, not model HTML/CSS; no durable events or native APK support yet.
+
+## Unified Personal context (candidate)
+Interactive first-party chat binds UserContext to the authenticated owner, current run and already selected connection aliases. The facade rechecks the existing live session before each read and accesses identity, agent DB and MCP manager only on demand. Model tools receive a section-specific projection, not the facade or credentials. Native title search uses an owner-filtered bounded query; archived records and message content are not searched in this increment. No geolocation or inferred profiling is added. No extra inference is needed for the facade itself.

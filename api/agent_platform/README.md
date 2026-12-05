@@ -200,3 +200,6 @@ Admin Configuration compares reviewed source gate names with API/Web process sta
 
 ## V4 product appearance
 `product_appearance.py` shares typed deterministic GET/PATCH state with the Personal harness appearance tools. `GUIDANCE` teaches explicitly requested customization; each interactive invocation rechecks session/CSRF. The existing agent DB stores owner-scoped revisions. Startup is additive and failure-isolated. No durable grants or production verification in this increment.
+
+## Unified Personal context (first increment)
+`user_context.py` is a lazy owner-bound facade for profile display name, trusted session modality/current chat, connected-provider metadata, appearance and memory recall availability, plus bounded native title search. It supplies two read-only tools with live session rechecks. No IP, credentials, full transcript, archive, inferred profiling or durable delegated authority is exposed. Existing services remain authoritative. Tests and deployment pending.

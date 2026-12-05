@@ -430,10 +430,17 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
                    "Memory management is an explicit user action, not an agent tool.")
     product_tools=list(product_tools or [])
     if product_tools:
-        if product_surface!="dragonzpyder" or {getattr(t,"name","") for t in product_tools}!={"appearance_get","appearance_update"} or len(product_tools)!=2:
-            raise ValueError("Trusted Personal appearance binding required")
-        from .product_appearance import GUIDANCE
-        prompt += "\n"+GUIDANCE
+        names={getattr(t,"name","") for t in product_tools}
+        context_names={"user_context_get","user_chats_search"}
+        appearance_names={"appearance_get","appearance_update"}
+        if product_surface!="dragonzpyder" or names not in (context_names,appearance_names,context_names|appearance_names) or len(names)!=len(product_tools):
+            raise ValueError("Trusted Personal product binding required")
+        if context_names <= names:
+            from .user_context import GUIDANCE as context_guidance
+            prompt += "\n"+context_guidance
+        if appearance_names <= names:
+            from .product_appearance import GUIDANCE as appearance_guidance
+            prompt += "\n"+appearance_guidance
     native_media_tools=[]
     if media_run is not None:
         from .media_tools import MediaRun,media_tools
@@ -534,7 +541,8 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             ),
             bounded_finalization(PRODUCTION_MODEL_TURNS if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else (24 if stress_mode else 16)),
             *([ToolCallLimitMiddleware(tool_name="memory_search",run_limit=3,exit_behavior="continue")] if memory_tools else []),
-            *([ToolCallLimitMiddleware(tool_name="appearance_update",run_limit=3,exit_behavior="continue")] if product_tools else []),
+            *([ToolCallLimitMiddleware(tool_name="appearance_update",run_limit=3,exit_behavior="continue")] if any(t.name=="appearance_update" for t in product_tools) else []),
+            *([ToolCallLimitMiddleware(tool_name="user_context_get",run_limit=5,exit_behavior="continue"),ToolCallLimitMiddleware(tool_name="user_chats_search",run_limit=3,exit_behavior="continue")] if any(t.name=="user_context_get" for t in product_tools) else []),
             ToolCallLimitMiddleware(tool_name="task", run_limit=12 if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else (4 if stress_mode else 3), exit_behavior="error"),
             *([
                 ToolCallLimitMiddleware(

@@ -914,3 +914,7 @@ Expand historic and recent HTTP analytics to selected public services in both Dr
 - [`api/agent_platform/product_appearance.py`](../../api/agent_platform/product_appearance.py) — owner-bound deterministic appearance storage, HTTP/tool contract and guidance.
 - [`api/tests/test_product_appearance.py`](../../api/tests/test_product_appearance.py) — isolated contract fixtures.
 - [`web/frontend/src/ProductAppearance.jsx`](../../web/frontend/src/ProductAppearance.jsx) — revisioned appearance read/write and validated React projection.
+
+### Unified Personal context increment
+- [`api/agent_platform/user_context.py`](../../api/agent_platform/user_context.py) — lazy scoped facade and model-safe projections.
+- [`api/tests/test_user_context.py`](../../api/tests/test_user_context.py) — mock contract fixtures.

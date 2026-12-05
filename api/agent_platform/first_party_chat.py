@@ -25,6 +25,7 @@ from identity.http_bridge import _identity_db, _issuer, _enabled as _identity_en
 from identity.sessions import SessionDenied, resolve_browser_session
 from .execution_contract import graph_superstep_limit
 from .product_appearance import AppearanceInput, get_appearance, update_appearance, appearance_tools
+from .user_context import UserContext, user_context_tools
 
 router = APIRouter(prefix="/v2/personal", tags=["first-party-personal"])
 
@@ -1172,11 +1173,21 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                             raise PermissionError("Memory authority revoked")
                     memory_tools=native_memory_tools(owner=user,db_factory=_conversation_db,authorize=authorize_memory)
             product_tools=[]
-            if authority is None and getattr(request.app.state,"personal_appearance_ready",False):
-                async def authorize_appearance():
+            if authority is None:
+                async def authorize_product_context():
                     if await _owner(request,changing=True)!=user:
-                        raise PermissionError("Personal appearance authority revoked")
-                product_tools=appearance_tools(owner=user,db_factory=_conversation_db,authorize=authorize_appearance)
+                        raise PermissionError("Personal context authority revoked")
+                user_context=UserContext(
+                    owner=user,authorize=authorize_product_context,identity_db=_identity_db,
+                    conversation_db=_conversation_db,connections=getattr(request.app.state,"mcp_connections",None),
+                    selected_connections=tuple(payload.mcp_connection_ids),
+                    interaction_modality=payload.interaction_modality,conversation_id=str(conversation_id),
+                    appearance_ready=bool(getattr(request.app.state,"personal_appearance_ready",False)),
+                    memory_recall_ready=bool(getattr(request.app.state,"personal_memory_ready",False)
+                        and os.getenv("DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED","1")=="1"))
+                product_tools=user_context_tools(user_context)
+                if user_context.appearance_ready:
+                    product_tools.extend(appearance_tools(owner=user,db_factory=_conversation_db,authorize=authorize_product_context))
             if computer_run is not None and (memory_tools or product_tools) and getattr(computer_run, 'warm_reuse_enabled', False):
                 computer_run.disable_warm_reuse()
             agent = build_agent(

@@ -1,5 +1,15 @@
 # Codebase change records
 
+## 2026-12-05 — Unified Personal user context, read-only first increment
+
+- `api/agent_platform/user_context.py`: owner-bound facade with lazy profile, session, provider metadata, appearance and memory availability projections; bounded native conversation-title search; no raw IP, tokens, email, archive retrieval or inferred profiling.
+- `api/agent_platform/first_party_chat.py`: bind only interactive Personal context using trusted owner, selected connection aliases and live session/CSRF reauthorization; no delegated scheduled authority.
+- `api/agent_platform/harness.py`: allow only reviewed Personal product tool sets, usage guidance and read call limits; existing appearance bindings preserved.
+- `api/tests/test_user_context.py`: mocked lazy projection, revocation, selected-account metadata and title-search bounds.
+- `api/agent_platform/README.md`, `api/tests/README.md`, `docs/codebase/FILE_INDEX.md`, `docs/codebase/IMPLEMENTATION.md`: inventory and boundary documentation.
+- Verification: source candidate, new tests and integrated CI pending; no live deployment or user-profile collection.
+
+
 ## 2026-12-05 — V4 appearance editor concurrent-edit safety
 
 - `web/frontend/src/ProductAppearance.jsx`: ignore unchanged revisions during polling, reapply validated account preferences after device-local accessibility changes.
