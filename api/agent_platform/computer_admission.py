@@ -169,8 +169,18 @@ async def reconcile_stale_allocations(db_factory, transport, *, owner_id=None, r
                         RETURNING run_id""",row["run_id"],row["owner_id"],sandbox_id,claimed_at)
                     if updated!=row["run_id"]:
                         continue
-            result = await transport.destroy_authorized(sandbox_id,scope=scope)
-            if result.get('destroyed') is not True:
+            # A destroyed VM may no longer expose its root-owned scope file.
+            # Use signed exact-ID provider absence, never infer destruction
+            # from a 403, empty inventory, timeout, or failed VM state.
+            try:
+                result = await transport.destroy_authorized(sandbox_id,scope=scope)
+                destroyed = result.get("destroyed") is True
+            except Exception:
+                destroyed = False
+            if not destroyed and hasattr(transport, "confirm_absence"):
+                destroyed = await transport.confirm_absence(sandbox_id,scope=scope)
+            if not destroyed:
+                log.warning("DZ_COMPUTER_RECONCILIATION_UNCONFIRMED")
                 continue
             async with db_factory() as db:
                 updated=await db.fetchval("""UPDATE dz_computer_allocations
