@@ -9,6 +9,7 @@ import { ReadOnlyArtifactPreview, supportsArtifactPreview } from "./NativeMcpCen
 import { VoiceOrb } from "./VoiceOrb.jsx";
 import "./workspace-center.css";
 import { UiIcon } from "./UiIcon.jsx";
+import {useProductAppearance} from "./ProductAppearance.jsx";
 
 
 /**
@@ -170,11 +171,13 @@ export function PersonalTemplate() {
   // the explicit V3 rollback URL is evaluated after mounting.
   const [v4,setV4]=React.useState(false);
   const [contextOpen,setContextOpen]=React.useState(false);
+  const appearance=useProductAppearance(v4&&state.firstParty?state.session:null);
+  React.useEffect(()=>{if(appearance.receipt)setTheme(appearance.effectiveTheme);},[appearance.receipt,appearance.effectiveTheme]);
   React.useEffect(()=>{setV4(new URLSearchParams(window.location.search).get("ui")!=="v3");},[]);
   const openCenter=page=>{patchWorkspace({sidebarOpen:false});window.dispatchEvent(new CustomEvent("dragonzpyder:center-open",{detail:{page}}));};
   const chatTitle=state.conversations.find(c=>c.id===state.conversationId)?.title||"New chat";
   React.useEffect(()=>setTheme(readUiPreferences().theme),[]);
-  function toggleTheme(){const next=theme==="light"?"dark":"light";saveUiPreferences({...readUiPreferences(),theme:next});setTheme(next);}
+  function toggleTheme(){const next=theme==="light"?"dark":"light";if(appearance.receipt){void appearance.update({theme:next});return;}if(v4&&state.firstParty&&state.session){patchWorkspace({toast:"Account appearance is unavailable. Try again in Settings."});return;}saveUiPreferences({...readUiPreferences(),theme:next});setTheme(next);}
   React.useEffect(()=>setAvatarFailed(false),[state.profile]);
   React.useEffect(()=>{if(!state.profileMenuOpen)return;const close=e=>{if(e.type==="keydown"){if(e.key==="Escape"){patchWorkspace({profileMenuOpen:false});document.getElementById("profile-button")?.focus();}}else if(!document.getElementById("profile-menu")?.contains(e.target)&&!document.getElementById("profile-button")?.contains(e.target))patchWorkspace({profileMenuOpen:false});};document.addEventListener("keydown",close);document.addEventListener("click",close);return()=>{document.removeEventListener("keydown",close);document.removeEventListener("click",close);};},[state.profileMenuOpen]);
   React.useEffect(()=>{if(state.authError)document.getElementById("retry-session")?.focus();},[state.authError]);

@@ -156,3 +156,36 @@ html[data-workspace-theme="dark"] :is(.dz-appearance-settings,.dz-account-dashbo
 #app-shell.dz-luminous-v4 .v4-context{top:6px;bottom:72px;right:6px}
 #app-shell.dz-luminous-v4 .head-actions{gap:4px}
 }
+
+/* V4 account preferences: validated values only, not arbitrary model CSS. */
+html[data-v4-appearance] #app-shell.dz-luminous-v4{--v4-side:var(--v4-pref-sidebar,265px);--v4-accent:color-mix(in srgb,var(--v4-pref-accent,#ed7a3c) 38%,var(--v4-ink));--v4-fill:color-mix(in srgb,var(--v4-pref-accent,#ed7a3c) 17%,transparent);--v4-glow:color-mix(in srgb,var(--v4-pref-ambient,var(--v4-pref-accent,#ffaf72)) calc(48% * var(--v4-pref-glow,1)),transparent);--v4-other:color-mix(in srgb,var(--v4-pref-ambient,#8e75be) calc(30% * var(--v4-pref-glow,1)),transparent)}
+html[data-v4-appearance] #app-shell.dz-luminous-v4 :is(.v4-top,.v4-rail,.sidebar,.workspace,.v4-context){border-radius:var(--v4-pref-radius);backdrop-filter:blur(var(--v4-pref-blur))}
+html[data-v4-appearance] #app-shell.dz-luminous-v4 :is(.messages,.composer-wrap .composer){max-width:var(--v4-pref-message-width)}
+html[data-v4-appearance] #app-shell.dz-luminous-v4 .message-content{font-size:calc(16px * var(--v4-pref-font-scale,1))}
+html[data-v4-font="editorial"] #app-shell.dz-luminous-v4 :is(.message-content,.workspace-breadcrumb strong,.v4-chats-title){font-family:Georgia,serif}
+html[data-v4-font="humanist"] #app-shell.dz-luminous-v4 :is(.message-content,.workspace-breadcrumb strong,.v4-chats-title){font-family:Verdana,system-ui,sans-serif}
+html[data-v4-font="mono"] #app-shell.dz-luminous-v4 :is(.message-content,.workspace-breadcrumb strong,.v4-chats-title){font-family:ui-monospace,monospace}
+html[data-v4-density="compact"] #app-shell.dz-luminous-v4 .conversation-button{min-height:30px}
+html[data-v4-density="spacious"] #app-shell.dz-luminous-v4 .conversation-button{min-height:45px}
+html[data-v4-labels="false"] #app-shell.dz-luminous-v4 .v4-rail :is(button,a)>span:not(.nav-glyph){display:none}
+.v4-appearance-fields{border:0;padding:0;min-width:0}
+.v4-appearance-fields input[type="range"]{width:100%;accent-color:var(--dz-shell-accent)}
+.v4-appearance-fields input[type="color"]{min-height:42px;max-width:85px}
+.v4-appearance-fields button{min-height:40px;border:1px solid var(--dz-shell-line);border-radius:10px;background:var(--dz-shell-surface);color:var(--dz-shell-text);padding:6px 12px}
+html[data-workspace-theme="dark"] .v4-appearance-fields{color-scheme:dark}
+html[data-workspace-theme="light"] .v4-appearance-fields{color-scheme:light}
+@media(min-width:751px){
+html[data-v4-nav="top"] #app-shell.dz-luminous-v4,html[data-v4-nav="bottom"] #app-shell.dz-luminous-v4{grid-template-columns:var(--v4-side) minmax(0,1fr);grid-template-rows:48px 58px minmax(0,1fr)}
+html[data-v4-nav="bottom"] #app-shell.dz-luminous-v4{grid-template-rows:48px minmax(0,1fr) 58px}
+html:is([data-v4-nav="top"],[data-v4-nav="bottom"]) #app-shell.dz-luminous-v4 .v4-rail{grid-column:1/-1;grid-row:2;flex-direction:row;overflow-x:auto;overflow-y:hidden}
+html[data-v4-nav="bottom"] #app-shell.dz-luminous-v4 .v4-rail{grid-row:3}
+html:is([data-v4-nav="top"],[data-v4-nav="bottom"]) #app-shell.dz-luminous-v4 .v4-rail :is(button,a){width:74px;min-height:44px}
+html:is([data-v4-nav="top"],[data-v4-nav="bottom"]) #app-shell.dz-luminous-v4 .sidebar{grid-column:1;grid-row:3}
+html:is([data-v4-nav="top"],[data-v4-nav="bottom"]) #app-shell.dz-luminous-v4 .workspace{grid-column:2;grid-row:3}
+html[data-v4-nav="bottom"] #app-shell.dz-luminous-v4 :is(.sidebar,.workspace){grid-row:2}
+html:is([data-v4-nav="top"],[data-v4-nav="bottom"]) #app-shell.dz-luminous-v4 .v4-context{position:fixed;right:8px;top:120px;bottom:8px;width:min(300px,90vw);z-index:35;background:var(--dz-shell-surface)}
+html[data-v4-nav="bottom"] #app-shell.dz-luminous-v4 .v4-context{top:64px;bottom:72px}
+html.dz-sidebar-collapsed:is([data-v4-nav="top"],[data-v4-nav="bottom"]) #app-shell.dz-luminous-v4{grid-template-columns:minmax(0,1fr)!important}
+html.dz-sidebar-collapsed:is([data-v4-nav="top"],[data-v4-nav="bottom"]) #app-shell.dz-luminous-v4 .workspace{grid-column:1}
+}
+@media(max-width:750px){html[data-v4-nav="top"] #app-shell.dz-luminous-v4{grid-template-rows:auto minmax(0,1fr)}html[data-v4-nav="top"] #app-shell.dz-luminous-v4 .v4-rail{grid-row:1}html[data-v4-nav="top"] #app-shell.dz-luminous-v4 .workspace{grid-row:2}}

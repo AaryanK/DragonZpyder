@@ -131,3 +131,6 @@ Test account storage shows owner file count and byte quota, paginated ready file
 
 ## V4 Luminous migration (first increment)
 `PersonalTemplate.jsx` retains existing state, DOM IDs, authenticated requests, voice, artifacts and consent; adds desktop rail, mobile dock and a truthful computer availability panel. `UiIcon.jsx` supplies navigation glyphs; `design-tokens.css` owns scoped glass and dark form rules. V4 selected after hydration; `?ui=v3` restores legacy shell. No new API or native Android functionality in this increment. Build, browser and device tests pending.
+
+## Account appearance increment
+`ProductAppearance.jsx` consumes the first-party GET/PATCH contract and polls on visible screens; `AppearanceSettings.jsx` saves account preferences through the same endpoint as the harness. The V4 shell reads the persisted result and never writes arbitrary CSS. V3 device-local fallback remains. Mobile left navigation falls back to the bottom dock. Live and browser verification pending.

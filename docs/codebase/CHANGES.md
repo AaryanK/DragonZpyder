@@ -1,5 +1,21 @@
 # Codebase change records
 
+## 2026-12-05 — Account-scoped V4 appearance increment
+
+- `api/agent_platform/product_appearance.py`: deterministic shared preference service; typed allowlist, owner binding, advisory lock and optimistic revision, additive schema, interactive tool bindings and backend guidance; no provider or arbitrary CSS access.
+- `api/main.py`: isolated optional appearance schema startup and readiness; failures do not disable chat.
+- `api/agent_platform/first_party_chat.py`: session/CSRF-protected GET/PATCH and live-session-authorized interactive tools; no durable delegated authority.
+- `api/agent_platform/harness.py`: only trusted appearance bindings in Personal mode, skill guidance and mutation budget.
+- `web/frontend/src/ProductAppearance.jsx`: validates account snapshots and polls only while visible; rechecks active session before applying responses, clears remote style state on teardown, no remote preference caching in device storage.
+- `web/frontend/src/PersonalTemplate.jsx`: theme button shares account API; V3 stays device-local.
+- `web/frontend/src/AccountTemplate.jsx`: passes confirmed profile identity into appearance view.
+- `web/frontend/src/AppearanceSettings.jsx`: account appearance editor and explicit save, no engineering lab.
+- `web/frontend/src/design-tokens.css`: bounded preference tokens and responsive navigation variants; mobile left preference uses dock.
+- `api/tests/test_product_appearance.py`: strict input, owner isolation, stale/no-op revision and tool revocation unit fixtures.
+- `api/agent_platform/README.md`, `api/tests/README.md`, `web/frontend/src/README.md`, `docs/codebase/FILE_INDEX.md`, `docs/codebase/IMPLEMENTATION.md`: inventory and contract updates.
+- Verification: source increment; integrated CI, PostgreSQL locking, browser/Android parity and actual deployment pending. Polling is not a durable event stream. Conversation delivery, generative UI and other product tools are separate increments.
+
+
 ## 2026-12-05 — V4 Luminous migration, initial web shell
 
 - `web/frontend/src/PersonalTemplate.jsx`: V4 presentation shell uses existing conversation state, center events, memory and approval actions; computer panel only reports server-advertised availability. V3 remains explicit URL rollback; initial SSR markup unchanged. No new authorization or execution path.

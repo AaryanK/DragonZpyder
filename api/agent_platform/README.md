@@ -197,3 +197,6 @@ Production reuses `OPENROUTER_API_KEY`; no new voice feature variable or dedicat
 ### Runtime configuration control
 
 Admin Configuration compares reviewed source gate names with API/Web process state and Railway desired-state projection for API/Web/Worker. Existing admin token authenticates API read; native allowlist and same-origin CSRF protect a narrow API-only Railway upsert of web search, fetch, and native chat memory recall. Default-on memory recall retains existing consent and saved-memory management; no permission or budget bypass, no secret or arbitrary variable editor. Railway accepts desired state, not proof of rollout; process SHA and flags refreshed separately. Audit records go to server logs, not an immutable audit ledger. Worker live state and exhaustive repo-wide capability inventory remain pending. Existing project tokens are required on Web; no token creation or live configuration change performed.
+
+## V4 product appearance
+`product_appearance.py` shares typed deterministic GET/PATCH state with the Personal harness appearance tools. `GUIDANCE` teaches explicitly requested customization; each interactive invocation rechecks session/CSRF. The existing agent DB stores owner-scoped revisions. Startup is additive and failure-isolated. No durable grants or production verification in this increment.
