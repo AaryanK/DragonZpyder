@@ -1,6 +1,10 @@
 # Implementation and execution flows
 
 
+## Already-fired trigger dispatch (2026-12-05)
+
+Cron and event handlers already claim a durable trigger, so the plan's default one-minute initial timer must not be applied a second time. Only those trusted callers pass the internal `trigger_fired=True` keyword to native scheduling. After the normal plan, identity, deduplication, queue and parent-budget checks, the engine atomically commits the active goal and its recovery due timestamp before submitting the existing Hatchet 1.x task through `aio_run_no_wait`. The trigger handler does not wait for phase completion. A lost acknowledgment reports uncertain dispatch without overwriting admitted active/inflight/completed state; stale active goals remain eligible for the existing maintenance lease after its 20-minute threshold. Existing per-goal advisory locks, phase claims and checkpoint recovery fence duplicate wakes. One-shot timed starts, explicit non-default relative starts, inter-phase waits, original session scope and all spending controls are unchanged. No new public plan field or database migration. CI and live cron/event latency validation pending.
+
 ## Gateway-compatible model-led tool discovery (2026-12-05)
 
 The production three-second cron attempt hit the private inference gateway request-shape guard (`Invalid tool count`, HTTP 400). The gateway and first-party selector share `MAX_AGENT_TOOLS=40`; the selector measures core tools in the actual request, rejects over-cap selections atomically, supports exact-name replacement and resets to core discovery if later capacity shrinks. No arbitrary truncation or new grants. Gateway logs contain only count, limit, category and existing safe shape metadata. Typed request-shape rejection uses current-turn checkpoint evidence to distinguish pre-dispatch rejection from partial or uncertain effects; no automatic replay. Review-branch code, not production acceptance. Verify middleware order, full inventory, initial and later-call rejection, event confirmation parity and cron occurrences before rollout.

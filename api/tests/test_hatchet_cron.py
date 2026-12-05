@@ -153,6 +153,7 @@ def test_native_cron_create_dispatch_replay_and_cancel(fixture):
         assert await cron.dispatch(cid,first,None)==result
         assert native.schedule.await_count==1
         assert native.schedule.await_args.kwargs["plan"].request_id==cron.occurrence_request_id(cid,first)
+        assert native.schedule.await_args.kwargs["trigger_fired"] is True
         with pytest.raises(Exception) as e:
             await cron.cancel("other-owner",cid)
         assert e.value.status_code==404
