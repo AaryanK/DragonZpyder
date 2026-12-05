@@ -453,6 +453,15 @@ async def conversations(request: Request):
     ]}
 
 
+@router.get("/conversations/{conversation_id}/workflow-results")
+async def conversation_workflow_results(conversation_id: UUID, request: Request):
+    user = await _owner(request, changing=False)
+    from .workflow_conversation import results
+    async with _conversation_db() as db:
+        await _require_conversation(db, user=user, conversation_id=conversation_id)
+        return {"workflow_results": await results(db, user, conversation_id)}
+
+
 @router.get("/conversations/{conversation_id}/messages")
 async def messages(conversation_id: UUID, request: Request):
     user = await _owner(request, changing=False)
@@ -472,6 +481,9 @@ async def messages(conversation_id: UUID, request: Request):
         raise HTTPException(503, "Conversation checkpoint unavailable") from None
     rows = []
     for item in (state.values or {}).get("messages", [])[-200:]:
+        # Background outputs are projected directly from their durable receipts.
+        if str(getattr(item, "id", "")).startswith("workflow-result:"):
+            continue
         role = getattr(item, "type", None)
         content = getattr(item, "content", None)
         if role == "human":
@@ -523,8 +535,11 @@ async def messages(conversation_id: UUID, request: Request):
             _attach_history_source_evidence(rows, evidence_rows)
         except (asyncpg.UndefinedTableError, asyncpg.UndefinedColumnError):
             pass
+    from .workflow_conversation import results as workflow_results
+    async with _conversation_db() as db:
+        background = await workflow_results(db, user, conversation_id)
     return {"messages": rows, "artifacts": outputs,
-            "artifacts_available": outputs_available}
+            "artifacts_available": outputs_available, "workflow_results": background}
 
 
 def _attach_history_source_evidence(rows, evidence_rows):
@@ -696,6 +711,12 @@ async def request_status(request_id: UUID, request: Request):
     if row is None:
         raise HTTPException(404, "Request not found")
     result = _ledger_response(row)
+    if row["status"] != "completed":
+        from .workflow_conversation import scheduling_receipt
+        async with _conversation_db() as db:
+            receipt = await scheduling_receipt(db, user, row["conversation_id"], request_id)
+        if receipt is not None:
+            result["scheduling_receipt"] = receipt
     result["progress_available"] = False
     if _progress_ready:
         try:
@@ -1201,7 +1222,7 @@ def _exact_turn_state(values, turn_id, prompt, *, require_answer):
         raise RuntimeError("Current turn unavailable") from exc
 
 
-async def _run_checkpointed_turn(agent, prompt, config, db, user, request_id, emit):
+async def _run_checkpointed_turn(agent, prompt, config, db, user, request_id, emit, *, workflow_context=()):
     """Recover bounded failures without executing the request twice."""
     from .runtime import (controlled_termination_reason, summarize_agent_result,
                           summarize_checkpoint_evidence)
@@ -1211,7 +1232,7 @@ async def _run_checkpointed_turn(agent, prompt, config, db, user, request_id, em
     reason = None
     try:
         result = await _invoke_cancellable(agent, {
-            "messages": [{"role": "user", "content": prompt, "id": turn_id}],
+            "messages": [*workflow_context, {"role": "user", "content": prompt, "id": turn_id}],
         }, config, db, user, request_id, emit)
         _exact_turn_state(result, turn_id, prompt, require_answer=True)
     except HTTPException:
@@ -1547,7 +1568,10 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                              "selected_model": selected_model.model_name if hasattr(selected_model, "model_name") else None},
             }
             if authority is None:
-                report = await _run_checkpointed_turn(agent, message, config, db, user, payload.request_id, emit)
+                from .workflow_conversation import results as workflow_results, context_messages
+                background = context_messages(await workflow_results(db, user, conversation_id, limit=12))
+                report = await _run_checkpointed_turn(agent, message, config, db, user, payload.request_id, emit,
+                    **({"workflow_context": background} if background else {}))
             else:
                 await authority()
                 turn = asyncio.create_task(_run_checkpointed_turn(agent, message, config, db, user, payload.request_id, emit))
