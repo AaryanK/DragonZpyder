@@ -1050,3 +1050,28 @@ def test_computer_allocation_projection_is_owner_scoped_and_not_live(monkeypatch
     with pytest.raises(HTTPException) as exc:
         asyncio.run(chat.computer_allocations(SimpleNamespace()))
     assert exc.value.status_code == 503
+
+
+def test_rich_ui_component_selection_guidance_only_native_text(monkeypatch):
+    from agent_platform import harness
+    from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+    from langchain_core.messages import AIMessage
+    from langgraph.checkpoint.memory import MemorySaver
+    monkeypatch.setattr(harness, "create_deep_agent", lambda **kw: kw)
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED", "0")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_QUICKJS_ENABLED", "0")
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", "staging")
+    model = FakeMessagesListChatModel(responses=[AIMessage(content="unused")])
+    native = harness.build_frontier_agent(model, MemorySaver())
+    prompt = native["system_prompt"]
+    assert "choose the smallest helpful component by semantic intent" in prompt
+    assert "do not add a widget just for decoration" in prompt
+    for kind in ("metrics", "bar", "line", "donut", "table", "timeline", "cards",
+                 "accordion", "checklist", "form", "calculator", "layout"):
+        assert "- " + kind + ":" in prompt
+    assert "Widget interactions are local" in prompt
+    voice = harness.build_frontier_agent(model, MemorySaver(), interaction_modality="voice")
+    operly = harness.build_frontier_agent(model, MemorySaver(), product_surface="operly")
+    assert "OPTIONAL GENERATIVE UI" not in voice["system_prompt"]
+    assert "OPTIONAL GENERATIVE UI" not in operly["system_prompt"]
+    assert {t.name for t in native["tools"]} == {t.name for t in voice["tools"]}
