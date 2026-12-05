@@ -22,7 +22,9 @@ class LedgerDB:
                               conversation_id=conversation, status="accepted", response=None)
         return rid
 
-    async def fetchrow(self, query, owner, rid):
+    async def fetchrow(self, query, owner, rid, *scope):
+        if "dz_native_crons" in query or "dz_native_workflows" in query:
+            return None
         return self.rows.get((owner, rid))
 
     async def execute(self, query, owner, rid, *args):
@@ -322,3 +324,55 @@ def test_cron_candidate_can_prepare_without_regex_grant(monkeypatch):
     assert result["status"]=="waiting_for_approval"
     assert prepare.await_args.kwargs["cron"]=={"expression_utc":"*/2 * * * *","max_runs":3,"days":1}
     create.assert_not_awaited()
+
+
+def test_workflow_receipts_are_projected_by_owner_and_conversation():
+    from datetime import datetime, timezone
+    from agent_platform import native_workflows as engine
+    from agent_platform import workflow_conversation as delivery
+
+    async def scenario():
+        owner, conversation, goal = "owner-a", uuid4(), uuid4()
+        report = {"answer": "PULSE-OK", "artifacts": [], "acceptance_verified": True}
+        def record(sequence, digest):
+            return dict(goal_id=goal, sequence=sequence, phase_id="run",
+                        report=report, report_sha256=digest, state="completed",
+                        objective="Pulse", created_at=datetime.now(timezone.utc))
+        db = AsyncMock()
+        db.fetch.return_value = [record(2, "invalid"), record(1, engine.plan_digest(report)),
+                                 record(0, engine.plan_digest(report))]
+        first = await delivery.results(db, owner, conversation)
+        second = await delivery.results(db, owner, conversation)
+        assert [x["content"] for x in first] == ["PULSE-OK", "PULSE-OK"]
+        assert [x["id"] for x in first] == [x["id"] for x in second]
+        assert first[0]["id"] != first[1]["id"]
+        assert all(x["conversation_id"] == str(conversation) for x in first)
+        sql, scoped_owner, scoped_conversation, bound = db.fetch.await_args.args
+        assert "w.owner_id=$1 AND w.conversation_id=$2" in sql
+        assert (scoped_owner, scoped_conversation, bound) == (owner, conversation, 100)
+        context = delivery.context_messages(first)
+        assert all(x["role"] == "assistant" for x in context)
+        assert [x["id"] for x in context] == [x["id"] for x in first]
+
+    asyncio.run(scenario())
+
+
+def test_scheduling_reconciliation_reports_evidence_without_replaying_or_completing():
+    from agent_platform import workflow_conversation as delivery
+
+    async def scenario():
+        owner, conversation, request_id, cron = "owner-a", uuid4(), uuid4(), uuid4()
+        db = AsyncMock()
+        db.fetchrow.return_value = dict(id=cron, state="exhausted", provider_id=str(uuid4()),
+                                        claimed_runs=3, max_runs=3)
+        evidence = await delivery.scheduling_receipt(db, owner, conversation, request_id)
+        assert evidence == {"kind": "cron", "id": str(cron), "state": "exhausted",
+                            "claimed_runs": 3, "max_runs": 3}
+        sql, *args = db.fetchrow.await_args.args
+        assert "provider_id IS NOT NULL" in sql
+        assert args == [owner, request_id, str(conversation)]
+        db.execute.assert_not_awaited()
+        db.fetchrow.side_effect = [None, None]
+        assert await delivery.scheduling_receipt(db, owner, conversation, request_id) is None
+
+    asyncio.run(scenario())

@@ -442,6 +442,8 @@ test("refresh recovers accepted execution metadata without resubmission",async({
   await expect(panel.getByText("create_document_artifact",{exact:true})).toBeVisible();
   await expect(page.getByRole("button",{name:"Check request status",exact:true})).toBeVisible();
   expect(sends).toBe(0);
+  await page.locator("#message-input").fill("An independent question");
+  await expect(page.getByRole("button",{name:"Send message",exact:true})).toBeEnabled();
 });
 
 
@@ -808,4 +810,27 @@ test("V4 project folders use persisted owner-scoped API and keep chat available"
  await expect(panel.getByRole("heading",{name:"Research",exact:true})).toBeVisible();
  await panel.getByRole("button",{name:"Back to chat"}).click();
  await expect(page.getByRole("textbox",{name:"Message DragonZpyder"})).toBeVisible();
+});
+
+
+test("workflow receipts are restored in their origin conversation once per execution",async({page})=>{
+  const cid="00000000-0000-4000-8000-000000000091";
+  const other="00000000-0000-4000-8000-000000000092";
+  const goal="00000000-0000-4000-8000-000000000093";
+  const row=(sequence,conversation=cid)=>({id:"workflow-result:"+goal+":"+sequence,conversation_id:conversation,
+    goal_id:goal,sequence,content:"PULSE-OK",objective:"Recurring pulse",created_at:"2026-12-05T19:32:00Z",artifacts:[]});
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,agent_stream_enabled:true,durable_workflows_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Workflow test"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Pulse chat",updated_at:"2026-12-05T19:32:00Z"}]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"user",content:"Schedule a pulse"}],workflow_results:[row(0),row(0),row(1),row(2,other)]}}));
+  await page.route("**/dz/v2/personal/conversations/"+cid+"/workflow-results",r=>r.fulfill({json:{workflow_results:[row(0),row(1),row(2,other),row(3)]}}));
+  await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[]}}));
+  await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
+  await page.goto("/app");
+  await expect(page.getByText("Schedule a pulse",{exact:true})).toBeVisible();
+  await expect(page.getByText("PULSE-OK",{exact:true})).toHaveCount(3,{timeout:20000});
+  await expect(page.getByText("Recurring pulse",{exact:false})).toHaveCount(3);
 });
