@@ -1,12 +1,35 @@
 # Codebase change records
 
-## 2026-12-05 — V4 secondary workspace surfaces, first increment
+## 2026-12-05 — V4 secondary surfaces, projects and integration reconciliation
 
-- PersonalTemplate: dedicated native secondary surface navigation (Tasks, Activity, Files, Apps, Computer); keep chat mounted; preserve existing authorization and V3 modal entry points.
-- NativeMcpCenter: embedded mode for existing native API-backed content; no modal focus trap in page mode.
-- NativeGoals: real returned workflow counts, status/text filtering, responsive cards; keep receipt and stop/resume semantics. No invented pause/edit/run-now operations.
-- design-tokens.css: scoped glass workspace, grids, cards and controls. Computer page reports capability only, not fake session/CPU/storage values.
-- Browser selectors updated for embedded regions; no live or visual verification yet. Remaining: actual computer lifecycle/terminal endpoints, full Files/Apps card redesign, distinct activity model, Memory/Customize/Settings/project parity and Android.
+- `api/agent_platform/first_party_chat.py`: Integrate native V4 secondary surfaces and project organization with existing authorization and runtime behavior; CI and production acceptance pending.
+- `api/main.py`: Integrate native V4 secondary surfaces and project organization with existing authorization and runtime behavior; CI and production acceptance pending.
+- `api/tests/test_product_appearance.py`: Integrate native V4 secondary surfaces and project organization with existing authorization and runtime behavior; CI and production acceptance pending.
+- `web/frontend/src/AccountTemplate.jsx`: Integrate native V4 secondary surfaces and project organization with existing authorization and runtime behavior; CI and production acceptance pending.
+- `web/frontend/src/AppearanceSettings.jsx`: Integrate native V4 secondary surfaces and project organization with existing authorization and runtime behavior; CI and production acceptance pending.
+- `web/frontend/src/NativeGoals.jsx`: Integrate native V4 secondary surfaces and project organization with existing authorization and runtime behavior; CI and production acceptance pending.
+- `web/frontend/src/NativeMcpCenter.jsx`: Integrate native V4 secondary surfaces and project organization with existing authorization and runtime behavior; CI and production acceptance pending.
+- `web/frontend/src/PersonalTemplate.jsx`: Integrate native V4 secondary surfaces and project organization with existing authorization and runtime behavior; CI and production acceptance pending.
+- `web/frontend/src/ProductAppearance.jsx`: Integrate native V4 secondary surfaces and project organization with existing authorization and runtime behavior; CI and production acceptance pending.
+- `web/frontend/src/design-tokens.css`: Integrate native V4 secondary surfaces and project organization with existing authorization and runtime behavior; CI and production acceptance pending.
+- `web/frontend/src/workspace-controller.js`: Integrate native V4 secondary surfaces and project organization with existing authorization and runtime behavior; CI and production acceptance pending.
+- `web/frontend/tests/native-routing.spec.js`: Integrate native V4 secondary surfaces and project organization with existing authorization and runtime behavior; CI and production acceptance pending.
+- `web/frontend/tests/ui.spec.js`: Integrate native V4 secondary surfaces and project organization with existing authorization and runtime behavior; CI and production acceptance pending.
+
+- Preserved server-owned capability changes already on develop; merged both histories. Project CRUD is owner-scoped; no new execution authority. Existing approval decision restrictions retained. Browser goal close regression updated for full page navigation.
+
+
+## 2026-12-05 — Revert unused standalone trigger calculations (#277)
+
+- `api/agent_platform/workflow_triggers.py`: Remove unused standalone due-time calculator; Hatchet remains the scheduler.
+- `api/tests/test_workflow_triggers.py`: Remove the corresponding standalone calculator tests. Existing finite workflow code, production data and unrelated commits are unchanged. Native Hatchet adapter integration remains tracked in #276.
+
+## 2026-12-05 — Server-owned first-party capability selection
+
+- `api/agent_platform/first_party_chat.py`: Derive automatic native tool selection for authenticated ledger-backed requests without requiring frontend flags; issue request identity for older clients when the ledger is enabled. Preserve delegated voice restrictions, existing request fingerprints, tool authorization and budgets. Server-generated identities cannot deduplicate a fresh client retry without its original request ID.
+- `api/agent_platform/execution_contract.py`: Recognize explicit recurring/repeating workflow intent; this does not implement recurrence.
+- `api/agent_platform/harness.py`: Disclose finite-only schedule semantics; do not silently substitute a one-shot run for recurrence.
+- `api/tests/test_first_party_request_ledger.py`: Regression coverage for omitted capability flags, server-issued identities, and explicit scheduling authority. Production verification pending.
 
 
 ## 2026-12-05 — V4 launch scope and browser regression alignment
@@ -1520,19 +1543,3 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `android/app/src/main/java/xyz/dragonzpyder/android/MainActivity.java`: Expose cached history during Android execution and pass automatic-tools flag when supported.
 - `android/app/src/main/java/xyz/dragonzpyder/android/NativeChatView.kt`: Keep drawer browsable during requests and constrain native inventory scrolling to screen height.
 - `android/app/src/main/java/xyz/dragonzpyder/android/DragonDesignTokens.kt`: Align Android background, surface and orange accent colors with the web design tokens.
-
-## 2026-12-05 — V4 secondary surfaces and persistent projects
-
-- `web/frontend/src/NativeGoals.jsx` — V4 secondary page integration, existing authority retained; see directory notes. Verification pending.
-- `web/frontend/src/NativeMcpCenter.jsx` — V4 secondary page integration, existing authority retained; see directory notes. Verification pending.
-- `web/frontend/src/PersonalTemplate.jsx` — V4 secondary page integration, existing authority retained; see directory notes. Verification pending.
-- `web/frontend/src/AppearanceSettings.jsx` — V4 secondary page integration, existing authority retained; see directory notes. Verification pending.
-- `web/frontend/src/ProductAppearance.jsx` — V4 secondary page integration, existing authority retained; see directory notes. Verification pending.
-- `web/frontend/src/AccountTemplate.jsx` — V4 secondary page integration, existing authority retained; see directory notes. Verification pending.
-- `web/frontend/src/design-tokens.css` — V4 secondary page integration, existing authority retained; see directory notes. Verification pending.
-- `web/frontend/tests/native-routing.spec.js` — V4 secondary page integration, existing authority retained; see directory notes. Verification pending.
-- `web/frontend/tests/ui.spec.js` — V4 secondary page integration, existing authority retained; see directory notes. Verification pending.
-- `web/frontend/src/workspace-controller.js` — V4 secondary page integration, existing authority retained; see directory notes. Verification pending.
-- `api/agent_platform/first_party_chat.py` — V4 secondary page integration, existing authority retained; see directory notes. Verification pending.
-- `api/main.py` — V4 secondary page integration, existing authority retained; see directory notes. Verification pending.
-- `api/tests/test_product_appearance.py` — V4 secondary page integration, existing authority retained; see directory notes. Verification pending.

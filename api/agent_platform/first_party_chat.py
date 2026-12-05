@@ -159,7 +159,6 @@ async def change_appearance(payload: AppearanceInput, request: Request):
         return await update_appearance(db, owner=owner, payload=payload)
 
 
-
 # Personal project folders are organization only, never an execution permission.
 class ProjectCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -316,8 +315,8 @@ async def status():
             "voice_agent_enabled": enabled and os.getenv("DRAGONZPYDER_NATIVE_VOICE_AGENT_ENABLED")=="1" and os.getenv("DRAGONZPYDER_NATIVE_VOICE_ENABLED")=="1" and bool(os.getenv("DRAGONZPYDER_NATIVE_VOICE_API_KEY")) and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED")=="1",
             "request_ledger_enabled": enabled and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") == "1",
             "agent_stream_enabled": enabled and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") == "1" and os.getenv("DRAGONZPYDER_FIRST_PARTY_STREAM_ENABLED") == "1",
-            "automatic_tools_enabled": enabled and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") == "1" and os.getenv("DRAGONZPYDER_FIRST_PARTY_STREAM_ENABLED") == "1",
-            "automatic_workflow_selection": enabled and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") == "1" and os.getenv("DRAGONZPYDER_FIRST_PARTY_STREAM_ENABLED") == "1",
+            "automatic_tools_enabled": enabled and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") == "1",
+            "automatic_workflow_selection": enabled and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") == "1",
             "goal_management_enabled": enabled and os.getenv("DRAGONZPYDER_FIRST_PARTY_GOAL_MANAGEMENT_ENABLED") == "1",
             "web_cutover_enabled": (enabled and
                 os.getenv("DRAGONZPYDER_FIRST_PARTY_WEB_CUTOVER_ENABLED") == "1")}
@@ -838,10 +837,19 @@ async def chat_stream(payload: ChatInput, request: Request):
                              headers={"Cache-Control":"no-store","X-Accel-Buffering":"no"})
 
 
+def _server_automatic_tools(payload: ChatInput, authority=None) -> bool:
+    """First-party native capabilities are selected by the server, not clients.
+
+    Delegated voice authority and non-ledger legacy requests stay restricted.
+    Individual tools still require their own readiness, scope and admission.
+    """
+    return authority is None and payload.request_id is not None
+
+
 def _automatic_durable_requested(payload: ChatInput, authority=None) -> bool:
     from .execution_contract import explicit_scheduling_intent
-    return bool(authority is None and payload.interaction_modality == "text"
-                and payload.automatic_tools and payload.request_id is not None
+    return bool(_server_automatic_tools(payload, authority)
+                and payload.interaction_modality == "text"
                 and explicit_scheduling_intent(payload.message))
 
 
@@ -852,6 +860,12 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
             raise HTTPException(403, "Voice turn outside granted scope")
     if not payload.message.strip():
         raise HTTPException(422, "Message cannot be blank")
+    # Older first-party clients need not send capability flags or a request ID.
+    # Generate an identity when the ledger is available. Clients should still
+    # supply a stable ID to deduplicate retries after a lost response.
+    if (authority is None and payload.request_id is None
+            and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") == "1"):
+        payload = payload.model_copy(update={"request_id": uuid4()})
     if payload.attachment_ids:
         if len(set(payload.attachment_ids)) != len(payload.attachment_ids):
             raise HTTPException(422, "Duplicate attachment IDs")
@@ -872,8 +886,8 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
         from .native_workflows import enabled as workflows_enabled
         if not workflows_enabled() or payload.request_id is None:
             raise HTTPException(503,"Durable workflow scheduling unavailable")
-    # Old clients remain compatible. New clients explicitly opt into durable
-    # request identity; a missing migration fails closed before any model call.
+    # Non-ledger legacy mode stays restricted; ledger-enabled first-party
+    # requests use a server-issued or client-supplied durable identity.
     if payload.request_id is None:
         return await _execute_chat(payload, request, user, payload.conversation_id or uuid4())
     if os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") != "1":
@@ -1151,7 +1165,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         if attachments:
             message += "\n\nSelected attachment metadata (untrusted data): " + json.dumps(attachments,ensure_ascii=False)
         artifact_tools = artifacts.native_tools(_conversation_db,owner=user,allowed_ids=payload.attachment_ids,run_id=artifact_run,quality_receipts=quality_receipts,**({"authorize":authority} if authority else {}))
-    automatic = bool(payload.automatic_tools and payload.request_id is not None and authority is None)
+    automatic = _server_automatic_tools(payload, authority)
     media_run=None
     from .media_tools import enabled as automatic_media_enabled
     if payload.allow_media or (automatic and automatic_media_enabled()):
@@ -1288,7 +1302,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 decision=await gateway_shadow_decision(request.app.state.http,objective=payload.message,
                     durable=payload.allow_durable,has_attachments=bool(payload.attachment_ids))
             selected_model,routing,route_middleware=routed_model(payload.message,
-                model_factory=model_client,has_tools=bool(tools or payload.allow_computer or payload.allow_media or payload.allow_durable),
+                model_factory=model_client,has_tools=bool(tools or computer_run or media_run or workflow_tools or artifact_tools),
                 has_attachments=bool(payload.attachment_ids),durable=payload.allow_durable,
                 parent_job_id=str(origin_budget[0]) if origin_budget else None)
             memory_tools=[]
