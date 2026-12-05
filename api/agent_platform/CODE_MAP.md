@@ -194,3 +194,5 @@ Native DragonZpyder text harness may emit bounded version-1 dz-ui fences as opti
 The native text harness gives the model semantic selection guidance and exact version-2 dz-ui schemas for twelve response components, preserving normal prose as default. The renderer, not model claims, validates bounded data and local-only controls; no new tool authority. Offline constructor test checks catalog and product/modality scoping; live model selection still requires qualification.
 
 Native text guidance also describes version-3 reply widgets for necessary structured follow-ups. They prepare editable ordinary questionnaire messages only, not trusted authorization receipts; existing exact confirmations and action approval mechanisms remain authoritative.
+
+Native text guidance describes version-4 live_records for actual account record panels. Only the frontend fixed read-only source catalog and explicit user Load action retrieve records; no generated endpoint, arbitrary MCP invocation or authority. Existing native tool and approval paths remain authoritative.
