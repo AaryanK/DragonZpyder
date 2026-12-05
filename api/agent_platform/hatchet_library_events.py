@@ -62,14 +62,17 @@ async def prepare():
 
         _ready=True
     except Exception:
-        log.warning("Native library event storage unavailable")
+        log.warning("Native event storage unavailable")
 
 
-def event_identity(owner,event_type,subject):
-    return uuid5(NAMESPACE_URL,json.dumps(["dragonzpyder.event.v1",owner,event_type,str(subject)],separators=(",",":")))
+def event_identity(owner,event_type,subject,occurrence=None):
+    parts=["dragonzpyder.event.v1",owner,event_type,str(subject)]
+    if occurrence is not None:
+        parts.append(str(occurrence))
+    return uuid5(NAMESPACE_URL,json.dumps(parts,separators=(",",":")))
 
 
-async def publish(db,*,owner,event_type,subject,data):
+async def publish(db,*,owner,event_type,subject,data,occurrence=None):
     """Trusted service publisher, called within the authoritative transaction.
     No model or public endpoint can supply the owner or publish arbitrary events.
     Hatchet receives only an opaque outbox ID.
@@ -79,7 +82,9 @@ async def publish(db,*,owner,event_type,subject,data):
     validate_data(event_type,data)
     if not isinstance(subject,UUID) or not isinstance(owner,str) or not owner:
         raise ValueError("Invalid event provenance")
-    eid=event_identity(owner,event_type,subject)
+    if occurrence is not None and not isinstance(occurrence,UUID):
+        raise ValueError("Invalid event occurrence identity")
+    eid=event_identity(owner,event_type,subject,occurrence)
     await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1,0))","dz-event-owner:"+owner)
     return await db.fetchval("""INSERT INTO dz_event_outbox(event_id,owner_id,event_type,subject,data)
         SELECT $1,$2,$3,$4,$5::jsonb WHERE EXISTS (
