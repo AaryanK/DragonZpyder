@@ -1669,3 +1669,11 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `android/app/src/main/java/xyz/dragonzpyder/android/MainActivity.java`: Expose cached history during Android execution and pass automatic-tools flag when supported.
 - `android/app/src/main/java/xyz/dragonzpyder/android/NativeChatView.kt`: Keep drawer browsable during requests and constrain native inventory scrolling to screen height.
 - `android/app/src/main/java/xyz/dragonzpyder/android/DragonDesignTokens.kt`: Align Android background, surface and orange accent colors with the web design tokens.
+
+## 2026-12-05 — Canonical Luminous V4 shell, prototype parity increment
+- `web/frontend/src/LuminousShell.jsx`: presentation-only top bar, data-driven rail and prototype-inspired welcome actions; no requests, capability grants or demo fixtures. Accepts authorized controller callbacks and retains a stable host element.
+- `web/frontend/src/PersonalTemplate.jsx`: delegates shell presentation and V4 welcome to LuminousShell while preserving existing controller, session, request, composer, transcript and secondary workspace behavior; retains V3 rollback.
+- `web/frontend/src/design-tokens.css`: scoped glass search, active rail and responsive four-card welcome presentation; reuses existing theme/appearance variables and respects reduced motion.
+- `web/frontend/tests/ui.spec.js`: update layout assertions for both welcome variants and add V4 navigation/welcome and V3 rollback regression.
+- `web/frontend/tests/native-routing.spec.js`: retain unavailable-runtime disabled quick actions and new conversation welcome assertions for the current presentation.
+- Validation: source transformation and anchors inspected; production build, browser screenshots, integrated tests and authenticated acceptance remain pending. No backend, permission, production deployment or Android changes.
