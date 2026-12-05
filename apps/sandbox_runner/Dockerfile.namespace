@@ -14,7 +14,7 @@ RUN /usr/bin/python3 -m venv --copies /opt/operly-py \
        playwright polars pyarrow PyMuPDF pypdf python-docx python-pptx PyYAML reportlab requests scipy soundfile \
     && chmod -R a+rX,go-w /opt/operly-py
 RUN useradd --uid 10001 --user-group --no-create-home --home-dir /workspace/work --shell /bin/bash operly \
-    && printf '%s\n' '{"networkPolicy":"off","profile":"coding"}' > /opt/dz-computer-public.json \
+    && printf '%s\n' '{"networkPolicy":"off","profile":"coding","isolation":"railway_linux_namespace_v1"}' > /opt/dz-computer-public.json \
     && chmod 0444 /opt/dz-computer-public.json
 WORKDIR /app
 COPY package.json package-lock.json ./

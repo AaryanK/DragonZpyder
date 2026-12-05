@@ -6,7 +6,7 @@ The dedicated Railway Computer service uses Bubblewrap and Linux namespaces, not
 
 The provider-scoped admission ledger preserves legacy VM holds and routes their cleanup to the original provider. Namespace reservations have an independent service-capacity budget bucket; they do not release or overwrite the legacy financial records. Logical session and operation states are fenced in PostgreSQL; a lost in-flight invocation is not automatically replayed or declared destroyed. Idle records can be retired atomically; an uncertain running record requires positive termination evidence. One replica, no overlap/draining and no public endpoint are rollout constraints.
 
-Production API computer gates remain OFF until the replacement is independently qualified and the API/service transport is deployed. The legacy runner is cleanup-only; actual old VM destruction remains unconfirmed. The basic Railway namespace test passed; full synthetic qualification did not yet pass. The new service is qualification-only, with no user credentials or traffic. Source and mock CI are not proof of production isolation.
+Production API computer gates remain OFF until the replacement is independently qualified and the API/service transport is deployed. The legacy runner is cleanup-only; actual old VM destruction remains unconfirmed. The basic Railway namespace test and supervisor capability check passed; full synthetic qualification returned helper exit 102 because root-owned image paths map to overflow UID. The read-only image validation repair requires fresh live qualification. The new service is qualification-only, with no user credentials or traffic. Source and mock CI are not proof of production isolation.
 
 - `apps/sandbox_runner/Dockerfile.namespace`: Build normal service image and preinstall tools; no privileged daemon access.
 - `apps/sandbox_runner/namespace_entry.mjs`: Qualification-only or explicit namespace service startup; never default to the legacy provider.
@@ -18,7 +18,7 @@ Production API computer gates remain OFF until the replacement is independently 
 - `apps/sandbox_runner/coordination.mjs`: Durable namespace logical session and operation fences, single capacity slot, exact retirement tombstones.
 - `apps/sandbox_runner/server.mjs`: Add explicit namespace provider to the existing signed protocol; keep legacy allocation retirement intact.
 - `apps/sandbox_runner/server_ready.mjs`: Skip VM wrapper for namespace mode.
-- `apps/sandbox_runner/computer_tool.py`: Limit numerical library threads in child tool environment.
+- `apps/sandbox_runner/computer_tool.py`: Limit numerical library threads in child environment and check immutable read-only image mounts rather than requiring mapped root UID in namespace mode (live synthetic helper code 102 diagnosed); preserve original root-ownership check for legacy mode.
 - `api/agent_platform/computer.py`: Pin private Railway namespace origin and service identity, deterministic allocation IDs; no implicit provider fallback.
 - `api/agent_platform/computer_admission.py`: Tag ledger and warm leases by provider; deterministic ID before dispatch, separate capped namespace reservations and original-provider cleanup.
 - `api/agent_platform/migrations/20261126_computer_admission.sql`: Add backend provenance without changing existing VM records.
