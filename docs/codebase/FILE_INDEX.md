@@ -388,6 +388,7 @@ Backend contracts, regressions, PostgreSQL integration, and explicitly gated liv
 | [`test_synthetic_business_cron.py`](../../api/tests/test_synthetic_business_cron.py) | Test target: synthetic business cron; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_universal_mcp_catalog.py`](../../api/tests/test_universal_mcp_catalog.py) | Test target: universal mcp catalog; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_usage_audit.py`](../../api/tests/test_usage_audit.py) | Test target: usage audit; inspect assertions and fixtures for the exact contract. | Indexed |
+| [`test_workflow_reference_contract.py`](../../api/tests/test_workflow_reference_contract.py) | Tests canonical step envelope discovery, pre-dispatch reference validation and conditional execution. | Regression coverage; CI pending |
 | [`test_workflow_catalog_100.py`](../../api/tests/test_workflow_catalog_100.py) | Test target: workflow catalog 100; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_workspace_bridge.py`](../../api/tests/test_workspace_bridge.py) | Test target: workspace bridge; inspect assertions and fixtures for the exact contract. | Indexed |
 

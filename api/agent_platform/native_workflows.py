@@ -26,7 +26,7 @@ from langchain.tools import ToolRuntime
 
 from .first_party_chat import _owner,_conversation_db,_require_conversation
 from .budget_reservations import amount
-from .workflow_chains import ToolChain,ChainRejected,ChainFailure,validate_chain,execute_chain
+from .workflow_chains import ToolChain,ChainRejected,ChainFailure,validate_chain,execute_chain,REFERENCE_HELP
 
 router=APIRouter(tags=["native-durable-workflows"])
 MAX_STEPS=6
@@ -690,7 +690,11 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
                 log.warning("Workflow plan rejected before dispatch code=%s",exc.code)
                 if schedule_attempts>=2:
                     dispatch_closed=True
-                raise ToolException("Workflow plan rejected before dispatch: "+exc.code+". Correct the plan once only; no goal was scheduled.") from None
+                hint = (" " + REFERENCE_HELP if exc.code in {
+                    "chain_reference_path_invalid", "chain_condition_not_boolean"
+                } else "")
+                raise ToolException("Workflow plan rejected before dispatch: "+exc.code+
+                                    ". Correct the plan once only; no goal was scheduled."+hint) from None
             except ValidationError as exc:
                 # Do not export input values, exception context, or arbitrary locations.
                 fields={"objective","phases","id","depends_on","expected_answer","required_workspace_paths","required_artifact_names","required_input_artifact_names","start_after_minutes","start_at","wait_after_previous_minutes","tool_chain","steps","tool","arguments","bindings","source","path","when","on_error","result"}
@@ -961,7 +965,13 @@ async def execute_phase(goal_id,app_state):
             if plan_digest(frozen)!=row["plan_sha256"]:
                 return await stop("plan_integrity_failure")
             plan=WorkflowPlan.model_validate(frozen)
-            validate_plan(plan)
+            try:
+                validate_plan(plan)
+            except WorkflowPlanRejected as exc:
+                # Existing immutable plans may predate stronger validation.
+                # Block without executing or rewriting them.
+                log.warning("DZ_WORKFLOW_PLAN_INVALID goal=%s code=%s",goal_id,exc.code)
+                return await stop(exc.code)
             if plan.acceptance_version:
                 require_acceptance(plan)
             seq=row["next_sequence"]
@@ -1238,7 +1248,20 @@ async def execute_phase(goal_id,app_state):
                 if cancelled:
                     return await stop("cancelled","cancelled")
                 if isinstance(exc,(ChainRejected,ChainFailure)):
-                    return await stop("chain_contract_failed")
+                    # Only fixed internal codes; never expose tool payloads or
+                    # provider exception text through status or logs.
+                    allowed_codes = {
+                        "chain_tool_or_id_unavailable", "chain_computer_not_authorized",
+                        "chain_argument_binding_denied", "chain_unsafe_failure_continuation",
+                        "chain_reference_not_ready", "chain_result_not_ready", "chain_plan_bound",
+                        "chain_reference_unavailable", "chain_reference_path_invalid",
+                        "chain_condition_not_boolean", "chain_receipt_missing",
+                        "chain_nonstructured_result", "chain_tool_rejected", "chain_tool_failed",
+                        "invalid_chain_result", "chain_result_bound",
+                    }
+                    code = str(exc) if str(exc) in allowed_codes else "chain_contract_failed"
+                    log.warning("DZ_WORKFLOW_CHAIN_FAILED goal=%s phase=%s code=%s",goal_id,seq,code)
+                    return await stop(code)
                 # An explicit gateway rejection is not an ambiguous external
                 # effect. Preserve the existing checkpoint, never replay it.
                 from .personal_bridge import inference_failure_code

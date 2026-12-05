@@ -26,6 +26,16 @@ No new authorization, dependencies, production deployment or agent-controlled pr
 All changes are source candidates; no local browser/build or production acceptance was run (local GitHub DNS unavailable). Native workflow consent removal, authoritative citation metadata, complete document rendering, 404-theme persistence, Android parity, and broader visual qualification remain outstanding. No deployment or authorization flag changes. Existing paths only; generated source index not regenerated in this environment.
 
 
+## 2026-12-04 — P0 deterministic workflow reference contract
+
+- `api/agent_platform/workflow_chains.py`: Advertise the actual addressable execution envelope, known pure-tool output schemas and reference examples. Reject statically invalid step paths and provably nonboolean conditions before dispatch; retain runtime checks for dynamic results and dependency paths.
+- `api/agent_platform/native_workflows.py`: Give the existing bounded pre-dispatch correction attempt explicit reference guidance. Persist recognized internal error codes rather than generic chain failure; refuse older malformed immutable plans without rewriting or replaying.
+- `api/agent_platform/harness.py`: Share the canonical reference guidance with the model-facing workflow instructions.
+- `api/tests/test_workflow_reference_contract.py`: Cover the production literal-value regression, arithmetic bindings, true/false branches, invalid paths, dynamic nested results and discovery metadata.
+- `.github/workflows/dragonzpyder-api.yml`: Run the new reference contract regression suite in the agent-stack CI job.
+
+No scheduler, authorization, budget, or database changes. Existing blocked workflows remain untouched. CI and production-equivalent acceptance are required before deployment. Durable per-step receipts and richer orchestration metrics are separate follow-ups.
+
 ## 2026-11-30 — Timed native workflow triggers (phase 1)
 
 - `api/agent_platform/native_workflows.py`: Add offset-aware absolute starts (30-day horizon) and persistent inter-phase waits (up to seven days). Normalize the plan to UTC while preserving historical digests when new fields are absent. Guard early wakes before inference/compute, derive delayed phases from committed receipt timestamps, and dispatch through the existing Hatchet task with bounded maintenance-lease recovery. Keep owner authority, cancellation, budget and checkpoint fences. Return next timed wake in workflow detail; maintenance cleanup failure does not prevent due-workflow lease selection.
