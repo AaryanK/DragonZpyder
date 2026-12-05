@@ -111,6 +111,7 @@ Shared harness, runtime, capabilities, MCP, bridges, scheduling, budgets, memory
 | [`local_monitor_cli.py`](../../api/agent_platform/local_monitor_cli.py) | Navigation hint: local monitor cli; source behavior not independently reviewed. | Indexed |
 | [`local_tools.py`](../../api/agent_platform/local_tools.py) | Operator-defined read-only worker observations (memory/disk/time); not user's computer or arbitrary shell. | Reviewed |
 | [`mcp_adapter.py`](../../api/agent_platform/mcp_adapter.py) | ApprovedMCPServer and reviewed remote bindings; allowlisted hosts/tools, no arbitrary stdio or user endpoints. | Reviewed |
+| [`mcp_interactive.py`](../../api/agent_platform/mcp_interactive.py) | Restricted modern form continuation adapter, typed answer validation and explicit round dispatch. | Pending qualification |
 | [`mcp_host.py`](../../api/agent_platform/mcp_host.py) | Version-aware MCP host adapter, capability profile, bounded official SDK discovery and invocation. | Reviewed source; pending conformance |
 | [`MCP_HOST_ARCHITECTURE.md`](../../api/agent_platform/MCP_HOST_ARCHITECTURE.md) | Protocol and provider-independent host requirements, existing code reuse and staged acceptance. | Architecture |
 | [`mcp_actions.py`](../../api/agent_platform/mcp_actions.py) | Encrypted exact action approvals, owner-scoped claim and one-shot execution receipts. | Pending qualification |
@@ -360,6 +361,7 @@ Backend contracts, regressions, PostgreSQL integration, and explicitly gated liv
 | [`test_mcp_adapter.py`](../../api/tests/test_mcp_adapter.py) | Test target: mcp adapter; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_mcp_actions.py`](../../api/tests/test_mcp_actions.py) | Action policy, digest, model tool isolation and concurrent PostgreSQL approval regression tests. | Indexed |
 | [`test_mcp_durable_grants.py`](../../api/tests/test_mcp_durable_grants.py) | Exact scoped workflow grant expiry, policy, concurrency and revocation tests. | Indexed |
+| [`test_mcp_interactive.py`](../../api/tests/test_mcp_interactive.py) | Interactive manifest, form schema and answer validation contracts. | Indexed |
 | [`test_mcp_host.py`](../../api/tests/test_mcp_host.py) | Offline SDK mode, capability negotiation, pagination, schema and receipt tests. | Indexed |
 | [`test_mcp_host_sdk2.py`](../../api/tests/test_mcp_host_sdk2.py) | Pinned SDK real in-process HTTP protocol qualification. | Indexed |
 | [`test_mcp_broker.py`](../../api/tests/test_mcp_broker.py) | Test target: mcp broker; inspect assertions and fixtures for the exact contract. | Indexed |
