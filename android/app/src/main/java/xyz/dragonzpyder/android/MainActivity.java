@@ -271,6 +271,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         card.addView(heading(title,27));gap(card,6);card.addView(text(mode.equals("signup")?"Start personal. Connect workspaces when you choose.":mode.equals("verify")?"Enter the six-digit code emailed to you.":mode.equals("forgot")?"We’ll email reset instructions if an account exists.":mode.equals("reset")?"Use the six-digit code from your password-reset email.":"Continue to your personal DragonZpyder.",14,MUTED));gap(card,20);
         status=text(message,13,message.isEmpty()?MUTED:TEXT);status.setLineSpacing(dp(2),1);card.addView(status);gap(card,8);
         if(mode.equals("login")||mode.equals("signup")){
+            if(api.isFirstParty())card.addView(text("Continue with Google to sign in or create an account when registration is available.",13,MUTED));
             card.addView(providerButton("G","Continue with Google",0xff4285f4,this::startGoogleSignIn));
             if(api.isFirstParty()&&mode.equals("signup")){gap(card,12);card.addView(text("Create a DragonZpyder account with Google verification.",14,TEXT));return;}
             gap(card,18);
