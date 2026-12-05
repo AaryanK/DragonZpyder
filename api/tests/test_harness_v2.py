@@ -411,7 +411,12 @@ def test_model_selected_capabilities_expose_only_authorized_candidates():
         assert chosen["selected_families"]==["workflows"]
         assert await middleware.awrap_model_call(request,handler)==[
             "schedule_workflow","schedule_cron_workflow","web_search","select_capabilities"]
-        await select.ainvoke({"families":["computer"]})
+        catalog_result=await select.ainvoke({})
+        assert catalog_result["candidate_tools"]["computer"]==["computer_python"]
+        await select.ainvoke({"tool_names":["computer_python"],"replace":True})
+        assert await middleware.awrap_model_call(request,handler)==[
+            "computer_python","web_search","select_capabilities"]
+        await select.ainvoke({"families":["workflows"]})
         assert "computer_python" in await middleware.awrap_model_call(request,handler)
         # A tool removed by a trusted guard must never be reintroduced.
         assert "computer_python" not in await middleware.awrap_model_call(
