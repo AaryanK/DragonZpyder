@@ -12,6 +12,7 @@ import "./workspace-center.css";
 import { UiIcon } from "./UiIcon.jsx";
 import {useProductAppearance} from "./ProductAppearance.jsx";
 import {AppearanceEditor} from "./AppearanceSettings.jsx";
+import {LuminousShell,LuminousWelcome} from "./LuminousShell.jsx";
 import {requestJson} from "./runtime.jsx";
 
 
@@ -212,22 +213,13 @@ export function PersonalTemplate() {
   return (
     <>
 
-  <div className={"app-shell"+(v4?" dz-luminous-v4":"")+(v4&&surface!=="chat"?" v4-secondary-active":"")} id="app-shell">
-    {v4&&<><header className="v4-top"><a href="/" className="v4-brand"><img src="/brand-icon.png" alt=""/><strong>DragonZpyder</strong></a><button type="button" onClick={()=>window.dispatchEvent(new Event("dragonzpyder:command-open"))}><UiIcon name="search" size={17}/> Search</button></header>
-    <nav className="v4-rail" aria-label="Main navigation">
-      <button type="button" aria-label="Chat" className={surface==="chat"?"v4-current":undefined} onClick={showChat} aria-current={surface==="chat"?"page":undefined}><UiIcon name="chat"/><span>Chat</span></button>
-      <button type="button" aria-label="Tasks" className={surface==="tasks"?"v4-current":undefined} aria-current={surface==="tasks"?"page":undefined} onClick={()=>openCenter("tasks")}><UiIcon name="tasks"/><span>Tasks</span></button>
-      <button type="button" aria-label="Computer" className={surface==="computer"?"v4-current":undefined} aria-current={surface==="computer"?"page":undefined} onClick={()=>{patchWorkspace({sidebarOpen:false});setContextOpen(false);setSurface("computer");}}><UiIcon name="computer"/><span>Computer</span></button>
-      <button type="button" aria-label="Files" className={surface==="library"?"v4-current":undefined} aria-current={surface==="library"?"page":undefined} onClick={()=>openCenter("library")}><UiIcon name="folder"/><span>Files</span></button>
-      <button type="button" aria-label="Apps" className={surface==="connections"?"v4-current":undefined} aria-current={surface==="connections"?"page":undefined} onClick={()=>openCenter("connections")}><UiIcon name="tools"/><span>Apps</span></button>
-      <button type="button" id="personal-memory-open" aria-label="Personal memory" className={surface==="memory"?"v4-current":undefined} aria-current={surface==="memory"?"page":undefined} onClick={()=>{setSurface("memory");setContextOpen(false);patchWorkspace({sidebarOpen:false});}}><UiIcon name="idea"/><span>Memory</span></button>
-      <button type="button" aria-label="Projects" className={surface==="projects"?"v4-current":undefined} aria-current={surface==="projects"?"page":undefined} onClick={()=>{setSurface("projects");setContextOpen(false);patchWorkspace({sidebarOpen:false});}}><UiIcon name="folder"/><span>Projects</span></button>
-      <button type="button" aria-label="Activity" className={surface==="activity"?"v4-current":undefined} aria-current={surface==="activity"?"page":undefined} onClick={()=>openCenter("activity")}><UiIcon name="activity"/><span>Activity</span></button>
-      <div className="v4-spacer"/>
-      <button type="button" aria-label="Approvals" className={surface==="approvals"?"v4-current":undefined} aria-current={surface==="approvals"?"page":undefined} onClick={()=>{setSurface("approvals");setContextOpen(false);patchWorkspace({sidebarOpen:false,approvalOpen:false});void state.refreshApprovals?.();}}><UiIcon name="shield"/><span>Approvals{state.approvals.length?" ("+state.approvals.length+")":""}</span></button>
-      <button type="button" aria-label="Customize" className={surface==="customize"?"v4-current":undefined} aria-current={surface==="customize"?"page":undefined} onClick={()=>{setSurface("customize");setContextOpen(false);patchWorkspace({sidebarOpen:false});}}><UiIcon name="sun"/><span>Customize</span></button>
-      <a href="/account" aria-label="Settings"><UiIcon name="settings"/><span>Settings</span></a>
-    </nav></>}
+  <LuminousShell enabled={v4} surface={surface} onNavigate={page=>{
+    if(page==="chat"){showChat();return;}
+    if(["tasks","library","connections","activity"].includes(page)){openCenter(page);return;}
+    setSurface(page);setContextOpen(false);
+    patchWorkspace(page==="approvals"?{sidebarOpen:false,approvalOpen:false}:{sidebarOpen:false});
+    if(page==="approvals")void state.refreshApprovals?.();
+  }} approvalCount={state.approvals.length} onSearch={()=>window.dispatchEvent(new Event("dragonzpyder:command-open"))}>
     <aside className={"sidebar"+(state.sidebarOpen?" open":"")} id="sidebar">
       <div className="sidebar-head">
         {v4?<h2 className="v4-chats-title">Chats</h2>:<a className="brand" href="/" aria-label="DragonZpyder home"><img src="/brand-icon.png" alt=""/><span>DragonZpyder</span></a>}
@@ -260,6 +252,7 @@ export function PersonalTemplate() {
       </header>
       <main className="chat-main" id="chat-main">
         <section className="empty-state" id="empty-state" hidden={state.welcomeVisible===false} style={state.welcomeVisible===false?{display:"none"}:undefined}>
+          {v4?<LuminousWelcome disabled={unavailable||busy} onPrompt={prompt=>state.prompt?.(prompt)}/>:<>
           <div className="welcome-emblem"><img src="/brand-icon.png" alt="" className="hero-logo"/></div>
           <div className="eyebrow">YOUR SPACE TO THINK AND MAKE</div>
           <h1>What shall we work on?</h1>
@@ -270,6 +263,7 @@ export function PersonalTemplate() {
             <button className="prompt-chip" onClick={e=>state.prompt?.(e.currentTarget.dataset.prompt||"")} disabled={unavailable||busy} data-prompt="Help me plan a project from scratch."><UiIcon name="plan"/>Plan a project</button>
             <button className="prompt-chip" onClick={e=>state.prompt?.(e.currentTarget.dataset.prompt||"")} disabled={unavailable||busy} data-prompt="Help me turn my notes into a clear draft."><UiIcon name="edit"/>Write something</button>
           </div>
+          </>}
         </section>
         <NativeTranscript/><section className="messages" id="mesh-messages" aria-live="polite" hidden></section>
       </main>
@@ -315,7 +309,7 @@ export function PersonalTemplate() {
       {surface==="computer"?<V4ComputerSurface state={state} onClose={showChat} openFiles={()=>openCenter("library")}/>:surface==="approvals"?<ApprovalDrawer embedded onClose={showChat}/>:state.firstParty&&state.session&&surface==="memory"?<PersonalMemoryPanel key={state.profile?.id||"memory"} embedded onClose={showChat}/>:state.firstParty&&state.session&&surface==="customize"?<section className="v4-product-body"><header className="v4-page-heading"><div><h2>Customize</h2><p>Make DragonZpyder your own. Changes are saved to your account.</p></div><button type="button" onClick={showChat}>Back to chat</button></header><AppearanceEditor ownerId="authenticated" account={appearance}/></section>:state.firstParty&&state.session&&surface==="projects"?<V4Projects state={state} onClose={showChat}/>:state.firstParty&&state.session?<NativeMcpCenter key={surface} embedded page={surface} onClose={showChat}/>:<div className="v4-page-heading"><h2>Sign in to use this workspace</h2><button type="button" onClick={showChat}>Return to chat</button></div>}
     </section>}
     {v4&&surface==="chat"&&contextOpen&&<aside id="v4-context" className="v4-context" aria-label="Assistant panel"><div className="v4-context-heading"><strong>Assistant</strong><button type="button" aria-label="Close assistant panel" onClick={()=>setContextOpen(false)}><UiIcon name="close"/></button></div><h3>DragonZpyder</h3><p>{state.runtime.text}</p><h4>Computer</h4><p>{state.firstParty&&state.session&&state.nativeCapabilities.computer_enabled===true?"Computer tools are available for authorized tasks in chat.":"Computer availability has not been confirmed for this session."}</p><button type="button" onClick={()=>{setContextOpen(false);document.getElementById("message-input")?.focus();}}>Return to chat</button><h4>Current conversation</h4><p>{chatTitle}</p><button type="button" onClick={()=>openCenter("tasks")}>View tasks and activity</button><button type="button" onClick={()=>openCenter("library")}>View files</button></aside>}
-  </div>
+  </LuminousShell>
   <CommandPalette />
   <WorkspaceCenter />
   <ModeSwitchConfirm />
