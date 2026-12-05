@@ -54,3 +54,17 @@ def test_reject_unbounded_or_sensitive_continuations():
         with pytest.raises(connections.ConnectionDenied):forms.parse_input_required(raw,1)
     with pytest.raises(connections.ConnectionDenied):forms.parse_input_required(response(),forms.MAX_ROUNDS+1)
     with pytest.raises(connections.ConnectionDenied):forms.parse_input_required(response(),1,"opaque-provider-state")
+
+
+def test_sdk_qualified_resolver_identifier_stays_private_and_exact():
+    key="test_mcp_host_sdk2:test_sdk_form_continuation_uses_separate_client_sessions.<locals>.ask"
+    raw=response()
+    request=raw["inputRequests"]["region"]
+    raw["inputRequests"]={key:request}
+    parsed=forms.parse_input_required(raw,1)
+    assert parsed["request_key"]==key
+    assert "request_key" not in parsed["question"]
+    for bad in ("", "a"*129, "<script>", "a\nb", "a/b", "a.<locals>."+("x"*120)):
+        raw["inputRequests"]={bad:request}
+        with pytest.raises(connections.ConnectionDenied):
+            forms.parse_input_required(raw,1)
