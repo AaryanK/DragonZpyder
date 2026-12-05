@@ -22,7 +22,8 @@ Production API computer gates remain OFF until the replacement is independently 
 - `api/agent_platform/computer.py`: Pin private Railway namespace origin and service identity, deterministic allocation IDs; no implicit provider fallback.
 - `api/agent_platform/computer_admission.py`: Tag ledger and warm leases by provider; deterministic ID before dispatch, separate capped namespace reservations and original-provider cleanup.
 - `api/agent_platform/migrations/20261126_computer_admission.sql`: Add backend provenance without changing existing VM records.
-- `api/tests/test_native_harness_extensions.py`, `api/tests/test_shared_artifacts_postgres.py`: Test exact namespace routing, deterministic identity, independent namespace capacity and preservation of old VM records.
+- `api/tests/test_native_harness_extensions.py`: Test exact namespace routing and deterministic identity.
+- `api/tests/test_shared_artifacts_postgres.py`: Test independent namespace capacity and preservation of old VM records.
 - `apps/sandbox_runner/README.md`, `docs/codebase/IMPLEMENTATION.md`, `docs/codebase/FILE_INDEX.md`: Document boundaries, source inventory, qualification and rollout limits.
 
 
