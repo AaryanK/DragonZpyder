@@ -4,6 +4,7 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Sandbox, SandboxNotFoundError } from "railway";
+import { NamespaceComputerBackend } from "./namespace_backend.mjs";
 import { openCoordination, coordinationScopeHash } from "./coordination.mjs";
 import { SCOPED_TOOLS, parseCreate, parseScope, verifyScope, parseToolArguments, bootstrapFailure, confirmProviderAbsence } from "./scope.mjs";
 
@@ -31,6 +32,10 @@ const TOOL_SET = new Set(TOOL_IDS);
 const replayNonces = new Map();
 const coordinationDsn = String(process.env.DRAGONZPYDER_RUNNER_COORDINATION_DSN || "").trim();
 const coordination = coordinationDsn ? openCoordination(coordinationDsn) : null;
+const runnerMode=process.env.DRAGONZPYDER_RUNNER_BACKEND||"railway_vm";
+if(!["railway_vm","namespace"].includes(runnerMode))throw new Error("Invalid runner backend");
+const namespaceRuntime=runnerMode==="namespace"?new NamespaceComputerBackend({
+  host:process.env.DRAGONZPYDER_NAMESPACE_HOST_ID,coordination}):null;
 
 let cachedTemplate = null;
 let templateWarmPromise = null;
@@ -517,14 +522,15 @@ const server = http.createServer(async (req, res) => {
       service: "dragonzpyder-sandbox-runner",
       protocol: "scoped-v2",
       computer_runtime: true,
-      legacy_vm_create_enabled: process.env.DRAGONZPYDER_RUNNER_VM_CREATE_ENABLED === "1",
-      isolation: "railway-sandbox",
+      legacy_vm_create_enabled: !namespaceRuntime && process.env.DRAGONZPYDER_RUNNER_VM_CREATE_ENABLED === "1",
+      isolation: namespaceRuntime?"railway-linux-namespace":"railway-sandbox",
+      ...(namespaceRuntime?{namespace_host_id:namespaceRuntime.host,max_active_sessions:1}:{}),
       private_network_default: false,
       replay_protection: true,
       coordination: coordination ? "postgres" : "single-process",
       split_authentication_secrets: true,
       tools: TOOL_IDS.length,
-      computer_template: templateWarmStatus(),
+      computer_template: namespaceRuntime?{state:"ready",ready:true}:templateWarmStatus(),
     }, { signed: false });
   }
   if (!pathname.startsWith("/v2/computer/")) return sendJson(res, 404, { detail: "Not found" }, { signed: false });
@@ -534,6 +540,7 @@ const server = http.createServer(async (req, res) => {
     res.dzNonce = String(req.headers["x-operly-nonce"]).trim();
     const payload = parseJson(raw);
     if (pathname === "/v2/computer/sessions" && req.method === "POST") {
+      if(namespaceRuntime)return sendJson(res,201,await namespaceRuntime.create(payload));
       // Legacy VM retirement: new allocations explicitly disabled by default.
       // Keep signed status/destruction/reconciliation available for old holds.
       if (process.env.DRAGONZPYDER_RUNNER_VM_CREATE_ENABLED !== "1") {
@@ -546,19 +553,20 @@ const server = http.createServer(async (req, res) => {
     if (pathname === "/v2/computer/reconcile-absence" && req.method === "POST") {
       parseScope(payload.scope);
       const id=cleanId(payload.sandboxId);
+      if(namespaceRuntime)return sendJson(res,200,{id,absent:await namespaceRuntime.absent(id,payload.scope)});
       if (!ENVIRONMENT_ID) throw Object.assign(new Error("Runner environment unavailable"), {statusCode:503});
       const absent=await confirmProviderAbsence({id,environmentId:ENVIRONMENT_ID,
         connect,NotFoundError:SandboxNotFoundError});
       if (absent) console.info("DZ_RUNNER_PROVIDER_ABSENCE_CONFIRMED");
       return sendJson(res,200,{id,absent});
     }
-    if (pathname === "/v2/computer/reconcile" && req.method === "POST") return sendJson(res,200,await findScopedAllocation(payload.scope));
+    if (pathname === "/v2/computer/reconcile" && req.method === "POST") return sendJson(res,200,await (namespaceRuntime?namespaceRuntime.find(payload.scope):findScopedAllocation(payload.scope)));
     const statusMatch = pathname.match(/^\/v2\/computer\/sessions\/([^/]+)\/status$/);
-    if (statusMatch && req.method === "POST") return sendJson(res, 200, await statusSession(statusMatch[1], payload.scope));
+    if (statusMatch && req.method === "POST") return sendJson(res, 200, await (namespaceRuntime?namespaceRuntime.status(statusMatch[1],payload.scope):statusSession(statusMatch[1], payload.scope)));
     const destroyMatch = pathname.match(/^\/v2\/computer\/sessions\/([^/]+)\/destroy$/);
-    if (destroyMatch && req.method === "POST") return sendJson(res, 200, await coordinatedSession(destroyMatch[1], payload.scope, "destroy", () => destroySession(destroyMatch[1], payload.scope)));
+    if (destroyMatch && req.method === "POST") return sendJson(res, 200, await (namespaceRuntime?namespaceRuntime.destroy(destroyMatch[1],payload.scope):coordinatedSession(destroyMatch[1], payload.scope, "destroy", () => destroySession(destroyMatch[1], payload.scope))));
     const toolMatch = pathname.match(/^\/v2\/computer\/sessions\/([^/]+)\/tools\/([^/]+)$/);
-    if (toolMatch && req.method === "POST") return sendJson(res, 200, await coordinatedSession(toolMatch[1], payload.scope, "tool", () => executeTool(toolMatch[1], decodeURIComponent(toolMatch[2]), payload.scope, payload.arguments)));
+    if (toolMatch && req.method === "POST") return sendJson(res, 200, await (namespaceRuntime?namespaceRuntime.execute(toolMatch[1],payload.scope,decodeURIComponent(toolMatch[2]),payload.arguments):coordinatedSession(toolMatch[1], payload.scope, "tool", () => executeTool(toolMatch[1], decodeURIComponent(toolMatch[2]), payload.scope, payload.arguments))));
     return sendJson(res, 404, { detail: "Computer endpoint not found" });
   } catch (error) {
     const suppliedStatus = Number(error?.statusCode || 503);
@@ -576,12 +584,17 @@ const server = http.createServer(async (req, res) => {
 if (!RUNNER_TOKEN) { console.error("DRAGONZPYDER_RUNNER_TOKEN is required"); process.exit(1); }
 if (!RUNNER_SIGNING_KEY) { console.error("DRAGONZPYDER_RUNNER_SIGNING_KEY is required"); process.exit(1); }
 if (safeEqual(RUNNER_TOKEN, RUNNER_SIGNING_KEY)) { console.error("DRAGONZPYDER_RUNNER_TOKEN and DRAGONZPYDER_RUNNER_SIGNING_KEY must be different"); process.exit(1); }
-if (!ENVIRONMENT_ID) { console.error("RAILWAY_ENVIRONMENT_ID is required"); process.exit(1); }
+if (!namespaceRuntime && !ENVIRONMENT_ID) { console.error("RAILWAY_ENVIRONMENT_ID is required"); process.exit(1); }
 if (coordination) {
   try { await coordination.init(); }
   catch { console.error("Runner shared coordination initialization failed"); process.exit(1); }
 } else { console.warn("Runner uses process-local coordination: keep exactly one replica"); }
+if(namespaceRuntime){
+  try{await coordination.initNamespace();await namespaceRuntime.init();}
+  catch{console.error("DZ_NAMESPACE_QUALIFICATION_FAILED");process.exit(1);}
+  setInterval(()=>void namespaceRuntime.reap().catch(()=>console.warn("DZ_NAMESPACE_REAPER_UNAVAILABLE")),15000).unref();
+}
 server.listen(PORT, "0.0.0.0", () => {
   console.log(`DragonZpyder Sandbox Runner listening on :${PORT}`);
-  if (process.env.DRAGONZPYDER_RUNNER_VM_CREATE_ENABLED === "1") void ensureComputerTemplateWarm().catch(() => {});
+  if (!namespaceRuntime && process.env.DRAGONZPYDER_RUNNER_VM_CREATE_ENABLED === "1") void ensureComputerTemplateWarm().catch(() => {});
 });
