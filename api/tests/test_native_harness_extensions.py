@@ -1077,6 +1077,10 @@ def test_rich_ui_component_selection_guidance_only_native_text(monkeypatch):
     assert "Version 4 adds source-bound live records" in prompt
     assert "Load current records" in prompt
     assert "not automatically passed back to the model" in prompt
+    assert "Version 5 adds a trusted external action review panel" in prompt
+    assert "account-wide approval records" in prompt
+    assert "Never put action IDs" in prompt
+    assert "cannot invent approval requests" in prompt
     for source in ("workflows", "files", "projects", "computer", "connections"):
         assert "\"" + source + "\"" in prompt
     voice = harness.build_frontier_agent(model, MemorySaver(), interaction_modality="voice")
