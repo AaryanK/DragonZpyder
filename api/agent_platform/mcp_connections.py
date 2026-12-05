@@ -97,13 +97,14 @@ class ReviewedProvider:
     token_endpoint_auth_method: str = "none"
     client_id_metadata_url: str = ""
     description: str = ""
+    sdk_mode: str = "legacy_adapter"
 
     @classmethod
     def parse(cls, row: dict) -> "ReviewedProvider":
         if not isinstance(row, dict) or set(row) - {
             "provider_id", "mcp_url", "issuer", "readonly_tools", "scheduled_tools", "requested_scopes",
             "registration", "client_id", "client_secret_env", "token_endpoint_auth_method", "client_id_metadata_url",
-            "description",
+            "description", "sdk_mode",
         }:
             raise ConnectionDenied("Invalid reviewed provider manifest")
         provider_id = row["provider_id"]
@@ -154,9 +155,13 @@ class ReviewedProvider:
         description = row.get("description", "")
         if not isinstance(description, str) or len(description) > 500:
             raise ConnectionDenied("Invalid provider description")
+        from .mcp_host import SDK_MODES,LEGACY
+        sdk_mode=row.get("sdk_mode",LEGACY)
+        if not isinstance(sdk_mode,str) or sdk_mode not in SDK_MODES:
+            raise ConnectionDenied("Unsupported MCP SDK mode")
         return cls(provider_id, url, issuer, frozenset(tools), frozenset(scheduled),
                    _scopes(row.get("requested_scopes", [])), mode,
-                   client_id, secret_env, auth_method, metadata_url, description)
+                   client_id, secret_env, auth_method, metadata_url, description, sdk_mode)
 
 
 def reviewed_providers() -> dict[str, ReviewedProvider]:
@@ -681,6 +686,7 @@ class OAuthConnectionManager:
             allowed_hosts=frozenset({urlsplit(provider.mcp_url).hostname}),
             headers={"Authorization": "Bearer " + tokens["access_token"]},
             capability_ids=frozenset({capability}),
+            sdk_mode=provider.sdk_mode,
         )
 
 
