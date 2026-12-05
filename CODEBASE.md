@@ -6,6 +6,8 @@ Baseline: [develop at d38aa819af86](https://github.com/AaryanK/DragonZpyder/tree
 
 ## Latest engineering findings
 
+Container migration: [dedicated OCI execution and isolation contract](apps/sandbox_runner/README.md). Source migration is not a production cutover; live rootless host acceptance is required.
+
 See [2026-12-03 findings and capability-layer roadmap](docs/codebase/LATEST_FINDINGS.md) for the current test evidence, blockers and prioritized next work. This is an assessment, not a new architecture contract.
 
 ## Start with the smallest relevant context
