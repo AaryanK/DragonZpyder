@@ -733,6 +733,23 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             ),
         ]
     capability_middleware=[]
+    if product_surface == "dragonzpyder" and interaction_modality == "text":
+        prompt += (
+            "\nOptional visual response format: when genuinely useful for a comparison, "
+            "summary of known quantities, or actionable checklist, add at most three complete "
+            "top-level fenced dz-ui blocks in your final answer, alongside useful normal prose. "
+            "Each block contains one JSON object with exactly version:1, type, title and items. "
+            "Types: metrics (1–6 items with label and value, both strings); bar (1–12 items "
+            "with label string and finite nonnegative numeric value, same units); checklist "
+            "(1–12 items, each with only label string). Title and labels are concise text. "
+            "Example: `{\"version\":1,\"type\":\"metrics\",\"title\":\"Summary\","
+            "\"items\":[{\"label\":\"Total\",\"value\":\"12 files\"}]}`. "
+            "Use three backticks followed by dz-ui on its own line, JSON, then three "
+            "closing backticks on their own line. Never invent values or represent generated "
+            "widgets as verified receipts. No links, actions, code, HTML, or tool calls in "
+            "these objects. Checklist selections are local presentation state only. "
+            "Do not use this format for ordinary prose or when a table is clearer."
+        )
     if first_party_selection:
         # Keep the common foreground tools (including public web search and
         # virtual workspace) direct. Let the model choose optional families.
