@@ -24,6 +24,8 @@ from typing import Literal
 from identity.http_bridge import _identity_db, _issuer, _enabled as _identity_enabled
 from identity.sessions import SessionDenied, resolve_browser_session
 from .execution_contract import graph_superstep_limit
+from .product_appearance import AppearanceInput, get_appearance, update_appearance, appearance_tools
+from .user_context import UserContext, user_context_tools
 
 router = APIRouter(prefix="/v2/personal", tags=["first-party-personal"])
 
@@ -137,6 +139,24 @@ async def forget_memory(memory_id:UUID,request:Request):
         if not await delete_native_memory(db,owner=owner,memory_id=memory_id):
             raise HTTPException(404,"Memory not found")
     return {"deleted":True,"id":str(memory_id)}
+
+
+@router.get("/appearance")
+async def read_appearance(request: Request):
+    owner = await _owner(request, changing=False)
+    if not getattr(request.app.state, "personal_appearance_ready", False):
+        raise HTTPException(503, "Appearance storage unavailable")
+    async with _conversation_db() as db:
+        return await get_appearance(db, owner=owner)
+
+
+@router.patch("/appearance")
+async def change_appearance(payload: AppearanceInput, request: Request):
+    owner = await _owner(request, changing=True)
+    if not getattr(request.app.state, "personal_appearance_ready", False):
+        raise HTTPException(503, "Appearance storage unavailable")
+    async with _conversation_db() as db:
+        return await update_appearance(db, owner=owner, payload=payload)
 
 
 @router.get("/status")
@@ -1152,12 +1172,29 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         if await _owner(request,changing=True)!=user:
                             raise PermissionError("Memory authority revoked")
                     memory_tools=native_memory_tools(owner=user,db_factory=_conversation_db,authorize=authorize_memory)
-            if computer_run is not None and memory_tools and getattr(computer_run, 'warm_reuse_enabled', False):
+            product_tools=[]
+            if authority is None:
+                async def authorize_product_context():
+                    if await _owner(request,changing=True)!=user:
+                        raise PermissionError("Personal context authority revoked")
+                user_context=UserContext(
+                    owner=user,authorize=authorize_product_context,identity_db=_identity_db,
+                    conversation_db=_conversation_db,connections=getattr(request.app.state,"mcp_connections",None),
+                    selected_connections=tuple(payload.mcp_connection_ids),
+                    interaction_modality=payload.interaction_modality,conversation_id=str(conversation_id),
+                    appearance_ready=bool(getattr(request.app.state,"personal_appearance_ready",False)),
+                    memory_recall_ready=bool(getattr(request.app.state,"personal_memory_ready",False)
+                        and os.getenv("DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED","1")=="1"))
+                product_tools=user_context_tools(user_context)
+                if user_context.appearance_ready:
+                    product_tools.extend(appearance_tools(owner=user,db_factory=_conversation_db,authorize=authorize_product_context))
+            if computer_run is not None and (memory_tools or product_tools) and getattr(computer_run, 'warm_reuse_enabled', False):
                 computer_run.disable_warm_reuse()
             agent = build_agent(
                 selected_model, runtime._checkpointer,
                 **({"parent_job_id":str(origin_budget[0])} if origin_budget else {}),
                 **({"memory_tools":memory_tools} if memory_tools else {}),
+                **({"product_tools":product_tools} if product_tools else {}),
                 delegated_tools=tools if tools else None,
                 **({"interaction_modality":"voice"} if payload.interaction_modality == "voice" else {}),
                 **({"artifact_tools":artifact_tools} if artifact_tools else {}),

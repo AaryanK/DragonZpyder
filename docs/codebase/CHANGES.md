@@ -1,5 +1,57 @@
 # Codebase change records
 
+## 2026-12-05 — V4 launch scope and browser regression alignment
+
+- `web/frontend/tests/ui.spec.js`: preserve four legacy layout/drawer regressions on explicit V3 rollback route, add V4 rail, composer, phone drawer and assistant panel coverage at 320/390/1365 widths in both themes.
+- `web/frontend/tests/native-routing.spec.js`: target V4 navigation and unambiguous conversation buttons while retaining all original backend, workflow, file and authorization assertions; add mock account appearance API write and remote revision synchronization regression.
+- `web/frontend/tests/README.md`: document separation and scope.
+- Prior CI (0ee865f): core, API, docs, React/Vite and FastAPI web passed; Windows and Linux browser jobs failed (43 passed, 13 failed each), reported old navigation locators and two ambiguous conversation titles. New candidate is not yet verified.
+- Release scope: stabilize current V4 React web/mobile and existing production capabilities, account appearance, Android parity, regression/security/staging acceptance. Defer comprehensive generative UI catalogue, progressive native provider expansion, inferred profiling, richer client context and other exploratory features to later increments. No production cutover yet.
+
+
+## 2026-12-05 — Unified Personal user context, read-only first increment
+
+- `api/agent_platform/user_context.py`: owner-bound facade with lazy profile, session, provider metadata, appearance and memory availability projections; bounded native conversation-title search; no raw IP, tokens, email, archive retrieval or inferred profiling.
+- `api/agent_platform/first_party_chat.py`: bind only interactive Personal context using trusted owner, selected connection aliases and live session/CSRF reauthorization; no delegated scheduled authority.
+- `api/agent_platform/harness.py`: allow only reviewed Personal product tool sets, usage guidance and read call limits; existing appearance bindings preserved.
+- `api/tests/test_user_context.py`: mocked lazy projection, revocation, selected-account metadata and title-search bounds.
+- `api/agent_platform/README.md`, `api/tests/README.md`, `docs/codebase/FILE_INDEX.md`, `docs/codebase/IMPLEMENTATION.md`: inventory and boundary documentation.
+- Verification: source candidate, new tests and integrated CI pending; no live deployment or user-profile collection.
+
+
+## 2026-12-05 — V4 appearance editor concurrent-edit safety
+
+- `web/frontend/src/ProductAppearance.jsx`: ignore unchanged revisions during polling, reapply validated account preferences after device-local accessibility changes.
+- `web/frontend/src/AppearanceSettings.jsx`: keep an explicit editing base and preserve drafts across polling; stale edits require reloading the newer revision. Explicit save; no blind overwrite.
+- `web/frontend/src/PersonalTemplate.jsx`: accessible names remain available for icon-only rail. Integrated browser and CI verification pending.
+
+
+## 2026-12-05 — Account-scoped V4 appearance increment
+
+- `api/agent_platform/product_appearance.py`: deterministic shared preference service; typed allowlist, owner binding, advisory lock and optimistic revision, additive schema, interactive tool bindings and backend guidance; no provider or arbitrary CSS access.
+- `api/main.py`: isolated optional appearance schema startup and readiness; failures do not disable chat.
+- `api/agent_platform/first_party_chat.py`: session/CSRF-protected GET/PATCH and live-session-authorized interactive tools; no durable delegated authority.
+- `api/agent_platform/harness.py`: only trusted appearance bindings in Personal mode, skill guidance and mutation budget.
+- `web/frontend/src/ProductAppearance.jsx`: validates account snapshots and polls only while visible; rechecks active session before applying responses, clears remote style state on teardown, no remote preference caching in device storage.
+- `web/frontend/src/PersonalTemplate.jsx`: theme button shares account API; V3 stays device-local.
+- `web/frontend/src/AccountTemplate.jsx`: passes confirmed profile identity into appearance view.
+- `web/frontend/src/AppearanceSettings.jsx`: account appearance editor and explicit save, no engineering lab.
+- `web/frontend/src/design-tokens.css`: bounded preference tokens and responsive navigation variants; mobile left preference uses dock.
+- `api/tests/test_product_appearance.py`: strict input, owner isolation, stale/no-op revision and tool revocation unit fixtures.
+- `api/agent_platform/README.md`, `api/tests/README.md`, `web/frontend/src/README.md`, `docs/codebase/FILE_INDEX.md`, `docs/codebase/IMPLEMENTATION.md`: inventory and contract updates.
+- Verification: source increment; integrated CI, PostgreSQL locking, browser/Android parity and actual deployment pending. Polling is not a durable event stream. Conversation delivery, generative UI and other product tools are separate increments.
+
+
+## 2026-12-05 — V4 Luminous migration, initial web shell
+
+- `web/frontend/src/PersonalTemplate.jsx`: V4 presentation shell uses existing conversation state, center events, memory and approval actions; computer panel only reports server-advertised availability. V3 remains explicit URL rollback; initial SSR markup unchanged. No new authorization or execution path.
+- `web/frontend/src/design-tokens.css`: scoped Luminous glass, responsive rail/dock, dark dropdown styling. No arbitrary style inputs.
+- `web/frontend/src/UiIcon.jsx`: computer, folder, activity and settings outline glyphs.
+- `web/frontend/app.html`: independent consumer metadata; no Operly branding.
+- `web/frontend/src/README.md`: describes the migration and limitations.
+- Validation: standalone prototype's 19 tests passed; these do not certify integrated code. Full build, existing regression suite, cross-device checks and live verification pending. Backend product capability registration and Android parity are separate increments.
+
+
 ## 2026-12-04 — Railway-native Computer service (qualification pending)
 
 The dedicated Railway Computer service uses Bubblewrap and Linux namespaces, not a host Docker socket, nested Docker daemon or per-task Railway Sandbox VM. The image build recipe is packaging only. It uses a single live session per service, an unprivileged PID-1 supervisor, private bounded tmpfs workspace, sanitized environment, read-only curated image paths, inherited offline syscall filter and independent watchdog/parent-death handling. Only bounded workspace snapshots cross the process boundary; no guest content is extracted on the controller filesystem. Railway's service CPU and memory limits bound aggregate resources; per-task cgroup delegation was not available in the live probe, so do not claim per-task cgroups or VM-equivalent isolation.

@@ -909,3 +909,12 @@ Expand historic and recent HTTP analytics to selected public services in both Dr
 | [`api/agent_platform/inference_telemetry.py`](../../api/agent_platform/inference_telemetry.py) | Server-derived request correlation, model role/phase metadata and authenticated gateway trace attributes. Decision correlation. | Implemented; live validation pending |
 
 | [`api/agent_platform/file_skills.py`](../../api/agent_platform/file_skills.py) | Format-aware processing registry and fixed isolated extraction program with source locations, bounds and honest limitations. Read/transform/generate/verify and fixed PDF rendering/OCR. | Reviewed source; pending integrated validation |
+
+### V4 appearance increment
+- [`api/agent_platform/product_appearance.py`](../../api/agent_platform/product_appearance.py) — owner-bound deterministic appearance storage, HTTP/tool contract and guidance.
+- [`api/tests/test_product_appearance.py`](../../api/tests/test_product_appearance.py) — isolated contract fixtures.
+- [`web/frontend/src/ProductAppearance.jsx`](../../web/frontend/src/ProductAppearance.jsx) — revisioned appearance read/write and validated React projection.
+
+### Unified Personal context increment
+- [`api/agent_platform/user_context.py`](../../api/agent_platform/user_context.py) — lazy scoped facade and model-safe projections.
+- [`api/tests/test_user_context.py`](../../api/tests/test_user_context.py) — mock contract fixtures.

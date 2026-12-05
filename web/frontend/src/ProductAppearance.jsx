@@ -1,0 +1,68 @@
+import React,{useEffect,useRef,useState} from "react";
+import {requestJson} from "./runtime.jsx";
+import {applyUiPreferences,readUiPreferences} from "./ui-preferences.js";
+
+// Authoritative account snapshots are never stored in the device-wide localStorage.
+// The only style values accepted here are enumerations, bounded numbers and hex colors.
+export const defaultAppearance=Object.freeze({theme:"light",accent:null,ambient:null,glow:100,font:"system",fontScale:100,density:"comfortable",navPosition:"auto",sidebarWidth:265,cornerRadius:20,glassBlur:18,messageWidth:800,navLabels:true});
+const enums={theme:["light","dark","system"],font:["system","editorial","humanist","mono"],density:["comfortable","compact","spacious"],navPosition:["auto","left","top","bottom"]};
+const limits={glow:[0,150],fontScale:[85,125],sidebarWidth:[210,340],cornerRadius:[12,32],glassBlur:[0,32],messageWidth:[600,1100]};
+export function validateSnapshot(raw){
+ if(!raw||!Number.isSafeInteger(raw.revision)||raw.revision<0||!raw.preferences||typeof raw.preferences!=="object"||Array.isArray(raw.preferences))throw Error("Invalid appearance receipt");
+ const p=raw.preferences,out={};
+ for(const [key,def] of Object.entries(defaultAppearance)){
+  const v=Object.hasOwn(p,key)?p[key]:def;
+  if(enums[key]&&!enums[key].includes(v))throw Error("Invalid "+key);
+  if(limits[key]&&(!Number.isInteger(v)||v<limits[key][0]||v>limits[key][1]))throw Error("Invalid "+key);
+  if(["accent","ambient"].includes(key)&&v!==null&&(typeof v!=="string"||!/^#[0-9a-f]{6}$/i.test(v)))throw Error("Invalid color");
+  if(key==="navLabels"&&typeof v!=="boolean")throw Error("Invalid navigation labels");
+  out[key]=v;
+ }
+ return {revision:raw.revision,preferences:out};
+}
+function apply(p){
+ const root=document.documentElement;
+ const local=readUiPreferences();
+ const theme=p.theme==="system"?(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"):p.theme;
+ applyUiPreferences({...local,theme,density:p.density==="compact"?"compact":"comfortable"});
+ root.dataset.v4Appearance="true";root.dataset.v4Nav=p.navPosition;root.dataset.v4Font=p.font;root.dataset.v4Density=p.density;root.dataset.v4Labels=String(p.navLabels);
+ for(const [key,value] of Object.entries({"--v4-pref-accent":p.accent,"--v4-pref-ambient":p.ambient,"--v4-pref-glow":String(p.glow/100),"--v4-pref-font-scale":String(p.fontScale/100),"--v4-pref-sidebar":p.sidebarWidth+"px","--v4-pref-radius":p.cornerRadius+"px","--v4-pref-blur":p.glassBlur+"px","--v4-pref-message-width":p.messageWidth+"px"})){
+  if(value===null)root.style.removeProperty(key);else root.style.setProperty(key,value);
+ }
+ return theme;
+}
+function clear(){
+ const root=document.documentElement;
+ for(const key of ["v4Appearance","v4Nav","v4Font","v4Density","v4Labels"])delete root.dataset[key];
+ for(const key of ["accent","ambient","glow","font-scale","sidebar","radius","blur","message-width"])root.style.removeProperty("--v4-pref-"+key);
+ applyUiPreferences(readUiPreferences());
+}
+const route="/dz/v2/personal/appearance";
+export function useProductAppearance(sessionKey){
+ const [receipt,setReceipt]=useState(null),[error,setError]=useState(""),[pending,setPending]=useState(false),[effectiveTheme,setEffectiveTheme]=useState("light");
+ const active=useRef(null);
+ useEffect(()=>{
+  setReceipt(null);setError("");setPending(false);
+  if(!sessionKey)return;
+  const c=new AbortController(),ctx={c,current:null,writing:false};active.current=ctx;
+  const accept=raw=>{const next=validateSnapshot(raw);if(c.signal.aborted||active.current!==ctx||ctx.current&&next.revision<=ctx.current.revision)return;ctx.current=next;setReceipt(next);setEffectiveTheme(apply(next.preferences));};
+  ctx.accept=accept;
+  const refresh=async()=>{if(ctx.writing||c.signal.aborted)return;try{const raw=await requestJson(route,{signal:c.signal});if(!c.signal.aborted&&active.current===ctx){accept(raw);setError("");}}catch(e){if(!c.signal.aborted&&active.current===ctx)setError(e.message);}};
+  ctx.refresh=refresh;void refresh();
+  const timer=setInterval(()=>{if(document.visibilityState==="visible")void refresh();},5000);
+  const onVisible=()=>{if(document.visibilityState==="visible")void refresh();};
+  const media=matchMedia("(prefers-color-scheme: dark)"),onTheme=()=>{if(ctx.current)setEffectiveTheme(apply(ctx.current.preferences));};
+  document.addEventListener("visibilitychange",onVisible);window.addEventListener("focus",onVisible);media.addEventListener("change",onTheme);
+  return()=>{c.abort();clearInterval(timer);document.removeEventListener("visibilitychange",onVisible);window.removeEventListener("focus",onVisible);media.removeEventListener("change",onTheme);if(active.current===ctx){active.current=null;clear();}};
+ },[sessionKey]);
+ async function update(patch){
+  const ctx=active.current;
+  if(!ctx?.current||ctx.writing)return false;
+  ctx.writing=true;setPending(true);setError("");
+  try{const raw=await requestJson(route,{method:"PATCH",body:{expected_revision:ctx.current.revision,patch},signal:ctx.c.signal});if(ctx.c.signal.aborted||active.current!==ctx)return false;ctx.accept(raw);return true;}
+  catch(e){if(!ctx.c.signal.aborted&&active.current===ctx){setError(e.message);if(e.status===409){ctx.writing=false;void ctx.refresh();}}return false;}
+  finally{if(active.current===ctx&&!ctx.c.signal.aborted){ctx.writing=false;setPending(false);}}
+ }
+ function reapply(){const ctx=active.current;if(ctx?.current)setEffectiveTheme(apply(ctx.current.preferences));}
+ return {receipt,error,pending,update,effectiveTheme,reapply};
+}

@@ -1,0 +1,55 @@
+"""Unit contract coverage; no real DB, credentials or inference."""
+import asyncio
+from contextlib import asynccontextmanager
+from pathlib import Path
+import sys
+from unittest.mock import AsyncMock
+import json
+import pytest
+from pydantic import ValidationError
+from fastapi import HTTPException
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from agent_platform.product_appearance import AppearanceInput, AppearancePatch, DEFAULTS, get_appearance, update_appearance, appearance_tools
+
+@pytest.mark.parametrize("patch",[{},{"owner_id":"other"},{"accent":"url(x)"},{"glow":151},{"fontScale":"100"},{"theme":None},{"navLabels":1}])
+def test_rejects_invalid_or_authority_fields(patch):
+    with pytest.raises(ValidationError):
+        AppearancePatch.model_validate(patch)
+
+class DB:
+    def __init__(self):
+        self.rows={}
+    @asynccontextmanager
+    async def transaction(self):
+        yield
+    async def execute(self,sql,*args):
+        assert "pg_advisory_xact_lock" in sql
+    async def fetchrow(self,sql,*args):
+        owner=args[0]
+        if "INSERT" in sql:
+            self.rows[owner]={"revision":args[1],"preferences":json.loads(args[2])}
+        return self.rows.get(owner)
+
+def test_isolation_revision_and_no_op():
+    async def run():
+        db=DB()
+        first=await update_appearance(db,owner="a",payload=AppearanceInput(expected_revision=0,patch=AppearancePatch(accent="#EAB308",navPosition="top")))
+        assert first["revision"]==1 and first["preferences"]["accent"]=="#eab308"
+        assert await get_appearance(db,owner="b")=={"revision":0,"preferences":DEFAULTS}
+        with pytest.raises(HTTPException) as exc:
+            await update_appearance(db,owner="a",payload=AppearanceInput(expected_revision=0,patch=AppearancePatch(theme="dark")))
+        assert exc.value.status_code==409
+        same=await update_appearance(db,owner="a",payload=AppearanceInput(expected_revision=1,patch=AppearancePatch(accent="#eab308")))
+        assert same==first
+    asyncio.run(run())
+
+def test_tool_rechecks_authority_before_opening_database():
+    async def run():
+        authorize=AsyncMock(side_effect=PermissionError("revoked"))
+        db_factory=AsyncMock()
+        tool=appearance_tools(owner="a",db_factory=db_factory,authorize=authorize)[0]
+        with pytest.raises(PermissionError):
+            await tool.ainvoke({})
+        authorize.assert_awaited_once()
+        db_factory.assert_not_called()
+    asyncio.run(run())
