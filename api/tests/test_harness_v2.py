@@ -332,3 +332,50 @@ def test_parallel_guard_cannot_be_bypassed_by_a_budget_claim_env(monkeypatch):
             service_id="staging", thread_id="claimed-budget",
             tracks=[{"id": "a", "prompt": "a"}, {"id": "b", "prompt": "b"}],
         ))
+
+
+def test_workflow_engine_guide_reports_only_bound_names_and_never_grants():
+    import asyncio
+    from types import SimpleNamespace
+    from agent_platform.harness import workflow_engine_guide
+
+    async def run():
+        guide = workflow_engine_guide([])
+        report = await guide.ainvoke({"topic": "recurrence"})
+        assert report["bound_workflow_tools"] == []
+        assert "indefinite" in report["guidance"]
+        assert "not permission" in report["availability_note"]
+        assert "describe_workflow_engine" in report["summary"]
+        guide = workflow_engine_guide([
+            SimpleNamespace(name="schedule_workflow"),
+            SimpleNamespace(name="inspect_workflow"),
+            SimpleNamespace(name="unrelated_private_tool"),
+        ])
+        report = await guide.ainvoke({"topic": "chains"})
+        assert report["bound_workflow_tools"] == ["inspect_workflow", "schedule_workflow"]
+        assert "discover_workflow_tools" in report["guidance"]
+        assert report["engineering_documentation"].endswith("#model-led-workflow-capability-guide")
+        report = await guide.ainvoke({"topic": "unknown"})
+        assert report["topic"] == "overview"
+    asyncio.run(run())
+
+
+def test_authenticated_text_harness_exposes_guide_without_schedule_tools(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from agent_platform import harness
+
+    capture = Mock(return_value=object())
+    monkeypatch.setattr(harness, "create_deep_agent", capture)
+    product = [SimpleNamespace(name="user_context_get"), SimpleNamespace(name="user_chats_search")]
+    harness.build_frontier_agent(object(), object(), product_tools=product)
+    tools = {t.name for t in capture.call_args.kwargs["tools"]}
+    assert "describe_workflow_engine" in tools
+    assert "schedule_workflow" not in tools
+    assert "schedule_cron_workflow" not in tools
+    assert "describe_workflow_engine" in capture.call_args.kwargs["system_prompt"]
+
+    harness.build_frontier_agent(object(), object())
+    assert "describe_workflow_engine" not in {t.name for t in capture.call_args.kwargs["tools"]}
+    harness.build_frontier_agent(object(), object(), product_tools=product, interaction_modality="voice")
+    assert "describe_workflow_engine" not in {t.name for t in capture.call_args.kwargs["tools"]}
