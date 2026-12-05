@@ -1,5 +1,10 @@
 # Codebase change records
 
+## 2026-12-05 — Workflow trigger contract groundwork (issue #276)
+
+- `api/agent_platform/workflow_triggers.py`: Typed one-shot, anchored interval, and local-calendar rules with explicit offset/timezone validation, deterministic DST gap/fold handling, exclusive expiry, and normalized per-occurrence UUIDs.
+- `api/tests/test_workflow_triggers.py`: Fake-clock tests for recurrence, date filters, DST, validation and stable IDs. No dispatch or paid inference. This module is not connected to the production scheduler; subscriptions, authority, occurrence persistence, dispatch, tool exposure and event/condition triggers are tracked in #276.
+
 ## 2026-12-05 — V4 launch scope and browser regression alignment
 
 - `web/frontend/tests/ui.spec.js`: preserve four legacy layout/drawer regressions on explicit V3 rollback route, add V4 rail, composer, phone drawer and assistant panel coverage at 320/390/1365 widths in both themes.
