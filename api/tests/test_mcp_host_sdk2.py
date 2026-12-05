@@ -22,8 +22,8 @@ def test_modern_sdk_real_http_negotiation_and_broker(monkeypatch):
 
     server=MCPServer("dragonzpyder-conformance")
     effects=[]
-    @server.tool()
-    def lookup(x:int)->dict:
+    @server.tool(structured_output=True)
+    def lookup(x:int)->dict[str,int]:
         """Return an integer without performing an external mutation."""
         effects.append(x)
         return {"value":x}
