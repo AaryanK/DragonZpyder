@@ -17,7 +17,7 @@ import os
 from uuid import UUID
 
 from .budget_reservations import amount
-from .computer import ComputerScope, ScopedComputerTransport
+from .computer import ComputerScope, ScopedComputerTransport, configured_computer_backend, container_allocation_id
 from .computer_run import ComputerRun, ComputerRunGrant, ComputerAdmissionDenied
 
 log = logging.getLogger(__name__)
@@ -31,6 +31,7 @@ class ComputerAdmissionPolicy:
     owner_active: int = 1
     global_active: int = 4
     outstanding_only: bool = False
+    runtime_backend: str = "railway_vm"
 
     @classmethod
     def from_environment(cls):
@@ -58,13 +59,15 @@ class ComputerAdmissionPolicy:
             raise ValueError("Invalid configured sandbox capacity")
         effective_global=min(configured_global,provider_limit-headroom) if provider_limit else configured_global
         return cls(str(one),str(owner),str(global_limit),owner_active=min(configured_owner,effective_global),
-                   global_active=effective_global,outstanding_only=production)
+                   global_active=effective_global,outstanding_only=production,
+                   runtime_backend=configured_computer_backend())
 
     def __post_init__(self):
         one, owner, global_limit=map(amount,(self.maximum_session_usd,self.owner_daily_usd,self.global_daily_usd))
         if (one>owner or owner>global_limit or type(self.owner_active) is not int
                 or type(self.global_active) is not int or type(self.outstanding_only) is not bool
-                or not 1<=self.owner_active<=self.global_active<=100):
+                or not 1<=self.owner_active<=self.global_active<=100
+                or (self.runtime_backend!="railway_vm" and not re.fullmatch(r"docker:[0-9a-f]{32}",self.runtime_backend))):
             raise ValueError("Invalid sandbox admission policy")
 
 
@@ -87,6 +90,7 @@ async def prepare_sandbox_capacity_schema():
                     await db.execute("SELECT run_id FROM dz_computer_allocations LIMIT 0")
                     await db.execute("SELECT goal_id FROM dz_native_workflows LIMIT 0")
                     await db.execute("ALTER TABLE dz_computer_allocations ADD COLUMN IF NOT EXISTS dispatch_started boolean")
+                    await db.execute("ALTER TABLE dz_computer_allocations ADD COLUMN IF NOT EXISTS runtime_backend text NOT NULL DEFAULT 'railway_vm'")
                     await db.execute("ALTER TABLE dz_computer_allocations ADD COLUMN IF NOT EXISTS warm_conversation_id uuid, ADD COLUMN IF NOT EXISTS warm_session_hash text, ADD COLUMN IF NOT EXISTS warm_until timestamptz, ADD COLUMN IF NOT EXISTS warm_hard_expires_at timestamptz")
                     await db.execute("ALTER TABLE dz_native_workflows ADD COLUMN IF NOT EXISTS capacity_wait_since timestamptz, ADD COLUMN IF NOT EXISTS capacity_retry_at timestamptz")
         log.info("DZ_SANDBOX_CAPACITY_SCHEMA ready")
@@ -134,12 +138,12 @@ async def reconcile_stale_allocations(db_factory, transport, *, owner_id=None, r
               AND ({condition})
               AND ($1::text IS NULL OR owner_id=$1)
               AND ($1::text IS NOT NULL OR sandbox_id IS NOT NULL OR $2::boolean)
-            ORDER BY updated_at,run_id LIMIT 1 FOR UPDATE SKIP LOCKED
+            ORDER BY (runtime_backend NOT LIKE 'docker:%'),(sandbox_id IS NULL),updated_at,run_id LIMIT 1 FOR UPDATE SKIP LOCKED
         )
         UPDATE dz_computer_allocations AS a
         SET state='uncertain',updated_at=clock_timestamp()
         FROM candidates AS c WHERE a.run_id=c.run_id
-        RETURNING a.run_id,a.owner_id,a.client_session_id,a.sandbox_id,a.updated_at"""
+        RETURNING a.run_id,a.owner_id,a.client_session_id,a.sandbox_id,a.updated_at,a.runtime_backend"""
     async with db_factory() as db:
         try:
             rows = await db.fetch(sql.format(condition=stale + " OR " + warm), owner_id, include_unknown)
@@ -154,10 +158,11 @@ async def reconcile_stale_allocations(db_factory, transport, *, owner_id=None, r
             scope = ComputerScope('personal',row['owner_id'],row['client_session_id'])
             sandbox_id=row["sandbox_id"]
             claimed_at=row["updated_at"]
+            scoped_transport=transport.for_backend(row["runtime_backend"]) if hasattr(transport,"for_backend") else transport
             if sandbox_id is None:
-                if (owner_id is None and not include_unknown) or not hasattr(transport,"find_allocation"):
+                if (owner_id is None and not include_unknown) or not hasattr(scoped_transport,"find_allocation"):
                     continue
-                inventory=await transport.find_allocation(scope=scope)
+                inventory=await scoped_transport.find_allocation(scope=scope)
                 matches=inventory["matches"]
                 if len(matches)!=1 or inventory.get("inventory_truncated"):
                     continue
@@ -173,12 +178,12 @@ async def reconcile_stale_allocations(db_factory, transport, *, owner_id=None, r
             # Use signed exact-ID provider absence, never infer destruction
             # from a 403, empty inventory, timeout, or failed VM state.
             try:
-                result = await transport.destroy_authorized(sandbox_id,scope=scope)
+                result = await scoped_transport.destroy_authorized(sandbox_id,scope=scope)
                 destroyed = result.get("destroyed") is True
             except Exception:
                 destroyed = False
-            if not destroyed and hasattr(transport, "confirm_absence"):
-                destroyed = await transport.confirm_absence(sandbox_id,scope=scope)
+            if not destroyed and hasattr(scoped_transport, "confirm_absence"):
+                destroyed = await scoped_transport.confirm_absence(sandbox_id,scope=scope)
             if not destroyed:
                 log.warning("DZ_COMPUTER_RECONCILIATION_UNCONFIRMED")
                 continue
@@ -233,15 +238,15 @@ class ComputerAdmission:
                 if previous is not None:
                     raise ComputerAdmissionDenied("duplicate_allocation")
                 totals=await db.fetchrow("""SELECT
-                    COUNT(*) FILTER (WHERE state IN ('reserved','active','uncertain')) AS active,
-                    COUNT(*) FILTER (WHERE owner_id=$1 AND state='uncertain') AS owner_uncertain,
-                    COUNT(*) FILTER (WHERE owner_id=$1 AND state='uncertain' AND sandbox_id IS NULL) AS owner_unknown_id,
-                    COUNT(*) FILTER (WHERE owner_id=$1 AND state IN ('reserved','active','uncertain')) AS owner_active,
+                    COUNT(*) FILTER (WHERE runtime_backend=$3 AND state IN ('reserved','active','uncertain')) AS active,
+                    COUNT(*) FILTER (WHERE runtime_backend=$3 AND owner_id=$1 AND state='uncertain') AS owner_uncertain,
+                    COUNT(*) FILTER (WHERE runtime_backend=$3 AND owner_id=$1 AND state='uncertain' AND sandbox_id IS NULL) AS owner_unknown_id,
+                    COUNT(*) FILTER (WHERE runtime_backend=$3 AND owner_id=$1 AND state IN ('reserved','active','uncertain')) AS owner_active,
                     COALESCE(SUM(held_usd) FILTER (WHERE (NOT $2::boolean AND quota_day=(now() AT TIME ZONE 'UTC')::date)
                         OR state IN ('reserved','active','uncertain')),0) AS exposure,
                     COALESCE(SUM(held_usd) FILTER (WHERE owner_id=$1 AND
                         ((NOT $2::boolean AND quota_day=(now() AT TIME ZONE 'UTC')::date) OR state IN ('reserved','active','uncertain'))),0) AS owner_exposure
-                    FROM dz_computer_allocations""",self.scope.principal_id,self.policy.outstanding_only)
+                    FROM dz_computer_allocations""",self.scope.principal_id,self.policy.outstanding_only,self.policy.runtime_backend)
                 hold=amount(self.policy.maximum_session_usd)
                 reason = None
                 if totals["owner_active"]>=self.policy.owner_active:
@@ -258,26 +263,31 @@ class ComputerAdmission:
                     log.info('DZ_COMPUTER_EXPOSURE owner_held_usd=%s global_held_usd=%s session_hold_usd=%s owner_cap_usd=%s global_cap_usd=%s',totals['owner_exposure'],totals['exposure'],hold,self.policy.owner_daily_usd,self.policy.global_daily_usd)
                     raise ComputerAdmissionDenied(reason)
                 await db.execute("""INSERT INTO dz_computer_allocations
-                    (run_id,owner_id,client_session_id,held_usd,state,dispatch_started)
-                    VALUES($1,$2,$3,$4,'reserved',false)""",
-                    self.run_id,self.scope.principal_id,self.scope.client_session_id,hold)
+                    (run_id,owner_id,client_session_id,held_usd,state,dispatch_started,runtime_backend)
+                    VALUES($1,$2,$3,$4,'reserved',false,$5)""",
+                    self.run_id,self.scope.principal_id,self.scope.client_session_id,hold,self.policy.runtime_backend)
 
     async def mark_dispatched(self):
-        """Persist the dispatch fence before any remote allocation call."""
+        """Persist dispatch fence and deterministic container identity before provider I/O."""
+        expected=(container_allocation_id(self.scope,self.policy.runtime_backend)
+                  if self.policy.runtime_backend!="railway_vm" else None)
         async with self.db_factory() as db:
             result=await db.fetchval("""UPDATE dz_computer_allocations
-                SET dispatch_started=true,updated_at=now()
+                SET dispatch_started=true,sandbox_id=$3,updated_at=now()
                 WHERE run_id=$1 AND owner_id=$2 AND state='reserved'
                   AND dispatch_started IS FALSE AND sandbox_id IS NULL
-                RETURNING run_id""",self.run_id,self.scope.principal_id)
+                RETURNING run_id""",self.run_id,self.scope.principal_id,expected)
             if result!=self.run_id:
                 raise RuntimeError("Sandbox allocation dispatch fence unavailable")
 
     async def allocated(self, sandbox_id):
+        if self.policy.runtime_backend!="railway_vm" and sandbox_id!=container_allocation_id(self.scope,self.policy.runtime_backend):
+            raise RuntimeError("Container allocation identity mismatch")
         async with self.db_factory() as db:
             result=await db.fetchval("""UPDATE dz_computer_allocations
                 SET sandbox_id=$3,state='active',updated_at=now()
                 WHERE run_id=$1 AND owner_id=$2 AND state='reserved'
+                  AND (sandbox_id IS NULL OR sandbox_id=$3)
                 RETURNING run_id""",self.run_id,self.scope.principal_id,sandbox_id)
             if result!=self.run_id:
                 raise RuntimeError("Durable computer allocation evidence missing")
@@ -344,7 +354,7 @@ class WarmComputerPool:
         async with self.db_factory() as db:
             row = await db.fetchrow("""WITH candidate AS (
                 SELECT run_id FROM dz_computer_allocations
-                WHERE owner_id=$1 AND warm_conversation_id=$2 AND warm_session_hash=$3
+                WHERE owner_id=$1 AND warm_conversation_id=$2 AND warm_session_hash=$3 AND runtime_backend=$4
                   AND state='active' AND sandbox_id IS NOT NULL
                   AND warm_until>clock_timestamp()
                   AND warm_hard_expires_at>clock_timestamp()+interval '90 seconds'
@@ -354,7 +364,7 @@ class WarmComputerPool:
               FROM candidate AS c WHERE a.run_id=c.run_id
               RETURNING a.run_id,a.client_session_id,a.sandbox_id,a.warm_hard_expires_at,
                 EXTRACT(EPOCH FROM (a.warm_hard_expires_at-clock_timestamp())) AS seconds_left
-            """, self.owner, self.conversation_id, self.session_hash)
+            """, self.owner, self.conversation_id, self.session_hash,self.policy.runtime_backend)
         if row is None:
             return None
         if row["client_session_id"] != str(row["run_id"]):
@@ -378,7 +388,7 @@ class WarmComputerPool:
                     warm_until=LEAST(clock_timestamp()+interval '60 seconds',$6),
                     updated_at=clock_timestamp()
                 WHERE run_id=$1 AND owner_id=$2 AND state='active'
-                  AND sandbox_id=$5 AND client_session_id=CAST($1 AS text)
+                  AND sandbox_id=$5 AND client_session_id=CAST($1 AS text) AND runtime_backend=$7
                   AND warm_until IS NULL
                   AND (warm_conversation_id IS NULL OR warm_conversation_id=$3)
                   AND (warm_session_hash IS NULL OR warm_session_hash=$4)
@@ -386,7 +396,7 @@ class WarmComputerPool:
                   AND $6::timestamptz>clock_timestamp()+interval '90 seconds'
                 RETURNING run_id
             """, admission.run_id, self.owner, self.conversation_id, self.session_hash,
-                sandbox_id, expires_at)
+                sandbox_id, expires_at,self.policy.runtime_backend)
         return result == admission.run_id
 
 
