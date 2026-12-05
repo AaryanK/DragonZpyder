@@ -496,7 +496,7 @@ async def messages(conversation_id: UUID, request: Request):
     rows = []
     for item in (state.values or {}).get("messages", [])[-200:]:
         # Background outputs are projected directly from their durable receipts.
-        if str(getattr(item, "id", "")).startswith("workflow-result:"):
+        if str(getattr(item, "id", "")).startswith(("workflow-result:","mcp-action-status:")):
             continue
         role = getattr(item, "type", None)
         content = getattr(item, "content", None)
@@ -1586,6 +1586,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             if authority is None:
                 from .workflow_conversation import results as workflow_results, context_messages
                 background = context_messages(await workflow_results(db, user, conversation_id, limit=12))
+                from .mcp_actions import context_messages as mcp_context_messages
+                background.extend(mcp_context_messages(await _conversation_mcp_updates(request,user,conversation_id)))
                 report = await _run_checkpointed_turn(agent, message, config, db, user, payload.request_id, emit,
                     **({"workflow_context": background} if background else {}))
             else:
