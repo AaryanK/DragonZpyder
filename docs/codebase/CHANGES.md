@@ -1,5 +1,17 @@
 # Codebase change records
 
+## 2026-12-05 — Native appearance event and V4 reconciliation
+
+- `api/agent_platform/event_registry.py`: Advertise the ninth reviewed event for a changed committed owner-scoped appearance revision, with only the integer revision filter field.
+- `api/agent_platform/hatchet_library_events.py`: Derive stable scoped appearance subject and per-revision occurrence IDs; reuse the same transactional outbox and native Hatchet listener.
+- `api/agent_platform/product_appearance.py`: Emit a revision event within the successful mutation transaction, never on a no-op or conflict; feature-gated through event readiness.
+- `api/tests/test_hatchet_library_events.py`: Cover appearance event discovery, typed filtering, distinct revision and owner identity, replay and minimal payload.
+- `api/tests/test_product_appearance.py`: Verify only actual appearance changes emit events; no-op and stale revisions do not.
+- `api/agent_platform/first_party_chat.py`: Reconcile event binding, committed chat publisher and persisted subscription receipts with deployed owner-scoped V4 project routes.
+- `api/main.py`: Preserve existing V4 project preparation alongside feature-gated common event initialization.
+
+Existing one-shot grants and independent Operly permissions remain unchanged. CI and live qualification pending; no flags changed or deployment performed.
+
 ## 2026-12-05 — Common native Hatchet event foundation (supersedes PDF-only pilot)
 
 - `api/agent_platform/event_registry.py`: Register eight implemented typed event schemas; validate fields and bounded equality/numeric predicates. Catalogue contains only reviewed publishers.

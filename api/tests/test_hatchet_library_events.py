@@ -70,6 +70,30 @@ def test_publisher_scopes_event_by_owner_and_type(monkeypatch):
     assert db.fetchval.await_args.args[3]=="library.file.generated"
 
 
+def test_appearance_event_occurrences_and_privacy(monkeypatch):
+    monkeypatch.setattr(event,"ready",lambda:True)
+    db=SimpleNamespace(execute=AsyncMock(),fetchval=AsyncMock())
+    async def run():
+        await event.record_appearance_change(db,owner="owner-a",revision=1)
+        first=db.fetchval.await_args.args
+        assert first[2:4]==("owner-a","user.session.surface.ui.changed")
+        assert json.loads(first[-1])=={"revision":1}
+        await event.record_appearance_change(db,owner="owner-a",revision=1)
+        assert db.fetchval.await_args.args[1]==first[1]
+        await event.record_appearance_change(db,owner="owner-a",revision=2)
+        second=db.fetchval.await_args.args
+        assert second[1]!=first[1] and second[4]==first[4]
+        await event.record_appearance_change(db,owner="owner-b",revision=1)
+        assert db.fetchval.await_args.args[1]!=first[1]
+        assert db.fetchval.await_args.args[4]!=first[4]
+        with pytest.raises(ValueError):
+            await event.record_appearance_change(db,owner="owner-a",revision=True)
+    asyncio.run(run())
+    assert registry.discover("appearance")[0]["type"]=="user.session.surface.ui.changed"
+    assert registry.matches("user.session.surface.ui.changed",{"revision":2},
+                            [{"field":"revision","op":"gte","value":2}])
+
+
 def test_outbox_push_native_event(monkeypatch):
     monkeypatch.setattr(event,"ready",lambda:True)
     eid=uuid4()

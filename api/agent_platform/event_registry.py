@@ -18,6 +18,7 @@ EVENTS = {
     "library.file.uploaded": EventSpec("library","A new authenticated Library upload is ready",{"content_type":"string","size":"integer","pdf_header":"boolean"}),
     "library.file.generated": EventSpec("library","A generated artifact passed publication integrity checks",{"content_type":"string","size":"integer"}),
     "library.file.deleted": EventSpec("library","A Library file was deleted",{}),
+    "user.session.surface.ui.changed": EventSpec("appearance","The authenticated owner committed a changed account appearance revision",{"revision":"integer"}),
     "memory.created": EventSpec("memory","A new consented memory record was saved",{}),
     "memory.deleted": EventSpec("memory","A memory record was deleted",{}),
     "chat.request.completed": EventSpec("chat","A foreground chat request completed with a committed receipt, excluding workflow controls",{}),

@@ -94,6 +94,23 @@ async def publish(db,*,owner,event_type,subject,data,occurrence=None):
         ON CONFLICT DO NOTHING RETURNING event_id""",eid,owner,event_type,subject,json.dumps(data))
 
 
+async def record_appearance_change(db,*,owner,revision):
+    """Emit only the committed appearance revision, never preference values.
+
+    The stable subject is the owner-scoped appearance record. Each revision is
+    a separate occurrence; replays of the same revision have the same event ID.
+    The caller must be inside the authoritative appearance transaction.
+    """
+    if not ready():
+        return None
+    if type(revision) is not int or not 1<=revision<=2147483647:
+        raise ValueError("Invalid appearance revision")
+    subject=uuid5(NAMESPACE_URL,json.dumps(["dragonzpyder.appearance.v1",owner],separators=(",",":")))
+    occurrence=uuid5(subject,"revision:"+str(revision))
+    return await publish(db,owner=owner,event_type="user.session.surface.ui.changed",
+                         subject=subject,data={"revision":revision},occurrence=occurrence)
+
+
 async def record_upload(db,info,data,*,owner):
     if info["direction"]=="upload":
         return await publish(db,owner=owner,event_type="library.file.uploaded",subject=UUID(info["id"]),
