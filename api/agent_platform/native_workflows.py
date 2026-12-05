@@ -441,6 +441,8 @@ async def schedule(*,owner,session_hash,plan,http,origin_budget=None,trigger_fir
     schema. Keep non-default explicit timing and all subsequent phase waits.
     """
     ceiling=require_gate()
+    if trigger_fired and any(p.wait_for_mcp_action_id is not None for p in plan.phases):
+        raise WorkflowPlanRejected("mcp_action_wait_finite_only")
     plan=plan.model_copy(update={"acceptance_version":2})
     require_acceptance(plan)
     now=datetime.now(timezone.utc)
