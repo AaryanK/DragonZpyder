@@ -225,10 +225,38 @@ def explicit_scheduling_intent(prompt: str) -> bool:
         return False
     if "workflow_schedule" in explicit_execution_requirements(prompt):
         return True
-    schedule = r"(?:schedule|create|set up|start)\s+(?:a\s+|an\s+|the\s+|this\s+)?(?:(?:scheduled\s+|delayed\s+|persistent\s+|recurring\s+|repeating\s+)?(?:workflow|reminder)|(?:scheduled|delayed|persistent|recurring|repeating)\s+task)\b"
+    schedule = r"(?:schedule|create|set up|start)\s+(?:a\s+|an\s+|the\s+|this\s+)?(?:(?:scheduled\s+|delayed\s+|persistent\s+|recurring\s+|repeating\s+)?(?:workflow|reminder)|(?:scheduled|delayed|persistent|recurring|repeating)\s+task|cron\s+job)\b"
     remind = r"remind\s+me\b"
     delayed = r"(?:in|after)\s+(?:[1-9]\d{0,3}|one|two|three|four|five|ten|fifteen|twenty|thirty)\s+(?:minutes?|hours?|days?)\s*[,;:]?\s+(?:please\s+)?(?:tell|say|send|remind|check|run|execute|create|generate|research|notify)\b"
-    return bool(re.match(_PREFIX + "(?:" + schedule + "|" + remind + "|" + delayed + ")", clause, re.I))
+    if re.match(_PREFIX + "(?:" + schedule + "|" + remind + "|" + delayed + ")", clause, re.I):
+        return True
+    # Admit concrete natural-language time requests without requiring "workflow".
+    # This is not permission to schedule quoted instructions or arbitrary events.
+    action = r"(?:make|create|generate|produce|write|send|deliver|tell|say|remind|check|run|execute|research|notify|prepare|build|fetch|search|summarize|publish|export|save)\b"
+    clock = r"(?:\d{1,2}:\d{2}(?:\s*(?:am|pm))?|\d{1,2}\s*(?:am|pm)|noon|midnight)"
+    clock_prefix = r"(?:at\s+|when\s+(?:it(?:['’]s|s|\s+is)\s+)?|once\s+it(?:['’]s|s|\s+is)\s+)" + clock
+    calendar_prefix = r"(?:tomorrow|tonight|this\s+(?:evening|afternoon|morning)|next\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|week))\b"
+    timing_prefix = r"(?:" + clock_prefix + "|" + calendar_prefix + r")\s*[^.!?\n]{0,80}?\s*[,;:]?\s+(?:please\s+)?" + action
+    timing_suffix = action + r"[^.!?\n]{1,200}?\s+(?:at\s+" + clock + r"\b|(?:in|after)\s+\d{1,4}\s+(?:minutes?|hours?|days?)\b|(?:tomorrow|tonight)\s*(?:$|at\b))"
+    return bool(re.match(_PREFIX + "(?:" + timing_prefix + "|" + timing_suffix + ")", clause, re.I))
+
+
+def explicit_cron_intent(prompt: str) -> bool:
+    """Conservative recurring request, not authority derived from model output."""
+    return explicit_scheduling_intent(prompt) and bool(re.search(
+        r"\b(?:cron|recurring|repeating|daily|weekly|monthly|hourly|every\s+(?:(?:\d+|other)\s+)?(?:minutes?|hours?|days?|weeks?|months?|morning|evening|night|monday|tuesday|wednesday|thursday|friday|saturday|sunday))\b",
+        re.split(r"[.!?\n]", prompt, maxsplit=1)[0], re.I))
+
+
+def explicit_cron_grant(prompt: str) -> tuple[int,int] | None:
+    """Bind the initial pilot to limits actually written by the user, not model defaults."""
+    if not explicit_cron_intent(prompt):
+        return None
+    runs=re.search(r"\b(?:for|up to|at most|maximum(?: of)?)\s+(\d{1,2})\s+(?:runs|occurrences|executions)\b",prompt,re.I)
+    days=re.search(r"\b(?:over|for|within|expires in|up to)\s+(\d{1,2})\s+days?\b",prompt,re.I)
+    if runs and days and 1<=int(runs[1])<=10 and 1<=int(days[1])<=30:
+        return int(runs[1]),int(days[1])
+    return None
 
 
 def execution_method_evidence(prompt: str, successful_tools: list[str]) -> dict:

@@ -10,7 +10,28 @@
 
 The operator-only approval flow, existing 15-minute proof window, account IDs, security boundaries and provider uniqueness remain unchanged. No direct database edits; automatic approval is outside this increment.
 
+## 2026-12-05 — Natural-language timed workflow admission
 
+- `api/agent_platform/execution_contract.py`: Recognize time-first and action-first explicit clock/relative/calendar requests without requiring the word workflow; preserve negative and quoted request guards. This remains a bounded pattern gate, not a universal intent classifier.
+- `api/agent_platform/first_party_chat.py`: Preserve clarifying responses, include persisted UTC wake time in confirmed receipts, and defer foreground artifact and research requirements to the scheduled phase.
+- `api/agent_platform/harness.py`: Supply authoritative UTC instant and clarify timezone/date interpretation and future-artifact acceptance.
+- `api/agent_platform/worker.py`: Register native cron task using worker rollout flag rather than API-only readiness flags. The API still verifies all execution gates.
+- `api/tests/test_first_party_request_ledger.py`: Exact screenshot wording and positive/negative admission regressions. Live verification pending.
+
+## 2026-12-05 — Hatchet-native cron adapter (bounded pilot)
+
+- `api/agent_platform/hatchet_cron.py`: Hatchet SDK 1.x creates and deletes real cron triggers. A registered task forwards opaque IDs to the private authenticated wake endpoint. PostgreSQL stores owner grants, registration state and occurrence claims, not timing calculations. Each occurrence uses the existing finite workflow admission and independent metered budget. Expiration, explicit caps, revocation and uncertain dispatch fail closed.
+- `api/agent_platform/execution_contract.py`: Distinguish explicit recurring intent and bind a maximum occurrence count and duration to user-supplied text.
+- `api/agent_platform/first_party_chat.py`: Bind the native cron tool only for explicit recurring requests and expose persisted registration receipts, never substitute one-shot execution.
+- `api/agent_platform/harness.py`: Native cron guidance, UTC and bounded pilot limits.
+- `api/agent_platform/worker.py`: Register the Hatchet cron task only under the rollout gate.
+- `api/main.py`: Prepare isolated cron grant storage and mount private wake and owner-scoped management routes.
+- `api/tests/test_hatchet_cron.py`: Offline SDK mocks, ownership, explicit grants, dispatch replay and cap checks. Production verification pending.
+
+## 2026-12-05 — Revert unused standalone trigger calculations (#277)
+
+- `api/agent_platform/workflow_triggers.py`: Remove unused standalone due-time calculator; Hatchet remains the scheduler.
+- `api/tests/test_workflow_triggers.py`: Remove the corresponding standalone calculator tests. Existing finite workflow code, production data and unrelated commits are unchanged. Native Hatchet adapter integration remains tracked in #276.
 
 ## 2026-12-05 — Server-owned first-party capability selection
 
@@ -19,10 +40,6 @@ The operator-only approval flow, existing 15-minute proof window, account IDs, s
 - `api/agent_platform/harness.py`: Disclose finite-only schedule semantics; do not silently substitute a one-shot run for recurrence.
 - `api/tests/test_first_party_request_ledger.py`: Regression coverage for omitted capability flags, server-issued identities, and explicit scheduling authority. Production verification pending.
 
-## 2026-12-05 — Workflow trigger contract groundwork (issue #276)
-
-- `api/agent_platform/workflow_triggers.py`: Typed one-shot, anchored interval, and local-calendar rules with explicit offset/timezone validation, deterministic DST gap/fold handling, exclusive expiry, and normalized per-occurrence UUIDs.
-- `api/tests/test_workflow_triggers.py`: Fake-clock tests for recurrence, date filters, DST, validation and stable IDs. No dispatch or paid inference. This module is not connected to the production scheduler; subscriptions, authority, occurrence persistence, dispatch, tool exposure and event/condition triggers are tracked in #276.
 
 ## 2026-12-05 — V4 launch scope and browser regression alignment
 
