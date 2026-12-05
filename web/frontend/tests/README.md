@@ -47,3 +47,5 @@ The version-4 live records fixture covers all five fixed source projections, use
 Widget memory regression covers exact receipt and conversation isolation, explicit remember/forget, restoration on navigation, free-text exclusion, no agent submission and clearing on page reload.
 
 The shared action review fixture verifies explicit inline load, rejected model-injected authority fields, dismiss/confirm, exact backend digests and rotated question answers, CSRF, unconfirmed response handling, isolation on conversation navigation and Apps cancellation. Uses synthetic approval responses, not a live external provider.
+
+A controlled ReadableStream fixture verifies incomplete/complete presentation fences, provisional labels, suppression of action/receipt widgets while streaming, reset and final authoritative receipt rendering with no unsolicited approval request. No live model/provider inference is performed.
