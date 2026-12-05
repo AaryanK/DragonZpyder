@@ -426,3 +426,52 @@ def test_model_selected_capabilities_expose_only_authorized_candidates():
         assert await new_middleware.awrap_model_call(Request([finite,core,new_select]),handler)==[
             "web_search","select_capabilities"]
     asyncio.run(run())
+
+def test_capability_selection_respects_combined_gateway_ceiling():
+    import asyncio
+    from types import SimpleNamespace
+    from agent_platform.gateway_protocol import MAX_AGENT_TOOLS, AgentProtocolError
+    from agent_platform.harness import model_capability_selector
+
+    class Request:
+        def __init__(self,tools):
+            self.tools=tools
+        def override(self,**changes):
+            return Request(changes.get("tools",self.tools))
+
+    async def handler(request):
+        return [t.name for t in request.tools]
+
+    async def run():
+        optional=[SimpleNamespace(name=f"optional_{i}") for i in range(55)]
+        core=[SimpleNamespace(name=f"core_{i}") for i in range(12)]
+        select, middleware, _ = model_capability_selector({"external_apps":optional})
+        request=Request(core+optional+[select])
+        initial=await middleware.awrap_model_call(request,handler)
+        assert len(initial)==13
+        refused=await select.ainvoke({"families":["external_apps"]})
+        assert refused["status"]=="failed" and refused["optional_slots"]==MAX_AGENT_TOOLS-13
+        assert await middleware.awrap_model_call(request,handler)==initial
+        names=[t.name for t in optional[:MAX_AGENT_TOOLS-13]]
+        accepted=await select.ainvoke({"tool_names":names,"replace":True})
+        assert accepted["selected_tools"]==sorted(names)
+        assert len(await middleware.awrap_model_call(request,handler))==MAX_AGENT_TOOLS
+        larger=Request(request.tools+[SimpleNamespace(name="extra_core")])
+        assert len(await middleware.awrap_model_call(larger,handler))==14
+        import pytest
+        with pytest.raises(AgentProtocolError):
+            await middleware.awrap_model_call(Request([SimpleNamespace(name=f"c{i}") for i in range(MAX_AGENT_TOOLS+1)]),handler)
+    asyncio.run(run())
+
+
+def test_request_rejection_keeps_prior_tool_evidence_distinct():
+    from langchain_core.messages import HumanMessage, AIMessage, ToolMessage
+    from agent_platform.runtime import summarize_checkpoint_evidence
+    human=HumanMessage(content="schedule a workflow")
+    reason="inference_request_rejected"
+    clean=summarize_checkpoint_evidence({"messages":[human]},termination_reason=reason)
+    assert clean["pre_dispatch_rejected"] and clean["status"]=="incomplete"
+    previous=summarize_checkpoint_evidence({"messages":[human,AIMessage(content="",tool_calls=[{"name":"schedule_workflow","args":{},"id":"prior"}]),ToolMessage(content="receipt",name="schedule_workflow",tool_call_id="prior")]},termination_reason=reason)
+    assert not previous["pre_dispatch_rejected"]
+    assert previous["status"]=="incomplete"
+    assert not summarize_checkpoint_evidence(None,termination_reason=reason)["pre_dispatch_rejected"]
