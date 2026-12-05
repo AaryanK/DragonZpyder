@@ -8,7 +8,7 @@
   "packageManager": "npm@10.9.8",
   "scripts": {
     "start": "node server_ready.mjs",
-    "test": "node --check server_ready.mjs && node --check server.mjs && node --check coordination.mjs && node --test scope.test.mjs"
+    "test": "node --check server_ready.mjs && node --check server.mjs && node --check coordination.mjs && node --check namespace_backend.mjs && node --check namespace_entry.mjs && node --test scope.test.mjs namespace_backend.test.mjs"
   },
   "dependencies": {
     "railway": "3.10.0",
