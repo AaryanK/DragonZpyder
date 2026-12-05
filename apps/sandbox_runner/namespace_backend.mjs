@@ -62,7 +62,7 @@ export async function runNamespace(input,{timeoutSeconds=90}={}){
   return new Promise((resolve,reject)=>{
     // GNU timeout is a separate watchdog. bwrap ties guest PID 1 to its
     // parent's lifetime. Closing the PID namespace kills all descendants.
-    const child=spawn("/usr/bin/timeout",["--signal=KILL",String(timeoutSeconds)+"s","/usr/bin/bwrap",...namespaceArgs()],
+    const child=spawn("/usr/bin/python3",["-I","-B","-S","/opt/dz-namespace-launch.py",String(process.pid),String(timeoutSeconds),...namespaceArgs()],
       {uid:10001,gid:10001,detached:true,shell:false,stdio:["pipe","pipe","pipe"],
        env:{PATH:"/usr/bin:/bin",LANG:"C.UTF-8"}});
     let chunks=[],bytes=0,stderr=0,overflow=false;
@@ -85,6 +85,9 @@ export async function qualifyNamespace(execute=runNamespace){
   // These synthetic inputs are fixed by source, not supplied by users.
   const probe=await execute({probe:true},{timeoutSeconds:40});
   if(probe?.probe!==true||probe.pid!==1||probe.uid!==10001||probe.cleanup!==true)throw fail("Namespace isolation qualification failed");
+  for(const name of ["pid","mnt","net","ipc","user","uts"]){
+    if(typeof probe.namespaces?.[name]!=="string"||probe.namespaces[name]===await fs.readlink("/proc/self/ns/"+name))throw fail("Namespace boundary readback failed");
+  }
   const run=(code,workspace=[])=>execute({tool:"python.exec",arguments:{code,timeout_seconds:15},workspace},{timeoutSeconds:35});
   const a=await run("from pathlib import Path; import os; assert os.getuid()==10001; Path('user-a.txt').write_text('synthetic A'); print(123*456)");
   if(a.packet?.result?.stdout?.trim()!=="56088"||a.packet?.result?.exit_code!==0)throw fail("Namespace Python qualification failed");
