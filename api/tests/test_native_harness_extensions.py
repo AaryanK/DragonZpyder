@@ -604,7 +604,8 @@ def test_periodic_sandbox_maintenance_bounded_and_worker_authorized(monkeypatch)
     from agent_platform import native_workflows as nw,computer_admission as admission
     from types import SimpleNamespace
     calls=[]
-    async def fake(db_factory,transport):
+    async def fake(db_factory,transport,*,include_unknown=False):
+        assert include_unknown is True
         calls.append(1)
         return {"claimed":1,"confirmed":len(calls)%2}
     monkeypatch.setattr(admission,"reconcile_stale_allocations",fake)
