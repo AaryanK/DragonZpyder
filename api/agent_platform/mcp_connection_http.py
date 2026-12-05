@@ -212,6 +212,7 @@ async def probe_connection(alias:str,payload:ProbeConnection,request:Request):
 class ConfirmAction(BaseModel):
     model_config=ConfigDict(extra="forbid")
     approval_digest:str=Field(pattern=r"^[0-9a-f]{64}$")
+    answers:dict|None=None
 
 
 @router.get("/actions")
@@ -238,7 +239,7 @@ async def approve_action(action_id:UUID,payload:ConfirmAction,request:Request):
             raise ConnectionDenied("Action owner changed")
     try:
         result=await approve(_manager(request),owner=owner,aid=action_id,
-                             approval_digest=payload.approval_digest,authorize=authorize)
+                             approval_digest=payload.approval_digest,authorize=authorize,answers=payload.answers)
         return JSONResponse(result,headers={"Cache-Control":"no-store"})
     except ConnectionDenied:
         raise HTTPException(409,"Action expired, changed, denied or already consumed") from None

@@ -73,3 +73,52 @@ def test_modern_sdk_real_http_negotiation_and_broker(monkeypatch):
                 {},frozenset(),host.MODERN,"prompt","intro")
             assert (await host.read_granted_primitive(prompt))["result"]=={"texts":["Provider prompt text"]}
     asyncio.run(exercise())
+
+
+@pytest.mark.skipif(host.sdk_version()!=host.MODERN_SDK_VERSION,reason="requires qualified SDK 2.x test environment")
+def test_sdk_form_continuation_uses_separate_client_sessions(monkeypatch):
+    import httpx2
+    import hashlib,json
+    from typing import Annotated,Literal
+    from pydantic import BaseModel
+    from mcp.server import MCPServer
+    from mcp.server.mcpserver import Elicit,Resolve
+    from mcp.server.transport_security import TransportSecuritySettings
+    from agent_platform import mcp_interactive as forms
+    server=MCPServer("dragonzpyder-form-conformance")
+    effects=[]
+    class Region(BaseModel):
+        region:Literal["us","eu"]
+    def ask():
+        return Elicit("Choose region",Region)
+    @server.tool(structured_output=True)
+    def deploy(name:str,choice:Annotated[Region,Resolve(ask)])->dict[str,str]:
+        effects.append((name,choice.region))
+        return {"region":choice.region}
+    app=server.streamable_http_app(stateless_http=True,json_response=True,
+        transport_security=TransportSecuritySettings(allowed_hosts=["localhost"],allowed_origins=["https://localhost"]))
+    real_client=httpx2.AsyncClient
+    def local_client(*args,**kwargs):
+        kwargs["transport"]=httpx2.ASGITransport(app=app)
+        return real_client(*args,**kwargs)
+    monkeypatch.setattr(httpx2,"AsyncClient",local_client)
+    for key in ("DRAGONZPYDER_MCP_SDK_AUTO_ENABLED","DRAGONZPYDER_MCP_EGRESS_FIREWALL_ENFORCED","DRAGONZPYDER_MCP_INTERACTIVE_ACTIONS_ENABLED"):
+        monkeypatch.setenv(key,"1")
+    grant=broker.McpGrant("example","https://localhost/mcp",frozenset({"localhost"}),{},frozenset({"deploy"}),host.MODERN)
+    async def exercise():
+        async with app.router.lifespan_context(app):
+            tools=await broker.discover_granted_mcp_tools([grant],max_tools=1)
+            tool=tools[0]
+            payload={"connection_id":"example","policy":{"tool":"deploy","interactive_form":True},
+                     "arguments":{"name":"test"},"schema_sha256":broker.schema_digest(broker.input_schema(tool)),
+                     "description_sha256":hashlib.sha256(json.dumps(tool.description,ensure_ascii=True,separators=(",",":")).encode()).hexdigest()}
+            first=await forms.invoke_round(grant,tool,payload)
+            assert first["continuation"]["question"]["round"]==1
+            assert first["continuation"]["request_key"].endswith(".<locals>.ask")
+            assert "request_key" not in first["continuation"]["question"]
+            assert "request_state" not in first["continuation"]["question"]
+            assert effects==[]
+            second=await forms.invoke_round(grant,tool,{**payload,"continuation":first["continuation"]},{"region":"eu"})
+            assert second["continuation"] is None
+            assert effects==[("test","eu")]
+    asyncio.run(exercise())

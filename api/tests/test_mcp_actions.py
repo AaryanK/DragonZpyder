@@ -122,3 +122,55 @@ def test_postgres_exact_approval_and_no_duplicate_dispatch(monkeypatch):
         finally:
             await pool.close()
     asyncio.run(exercise())
+
+
+@pytest.mark.skipif(not os.getenv("MCP_TEST_DATABASE_URL"),reason="requires isolated MCP PostgreSQL CI")
+def test_postgres_continuation_consumes_each_digest_and_keeps_opaque_state_private(monkeypatch):
+    import asyncpg
+    from uuid import UUID
+    from agent_platform import mcp_interactive as forms
+    monkeypatch.setattr(actions,"require_action_gate",lambda:None)
+    monkeypatch.setattr(forms,"enabled",lambda:True)
+    p=connections.ReviewedProvider.parse(manifest(interactive_action_tools=["update"]))
+    schema={"type":"object","properties":{"value":{"type":"integer"}},"required":["value"]}
+    alias="c"+"a"*30
+    tool=SimpleNamespace(name=broker.tool_alias(alias,"update"),args_schema=schema,description="Reviewed update")
+    grant=broker.McpGrant(alias,p.mcp_url,frozenset({"example.com"}),{"Authorization":"Bearer sample"},frozenset({"update"}),"sdk_auto")
+    policy=actions.policy_identity(p,"update")
+    monkeypatch.setattr(actions,"resolve",AsyncMock(return_value=({"label":"Example account"},policy,grant,tool)))
+    next_form={"request_key":"region","request_state":"opaque-state-that-must-not-enter-client",
+        "question":{"round":1,"message":"Confirm region","schema":{"type":"object",
+            "properties":{"region":{"type":"string","enum":["us","eu"]}},
+            "required":["region"],"additionalProperties":False}}}
+    remote=AsyncMock(side_effect=[{"continuation":next_form,"receipt":{"kind":"input_required"}},
+                                 {"continuation":None,"receipt":{"kind":"completed_provider_response"}}])
+    monkeypatch.setattr(forms,"invoke_round",remote)
+    async def exercise():
+        pool=await asyncpg.create_pool(os.environ["MCP_TEST_DATABASE_URL"],min_size=1,max_size=4)
+        try:
+            async with pool.acquire() as db:
+                await db.execute((Path(__file__).resolve().parents[1]/"agent_platform/migrations/20261205_mcp_action_approvals.sql").read_text())
+            manager=SimpleNamespace(pool=pool,cipher=connections.CredentialCipher(Fernet.generate_key().decode()))
+            owner=str(uuid4())
+            draft=await actions.prepare(manager,owner=owner,alias=alias,capability="update",arguments={"value":42})
+            async def approve(view,answers=None):
+                return await actions.approve(manager,owner=owner,aid=UUID(view["action_id"]),
+                    approval_digest=view["approval_digest"],authorize=AsyncMock(),answers=answers)
+            question=await approve(draft)
+            assert question["state"]=="pending" and question["question"]["round"]==1
+            assert question["approval_digest"]!=draft["approval_digest"]
+            assert question["expires_at"]==draft["expires_at"]
+            assert "opaque-state" not in str(question)
+            assert "opaque-state" not in str(await actions.list_pending(manager,owner))
+            for view,answer in ((draft,{"region":"eu"}),(question,None),(question,{"region":"invalid"})):
+                with pytest.raises(connections.ConnectionDenied):await approve(view,answer)
+            assert remote.await_count==1
+            results=await asyncio.gather(approve(question,{"region":"eu"}),approve(question,{"region":"eu"}),return_exceptions=True)
+            assert sum(isinstance(r,dict) and r["state"]=="completed" for r in results)==1
+            assert sum(isinstance(r,connections.ConnectionDenied) for r in results)==1
+            assert remote.await_count==2
+            assert remote.await_args.args[2]["continuation"]["request_state"]==next_form["request_state"]
+            assert remote.await_args.args[3]=={"region":"eu"}
+        finally:
+            await pool.close()
+    asyncio.run(exercise())
