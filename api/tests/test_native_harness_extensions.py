@@ -1012,3 +1012,42 @@ def test_namespace_transport_requires_pinned_host_and_never_falls_back(monkeypat
     with pytest.raises(ValueError):transport.for_backend("namespace:"+"f"*32)
     monkeypatch.delenv("DRAGONZPYDER_NAMESPACE_RUNNER_TOKEN")
     with pytest.raises(KeyError):ScopedComputerTransport.from_environment()
+
+
+@pytest.mark.asyncio
+async def test_computer_allocation_projection_is_owner_scoped_and_not_live(monkeypatch):
+    from datetime import datetime, timezone
+    from agent_platform import first_party_chat as chat
+    seen = []
+    async def owner(request, *, changing):
+        assert changing is False
+        return "authenticated-owner"
+    class DB:
+        async def fetchrow(self, sql, *args, **kwargs):
+            seen.append((sql, args, kwargs))
+            return {"reserved": 1, "active": 2, "uncertain": 1, "retained": 1,
+                    "observed_at": datetime(2026, 12, 5, tzinfo=timezone.utc)}
+    @asynccontextmanager
+    async def database():
+        yield DB()
+    monkeypatch.setattr(chat, "_owner", owner)
+    monkeypatch.setattr(chat, "_conversation_db", database)
+    result = await chat.computer_allocations(SimpleNamespace())
+    assert result == {"source": "owner_allocation_ledger", "reserved": 1,
+                      "active": 2, "uncertain": 1, "retained": 1,
+                      "observed_at": "2026-12-05T00:00:00+00:00",
+                      "live_runtime_verified": False}
+    assert "WHERE owner_id=$1" in seen[0][0]
+    assert seen[0][1] == ("authenticated-owner",)
+    assert seen[0][2]["timeout"] == 5
+    assert "sandbox_id" not in seen[0][0]
+    class Unavailable:
+        async def fetchrow(self, *args, **kwargs):
+            raise TimeoutError()
+    @asynccontextmanager
+    async def unavailable():
+        yield Unavailable()
+    monkeypatch.setattr(chat, "_conversation_db", unavailable)
+    with pytest.raises(HTTPException) as exc:
+        await chat.computer_allocations(SimpleNamespace())
+    assert exc.value.status_code == 503
