@@ -11,6 +11,7 @@
 - `android/app/src/main/java/xyz/dragonzpyder/android/DragonApi.java`: Use combined Google endpoint with the existing server-bound nonce and first-party session.
 - `android/app/src/main/java/xyz/dragonzpyder/android/MainActivity.java`: Explain Google sign-in or account creation before initiating provider flow.
 - `android/tests/ApiRoutePolicyTest.java`: Assert the exact new preauthentication route is permitted.
+- `android/app/src/androidTest/java/xyz/dragonzpyder/android/AccountIsolationTest.java`: Align the obsolete D avatar expectation with the existing neutral ? placeholder and strengthen profile name, binding and photo reset assertions.
 - `api/tests/test_identity_browser_authorize.py`: Update the isolated issuer-script endpoint assertion.
 - `api/tests/test_identity_provider_http.py`: Regression cases for existing/new users, registration flag off, strict login, and collision denial without session issuance.
 
