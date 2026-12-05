@@ -153,6 +153,7 @@ def test_dispatch_filters_owner_scope_and_atomic_claim(monkeypatch):
     assert asyncio.run(event.dispatch(eid,None))=={"state":"processed","scheduled":0}
     assert schedule.await_count==1
     assert schedule.await_args.kwargs["owner"]=="owner-a"
+    assert schedule.await_args.kwargs["trigger_fired"] is True
     assert schedule.await_args.kwargs["plan"].attachment_ids==[]
     # A separate confirmed subscription may grant only the actual event file.
     from agent_platform import artifacts

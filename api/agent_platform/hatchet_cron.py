@@ -242,7 +242,7 @@ async def dispatch(cron_id,run_id,http):
                 await db.execute("""UPDATE dz_native_crons SET claimed_runs=claimed_runs+1,last_goal_id=$2
                     WHERE id=$1""",cron_id,goal)
             try:
-                receipt=await native.schedule(owner=row["owner_id"],session_hash=row["session_hash"],plan=plan,http=http)
+                receipt=await native.schedule(owner=row["owner_id"],session_hash=row["session_hash"],plan=plan,http=http,trigger_fired=True)
                 state="scheduled" if receipt.get("state") in ("scheduled","active","inflight","completed") else "uncertain"
             except Exception:
                 state="uncertain"

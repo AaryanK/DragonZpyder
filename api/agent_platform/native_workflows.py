@@ -425,12 +425,19 @@ async def create_budget(goal_id,ceiling,http):
         raise RuntimeError("Parent budget evidence missing")
 
 
-async def schedule(*,owner,session_hash,plan,http,origin_budget=None):
+async def schedule(*,owner,session_hash,plan,http,origin_budget=None,trigger_fired=False):
+    """Admit a durable goal, then dispatch its first wake.
+
+    Only trusted cron/event dispatchers pass trigger_fired after claiming a
+    persisted trigger. It is not part of WorkflowPlan or any public tool/HTTP
+    schema. Keep non-default explicit timing and all subsequent phase waits.
+    """
     ceiling=require_gate()
     plan=plan.model_copy(update={"acceptance_version":2})
     require_acceptance(plan)
     now=datetime.now(timezone.utc)
     requested_start=absolute_start(plan,now)
+    immediate=trigger_fired and requested_start is None and plan.start_after_minutes==1
     await verify_authority(owner,session_hash)
     from . import artifacts
     async with _conversation_db() as db:
@@ -487,19 +494,42 @@ async def schedule(*,owner,session_hash,plan,http,origin_budget=None):
     try:
         from hatchet_sdk import Hatchet
         task=make_native_workflow_task(Hatchet())
-        scheduled_at=requested_start or datetime.now(timezone.utc)+timedelta(minutes=plan.start_after_minutes)
-        await task.aio_schedule(run_at=scheduled_at,
-                                input=WorkflowWake(goal_id=goal_id))
-        async with _conversation_db() as db:
-            updated=await db.fetchval("""UPDATE dz_native_workflows SET state='active',updated_at=now()
-                WHERE goal_id=$1 AND state='preparing' RETURNING goal_id""",goal_id)
-            if updated!=goal_id:
-                raise RuntimeError("Workflow dispatch not committed")
-            try:
-                await db.execute("UPDATE dz_native_workflows SET scheduled_wake_at=$2 WHERE goal_id=$1 AND state='active'",goal_id,scheduled_at)
-            except Exception:
-                pass
+        if immediate:
+            # Budget admission is already complete. Commit active state and its
+            # due time together BEFORE submitting a runnable wake, so even a
+            # worker that starts immediately observes the durable goal. The
+            # existing stale-active maintenance lease can recover a lost
+            # submission/ack; advisory locks and phase fences prevent replay.
+            scheduled_at=datetime.now(timezone.utc)
+            async with _conversation_db() as db:
+                updated=await db.fetchval("""UPDATE dz_native_workflows
+                    SET state='active',scheduled_wake_at=$2,updated_at=now()
+                    WHERE goal_id=$1 AND state='preparing' AND NOT cancel_requested
+                    RETURNING goal_id""",goal_id,scheduled_at)
+                if updated!=goal_id:
+                    raise RuntimeError("Triggered workflow activation not committed")
+            # Supported by our pinned Hatchet SDK 1.x range. No second timer
+            # and no waiting for the worker's result inside the trigger handler.
+            await task.aio_run_no_wait(input=WorkflowWake(goal_id=goal_id))
+        else:
+            scheduled_at=requested_start or datetime.now(timezone.utc)+timedelta(minutes=plan.start_after_minutes)
+            await task.aio_schedule(run_at=scheduled_at,
+                                    input=WorkflowWake(goal_id=goal_id))
+            async with _conversation_db() as db:
+                updated=await db.fetchval("""UPDATE dz_native_workflows SET state='active',updated_at=now()
+                    WHERE goal_id=$1 AND state='preparing' RETURNING goal_id""",goal_id)
+                if updated!=goal_id:
+                    raise RuntimeError("Workflow dispatch not committed")
+                try:
+                    await db.execute("UPDATE dz_native_workflows SET scheduled_wake_at=$2 WHERE goal_id=$1 AND state='active'",goal_id,scheduled_at)
+                except Exception:
+                    pass
     except Exception:
+        # Do not overwrite an already admitted active/inflight/completed goal:
+        # an immediate wake may have been accepted despite a lost SDK receipt.
+        # Active goals retain their committed due time for maintenance recovery.
+        if immediate:
+            log.warning("DZ_TRIGGERED_WAKE_DISPATCH_UNCONFIRMED goal=%s",goal_id)
         async with _conversation_db() as db:
             await db.execute("""UPDATE dz_native_workflows SET state='uncertain',updated_at=now()
                 WHERE goal_id=$1 AND state='preparing'""",goal_id)

@@ -292,7 +292,7 @@ async def dispatch(event_id,http):
                 # Require an observed inspection; no file name or ID is model supplied.
                 first=plan.phases[0].model_copy(update={"required_input_artifact_names":[meta["filename"]]})
                 plan=plan.model_copy(update={"attachment_ids":[event["subject"]],"phases":[first,*plan.phases[1:]]})
-            receipt=await native.schedule(owner=owner,session_hash=row["session_hash"],plan=plan,http=http)
+            receipt=await native.schedule(owner=owner,session_hash=row["session_hash"],plan=plan,http=http,trigger_fired=True)
             state="scheduled" if receipt.get("state") in ("scheduled","active","inflight","completed") else "uncertain"
         except Exception:
             state="uncertain"

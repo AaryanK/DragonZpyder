@@ -1,5 +1,16 @@
 # Codebase change records
 
+## 2026-12-05 — Immediate wake for already-fired native triggers
+
+- `api/agent_platform/native_workflows.py`: Add an internal trigger-fired dispatch path that commits active state and recovery due time after budget admission, then submits the existing Hatchet task without a second timer; preserve explicit timing, phase waits and stale-active maintenance recovery. Never overwrite a claimed or completed phase on ambiguous submission.
+- `api/agent_platform/hatchet_cron.py`: Invoke the trusted immediate path after an occurrence has passed authority, run-cap and deduplication checks.
+- `api/agent_platform/hatchet_library_events.py`: Invoke the trusted immediate path after a matching confirmed one-shot subscription has been claimed; preserve exact event-file scope.
+- `api/tests/test_hatchet_cron.py`: Assert claimed cron occurrences request the trusted trigger-fired path while existing replay and stop bounds remain tested.
+- `api/tests/test_hatchet_library_events.py`: Assert matched event dispatch passes the internal timing flag without altering attachment provenance.
+- `api/tests/test_native_workflows_postgres.py`: Test committed active state from an independent connection before enqueue, a fast phase claim, lost acknowledgment recovery, stable request deduplication, budget denial and preserved timed starts.
+
+No user/model-controlled immediate-start flag, new scheduler, permission expansion or budget increase. Existing plans keep their schema and explicit non-default timing. Live latency qualification pending.
+
 ## 2026-12-05 — Gateway tool ceiling and reconciled workflow controls
 
 - `api/agent_platform/gateway_protocol.py`: Share the existing 40-tool ceiling with the harness and provide a typed rejection for invalid tool counts before provider inference.

@@ -346,3 +346,109 @@ def test_restart_maintenance_leases_interrupted_and_due_goals_only():
             await admin.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
             await admin.close()
     asyncio.run(exercise())
+
+def test_triggered_wake_commits_before_enqueue_and_recovers_lost_ack(monkeypatch):
+    """Exercise the real PostgreSQL admission/dispatch boundary, no paid calls."""
+    from datetime import datetime,timezone,timedelta
+    from unittest.mock import AsyncMock
+    import hatchet_sdk
+    dsn=os.environ.get("DRAGONZPYDER_BUDGET_TEST_DSN")
+    if not dsn:
+        pytest.skip("PostgreSQL integration DSN required")
+    owner="triggered-test-"+uuid4().hex
+    plans=[w.WorkflowPlan(objective="Return OK",conversation_id=uuid4(),request_id=uuid4(),
+        phases=[w.WorkflowPhase(id="one",objective="Return OK",expected_answer="OK")])
+        for _ in range(5)]
+    # An explicit non-default relative start remains a real delay.
+    plans[3]=plans[3].model_copy(update={"start_after_minutes":3})
+    goals=[w.objective_id(owner,p.request_id) for p in plans]
+    budgets=[]
+    queued=[]
+    timed=[]
+
+    @asynccontextmanager
+    async def factory():
+        db=await asyncpg.connect(dsn)
+        try:
+            yield db
+        finally:
+            await db.close()
+
+    async def budget(goal_id,ceiling,http):
+        budgets.append(goal_id)
+        if goal_id==goals[4]:
+            raise RuntimeError("synthetic budget rejection")
+
+    async def enqueue(*,input):
+        goal_id=input.goal_id
+        queued.append(goal_id)
+        assert goal_id in budgets
+        # Separate connection models a worker reading immediately. The row
+        # must already be committed active, with its recovery timestamp.
+        async with factory() as db:
+            row=await db.fetchrow("SELECT state,scheduled_wake_at FROM dz_native_workflows WHERE goal_id=$1",goal_id)
+            assert row["state"]=="active"
+            assert abs((datetime.now(timezone.utc)-row["scheduled_wake_at"]).total_seconds())<10
+            if goal_id==goals[0]:
+                # Simulate a fast worker claiming the first phase before the
+                # enqueue acknowledgment reaches the admission caller.
+                await db.execute("UPDATE dz_native_workflows SET state='inflight' WHERE goal_id=$1",goal_id)
+        if goal_id==goals[1]:
+            raise RuntimeError("synthetic lost Hatchet acknowledgment")
+        return object()
+
+    async def timer(*,input,run_at):
+        timed.append((input.goal_id,run_at))
+
+    monkeypatch.setattr(w,"_conversation_db",factory)
+    monkeypatch.setattr(w,"verify_authority",AsyncMock())
+    monkeypatch.setattr(w,"_require_conversation",AsyncMock())
+    monkeypatch.setattr(w,"capture_artifact_inputs",AsyncMock(return_value=[]))
+    monkeypatch.setattr(w,"require_gate",lambda:"0.50")
+    monkeypatch.setattr(w,"create_budget",budget)
+    monkeypatch.setattr(hatchet_sdk,"Hatchet",lambda:object())
+    monkeypatch.setattr(w,"make_native_workflow_task",lambda _:SimpleNamespace(
+        aio_run_no_wait=enqueue,aio_schedule=timer))
+
+    async def run():
+        async with factory() as db:
+            await db.execute((Path(__file__).resolve().parents[1]/"agent_platform/migrations/20261126_native_workflows.sql").read_text())
+            await db.execute("ALTER TABLE dz_native_workflows ADD COLUMN IF NOT EXISTS scheduled_wake_at timestamptz")
+        try:
+            async def submit(index,**kwargs):
+                return await w.schedule(owner=owner,session_hash="test-reference",plan=plans[index],http=None,**kwargs)
+            result=await submit(0,trigger_fired=True)
+            assert result["state"]=="scheduled" and queued==[goals[0]] and timed==[]
+            async with factory() as db:
+                assert await db.fetchval("SELECT state FROM dz_native_workflows WHERE goal_id=$1",goals[0])=="inflight"
+            assert (await submit(0,trigger_fired=True))["state"]=="inflight"
+            assert queued==[goals[0]] and budgets.count(goals[0])==1
+
+            lost=await submit(1,trigger_fired=True)
+            assert lost["state"]=="uncertain" and queued==goals[:2]
+            async with factory() as db:
+                row=await db.fetchrow("SELECT state,scheduled_wake_at FROM dz_native_workflows WHERE goal_id=$1",goals[1])
+                assert row["state"]=="active" and row["scheduled_wake_at"] is not None
+                await db.execute("""UPDATE dz_native_workflows SET updated_at=now()-interval '21 minutes',
+                    scheduled_wake_at=now()-interval '21 minutes' WHERE goal_id=$1""",goals[1])
+            assert str(goals[1]) in await w.claim_capacity_waiters(factory)
+            assert str(goals[1]) not in await w.claim_capacity_waiters(factory)
+
+            # Ordinary one-shot default and an explicitly non-default delay
+            # remain scheduled rather than immediate.
+            before=datetime.now(timezone.utc)
+            assert (await submit(2))["state"]=="scheduled"
+            assert (await submit(3,trigger_fired=True))["state"]=="scheduled"
+            assert [gid for gid,_ in timed]==goals[2:4]
+            for (_,due),minutes in zip(timed,(1,3)):
+                assert before+timedelta(minutes=minutes)<=due
+                assert due<datetime.now(timezone.utc)+timedelta(minutes=minutes,seconds=1)
+            with pytest.raises(w.WorkflowAdmissionRejected):
+                await submit(4,trigger_fired=True)
+            assert queued==goals[:2] and len(timed)==2
+            async with factory() as db:
+                assert await db.fetchval("SELECT state FROM dz_native_workflows WHERE goal_id=$1",goals[4])=="blocked"
+        finally:
+            async with factory() as db:
+                await db.execute("DELETE FROM dz_native_workflows WHERE owner_id=$1",owner)
+    asyncio.run(run())
