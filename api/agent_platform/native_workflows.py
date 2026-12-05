@@ -1306,7 +1306,7 @@ async def execute_phase(goal_id,app_state):
                         grant=checked_grant(row,owner,goal_id)
                         delegated=await managed_catalog_tools(manager=manager,owner=owner,
                             selected_account_ids=plan.mcp_connection_ids,scheduled=True,authorize=authorize,
-                            durable_grant=grant)
+                            **({"durable_grant":grant} if grant is not None else {}))
                     computer_binding=None
                     if phase_computer:
                         from .computer_artifacts import ComputerArtifacts
