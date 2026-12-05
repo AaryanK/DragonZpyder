@@ -70,6 +70,7 @@ def test_model_catalog_can_only_prepare(monkeypatch):
 def test_postgres_exact_approval_and_no_duplicate_dispatch(monkeypatch):
     import asyncpg
     monkeypatch.setattr(actions,"require_action_gate",lambda:None)
+    monkeypatch.setenv("DRAGONZPYDER_MCP_WORKFLOW_WAIT_ENABLED","1")
     p=connections.ReviewedProvider.parse(manifest())
     schema={"type":"object","properties":{"value":{"type":"integer"}},"required":["value"],"additionalProperties":False}
     alias="c"+"a"*30
@@ -98,6 +99,13 @@ def test_postgres_exact_approval_and_no_duplicate_dispatch(monkeypatch):
             assert draft["state"]=="pending"
             assert tool.ainvoke.await_count==0
             receipt_args={"owner":owner,"conversation_id":conversation_id,"aid":draft["action_id"],"allowed_actions":frozenset({(alias,"update")})}
+            wait_args={k:v for k,v in receipt_args.items() if k!="allowed_actions"}
+            wait=await actions.workflow_wait(manager,**wait_args)
+            assert wait["state"]=="waiting" and wait["next_wake_at"] is not None
+            with pytest.raises(connections.ConnectionDenied):
+                await actions.workflow_wait(manager,**{**wait_args,"conversation_id":uuid4()})
+            with pytest.raises(connections.ConnectionDenied):
+                await actions.workflow_wait(manager,**{**wait_args,"owner":"other"})
             receipt=await actions.conversation_receipt(manager,**receipt_args)
             assert receipt["state"]=="pending" and receipt["requires_user_approval"]
             assert "approval_digest" not in receipt and "arguments" not in receipt
@@ -113,6 +121,7 @@ def test_postgres_exact_approval_and_no_duplicate_dispatch(monkeypatch):
             assert sum(isinstance(r,connections.ConnectionDenied) for r in results)==1
             assert tool.ainvoke.await_count==1
             receipt=await actions.conversation_receipt(manager,**receipt_args)
+            assert await actions.workflow_wait(manager,**wait_args)=={"state":"ready","action_id":draft["action_id"]}
             assert receipt["state"]=="completed" and receipt["provider_response_observed"]
             assert not receipt["effect_verified"] and not receipt["requires_user_approval"]
             assert tool.ainvoke.await_count==1
@@ -130,6 +139,7 @@ def test_postgres_exact_approval_and_no_duplicate_dispatch(monkeypatch):
             unknown=await prepare()
             tool.ainvoke.side_effect=TimeoutError()
             assert (await approve(unknown))["state"]=="uncertain"
+            assert await actions.workflow_wait(manager,**{**wait_args,"aid":unknown["action_id"]})=={"state":"blocked"}
             with pytest.raises(connections.ConnectionDenied):
                 await approve(unknown)
             assert tool.ainvoke.await_count==2
