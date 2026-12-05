@@ -936,7 +936,7 @@ def _workflow_draft_message(record):
             "phases":plan["phases"],"scope":scope}
     return ("Workflow proposal only — nothing has been scheduled. Review the exact plan below. "
             "Relative timing begins after confirmation. Current workflow limits still apply.\n\n"
-            +json.dumps(review,ensure_ascii=False,indent=2)
+            +json.dumps(review,ensure_ascii=False,separators=(",",":"))
             +"\n\nTo approve this plan in this conversation, send exactly:\nconfirm workflow "
             +plan["request_id"]+"\nApproval expires at "+record["expires_at"]+" UTC (offset shown).")
 
@@ -1014,9 +1014,8 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
     # external side effects and result persistence remains uncertain, never
     # automatically replayed. This is not an exactly-once tool guarantee.
     try:
-        # Keep the ledger fingerprint tied to the exact submitted request. The
-        # Preserve the exact user request. The model can discover candidate
-        # tools after ledger reservation; dispatch consent is separate.
+        # Preserve the ledger fingerprint of the exact submitted request.
+        # Model discovery is independent of dispatch consent.
         if authority is not None:
             result = await _execute_chat(payload, request, user, conversation_id, emit, authority=authority)
         else:
@@ -1483,7 +1482,6 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 computer_run.disable_warm_reuse()
             agent = build_agent(
                 selected_model, runtime._checkpointer,
-                **({"parent_job_id":str(origin_budget[0])} if origin_budget else {}),
                 **({"memory_tools":memory_tools} if memory_tools else {}),
                 **({"product_tools":product_tools} if product_tools else {}),
                 delegated_tools=tools if tools else None,
@@ -1610,7 +1608,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 elif payload.attachment_ids or payload.mcp_connection_ids:
                     report["answer"]="Initial cron scope does not include attachments or private connectors. No recurring schedule was created."
                 elif explicit_cron_grant(payload.message) is None:
-                    report["answer"]="No cron was registered. Please restate the recurring request with an explicit UTC cadence, for 1–10 runs over 1–30 days (for example, for 3 runs over 7 days)."
+                    report["answer"]+="\n\nNo cron was registered. The current pilot requires an approved UTC cadence, 1–10 runs and 1–30 days."
                 else:
                     report["answer"]="No persisted cron registration was recorded. No schedule is confirmed."
                 if emit is not None:
@@ -1622,7 +1620,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 report["answer"]=report["answer"]+"\n\nNo workflow scheduling receipt was recorded. No schedule is confirmed."
                 if emit is not None:
                     emit({"type":"reset"})
-    if computer_run is not None and computer_run.failure_code:
+    if computer_run is not None and computer_run.failure_code and workflow_draft is None and not (workflow or cron):
         report["status"]="incomplete"
         report["termination_reason"]="computer_execution_unconfirmed"
         report["answer"]="Native computer execution was blocked or could not be confirmed ("+computer_run.failure_code+"). Any completed output is listed separately; do not treat this as successful execution."
@@ -1631,7 +1629,6 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     from .execution_contract import (
         explicit_artifact_requirements, artifact_matches, artifact_delivery_evidence, native_structure_evidence,
     )
-    from .execution_contract import explicit_scheduling_intent
     deferred_request = bool(workflow_draft or workflow or cron or confirmation_id or
                             _automatic_durable_requested(payload,authority))
     # Future deliverables belong to durable phase acceptance, not submission.
