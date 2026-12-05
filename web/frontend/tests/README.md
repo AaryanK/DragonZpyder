@@ -17,3 +17,7 @@ Read [repository instructions](../../../AGENTS.md) and [codebase navigation](../
 V2 regressions in `ui.spec.js` cover compact phone layouts and account menu access; `native-routing.spec.js` covers identity-derived initials and the unavailable-chat submission guard. These are mocked browser tests, not production qualification.
 
 V4: native routing fixtures use the actual new rail (Apps, Tasks, Files), and conversation selection targets the sidebar button rather than the duplicated header title. V3-only drawer/layout checks use `/app?ui=v3`; V4 tests exercise phone/desktop rail, composer, context panel and mocked revisioned appearance sync. No production API or paid inference in these fixtures.
+
+V4 secondary navigation regression checks use embedded region or legacy dialog according to entry path; Computer test checks the dedicated workspace and return to chat.
+
+V4 secondary pages: Memory, Approvals and Customize use existing authorized operations; settings uses responsive card layout. Personal project folders are owner-scoped, additive PostgreSQL storage with authenticated CRUD and assignment; folder deletion preserves conversations; no folder-based execution authority. CI and production checks pending.

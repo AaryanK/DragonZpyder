@@ -169,6 +169,133 @@ def _native_cron_ready():
     return ready()
 
 
+# Personal project folders are organization only, never an execution permission.
+class ProjectCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: UUID
+    name: str = Field(min_length=1, max_length=80)
+
+class ProjectRename(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=80)
+
+async def prepare_projects(db):
+    if not await db.fetchval("SELECT to_regclass('dz_personal_projects') IS NOT NULL AND to_regclass('dz_personal_project_chats') IS NOT NULL"):
+        async with db.transaction():
+            await db.execute("SELECT pg_advisory_xact_lock(hashtextextended('dz-personal-project-schema',0))")
+            await db.execute("""CREATE TABLE IF NOT EXISTS dz_personal_projects (
+                owner_id text NOT NULL, id uuid NOT NULL,
+                name text NOT NULL CHECK (length(btrim(name)) BETWEEN 1 AND 80),
+                PRIMARY KEY(owner_id,id));
+                CREATE TABLE IF NOT EXISTS dz_personal_project_chats (
+                owner_id text NOT NULL, conversation_id uuid NOT NULL, project_id uuid NOT NULL,
+                PRIMARY KEY(owner_id,conversation_id),
+                FOREIGN KEY(owner_id,project_id) REFERENCES dz_personal_projects(owner_id,id) ON DELETE CASCADE);""")
+    for table in ("dz_personal_projects","dz_personal_project_chats"):
+        for privilege in ("SELECT","INSERT","UPDATE","DELETE"):
+            if not await db.fetchval("SELECT has_table_privilege(current_user,$1,$2)",table,privilege):
+                raise RuntimeError("Project storage permissions missing")
+
+def _projects_ready(request):
+    if not getattr(request.app.state,"personal_projects_ready",False):
+        raise HTTPException(503,"Project storage unavailable")
+
+def _project_name(name):
+    name=name.strip()
+    if not name:
+        raise HTTPException(422,"Project name is required")
+    return name
+
+async def _project_lock(db,owner):
+    await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1,0))","dz-personal-projects:"+owner)
+
+async def _require_project(db,owner,project_id):
+    if not await db.fetchval("SELECT 1 FROM dz_personal_projects WHERE owner_id=$1 AND id=$2",owner,project_id):
+        raise HTTPException(404,"Project not found")
+
+@router.get("/projects")
+async def list_projects(request: Request):
+    owner=await _owner(request,changing=False)
+    _projects_ready(request)
+    async with _conversation_db() as db:
+        rows=await db.fetch("SELECT id,name FROM dz_personal_projects WHERE owner_id=$1 ORDER BY lower(name),id LIMIT 100",owner)
+        chats=await db.fetch("""SELECT m.project_id,c.id,c.title FROM dz_personal_project_chats m
+            JOIN dz_first_party_conversations c ON c.id=m.conversation_id AND c.owner_id=m.owner_id
+            WHERE m.owner_id=$1 ORDER BY c.updated_at DESC LIMIT 1000""",owner)
+    groups={}
+    for row in chats:
+        groups.setdefault(row["project_id"],[]).append({"id":str(row["id"]),"title":row["title"]})
+    return {"projects":[{"id":str(row["id"]),"name":row["name"],"conversations":groups.get(row["id"],[])} for row in rows]}
+
+@router.post("/projects")
+async def create_project(payload:ProjectCreate,request:Request):
+    owner=await _owner(request,changing=True)
+    _projects_ready(request)
+    name=_project_name(payload.name)
+    async with _conversation_db() as db:
+        async with db.transaction():
+            await _project_lock(db,owner)
+            existing=await db.fetchval("SELECT name FROM dz_personal_projects WHERE owner_id=$1 AND id=$2",owner,payload.id)
+            if existing is not None:
+                if existing!=name:
+                    raise HTTPException(409,"Project identifier already used")
+            else:
+                if await db.fetchval("SELECT count(*) FROM dz_personal_projects WHERE owner_id=$1",owner)>=100:
+                    raise HTTPException(409,"Project limit reached")
+                await db.execute("INSERT INTO dz_personal_projects(owner_id,id,name) VALUES($1,$2,$3)",owner,payload.id,name)
+    return {"id":str(payload.id),"name":name}
+
+@router.patch("/projects/{project_id}")
+async def rename_project(project_id:UUID,payload:ProjectRename,request:Request):
+    owner=await _owner(request,changing=True)
+    _projects_ready(request)
+    name=_project_name(payload.name)
+    async with _conversation_db() as db:
+        async with db.transaction():
+            await _project_lock(db,owner)
+            await _require_project(db,owner,project_id)
+            await db.execute("UPDATE dz_personal_projects SET name=$3 WHERE owner_id=$1 AND id=$2",owner,project_id,name)
+    return {"id":str(project_id),"name":name}
+
+@router.delete("/projects/{project_id}")
+async def delete_project(project_id:UUID,request:Request):
+    owner=await _owner(request,changing=True)
+    _projects_ready(request)
+    async with _conversation_db() as db:
+        async with db.transaction():
+            await _project_lock(db,owner)
+            await _require_project(db,owner,project_id)
+            await db.execute("DELETE FROM dz_personal_projects WHERE owner_id=$1 AND id=$2",owner,project_id)
+    return {"deleted":True,"id":str(project_id)}
+
+@router.put("/projects/{project_id}/conversations/{conversation_id}")
+async def assign_project(project_id:UUID,conversation_id:UUID,request:Request):
+    owner=await _owner(request,changing=True)
+    _projects_ready(request)
+    async with _conversation_db() as db:
+        async with db.transaction():
+            await _project_lock(db,owner)
+            await _require_project(db,owner,project_id)
+            await _require_conversation(db,user=owner,conversation_id=conversation_id)
+            if not await db.fetchval("SELECT 1 FROM dz_personal_project_chats WHERE owner_id=$1 AND conversation_id=$2",owner,conversation_id):
+                if await db.fetchval("SELECT count(*) FROM dz_personal_project_chats WHERE owner_id=$1",owner)>=1000:
+                    raise HTTPException(409,"Project conversation limit reached")
+            await db.execute("""INSERT INTO dz_personal_project_chats(owner_id,conversation_id,project_id)
+                VALUES($1,$2,$3) ON CONFLICT(owner_id,conversation_id) DO UPDATE SET project_id=excluded.project_id""",owner,conversation_id,project_id)
+    return {"id":str(project_id),"conversation_id":str(conversation_id)}
+
+@router.delete("/projects/{project_id}/conversations/{conversation_id}")
+async def unassign_project(project_id:UUID,conversation_id:UUID,request:Request):
+    owner=await _owner(request,changing=True)
+    _projects_ready(request)
+    async with _conversation_db() as db:
+        async with db.transaction():
+            await _project_lock(db,owner)
+            await _require_project(db,owner,project_id)
+            await db.execute("DELETE FROM dz_personal_project_chats WHERE owner_id=$1 AND project_id=$2 AND conversation_id=$3",owner,project_id,conversation_id)
+    return {"removed":True,"conversation_id":str(conversation_id)}
+
+
 @router.get("/status")
 async def status():
     """Non-authority-bearing rollout signal for the web/Android shells."""

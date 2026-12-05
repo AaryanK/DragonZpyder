@@ -1,6 +1,8 @@
-"""Feature-gated Google/Discord login, only for pre-linked ACTIVE accounts.
+"""Feature-gated Google/Discord access with explicit Google registration consent.
 
-No signup or account merging. Login challenges are persisted, browser bound
+Legacy login/signup remain strict; opt-in Google access resolves exact provider
+subjects, routes eligible pending imports to separate verification, and never
+merges accounts by email. Login challenges are persisted, browser bound
 and consumed once. Google requires signed ID token and nonce; Discord requires
 server-to-server OAuth code exchange and state-bound browser callback.
 """
@@ -14,7 +16,7 @@ from urllib.parse import urlencode
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 from .http_bridge import _enabled, _identity_db, _issuer
 from .provider_challenges import create_provider_challenge, consume_provider_challenge
@@ -77,6 +79,40 @@ async def start_provider(provider: str, request: Request):
 class GoogleComplete(BaseModel):
     state: str = Field(min_length=40, max_length=128)
     credential: str = Field(min_length=1, max_length=8192)
+    # New clients disclose and explicitly request account creation if new.
+    continue_with_google: StrictBool = False
+
+
+async def _resolve_google_access(conn, proof):
+    """Resolve only a verified exact Google subject; never auto-activate imports."""
+    try:
+        return await find_login_account(conn, proof)
+    except ProviderProofDenied:
+        pass
+    if proof.provider != "google" or not proof.provider_subject or not proof.verified_email:
+        raise ProviderProofDenied("Verified Google identity required")
+    pending = await conn.fetchval("""SELECT EXISTS (
+        SELECT 1 FROM public.identity_provider_links p
+        JOIN public.identity_accounts a ON a.subject=p.subject
+        WHERE p.provider='google' AND p.provider_subject=$1
+          AND p.source='auth' AND p.login_eligible AND a.status='pending'
+          AND a.source_active AND a.identity_origin='operly_import'
+          AND a.source_operly_user_id=a.subject)""", proof.provider_subject)
+    if pending is True:
+        # A fresh, purpose-bound migration challenge is still required. No
+        # session, approval receipt or state mutation is made on this path.
+        return None
+    # Existing disabled/ineligible links and verified-email collisions fail
+    # closed inside the existing transactional signup uniqueness checks.
+    return await register_native_google_account(conn, proof)
+
+
+def _migration_required():
+    response = JSONResponse({"authenticated": False, "status": "migration_required"},
+                            headers={"Cache-Control": "no-store"})
+    response.delete_cookie("__Host-dz_provider", secure=True, httponly=True,
+                           samesite="lax", path="/")
+    return response
 
 
 async def _google_login_or_signup(payload: GoogleComplete, request: Request, *, register: bool):
@@ -93,10 +129,15 @@ async def _google_login_or_signup(payload: GoogleComplete, request: Request, *, 
             raise ProviderProofDenied("Google nonce missing")
         stage = "token_verification"
         proof = await asyncio.to_thread(verify_google_identity_token, payload.credential, expected_nonce=challenge.nonce)
-        stage = "account_registration" if register else "account_lookup"
+        stage = "account_resolution" if payload.continue_with_google else ("account_registration" if register else "account_lookup")
         async with _identity_db() as conn:
-            subject = (await register_native_google_account(conn, proof)
-                       if register else await find_login_account(conn, proof))
+            if payload.continue_with_google:
+                subject = await _resolve_google_access(conn, proof)
+                if subject is None:
+                    return _migration_required()
+            else:
+                subject = (await register_native_google_account(conn, proof)
+                           if register else await find_login_account(conn, proof))
             await save_google_avatar(conn, subject, proof)
             session = await create_browser_session(conn, authenticated_subject=subject)
     except ProviderProofDenied:

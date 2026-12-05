@@ -23,11 +23,11 @@ export function AccountTemplate() {
 
 <header className="top"><a href="/" className="brand"><img alt="" src="/brand-icon.png"/>DragonZpyder</a><a className="account-back" href="/app"><UiIcon name="chat" size={18}/> Back to chat</a></header>
 <main>
-<section className="account-card" aria-label="DragonZpyder account">
+<section className={"account-card"+(mode==="profile"&&!loading?" v4-settings-shell":"")} aria-label="DragonZpyder account">
 <a className="dz-auth-brand" href="/" aria-label="DragonZpyder home"><img src="/brand-icon.png" alt="" width="48" height="48"/><span>DragonZpyder</span></a>
 <div className={"message"+(notice.error?" error":"")} id="account-message" role="status" aria-live="polite" hidden={!notice.text}>{notice.text}</div>
 <div id="account-session-loading" role="status" aria-live="polite" className="dz-session-loading" hidden={!loading}><p>Checking your session…</p><progress aria-label="Checking session"/></div>
-<section id="login-panel" className="account-panel" hidden={loading||mode!=="login"}><h2>Sign in</h2><GoogleProvider {...googleProps} active={loginGoogle&&!loading} hostId="google-provider" label="Google sign-in"/><button className="submit dz-discord-provider" type="button" disabled={busy} onClick={auth.discordLogin}>Continue with Discord</button><div className="divider">or use your email</div><form id="login-form" onSubmit={e=>submit(e,"login")}>
+<section id="login-panel" className="account-panel" hidden={loading||mode!=="login"}><h2>Sign in</h2><p className="dz-auth-hint">Continue with Google to sign in or create a new DragonZpyder account if needed. By continuing, you agree to our <a href="/terms.html">Terms</a> and <a href="/privacy.html">Privacy notice</a>.</p><GoogleProvider {...googleProps} active={loginGoogle&&!loading} hostId="google-provider" label="Google sign-in"/><button className="submit dz-discord-provider" type="button" disabled={busy} onClick={auth.discordLogin}>Continue with Discord</button><div className="divider">or use your email</div><form id="login-form" onSubmit={e=>submit(e,"login")}>
 <label htmlFor="login-email">Email address</label><input id="login-email" type="email" required autoComplete="username"/>
 <label htmlFor="login-password">Password</label><div className="dz-password-field"><input id="login-password" value={loginPassword} onChange={e=>setLoginPassword(e.target.value)} type={passwordVisible?"text":"password"} required autoComplete="current-password"/><button type="button" className="dz-password-toggle" aria-controls="login-password" aria-label={passwordVisible?"Hide password":"Show password"} onClick={()=>setPasswordVisible(v=>!v)}>{passwordVisible?"Hide":"Show"}</button></div>
 <button className="submit" type="submit" disabled={busy}>Sign in</button></form><p className="links"><button type="button" data-mode="forgot" hidden={!activeRecovery} onClick={()=>show("forgot")}>Forgot password?</button></p></section>
@@ -55,7 +55,7 @@ export function AccountTemplate() {
 </form>
 <p className="links"><a href="/account?mode=migration">Return to account verification</a></p>
 </section>
-<section id="signup-panel" className="account-panel" hidden={loading||mode!=="signup"}><h2>Create account</h2><p className="dz-auth-hint">Use your Google account to get started.</p><GoogleProvider {...googleProps} active={signupGoogle&&!loading} hostId="google-provider-signup" label="Google signup"/></section>
+<section id="signup-panel" className="account-panel" hidden={loading||mode!=="signup"}><h2>Create account</h2><p className="dz-auth-hint">Continue with Google to sign in or create a new DragonZpyder account if needed. By continuing, you agree to our <a href="/terms.html">Terms</a> and <a href="/privacy.html">Privacy notice</a>.</p><GoogleProvider {...googleProps} active={signupGoogle&&!loading} hostId="google-provider-signup" label="Google signup"/></section>
 <section id="forgot-panel" className="account-panel" hidden={loading||mode!=="forgot"}><h2>Reset password</h2><p className="muted">We'll email reset instructions if there's an account using that address.</p><form id="forgot-form" onSubmit={e=>submit(e,"forgot")}>
 <label htmlFor="forgot-email">Email address</label><input id="forgot-email" type="email" required autoComplete="email"/>
 <button className="submit" type="submit" disabled={busy}>Send reset instructions</button></form><p className="links"><button type="button" data-mode="reset" className={mode==="reset"?"selected":undefined} onClick={()=>show("reset")}>I have a reset code</button><button type="button" data-mode="login" className={mode==="login"?"selected":undefined} onClick={()=>show("login")}>Back to sign in</button></p></section>
@@ -65,13 +65,13 @@ export function AccountTemplate() {
 <label htmlFor="reset-password">New password</label><input id="reset-password" type="password" minLength="12" required autoComplete="new-password"/>
 <button className="submit" type="submit" disabled={busy}>Update password</button></form><p className="links"><button type="button" data-mode="login" className={mode==="login"?"selected":undefined} onClick={()=>show("login")}>Back to sign in</button></p></section>
 <section id="profile-panel" className="account-panel dz-account-dashboard" hidden={loading||mode!=="profile"}>
-<div className="dz-account-heading"><h2>Settings</h2></div>
-<nav className="dz-account-shortcuts" aria-label="Account sections">
+<div className="dz-account-heading"><h2>Settings</h2><p>Manage your account, privacy and DragonZpyder experience.</p></div>
+<div className="v4-settings-layout"><nav className="dz-account-shortcuts" aria-label="Account sections">
 <a href="#dz-profile">Profile</a><a href="#dz-appearance">Appearance</a><a href="#dz-capabilities">Capabilities</a><a href="#dz-notifications">Notifications</a><a href="#dz-data">Data &amp; privacy</a><a href="#dz-identities">Sign-in methods</a><a href="#dz-connections">Connections</a><a href="#dz-workspaces">Workspaces</a>
-</nav>
+</nav><div className="v4-settings-content">
 <section className="dz-account-group" id="dz-profile"><div className="dz-account-group-heading"><div><h3>Profile</h3><p id="profile-email" className="muted small">{profile?.email||""}</p></div><span className="dz-account-symbol dz-account-avatar"><span id="account-profile-fallback" hidden={profile?.avatar_available===true&&!avatarFailed}>{profile?.display_name?.trim().split(/\s+/).slice(0,2).map(p=>Array.from(p)[0]).join("").toUpperCase()||"?"}</span><img id="account-profile-avatar" alt="" src={profile?.avatar_available===true&&!avatarFailed?"/dz/identity/v1/avatar":undefined} hidden={!profile?.avatar_available||avatarFailed} onError={()=>setAvatarFailed(true)} referrerPolicy="no-referrer"/></span></div>
 <form id="profile-form" className="dz-account-form" onSubmit={e=>submit(e,"profile")}><label htmlFor="profile-name">Display name</label><input id="profile-name" value={profileName} onChange={e=>setProfileName(e.target.value)} required maxLength="200" autoComplete="name"/><button className="submit" type="submit" disabled={busy}>Save changes</button></form></section>
-<AppearanceSettings ownerId={profile?.id}/>
+{mode==="profile"&&<AppearanceSettings ownerId={profile?.id}/>}
 {mode==="profile"&&<CapabilitySettings/>}
 {mode==="profile"&&<NotificationSettings/>}
 <section className="dz-account-group" id="dz-data"><div className="dz-account-group-heading"><div><h3>Data &amp; privacy</h3><p className="muted small">Manage your stored work and explicitly saved memories.</p></div><span className="dz-account-symbol"><UiIcon name="shield"/></span></div><div className="dz-account-resource-list"><div className="dz-account-resource"><span className="dz-account-resource-mark"><UiIcon name="file"/></span><div><strong>Files and revisions</strong><small>Read and download your generated and uploaded artifacts.</small></div><button type="button" className="dz-account-resource-action" onClick={()=>window.dispatchEvent(new CustomEvent("dragonzpyder:center-open",{detail:{page:"library"}}))}>Open library ↗</button></div><div className="dz-account-resource"><span className="dz-account-resource-mark"><UiIcon name="idea"/></span><div><strong>Personal memory</strong><small>Review or remove stored memories and recall consent.</small></div><a href="/app?panel=memory">Manage memory ↗</a></div></div><p className="footnote"><a href="/privacy.html">Privacy notice</a> · <a href="/terms.html">Terms of use</a></p></section>
@@ -84,7 +84,7 @@ export function AccountTemplate() {
 </div><p className="footnote">Connections are separate from sign-in.</p></section>
 <section className="dz-account-group" id="dz-workspaces"><div className="dz-account-group-heading"><div><h3>Your workspaces</h3></div><span className="dz-account-symbol"><UiIcon name="panel"/></span></div>
 <div id="workspace-list" className="dz-account-workspaces"><p className="muted small">Business workspace access is managed separately.</p></div><a className="business-link" href="https://operly.dragonzpyder.xyz/" target="_blank" rel="noopener noreferrer">Open business workspaces ↗</a></section>
-<div className="dz-account-footer"><a href="/app">Back to chat</a><button id="account-logout" type="button" disabled={busy} onClick={()=>action("logout")}>Sign out</button></div>
+<div className="dz-account-footer"><a href="/app">Back to chat</a><button id="account-logout" type="button" disabled={busy} onClick={()=>action("logout")}>Sign out</button></div></div></div>
 </section>
 <div className="tabs dz-auth-switch" id="mode-tabs" hidden={loading||!["login","signup"].includes(mode)} role="group" aria-label="Account access"><span id="account-mode-prompt">{mode==="signup"?"Already have an account?":"New to DragonZpyder?"}</span><button type="button" data-mode="login" className={mode==="login"?"selected":undefined} onClick={()=>show("login")}>Sign in</button><button type="button" data-mode="signup" className={mode==="signup"?"selected":undefined} onClick={()=>show("signup")}>Create account</button></div>
 </section>
@@ -216,7 +216,14 @@ function useAccountController(){
     void run(async()=>{
       try{
         if(expectedMode==="migration"){proof(await request("/dz/identity/v1/import-proof/google/complete",{method:"POST",body:{state,credential}}));}
-        else{await request("/dz/identity/v1/provider/google/"+(expectedMode==="signup"?"signup":"complete"),{method:"POST",body:{state,credential}});await afterSignIn();}
+        else{
+          const result=await request("/dz/identity/v1/provider/google/"+(expectedMode==="signup"?"signup":"complete"),{method:"POST",body:{state,credential,continue_with_google:true}});
+          if(result?.status==="migration_required"&&result?.authenticated===false){
+            location.assign("/account?mode=migration");return;
+          }
+          if(result?.authenticated!==true)throw Error("Google access could not be confirmed.");
+          await afterSignIn();
+        }
       }catch(error){setGoogleRevision(v=>v+1);throw error;}
     });
   },[]);

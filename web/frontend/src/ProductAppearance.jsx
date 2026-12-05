@@ -55,11 +55,12 @@ export function useProductAppearance(sessionKey){
   document.addEventListener("visibilitychange",onVisible);window.addEventListener("focus",onVisible);media.addEventListener("change",onTheme);
   return()=>{c.abort();clearInterval(timer);document.removeEventListener("visibilitychange",onVisible);window.removeEventListener("focus",onVisible);media.removeEventListener("change",onTheme);if(active.current===ctx){active.current=null;clear();}};
  },[sessionKey]);
- async function update(patch){
+ async function update(patch,expectedRevision){
   const ctx=active.current;
   if(!ctx?.current||ctx.writing)return false;
+  if(expectedRevision!==undefined&&expectedRevision!==ctx.current.revision){setError("Appearance changed. Load latest preferences.");return false;}
   ctx.writing=true;setPending(true);setError("");
-  try{const raw=await requestJson(route,{method:"PATCH",body:{expected_revision:ctx.current.revision,patch},signal:ctx.c.signal});if(ctx.c.signal.aborted||active.current!==ctx)return false;ctx.accept(raw);return true;}
+  try{const raw=await requestJson(route,{method:"PATCH",body:{expected_revision:expectedRevision??ctx.current.revision,patch},signal:ctx.c.signal});if(ctx.c.signal.aborted||active.current!==ctx)return false;ctx.accept(raw);return true;}
   catch(e){if(!ctx.c.signal.aborted&&active.current===ctx){setError(e.message);if(e.status===409){ctx.writing=false;void ctx.refresh();}}return false;}
   finally{if(active.current===ctx&&!ctx.c.signal.aborted){ctx.writing=false;setPending(false);}}
  }

@@ -274,11 +274,11 @@ function NativeFileLibrary({onClose}){
     {shown.length>pageSize&&<div className="dz-center-row-actions" aria-label="File pages"><button type="button" disabled={currentPage===0} onClick={()=>setPageIndex(currentPage-1)}>Previous</button><span role="status">Page {currentPage+1} of {lastPage+1}</span><button type="button" disabled={currentPage===lastPage} onClick={()=>setPageIndex(currentPage+1)}>Next</button></div>}
   </div>;
 }
-export function NativeMcpCenter({ onClose, page = "connections" }) {
-  const [activePage,setActivePage]=useState(["tasks","library"].includes(page)?page:"connections");
+export function NativeMcpCenter({ onClose, page = "connections", embedded=false }) {
+  const [activePage,setActivePage]=useState(["tasks","library","activity"].includes(page)?page:"connections");
   const dialogRef=useRef(null);
-  useModalFocus(dialogRef,true);
-  useEffect(()=>setActivePage(["tasks","library"].includes(page)?page:"connections"),[page]);
+  useModalFocus(dialogRef,!embedded);
+  useEffect(()=>setActivePage(["tasks","library","activity"].includes(page)?page:"connections"),[page]);
   const [providers, setProviders] = useState([]);
   const [connections, setConnections] = useState([]);
   const [selection, setSelection] = useState(
@@ -344,24 +344,21 @@ export function NativeMcpCenter({ onClose, page = "connections" }) {
       : selection.filter(x => x !== id);
     setSelection(next); broadcast(next);
   };
-  return createPortal(<div className="dz-center-scrim" onMouseDown={e => {
-    if (e.target === e.currentTarget) onClose();
-  }}>
-    <section ref={dialogRef} className="dz-center-shell" role="dialog" aria-modal="true"
-      aria-label={activePage==="library"?"DragonZpyder file library":activePage==="tasks"?"DragonZpyder Personal goals":"DragonZpyder MCP connections"}>
-      <aside className="dz-center-rail">
+  const content=<section ref={dialogRef} className={"dz-center-shell"+(embedded?" v4-embedded-center":"")} role={embedded?"region":"dialog"} aria-modal={embedded?undefined:true}
+      aria-label={activePage==="library"?"DragonZpyder file library":["tasks","activity"].includes(activePage)?"DragonZpyder Personal goals":"DragonZpyder MCP connections"}>
+      {!embedded&&<aside className="dz-center-rail">
         <div className="dz-center-brand"><img src="/brand-icon.png" alt="" width="32" height="32"/><strong>DragonZpyder</strong></div>
         <p className="dz-center-rail-caption">PERSONAL WORKSPACE</p>
         <nav aria-label="Personal capabilities"><button className={activePage==="connections"?"selected":""} aria-current={activePage==="connections"?"page":undefined} type="button" onClick={()=>setActivePage("connections")}><UiIcon name="plug"/> Connected tools</button><button className={activePage==="tasks"?"selected":""} aria-current={activePage==="tasks"?"page":undefined} type="button" onClick={()=>setActivePage("tasks")}><UiIcon name="tasks"/> Tasks &amp; goals</button><button className={activePage==="library"?"selected":""} aria-current={activePage==="library"?"page":undefined} type="button" onClick={()=>setActivePage("library")}><UiIcon name="file"/> Library</button><button type="button" onClick={()=>{const memory=document.getElementById("personal-memory-open");if(memory){onClose();requestAnimationFrame(()=>memory.click());}else location.assign("/app?panel=memory");}}><UiIcon name="idea"/> Personal memory</button><a href="/account"><UiIcon name="user"/> Settings</a></nav>
         <div className="dz-center-rail-foot">External services are optional.</div>
-      </aside>
+      </aside>}
       <div className="dz-center-content">
-        <header className="dz-center-top"><strong>{activePage==="library"?"Library":activePage==="tasks"?"Activity":"Connections & tools"}</strong><button type="button" onClick={onClose} aria-label="Close capability center"><UiIcon name="close"/> Close</button></header>
+        <header className="dz-center-top"><strong>{activePage==="library"?"Files":activePage==="tasks"?(embedded?"Tasks":"Activity"):activePage==="activity"?"Activity":embedded?"Apps":"Connections & tools"}</strong><button type="button" onClick={onClose} aria-label="Close capability center"><UiIcon name="close"/> {embedded?"Back to chat":"Close"}</button></header>
         <div className="dz-center-body">
-          {activePage==="library"?<NativeFileLibrary onClose={onClose}/>:activePage==="tasks"?<NativeGoals/>:<div className="dz-center-stack"><div className="dz-center-intro"><h2>Connected apps</h2><p>Connect an app, then choose which accounts DragonZpyder may use in this conversation.</p></div>
+          {activePage==="library"?<NativeFileLibrary onClose={onClose}/>:["tasks","activity"].includes(activePage)?<NativeGoals dashboard={embedded} activityOnly={activePage==="activity"}/>:<div className="dz-center-stack"><div className="dz-center-intro"><h2>Connected apps</h2><p>Connect an app, then choose which accounts DragonZpyder may use in this conversation.</p></div>
           {error && <div className="dz-center-error" role="alert">{error}</div>}
           {success && <p role="status">{success}</p>}
-          {!["connections","tasks","library"].includes(page) && <p>Other legacy workspace controls are not
+          {!["connections","tasks","library","activity"].includes(page) && <p>Other legacy workspace controls are not
             available in first-party mode. Business operations remain inside
             the linked provider's explicit MCP permissions.</p>}
           <div className="dz-center-section-header">
@@ -395,6 +392,6 @@ export function NativeMcpCenter({ onClose, page = "connections" }) {
             and approval. Connecting does not grant all provider permissions.</p></div>}
         </div>
       </div>
-    </section>
-  </div>, document.body);
+    </section>;
+  return embedded?content:createPortal(<div className="dz-center-scrim" onMouseDown={e=>{if(e.target===e.currentTarget)onClose();}}>{content}</div>,document.body);
 }

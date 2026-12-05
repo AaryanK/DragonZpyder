@@ -17,6 +17,36 @@
 
 Feature gate: `DRAGONZPYDER_NATIVE_EVENTS_ENABLED=1` on API and worker (old pilot flag accepted as alias). Initial grants are one-shot, at most 30 days and bounded by confirmed session validity; maximum five pending/active subscriptions per owner. Drafts expire in one hour. No dynamic CEL filter registration yet: Hatchet performs event delivery, trusted API evaluates bounded typed predicates. Native cron and timed execution preserved. User-owned polling, long-lived independent grants, identity/other database publishers, connector mutations and recurring events remain later work. CI and live qualification required.
 
+
+## 2026-12-05 — V4 secondary surfaces and unified Google access reconciliation
+
+- `api/agent_platform/first_party_chat.py`: Integrate native V4 secondary surfaces and owner-scoped project organization while preserving existing authorized runtime operations.
+- `api/main.py`: Integrate native V4 secondary surfaces and owner-scoped project organization while preserving existing authorized runtime operations.
+- `api/tests/test_product_appearance.py`: Integrate native V4 secondary surfaces and owner-scoped project organization while preserving existing authorized runtime operations.
+- `web/frontend/src/AccountTemplate.jsx`: Preserve Google unified account access and migration redirects alongside the V4 settings shell.
+- `web/frontend/src/AppearanceSettings.jsx`: Integrate native V4 secondary surfaces and owner-scoped project organization while preserving existing authorized runtime operations.
+- `web/frontend/src/NativeGoals.jsx`: Integrate native V4 secondary surfaces and owner-scoped project organization while preserving existing authorized runtime operations.
+- `web/frontend/src/NativeMcpCenter.jsx`: Integrate native V4 secondary surfaces and owner-scoped project organization while preserving existing authorized runtime operations.
+- `web/frontend/src/PersonalTemplate.jsx`: Integrate native V4 secondary surfaces and owner-scoped project organization while preserving existing authorized runtime operations.
+- `web/frontend/src/ProductAppearance.jsx`: Integrate native V4 secondary surfaces and owner-scoped project organization while preserving existing authorized runtime operations.
+- `web/frontend/src/design-tokens.css`: Integrate native V4 secondary surfaces and owner-scoped project organization while preserving existing authorized runtime operations.
+- `web/frontend/src/workspace-controller.js`: Integrate native V4 secondary surfaces and owner-scoped project organization while preserving existing authorized runtime operations.
+- `web/frontend/tests/native-routing.spec.js`: Use the established HTTPS secure CSRF cookie fixture and assert the project mutation sends the expected token.
+- `web/frontend/tests/ui.spec.js`: Integrate native V4 secondary surfaces and owner-scoped project organization while preserving existing authorized runtime operations.
+
+- Prior candidate a5c29fe passed all five workflows. This merge preserves current develop cron scheduling and Google access changes. Combined-head CI and production acceptance pending.
+
+
+## 2026-12-04 — Unified Google account access
+
+- `api/identity/provider_http.py`: explicit opt-in Boolean unifies Google login and signup on existing endpoints after origin, challenge, nonce and token verification. Active exact subject signs in, eligible pending Operly subject receives migration-required without session or activation, and new identity goes through the unchanged transactional registration guard. Existing disabled links, verified-email collisions and disabled signup remain denied. Legacy clients without opt-in retain strict behavior; no schema, credentials, roles or Operly changes.
+- `web/frontend/src/AccountTemplate.jsx`: disclose create-or-sign-in intent and terms/privacy links on both Google buttons, pass opt-in to the existing routes, check authenticated response, and route pending users to the separate purpose-bound migration verification page.
+- `android/app/src/main/java/xyz/dragonzpyder/android/DragonApi.java`: native Credential Manager client requests identical unified resolution; require authenticated success before session readback and return a distinct non-session migration-required outcome.
+- `android/app/src/main/java/xyz/dragonzpyder/android/MainActivity.java`: disclose account-creation intent, handle verified pending identities with an explicit browser verification action, never mark them signed in.
+- `api/tests/test_identity_provider_http.py`: parameterized contract tests for both opt-in endpoints, active/new/pending/disabled/email-collision branches and strict Boolean consent. Existing legacy tests unchanged. CI, actual browser/mobile acceptance and production rollout pending.
+
+The operator-only approval flow, existing 15-minute proof window, account IDs, security boundaries and provider uniqueness remain unchanged. No direct database edits; automatic approval is outside this increment.
+
 ## 2026-12-05 — Natural-language timed workflow admission
 
 - `api/agent_platform/execution_contract.py`: Recognize time-first and action-first explicit clock/relative/calendar requests without requiring the word workflow; preserve negative and quoted request guards. This remains a bounded pattern gate, not a universal intent classifier.

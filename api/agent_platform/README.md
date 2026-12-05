@@ -203,3 +203,5 @@ Admin Configuration compares reviewed source gate names with API/Web process sta
 
 ## Unified Personal context (first increment)
 `user_context.py` is a lazy owner-bound facade for profile display name, trusted session modality/current chat, connected-provider metadata, appearance and memory recall availability, plus bounded native title search. It supplies two read-only tools with live session rechecks. No IP, credentials, full transcript, archive, inferred profiling or durable delegated authority is exposed. Existing services remain authoritative. Tests and deployment pending.
+
+V4 secondary pages: Memory, Approvals and Customize use existing authorized operations; settings uses responsive card layout. Personal project folders are owner-scoped, additive PostgreSQL storage with authenticated CRUD and assignment; folder deletion preserves conversations; no folder-based execution authority. CI and production checks pending.

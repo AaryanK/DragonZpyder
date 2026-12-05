@@ -22,7 +22,7 @@ Read [repository instructions](../../AGENTS.md) and [codebase navigation](../../
 | [`login_http.py`](login_http.py) | Password login, logout, native profile lookup/update HTTP adapters. | Reviewed |
 | [`mobile_provider.py`](mobile_provider.py) | Native browser-provider start/callback/redeem with PKCE and ticket binding; provider capabilities. | Reviewed |
 | [`native_recovery_http.py`](native_recovery_http.py) | Navigation hint: native recovery http; source behavior not independently reviewed. | Indexed |
-| [`native_signup.py`](native_signup.py) | Explicit verified Google signup, without email-based linking of Operly identities. | Reviewed |
+| [`native_signup.py`](native_signup.py) | Explicit verified Google signup, reused by opt-in unified access; no email-based linking of Operly identities. | Reviewed |
 | [`offline_transfer.py`](offline_transfer.py) | Operator-only sealed encrypted packages across isolated production DB networks; private file handling and migration-role checks. | Reviewed |
 | [`password_login.py`](password_login.py) | Database-backed password login, indistinguishable failures, shared PostgreSQL rate limiting and PBKDF2-to-Argon2 upgrade. | Reviewed |
 | [`passwords.py`](passwords.py) | Pure email normalization, password policy, legacy PBKDF2 compatibility and Argon2id hash/verification. | Reviewed |

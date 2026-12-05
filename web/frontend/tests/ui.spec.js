@@ -258,9 +258,9 @@ test("V4 navigation, phone composer and context panel work in both themes", asyn
       const dock=await rail.boundingBox();
       if(width<500)expect(composer.y+composer.height).toBeLessThanOrEqual(dock.y+1);
       await rail.getByRole("button",{name:"Computer",exact:true}).click();
-      await expect(page.getByRole("complementary",{name:"Assistant panel"})).toBeVisible();
-      await page.getByRole("button",{name:"Close assistant panel"}).click();
-      await expect(page.locator("#v4-context")).toHaveCount(0);
+      await expect(page.getByRole("region",{name:"Computer workspace"})).toBeVisible();
+      await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Chat",exact:true}).click();
+      await expect(page.getByRole("region",{name:"Computer workspace"})).toHaveCount(0);
     }
     if(width<500){
       await page.locator("#open-sidebar").click();
