@@ -1,0 +1,23 @@
+# Job image only: no HTTP listener, Docker socket, provider credentials or
+# control-plane dependencies. Build on the dedicated host, then configure
+# its immutable local sha256 image ID. No pulling images during a user run.
+FROM debian:bookworm-slim
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    bash build-essential ca-certificates chromium curl ffmpeg file git \
+    libseccomp2 jq nodejs npm poppler-utils procps python3 python3-pip \
+    python3-venv ripgrep tesseract-ocr tesseract-ocr-eng unzip wget zip \
+    && rm -rf /var/lib/apt/lists/*
+RUN /usr/bin/python3 -m venv --copies /opt/operly-py \
+    && /opt/operly-py/bin/pip install --no-cache-dir \
+       beautifulsoup4 duckdb httpx imageio lxml matplotlib numpy odfpy openpyxl pandas Pillow \
+       playwright polars pyarrow PyMuPDF pypdf python-docx python-pptx PyYAML reportlab requests scipy soundfile \
+    && chmod -R a+rX,go-w /opt/operly-py
+RUN useradd --uid 10001 --user-group --no-create-home --home-dir /workspace/work --shell /bin/bash operly \
+    && mkdir -p /workspace/work /workspace/.operly \
+    && printf '%s\n' '{"networkPolicy":"off","profile":"coding"}' > /opt/dz-computer-public.json \
+    && chmod 0444 /opt/dz-computer-public.json
+COPY --chown=0:0 --chmod=0555 computer_tool.py /opt/operly-computer-tool.py
+WORKDIR /workspace/work
+USER 0:0
+ENTRYPOINT ["/usr/bin/sleep"]
