@@ -3,9 +3,9 @@ import fs from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { Sandbox } from "railway";
+import { Sandbox, SandboxNotFoundError } from "railway";
 import { openCoordination, coordinationScopeHash } from "./coordination.mjs";
-import { SCOPED_TOOLS, parseCreate, parseScope, verifyScope, parseToolArguments, bootstrapFailure } from "./scope.mjs";
+import { SCOPED_TOOLS, parseCreate, parseScope, verifyScope, parseToolArguments, bootstrapFailure, confirmProviderAbsence } from "./scope.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const TOOL_HELPER = await fs.readFile(path.join(here, "computer_tool.py"));
@@ -329,9 +329,11 @@ async function scopedBox(runtimeId, scope, allowExpired = false) {
     const bytes = Buffer.from(await box.files.read(SCOPE_META, { format: "bytes" }));
     meta = JSON.parse(bytes.toString("utf8"));
   } catch {
+    console.warn("DZ_RUNNER_SCOPE_METADATA_UNAVAILABLE");
     throw Object.assign(new Error("Computer scope unavailable"), { statusCode: 403 });
   }
-  verifyScope(meta, scope, {allowExpired});
+  try { verifyScope(meta, scope, {allowExpired}); }
+  catch (error) { console.warn("DZ_RUNNER_SCOPE_VALIDATION_FAILED status="+Number(error?.statusCode||503)); throw error; }
   return {box, meta};
 }
 
@@ -339,7 +341,7 @@ async function scopedBox(runtimeId, scope, allowExpired = false) {
 // No match is NOT proof that a lost allocation never existed.
 async function findScopedAllocation(rawScope) {
   const scope=parseScope(rawScope);
-  const boxes=await Sandbox.list();
+  const boxes=await Sandbox.list({environmentId:ENVIRONMENT_ID});
   if (!Array.isArray(boxes)) throw Object.assign(new Error("Sandbox inventory unavailable"),{statusCode:503});
   const found=[];
   for (const item of boxes.slice(0,100)) {
@@ -531,6 +533,17 @@ const server = http.createServer(async (req, res) => {
     res.dzNonce = String(req.headers["x-operly-nonce"]).trim();
     const payload = parseJson(raw);
     if (pathname === "/v2/computer/sessions" && req.method === "POST") return sendJson(res, 201, await coordinatedCreate(payload));
+    // Signed internal-only readback; no VM access or destructive action.
+    // Only a known ledger ID may be submitted by the API reconciliation path.
+    if (pathname === "/v2/computer/reconcile-absence" && req.method === "POST") {
+      parseScope(payload.scope);
+      const id=cleanId(payload.sandboxId);
+      if (!ENVIRONMENT_ID) throw Object.assign(new Error("Runner environment unavailable"), {statusCode:503});
+      const absent=await confirmProviderAbsence({id,environmentId:ENVIRONMENT_ID,
+        connect,NotFoundError:SandboxNotFoundError});
+      if (absent) console.info("DZ_RUNNER_PROVIDER_ABSENCE_CONFIRMED");
+      return sendJson(res,200,{id,absent});
+    }
     if (pathname === "/v2/computer/reconcile" && req.method === "POST") return sendJson(res,200,await findScopedAllocation(payload.scope));
     const statusMatch = pathname.match(/^\/v2\/computer\/sessions\/([^/]+)\/status$/);
     if (statusMatch && req.method === "POST") return sendJson(res, 200, await statusSession(statusMatch[1], payload.scope));

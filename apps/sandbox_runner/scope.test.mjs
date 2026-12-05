@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {parseScope,verifyScope,parseCreate,parseToolArguments,bootstrapFailure} from "./scope.mjs";
+import {parseScope,verifyScope,parseCreate,parseToolArguments,bootstrapFailure,confirmProviderAbsence} from "./scope.mjs";
 const alice={scopeKind:"personal",principalId:"alice-123",clientSessionId:"run-123"};
 const bob={...alice,principalId:"bob-123"};
 const expiresAt="2030-01-01T00:00:00Z";
@@ -73,4 +73,20 @@ test("shared coordination rejects replay and conflicting operations across clien
     await a.finish(createKey,createToken,"create",false);
     await assert.rejects(b.claim(createKey,scope,"create"),{statusCode:409});
   } finally { await Promise.all([a.close(),b.close()]); }
+});
+
+test("provider absence is exact-ID and environment-bound; uncertainty fails closed", async()=>{
+  class NotFound extends Error {
+    constructor(id,environmentId) { super("not found"); this.id=id; this.environmentId=environmentId; }
+  }
+  const probe=connect=>confirmProviderAbsence({id:"sandbox-123",environmentId:"environment-123",connect,NotFoundError:NotFound});
+  assert.equal(await probe(async id=>({id,status:"DESTROYED"})),true);
+  for (const status of ["RUNNING","FAILED","DESTROYING","CREATING","UNKNOWN"]) {
+    assert.equal(await probe(async id=>({id,status})),false);
+  }
+  assert.equal(await probe(async()=>({id:"other-vm",status:"DESTROYED"})),false);
+  assert.equal(await probe(async id=>{throw new NotFound(id,"environment-123")}),true);
+  await assert.rejects(probe(async id=>{throw new NotFound(id,"other-environment")}));
+  await assert.rejects(probe(async()=>{throw Object.assign(new Error("403"),{statusCode:403})}));
+  await assert.rejects(probe(async()=>{throw new Error("DNS unavailable")}));
 });

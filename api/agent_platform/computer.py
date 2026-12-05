@@ -220,6 +220,13 @@ class ScopedComputerTransport(ComputerTransport):
             raise RuntimeError("Invalid allocation identity")
         return result
 
+    async def confirm_absence(self, sandbox_id: str, *, scope: ComputerScope) -> bool:
+        """Signed, exact-ID provider readback; never a live VM permission grant."""
+        self._session(sandbox_id, scope)
+        receipt = await self._call("POST", "/v2/computer/reconcile-absence",
+            {"scope": scope.wire(), "sandboxId": sandbox_id}, timeout=30)
+        return receipt.get("id") == sandbox_id and receipt.get("absent") is True
+
     async def status(self, sandbox_id: str, *, scope: ComputerScope) -> dict:
         self._session(sandbox_id, scope)
         return await self._call("POST", f"/v2/computer/sessions/{sandbox_id}/status",

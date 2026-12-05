@@ -1,5 +1,19 @@
 # Codebase change records
 
+## 2026-12-04 — Outage reconciliation
+
+- `apps/sandbox_runner/scope.mjs`: Classify exact-ID, same-environment provider absence using the pinned Railway SDK's typed not-found error or explicit DESTROYED status; never infer absence from a generic failure.
+- `apps/sandbox_runner/server.mjs`: Add a nonce-bound signed internal absence readback, scope failure diagnostics and environment-bound inventory scanning; live VM access and destruction retain the existing scope checks.
+- `api/agent_platform/computer.py`: Verify signed exact-ID absence receipts through the trusted transport.
+- `api/agent_platform/computer_admission.py`: Release stale known allocations only on confirmed destruction or provider absence. Explicit internal maintenance may scan unknown IDs using original immutable ledger scope; empty, ambiguous or truncated inventory remains uncertain.
+- `api/agent_platform/native_workflows.py`: Extend existing Hatchet maintenance due leases to stale inflight and confirmed overdue active workflows. Use the existing advisory lock and checkpoint-only recovery; do not replay uncertain effects.
+- `apps/sandbox_runner/scope.test.mjs`: Test exact ID and environment binding and fail-closed provider states and errors.
+- `api/tests/test_shared_artifacts_postgres.py`: Exercise persisted allocation recovery using disposable Postgres and scripted provider receipts, including unreleased live/unknown allocations.
+- `api/tests/test_native_workflows_postgres.py`: Exercise exclusive bounded restart leases and future/terminal/cancelled exclusions on disposable Postgres.
+- `api/tests/test_native_harness_extensions.py`: Assert internal periodic maintenance opts into trusted unknown-allocation reconciliation while preserving the existing bounded batch and authorization checks.
+
+CI and live acceptance pending. No production allocations have been released by this source change. No new scheduler, schema, permission expansion, database deletion, or automatic replay.
+
 ## 2026-12-04 — Android account-isolation regression correction
 
 - `android/app/src/androidTest/java/xyz/dragonzpyder/android/AccountIsolationTest.java`: align the reset assertion with the existing neutral `?` profile placeholder (already present on develop); additionally verify removal of prior name, profile binding, bitmap and selected connections. No authentication or account reset behavior weakened.

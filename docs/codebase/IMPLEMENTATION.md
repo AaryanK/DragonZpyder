@@ -1,5 +1,7 @@
 # Implementation and execution flows
 
+Outage recovery (2026-12-04): signed exact-ID provider absence readback supplements scoped destroy for stale ledger allocations; generic failures and unidentified absent inventory never release holds. Existing Hatchet maintenance leases overdue confirmed dispatches and stale in-flight workflows through the advisory-lock/checkpoint recovery path, not an independent queue. See change records and restart tests; live recovery is not yet verified.
+
 ## Native timed trigger increment
 
 The native workflow plan accepts an optional explicit-offset `start_at` (within 30 days for new schedules), or the existing relative `start_after_minutes`. Later phases may declare `wait_after_previous_minutes` (0–10,080). The execution guard compares UTC against the absolute trigger or committed prior phase receipt plus delay, before any model or computer dispatch. Early wakes persist a timed wait in the existing due-lease mechanism; the existing Hatchet task schedules the next wake and periodic maintenance leases due waits for recovery. No worker sleeps across the wait. Existing immutable budgets, identity rechecks, cancellation and phase fences still apply. Receipt timestamps and the next timed phase are returned in workflow detail. This is bounded one-shot/staged timing, not recurring subscriptions or external events. Build, elapsed-time and production acceptance pending.

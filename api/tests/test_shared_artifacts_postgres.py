@@ -552,3 +552,48 @@ def test_warm_computer_lease_postgres_owner_conversation_session_and_atomic_clai
             await db.close()
     asyncio.run(exercise())
 
+
+
+def test_restart_cleanup_requires_exact_provider_absence_or_verified_destroy():
+    """Disposable Postgres plus a scripted provider; no real allocation or deletion."""
+    from contextlib import asynccontextmanager
+    from agent_platform.computer_admission import reconcile_stale_allocations
+    dsn=os.environ.get("DRAGONZPYDER_BUDGET_TEST_DSN")
+    if not dsn:
+        pytest.skip("PostgreSQL integration DSN required")
+    schema="dz_restart_"+uuid4().hex
+    @asynccontextmanager
+    async def factory():
+        db=await asyncpg.connect(dsn,server_settings={"search_path":schema})
+        try:yield db
+        finally:await db.close()
+    ids=[uuid4() for _ in range(4)]
+    class VM:
+        async def destroy_authorized(self,sandbox_id,*,scope):
+            assert scope.principal_id=="owner-test"
+            raise PermissionError("scope metadata unavailable")
+        async def confirm_absence(self,sandbox_id,*,scope):
+            assert scope.principal_id=="owner-test"
+            return sandbox_id=="gone-vm"
+        async def find_allocation(self,*,scope):
+            return {"matches":[],"inventory_truncated":False}
+    async def exercise():
+        admin=await asyncpg.connect(dsn)
+        try:
+            await admin.execute(f'CREATE SCHEMA "{schema}"')
+            async with factory() as db:
+                await db.execute((Path(__file__).resolve().parents[1]/"agent_platform/migrations/20261126_computer_admission.sql").read_text())
+                for rid,vm,age in zip(ids,["gone-vm","live-vm",None,"fresh-vm"],[60,50,40,1]):
+                    await db.execute("""INSERT INTO dz_computer_allocations
+                      (run_id,owner_id,client_session_id,held_usd,state,sandbox_id,created_at,updated_at)
+                      VALUES($1,'owner-test',$2,0.10,'uncertain',$3,now()-make_interval(mins=>$4),now()-make_interval(mins=>$4))""",
+                      rid,str(rid),vm,age)
+            for _ in range(4):
+                await reconcile_stale_allocations(factory,VM(),include_unknown=True)
+            async with factory() as db:
+                states={r["run_id"]:r["state"] for r in await db.fetch("SELECT run_id,state FROM dz_computer_allocations")}
+            assert states=={ids[0]:"destroyed",ids[1]:"uncertain",ids[2]:"uncertain",ids[3]:"uncertain"}
+        finally:
+            await admin.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+            await admin.close()
+    asyncio.run(exercise())

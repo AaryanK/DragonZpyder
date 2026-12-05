@@ -781,11 +781,11 @@ class SandboxMaintenanceInput(BaseModel):
 
 
 async def sandbox_maintenance_batch(db_factory, transport):
-    """Reconcile up to four stale known allocations; never create or run a VM."""
+    """Reconcile up to four stale ledger allocations; never create or run a VM."""
     from .computer_admission import reconcile_stale_allocations
     totals={"claimed":0,"confirmed":0}
     for _ in range(4):
-        result=await reconcile_stale_allocations(db_factory,transport)
+        result=await reconcile_stale_allocations(db_factory,transport,include_unknown=True)
         for key in totals:
             totals[key]+=result[key]
         if not result["claimed"]:
@@ -795,15 +795,35 @@ async def sandbox_maintenance_batch(db_factory, transport):
 
 
 async def claim_capacity_waiters(db_factory):
-    """Lease only due, authorized-origin workflow IDs for existing Hatchet dispatch."""
+    """Lease due waits and interrupted dispatches for the existing Hatchet task.
+
+    An in-flight wake enters execute_phase's checkpoint-only recovery branch
+    under the existing advisory lock; it must not replay external effects.
+    A confirmed active schedule or committed cursor can be dispatched again
+    after the maximum worker execution window, but never before its due time.
+    """
     async with db_factory() as db:
         rows=await db.fetch("""WITH due AS (
-            SELECT goal_id FROM dz_native_workflows WHERE state='active'
-              AND blocked_reason IN ('sandbox_capacity_wait','timed_phase_wait') AND NOT cancel_requested
+            SELECT goal_id FROM dz_native_workflows AS w
+            WHERE (
+              state='active' AND NOT cancel_requested
+              AND blocked_reason IN ('sandbox_capacity_wait','timed_phase_wait')
               AND capacity_retry_at<=now()
-            ORDER BY capacity_retry_at,goal_id LIMIT 8 FOR UPDATE SKIP LOCKED
+            ) OR (
+              state='inflight' AND updated_at<now()-interval '20 minutes'
+              AND (capacity_retry_at IS NULL OR capacity_retry_at<=now())
+            ) OR (
+              state='active' AND NOT cancel_requested AND blocked_reason IS NULL
+              AND updated_at<now()-interval '20 minutes'
+              AND (capacity_retry_at IS NULL OR capacity_retry_at<=now())
+              AND (next_sequence>0 OR
+                (to_jsonb(w)->>'scheduled_wake_at')::timestamptz<=now()-interval '20 minutes')
+            )
+            ORDER BY COALESCE(capacity_retry_at,updated_at),goal_id LIMIT 8 FOR UPDATE SKIP LOCKED
         ) UPDATE dz_native_workflows AS w
-          SET capacity_retry_at=now()+interval '2 minutes',updated_at=now()
+          SET capacity_retry_at=now()+interval '2 minutes',
+              updated_at=CASE WHEN w.blocked_reason IN ('sandbox_capacity_wait','timed_phase_wait')
+                              THEN now() ELSE w.updated_at END
           FROM due WHERE w.goal_id=due.goal_id
           RETURNING w.goal_id""")
     return [str(row["goal_id"]) for row in rows]
