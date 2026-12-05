@@ -955,6 +955,16 @@ function autoSizeInput() {
   syncComposerAction();
 }
 
+// A generated reply is ordinary user-editable text, never an execution
+// authority. Check the trusted originating view again at the moment of staging.
+function stageWidgetReply(message,origin){
+  if(!origin||!state.firstParty||!state.session||state.session!==origin.session||!validRequestId(origin.conversationId)||state.conversationId!==origin.conversationId||state.selectionVersion!==origin.selectionVersion||state.archiveSelected||historyLoadingVersion===state.selectionVersion||state.session.nativeChatEnabled===false||window.dragonzpyderMesh?.isActive())return {ok:false,message:"The originating chat is no longer available."};
+  if(state.sending||state.meshBusy||state.runLimitReached||state.recoveryLocked||legacyBusy)return {ok:false,message:"This chat is busy or requires request recovery."};
+  if(state.draft||state.agentFiles.length||Object.values(state.consent).some(Boolean))return {ok:false,message:"Your existing draft, attachments or tool selections are preserved. Finish or clear them first."};
+  if(typeof message!=="string"||message.length>12000||!message.startsWith("My response to the assistant's questionnaire (selected values):\n"))return {ok:false,message:"Invalid questionnaire reply."};
+  setWorkspaceDraft(message);autoSizeInput();messageInput.focus();
+  return {ok:true,message:"Reply prepared in the composer. Review and press Send to continue."};
+}
 function submitDraft(){
   if(state.archiveSelected||state.sending||state.meshBusy||state.runLimitReached)return;
   if(window.dragonzpyderMesh?.isActive())return window.dragonzpyderMesh.submit(state.draft);
@@ -972,7 +982,7 @@ listen(window,"online", () => {
 });
 listen(window,"offline", () => setRuntimeStatus("error", "Offline"));
 
-patchWorkspace({jumpLatest:()=>scrollToBottom(true),openConversation,removeAttachment,newChat:clearConversationSelection,returnToRunning,openRecoveredRequest,openApprovals,refreshApprovals,approve:approveAction,reject:rejectAction,logout,submitDraft,prompt:usePrompt,stopRequest:()=>{if(state.sending)void inspectHarnessRequest(true);}});
+patchWorkspace({jumpLatest:()=>scrollToBottom(true),openConversation,removeAttachment,newChat:clearConversationSelection,returnToRunning,openRecoveredRequest,openApprovals,refreshApprovals,approve:approveAction,reject:rejectAction,logout,submitDraft,stageWidgetReply,prompt:usePrompt,stopRequest:()=>{if(state.sending)void inspectHarnessRequest(true);}});
 autoSizeInput();
 void bootstrapAuth();
 
