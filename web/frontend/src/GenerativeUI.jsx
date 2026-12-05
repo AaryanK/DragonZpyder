@@ -2,19 +2,49 @@ import React from "react";
 import {marked} from "marked";
 
 // Only complete top-level, explicitly labeled code fences are candidates.
-// No HTML, scripts, URLs, expressions, tool calls or server mutations are interpreted.
+// No generated HTML, URLs, scripts, expressions, arbitrary styles or server actions.
 const object=x=>x!==null&&typeof x==="object"&&!Array.isArray(x);
 const exact=(x,keys)=>object(x)&&Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
 const label=(x,max=120)=>typeof x==="string"&&x.trim().length>0&&x.length<=max;
 const bounded=(x,min,max)=>Array.isArray(x)&&x.length>=min&&x.length<=max;
-export function validGenerativeUI(x){
-  if(!object(x)||x.version!==1||!label(x.title)||!bounded(x.items,1,12))return false;
-  if(!exact(x,["version","type","title","items"]))return false;
-  if(x.type==="metrics")return x.items.length<=6&&x.items.every(i=>exact(i,["label","value"])&&label(i.label)&&label(i.value,80));
-  if(x.type==="bar")return x.items.every(i=>exact(i,["label","value"])&&label(i.label)&&typeof i.value==="number"&&Number.isFinite(i.value)&&i.value>=0&&i.value<=1e12);
-  if(x.type==="checklist")return x.items.every(i=>exact(i,["label"])&&label(i.label,240));
+const number=x=>typeof x==="number"&&Number.isFinite(x)&&Math.abs(x)<=1e12;
+const nonnegative=x=>number(x)&&x>=0;
+const point=(x,check)=>exact(x,["label","value"])&&label(x.label)&&check(x.value);
+const range=x=>exact(x,["label","type","min","max","step","initial"])&&label(x.label)&&x.type==="range"&&[x.min,x.max,x.step,x.initial].every(number)&&x.min<x.max&&x.step>0&&x.step<=x.max-x.min&&x.initial>=x.min&&x.initial<=x.max;
+const field=x=>{
+  if(!object(x)||!label(x.label))return false;
+  if(x.type==="range")return range(x);
+  if(x.type==="choice")return exact(x,["label","type","options","initial"])&&bounded(x.options,2,8)&&x.options.every(v=>label(v,80))&&new Set(x.options).size===x.options.length&&x.options.includes(x.initial);
+  if(x.type==="toggle")return exact(x,["label","type","initial"])&&typeof x.initial==="boolean";
+  if(x.type==="text")return exact(x,["label","type","initial"])&&typeof x.initial==="string"&&x.initial.length<=160;
+  return false;
+};
+const calculationInput=x=>exact(x,["label","initial"])&&label(x.label)&&number(x.initial);
+const operations=["sum","product","difference","ratio","percent_change"];
+const statuses=["pending","active","completed","blocked"];
+const v1Types=["metrics","bar","checklist"];
+
+export function validGenerativeUI(x,nested=false){
+  if(!object(x)||![1,2].includes(x.version)||!label(x.title))return false;
+  if(x.version===1&&!v1Types.includes(x.type))return false;
+  if(v1Types.includes(x.type)){
+    if(!exact(x,["version","type","title","items"])||!bounded(x.items,1,12))return false;
+    if(x.type==="metrics")return x.items.length<=6&&x.items.every(i=>point(i,v=>label(v,80)));
+    if(x.type==="bar")return x.items.every(i=>point(i,nonnegative));
+    return x.items.every(i=>exact(i,["label"])&&label(i.label,240));
+  }
+  if(x.version!==2)return false;
+  if(x.type==="table")return exact(x,["version","type","title","columns","rows"])&&bounded(x.columns,1,6)&&x.columns.every(v=>label(v,80))&&bounded(x.rows,1,20)&&x.rows.every(row=>Array.isArray(row)&&row.length===x.columns.length&&row.every(v=>number(v)||typeof v==="string"&&v.length<=240));
+  if(x.type==="line")return exact(x,["version","type","title","items"])&&bounded(x.items,2,24)&&x.items.every(i=>point(i,number));
+  if(x.type==="donut")return exact(x,["version","type","title","items"])&&bounded(x.items,2,8)&&x.items.every(i=>point(i,nonnegative))&&x.items.some(i=>i.value>0);
+  if(x.type==="timeline")return exact(x,["version","type","title","items"])&&bounded(x.items,1,12)&&x.items.every(i=>exact(i,["label","detail","status"])&&label(i.label)&&label(i.detail,320)&&statuses.includes(i.status));
+  if(x.type==="cards"||x.type==="accordion")return exact(x,["version","type","title","items"])&&bounded(x.items,1,8)&&x.items.every(i=>exact(i,["label","detail"])&&label(i.label)&&label(i.detail,400));
+  if(x.type==="form")return exact(x,["version","type","title","fields"])&&bounded(x.fields,1,6)&&x.fields.every(field)&&new Set(x.fields.map(f=>f.label)).size===x.fields.length;
+  if(x.type==="calculator")return exact(x,["version","type","title","operation","inputs","resultLabel"])&&operations.includes(x.operation)&&label(x.resultLabel)&&bounded(x.inputs,2,["sum","product"].includes(x.operation)?4:2)&&x.inputs.every(calculationInput)&&new Set(x.inputs.map(i=>i.label)).size===x.inputs.length;
+  if(x.type==="layout")return !nested&&exact(x,["version","type","title","columns","children"])&&[1,2].includes(x.columns)&&bounded(x.children,1,4)&&x.children.every(i=>validGenerativeUI(i,true));
   return false;
 }
+
 export function extractGenerativeUI(input){
   const source=String(input||"");
   if(source.length>16000)return {markdown:source,widgets:[]};
@@ -23,23 +53,95 @@ export function extractGenerativeUI(input){
   if(!tokens||tokens.map(t=>t.raw||"").join("")!==source)return {markdown:source,widgets:[]};
   const widgets=[];
   const parts=tokens.map(t=>{
-    if(t.type!=="code"||t.lang!=="dz-ui"||widgets.length>=3||typeof t.text!=="string"||t.text.length>4096)return t.raw;
-    // marked may recognize an unterminated fence as code. Keep it literal.
-    if(!/^ {0,3}\x60{3}dz-ui[ \t]*\n/.test(t.raw)||! /\n {0,3}\x60{3}[ \t]*(?:\n|$)/.test(t.raw.slice(-24)))return t.raw;
+    if(t.type!=="code"||t.lang!=="dz-ui"||widgets.length>=3||typeof t.text!=="string"||t.text.length>8192)return t.raw;
+    // Marked can recognize an unterminated fence as code. Keep it literal.
+    if(!/^ {0,3}\x60{3}dz-ui[ \t]*\n/.test(t.raw)||!/\n {0,3}\x60{3}[ \t]*(?:\n[ \t]*)*$/.test(t.raw))return t.raw;
     try{const data=JSON.parse(t.text);if(!validGenerativeUI(data))return t.raw;widgets.push(data);return "\n\n";}catch{return t.raw;}
   });
   return {markdown:parts.join(""),widgets};
 }
+const format=v=>Number.isFinite(v)?new Intl.NumberFormat(undefined,{maximumSignificantDigits:9}).format(v):"Unavailable";
+
 function Checklist({items}){
   const [checked,setChecked]=React.useState([]);
   return <><p className="v4-generated-caption">{checked.length} of {items.length} checked · local to this view</p>
     {items.map((item,i)=><label key={i} className="v4-generated-check"><input type="checkbox" checked={checked.includes(i)} onChange={e=>setChecked(old=>e.target.checked?[...old,i]:old.filter(x=>x!==i))}/><span>{item.label}</span></label>)}</>;
 }
-export function GenerativeUI({data}){
-  if(!validGenerativeUI(data))return null;
-  const max=data.type==="bar"?Math.max(1,...data.items.map(i=>i.value)):1;
-  return <section className="v4-generated-ui" aria-label={data.title}>
-    <h3>{data.title}</h3><p className="v4-generated-caption">Assistant-generated presentation · values are not independently verified.</p>
-    {data.type==="metrics"?<div className="v4-generated-metrics">{data.items.map((item,i)=><article key={i}><small>{item.label}</small><strong>{item.value}</strong></article>)}</div>:data.type==="bar"?<div className="v4-generated-bars">{data.items.map((item,i)=><div key={i} className="v4-generated-bar"><div><span>{item.label}</span><strong>{String(item.value)}</strong></div><meter min={0} max={max} value={item.value} aria-label={item.label}/></div>)}</div>:<Checklist items={data.items}/>}
+function Metrics({items}){
+  return <div className="v4-generated-metrics">{items.map((item,i)=><article key={i}><small>{item.label}</small><strong>{item.value}</strong></article>)}</div>;
+}
+function Bars({items}){
+  const max=Math.max(1,...items.map(i=>i.value));
+  return <div className="v4-generated-bars">{items.map((item,i)=><div key={i} className="v4-generated-bar"><div><span>{item.label}</span><strong>{format(item.value)}</strong></div><meter min={0} max={max} value={item.value} aria-label={item.label}/></div>)}</div>;
+}
+function DataTable({columns,rows}){
+  return <div className="v4-generated-table-scroll" tabIndex={0} role="region" aria-label="Scrollable data table"><table><thead><tr>{columns.map((c,i)=><th scope="col" key={i}>{c}</th>)}</tr></thead><tbody>{rows.map((row,i)=><tr key={i}>{row.map((cell,j)=><td key={j}>{typeof cell==="number"?format(cell):cell}</td>)}</tr>)}</tbody></table></div>;
+}
+function Values({items}){
+  return <details className="v4-generated-details"><summary>View data values</summary><DataTable columns={["Label","Value"]} rows={items.map(i=>[i.label,i.value])}/></details>;
+}
+function Line({items}){
+  const lo=Math.min(...items.map(i=>i.value)),hi=Math.max(...items.map(i=>i.value));
+  const span=hi-lo||1;
+  const xy=items.map((i,n)=>[18+n/(items.length-1)*284,132-((i.value-lo)/span)*112]);
+  return <><div className="v4-generated-chart-axis"><span>{format(hi)}</span><span>{format(lo)}</span></div><svg className="v4-generated-line" viewBox="0 0 320 150" role="img" aria-label="Line chart; exact values in the data table">
+    {[20,76,132].map(y=><line className="v4-generated-gridline" key={y} x1="18" x2="302" y1={y} y2={y}/>)}
+    <polyline className="v4-generated-series" points={xy.map(p=>p.join(",")).join(" ")} fill="none" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round"/>
+    {xy.map(([cx,cy],n)=><circle className="v4-generated-point" key={n} cx={cx} cy={cy} r="3.5"><title>{items[n].label}: {format(items[n].value)}</title></circle>)}
+    </svg><div className="v4-generated-chart-labels"><span>{items[0].label}</span><span>{items[items.length-1].label}</span></div><Values items={items}/></>;
+}
+function Donut({items}){
+  const total=items.reduce((sum,i)=>sum+i.value,0);
+  let offset=0;
+  return <><div className="v4-generated-donut">
+    <svg viewBox="0 0 120 120" role="img" aria-label="Part-to-whole chart; exact values and percentages listed beside it">
+      <circle className="v4-generated-donut-track" cx="60" cy="60" r="42" fill="none" strokeWidth="17"/>
+      {items.map((i,n)=>{const length=i.value/total*100,start=offset;offset+=length;return <circle key={n} className={"v4-generated-segment v4-generated-color-"+n} cx="60" cy="60" r="42" pathLength="100" fill="none" strokeWidth="17" strokeDasharray={length+" "+(100-length)} strokeDashoffset={-start} transform="rotate(-90 60 60)"><title>{i.label}: {format(i.value)}</title></circle>})}
+    </svg><div className="v4-generated-legend">{items.map((i,n)=><div key={n}><i className={"v4-generated-swatch v4-generated-color-"+n} aria-hidden="true"/><span>{i.label}</span><strong>{format(i.value)} · {(i.value/total*100).toFixed(1)}%</strong></div>)}</div></div><p className="v4-generated-caption">Total: {format(total)}</p></>;
+}
+function Timeline({items}){
+  return <ol className="v4-generated-timeline">{items.map((i,n)=><li key={n}><span className="v4-generated-step" data-status={i.status}>{n+1}</span><div><strong>{i.label}</strong><small>{i.status}</small><p>{i.detail}</p></div></li>)}</ol>;
+}
+function Cards({items}){
+  return <div className="v4-generated-cards">{items.map((i,n)=><article key={n}><strong>{i.label}</strong><p>{i.detail}</p></article>)}</div>;
+}
+function Accordion({items}){
+  return <div className="v4-generated-accordion">{items.map((i,n)=><details key={n}><summary>{i.label}</summary><p>{i.detail}</p></details>)}</div>;
+}
+function LocalForm({fields}){
+  const [values,setValues]=React.useState(()=>fields.map(f=>f.initial));
+  const change=(i,v)=>setValues(old=>old.map((x,n)=>n===i?v:x));
+  return <div className="v4-generated-form"><p className="v4-generated-caption">Local inputs only. Values are not sent or saved; do not enter secrets.</p>
+    {fields.map((f,i)=><label key={i} className="v4-generated-field"><span>{f.label}</span>
+      {f.type==="choice"?<select value={values[i]} onChange={e=>change(i,e.target.value)}>{f.options.map(o=><option key={o}>{o}</option>)}</select>:f.type==="range"?<><input type="range" min={f.min} max={f.max} step={f.step} value={values[i]} onChange={e=>change(i,Number(e.target.value))}/><output>{format(values[i])}</output></>:f.type==="toggle"?<input type="checkbox" checked={values[i]} onChange={e=>change(i,e.target.checked)}/>:<input type="text" maxLength={160} value={values[i]} onChange={e=>change(i,e.target.value)}/>}
+    </label>)}<button type="button" onClick={()=>setValues(fields.map(f=>f.initial))}>Reset inputs</button></div>;
+}
+function calculate(op,values){
+  if(values.some(v=>v===""||!number(Number(v))))return null;
+  const a=values.map(Number);
+  let result;
+  if(op==="sum")result=a.reduce((x,y)=>x+y,0);
+  else if(op==="product")result=a.reduce((x,y)=>x*y,1);
+  else if(op==="difference")result=a[0]-a[1];
+  else if(op==="ratio")result=a[1]===0?NaN:a[0]/a[1];
+  else if(op==="percent_change")result=a[0]===0?NaN:(a[1]-a[0])/Math.abs(a[0])*100;
+  return Number.isFinite(result)?result:null;
+}
+function Calculator({data}){
+  const [values,setValues]=React.useState(()=>data.inputs.map(i=>String(i.initial)));
+  const result=calculate(data.operation,values);
+  const meaning={sum:"Sum of inputs",product:"Product of inputs",difference:"First minus second",ratio:"First divided by second",percent_change:"(Second − first) / absolute first × 100"}[data.operation];
+  return <div className="v4-generated-form"><p className="v4-generated-caption">{meaning}. Local arithmetic; not saved or sent.</p>
+    {data.inputs.map((i,n)=><label className="v4-generated-field" key={n}><span>{i.label}</span><input type="number" step="any" min="-1000000000000" max="1000000000000" value={values[n]} onChange={e=>setValues(old=>old.map((v,k)=>k===n?e.target.value:v))}/></label>)}
+    <div className="v4-generated-result"><small>{data.resultLabel}</small><output aria-live="polite">{result===null?"Unavailable (check inputs)":format(result)+(data.operation==="percent_change"?"%":"")}</output></div>
+    <button type="button" onClick={()=>setValues(data.inputs.map(i=>String(i.initial)))}>Reset inputs</button>
+  </div>;
+}
+const renderers={metrics:d=><Metrics items={d.items}/>,bar:d=><Bars items={d.items}/>,checklist:d=><Checklist items={d.items}/>,table:d=><DataTable columns={d.columns} rows={d.rows}/>,line:d=><Line items={d.items}/>,donut:d=><Donut items={d.items}/>,timeline:d=><Timeline items={d.items}/>,cards:d=><Cards items={d.items}/>,accordion:d=><Accordion items={d.items}/>,form:d=><LocalForm fields={d.fields}/>,calculator:d=><Calculator data={d}/>,layout:d=><div className={"v4-generated-layout v4-generated-cols-"+d.columns}>{d.children.map((child,i)=><GenerativeUI key={i} data={child} nested/>)}</div>};
+export function GenerativeUI({data,nested=false}){
+  if(!validGenerativeUI(data,nested))return null;
+  return <section className={"v4-generated-ui"+(nested?" v4-generated-nested":"")} aria-label={data.title}>
+    <h3>{data.title}</h3>{!nested&&<p className="v4-generated-caption">Assistant-generated presentation · values are not independently verified.</p>}
+    {renderers[data.type](data)}
   </section>;
 }
