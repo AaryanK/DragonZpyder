@@ -1760,3 +1760,11 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `api/agent_platform/harness.py`: optional text-response guidance for the native DragonZpyder product; no new tool, authority or transport.
 - `web/frontend/tests/native-routing.spec.js`: fixture verifies rendered metrics, local checklist interaction and invalid-key fallback.
 - CI and live-model acceptance pending; this is bounded presentation, not an arbitrary application builder or backend action protocol.
+
+## 2026-12-05 — Version-2 generative UI component catalog and semantic selection
+- `web/frontend/src/GenerativeUI.jsx`: version-1 compatibility; version-2 exact schemas for table, line, donut, timeline, cards, accordion, form, calculator and one-level layout in addition to metrics/bar/checklist. Bounded typed values, strict keys, at most three complete fenced objects, max four non-layout children per layout; reject invalid nesting, nonfinite/out-of-bound values, unsupported actions and expressions. Trusted React/SVG primitives, accessible tabular chart values, local-only form/checklist/calculator state, fixed arithmetic operations. No tool execution, links, arbitrary code, styling, network, form submission, persistence or permissions.
+- `web/frontend/src/design-tokens.css`: responsive cards, scrollable tables, charts, timeline, controls, expandable details and dashboard stacking, with app theme tokens.
+- `api/agent_platform/harness.py`: native text-only semantic selection guidance and exact schema catalog; prefer ordinary Markdown where sufficient, avoid redundant or decorative visuals, choose appropriate chart semantics, label assumptions and preserve authorization boundaries. No regex routing of intent or added tool authority.
+- `web/frontend/tests/native-routing.spec.js`: rich component fixture covering all twelve types, invalid nested layouts/actions/zero-total composition/arbitrary calculator operation, exact table values, local interactions and mobile stacking.
+- `api/tests/test_native_harness_extensions.py`: capture harness constructor and verify all twelve selection descriptions, native text-only scope and absence of new tools.
+- Baseline version-1 candidate passed all four checks. New revision needs CI and real-model selection/visual validation. No deploy.
