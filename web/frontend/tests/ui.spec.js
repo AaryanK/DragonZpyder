@@ -282,3 +282,18 @@ test("canonical Luminous welcome presents four real chat entry actions and prese
   await expect(page.getByRole("heading",{name:"What shall we work on?"})).toBeVisible();
   await expect(page.locator(".v4-quick-card")).toHaveCount(0);
 });
+
+test("V4 assistant context panel switches views without losing draft",async({page})=>{
+  await page.setViewportSize({width:1365,height:850});
+  await expect(page.locator("#app-shell")).toHaveClass(/dz-luminous-v4/);
+  const draft=page.getByRole("textbox",{name:"Message DragonZpyder"});
+  await draft.fill("Preserve this draft");
+  await page.getByRole("button",{name:"Toggle assistant panel"}).click();
+  const panel=page.getByRole("complementary",{name:"Assistant panel"});
+  await expect(panel.getByRole("button",{name:"Assistant",exact:true})).toHaveAttribute("aria-pressed","true");
+  await panel.getByRole("button",{name:"Context",exact:true}).click();
+  await expect(panel.getByText("Files attached to draft")).toBeVisible();
+  await panel.getByRole("button",{name:"Return to chat"}).click();
+  await expect(panel).toHaveCount(0);
+  await expect(draft).toHaveValue("Preserve this draft");
+});
