@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-12-05 — Model-facing workflow capability guide
+
+- `api/agent_platform/harness.py`: add compact summary and read-only `describe_workflow_engine` tool for trusted first-party Personal text runs; topics and actual bound workflow names, not permission or provider readiness. Does not broaden execution tools, change regex grants, reserve budgets or schedule work. Delegated voice, worker phases and specialists do not gain scheduling authority.
+- `api/tests/test_harness_v2.py`: check read-only guide responses, no invented scheduling bindings, first-party text exposure, and absence in voice/unbound runs. CI and live verification pending.
+- `docs/codebase/IMPLEMENTATION.md`: document engine selection, typed phase contracts, recurrence limits, and proposed semantic selection/independent consent/lazy admission work.
+- `CODEBASE.md` and `api/agent_platform/CODE_MAP.md`: link the guide from broader architecture/navigation. No new tracked files.
+
+
 ## 2026-12-05 — V4 secondary surfaces and unified Google access reconciliation
 
 - `api/agent_platform/first_party_chat.py`: Integrate native V4 secondary surfaces and owner-scoped project organization while preserving existing authorized runtime operations.
