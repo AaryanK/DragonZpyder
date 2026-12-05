@@ -1243,4 +1243,21 @@ test("Generated action review uses real approval records and exact one-shot prov
   await page.locator("#sidebar").getByRole("button",{name:"Other action chat",exact:true}).click();
   await expect(panel).toHaveCount(0);
   expect(posts).toHaveLength(2);
+  let cancelled=0;
+  await page.route("**/dz/internal/mcp/providers",r=>r.fulfill({json:{providers:[]}}));
+  await page.route("**/dz/internal/mcp/connections",r=>r.fulfill({json:{connections:[]}}));
+  await page.route("**/dz/internal/mcp/actions/"+aid+"/cancel",r=>{
+    expect(r.request().method()).toBe("POST");
+    expect(r.request().headers()["x-dz-csrf"]).toBe("test-csrf");
+    cancelled++;record={...record,state:"cancelled",question:null};
+    return r.fulfill({json:record});
+  });
+  await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Apps",exact:true}).click();
+  const workspace=page.getByRole("region",{name:"DragonZpyder MCP connections"});
+  const review=workspace.getByRole("region",{name:"External action approvals"});
+  await expect(review.getByRole("region",{name:"Provider question"})).toBeVisible();
+  await review.getByRole("button",{name:"Stop continuation"}).click();
+  await expect.poll(()=>cancelled).toBe(1);
+  await expect(review.getByText(/cancelled · expires/)).toBeVisible();
+  expect(posts).toHaveLength(2);
 });
