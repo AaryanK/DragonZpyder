@@ -21,6 +21,8 @@ from uuid import UUID,NAMESPACE_URL,uuid5
 
 import httpx
 from fastapi import APIRouter,HTTPException,Request
+from fastapi.responses import JSONResponse
+from .mcp_durable_grants import ApproveGrant
 from pydantic import BaseModel,ConfigDict,Field
 from langchain.tools import ToolRuntime
 
@@ -561,7 +563,7 @@ async def create_workflow(plan:WorkflowPlan,request:Request):
 
 async def workflow_status(owner,goal_id):
     async with _conversation_db() as db:
-        row=await db.fetchrow("""SELECT w.goal_id,w.state,w.next_sequence,w.plan,w.blocked_reason,w.created_at,w.updated_at,
+        row=await db.fetchrow("""SELECT w.*,
             to_jsonb(w)->>'scheduled_wake_at' AS scheduled_wake_at
             FROM dz_native_workflows w WHERE w.owner_id=$1 AND w.goal_id=$2""",owner,goal_id)
         if row is None:
@@ -574,8 +576,10 @@ async def workflow_status(owner,goal_id):
         if plan_digest(report)!=item["report_sha256"]:
             raise HTTPException(503,"Workflow receipt integrity failure")
         results.append({"sequence":item["sequence"],"phase_id":item["phase_id"],"report":report,"created_at":item["created_at"].isoformat()})
+    from .mcp_durable_grants import status as grant_status,enabled as grant_enabled
     plan_phases=as_json(row["plan"])["phases"]
-    return {"goal_id":str(goal_id),"state":row["state"],"completed_phases":row["next_sequence"],
+    return {"connector_grant":grant_status(row),"connector_grant_available":bool(grant_enabled() and row["state"]=="active" and row["next_sequence"]==0 and not row["cancel_requested"] and row.get("connector_grant") is None and as_json(row["plan"]).get("mcp_connection_ids")),
+            "goal_id":str(goal_id),"state":row["state"],"completed_phases":row["next_sequence"],
             "total_phases":len(plan_phases),"blocked_reason":row["blocked_reason"],
             "scheduled_wake_at":row.get("scheduled_wake_at") if row["state"]=="active" and row["next_sequence"]==0 else None,
             "next_timed_phase_at":(phase_due_at(WorkflowPlan.model_validate(as_json(row["plan"])),row["next_sequence"],phases[-1]["created_at"] if phases else None).isoformat() if row["state"]=="active" and row["blocked_reason"]=="timed_phase_wait" and row["next_sequence"]<len(plan_phases) else None),
@@ -634,18 +638,65 @@ async def cancel(goal_id:UUID,request:Request):
     return await cancel_workflow(await _owner(request,changing=True),goal_id)
 
 
+@router.get("/v2/personal/workflows/{goal_id}/connector-grant")
+async def review_connector_grant(goal_id:UUID,request:Request):
+    owner=await _owner(request,changing=False)
+    from . import mcp_durable_grants as grants
+    from .mcp_connections import ConnectionDenied
+    if not grants.enabled():raise HTTPException(404,"Durable connector grants unavailable")
+    try:
+        async with _conversation_db() as db:
+            row=await db.fetchrow("SELECT * FROM dz_native_workflows WHERE owner_id=$1 AND goal_id=$2",owner,goal_id)
+            if row is None:raise HTTPException(404,"Workflow not found")
+            preview=await grants.review(getattr(request.app.state,"mcp_connections",None),owner,row)
+        return JSONResponse(preview,headers={"Cache-Control":"no-store"})
+    except ConnectionDenied:
+        raise HTTPException(409,"Workflow or connector is not eligible for an unattended grant") from None
+
+
+@router.post("/v2/personal/workflows/{goal_id}/connector-grant")
+async def approve_connector_grant(goal_id:UUID,payload:ApproveGrant,request:Request):
+    owner=await _owner(request,changing=True)
+    from . import mcp_durable_grants as grants
+    from .mcp_connections import ConnectionDenied
+    async def authorize():
+        if await _owner(request,changing=True)!=owner:
+            raise ConnectionDenied("Workflow owner changed")
+    if not grants.enabled():raise HTTPException(404,"Durable connector grants unavailable")
+    try:
+        async with _conversation_db() as db:
+            result=await grants.approve(db,getattr(request.app.state,"mcp_connections",None),owner,goal_id,payload,authorize)
+        return JSONResponse(result,headers={"Cache-Control":"no-store"})
+    except ConnectionDenied:
+        raise HTTPException(409,"Connector grant denied or review changed; refresh before proceeding") from None
+
+
+@router.delete("/v2/personal/workflows/{goal_id}/connector-grant")
+async def revoke_connector_grant(goal_id:UUID,request:Request):
+    owner=await _owner(request,changing=True)
+    from . import mcp_durable_grants as grants
+    from .mcp_connections import ConnectionDenied
+    try:
+        async with _conversation_db() as db:
+            result=await grants.revoke(db,owner,goal_id)
+        return JSONResponse(result,headers={"Cache-Control":"no-store"})
+    except ConnectionDenied:
+        raise HTTPException(409,"Connector grant is no longer revocable") from None
+
+
 @router.post("/v2/personal/workflows/{goal_id}/resume")
 async def resume(goal_id:UUID,request:Request):
     owner=await _owner(request,changing=True)
     require_gate()
     async with _conversation_db() as db:
-        row=await db.fetchrow("""SELECT state,session_hash,cancel_requested FROM dz_native_workflows
+        row=await db.fetchrow("""SELECT * FROM dz_native_workflows
             WHERE owner_id=$1 AND goal_id=$2""",owner,goal_id)
     if row is None:raise HTTPException(404,"Workflow not found")
     if row["state"] not in ("active","inflight") or row["cancel_requested"]:
         raise HTTPException(409,"Workflow is not safely resumable")
     # A new browser login cannot revive a revoked original unattended grant.
-    await verify_authority(owner,row["session_hash"])
+    from .mcp_durable_grants import verify_authority as verify_workflow_authority
+    await verify_workflow_authority(row,owner,goal_id)
     from hatchet_sdk import Hatchet
     task=make_native_workflow_task(Hatchet())
     await task.aio_schedule(run_at=datetime.now(timezone.utc)+timedelta(minutes=1),
@@ -1064,8 +1115,9 @@ async def execute_phase(goal_id,app_state):
             if row["state"] not in ("active","inflight"):
                 return {"goal_id":str(goal_id),"state":row["state"]}
             owner=row["owner_id"]
+            from .mcp_durable_grants import verify_authority as verify_workflow_authority
             async def authorize():
-                await verify_authority(owner,row["session_hash"])
+                await verify_workflow_authority(row,owner,goal_id)
                 async with _conversation_db() as auth_db:
                     allowed=await auth_db.fetchval("""SELECT EXISTS(SELECT 1 FROM dz_native_workflows
                         WHERE goal_id=$1 AND owner_id=$2 AND state IN ('active','inflight') AND NOT cancel_requested)""",goal_id,owner)
@@ -1261,8 +1313,11 @@ async def execute_phase(goal_id,app_state):
                         from .mcp_managed_catalog import managed_catalog_tools
                         manager=getattr(app_state,"mcp_connections",None)
                         if manager is None:raise PermissionError("Scheduled MCP unavailable")
+                        from .mcp_durable_grants import checked_grant
+                        grant=checked_grant(row,owner,goal_id)
                         delegated=await managed_catalog_tools(manager=manager,owner=owner,
-                            selected_account_ids=plan.mcp_connection_ids,scheduled=True,authorize=authorize)
+                            selected_account_ids=plan.mcp_connection_ids,scheduled=True,authorize=authorize,
+                            **({"durable_grant":grant} if grant is not None else {}))
                     computer_binding=None
                     if phase_computer:
                         from .computer_artifacts import ComputerArtifacts

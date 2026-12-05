@@ -100,13 +100,14 @@ class ReviewedProvider:
     sdk_mode: str = "legacy_adapter"
     resource_uris: frozenset[str] = frozenset()
     prompt_names: frozenset[str] = frozenset()
+    approval_tools: tuple[tuple[str,tuple[str,...]],...] = ()
 
     @classmethod
     def parse(cls, row: dict) -> "ReviewedProvider":
         if not isinstance(row, dict) or set(row) - {
             "provider_id", "mcp_url", "issuer", "readonly_tools", "scheduled_tools", "requested_scopes",
             "registration", "client_id", "client_secret_env", "token_endpoint_auth_method", "client_id_metadata_url",
-            "description", "sdk_mode", "resource_uris", "prompt_names",
+            "description", "sdk_mode", "resource_uris", "prompt_names", "approval_tools",
         }:
             raise ConnectionDenied("Invalid reviewed provider manifest")
         provider_id = row["provider_id"]
@@ -169,9 +170,20 @@ class ReviewedProvider:
                     or len(values)!=len(set(values)) or (values and sdk_mode!=MODERN)):
                 raise ConnectionDenied("Invalid reviewed MCP primitive policy")
             primitives.append(frozenset(values))
+        actions=row.get("approval_tools",{})
+        if not isinstance(actions,dict) or len(actions)>40 or (actions and (sdk_mode!=MODERN or provider_id=="operly")):
+            raise ConnectionDenied("Invalid reviewed action policy")
+        action_policy=[]
+        for name,scopes in actions.items():
+            if not isinstance(name,str) or not _TOOL.fullmatch(name) or name in tools or not isinstance(scopes,list):
+                raise ConnectionDenied("Action and read permissions must be disjoint")
+            required=_scopes(scopes)
+            if not required or not set(required)<=set(_scopes(row.get("requested_scopes", []))):
+                raise ConnectionDenied("Action requires reviewed OAuth scopes")
+            action_policy.append((name,tuple(sorted(required))))
         return cls(provider_id, url, issuer, frozenset(tools), frozenset(scheduled),
                    _scopes(row.get("requested_scopes", [])), mode,
-                   client_id, secret_env, auth_method, metadata_url, description, sdk_mode,*primitives)
+                   client_id, secret_env, auth_method, metadata_url, description, sdk_mode,*primitives,tuple(sorted(action_policy)))
 
 
 def reviewed_providers() -> dict[str, ReviewedProvider]:
@@ -671,7 +683,13 @@ class OAuthConnectionManager:
             raise ConnectionDenied("MCP primitive unavailable")
         return await self._grant(owner=owner,alias=alias,capability=identifier,authorized=authorized,primitive_kind=kind)
 
-    async def _grant(self,*,owner,alias,capability,authorized,primitive_kind=None):
+    async def grant_reviewed_action(self,*,owner,alias,capability,authorized):
+        """Trusted action service only: acquire live scope for discovery/exact approved dispatch."""
+        from .mcp_actions import require_action_gate
+        require_action_gate()
+        return await self._grant(owner=owner,alias=alias,capability=capability,authorized=authorized,action=True)
+
+    async def _grant(self,*,owner,alias,capability,authorized,primitive_kind=None,action=False):
         require_gate()
         if not authorized:
             raise ConnectionDenied("DragonZpyder capability policy denied")
@@ -691,17 +709,22 @@ class OAuthConnectionManager:
                 provider = reviewed_providers().get(row["provider_id"])
                 if (not provider or provider.mcp_url != row["resource"] or provider.issuer != row["issuer"]):
                     raise ConnectionDenied("MCP connection no longer approved")
-                approved=(provider.readonly_tools if primitive_kind is None else
+                approved=(dict(provider.approval_tools) if action else provider.readonly_tools if primitive_kind is None else
                           provider.resource_uris if primitive_kind=="resource" else
                           provider.prompt_names if primitive_kind=="prompt" else frozenset())
-                if capability not in approved or (primitive_kind and provider.sdk_mode!="sdk_auto"):
+                if capability not in approved or ((primitive_kind or action) and provider.sdk_mode!="sdk_auto"):
                     raise ConnectionDenied("MCP capability no longer approved")
+                required=set(dict(provider.approval_tools).get(capability,())) if action else set()
+                if action and (not required or not required<=set(row["granted_scopes"])):
+                    raise ConnectionDenied("Required action scopes unavailable")
                 tokens = self.cipher.open(owner, alias, row["encrypted_tokens"])
                 expires = row["access_expires_at"]
                 if not expires or expires <= _NOW() + timedelta(seconds=60):
                     tokens = await self._refresh_locked(db, row, owner, alias, tokens, provider)
         if tokens is None:
             raise ConnectionDenied("OAuth access expired; reconnect required")
+        if action and not required<=set(tokens.get("scope",[])):
+            raise ConnectionDenied("Action scope revoked or reduced")
         # Import only here: no OAuth secret is serialized to a LangGraph state.
         from .mcp_broker import McpGrant
         return McpGrant(

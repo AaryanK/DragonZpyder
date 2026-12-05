@@ -281,6 +281,11 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false 
   useEffect(()=>setActivePage(["tasks","library","activity"].includes(page)?page:"connections"),[page]);
   const [providers, setProviders] = useState([]);
   const [connections, setConnections] = useState([]);
+  const [actions,setActions]=useState([]);
+  const [actionsEnabled,setActionsEnabled]=useState(false);
+  const [actionError,setActionError]=useState("");
+  const [actionBusy,setActionBusy]=useState(false);
+  const actionLock=useRef(false);
   const [selection, setSelection] = useState(
     () => window.dragonzpyderSelectedMcpAccounts || []
   );
@@ -311,7 +316,32 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false 
     } finally { setBusy(false); }
   }, []);
 
-  useEffect(() => { if(activePage==="connections")void refresh(); }, [refresh,activePage]);
+  const refreshActions=useCallback(async()=>{
+    setActionError("");
+    try{
+      const response=await nativeRequest("/dz/internal/mcp/actions");
+      setActionsEnabled(response.enabled===true);
+      setActions(Array.isArray(response.actions)?response.actions:[]);
+    }catch(e){
+      setActionsEnabled(false);setActions([]);setActionError(e.message||"Action approvals unavailable.");
+    }
+  },[]);
+  useEffect(() => { if(activePage==="connections"){void refresh();void refreshActions();} }, [refresh,refreshActions,activePage]);
+  const decideAction=async(action,decision)=>{
+    if(actionLock.current||action.state!=="pending"||!safeFileId(action.action_id))return;
+    if(decision==="approve"&&(!/^[a-f0-9]{64}$/.test(action.approval_digest)||!window.confirm("Execute this exact reviewed external action once?")))return;
+    actionLock.current=true;setActionBusy(true);setActionError("");
+    try{
+      const result=await nativeRequest("/dz/internal/mcp/actions/"+encodeURIComponent(action.action_id)+"/"+decision,{
+        method:"POST",body:decision==="approve"?{approval_digest:action.approval_digest}:undefined});
+      setActions(old=>old.map(a=>a.action_id===result.action_id?result:a));
+      await refreshActions();
+    }catch(e){
+      setActionError(e.message||"Action outcome unconfirmed. Refresh before making another request.");
+      // Disable the stale approval card until authoritative state is retrieved.
+      setActions(old=>old.map(a=>a.action_id===action.action_id?{...a,state:"unconfirmed"}:a));
+    }finally{actionLock.current=false;setActionBusy(false);}
+  };
 
   const connect = async (provider) => {
     setBusy(true); setError("");
@@ -379,6 +409,26 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false 
               Disconnect
             </button>
           </div>)}
+          {(actionsEnabled||actionError)&&<section aria-label="External action approvals">
+            <div className="dz-center-section-header"><h3>Pending actions</h3><button type="button" disabled={actionBusy} onClick={()=>void refreshActions()}>Refresh actions</button></div>
+            {actionError&&<p role="alert">{actionError}</p>}
+            {actionsEnabled&&!actions.length&&<p>No external action requests.</p>}
+            {actions.map(action=><section className="dz-center-row" key={action.action_id}>
+              <div className="dz-center-row-body">
+                <strong>{action.provider_id} · {action.tool_name}</strong>
+                <small>{action.account_label} · {action.connection_id} · {action.state} · expires {new Date(action.expires_at).toLocaleString()}</small>
+                <p>Review every argument before approving. Approval applies to this exact operation only.</p>
+                <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{JSON.stringify(action.arguments,null,2).replace(/[\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f]/g,ch=>"\\u"+ch.charCodeAt(0).toString(16).padStart(4,"0"))}</pre>
+                <small>Required scopes: {(action.required_scopes||[]).join(", ")}</small>
+                {action.state==="completed"&&<p>Provider response received. External effect not independently verified.</p>}
+                {["uncertain","unconfirmed"].includes(action.state)&&<p>Outcome uncertain. Inspect the provider before requesting another action.</p>}
+                {action.state==="pending"&&<div className="dz-center-row-actions">
+                  <button type="button" disabled={actionBusy||Date.parse(action.expires_at)<=Date.now()} onClick={()=>void decideAction(action,"approve")}>Approve once</button>
+                  <button type="button" disabled={actionBusy} onClick={()=>void decideAction(action,"cancel")}>Reject</button>
+                </div>}
+              </div>
+            </section>)}
+          </section>}
           <div className="dz-center-section-header"><h3>Add a provider</h3></div>
           {!busy&&!error&&providers.length === 0 && <p>No reviewed OAuth providers are enabled
             for this deployment.</p>}

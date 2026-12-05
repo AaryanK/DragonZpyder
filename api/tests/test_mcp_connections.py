@@ -657,3 +657,36 @@ def test_direct_bound_read_revalidates_connection_before_each_invocation(manager
         assert denied.status == "error"
         assert discoveries == ["executed"]
     asyncio.run(run())
+
+
+def test_reviewed_action_scope_and_owner_rechecked(manager,monkeypatch):
+    import json
+    from agent_platform import mcp_actions
+    service,db=manager
+    rows=json.loads(os.environ["DRAGONZPYDER_MCP_OAUTH_PROVIDERS_JSON"])
+    rows[0].update({"sdk_mode":"sdk_auto","approval_tools":{"update":["documents.write"]},
+                    "requested_scopes":["documents.read","documents.write"]})
+    monkeypatch.setenv("DRAGONZPYDER_MCP_OAUTH_PROVIDERS_JSON",json.dumps(rows))
+    monkeypatch.setenv("DRAGONZPYDER_MCP_APPROVED_ACTIONS_ENABLED","1")
+    monkeypatch.setattr(mcp_actions,"sdk_auto_ready",lambda:True)
+    async def exercise():
+        _,alias=await connect(service)
+        async def action(owner="owner-one"):
+            return await service.grant_reviewed_action(owner=owner,alias=alias,capability="update",authorized=True)
+        # The provider granted read-only OAuth consent: the action is not usable.
+        with pytest.raises(m.ConnectionDenied):
+            await action()
+        row=db.connections[alias]
+        tokens=service.cipher.open("owner-one",alias,row["encrypted_tokens"])
+        tokens["scope"]=["documents.read","documents.write"]
+        row["granted_scopes"]=tokens["scope"]
+        row["encrypted_tokens"]=service.cipher.seal("owner-one",alias,tokens)
+        assert (await action()).capability_ids==frozenset({"update"})
+        with pytest.raises(m.ConnectionDenied):
+            await service.grant(owner="owner-one",alias=alias,capability="update",authorized=True)
+        with pytest.raises(m.ConnectionDenied):
+            await action("owner-two")
+        row["status"]="revoked"
+        with pytest.raises(m.ConnectionDenied):
+            await action()
+    asyncio.run(exercise())
