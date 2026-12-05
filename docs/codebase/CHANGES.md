@@ -1,5 +1,22 @@
 # Codebase change records
 
+## 2026-12-05 — Gateway tool ceiling and reconciled workflow controls
+
+- `api/agent_platform/gateway_protocol.py`: Share the existing 40-tool ceiling with the harness and provide a typed rejection for invalid tool counts before provider inference.
+- `api/agent_platform/hatchet_library_events.py`: Accept a trusted workflow-type claim callback for draft preparation and exact confirmation; preserve owner-scoped event grants and one-shot dispatch.
+- `api/agent_platform/personal_bridge.py`: Recognize typed internal gateway request-shape rejection separately from provider outages and unclassified SDK errors.
+- `api/agent_platform/runtime.py`: Recover current-turn checkpoint evidence for definite pre-inference rejection without replay; preserve uncertainty when prior tool execution may have occurred.
+- `api/main.py`: Propagate typed request-shape errors and log tool count, limit and rejection category without logging private arguments or prompts.
+- `api/tests/test_agent_gateway_protocol.py`: Exercise the shared ceiling, invalid tool-count envelopes and typed rejection classification.
+- `api/tests/test_first_party_request_ledger.py`: Cover native workflow draft validation, confirmation and current request identity, including non-dispatching proposal paths.
+- `api/tests/test_harness_v2.py`: Exercise per-run capability selection, bounded schema exposure, selection replacement and rejection evidence with prior tool receipts.
+- `api/tests/test_hatchet_library_events.py`: Verify event tools honor the shared workflow claim and classify event drafts as approval-required rather than active.
+- `api/agent_platform/harness.py`: Measure core schema capacity before optional selection and preserve directly visible exact confirmation tools for both workflow families.
+- `api/agent_platform/first_party_chat.py`: Reconcile finite, cron and event candidates, mutually exclusive workflow claims, persisted receipts and chat-completion event exclusions.
+- `api/agent_platform/tool_outcomes.py`: Recognize event drafts and confirmations as native controls without bypassing approval or uncertainty guards.
+
+Reconciled with develop at `b6808503`. No production flags, permissions or ceilings changed. Live recurring execution remains unverified.
+
 ## 2026-12-05 — Model-selected capabilities and workflow admission
 
 - `api/agent_platform/harness.py`: compact workflow summary, detailed `describe_workflow_engine`, and `select_capabilities` for first-party text root runs. Per-run middleware reveals model-chosen authorized families or individual schemas, intersecting current tool bindings; no permission widening, no cross-run selection, no changes to worker/voice/specialist grants.
