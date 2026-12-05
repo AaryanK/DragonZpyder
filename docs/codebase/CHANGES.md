@@ -1690,3 +1690,11 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `web/frontend/src/design-tokens.css`: scoped responsive right-pane styling and active tab indicators using existing appearance variables.
 - `web/frontend/tests/ui.spec.js`: checks pane switching and draft retention.
 - Integrated web CI and authenticated visual acceptance pending for this head.
+
+## 2026-12-05 — Native V4 transcript, artifacts and task workspace
+- `web/frontend/src/PersonalTemplate.jsx`: V4 transcript includes role/status presentation and explicit response-bound file cards, using only validated artifact metadata on existing response/workflow rows. Deduplicate row outputs against conversation inventory by ID; do not infer provenance. Existing progress-card files, Markdown, approval, recovery and owner-scoped preview/download pathways retained. Artifact tile markup shared across both layouts.
+- `web/frontend/src/NativeGoals.jsx`: prototype-inspired workflow/goal cards, recorded phase states and timeline, and New task in chat entry. All list/inspect/cancel/resume requests retain existing authenticated paths, CSRF, validation and confirmation. No schedule creation in this component.
+- `web/frontend/src/NativeMcpCenter.jsx`: embedded Tasks routes New task through existing close-to-chat handler; no new request.
+- `web/frontend/src/design-tokens.css`: V4-scoped transcript, file tiles, responsive card and phase timeline presentation using existing appearance tokens.
+- `web/frontend/tests/native-routing.spec.js`: checks explicit workflow output file placement and deduplication, phase acceptance/running/waiting display and return-to-chat focus.
+- CI and authenticated visual comparison pending for current revision. No backend API or deployment changes.
