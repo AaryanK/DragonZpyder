@@ -1,5 +1,16 @@
 # Codebase change records
 
+## 2026-12-05 — Same-conversation MCP action status delivery
+
+- `api/agent_platform/mcp_actions.py`: Bounded authenticated owner receipt projection, encrypted conversation binding, no arguments or opaque state.
+- `api/agent_platform/first_party_chat.py`: Return separate MCP action updates alongside existing workflow polling and history restoration; optional failures do not break history.
+- `web/frontend/src/PersonalTemplate.jsx`: Render one status row per action in the exact originating conversation, replace stale state and never claim external effect verification.
+- `web/frontend/src/workspace-controller.js`: Reuse the existing guarded workflow polling lifecycle and conversation history; no separate timer or service.
+- `api/tests/test_mcp_actions.py`: Verify owner and conversation scope and exact projection fields.
+- `web/frontend/tests/native-routing.spec.js`: Exercise history and polling deduplication, cross-conversation filtering and terminal status replacement.
+
+No automatic inference restart, new sandbox, workflow dispatch, provider OAuth or new migration. CI pending.
+
 ## 2026-12-05 — Conversation-bound MCP action receipts
 
 - `api/agent_platform/mcp_actions.py`: Bind new action drafts to the authenticated originating conversation in the existing encrypted digest-protected payload. Read exact receipt state by owner, conversation, action and selected reviewed account/tool pair; no provider call or replay.
