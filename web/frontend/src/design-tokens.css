@@ -297,3 +297,27 @@ body:has(.v4-settings-shell){background:radial-gradient(ellipse at 16% 0%,color-
 #app-shell.dz-luminous-v4 .v4-composer-tasks:hover{background:var(--v4-fill);color:var(--v4-accent)}
 #app-shell.dz-luminous-v4 .v4-composer-tasks:focus-visible{outline:2px solid var(--v4-accent)}
 @media(max-width:750px){#app-shell.dz-luminous-v4 .composer-wrap .composer{padding:8px}#app-shell.dz-luminous-v4 .v4-composer-tasks{padding:5px;min-width:30px;justify-content:center}#app-shell.dz-luminous-v4 .v4-composer-tasks span{display:none}}
+
+
+/* Luminous right pane: native facts, bounded display tokens, responsive tabs. */
+#app-shell.dz-luminous-v4 .v4-context{padding:12px}
+#app-shell.dz-luminous-v4 .v4-context-tabs{display:flex;gap:3px;padding:3px;border:1px solid var(--v4-line);border-radius:11px;background:var(--v4-panel);min-width:0}
+#app-shell.dz-luminous-v4 .v4-context-tabs button{font-size:12px;line-height:1.2;padding:7px 8px;border-radius:8px;min-height:32px}
+#app-shell.dz-luminous-v4 .v4-context-tabs button[aria-pressed=true]{background:var(--v4-fill);color:var(--v4-accent);font-weight:650}
+#app-shell.dz-luminous-v4 .v4-context-intro{display:flex;align-items:flex-start;gap:10px;padding:20px 4px 12px}
+#app-shell.dz-luminous-v4 .v4-context-intro img{width:38px;height:38px;border:1px solid var(--v4-line);border-radius:11px;background:var(--v4-panel)}
+#app-shell.dz-luminous-v4 .v4-context-intro>div{min-width:0;flex:1}
+#app-shell.dz-luminous-v4 .v4-context-intro strong{display:block;font-size:14px}
+#app-shell.dz-luminous-v4 .v4-context-intro small{display:block;color:var(--v4-muted);font-size:11px;margin-top:3px}
+#app-shell.dz-luminous-v4 .v4-context-intro p{font-size:11px;margin:6px 0}
+#app-shell.dz-luminous-v4 .v4-context-section{border-top:1px solid var(--v4-line);padding:13px 0 8px}
+#app-shell.dz-luminous-v4 .v4-context-section h3{font-size:12px;margin:0 4px 8px;color:var(--v4-muted);font-weight:650}
+#app-shell.dz-luminous-v4 .v4-context-section .v4-context-link{display:flex;align-items:center;gap:7px;width:100%;padding:8px 6px;min-height:36px;font-size:12px;text-align:left;border-radius:9px}
+#app-shell.dz-luminous-v4 .v4-context-link>svg{flex:none;color:var(--v4-accent)}
+#app-shell.dz-luminous-v4 .v4-context-link>span:first-of-type{flex:1;min-width:0}
+#app-shell.dz-luminous-v4 .v4-context-link small{font-size:10px;color:var(--v4-muted)}
+#app-shell.dz-luminous-v4 .v4-context-link:hover{background:var(--v4-fill)}
+#app-shell.dz-luminous-v4 .v4-context-section p{margin:4px 6px 8px;font-size:11px;line-height:1.5}
+#app-shell.dz-luminous-v4 .v4-context-section .v4-context-title{font-size:13px;color:var(--v4-ink);font-weight:600}
+#app-shell.dz-luminous-v4 .v4-context-fact{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 6px;color:var(--v4-muted);font-size:12px}
+#app-shell.dz-luminous-v4 .v4-context-fact strong{color:var(--v4-ink)}
