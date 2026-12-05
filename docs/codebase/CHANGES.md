@@ -1,5 +1,35 @@
 # Codebase change records
 
+## 2026-12-05 — Explicit durable MCP connector grants
+
+- `api/agent_platform/mcp_durable_grants.py`: Review immutable native finite workflow plan and live reviewed scheduled-read accounts, bind exact selected read capability IDs and provider/account scope identity, approve once under the existing native workflow advisory lock, enforce active owner and expiry independently of browser session, revoke and stop. Refuse in-flight grants, changed scope/provider policy, expiry and fallback to the original session for a granted workflow.
+- `api/agent_platform/native_workflows.py`: Owner-scoped review/approval/revocation endpoints, grant status, wake/resume authorization and narrow connector catalog. Existing session-bound workflows unchanged. Hatchet still carries only goal ID.
+- `api/agent_platform/mcp_managed_catalog.py`: Enforce grant owner/account/tool scope and live provider/account policy before and after token refresh. No write authority granted.
+- `api/agent_platform/migrations/20261205_mcp_durable_grants.sql`: Add nullable grant metadata to existing personal workflow ledger; separate manual application to conversation DB.
+- `web/frontend/src/NativeGoals.jsx`: Review frozen plan, explicitly select read capabilities and expiry, approve or revoke within workflow details.
+- `api/tests/test_mcp_durable_grants.py`: Offline scope, expiry, owner, no fallback tests and isolated PostgreSQL advisory lock, concurrent approval and revocation checks.
+- `.github/workflows/dragonzpyder-api.yml`: Register offline and PostgreSQL grant tests.
+- `api/agent_platform/migrations/README.md`: Document distinct credential and conversation DB migration targets.
+- `api/agent_platform/MCP_HOST_ARCHITECTURE.md`: Document finite grant scope and remaining recurring/interaction support.
+
+Gated by `DRAGONZPYDER_MCP_DURABLE_GRANTS_ENABLED=1` and existing reviewed connection gates. Only unstarted finite workflows with selected connector accounts and no initial attachments, workspace handoff or computer use qualify. Explicitly selected exact tool IDs accept valid read arguments; no independent per-record argument restriction beyond the provider's permissions. Grants are immutable and limited to 1–720 hours; no automatic renewal. User revocation stops future execution; in-flight operations already dispatched cannot be undone. No recurring/event parent grants, unattended mutations, schema migration, activation, or live provider test performed. CI pending.
+
+## 2026-12-05 — Exact user-approved MCP actions
+
+- `api/agent_platform/mcp_actions.py`: Inert encrypted action drafts, exact payload/policy/schema/description digests, short expiry, owner limits, atomic one-shot claim, live authorization and broker dispatch. A timeout or interrupted invocation is uncertain, never automatically replayed.
+- `api/agent_platform/mcp_connections.py`: Separate modern provider action allowlist, required OAuth scopes rechecked before and after token refresh; existing read/scheduled grants cannot access write actions. Operly-specific authority unchanged.
+- `api/agent_platform/mcp_managed_catalog.py`: Interactive selected-account-only action discovery/description/draft tools using existing quotas; no model approval or dispatch tool, no unattended mutations.
+- `api/agent_platform/mcp_connection_http.py`: Authenticated owner-scoped review, CSRF-checked explicit approve/cancel, private no-store responses.
+- `api/agent_platform/harness.py`: Explicit action draft guidance, no inferred approval or mutation completion.
+- `api/agent_platform/migrations/20261205_mcp_action_approvals.sql`: Additive manual migration on dedicated OAuth credential database; no worker credential access.
+- `web/frontend/src/NativeMcpCenter.jsx`: Pending actions review with exact arguments, account and required scopes; approve once/reject, disable stale approval on ambiguous response.
+- `api/tests/test_mcp_actions.py`: Offline policy/digest/tool-boundary and isolated PostgreSQL concurrent claim, cancel and ambiguity tests.
+- `api/tests/test_mcp_connections.py`: Recheck exact live owner, scope, revocation and read/action separation.
+- `.github/workflows/mcp-connections.yml`: Run action tests both offline and against isolated PostgreSQL.
+- `api/agent_platform/MCP_HOST_ARCHITECTURE.md`: Document action gate and continuation milestones.
+
+This is an interactive one-shot action foundation only. Requires manual schema migration, modern SDK deployment and actual egress enforcement, reviewed provider policy, OAuth consent and the separate `DRAGONZPYDER_MCP_APPROVED_ACTIONS_ENABLED=1` gate. No production activation or provider registrations. No automatic approval, workflow continuation, indefinite grants, or verified business effect. Retention/cleanup and recovery reconciliation remain pending. Android approval UI and real-provider acceptance are not implemented by this increment.
+
 ## 2026-12-05 — Origin conversation delivery and interrupted request recovery
 
 - `api/agent_platform/workflow_conversation.py`: Project digest-verified owner/conversation-scoped workflow phase receipts using stable execution IDs; recover direct scheduling evidence without replay.

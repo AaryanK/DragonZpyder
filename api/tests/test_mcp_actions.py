@@ -1,0 +1,124 @@
+"""Exact action approval regression tests, with a real PostgreSQL claim fence."""
+import asyncio
+from contextlib import asynccontextmanager
+from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
+import os,sys
+from unittest.mock import AsyncMock
+
+import pytest
+from cryptography.fernet import Fernet
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from agent_platform import mcp_actions as actions, mcp_connections as connections
+from agent_platform import mcp_broker as broker
+
+
+def manifest(**extra):
+    return {"provider_id":"example","mcp_url":"https://example.com/mcp","issuer":"https://example.com",
+            "readonly_tools":["lookup"],"scheduled_tools":["lookup"],"requested_scopes":["read","write"],
+            "registration":"pre_registered","client_id":"test","sdk_mode":"sdk_auto",
+            "approval_tools":{"update":["write"]},**extra}
+
+
+def test_action_policy_independent_from_read_and_scheduled():
+    p=connections.ReviewedProvider.parse(manifest())
+    assert dict(p.approval_tools)=={"update":("write",)}
+    assert "update" not in p.readonly_tools and "update" not in p.scheduled_tools
+    for bad in (manifest(approval_tools={"lookup":["write"]}),manifest(approval_tools={"update":["admin"]}),
+                manifest(approval_tools={"update":[]}),manifest(sdk_mode="legacy_adapter"),
+                manifest(scheduled_tools=["update"])):
+        with pytest.raises(connections.ConnectionDenied):
+            connections.ReviewedProvider.parse(bad)
+
+
+def test_exact_payload_digest_binds_arguments_and_account():
+    a={"connection_id":"c1","arguments":{"to":"recipient","body":"hello"},"schema_sha256":"sha"}
+    assert actions.digest(a)==actions.digest(dict(reversed(list(a.items()))))
+    assert actions.digest(a)!=actions.digest({**a,"connection_id":"c2"})
+    assert actions.digest(a)!=actions.digest({**a,"arguments":{"to":"other","body":"hello"}})
+    with pytest.raises(connections.ConnectionDenied):
+        actions.canonical({"x":float("nan")})
+
+
+def test_action_gate_denies_without_all_requirements(monkeypatch):
+    monkeypatch.setattr(actions,"require_gate",lambda:None)
+    monkeypatch.setattr(actions,"sdk_auto_ready",lambda:True)
+    monkeypatch.delenv("DRAGONZPYDER_MCP_APPROVED_ACTIONS_ENABLED",raising=False)
+    with pytest.raises(connections.ConnectionDenied):
+        actions.require_action_gate()
+    monkeypatch.setenv("DRAGONZPYDER_MCP_APPROVED_ACTIONS_ENABLED","1")
+    actions.require_action_gate()
+    monkeypatch.setattr(actions,"sdk_auto_ready",lambda:False)
+    with pytest.raises(connections.ConnectionDenied):
+        actions.require_action_gate()
+
+
+def test_model_catalog_can_only_prepare(monkeypatch):
+    from agent_platform.mcp_managed_catalog import action_catalog_tools
+    monkeypatch.setattr(actions,"action_enabled",lambda:True)
+    cat=SimpleNamespace(scheduled=False)
+    bound=action_catalog_tools(cat,[("c1","update")])
+    assert {x.name for x in bound}=={"discover_mcp_actions","describe_mcp_action","prepare_mcp_action"}
+    cat.scheduled=True
+    assert action_catalog_tools(cat,[("c1","update")])==[]
+
+
+@pytest.mark.skipif(not os.getenv("MCP_TEST_DATABASE_URL"),reason="requires isolated MCP PostgreSQL CI")
+def test_postgres_exact_approval_and_no_duplicate_dispatch(monkeypatch):
+    import asyncpg
+    monkeypatch.setattr(actions,"require_action_gate",lambda:None)
+    p=connections.ReviewedProvider.parse(manifest())
+    schema={"type":"object","properties":{"value":{"type":"integer"}},"required":["value"],"additionalProperties":False}
+    alias="c"+"a"*30
+    tool=SimpleNamespace(name=broker.tool_alias(alias,"update"),args_schema=schema,description="Reviewed update")
+    tool.ainvoke=AsyncMock(return_value={"content":[{"type":"text","text":"ok"}]})
+    grant=broker.McpGrant(alias,p.mcp_url,frozenset({"example.com"}),{"Authorization":"Bearer sample"},frozenset({"update"}),"sdk_auto")
+    policy=actions.policy_identity(p,"update")
+    resolve=AsyncMock(return_value=({"label":"Example account"},policy,grant,tool))
+    monkeypatch.setattr(actions,"resolve",resolve)
+    async def exercise():
+        pool=await asyncpg.create_pool(os.environ["MCP_TEST_DATABASE_URL"],min_size=1,max_size=4)
+        try:
+            async with pool.acquire() as db:
+                await db.execute((Path(__file__).resolve().parents[1]/"agent_platform/migrations/20261205_mcp_action_approvals.sql").read_text())
+            manager=SimpleNamespace(pool=pool,cipher=connections.CredentialCipher(Fernet.generate_key().decode()))
+            owner=str(uuid4())
+            async def prepare():
+                return await actions.prepare(manager,owner=owner,alias=alias,capability="update",arguments={"value":42})
+            async def approve(draft,**overrides):
+                args={"owner":owner,"aid":__import__("uuid").UUID(draft["action_id"]),
+                      "approval_digest":draft["approval_digest"],"authorize":AsyncMock()}
+                args.update(overrides)
+                return await actions.approve(manager,**args)
+            draft=await prepare()
+            assert draft["state"]=="pending"
+            assert tool.ainvoke.await_count==0
+            with pytest.raises(connections.ConnectionDenied):
+                await approve(draft,owner="other")
+            with pytest.raises(connections.ConnectionDenied):
+                await approve(draft,approval_digest="0"*64)
+            results=await asyncio.gather(approve(draft),approve(draft),return_exceptions=True)
+            assert sum(isinstance(r,dict) and r["state"]=="completed" for r in results)==1
+            assert sum(isinstance(r,connections.ConnectionDenied) for r in results)==1
+            assert tool.ainvoke.await_count==1
+            changed=await prepare()
+            tool.description="Changed action"
+            assert (await approve(changed))["state"]=="rejected"
+            assert tool.ainvoke.await_count==1
+            tool.description="Reviewed update"
+            unknown=await prepare()
+            tool.ainvoke.side_effect=TimeoutError()
+            assert (await approve(unknown))["state"]=="uncertain"
+            with pytest.raises(connections.ConnectionDenied):
+                await approve(unknown)
+            assert tool.ainvoke.await_count==2
+            cancelled=await prepare()
+            assert (await actions.cancel(manager,owner,__import__("uuid").UUID(cancelled["action_id"])))["state"]=="cancelled"
+            with pytest.raises(connections.ConnectionDenied):
+                await approve(cancelled)
+            assert len(await actions.list_pending(manager,owner))==4
+            assert await actions.list_pending(manager,"other")==[]
+        finally:
+            await pool.close()
+    asyncio.run(exercise())
