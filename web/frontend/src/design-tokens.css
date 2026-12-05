@@ -97,3 +97,18 @@ html[data-workspace-theme="light"]{--dz-shell-bg:#f7f5f2;--dz-shell-surface:#fff
 .dz-running-chat-link[data-finished="true"] .dz-running-chat-dot{background:var(--dz-shell-muted)}
 .dz-recovery-dot{width:8px;height:8px;border-radius:50%;background:#d86c64;flex:none}
 .dz-conversation-running-dot{display:inline-block;margin-inline-start:6px;vertical-align:middle}
+
+/* Static slide fidelity is independent of the user's chat theme. */
+.dz-presentation-viewer{min-width:0;max-width:100%;border:1px solid var(--dz-shell-line);border-radius:12px;background:var(--dz-shell-surface);overflow:hidden}
+.dz-presentation-toolbar,.dz-presentation-footer{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px;flex-wrap:wrap}
+.dz-presentation-toolbar>div:first-child{display:grid;gap:4px;min-width:0}
+.dz-presentation-toolbar small,.dz-presentation-footer small{font-size:11px;color:var(--dz-shell-muted)}
+.dz-presentation-actions{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.dz-presentation-actions :is(button,select),.dz-presentation-footer button{font:inherit;font-size:12px;min-height:36px;padding:6px 10px;border-radius:8px;background:var(--dz-shell-raised);border:1px solid var(--dz-shell-line);color:var(--dz-shell-text)}
+.dz-presentation-actions button:disabled{opacity:.45;cursor:default}
+.dz-presentation-stage{position:relative;background:#fff;margin:0 12px;border:1px solid var(--dz-shell-line);overflow:hidden;min-width:0}
+.dz-presentation-stage iframe{display:block;position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff}
+.dz-presentation-loading{position:absolute;inset:0;display:grid;place-items:center;background:#ffffffd9;color:#343434;font-size:13px}
+.dz-presentation-viewer:fullscreen{display:flex;flex-direction:column;justify-content:center;padding:12px;box-sizing:border-box;width:100%;height:100%;border:0;border-radius:0;background:var(--dz-shell-bg)}
+.dz-presentation-viewer:fullscreen .dz-presentation-stage{width:min(calc(100vw - 48px),calc((100dvh - 160px)*var(--dz-presentation-ratio,1.7778)));max-height:calc(100dvh - 160px);margin:auto;flex:none}
+@media(max-width:500px){.dz-presentation-toolbar,.dz-presentation-footer{padding:8px}.dz-presentation-stage{margin:0 8px}.dz-presentation-actions :is(button,select){min-height:40px}}

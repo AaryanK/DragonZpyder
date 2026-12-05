@@ -18,7 +18,8 @@
     "marked": "^15.0.12",
     "dompurify": "^3.2.6",
     "highlight.js": "^11.11.1",
-    "pdfjs-dist": "6.5.438"
+    "pdfjs-dist": "6.5.438",
+    "@aiden0z/pptx-renderer": "1.4.0"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^5.0.0",
