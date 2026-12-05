@@ -73,7 +73,7 @@ def expression_envelope(expression):
     # This is an input/cost envelope, not a cron parser or a scheduler.
     # Hatchet performs semantic cron validation and calculates all due times.
     fields = expression.strip().split()
-    if len(fields) != 5 or not re.fullmatch(r"[0-9*/,-]+(?: [0-9*/,-]+){4}", " ".join(fields)):
+    if len(expression)>128 or len(fields) != 5 or not re.fullmatch(r"[0-9*/,-]+(?: [0-9*/,-]+){4}", " ".join(fields)):
         raise ValueError("Use a five-field numeric UTC cron expression")
     return " ".join(fields)
 
