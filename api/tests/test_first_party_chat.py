@@ -110,8 +110,11 @@ def test_history_filters_internal_messages_and_restores_owner_outputs(monkeypatc
     from agent_platform import runtime
     cid,aid=uuid4(),uuid4()
     class DB:
-        async def fetch(self,query,owner,conversation):
+        async def fetch(self,query,owner,conversation,*bounds):
             assert owner=="owner-a" and conversation==cid
+            if "dz_native_workflow_phases" in query:
+                assert bounds == (100,)
+                return []
             if "AS source_hashes" in query:
                 return []
             assert "a.owner_id=r.owner_id" in query and "a.storage_state='ready'" in query
@@ -136,6 +139,7 @@ def test_history_filters_internal_messages_and_restores_owner_outputs(monkeypatc
     assert result["messages"]==[{"role":"user","content":"Create report"},{"role":"assistant","content":"Report created."}]
     assert result["artifacts_available"] is True
     assert result["artifacts"][0]["id"]==str(aid)
+    assert result["workflow_results"] == []
 
 
 def test_source_evidence_history_requires_unique_answer_and_receipt():

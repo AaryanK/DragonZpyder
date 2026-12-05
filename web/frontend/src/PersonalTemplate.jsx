@@ -191,7 +191,7 @@ export function PersonalTemplate() {
   React.useEffect(()=>{if(state.authError)document.getElementById("retry-session")?.focus();},[state.authError]);
   const avatar=state.profile?.avatarAvailable===true&&!avatarFailed;
   const busy=state.sending||state.meshBusy;
-  const canSubmit=!state.runLimitReached&&!state.recoveryLocked;
+  const canSubmit=!state.runLimitReached;
   const unavailable=state.firstParty&&state.session?.nativeChatEnabled===false;
   const voiceAvailable=Boolean(state.session)&&(!state.firstParty||state.session.voiceEnabled===true)&&!state.archiveSelected;
   const ledger=Boolean(state.firstParty&&state.session&&state.nativeCapabilities.request_ledger_enabled===true&&state.lastRequestId);
@@ -275,7 +275,7 @@ export function PersonalTemplate() {
       </main>
       <button type="button" id="dz-jump-latest" className="dz-jump-latest" aria-label="Jump to latest message" onClick={()=>state.jumpLatest?.()} hidden={!state.showJumpLatest}><span aria-hidden="true">↓</span> Latest messages</button>
       <footer className="composer-wrap">
-        {state.activeRunCount>0&&!state.sending&&<p className="dz-background-run-note" role="status">{state.activeRunCount} other {state.activeRunCount===1?"conversation is":"conversations are"} running. {state.runLimitReached?"Concurrent request limit reached.":"You can start an independent request here."}</p>}{state.recoveryLocked&&<p className="dz-background-run-note" role="status">Check the unresolved request before sending again.</p>}
+        {state.activeRunCount>0&&!state.sending&&<p className="dz-background-run-note" role="status">{state.activeRunCount} other {state.activeRunCount===1?"conversation is":"conversations are"} running. {state.runLimitReached?"Concurrent request limit reached.":"You can start an independent request here."}</p>}{state.recoveryLocked&&<p className="dz-background-run-note" role="status">A previous request is unresolved. You can continue chatting; do not repeat that action until its outcome is known.</p>}
         <div id="dz-runtime-notice" role="status" className="dz-runtime-notice" hidden={state.session?.nativeChatEnabled!==false}>Chat is currently unavailable. You are signed in; you can edit your draft, but sending is disabled.</div>
         <span id="dictation-feedback" className="dictation-feedback" role="status" aria-live="polite" hidden></span>
         <form className="composer unified-composer" id="composer" aria-label="Chat message composer" onSubmit={e=>{e.preventDefault();state.submitDraft?.();}}>
@@ -426,6 +426,22 @@ export function setTranscriptVisibility(visible){publishTranscript({visible});}
 export function setTranscriptMesh(mesh){publishTranscript({mesh});}
 export function setTranscriptFiles(files){publishTranscript({files:Array.isArray(files)?files.filter(validArtifact).slice(0,100):[]});}
 export function setTranscriptNotice(notice){publishTranscript({notice:String(notice||"")});}
+export function appendWorkflowResults(receipts,conversationId){
+  if(!Array.isArray(receipts))return 0;
+  const seen=new Set(transcript.rows.map(row=>row.workflowResultId).filter(Boolean));
+  let count=0;
+  for(const item of receipts){
+    if(item?.conversation_id!==conversationId||typeof item.id!=="string"||!/^workflow-result:[0-9a-f-]{36}:\d+$/i.test(item.id)||seen.has(item.id)||typeof item.content!=="string"||!item.content.trim())continue;
+    seen.add(item.id);
+    const time=typeof item.created_at==="string"?new Date(item.created_at):null;
+    const stamp=time&&Number.isFinite(time.getTime())?time.toLocaleString():"";
+    addTranscriptRow("assistant",item.content,{workflowResultId:item.id,
+      meta:"Background workflow"+(item.objective?" · "+String(item.objective).slice(0,100):"")+(stamp?" · "+stamp:""),
+      artifacts:Array.isArray(item.artifacts)?item.artifacts.filter(validArtifact):[],restoring:true});
+    count++;
+  }
+  return count;
+}
 export function addTranscriptRow(role,content,options={}){
   const id=++transcriptSequence;
   publishTranscript({visible:true,rows:[...transcript.rows,{id,role,content:String(content||""),...options}]});
