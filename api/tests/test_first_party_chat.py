@@ -150,3 +150,18 @@ def test_source_evidence_history_requires_unique_answer_and_receipt():
     native._attach_history_source_evidence(rows,evidence)
     assert rows[0]["source_hashes"] == source
     assert all("source_hashes" not in row for row in rows[1:])
+
+
+def test_widget_receipt_identity_requires_unique_exact_history_match():
+    unique, duplicate, ambiguous = uuid4(), uuid4(), uuid4()
+    rows = [{"role":"assistant","content":"unique"},{"role":"assistant","content":"repeat"},
+            {"role":"assistant","content":"repeat"},{"role":"assistant","content":"ambiguous"},
+            {"role":"user","content":"unique"},{"role":"assistant","content":"bad id"}]
+    receipts = [{"message":"unique","request_id":unique,"source_hashes":None},
+                {"message":"repeat","request_id":duplicate,"source_hashes":None},
+                {"message":"ambiguous","request_id":ambiguous,"source_hashes":None},
+                {"message":"ambiguous","request_id":uuid4(),"source_hashes":None},
+                {"message":"bad id","request_id":"not a uuid","source_hashes":None}]
+    native._attach_history_source_evidence(rows,receipts)
+    assert rows[0]["widget_request_id"] == str(unique)
+    assert all("widget_request_id" not in row for row in rows[1:])
