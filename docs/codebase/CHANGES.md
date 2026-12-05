@@ -1,5 +1,17 @@
 # Codebase change records
 
+## 2026-12-04 — Visual PowerPoint preview candidate
+
+- `web/frontend/src/VisualPresentationPreview.jsx`: lazy-load a pinned dedicated PPTX renderer inside an opaque offline sandboxed iframe, render the slide geometry/background/text/graphics/chart content, expose page navigation and fullscreen, and retain an explicit text fallback.
+- `web/frontend/src/BinaryArtifactPreview.jsx`: preflight ZIP entries with bounded streaming expansion, CRC, size, macro and XML checks before visual rendering; keep other document formats and text fallback unchanged.
+- `web/frontend/src/NativeMcpCenter.jsx`: default to actual visual PowerPoint readback in Library even when structured editor source exists, while retaining edit and revision actions.
+- `web/frontend/package.json`: pin Apache-2.0 @aiden0z/pptx-renderer 1.4.0, using its packaged standalone browser module, not a CDN or remote viewer.
+- `web/frontend/src/design-tokens.css`: add a dedicated theme-independent slide stage, navigation, loading and fullscreen layout.
+- `web/frontend/tests/native-routing.spec.js`: create synthetic slide binary fixtures and assert original positioned colored geometry, page navigation and opaque sandbox attributes; no user documents committed.
+
+Static preview is not Microsoft PowerPoint itself; fonts, advanced effects, animation, embedded multimedia and unsupported shapes can differ. No external conversion, network access, macros or server-side parsing. Dependency install and integrated visual/security regression remain CI gates. User-provided presentation is not stored in source control.
+
+
 ## 2026-12-04 — Android account-isolation regression correction
 
 - `android/app/src/androidTest/java/xyz/dragonzpyder/android/AccountIsolationTest.java`: align the reset assertion with the existing neutral `?` profile placeholder (already present on develop); additionally verify removal of prior name, profile binding, bitmap and selected connections. No authentication or account reset behavior weakened.

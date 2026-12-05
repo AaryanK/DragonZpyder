@@ -1,4 +1,5 @@
-import React,{useEffect,useRef,useState} from "react";
+import React,{useEffect,useRef,useState,lazy,Suspense} from "react";
+const VisualPresentationPreview=lazy(()=>import("./VisualPresentationPreview.jsx"));
 
 // Only browser-local, bounded read-only previews. Never mount document HTML,
 // enable PDF scripting or evaluate Office formula or macro contents.
@@ -36,10 +37,10 @@ function zipDirectory(bytes){
   }
   if(offset!==end)throw Error("Invalid archive directory.");
   const crc32=bytes=>{let crc=0xffffffff;for(const v of bytes){crc^=v;for(let k=0;k<8;k++)crc=(crc>>>1)^((crc&1)?0xedb88320:0);}return (crc^0xffffffff)>>>0;};
-  return {entries,async xml(name){
+  async function read(name,maxEntry=MAX_ENTRY,maxTotal=MAX_EXPANDED){
     const entry=entries.get(name);
     if(!entry)throw Error("Required document component is missing.");
-    if(entry.length>MAX_ENTRY||expanded+entry.length>MAX_EXPANDED||entry.flags&1||![0,8].includes(entry.method))throw Error("Document component exceeds safe preview bounds.");
+    if(entry.length>maxEntry||expanded+entry.length>maxTotal||entry.flags&1||![0,8].includes(entry.method))throw Error("Document component exceeds safe preview bounds.");
     expanded+=entry.length;
     const data=bytes.subarray(entry.dataStart,entry.dataStart+entry.compressed);
     let output;
@@ -54,12 +55,53 @@ function zipDirectory(bytes){
       }if(written!==entry.length)throw Error("Archive size mismatch.");}finally{reader.releaseLock();}
     }
     if(output.length!==entry.length||crc32(output)!==entry.crc)throw Error("Archive entry integrity mismatch.");
-    const xml=decoder.decode(output);
+    return output;
+  }
+  return {entries,read,async xml(name){
+    const xml=decoder.decode(await read(name));
     if(/<!DOCTYPE|<!ENTITY/i.test(xml))throw Error("External document definitions are not allowed.");
     const doc=new DOMParser().parseFromString(xml,"application/xml");
     if(doc.querySelector("parsererror"))throw Error("Invalid document XML.");
     return doc;
   }};
+}
+
+// Verify every archive entry with streaming expansion bounds before passing
+// bytes to the separate visual engine. No untrusted document DOM is mounted
+// in the authenticated application. No external Office conversion service.
+async function preflightPresentation(bytes,signal){
+  const zip=zipDirectory(bytes),limit=64*1024*1024;
+  let total=0,media=0;
+  for(const entry of zip.entries.values()){
+    if(signal.aborted)throw Error("Preview closed.");
+    total+=entry.length;
+    if(entry.name.startsWith("ppt/media/"))media+=entry.length;
+    if(total>limit||media>48*1024*1024||entry.length>16*1024*1024)throw Error("Presentation exceeds preview resource bounds.");
+    const output=await zip.read(entry.name,16*1024*1024,limit);
+    if(/\.(xml|rels)$/i.test(entry.name)){
+      const xml=decoder.decode(output);
+      if(/<!DOCTYPE|<!ENTITY/i.test(xml))throw Error("External document definitions are not supported.");
+    }
+    if(/(^|\/)vbaProject\.bin$/i.test(entry.name))throw Error("Macro-enabled presentations are not supported.");
+  }
+  const pres=await zipDirectory(bytes).xml("ppt/presentation.xml");
+  const size=node(pres,"sldSz"),w=Number(size?.getAttribute("cx")),h=Number(size?.getAttribute("cy"));
+  if(!Number.isSafeInteger(w)||!Number.isSafeInteger(h)||w<914400||h<914400||w>47625000||h>47625000||w/h<.25||w/h>4)throw Error("Slide dimensions exceed preview bounds.");
+  const count=nodes(pres,"sldId").length;
+  if(count<1||count>200)throw Error("Presentation preview supports up to 200 slides.");
+  return w/h;
+}
+function PresentationPreview({bytes}){
+  const [aspect,setAspect]=useState(null),[error,setError]=useState(""),[textView,setTextView]=useState(false);
+  useEffect(()=>{
+    const c=new AbortController();setAspect(null);setError("");setTextView(false);
+    preflightPresentation(bytes,c.signal).then(a=>{if(!c.signal.aborted)setAspect(a);}).catch(e=>{if(!c.signal.aborted)setError(e.message||"Presentation could not be validated.");});
+    return()=>c.abort();
+  },[bytes]);
+  if(textView)return <><div className="dz-center-row-actions"><button type="button" onClick={()=>setTextView(false)}>Visual view</button></div><OfficePreview bytes={bytes} kind="pptx"/></>;
+  if(error)return <><p role="alert">{error}</p><button type="button" onClick={()=>setTextView(true)}>Open text fallback</button></>;
+  if(!aspect)return <p role="status">Validating presentation…</p>;
+  return <Suspense fallback={<p role="status">Loading slide renderer…</p>}><VisualPresentationPreview bytes={bytes} aspect={aspect} onFallback={()=>setTextView(true)}/></Suspense>;
 }
 
 function relationships(doc,base,allowed){
@@ -198,5 +240,5 @@ function PdfPreview({bytes}){
 }
 
 export function BinaryArtifactPreview({bytes,kind}){
-  return kind==="pdf"?<PdfPreview bytes={bytes}/>:<OfficePreview bytes={bytes} kind={kind}/>;
+  return kind==="pdf"?<PdfPreview bytes={bytes}/>:kind==="pptx"?<PresentationPreview bytes={bytes}/>:<OfficePreview bytes={bytes} kind={kind}/>;
 }

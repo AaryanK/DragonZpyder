@@ -755,3 +755,35 @@ test("two independent native chats can execute concurrently with isolated result
     await expect(page.getByText("Answer B",{exact:true})).toHaveCount(0);
   }finally{releases[a]();releases[b]();}
 });
+
+test("PowerPoint preview renders real layout in an opaque offline slide frame",async({page})=>{
+  const id="00000000-0000-4000-8000-000000000190";
+  const a="http://schemas.openxmlformats.org/drawingml/2006/main",p="http://schemas.openxmlformats.org/presentationml/2006/main",r="http://schemas.openxmlformats.org/officeDocument/2006/relationships",pkg="http://schemas.openxmlformats.org/package/2006/relationships";
+  const pres='<p:presentation xmlns:p="'+p+'" xmlns:r="'+r+'"><p:sldIdLst><p:sldId id="256" r:id="rId1"/><p:sldId id="257" r:id="rId2"/></p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/></p:presentation>';
+  const rels='<Relationships xmlns="'+pkg+'"><Relationship Id="rId1" Type="'+r+'/slide" Target="slides/slide1.xml"/><Relationship Id="rId2" Type="'+r+'/slide" Target="slides/slide2.xml"/></Relationships>';
+  const slide=(word,color)=>'<p:sld xmlns:a="'+a+'" xmlns:p="'+p+'" xmlns:r="'+r+'"><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:effectLst/></p:bgPr></p:bg><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:sp><p:nvSpPr><p:cNvPr id="2" name="Colored rectangle"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="914400" y="914400"/><a:ext cx="4572000" cy="2286000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="'+color+'"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr sz="2800" b="1"><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:rPr><a:t>'+word+'</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>';
+  const deck=storedPreviewZip({"[Content_Types].xml":'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/></Types>','ppt/presentation.xml':pres,'ppt/_rels/presentation.xml.rels':rels,'ppt/slides/slide1.xml':slide("Visual First","166B72"),'ppt/slides/slide2.xml':slide("Visual Second","17354A")});
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{artifacts_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Slide test"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/files",r=>r.fulfill({json:{files:[{id,filename:"visual.pptx",size:deck.length,direction:"generated"}]}}));
+  await page.route("**/dz/v2/personal/files/"+id,r=>r.fulfill({contentType:"application/octet-stream",body:deck}));
+  await page.goto("/app");
+  await page.locator(".sidebar").getByRole("button",{name:"Library"}).click();
+  await page.getByRole("dialog",{name:"DragonZpyder file library"}).getByRole("button",{name:"Preview",exact:true}).click();
+  const viewer=page.getByRole("region",{name:"Visual PowerPoint preview"});
+  await expect(viewer.getByText("2 slides · Original layout")).toBeVisible({timeout:35000});
+  const frame=viewer.locator("iframe");
+  await expect(frame).toHaveAttribute("sandbox","allow-scripts");
+  const slideFrame=viewer.frameLocator("iframe");
+  await expect(slideFrame.getByText("Visual First",{exact:true})).toBeVisible();
+  await expect.poll(async()=>slideFrame.locator("#slide").evaluate(el=>Array.from(el.querySelectorAll("*")).some(n=>getComputedStyle(n).backgroundColor==="rgb(22, 107, 114)"||getComputedStyle(n).fill==="rgb(22, 107, 114)"))).toBe(true);
+  await viewer.getByRole("button",{name:"Next slide"}).click();
+  await expect(slideFrame.getByText("Visual Second",{exact:true})).toBeVisible();
+  await expect(viewer.getByRole("combobox",{name:"Slide"})).toHaveValue("1");
+  await viewer.getByRole("button",{name:"Text view"}).click();
+  await expect(page.getByText("Slide text from the actual file; visual layout and media are not rendered.")).toBeVisible();
+});

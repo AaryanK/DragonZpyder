@@ -601,6 +601,7 @@ React source, UI components, runtime context, markdown and voice renderer.
 | [`HomeTemplate.jsx`](../../web/frontend/src/HomeTemplate.jsx) | Navigation hint: HomeTemplate; source behavior not independently reviewed. | Indexed |
 | [`NativeMcpCenter.jsx`](../../web/frontend/src/NativeMcpCenter.jsx) | React first-party OAuth MCP connection UI; CSRF-protected requests and opaque selected aliases, never bearer credentials. | Reviewed |
 | [`BinaryArtifactPreview.jsx`](../../web/frontend/src/BinaryArtifactPreview.jsx) | Bounded browser-local binary artifact readback and read-only Office, PDF and ZIP views. | Reviewed source; pending integrated validation |
+| [`VisualPresentationPreview.jsx`](../../web/frontend/src/VisualPresentationPreview.jsx) | Sandboxed browser-native static PowerPoint slide renderer with navigation and explicit fallback. | Source candidate; visual validation pending |
 | [`PersonalTemplate.jsx`](../../web/frontend/src/PersonalTemplate.jsx) | React Personal workspace and composer; hides ordinary manual tool prerequisites only on advertised automatic-tool support. | Reviewed source; pending integrated validation |
 | [`VoiceOrb.jsx`](../../web/frontend/src/VoiceOrb.jsx) | React-owned voice interface/lifecycle and artwork renderer integration; visual canvas does not request microphone itself. | Reviewed |
 | [`WorkspaceCenter.jsx`](../../web/frontend/src/WorkspaceCenter.jsx) | React account-scoped workspace center and same-origin API requests; includes native MCP UI. | Reviewed |
