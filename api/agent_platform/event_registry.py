@@ -15,6 +15,7 @@ class EventSpec:
     fields: dict[str, str]
 
 EVENTS = {
+    "mcp.resource.changed": EventSpec("mcp","An explicitly watched MCP resource changed between successful observations",{"watch_id":"string","revision":"integer"}),
     "external.webhook.received": EventSpec("external","A registered authenticated external source delivered a new signal",{"source_id":"string","event_name":"string"}),
     "library.file.uploaded": EventSpec("library","A new authenticated Library upload is ready",{"content_type":"string","size":"integer","pdf_header":"boolean"}),
     "library.file.generated": EventSpec("library","A generated artifact passed publication integrity checks",{"content_type":"string","size":"integer"}),
@@ -48,7 +49,7 @@ def describe(event_type):
 
 def discover(query=""):
     terms=query.lower().split()[:8]
-    return [describe(k) for k,s in EVENTS.items() if k!="external.webhook.received" and (not terms or any(t in (k+" "+s.description).lower() for t in terms))]
+    return [describe(k) for k,s in EVENTS.items() if k not in ("external.webhook.received","mcp.resource.changed") and (not terms or any(t in (k+" "+s.description).lower() for t in terms))]
 
 def validate_data(event_type,data):
     spec=EVENTS.get(event_type)
