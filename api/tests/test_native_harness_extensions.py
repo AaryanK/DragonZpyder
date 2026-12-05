@@ -1081,6 +1081,8 @@ def test_rich_ui_component_selection_guidance_only_native_text(monkeypatch):
     assert "account-wide approval records" in prompt
     assert "Never put action IDs" in prompt
     assert "cannot invent approval requests" in prompt
+    assert "execution_records" in prompt
+    assert "All interactive, source-backed and action components wait for the final response" in prompt
     for source in ("workflows", "files", "projects", "computer", "connections"):
         assert "\"" + source + "\"" in prompt
     voice = harness.build_frontier_agent(model, MemorySaver(), interaction_modality="voice")
