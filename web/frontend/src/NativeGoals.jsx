@@ -34,6 +34,63 @@ async function requestWorkflow(id=null,signal,action=false){
   if(!res.ok)throw Error(stop?"Cancellation was not confirmed.":resume?"Resume was not confirmed. Check the recorded state.":"Native workflow status is unavailable.");
   return res.json();
 }
+async function connectorGrantRequest(goal,method="GET",body){
+  if(!validId(goal)||!["GET","POST","DELETE"].includes(method))throw Error("Invalid workflow grant request.");
+  const headers={Accept:"application/json"};
+  if(method!=="GET"){
+    const cookie=document.cookie.split(";").map(s=>s.trim()).find(s=>s.startsWith("__Host-dz_csrf="));
+    if(!cookie)throw Error("Secure session missing. Sign in again.");
+    headers["X-DZ-CSRF"]=decodeURIComponent(cookie.slice("__Host-dz_csrf=".length));
+    headers["Content-Type"]="application/json";
+  }
+  const res=await fetch("/dz/v2/personal/workflows/"+encodeURIComponent(goal)+"/connector-grant",{
+    method,headers,credentials:"same-origin",cache:"no-store",redirect:"error",
+    ...(body===undefined?{}:{body:JSON.stringify(body)})});
+  const data=await res.json().catch(()=>null);
+  if(!res.ok||!data||data.goal_id!==goal)throw Error(typeof data?.detail==="string"?data.detail:"Workflow connector grant request was not confirmed.");
+  return data;
+}
+function ConnectorGrantPanel({detail,onChange}){
+  const goal=detail.goal_id;
+  const [review,setReview]=useState(null),[selected,setSelected]=useState({}),[hours,setHours]=useState("24"),
+    [busy,setBusy]=useState(false),[error,setError]=useState("");
+  const lock=useRef(false);
+  const run=async work=>{if(lock.current)return;lock.current=true;setBusy(true);setError("");
+    try{await work();}catch(e){setError(e.message);}finally{lock.current=false;setBusy(false);}};
+  const load=()=>run(async()=>{const p=await connectorGrantRequest(goal);
+    if(!Array.isArray(p.accounts)||!p.accounts.length||!p.plan||!p.review_digest)throw Error("Invalid grant review.");
+    setReview(p);setSelected({});});
+  const toggle=(account,name,checked)=>setSelected(old=>({...old,[account]:checked?
+    [...new Set([...(old[account]||[]),name])]:(old[account]||[]).filter(x=>x!==name)}));
+  const approve=()=>run(async()=>{
+    const expiry=Number(hours),selections=review.accounts.map(a=>({connection_id:a.connection_id,tool_names:selected[a.connection_id]||[]}));
+    if(!Number.isInteger(expiry)||expiry<1||expiry>720||selections.some(s=>!s.tool_names.length))throw Error("Choose at least one exact read per account and an expiry from 1 to 720 hours.");
+    if(!window.confirm("Allow this exact finite workflow to access these selected read tools without an open browser session until its expiry?"))return;
+    await connectorGrantRequest(goal,"POST",{review_digest:review.review_digest,expiry_hours:expiry,selections});
+    setReview(null);await onChange();
+  });
+  const revoke=()=>run(async()=>{
+    if(!window.confirm("Revoke access and stop this workflow? Completed operations cannot be undone."))return;
+    await connectorGrantRequest(goal,"DELETE");setReview(null);await onChange();
+  });
+  const grant=detail.connector_grant;
+  if(!grant&&!detail.connector_grant_available)return null;
+  return <section className="dz-center-stack" aria-label="Unattended connector permissions">
+    <h4>Connector permissions</h4>
+    {error&&<p role="alert">{error}</p>}
+    {grant?<><p>Grant: {grant.state} · expires {stamp(grant.expires_at)}</p>
+      {grant.accounts.map(a=><div key={a.connection_id}><strong>{a.label||a.connection_id}</strong><p>{a.tool_names.join(", ")}</p></div>)}
+      {["active","inflight"].includes(detail.state)&&grant.state!=="revoked"&&<button disabled={busy} type="button" onClick={()=>void revoke()}>Revoke and stop workflow</button>}</>:
+      <><p>By default, a workflow needs its original live session. You may separately grant this unstarted workflow selected read capabilities. No external writes or initial file access.</p>
+      {!review&&<button type="button" disabled={busy} onClick={()=>void load()}>Review unattended connector access</button>}
+      {review&&<><p>Review the full frozen workflow plan and select the exact allowed read tools. A selected tool can receive any valid read arguments within the provider's authorized scopes.</p>
+        <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{JSON.stringify(review.plan,null,2).replace(/[\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f]/g,ch=>"\\u"+ch.charCodeAt(0).toString(16).padStart(4,"0"))}</pre>
+        {review.accounts.map(a=><fieldset disabled={busy} key={a.connection_id}><legend>{a.label||a.provider_id} · {a.connection_id}</legend>
+          <p>OAuth scopes: {a.granted_scopes.join(", ")}</p>{a.tool_names.map(name=><label key={name}><input type="checkbox" checked={(selected[a.connection_id]||[]).includes(name)} onChange={e=>toggle(a.connection_id,name,e.target.checked)}/> {name}</label>)}</fieldset>)}
+        <label>Expires after (hours)<input type="number" min="1" max="720" step="1" value={hours} onChange={e=>setHours(e.target.value)}/></label>
+        <div className="dz-center-row-actions"><button type="button" disabled={busy} onClick={()=>void approve()}>Approve exact workflow access</button><button type="button" disabled={busy} onClick={()=>setReview(null)}>Cancel review</button></div></>}</>}
+  </section>;
+}
 function NativeWorkflowActivity({dashboard=false,filter="All",query=""}={}){
   const [items,setItems]=useState([]),[error,setError]=useState(""),[loading,setLoading]=useState(true),[detail,setDetail]=useState(null),[selected,setSelected]=useState(null),[stopTarget,setStopTarget]=useState(null),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
   const list=useRef(null),lookup=useRef(null),mounted=useRef(true),detailPanel=useRef(null),stopPanel=useRef(null);
@@ -85,7 +142,7 @@ function NativeWorkflowActivity({dashboard=false,filter="All",query=""}={}){
     {dashboard&&items.length>0&&!shown.length&&<p>No matching workflows.</p>}
     {shown.length>0&&<div className={"dz-center-list"+(dashboard?" v4-product-grid":"")}>{shown.map(x=><article className="dz-center-row dz-workflow-row" data-state={x.state} key={x.goal_id}><span className="dz-center-provider"><UiIcon name="tasks"/></span><div className="dz-center-row-body"><strong>{activityTitle(x,"workflow")}</strong><small>{stateName(x)} · Updated {stamp(x.updated_at)}</small>{x.scheduled_wake_at&&<small>Recorded scheduler target: {stamp(x.scheduled_wake_at)}</small>}{Number.isInteger(x.completed_phases)&&Number.isInteger(x.total_phases)&&x.total_phases>0&&x.completed_phases>=0&&x.completed_phases<=x.total_phases&&<><progress aria-label="Completed workflow phases" value={x.completed_phases} max={x.total_phases}/><small>{x.completed_phases} of {x.total_phases} phases recorded</small></>}{x.blocked_reason&&<p>{label(x.blocked_reason)}</p>}</div><div className="dz-center-row-actions"><button type="button" aria-expanded={selected===x.goal_id} onClick={()=>void inspect(x.goal_id)}>Workflow details</button>{["active","inflight"].includes(x.state)&&!x.cancel_requested&&<button type="button" disabled={busy} onClick={()=>void resumeWorkflow(x.goal_id)}>Request resume</button>}{["active","inflight","preparing"].includes(x.state)&&!x.cancel_requested&&<button type="button" disabled={busy} onClick={()=>setStopTarget(x.goal_id)}>Stop workflow</button>}</div></article>)}</div>}
     {stopTarget&&<div ref={stopPanel} className="dz-center-info"><strong>Stop this workflow?</strong><p>Completed actions and files are not undone.</p><button type="button" disabled={busy} onClick={()=>setStopTarget(null)}>Keep workflow</button><button type="button" disabled={busy} onClick={()=>void stop()}>Confirm stop</button></div>}
-    {selected&&<div ref={detailPanel} className="dz-center-detail" aria-label="Workflow execution details"><div className="dz-center-section-header"><h3>Phase receipts</h3><button type="button" onClick={()=>{lookup.current?.abort();setDetail(null);setSelected(null);}}>Close workflow details</button></div>{detail?<><p>{stateName(detail)} · {detail.acceptance_verified===true?"Phase acceptance checks passed":"Phase acceptance not confirmed"} · {detail.objective_verified===true?"Objective verified":"Objective not independently verified"}</p>{Array.isArray(detail.phase_plan)&&<div className="dz-center-stack" aria-label="Workflow phase plan">{detail.phase_plan.map((p,i)=>{const receipt=(detail.phase_receipts||[]).find(r=>r.phase_id===p.id);const accepted=receipt?.report?.acceptance_verified===true;return <article key={p.id} className="dz-center-row"><div className="dz-center-row-body"><strong>{p.title||p.id}</strong><small>{accepted?"Acceptance verified":receipt?"Receipt recorded":detail.state==="inflight"&&i===detail.completed_phases?"In progress (last recorded)":"Awaiting execution"}</small>{Array.isArray(p.required_artifact_names)&&p.required_artifact_names.length>0&&<p>Required files: {p.required_artifact_names.join(", ")}</p>}</div></article>})}</div>}{(Array.isArray(detail.phase_receipts)?detail.phase_receipts:[]).map(r=><article className="dz-center-row" key={r.sequence}><div className="dz-center-row-body"><strong>Phase {Number.isInteger(r.sequence)?r.sequence+1:"—"} · Recorded {stamp(r.created_at)}</strong><small>{label(r.phase_id)}</small><p>{r.report?.answer}</p>{(Array.isArray(r.report?.artifacts)?r.report.artifacts:[]).filter(a=>validId(a.id)&&typeof a.filename==="string").map(a=><a key={a.id} href={"/dz/v2/personal/files/"+encodeURIComponent(a.id)} download={a.filename}>{a.filename}</a>)}</div></article>)}</>:!error&&<p role="status">Loading phase receipts…</p>}</div>}
+    {selected&&<div ref={detailPanel} className="dz-center-detail" aria-label="Workflow execution details"><div className="dz-center-section-header"><h3>Phase receipts</h3><button type="button" onClick={()=>{lookup.current?.abort();setDetail(null);setSelected(null);}}>Close workflow details</button></div>{detail?<><p>{stateName(detail)} · {detail.acceptance_verified===true?"Phase acceptance checks passed":"Phase acceptance not confirmed"} · {detail.objective_verified===true?"Objective verified":"Objective not independently verified"}</p><ConnectorGrantPanel key={detail.goal_id} detail={detail} onChange={()=>inspect(detail.goal_id)}/>{Array.isArray(detail.phase_plan)&&<div className="dz-center-stack" aria-label="Workflow phase plan">{detail.phase_plan.map((p,i)=>{const receipt=(detail.phase_receipts||[]).find(r=>r.phase_id===p.id);const accepted=receipt?.report?.acceptance_verified===true;return <article key={p.id} className="dz-center-row"><div className="dz-center-row-body"><strong>{p.title||p.id}</strong><small>{accepted?"Acceptance verified":receipt?"Receipt recorded":detail.state==="inflight"&&i===detail.completed_phases?"In progress (last recorded)":"Awaiting execution"}</small>{Array.isArray(p.required_artifact_names)&&p.required_artifact_names.length>0&&<p>Required files: {p.required_artifact_names.join(", ")}</p>}</div></article>})}</div>}{(Array.isArray(detail.phase_receipts)?detail.phase_receipts:[]).map(r=><article className="dz-center-row" key={r.sequence}><div className="dz-center-row-body"><strong>Phase {Number.isInteger(r.sequence)?r.sequence+1:"—"} · Recorded {stamp(r.created_at)}</strong><small>{label(r.phase_id)}</small><p>{r.report?.answer}</p>{(Array.isArray(r.report?.artifacts)?r.report.artifacts:[]).filter(a=>validId(a.id)&&typeof a.filename==="string").map(a=><a key={a.id} href={"/dz/v2/personal/files/"+encodeURIComponent(a.id)} download={a.filename}>{a.filename}</a>)}</div></article>)}</>:!error&&<p role="status">Loading phase receipts…</p>}</div>}
     <p className="dz-center-fineprint">Status refreshes while this view is open. Wake targets are shown only when recorded by the scheduler; older workflows may have no recorded time.</p>
   </section>;
 }
