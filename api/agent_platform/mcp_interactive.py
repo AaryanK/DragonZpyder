@@ -46,8 +46,12 @@ def plain(value,maxlen):
 
 
 def schema_for_form(raw):
-    if not isinstance(raw,dict) or set(raw)-{"type","properties","required","additionalProperties"} or raw.get("type")!="object":
+    if not isinstance(raw,dict) or set(raw)-{"type","properties","required","additionalProperties","title","description"} or raw.get("type")!="object":
         fail()
+    for k in ("title","description"):
+        if k in raw:
+            plain(raw[k],300)
+            if SENSITIVE.search(raw[k]):fail()
     props=raw.get("properties")
     required=raw.get("required",[])
     if (not isinstance(props,dict) or not 1<=len(props)<=MAX_FIELDS or
@@ -99,7 +103,7 @@ def parse_input_required(raw,round_number,secret=""):
     if not isinstance(requests,dict) or len(requests)!=1:
         fail()
     key,request=next(iter(requests.items()))
-    if not NAME.fullmatch(key) or not isinstance(request,dict) or request.get("method")!="elicitation/create":
+    if not isinstance(key,str) or not re.fullmatch(r"[A-Za-z0-9_.$:-]{1,128}",key) or not isinstance(request,dict) or request.get("method")!="elicitation/create":
         fail()
     params=request.get("params")
     if (not isinstance(params,dict) or params.get("mode","form")!="form"
