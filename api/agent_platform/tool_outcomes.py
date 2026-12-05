@@ -14,6 +14,7 @@ APPROVAL = frozenset({"approval_required", "waiting_for_approval", "pending_appr
 FAILURE = frozenset({"error", "failed", "denied", "blocked", "cancelled", "timeout"})
 UNKNOWN = frozenset({"unknown", "uncertain", "outcome_unknown", "outcome_unconfirmed"})
 NATIVE_CONTROL = frozenset({"schedule_workflow", "inspect_workflow", "stop_workflow",
+                            "schedule_cron_workflow", "inspect_cron_workflow", "confirm_workflow",
                             "inspect_image", "transcribe_audio", "generate_image", "generate_speech"})
 
 
