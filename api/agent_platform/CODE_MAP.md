@@ -192,3 +192,5 @@ V4 Computer status: first_party_chat.py exposes an authenticated, read-only owne
 Native DragonZpyder text harness may emit bounded version-1 dz-ui fences as optional response presentation. No execution or mutation authority is conveyed; the web renderer validates the schema. Voice and Operly guidance remain unchanged.
 
 The native text harness gives the model semantic selection guidance and exact version-2 dz-ui schemas for twelve response components, preserving normal prose as default. The renderer, not model claims, validates bounded data and local-only controls; no new tool authority. Offline constructor test checks catalog and product/modality scoping; live model selection still requires qualification.
+
+Native text guidance also describes version-3 reply widgets for necessary structured follow-ups. They prepare editable ordinary questionnaire messages only, not trusted authorization receipts; existing exact confirmations and action approval mechanisms remain authoritative.
