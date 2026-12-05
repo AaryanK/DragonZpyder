@@ -211,6 +211,20 @@ def explicit_execution_requirements(prompt: str) -> dict[str, str]:
             if re.match(_PREFIX + pattern, clause, re.I)}
 
 
+def explicit_library_event_intent(prompt: str) -> bool:
+    """A direct, one-shot next-PDF Library event request, not a generic predicate."""
+    if not isinstance(prompt,str):
+        return False
+    clause=re.split(r"[.!?](?=\s|$)|\n",prompt,maxsplit=1)[0]
+    if re.search(r"\b(?:not|never|without|hypothetically|example|simulate|pretend|explain|describe|how to|every|whenever|recurring|each)\b",clause,re.I):
+        return False
+    condition=r"(?:if|when|once|the next time)\s+(?:i\s+(?:get|receive|upload|add)|(?:a|the next|the)\s+pdf\s+(?:arrives|appears|is uploaded|is added))\b"
+    return bool(re.match(_PREFIX+condition,clause,re.I)
+        and re.search(r"\bpdf\b",clause,re.I)
+        and re.search(r"\b(?:my|the)\s+library\b",clause,re.I)
+        and re.search(r"\b(?:send|make|create|generate|produce|write|notify|tell|deliver|prepare|build|publish|save)\s+(?:me\s+)?(?:a|an|the|my|me|that)\b",clause,re.I))
+
+
 def explicit_scheduling_intent(prompt: str) -> bool:
     """Conservative foreground authority for explicit finite scheduled work.
 
@@ -223,6 +237,8 @@ def explicit_scheduling_intent(prompt: str) -> bool:
     clause = re.split(r"[.!?\n]", prompt, maxsplit=1)[0]
     if re.search(r"\b(?:not|never|without|instead of|hypothetically|example|simulate|pretend|explain|describe|how to)\b", clause, re.I):
         return False
+    if explicit_library_event_intent(prompt):
+        return True
     if "workflow_schedule" in explicit_execution_requirements(prompt):
         return True
     schedule = r"(?:schedule|create|set up|start)\s+(?:a\s+|an\s+|the\s+|this\s+)?(?:(?:scheduled\s+|delayed\s+|persistent\s+|recurring\s+|repeating\s+)?(?:workflow|reminder)|(?:scheduled|delayed|persistent|recurring|repeating)\s+task|cron\s+job)\b"
