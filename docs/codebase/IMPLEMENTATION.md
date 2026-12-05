@@ -1,5 +1,7 @@
 # Implementation and execution flows
 
+Exact MCP action approval increment (2026-12-05): `mcp_actions.py` and a dedicated manual migration store encrypted, exact action drafts with an owner-bound digest and one-shot execution fence. A reviewed modern provider may declare `approval_tools` as exact tool names mapped to required OAuth scopes; these must be disjoint from reviewed reads and scheduled tools. The interactive catalog only discovers, describes and prepares actions. The existing browser session/CSRF-checked Connected Apps panel displays exact arguments and separately approves or rejects. The service claims once, rechecks authorization, provider identity, schema and arguments, and invokes the same MCP broker. A completed receipt confirms provider response, not verified external effect. Uncertain executions are never blindly replayed. Feature gated and not live-qualified. No unattended grants, MRTR/elicitation continuation, Android UI, or automatic retention cleanup yet. See the change record and tests for details.
+
 
 ## Already-fired trigger dispatch (2026-12-05)
 
