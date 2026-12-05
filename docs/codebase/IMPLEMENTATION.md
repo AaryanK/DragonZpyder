@@ -1,5 +1,9 @@
 # Implementation and execution flows
 
+## Server-owned first-party capabilities (2026-12-05)
+
+For ledger-backed first-party chat, capability resolution is server-owned even when `automatic_tools` is omitted. Older non-stream clients receive a server-generated request identity if the ledger is enabled; stable client-generated IDs remain recommended for retries. The original request fingerprint and delegated voice restrictions remain intact. Computer/media configuration and workflow authority, readiness and budgets are checked separately. Explicit recurring intent is recognized, but finite native workflows do not implement subscriptions. Live verification pending.
+
 Outage recovery (2026-12-04): signed exact-ID provider absence readback supplements scoped destroy for stale ledger allocations; generic failures and unidentified absent inventory never release holds. Existing Hatchet maintenance leases overdue confirmed dispatches and stale in-flight workflows through the advisory-lock/checkpoint recovery path, not an independent queue. See change records and restart tests; live recovery is not yet verified.
 
 ## Native timed trigger increment
