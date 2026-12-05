@@ -506,3 +506,14 @@ body:has(.v4-settings-shell){background:radial-gradient(ellipse at 16% 0%,color-
 #app-shell.dz-luminous-v4 .v4-generated-choice-group{display:flex;flex-wrap:wrap;gap:8px}
 #app-shell.dz-luminous-v4 .v4-generated-choice-group button{min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere;padding:9px 13px;border:1px solid var(--v4-line);border-radius:10px;background:var(--v4-panel);color:var(--v4-ink);cursor:pointer}
 #app-shell.dz-luminous-v4 .v4-generated-choice-group button[aria-pressed=true]{background:var(--v4-fill);color:var(--v4-accent);border-color:var(--v4-accent)}
+
+/* Source-bound panels: native data, not a model-generated receipt. */
+#app-shell.dz-luminous-v4 .v4-generated-live{display:grid;gap:10px;min-width:0}
+#app-shell.dz-luminous-v4 .v4-generated-source-label{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}
+#app-shell.dz-luminous-v4 .v4-generated-source-label strong{font-size:13px}
+#app-shell.dz-luminous-v4 .v4-generated-source-label span{font-size:11px;color:var(--v4-muted)}
+#app-shell.dz-luminous-v4 .v4-generated-live-actions{display:flex;gap:8px;flex-wrap:wrap}
+#app-shell.dz-luminous-v4 .v4-generated-live-list{display:grid;gap:6px;min-width:0}
+#app-shell.dz-luminous-v4 .v4-generated-live-list article{display:grid;gap:4px;min-width:0;padding:10px;border:1px solid var(--v4-line);border-radius:10px;background:var(--v4-fill);overflow-wrap:anywhere}
+#app-shell.dz-luminous-v4 .v4-generated-live-list strong{font-size:13px}
+#app-shell.dz-luminous-v4 .v4-generated-live-list small{font-size:11px;color:var(--v4-muted)}
