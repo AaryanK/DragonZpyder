@@ -17,7 +17,7 @@ from uuid import UUID, uuid5
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 from . import native_workflows as native
 
@@ -212,7 +212,7 @@ async def dispatch(cron_id,run_id,http):
             if row is None:
                 return {"state":"not_found"}
             if row["state"]!="active":
-                if row["state"] in ("cancelled","expired","exhausted","revoked"):
+                if row["state"] in ("cancelled","expired","exhausted","revoked","uncertain"):
                     await delete_provider(row)
                 return {"state":row["state"]}
             if row["expires_at"]<=datetime.now(timezone.utc) or row["claimed_runs"]>=row["max_runs"]:
@@ -250,6 +250,9 @@ async def dispatch(cron_id,run_id,http):
             if state=="uncertain":
                 await db.execute("UPDATE dz_native_crons SET state='uncertain' WHERE id=$1",cron_id)
                 await delete_provider(row)
+            elif row["claimed_runs"]+1>=row["max_runs"]:
+                await db.execute("UPDATE dz_native_crons SET state='exhausted' WHERE id=$1",cron_id)
+                await delete_provider(row)
             return {"state":state,"goal_id":str(goal)}
 
 
@@ -279,7 +282,7 @@ async def stop_cron(cron_id:UUID,request:Request):
     return await cancel(await native._owner(request,changing=True),cron_id)
 
 
-def tools(*,owner,session_hash,conversation_id,request_id,can_create):
+def tools(*,owner,session_hash,conversation_id,request_id,grant):
     from langchain_core.tools import tool,ToolException
 
     @tool
@@ -291,8 +294,8 @@ def tools(*,owner,session_hash,conversation_id,request_id,can_create):
         Scope: native read-only work, no private connectors, computer or attached files.
         Each phase must declare exact output filenames or an exact expected answer.
         """
-        if not can_create:
-            raise ToolException("Explicit recurring scheduling request required")
+        if grant is None or (max_runs,days)!=grant:
+            raise ToolException("Explicit matching run count and duration required")
         try:
             plan=native.WorkflowPlan(objective=objective,phases=phases,conversation_id=conversation_id,request_id=request_id)
             return await create(owner=owner,session_hash=session_hash,plan=plan,
@@ -308,11 +311,6 @@ def tools(*,owner,session_hash,conversation_id,request_id,can_create):
         except Exception:
             raise ToolException("Cron status unavailable") from None
 
-    @tool
-    async def cancel_cron_workflow(cron_id:str)->dict:
-        """Cancel future occurrences of an explicitly requested owned cron; current work may continue."""
-        raise ToolException("Use authenticated cron cancellation endpoint; chat cancellation not enabled in this increment")
-
     for t in (schedule_cron_workflow,inspect_cron_workflow):
         t.handle_tool_error=True
-    return [schedule_cron_workflow,inspect_cron_workflow] if can_create else [inspect_cron_workflow]
+    return [schedule_cron_workflow,inspect_cron_workflow] if grant is not None else [inspect_cron_workflow]
