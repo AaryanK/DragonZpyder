@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useModalFocus } from "./WorkspaceControls.jsx";
 import { UiIcon } from "./UiIcon.jsx";
 import { NativeGoals } from "./NativeGoals.jsx";
+import {McpActionReview} from "./McpActionReview.jsx";
 import { createPortal } from "react-dom";
 import { BinaryArtifactPreview } from "./BinaryArtifactPreview.jsx";
 import { useWorkspaceState } from "./runtime.jsx";
@@ -278,34 +279,6 @@ function NativeFileLibrary({onClose,dashboard=false}){
     {shown.length>pageSize&&<div className="dz-center-row-actions" aria-label="File pages"><button type="button" disabled={currentPage===0} onClick={()=>setPageIndex(currentPage-1)}>Previous</button><span role="status">Page {currentPage+1} of {lastPage+1}</span><button type="button" disabled={currentPage===lastPage} onClick={()=>setPageIndex(currentPage+1)}>Next</button></div>}
   </div>;
 }
-function ElicitationForm({action,busy,onApprove,onCancel}){
-  const [answers,setAnswers]=useState({});
-  const schema=action.question?.schema;
-  if(!schema||!schema.properties)return <p role="alert">Unsupported question. Reject this action.</p>;
-  const props=Object.entries(schema.properties);
-  const ready=(schema.required||[]).every(name=>Object.hasOwn(answers,name))&&props.every(([name,spec])=>{
-    if(!Object.hasOwn(answers,name))return true;
-    const value=answers[name];
-    return spec.type==="boolean"?typeof value==="boolean":spec.type==="integer"?Number.isInteger(value)&&value>=spec.minimum&&value<=spec.maximum:spec.type==="string"&&spec.enum.includes(value);
-  });
-  const update=(name,value)=>setAnswers(old=>{const next={...old};if(value===undefined)delete next[name];else next[name]=value;return next;});
-  return <section className="dz-center-stack" aria-label="Provider question">
-    <strong>External provider question · Round {action.question.round}</strong>
-    <p>{action.question.message}</p>
-    <p>Review this question and the original action. Your selections will be sent to the connected provider. Never enter credentials or verification codes.</p>
-    {props.map(([name,spec])=><label key={name}>{spec.title||name}{(schema.required||[]).includes(name)?" (required)":""}
-      {spec.description&&<small>{spec.description}</small>}
-      {spec.type==="integer"?<input type="number" min={spec.minimum} max={spec.maximum} step="1" disabled={busy} value={answers[name]??""} onChange={e=>update(name,e.target.value===""?undefined:Number(e.target.value))}/>:
-       <select disabled={busy} value={!Object.hasOwn(answers,name)?"":spec.type==="boolean"?String(answers[name]):String(spec.enum.indexOf(answers[name]))}
-         onChange={e=>update(name,e.target.value===""?undefined:spec.type==="boolean"?e.target.value==="true":spec.enum[Number(e.target.value)])}>
-         <option value="">Choose…</option>{spec.type==="boolean"?<><option value="true">Yes</option><option value="false">No</option></>:spec.enum.map((value,i)=><option key={i} value={String(i)}>{value}</option>)}
-       </select>}
-    </label>)}
-    <div className="dz-center-row-actions"><button type="button" disabled={busy||!ready||Date.parse(action.expires_at)<=Date.now()} onClick={()=>onApprove(answers)}>Submit answers and continue once</button>
-      <button type="button" disabled={busy} onClick={onCancel}>Stop continuation</button></div>
-  </section>;
-}
-
 export function NativeMcpCenter({ onClose, page = "connections", embedded=false }) {
   const [activePage,setActivePage]=useState(["tasks","library","activity"].includes(page)?page:"connections");
   const dialogRef=useRef(null);
@@ -313,11 +286,6 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false 
   useEffect(()=>setActivePage(["tasks","library","activity"].includes(page)?page:"connections"),[page]);
   const [providers, setProviders] = useState([]);
   const [connections, setConnections] = useState([]);
-  const [actions,setActions]=useState([]);
-  const [actionsEnabled,setActionsEnabled]=useState(false);
-  const [actionError,setActionError]=useState("");
-  const [actionBusy,setActionBusy]=useState(false);
-  const actionLock=useRef(false);
   const [selection, setSelection] = useState(
     () => window.dragonzpyderSelectedMcpAccounts || []
   );
@@ -350,33 +318,7 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false 
     } finally { setBusy(false); }
   }, []);
 
-  const refreshActions=useCallback(async()=>{
-    setActionError("");
-    try{
-      const response=await nativeRequest("/dz/internal/mcp/actions");
-      setActionsEnabled(response.enabled===true);
-      setActions(Array.isArray(response.actions)?response.actions:[]);
-    }catch(e){
-      setActionsEnabled(false);setActions([]);setActionError(e.message||"Action approvals unavailable.");
-    }
-  },[]);
-  useEffect(() => { if(activePage==="connections"){void refresh();void refreshActions();} }, [refresh,refreshActions,activePage]);
-  const decideAction=async(action,decision,answers)=>{
-    if(actionLock.current||action.state!=="pending"||!safeFileId(action.action_id))return;
-    if(decision==="approve"&&(!/^[a-f0-9]{64}$/.test(action.approval_digest)||!window.confirm(action.question?"Send these exact answers and continue the original external action once?":"Execute this exact reviewed external action once?")))return;
-    actionLock.current=true;setActionBusy(true);setActionError("");
-    try{
-      const result=await nativeRequest("/dz/internal/mcp/actions/"+encodeURIComponent(action.action_id)+"/"+decision,{
-        method:"POST",body:decision==="approve"?{approval_digest:action.approval_digest,...(answers===undefined?{}:{answers})}:undefined});
-      setActions(old=>old.map(a=>a.action_id===result.action_id?result:a));
-      await refreshActions();
-    }catch(e){
-      setActionError(e.message||"Action outcome unconfirmed. Refresh before making another request.");
-      // Disable the stale approval card until authoritative state is retrieved.
-      setActions(old=>old.map(a=>a.action_id===action.action_id?{...a,state:"unconfirmed"}:a));
-    }finally{actionLock.current=false;setActionBusy(false);}
-  };
-
+  useEffect(()=>{if(activePage==="connections")void refresh();},[refresh,activePage]);
   const connect = async (provider) => {
     setBusy(true); setError("");
     try {
@@ -445,27 +387,7 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false 
               Disconnect
             </button>
           </div>)}</div>
-          {(actionsEnabled||actionError)&&<section aria-label="External action approvals">
-            <div className="dz-center-section-header"><h3>Pending actions</h3><button type="button" disabled={actionBusy} onClick={()=>void refreshActions()}>Refresh actions</button></div>
-            {actionError&&<p role="alert">{actionError}</p>}
-            {actionsEnabled&&!actions.length&&<p>No external action requests.</p>}
-            {actions.map(action=><section className="dz-center-row" key={action.action_id}>
-              <div className="dz-center-row-body">
-                <strong>{action.provider_id} · {action.tool_name}</strong>
-                <small>{action.account_label} · {action.connection_id} · {action.state} · expires {new Date(action.expires_at).toLocaleString()}</small>
-                <p>Review every argument before approving. Approval applies to this exact operation only.</p>
-                <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{JSON.stringify(action.arguments,null,2).replace(/[\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f]/g,ch=>"\\u"+ch.charCodeAt(0).toString(16).padStart(4,"0"))}</pre>
-                <small>Required scopes: {(action.required_scopes||[]).join(", ")}</small>
-                {action.state==="completed"&&<p>Provider response received. External effect not independently verified.</p>}
-                {["uncertain","unconfirmed"].includes(action.state)&&<p>Outcome uncertain. Inspect the provider before requesting another action.</p>}
-                {action.state==="pending"&&action.question&&<ElicitationForm key={action.approval_digest} action={action} busy={actionBusy} onApprove={answers=>void decideAction(action,"approve",answers)} onCancel={()=>void decideAction(action,"cancel")}/>}
-                {action.state==="pending"&&!action.question&&<div className="dz-center-row-actions">
-                  <button type="button" disabled={actionBusy||Date.parse(action.expires_at)<=Date.now()} onClick={()=>void decideAction(action,"approve")}>Approve once</button>
-                  <button type="button" disabled={actionBusy} onClick={()=>void decideAction(action,"cancel")}>Reject</button>
-                </div>}
-              </div>
-            </section>)}
-          </section>}
+          <McpActionReview/>
           <div className="dz-center-section-header"><h3>Add a provider</h3></div>
           {!busy&&!error&&providers.length === 0 && <p>No reviewed OAuth providers are enabled
             for this deployment.</p>}
