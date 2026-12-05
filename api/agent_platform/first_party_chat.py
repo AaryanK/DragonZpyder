@@ -169,6 +169,7 @@ async def status():
             "request_ledger_enabled": enabled and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") == "1",
             "agent_stream_enabled": enabled and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") == "1" and os.getenv("DRAGONZPYDER_FIRST_PARTY_STREAM_ENABLED") == "1",
             "automatic_tools_enabled": enabled and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") == "1" and os.getenv("DRAGONZPYDER_FIRST_PARTY_STREAM_ENABLED") == "1",
+            "automatic_workflow_selection": enabled and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") == "1" and os.getenv("DRAGONZPYDER_FIRST_PARTY_STREAM_ENABLED") == "1",
             "goal_management_enabled": enabled and os.getenv("DRAGONZPYDER_FIRST_PARTY_GOAL_MANAGEMENT_ENABLED") == "1",
             "web_cutover_enabled": (enabled and
                 os.getenv("DRAGONZPYDER_FIRST_PARTY_WEB_CUTOVER_ENABLED") == "1")}
@@ -348,8 +349,50 @@ async def messages(conversation_id: UUID, request: Request):
         except (asyncpg.UndefinedTableError, asyncpg.UndefinedColumnError):
             # Older schemas can still restore text history.
             pass
+    # Restore evidence only when an exact answer identifies a single ledger
+    # receipt and a single visible assistant row. Repeated/ambiguous answers
+    # remain unlabelled, never inherit another turn's source evidence.
+    if os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") == "1":
+        try:
+            async with _conversation_db() as db:
+                evidence_rows = await db.fetch("""SELECT response->>'message' AS message,
+                        response->'research_evidence'->'answer_source_hashes' AS source_hashes
+                    FROM dz_first_party_chat_requests
+                    WHERE owner_id=$1 AND conversation_id=$2 AND status='completed'
+                    ORDER BY updated_at DESC LIMIT 200""", user, conversation_id)
+            _attach_history_source_evidence(rows, evidence_rows)
+        except (asyncpg.UndefinedTableError, asyncpg.UndefinedColumnError):
+            pass
     return {"messages": rows, "artifacts": outputs,
             "artifacts_available": outputs_available}
+
+
+def _attach_history_source_evidence(rows, evidence_rows):
+    from collections import Counter
+    import re
+    counts = Counter(row["content"] for row in rows if row["role"] == "assistant")
+    receipt_counts = Counter(row["message"] for row in evidence_rows)
+    by_message = {}
+    for row in evidence_rows:
+        message = row["message"]
+        if counts[message] != 1 or receipt_counts[message] != 1:
+            continue
+        values = row["source_hashes"]
+        if isinstance(values, str):
+            try:
+                values = json.loads(values)
+            except (ValueError, RecursionError):
+                continue
+        if not isinstance(values, dict):
+            continue
+        valid = {key: value for key, value in list(values.items())[:20]
+                 if isinstance(key, str) and re.fullmatch(r"[0-9a-f]{64}", key)
+                 and value in ("direct_read", "search_result")}
+        if valid:
+            by_message[message] = valid
+    for row in rows:
+        if row["role"] == "assistant" and row["content"] in by_message:
+            row["source_hashes"] = by_message[row["content"]]
 
 
 def _fingerprint(payload: ChatInput) -> str:
@@ -647,6 +690,13 @@ async def chat_stream(payload: ChatInput, request: Request):
                              headers={"Cache-Control":"no-store","X-Accel-Buffering":"no"})
 
 
+def _automatic_durable_requested(payload: ChatInput, authority=None) -> bool:
+    from .execution_contract import explicit_scheduling_intent
+    return bool(authority is None and payload.interaction_modality == "text"
+                and payload.automatic_tools and payload.request_id is not None
+                and explicit_scheduling_intent(payload.message))
+
+
 async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None, *, authority=None):
     if authority is not None:
         await authority()
@@ -669,7 +719,8 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
         from .media_tools import enabled as media_enabled
         if not media_enabled() or payload.request_id is None:
             raise HTTPException(503,"Authorized media execution unavailable")
-    if payload.allow_durable:
+    automatic_durable = _automatic_durable_requested(payload, authority)
+    if payload.allow_durable or automatic_durable:
         from .native_workflows import enabled as workflows_enabled
         if not workflows_enabled() or payload.request_id is None:
             raise HTTPException(503,"Durable workflow scheduling unavailable")
@@ -706,10 +757,17 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
     progress = getattr(emit, "progress", None)
     if isinstance(progress, ExecutionProgress):
         progress.begin()
+    if emit is not None:
+        emit({"type":"request_identity","request_id":str(request_id),"conversation_id":str(conversation_id)})
     # The reservation is committed before execution. A process loss between
     # external side effects and result persistence remains uncertain, never
     # automatically replayed. This is not an exactly-once tool guarantee.
     try:
+        # Keep the ledger fingerprint tied to the exact submitted request. The
+        # effective grant is derived only after reservation; the existing
+        # origin-budget, session-authority and plan-admission checks still run.
+        if automatic_durable and not payload.allow_durable:
+            payload = payload.model_copy(update={"allow_durable": True})
         if authority is not None:
             result = await _execute_chat(payload, request, user, conversation_id, emit, authority=authority)
         else:
@@ -1175,6 +1233,14 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             emit({"type":"reset"})
     else:
         workflow=None
+        if payload.allow_durable:
+            from .execution_contract import explicit_scheduling_intent
+            if explicit_scheduling_intent(payload.message) and report.get("status") == "completed":
+                report["status"]="incomplete"
+                report["termination_reason"]="workflow_not_scheduled"
+                report["answer"]="No workflow scheduling receipt was recorded. No schedule is confirmed."
+                if emit is not None:
+                    emit({"type":"reset"})
     if computer_run is not None and computer_run.failure_code:
         report["status"]="incomplete"
         report["termination_reason"]="computer_execution_unconfirmed"
@@ -1239,6 +1305,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         report["answer"]="No usable source evidence was observed for the requested web retrieval. The requested research is not verified."
         if emit is not None:
             emit({"type":"reset"})
+    research["answer_source_hashes"] = run_telemetry.answer_source_evidence(report["answer"][:16000])
     usage_evidence = None
     try:
         from usage_ledger import ledger

@@ -5,6 +5,7 @@ import { useWorkspaceState, patchWorkspace, setWorkspaceDraft, setWorkspaceConse
 import {readUiPreferences,saveUiPreferences} from "./ui-preferences.js";
 import { CommandPalette, QuickAddMenu, WorkspaceHub, SidebarToggle, ModeSwitchConfirm, useModalFocus } from "./WorkspaceControls.jsx";
 import { WorkspaceCenter } from "./WorkspaceCenter.jsx";
+import { ReadOnlyArtifactPreview, supportsArtifactPreview } from "./NativeMcpCenter.jsx";
 import { VoiceOrb } from "./VoiceOrb.jsx";
 import "./workspace-center.css";
 import { UiIcon } from "./UiIcon.jsx";
@@ -146,11 +147,11 @@ function PersonalMemoryPanel() {
   React.useEffect(()=>{if(!open)return;const key=e=>{if(e.key==="Escape"&&!busy)close();};window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key);},[open,busy]);
   React.useEffect(()=>{if(new URLSearchParams(location.search).get("panel")==="memory"){setOpen(true);load();}},[]);
   return <><button id="personal-memory-open" type="button" className="nav-link dz-center-nav-link" onClick={()=>{setOpen(true);load();}}><span className="nav-glyph"><UiIcon name="idea"/></span> Personal memory</button>
-    {open&&createPortal(<div className="camera-capture-backdrop"><section ref={dialogRef} className="camera-capture-panel" role="dialog" aria-modal="true" aria-label="Personal memory">
+    {open&&createPortal(<div className="camera-capture-backdrop"><section ref={dialogRef} className="camera-capture-panel dz-memory-panel" role="dialog" aria-modal="true" aria-label="Personal memory">
       <div className="camera-capture-header"><h2>Personal memory</h2><button type="button" aria-label="Close memory" disabled={busy} onClick={close}>×</button></div>
       <p>Save only information you choose. Memories allowed in chat may be sent to the model. Removing a memory does not remove older chat history.</p>
-      <textarea aria-label="New memory" maxLength={2000} value={draft} disabled={busy} onChange={e=>{setDraft(e.target.value);pendingId.current=null;}} placeholder="A fact or preference to remember" />
-      <label><input type="checkbox" checked={recall} disabled={busy} onChange={e=>{setRecall(e.target.checked);pendingId.current=null;}}/> Allow recall in future personal chats</label>
+      <textarea rows={4} aria-label="New memory" maxLength={2000} value={draft} disabled={busy} onChange={e=>{setDraft(e.target.value);pendingId.current=null;}} placeholder="A fact or preference to remember" />
+      <label className="dz-memory-recall"><input type="checkbox" checked={recall} disabled={busy} onChange={e=>{setRecall(e.target.checked);pendingId.current=null;}}/> Allow recall in future personal chats</label>
       <button className="camera-capture-action" type="button" disabled={busy||!draft.trim()} onClick={save}>Save memory</button>
       {error&&<p role="alert" className="camera-capture-error">{error}</p>}
       <div style={{maxHeight:"32vh",overflowY:"auto"}}>{items.map(item=><div key={item.id} style={{padding:"8px 0",borderBottom:"1px solid currentColor"}}><p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{item.content}</p><small>{item.recall_in_chat?"Chat recall allowed":"Stored only"}</small><button type="button" disabled={busy} onClick={()=>remove(item.id)}>Remove</button></div>)}</div>
@@ -172,13 +173,22 @@ export function PersonalTemplate() {
   React.useEffect(()=>{if(state.authError)document.getElementById("retry-session")?.focus();},[state.authError]);
   const avatar=state.profile?.avatarAvailable===true&&!avatarFailed;
   const busy=state.sending||state.meshBusy;
+  const canSubmit=!state.runLimitReached&&!state.recoveryLocked;
   const unavailable=state.firstParty&&state.session?.nativeChatEnabled===false;
   const voiceAvailable=Boolean(state.session)&&(!state.firstParty||state.session.voiceEnabled===true)&&!state.archiveSelected;
   const ledger=Boolean(state.firstParty&&state.session&&state.nativeCapabilities.request_ledger_enabled===true&&state.lastRequestId);
   const pending=Boolean(state.draft.trim()||state.agentFiles.length||state.meshAttachments);
   const automatic=state.nativeCapabilities.automatic_tools_enabled===true&&state.nativeCapabilities.request_ledger_enabled===true&&state.nativeCapabilities.agent_stream_enabled===true;
-  const toolOptions=[["computer","computer_enabled","Use isolated computer"],["media","media_enabled","Use media tools"],["durable","durable_workflows_enabled","Allow scheduled work"]].filter(([key,cap])=>state.nativeCapabilities[cap]===true&&(!automatic||key==="durable"));
+  const toolOptions=[["computer","computer_enabled","Use isolated computer"],["media","media_enabled","Use media tools"],["durable","durable_workflows_enabled","Allow scheduled work"]].filter(([key,cap])=>state.nativeCapabilities[cap]===true&&(!automatic||(key==="durable"&&state.nativeCapabilities.automatic_workflow_selection!==true)));
   const toolCount=toolOptions.filter(([key])=>state.consent[key]).length;
+  React.useEffect(()=>{
+    const menu=document.getElementById("dz-tools-menu");
+    if(!menu)return;
+    const away=e=>{if(menu.open&&!menu.contains(e.target))menu.open=false;};
+    const escape=e=>{if(menu.open&&e.key==="Escape"){menu.open=false;menu.querySelector("summary")?.focus();}};
+    document.addEventListener("pointerdown",away);document.addEventListener("keydown",escape);
+    return()=>{document.removeEventListener("pointerdown",away);document.removeEventListener("keydown",escape);};
+  },[]);
   React.useEffect(()=>{const input=document.getElementById("message-input");if(input){input.style.height="auto";input.style.height=Math.min(input.scrollHeight,170)+"px";}},[state.draft]);
   const initials=String(state.profile?.displayName||"").trim().split(/\s+/).filter(Boolean).slice(0,2).map(p=>Array.from(p)[0]).join("").toUpperCase()||"?";
   return (
@@ -199,6 +209,8 @@ export function PersonalTemplate() {
         <PersonalMemoryPanel />
       </div>
       <div className="sidebar-label">Chats</div>
+      {state.runningRequests.map(run=><button key={run.id} type="button" className="dz-running-chat-link" data-finished={run.finished} aria-label={(run.finished?"Previous request":"Running conversation")+(state.runningRequests.length>1?": "+run.title:"")} onClick={()=>state.returnToRunning?.(run.id)}><span aria-hidden="true" className="dz-running-chat-dot"/><span><strong>{run.finished?"Previous request":"Running"}</strong><small>{run.title}</small></span></button>)}
+      {state.recoveredRequests.map(item=><button key={item.id} type="button" className="dz-running-chat-link" onClick={()=>state.openRecoveredRequest?.(item.id)}><span aria-hidden="true" className="dz-recovery-dot"/>{item.title}</button>)}
       <ConversationList/>
       <div className="sidebar-spacer"></div>
       <WorkspaceHub />
@@ -230,6 +242,7 @@ export function PersonalTemplate() {
       </main>
       <button type="button" id="dz-jump-latest" className="dz-jump-latest" aria-label="Jump to latest message" onClick={()=>state.jumpLatest?.()} hidden={!state.showJumpLatest}><span aria-hidden="true">↓</span> Latest messages</button>
       <footer className="composer-wrap">
+        {state.activeRunCount>0&&!state.sending&&<p className="dz-background-run-note" role="status">{state.activeRunCount} other {state.activeRunCount===1?"conversation is":"conversations are"} running. {state.runLimitReached?"Concurrent request limit reached.":"You can start an independent request here."}</p>}{state.recoveryLocked&&<p className="dz-background-run-note" role="status">Check the unresolved request before sending again.</p>}
         <div id="dz-runtime-notice" role="status" className="dz-runtime-notice" hidden={state.session?.nativeChatEnabled!==false}>Chat is currently unavailable. You are signed in; you can edit your draft, but sending is disabled.</div>
         <span id="dictation-feedback" className="dictation-feedback" role="status" aria-live="polite" hidden></span>
         <form className="composer unified-composer" id="composer" aria-label="Chat message composer" onSubmit={e=>{e.preventDefault();state.submitDraft?.();}}>
@@ -256,8 +269,8 @@ export function PersonalTemplate() {
               <button className="dictation-button" id="dictation-toggle" type="button" title="Dictate into message" aria-label="Start dictation" aria-pressed="false">
                 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"></rect><path d="M5 10a7 7 0 0 0 14 0M12 17v5m-4 0h8"></path></svg>
               </button>
-              <button className="companion-launch composer-voice" id="companion-open" type="button" hidden={!voiceAvailable} disabled={!voiceAvailable||busy} aria-haspopup="dialog" aria-controls="companion-panel" aria-expanded="false" aria-label="Start live AI voice conversation" title="Start a realtime two-way voice conversation"><span className="live-voice-bars" aria-hidden="true"><i></i><i></i><i></i></span><span>Live voice</span></button>
-              <button className="send-button" id="dz-stop-request" type="button" aria-label="Stop running request" title="Stop running request" onClick={()=>state.stopRequest?.()} hidden={!ledger||!state.sending} disabled={!ledger||!state.sending}><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg></button><button className="send-button" id="send-button" type="submit" aria-label="Send message" hidden={state.archiveSelected||!pending||(state.sending&&ledger)} disabled={state.archiveSelected||busy||unavailable}><UiIcon name="send"/></button>
+              <button className="companion-launch composer-voice" id="companion-open" type="button" hidden={!voiceAvailable} disabled={!voiceAvailable||busy||state.activeRunCount>0} aria-haspopup="dialog" aria-controls="companion-panel" aria-expanded="false" aria-label="Start live AI voice conversation" title="Start a realtime two-way voice conversation"><span className="live-voice-bars" aria-hidden="true"><i></i><i></i><i></i></span><span>Live voice</span></button>
+              <button className="send-button" id="dz-stop-request" type="button" aria-label="Stop running request" title="Stop running request" onClick={()=>state.stopRequest?.()} hidden={!ledger||!state.sending} disabled={!ledger||!state.sending}><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg></button><button className="send-button" id="send-button" type="submit" aria-label="Send message" hidden={state.archiveSelected||!pending||(state.sending&&ledger)} disabled={state.archiveSelected||busy||unavailable||!canSubmit}><UiIcon name="send"/></button>
             </div>
           </div>
         </form>
@@ -305,7 +318,7 @@ function ExecutionCard({store}){
     {items.length>0&&<><small>Detected file formats from your request. File integrity is not content or objective verification.</small><progress aria-label="Detected requested file formats published" max={items.length} value={items.filter(x=>x.file).length}/><div>{items.map(({name,file})=><div className="dz-execution-row" key={name}><span>{name}</span><small>{file?(file.verified?"Integrity verified":"Published; integrity not confirmed"):snapshot.finished?"Not confirmed":"Awaiting evidence"}</small></div>)}</div></>}
     {!!snapshot.plan.length&&<div className="dz-execution-plan"><strong>Agent task plan (reported, not independently verified)</strong>{snapshot.plan.map((item,index)=><div className="dz-execution-row" key={index}><span>{item.title}</span><small>{{pending:"Pending",in_progress:"In progress",completed:"Reported complete"}[item.status]}</small></div>)}</div>}
     {!!snapshot.steps.length&&<ol className="dz-execution-tools" aria-label="Recorded tool activity">{snapshot.steps.map(item=><li key={item.id}><span>{item.name}</span><small>{{dispatched:"Dispatched",returned:"Returned",failed:"Failed",unconfirmed:"Unconfirmed"}[item.status]}{Number.isFinite(item.elapsed_ms)?" · "+(item.elapsed_ms/1000).toFixed(1)+"s":""}</small></li>)}</ol>}
-    {snapshot.files.map(({info,verified})=><div className="dz-artifact-card" key={info.id}><span className="dz-artifact-kind">{info.filename.split(".").pop().slice(0,5).toUpperCase()}</span><div className="dz-artifact-details"><strong>{info.filename}</strong><small>{fileSize(info.size)} · {verified?"Readback checked":"Readback unconfirmed"}</small></div><a className="dz-artifact-download" href={"/dz/v2/personal/files/"+encodeURIComponent(info.id)} download={info.filename} aria-label={"Download "+info.filename}>Download</a></div>)}
+    {snapshot.files.map(({info,verified})=><ArtifactCard key={info.id} info={info} verified={verified}/>)}
   </section>;
 }
 export function createExecutionProgress(prompt){
@@ -350,7 +363,7 @@ function ConversationList(){
     {empty&&<p className="conversation-empty" role="status">{empty}</p>}
     {filtered.map((item,i)=><React.Fragment key={(item.archived?"archive:":"native:")+item.id}>
       {(i===0||group(filtered[i-1])!==group(item))&&<div className="dz-conversation-group">{group(item)}</div>}
-      <button type="button" className={"conversation-button"+(item.id===data.selected&&Boolean(item.archived)===data.archived?" active":"")} aria-current={item.id===data.selected&&Boolean(item.archived)===data.archived?"page":undefined} title={(item.archived?"Archive · ":"")+(item.title||"Conversation")} onClick={()=>data.open?.(item.id,{archived:Boolean(item.archived)})}>{item.archived?"Archive · ":""}{item.title||"Conversation"}</button>
+      <button type="button" className={"conversation-button"+(item.id===data.selected&&Boolean(item.archived)===data.archived?" active":"")} aria-current={item.id===data.selected&&Boolean(item.archived)===data.archived?"page":undefined} title={(item.archived?"Archive · ":"")+(item.title||"Conversation")} onClick={()=>data.open?.(item.id,{archived:Boolean(item.archived)})}>{item.archived?"Archive · ":""}{item.title||"Conversation"}{!item.archived&&state.runningRequests.some(run=>run.conversationId===item.id&&!run.finished)&&<span aria-hidden="true" className="dz-running-chat-dot dz-conversation-running-dot"/>}</button>
     </React.Fragment>)}
   </nav>;
 }
@@ -360,7 +373,10 @@ function ConversationList(){
 // stable identity. Mesh has its own separate DOM surface during its migration.
 const initialTranscript={rows:[],visible:false,mesh:false,archived:false,files:[],notice:""};
 let transcript=initialTranscript,transcriptSequence=0;
-const transcriptListeners=new Set();
+const transcriptListeners=new Set(),retainedTranscripts=new Set();
+export function retainTranscript(){const handle={snapshot:transcript};retainedTranscripts.add(handle);return handle;}
+export function restoreTranscript(handle){if(retainedTranscripts.has(handle))publishTranscript(handle.snapshot);}
+export function releaseTranscript(handle){retainedTranscripts.delete(handle);}
 const subscribeTranscript=fn=>{transcriptListeners.add(fn);return()=>transcriptListeners.delete(fn);};
 function publishTranscript(patch){
   transcript={...transcript,...patch};
@@ -376,34 +392,72 @@ export function setTranscriptNotice(notice){publishTranscript({notice:String(not
 export function addTranscriptRow(role,content,options={}){
   const id=++transcriptSequence;
   publishTranscript({visible:true,rows:[...transcript.rows,{id,role,content:String(content||""),...options}]});
-  return {id,update(patch){if(transcript.rows.some(row=>row.id===id))publishTranscript({rows:transcript.rows.map(row=>row.id===id?{...row,...patch}:row)});}};
+  return {id,update(patch){
+    const updateRows=rows=>rows.map(row=>row.id===id?{...row,...patch}:row);
+    for(const handle of retainedTranscripts)if(handle.snapshot.rows.some(row=>row.id===id))handle.snapshot={...handle.snapshot,rows:updateRows(handle.snapshot.rows)};
+    if(transcript.rows.some(row=>row.id===id))publishTranscript({rows:updateRows(transcript.rows)});
+  }};
 }
-function MarkdownBody({text,plain,streaming,error}){
+function MarkdownBody({text,plain,streaming,error,files=[],sourceHashes}){
   const ref=React.useRef(null);
-  React.useEffect(()=>{if(!plain&&!streaming&&ref.current)renderMarkdown(ref.current,String(text||"").replace(/\r\n?/g,"\n").replace(/^\s*(?:\*\*Operly:\*\*|\*\*Operly\*\*:|Operly:)\s*/i,""));},[text,plain,streaming]);
-  return <div ref={ref} className={"message-content"+(error?" error":"")} style={plain||streaming?{whiteSpace:"pre-wrap"}:undefined}>{plain||streaming?text:null}</div>;
+  const [links,setLinks]=React.useState([]);
+  React.useEffect(()=>{
+    if(plain||streaming||!ref.current){setLinks([]);return;}
+    renderMarkdown(ref.current,resolveArtifactLinks(String(text||""),files).replace(/\r\n?/g,"\n").replace(/^\s*(?:\*\*Operly:\*\*|\*\*Operly\*\*:|Operly:)\s*/i,""));
+    let cancelled=false;
+    const unique=new Map();
+    for(const a of ref.current.querySelectorAll("a[href]")){
+      try{const u=new URL(a.getAttribute("href"),location.origin);
+        if(!/^https?:$/.test(u.protocol)||u.origin===location.origin||u.username||u.password)continue;
+        if(!unique.has(u.href)&&unique.size<20)unique.set(u.href,{url:u.href,raw:a.getAttribute("href"),host:u.hostname,title:(a.textContent||u.hostname).trim().slice(0,160)});
+      }catch{}
+    }
+    const list=[...unique.values()];setLinks(list);
+    if(sourceHashes&&typeof sourceHashes==="object"&&crypto.subtle){
+      Promise.all(list.map(async link=>{
+        for(const value of new Set([link.raw,link.url])){
+          const bytes=new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value)));
+          const digest=Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("");
+          const kind=sourceHashes[digest];
+          if(kind==="direct_read"||kind==="search_result")return {...link,evidence:kind};
+        }
+        return link;
+      })).then(resolved=>{if(!cancelled)setLinks(resolved);}).catch(()=>{});
+    }
+    return()=>{cancelled=true;};
+  },[text,plain,streaming,files,sourceHashes]);
+  return <><div ref={ref} className={"message-content"+(error?" error":"")} style={plain||streaming?{whiteSpace:"pre-wrap"}:undefined}>{plain||streaming?text:null}</div>{links.length>0&&!streaming&&!plain&&<details className="dz-response-links"><summary><UiIcon name="globe" size={16}/> {links.some(link=>link.evidence)?"Sources and links":"Links in response"} <small>{links.length}</small></summary><p>Retrieval labels come from recorded search or page-read receipts. They do not independently verify claims.</p>{links.map(link=><a key={link.url} href={link.url} target="_blank" rel="noopener noreferrer nofollow"><span className="dz-source-mark" aria-hidden="true">{link.host.replace(/^www\./,"").slice(0,1).toUpperCase()}</span><span>{link.title}<small>{link.host} · {link.evidence==="direct_read"?"Page read":link.evidence==="search_result"?"Search result":"Retrieval unconfirmed"}</small></span></a>)}</details>}</>;
 }
 function MessageCopy({text}){
-  const [label,setLabel]=React.useState("Copy"),timer=React.useRef(null);
+  const [label,setLabel]=React.useState("Copy response"),timer=React.useRef(null);
   React.useEffect(()=>()=>clearTimeout(timer.current),[]);
-  async function copy(){try{await navigator.clipboard.writeText(text);setLabel("Copied");}catch{setLabel("Copy unavailable");}clearTimeout(timer.current);timer.current=setTimeout(()=>setLabel("Copy"),1800);}
-  return <div className="dz-message-actions"><button type="button" className="dz-message-copy" aria-label="Copy assistant response" onClick={copy}>{label}</button></div>;
+  async function copy(){try{await navigator.clipboard.writeText(text);setLabel("Copied");}catch{setLabel("Copy unavailable");}clearTimeout(timer.current);timer.current=setTimeout(()=>setLabel("Copy response"),1800);}
+  return <div className="dz-message-actions"><button type="button" className="dz-message-copy" aria-label="Copy assistant response" title={label} onClick={copy}><UiIcon name={label==="Copied"?"check":"copy"} size={16}/> {label}</button></div>;
+}
+function ArtifactCard({info,verified}){
+  const [open,setOpen]=React.useState(false);
+  const ext=info.filename.split(".").pop().toLowerCase();
+  const url="/dz/v2/personal/files/"+encodeURIComponent(info.id);
+  return <div className="dz-artifact-shell"><div className="dz-artifact-card"><span className="dz-artifact-kind">{ext.slice(0,5).toUpperCase()}</span><div className="dz-artifact-details"><strong>{info.filename}</strong><small>{fileSize(info.size)}{verified===undefined?"":verified?" · Readback checked":" · Readback unconfirmed"}</small></div>{supportsArtifactPreview(info)&&<button type="button" className="dz-artifact-download" aria-label={"Preview "+info.filename} aria-expanded={open} onClick={()=>setOpen(!open)}>{open?"Close preview":"Preview"}</button>}<a className="dz-artifact-download" href={url} download={info.filename} aria-label={"Download "+info.filename}>Download</a></div>{open&&<div className="dz-artifact-preview"><ReadOnlyArtifactPreview file={info}/></div>}</div>;
 }
 function ArtifactLinks({files}){
-  return files.filter(validArtifact).slice(0,100).map(info=><div className="dz-artifact-card" key={info.id}><span className="dz-artifact-kind">{info.filename.split(".").pop().slice(0,5).toUpperCase()}</span><div className="dz-artifact-details"><strong>{info.filename}</strong><small>{fileSize(info.size)}</small></div><a className="dz-artifact-download" href={"/dz/v2/personal/files/"+encodeURIComponent(info.id)} download={info.filename} aria-label={"Download "+info.filename}>Download</a></div>);
+  return files.filter(validArtifact).slice(0,100).map(info=><ArtifactCard key={info.id} info={info}/>);
 }
 function RecoveryActions({check}){
   const [busy,setBusy]=React.useState(false),[note,setNote]=React.useState(""),[dismissed,setDismissed]=React.useState(false);
   if(dismissed)return null;
   return <div className="dz-message-actions"><button type="button" disabled={busy} onClick={async()=>{setBusy(true);try{setNote(await check());}catch{setNote("Status unavailable. Do not automatically resend.");}finally{setBusy(false);}}}>Check request status</button><button type="button" onClick={()=>setDismissed(true)}>Dismiss notice</button><small role="status">{note}</small></div>;
 }
-function TranscriptRow({row}){
+function resolveArtifactLinks(text,files){
+  return text.replace(/\]\((?:sandbox:)?\/mnt\/data\/([^\s)]+)\)/g,(match,encoded)=>{try{const name=decodeURIComponent(encoded);const matches=files.filter(f=>validArtifact(f)&&f.filename===name);return matches.length===1?"](/dz/v2/personal/files/"+encodeURIComponent(matches[0].id)+")":match;}catch{return match;}});
+}
+function TranscriptRow({row,files}){
   const isUser=row.role==="user",pending=row.pending===true;
   const names=Array.isArray(row.receipts?.tool_names)?row.receipts.tool_names.filter(x=>typeof x==="string"&&/^[A-Za-z_][A-Za-z0-9_-]{0,79}$/.test(x)).slice(0,40):[];
   const failures=Number.isInteger(row.receipts?.failed_tool_count)&&row.receipts.failed_tool_count>=0&&row.receipts.failed_tool_count<=100?row.receipts.failed_tool_count:0;
-  return <article className={"message "+(isUser?"user":"assistant")+(pending?" dz-running":"")}><div className="message-avatar">{isUser?"You":"✳"}</div><div className="message-body"><div className="message-role">{isUser?"You":"DragonZpyder"}</div>
+  return <article className={"message "+(isUser?"user":"assistant")+(pending?" dz-running":"")}><div className="message-avatar">{isUser?"You":<img className="dz-assistant-mark" src="/brand-icon.png" alt=""/>}</div><div className="message-body"><div className="message-role">{isUser?"You":"DragonZpyder"}</div>
     {row.progress&&<ExecutionCard store={row.progress.store}/>}
-    {pending&&!row.content?<div className="message-content"><span className="thinking"><i/><i/><i/></span></div>:<MarkdownBody text={row.content} plain={isUser||row.plain||row.error} streaming={pending} error={row.error}/>}
+    {pending&&!row.content?<div className="message-content"><span className="thinking"><i/><i/><i/></span></div>:<MarkdownBody text={row.content} plain={isUser||row.plain||row.error} streaming={pending} error={row.error} files={Array.isArray(row.artifacts)&&row.artifacts.length?row.artifacts:files} sourceHashes={row.sourceHashes}/>}
     {!isUser&&!pending&&<MessageCopy text={row.content}/>}
     {row.meta&&<div className="message-meta">{row.meta}</div>}
     {row.receipts&&<details className="dz-execution-evidence"><summary>{failures?"Tool execution · "+failures+" failed":"Tool execution · View receipts"}</summary>{!!names.length&&<ul>{names.map((name,i)=><li key={i}>{name}</li>)}</ul>}<p>Backend-reported tool activity only. The overall objective has not been independently verified.</p></details>}
@@ -415,7 +469,7 @@ function NativeTranscript(){
   const data=React.useSyncExternalStore(subscribeTranscript,()=>transcript,()=>initialTranscript);
   return <section className={"messages"+(data.visible&&!data.mesh?" active":"")} id="messages" aria-live="polite" hidden={data.mesh}>
     {data.archived&&<p className="message-meta">Read-only Operly archive. Start a new chat to use DragonZpyder.</p>}
-    {data.rows.map(row=><TranscriptRow key={row.id} row={row}/>)}
+    {data.rows.map(row=><TranscriptRow key={row.id} row={row} files={data.files}/>)}
     {data.notice&&<p role="status">{data.notice}</p>}
     {!!data.files.length&&<section className="dz-conversation-outputs"><h3>Files from this conversation</h3><ArtifactLinks files={data.files}/></section>}
   </section>;

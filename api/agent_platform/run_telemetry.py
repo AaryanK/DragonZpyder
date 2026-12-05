@@ -157,6 +157,33 @@ class RunTelemetry(BaseCallbackHandler):
                     sha256(url.rstrip(".,;:!?)").encode()).digest() in self._direct_sources
                     for url in urls}
 
+    def answer_source_evidence(self, answer):
+        """Match only answer-visible HTTPS URLs against observed tool receipts.
+
+        No source contents or newly discovered URLs leave telemetry. A direct
+        read or search result is evidence of retrieval, not claim accuracy.
+        """
+        import re
+        result = {}
+        urls = re.findall(r"""https://[^\s<>\x60"']{1,1024}""", answer[:16000])[:60]
+        with self._lock:
+            for url in urls:
+                # Markdown destinations can end with closing parentheses and
+                # ordinary punctuation. Try exact text before bounded trimming.
+                for _ in range(12):
+                    digest = sha256(url.encode()).digest()
+                    kind = ("direct_read" if digest in self._direct_sources else
+                            "search_result" if digest in self._snippet_sources else None)
+                    if kind:
+                        result[digest.hex()] = kind
+                        break
+                    if not url or url[-1] not in ".,;:!?)]":
+                        break
+                    url = url[:-1]
+                if len(result) >= 20:
+                    break
+        return result
+
     def research_evidence(self):
         with self._lock:
             return {"snippet_sources":len(self._snippet_sources),

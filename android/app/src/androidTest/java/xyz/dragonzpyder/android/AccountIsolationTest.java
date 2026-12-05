@@ -24,6 +24,12 @@ public final class AccountIsolationTest {
                     for(String key:new String[]{"conversation","pendingPrompt","lastAnswer","model","authEmail","challengeId","restoredDraft","restoredConversation","attachmentName","transcriptionModel"})
                         field(key).set(activity,"previous-user");
                     field("profileInitial").set(activity,"X");
+                    field("profileName").set(activity,"Previous account");
+                    field("profileLoadedFor").set(activity,"previous-binding");
+                    android.graphics.Bitmap photo=android.graphics.Bitmap.createBitmap(1,1,android.graphics.Bitmap.Config.ARGB_8888);
+                    field("profilePhoto").set(activity,photo);
+                    @SuppressWarnings("unchecked") java.util.Set<String> connections=(java.util.Set<String>)field("selectedMcpConnections").get(activity);
+                    connections.add("previous-connection");
                     field("history").set(activity,new JSONArray().put("private-history"));
                     field("meshMessages").set(activity,new JSONArray().put("private-chat"));
                     field("restorePending").setBoolean(activity,true);
@@ -33,7 +39,13 @@ public final class AccountIsolationTest {
                     reset.setAccessible(true);reset.invoke(activity);
                     for(String key:new String[]{"conversation","pendingPrompt","lastAnswer","model","authEmail","challengeId","restoredDraft","restoredConversation","attachmentName","transcriptionModel"})
                         assertEquals(key,"",field(key).get(activity));
-                    assertEquals("D",field("profileInitial").get(activity));
+                    // Unknown identity is represented by ?, not a previous name or brand initial.
+                    assertEquals("?",field("profileInitial").get(activity));
+                    assertEquals("",field("profileName").get(activity));
+                    assertEquals("",field("profileLoadedFor").get(activity));
+                    assertNull(field("profilePhoto").get(activity));
+                    assertTrue(connections.isEmpty());
+                    photo.recycle();
                     assertEquals(0,((JSONArray)field("history").get(activity)).length());
                     assertEquals(0,((JSONArray)field("meshMessages").get(activity)).length());
                     assertFalse(field("restorePending").getBoolean(activity));

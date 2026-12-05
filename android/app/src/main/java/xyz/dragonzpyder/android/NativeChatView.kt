@@ -39,6 +39,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -155,14 +156,14 @@ class NativeChatView(context: Context, private val dark: Boolean, private val ac
             val drawer=rememberDrawerState(DrawerValue.Closed)
             val drawerScope=rememberCoroutineScope()
             LaunchedEffect(drawerRequest){if(drawerRequest>0)drawer.open()}
-            ModalNavigationDrawer(drawerState=drawer,gesturesEnabled=!busy,drawerContent={
+            ModalNavigationDrawer(drawerState=drawer,gesturesEnabled=true,drawerContent={
                 ModalDrawerSheet(drawerState=drawer,modifier=Modifier.widthIn(max=320.dp).fillMaxWidth(.88f),drawerContainerColor=bg,drawerContentColor=ink){
                     NavigationDrawerContent(close={drawerScope.launch{drawer.close()}},select={action->drawerScope.launch{drawer.close();action()}})
                 }
             }){
             Column(Modifier.fillMaxSize().background(bg)) {
                 Row(Modifier.fillMaxWidth().heightIn(min=58.dp).padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){
-                    ToolButton("menu","Conversations",actions::menu)
+                    ToolButton("menu","Conversations",actions::menu,enabled=true)
                     Column(Modifier.weight(1f).padding(horizontal=6.dp)){
                         Text("DragonZpyder",color=ink,fontWeight=FontWeight.SemiBold,fontSize=17.sp,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.semantics{heading()})
                         Text(statusText,color=muted,fontSize=11.sp,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.semantics{liveRegion=LiveRegionMode.Polite})
@@ -222,8 +223,8 @@ class NativeChatView(context: Context, private val dark: Boolean, private val ac
             }
         }
     }
-    @Composable private fun ToolButton(symbol:String,label:String,click:()->Unit) {
-        IconButton(onClick=click,enabled=!busy,modifier=Modifier.size(DragonSizes.touch).semantics{contentDescription=label}){
+    @Composable private fun ToolButton(symbol:String,label:String,click:()->Unit,enabled:Boolean=!busy) {
+        IconButton(onClick=click,enabled=enabled,modifier=Modifier.size(DragonSizes.touch).semantics{contentDescription=label}){
             NavigationGlyph(symbol,ink)
         }
     }
@@ -251,6 +252,7 @@ class NativeChatView(context: Context, private val dark: Boolean, private val ac
                 if(goalsAvailable)item{DrawerRow("tasks","Activity",false){select(actions::tasks)}}
                 if(legacyActionsAvailable)item{DrawerRow("approvals","Approvals",false){select(actions::approvals)}}
                 item{DrawerSection("Conversations")}
+                if(busy)item{Text("Browse your history while a request runs. Open another chat after it settles.",color=muted,fontSize=12.sp,modifier=Modifier.padding(10.dp))}
                 if(historyError)item{Text("Could not refresh history",color=muted,fontSize=12.sp,modifier=Modifier.padding(10.dp))}
                 if(filtered.isEmpty())item{Text(if(query.isBlank())"No conversations yet" else "No matching conversations",color=muted,fontSize=13.sp,modifier=Modifier.padding(10.dp))}
                 items(filtered,key={it.id}){item->
@@ -347,7 +349,7 @@ class NativeChatView(context: Context, private val dark: Boolean, private val ac
         }
     }
     @Composable private fun Composer() {
-        Surface(modifier=Modifier.widthIn(max=DragonSizes.contentMax).fillMaxWidth(),shape=RoundedCornerShape(22.dp),color=panel,border=BorderStroke(1.dp,line),shadowElevation=0.dp) {
+        Surface(modifier=Modifier.widthIn(max=DragonSizes.contentMax).fillMaxWidth(),shape=RoundedCornerShape(22.dp),color=panel,border=BorderStroke(1.dp,if(draft.isNotBlank())accent.copy(alpha=.55f) else line),shadowElevation=2.dp) {
             Column(Modifier.padding(horizontal=9.dp,vertical=6.dp)) {
                 BasicTextField(value=draft,onValueChange={draft=it},modifier=Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=9.dp).semantics { contentDescription="Message input"; testTag="message_input" },minLines=1,maxLines=5,textStyle=TextStyle(color=ink,fontSize=16.sp,lineHeight=23.sp),cursorBrush=SolidColor(accent),decorationBox={inner->Box{if(draft.isEmpty())Text("Message DragonZpyder…",color=muted,fontSize=14.sp,lineHeight=23.sp);inner()}})
                 if(draft.length>(if(modeLabel=="AI Mesh") 5000 else 12000)) Text("Message exceeds this mode’s input limit. Shorten it before sending.",color=MaterialTheme.colorScheme.error,fontSize=12.sp,modifier=Modifier.padding(horizontal=8.dp))
@@ -405,14 +407,14 @@ class NativeChatView(context: Context, private val dark: Boolean, private val ac
                 val kind=if(workflows)item.optString("state") else item.optString("direction")
                 name.contains(query.trim(),ignoreCase=true)&&(filter=="all"||kind==filter)
             }
-            Column(Modifier.fillMaxWidth().background(colors.background).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+            Column(Modifier.fillMaxWidth().heightIn(max=(LocalConfiguration.current.screenHeightDp*0.65f).dp).background(colors.background).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
                 OutlinedTextField(value=query,onValueChange={query=it},label={Text(if(workflows)"Search work" else "Search files")},singleLine=true,modifier=Modifier.fillMaxWidth())
                 if(!workflows)Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
                     listOf("all" to "All","generated" to "Generated","upload" to "Uploaded").forEach{(value,label)->FilterChip(selected=filter==value,onClick={filter=value},label={Text(label)})}
                 }
                 if(workflows)Text("Last recorded status · refresh to update",fontSize=12.sp,color=colors.muted)
                 if(shown.isEmpty())Text(if(entries.isEmpty())"Nothing here yet." else "No matching results.",color=colors.muted)
-                LazyColumn(Modifier.heightIn(max=390.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                LazyColumn(Modifier.weight(1f,fill=false).fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)){
                     items(shown){item->
                         OutlinedCard(Modifier.fillMaxWidth()){
                             Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){

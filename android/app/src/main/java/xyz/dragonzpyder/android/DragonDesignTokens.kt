@@ -9,11 +9,11 @@ import androidx.compose.ui.unit.sp
 
 /** Shared brand palette for Compose and the transitional Java host. */
 class DragonDesignTokens private constructor(val dark:Boolean) {
-    val background=if(dark)Color(0xFF141415) else Color(0xFFFAFAF9)
-    val surface=if(dark)Color(0xFF1D1D20) else Color.White
+    val background=if(dark)Color(0xFF151517) else Color(0xFFF7F5F2)
+    val surface=if(dark)Color(0xFF202025) else Color.White
     val ink=if(dark)Color(0xFFF4F3F1) else Color(0xFF202022)
     val muted=if(dark)Color(0xFFA1A1AA) else Color(0xFF64646B)
-    val accent=if(dark)Color(0xFFEE814D) else Color(0xFFB8431B)
+    val accent=if(dark)Color(0xFFFF8957) else Color(0xFFB9471E)
     val onAccent=if(dark)Color(0xFF1B130E) else Color.White
     val outline=if(dark)Color(0xFF89766F) else Color(0xFF92867D)
     val divider=if(dark)Color(0xFF38383D) else Color(0xFFDCDCD9)

@@ -1,5 +1,110 @@
 # Codebase change records
 
+## 2026-12-04 — Android account-isolation regression correction
+
+- `android/app/src/androidTest/java/xyz/dragonzpyder/android/AccountIsolationTest.java`: align the reset assertion with the existing neutral `?` profile placeholder (already present on develop); additionally verify removal of prior name, profile binding, bitmap and selected connections. No authentication or account reset behavior weakened.
+- `android/app/src/main/java/xyz/dragonzpyder/android/ChatPresentationState.kt`: use the same unknown-identity placeholder before the host provides a profile.
+
+The prior APK workflow compiled and linted but failed one of 19 emulator tests on the stale `D` expectation. Re-run all release-gate checks; this correction is not verified until CI completes. Android remains a separate native client; concurrent navigation/submission and rich artifact viewing are not fully equivalent to web.
+
+
+## 2026-12-04 — Bounded concurrent native conversation requests (candidate)
+
+- `web/frontend/src/workspace-controller.js`: replace singleton active native request with a request-ID registry, per-view sending and cancellation state, bounded concurrent submission, session fences, per-conversation in-memory drafts, multi-ID ledger recovery and non-hijacking history refresh.
+- `web/frontend/src/PersonalTemplate.jsx`: show independent running and unresolved request navigation with correct composer and stop controls, while keeping voice execution fenced during background text requests.
+- `web/frontend/src/runtime.jsx`: initialize explicit request registry projection, recovery lock and concurrency limit state in the anonymous workspace snapshot.
+- `web/frontend/src/design-tokens.css`: render compact named background request entries and conversation running indicators.
+- `web/frontend/tests/native-routing.spec.js`: hold two independent streams open, verify distinct IDs and selected-request cancellation, and assert isolated final answers.
+- `api/agent_platform/first_party_chat.py`: emit owner-scoped request/conversation identity after ledger acceptance so new conversations can be associated before completion; no changes to the existing per-conversation advisory lock or provider quotas.
+
+Browser-local maximum three simultaneous first-party text requests with ledger-backed streaming; same-conversation and voice/legacy execution stay serialized. Reload recovery does not resubmit or claim execution completion. Source candidate pending tests.
+
+
+## 2026-12-04 — Browser-native binary artifact previews (candidate)
+
+- `web/frontend/src/BinaryArtifactPreview.jsx`: browser-only bounded ZIP central-directory and XML readback, CRC and expansion checks; inert DOCX text/table, XLSX worksheet/cell, PPTX slide-text and ZIP inventory views; single-page PDF canvas rendering with scripting and annotations disabled.
+- `web/frontend/src/NativeMcpCenter.jsx`: reuse owner-scoped file readback for actual binary content in chat and Library, preserve structured-source editing, and expose optional original binary readback.
+- `web/frontend/package.json`: pin current patched PDF.js 6.5.438 for local bundled PDF page rendering rather than remote viewers.
+- `web/frontend/src/design-tokens.css`: style document preview controls, canvases and contained scroll regions.
+- `web/frontend/tests/native-routing.spec.js`: build stored ZIP and PDF fixtures and exercise binary file readback and rendering.
+
+Office previews are content-oriented, not pixel-identical Word or PowerPoint rendering. Unsupported/encrypted/oversized files remain downloadable; browser feature support and CI verification pending. No server-side binary parsing, external viewer, macro execution or arbitrary HTML injection.
+
+
+## 2026-12-04 — Automatic workflow routing for explicit requests (candidate)
+
+- `api/agent_platform/execution_contract.py`: recognize conservative explicit user scheduling commands; exclude negation, hypothetical examples and instruction-analysis prompts.
+- `api/agent_platform/first_party_chat.py`: derive effective durable authority only for ledger-backed automatic text requests, preserve original request fingerprint, retain workflow gates, session checks and origin-budget admission; expose rollout capability and prevent unsupported completion assertions.
+- `api/tests/test_first_party_request_ledger.py`: test affirmative and negative scheduling intent, legacy/voice boundaries, exact-request replay and fail-closed disabled gates.
+- `web/frontend/src/PersonalTemplate.jsx`: hide the legacy tools toggle when server advertises automatic workflow selection while retaining compatibility with older servers.
+- `web/frontend/src/workspace-controller.js`: use the native automatic tool selection request rather than manually granting durable work on compatible servers.
+- `web/frontend/tests/native-routing.spec.js`: verify scheduling requests reach the automatic route without any manual tools checkbox.
+
+Finite workflow execution only; ambiguous language and recurring scheduling beyond the existing engine remain limited. This is not a general intent classifier. Existing approval and quota controls are unchanged. Candidate awaits checks.
+
+
+## 2026-12-04 — Source retrieval evidence for answer links (candidate)
+
+- `api/agent_platform/run_telemetry.py`: match bounded answer-visible URL hashes to actual search and direct-read receipts without exporting additional source URLs or content.
+- `api/agent_platform/first_party_chat.py`: include matched hashes in first-party results and restore them only for unique matching owner-scoped completed ledger answers; ambiguous matches are not labelled.
+- `api/tests/test_native_harness_extensions.py`: distinguish direct read, search result, unmentioned and unobserved source hashes.
+- `api/tests/test_first_party_chat.py`: verify unambiguous history association and exclude duplicate answer matches.
+- `web/frontend/src/PersonalTemplate.jsx`: annotate response links by receipt hash, distinguish search and page read from unconfirmed retrieval, and use local domain initials without external favicon requests.
+- `web/frontend/src/workspace-controller.js`: forward source hash evidence only from first-party response and authenticated history metadata.
+- `web/frontend/src/design-tokens.css`: style local source marks using shared appearance tokens.
+- `web/frontend/tests/native-routing.spec.js`: exercise restored source labels and distinguish unconfirmed links.
+
+Retrieval evidence is not claim verification; no third-party requests for favicons. Binary document preview and automatic scheduling authorization remain separate. Candidate pending checks.
+
+
+## 2026-12-04 — Navigate during native chat execution (candidate)
+
+- `web/frontend/src/PersonalTemplate.jsx`: retain the active transcript by stable row identity, restore it on return, show a running/previous request link, and permit draft composition while viewing another chat.
+- `web/frontend/src/workspace-controller.js`: separate active native text request from view selection; guard session and selection on completion; retain original request result without switching the viewed conversation; preserve single-submit and ledger cancellation boundaries.
+- `web/frontend/src/design-tokens.css`: style running conversation navigation and background-request notice using shared theme tokens.
+- `web/frontend/tests/native-routing.spec.js`: hold a synthetic streaming request open while opening a previous chat, returning to live progress, starting a draft, and asserting final output stays in its originating conversation.
+
+This is single active native text request browsing, not concurrent submission or durable execution across reload. Existing legacy/voice execution fences remain. Source candidate; CI and authenticated browser acceptance pending.
+
+
+## 2026-12-04 — Long-list scroll containment and audit correction
+
+- `web/frontend/src/workspace-center.css`: bound desktop modal grid tracks and mobile content heights; independent vertical Activity and Library scrolling, fixed header and scroll containment.
+- `web/frontend/src/design-tokens.css`: constrain workspace grid rows and provide independently scrollable chat history, with whole-sidebar overflow on very short viewports.
+- `web/frontend/tests/native-routing.spec.js`: exercise scroll overflow and pinned modal header with long native workflow and Library fixtures.
+- `web/frontend/src/workspace-controller.js`: prior increment binds returned artifacts to the originating transcript row while preserving session and selection boundaries.
+- `web/frontend/src/WorkspaceControls.jsx`: prior increment adds a Library navigation entry to the composer and preserves authorized account access.
+- `web/frontend/src/UiIcon.jsx`: prior increment provides a local globe glyph for response links rather than fetching external favicons.
+
+Navigation during execution is a separate unresolved architectural issue: clearConversationSelection and openConversation return early while sending, and the current singleton transcript and request completion mutate selected conversation state. Do not remove these guards without isolating execution state and testing cross-conversation result routing. Source changes only; this increment awaits CI and browser acceptance.
+
+
+## 2026-12-04 — Frontend audit second increment (candidate)
+
+- `web/frontend/src/NativeMcpCenter.jsx`: central bounded, owner-scoped artifact readback shared by chat and Library, with optional SHA-256 verification, blob lifecycle, inert CSV/text tables and structured PDF/DOCX/XLSX/PPTX source display; unsupported binary documents remain download-only.
+- `web/frontend/src/PersonalTemplate.jsx`, `workspace-controller.js`: per-turn artifact metadata and shared preview; response link panel explicitly distinguishes answer hyperlinks from verified retrieval sources. No external favicon requests.
+- `web/frontend/src/WorkspaceControls.jsx`, `UiIcon.jsx`, `design-tokens.css`: Library access from composer; local globe glyph; preview styling.
+- `web/main.py`: branded error page reads only the existing validated local light/dark preference, retaining the HTTP 404 status and API error handling.
+- `web/frontend/tests/native-routing.spec.js`: assert sandbox-link resolution and authenticated inline CSV table including a quoted field.
+
+No new authorization, dependencies, production deployment or agent-controlled preference API. Native binary PDF/Office rendering, provider-verified citation metadata, scheduling consent redesign, Android and authenticated visual acceptance remain outstanding. First increment GitHub CI/Web/Codebase Documentation passed; this increment is unverified until its own checks run.
+
+
+## 2026-12-04 — Frontend audit first increment (candidate)
+
+- `web/frontend/src/PersonalTemplate.jsx`: dismiss consent popover on outside pointer/Escape, show official assistant brand, clarify clipboard action, structure memory dialog, and provide browser-native image/media previews and unambiguous conversation-metadata-based sandbox-link resolution. Owner-scoped file route retained; no arbitrary HTML execution. Existing consent contract retained.
+- `web/frontend/src/UiIcon.jsx`: add clipboard glyph.
+- `web/frontend/src/NativeGoals.jsx`: reveal selected workflow/goal details and stop/cancel confirmation within the existing modal; state colors reflect recorded status only.
+- `web/frontend/src/NativeMcpCenter.jsx`: reveal selected Library preview without scrolling manually through the list; existing readback, revision and authorization behavior retained.
+- `web/frontend/src/WorkspaceControls.jsx`: compact attachment menu and replace stale workspace destinations with existing Library and Memory routes; remove nonfunctional placeholders.
+- `web/frontend/src/design-tokens.css`: shared theme, scroll, memory, composer, artifact, workflow, profile, authentication and account visual refinements. Existing preference contract remains extensible; no conversational settings API.
+- `web/frontend/src/HomeTemplate.jsx`: primary onboarding CTA, current Personal capabilities with deployment qualification, constrained responsive hero and refined navigation.
+- `web/frontend/src/AccountTemplate.jsx`: distinguish Discord OAuth button from primary email action.
+- `web/frontend/tests/ui.spec.js`: assert existing Library and Memory destinations and absence of the obsolete Agents entry.
+
+All changes are source candidates; no local browser/build or production acceptance was run (local GitHub DNS unavailable). Native workflow consent removal, authoritative citation metadata, complete document rendering, 404-theme persistence, Android parity, and broader visual qualification remain outstanding. No deployment or authorization flag changes. Existing paths only; generated source index not regenerated in this environment.
+
+
 ## 2026-12-04 — P0 deterministic workflow reference contract
 
 - `api/agent_platform/workflow_chains.py`: Advertise the actual addressable execution envelope, known pure-tool output schemas and reference examples. Reject statically invalid step paths and provably nonboolean conditions before dispatch; retain runtime checks for dynamic results and dependency paths.
@@ -1290,3 +1395,19 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 ### 2026-11-29 — Google registration diagnostics
 - `api/identity/native_signup.py`: log fixed categorical denial reasons (configuration, verified proof, provider or email collision, unique/check constraint), never identifiers, tokens or DB exception contents. Authorization and collision rejection are unchanged.
 - `api/tests/test_identity_native_signup.py`: assert distinct collision reasons and absence of provider subject/email in log output. CI and production retry required.
+
+### Frontend audit — Library reuse and workspace routes
+- `web/frontend/src/WorkspaceControls.jsx`: Route native tools and business workspaces to supported destinations and clarify Library attachment intent.
+- `web/frontend/src/NativeMcpCenter.jsx`: Add an authenticated Library-to-composer attachment action for reusable files.
+- `web/frontend/src/workspace-controller.js`: Reuse existing artifact IDs without uploading bytes again, preserving session and ownership validation.
+
+### Frontend audit — public and account surfaces
+- `web/frontend/src/HomeTemplate.jsx`: Provide responsive mobile navigation and accurately distinguish first-party Personal features from future roadmap.
+- `web/account.css`: Refine authentication glass surfaces, brand controls and scrollable settings shortcuts.
+- `web/frontend/src/AccountTemplate.jsx`: Order settings shortcuts to follow actual dashboard sections.
+
+### Frontend audit — native Android alignment
+- `android/app/src/main/java/xyz/dragonzpyder/android/DragonApi.java`: Honor server-advertised automatic tools for ledger-backed native Android streams.
+- `android/app/src/main/java/xyz/dragonzpyder/android/MainActivity.java`: Expose cached history during Android execution and pass automatic-tools flag when supported.
+- `android/app/src/main/java/xyz/dragonzpyder/android/NativeChatView.kt`: Keep drawer browsable during requests and constrain native inventory scrolling to screen height.
+- `android/app/src/main/java/xyz/dragonzpyder/android/DragonDesignTokens.kt`: Align Android background, surface and orange accent colors with the web design tokens.

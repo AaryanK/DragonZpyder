@@ -14,3 +14,86 @@ html[data-workspace-theme="light"] {
 :root {--dz-font:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;--dz-space:4px;--dz-radius-control:8px;--dz-radius-panel:16px;--dz-target:44px}
 html[data-dz-reduced-motion="true"] *,html[data-dz-reduced-motion="true"] *::before,html[data-dz-reduced-motion="true"] *::after {animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
 @media(prefers-reduced-motion:reduce){html {scroll-behavior:auto}}
+
+/* Dec 4 audit: visual overrides share semantic tokens and respect existing preference handling. */
+:root{--dz-glass-border:color-mix(in srgb,var(--dz-shell-line) 75%,var(--dz-shell-accent));--dz-glass-shadow:0 16px 44px #00000020;--dz-glow:0 0 24px #ff71381a}
+html[data-workspace-theme="dark"]{--dz-shell-bg:#151517;--dz-shell-surface:#202025;--dz-shell-raised:#29292e;--dz-shell-accent:#ff8957}
+html[data-workspace-theme="light"]{--dz-shell-bg:#f7f5f2;--dz-shell-surface:#fff;--dz-shell-raised:#f1eeea;--dz-shell-accent:#b9471e}
+#app-shell,#app-shell button,#app-shell input,#app-shell textarea,.account-card,.dz-center-shell,.dz-hub{font-family:var(--dz-font)}
+#app-shell .conversation-list{flex:1 1 auto;min-height:0;overflow-y:scroll;scrollbar-width:thin;scrollbar-color:var(--dz-shell-muted) transparent}
+#app-shell .composer-wrap .composer{border-radius:24px;box-shadow:var(--dz-glass-shadow);transition:box-shadow .2s}
+#app-shell .composer-wrap .composer:focus-within{box-shadow:var(--dz-glass-shadow),var(--dz-glow)}
+#app-shell #profile-menu,.dz-add-menu,.dz-tools-popover,.dz-center-shell,.dz-hub,.dz-memory-panel{border:1px solid var(--dz-glass-border);box-shadow:var(--dz-glass-shadow);backdrop-filter:blur(18px)}
+#app-shell #profile-menu,.dz-add-menu{border-radius:16px}
+.dz-add-menu{width:min(390px,calc(100vw - 32px));max-height:min(60vh,440px);overflow:auto;padding:8px}
+.dz-add-menu .dz-menu-action{min-height:46px;padding:8px;border-radius:10px;gap:10px}
+.dz-add-menu .dz-menu-action>span:first-child{background:transparent;box-shadow:none}
+.dz-memory-panel{display:flex;flex-direction:column;gap:14px;width:min(560px,calc(100vw - 32px));max-height:85dvh;overflow:auto;border-radius:20px}
+.dz-memory-panel textarea{display:block;width:100%;box-sizing:border-box;min-height:100px;resize:vertical;padding:14px;font:inherit;border:1px solid var(--dz-shell-line);border-radius:12px;background:var(--dz-shell-surface);color:var(--dz-shell-text)}
+.dz-memory-panel .dz-memory-recall{display:flex;align-items:center;gap:10px;font-size:14px}
+.dz-memory-panel .camera-capture-action{align-self:flex-end;padding:10px 18px;border-radius:10px}
+.message-avatar .dz-assistant-mark{width:24px;height:24px;object-fit:contain}
+.dz-message-actions .dz-message-copy{display:inline-flex;align-items:center;gap:6px;padding:6px 8px;font-size:12px}
+.dz-artifact-shell{min-width:0}
+.dz-artifact-preview{margin:8px 0 14px;padding:10px;border:1px solid var(--dz-shell-line);border-radius:12px;background:var(--dz-shell-surface)}
+.dz-artifact-preview img,.dz-artifact-preview video{display:block;max-width:100%;max-height:420px;margin:auto;object-fit:contain}
+.dz-artifact-preview audio{width:100%}
+.dz-artifact-shell .dz-artifact-card{flex-wrap:wrap}
+.dz-center-shell .dz-workflow-row{margin:8px;border:1px solid var(--dz-shell-line);border-inline-start:3px solid var(--dz-shell-muted);border-radius:14px;background:var(--dz-shell-surface)}
+.dz-center-shell .dz-workflow-row[data-state="completed"]{border-inline-start-color:#2d9d75}
+.dz-center-shell .dz-workflow-row[data-state="blocked"],.dz-center-shell .dz-workflow-row[data-state="failed"]{border-inline-start-color:#d86c64}
+.dz-center-shell .dz-workflow-row[data-state="inflight"]{border-inline-start-color:var(--dz-shell-accent)}
+.dz-center-shell .dz-workflow-row[data-state="active"]{border-inline-start-color:#7798cf}
+.dz-center-shell .dz-center-detail{scroll-margin-block:12px}
+.account-card .account-panel:not(.dz-account-dashboard){padding:clamp(16px,3vw,36px);border:1px solid var(--dz-shell-line);border-radius:24px;box-shadow:var(--dz-glass-shadow);background:var(--dz-shell-surface);color:var(--dz-shell-text)}
+.account-card .account-panel:not(.dz-account-dashboard) h2{letter-spacing:-.035em}
+.account-card .account-panel:not(.dz-account-dashboard) input{border-radius:10px;min-height:44px}
+.account-card .account-panel:not(.dz-account-dashboard) .submit{min-height:44px;border-radius:12px}
+.dz-account-dashboard .dz-account-group{padding:20px 0}
+.dz-account-dashboard .dz-account-shortcuts{gap:8px;flex-wrap:wrap}
+
+.account-card .dz-discord-provider{background:transparent;color:var(--dz-shell-text);border:1px solid var(--dz-shell-line)}
+
+/* Safe artifact readback presentation, shared by conversation and Library. */
+.dz-preview-media{display:block;max-width:100%;max-height:50vh;object-fit:contain;margin:auto;border-radius:8px}
+.dz-preview-audio{width:100%}
+.dz-preview-text{white-space:pre-wrap;overflow-wrap:anywhere;max-height:45vh;overflow:auto;font:13px ui-monospace,monospace}
+.dz-preview-table{max-height:42vh;overflow:auto;border:1px solid var(--dz-shell-line);border-radius:10px;margin-block:10px}
+.dz-preview-table table{border-collapse:collapse;min-width:100%;font-size:13px;text-align:left}
+.dz-preview-table th,.dz-preview-table td{padding:7px 10px;border:1px solid var(--dz-shell-line);min-width:56px;max-width:260px;overflow-wrap:anywhere;vertical-align:top}
+.dz-preview-table th{background:var(--dz-shell-raised);color:var(--dz-shell-muted);position:sticky;left:0}
+.dz-document-preview{min-width:0;overflow-wrap:anywhere}
+.dz-preview-paper,.dz-preview-slide{margin:12px 0;padding:clamp(16px,4vw,32px);border:1px solid var(--dz-shell-line);border-radius:14px;background:var(--dz-shell-surface);color:var(--dz-shell-text);max-height:48vh;overflow:auto}
+.dz-preview-slide{min-height:180px;border-top:4px solid var(--dz-shell-accent)}
+.dz-response-links{margin:10px 0;font-size:12px;color:var(--dz-shell-muted)}
+.dz-response-links summary{display:flex;align-items:center;gap:7px;width:max-content;cursor:pointer;border:1px solid var(--dz-shell-line);padding:6px 10px;border-radius:20px}
+.dz-response-links a{display:flex;align-items:center;gap:8px;padding:8px 0;overflow-wrap:anywhere}
+.dz-response-links a small{display:block;color:var(--dz-shell-muted)}
+
+/* Bound the outer grid and let chat history own its scroll independently. On short screens the whole sidebar can also scroll. */
+#app-shell{grid-template-rows:minmax(0,1fr)}
+#app-shell .sidebar{min-height:0;overflow-y:auto;overscroll-behavior-y:contain;scrollbar-width:thin;scrollbar-color:var(--dz-shell-muted) transparent}
+#app-shell .sidebar>*:not(.conversation-list){flex-shrink:0}
+#app-shell .conversation-list{min-height:min(120px,25dvh);align-content:start;scrollbar-gutter:stable;overscroll-behavior-y:contain}
+#app-shell .conversation-list .conversation-button{min-height:36px}
+#app-shell .sidebar-spacer{flex:0 0 8px}
+
+.dz-running-chat-link{display:flex;align-items:center;gap:8px;min-height:42px;margin:0 0 6px;padding:8px 10px;border:1px solid var(--dz-shell-line);border-radius:9px;background:var(--dz-shell-raised);color:var(--dz-shell-text);text-align:left;font:500 13px var(--dz-font);cursor:pointer}
+.dz-running-chat-dot{width:8px;height:8px;border-radius:50%;background:var(--dz-shell-accent);flex:none}
+.dz-background-run-note{font-size:12px;color:var(--dz-shell-muted);padding:4px 12px;margin:0}
+
+.dz-source-mark{width:25px;height:25px;flex:0 0 25px;border-radius:7px;border:1px solid var(--dz-shell-line);display:grid;place-items:center;background:var(--dz-shell-raised);color:var(--dz-shell-accent);font-weight:700}
+
+.dz-pdf-preview canvas{display:block;width:auto;max-width:100%;height:auto;background:white;margin:12px auto;border-radius:4px;box-shadow:var(--dz-glass-shadow)}
+.dz-pdf-preview canvas[hidden]{display:none}
+.dz-pdf-preview,.dz-original-preview{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.dz-original-preview{margin-top:12px;padding:12px;border:1px solid var(--dz-shell-line);border-radius:10px}
+.dz-original-preview summary{cursor:pointer;font-size:13px}
+.dz-document-preview select{min-width:0;max-width:100%;background:var(--dz-shell-surface);color:var(--dz-shell-text);border:1px solid var(--dz-shell-line);padding:8px;border-radius:8px}
+
+.dz-running-chat-link>span:last-child{min-width:0;display:grid;gap:2px;text-align:left}
+.dz-running-chat-link strong{font-size:12px;font-weight:650}
+.dz-running-chat-link small{font-size:11px;color:var(--dz-shell-muted);white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.dz-running-chat-link[data-finished="true"] .dz-running-chat-dot{background:var(--dz-shell-muted)}
+.dz-recovery-dot{width:8px;height:8px;border-radius:50%;background:#d86c64;flex:none}
+.dz-conversation-running-dot{display:inline-block;margin-inline-start:6px;vertical-align:middle}
