@@ -1,17 +1,21 @@
 # Codebase change records
 
-## 2026-12-05 — Hatchet-native Library PDF event pilot
+## 2026-12-05 — Common native Hatchet event foundation (supersedes PDF-only pilot)
 
-- `api/agent_platform/hatchet_library_events.py`: Add owner-bound one-shot subscriptions for the next uploaded PDF, native Hatchet event publication/listening, transactional outbox, bounded delivery retries, atomic event claim, revocation checks and existing metered workflow dispatch. No polling of Library contents.
-- `api/agent_platform/artifacts.py`: Record matching upload event in the same database transaction as the ready artifact, including object storage readback; generated artifacts and revisions do not enter the upload event path.
-- `api/agent_platform/artifact_http.py`: Flush the committed upload outbox through Hatchet without making successful upload depend on event transport.
-- `api/agent_platform/native_workflows.py`: Retry pending outbox publication using the existing Hatchet maintenance task.
-- `api/agent_platform/execution_contract.py`: Admit explicit next-PDF Library event instructions without treating arbitrary conditions or recurring watches as authorized.
-- `api/agent_platform/first_party_chat.py`: Bind Library event registration tools and return persisted watch receipts; future outputs are not expected in the foreground.
-- `api/agent_platform/harness.py`: Explain event semantics and response phase requirements.
-- `api/agent_platform/worker.py`: Register native Hatchet event listener behind worker rollout gate.
-- `api/main.py`: Prepare watch/outbox schema and mount authenticated endpoints.
-- `api/tests/test_hatchet_library_events.py`: Cover prompt admission, provenance, native event payload, owner scope and duplicate event fencing. Live qualification pending.
+- `api/agent_platform/event_registry.py`: Register eight implemented typed event schemas; validate fields and bounded equality/numeric predicates. Catalogue contains only reviewed publishers.
+- `api/agent_platform/hatchet_library_events.py`: Preserve module path but replace Library-only adapter with common transactional outbox, opaque event ID transport, owner-scoped subscription drafts and explicit confirmation, one-shot claim/dispatch, optional single triggering-file grant, and authenticated discovery/status/cancel endpoints. Existing Hatchet maintenance retries delivery; existing native executor runs all response plans.
+- `api/agent_platform/artifacts.py`: Publish upload, generated artifact and confirmed deletion events in the ready/deletion transaction; no content, filename or credentials in the event envelope. Revisions are not misclassified as new uploads.
+- `api/agent_platform/artifact_http.py`: Attempt post-commit native Hatchet delivery of authenticated upload event.
+- `api/agent_platform/memory.py`: Publish actual consented memory creation and deletion; no memory text emitted.
+- `api/agent_platform/native_workflows.py`: Publish verified phase-terminal completion and blocked/uncertain execution outcome transactionally; reuse existing budget, authorization and checkpoint handling. Retry outbox via existing maintenance.
+- `api/agent_platform/execution_contract.py`: Preserve legacy Library request detection only to avoid substituting timed scheduling; no event registration authority is derived from regex intent.
+- `api/agent_platform/first_party_chat.py`: Discover and draft generic event workflows on eligible first-party text turns without frontend toggles; expose confirmation only for exact user draft ID, return persisted draft/activation receipts; emit completed ordinary request metadata after ledger commit.
+- `api/agent_platform/harness.py`: Teach discovery, inert draft/confirmation boundary, typed filters, and explicit single-file grants.
+- `api/agent_platform/worker.py`: Register one native Hatchet event listener, not one per user or event type.
+- `api/main.py`: Prepare common event schema and mount existing API adapter.
+- `api/tests/test_hatchet_library_events.py`: Test schema/filter rejection, explicit confirmation, owner isolation, event IDs, opaque Hatchet payload, duplicate claim fencing and scoped file handoff.
+
+Feature gate: `DRAGONZPYDER_NATIVE_EVENTS_ENABLED=1` on API and worker (old pilot flag accepted as alias). Initial grants are one-shot, at most 30 days and bounded by confirmed session validity; maximum five pending/active subscriptions per owner. Drafts expire in one hour. No dynamic CEL filter registration yet: Hatchet performs event delivery, trusted API evaluates bounded typed predicates. Native cron and timed execution preserved. User-owned polling, long-lived independent grants, identity/other database publishers, connector mutations and recurring events remain later work. CI and live qualification required.
 
 ## 2026-12-05 — Natural-language timed workflow admission
 
