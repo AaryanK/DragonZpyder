@@ -1,5 +1,19 @@
 # Codebase change records
 
+## 2026-12-05 — Signed external event ingress
+
+- `api/agent_platform/external_event_ingress.py`: Authenticated source registration/list/revocation and HMAC-SHA256 webhook ingress with exact canonical UUID delivery schema, timestamp window, bounded payload, source-derived secret and durable replay fence.
+- `api/agent_platform/event_registry.py`: Fixed external signal descriptor; discoverable only through active owner sources.
+- `api/agent_platform/hatchet_library_events.py`: Owner-scoped source discovery, exact source filter validation at draft, confirmation and claim, existing transactional outbox and Hatchet execution.
+- `api/main.py`: Register source management and signed ingress routes.
+- `api/agent_platform/migrations/20261205_external_event_sources.sql`: Manual additive personal database source and delivery ledger migration.
+- `api/tests/test_external_event_ingress.py`: Offline signature/schema tests and isolated PostgreSQL ownership, replay and revocation tests.
+- `.github/workflows/dragonzpyder-api.yml`: Register offline and PostgreSQL integration tests.
+- `api/agent_platform/MCP_HOST_ARCHITECTURE.md`: Document source contract and remaining provider adapter work.
+- `api/agent_platform/migrations/README.md`: Specify manual migration target.
+
+Feature gated by `DRAGONZPYDER_EXTERNAL_WEBHOOKS_ENABLED=1`, dedicated 32-byte random hex signing root `DRAGONZPYDER_EXTERNAL_WEBHOOK_KEY_HEX`, and native event readiness. Five active sources per owner, ten new sources per day, 100 unique deliveries per source per day, 30-day source expiry. A source only signals its fixed registered event name; no raw provider payload, credential, or external text goes into the workflow. User must explicitly confirm a one-shot event subscription filtered by source ID. Already claimed workflows are not undone by revocation. Provider-specific signature adapters, MCP protocol subscriptions, recurring parent grants, source UI, production edge rate limits, automated retention and live acceptance remain pending. No migration, production gate or credential changes made.
+
 ## 2026-12-05 — Origin conversation delivery and interrupted request recovery
 
 - `api/agent_platform/workflow_conversation.py`: Project digest-verified owner/conversation-scoped workflow phase receipts using stable execution IDs; recover direct scheduling evidence without replay.
