@@ -194,7 +194,7 @@ export function ReadOnlyArtifactPreview({file}){
 }
 
 // The library uses the same encrypted, owner-scoped artifact store as chat.
-function NativeFileLibrary({onClose}){
+function NativeFileLibrary({onClose,dashboard=false}){
   const workspace=useWorkspaceState();
   const canAttach=workspace.firstParty&&workspace.session&&workspace.nativeCapabilities.artifacts_enabled===true&&!workspace.archiveSelected&&!workspace.sending&&typeof window!=="undefined"&&location.pathname==="/app";
   const [files,setFiles]=useState([]),[query,setQuery]=useState(""),[filter,setFilter]=useState("all"),[loading,setLoading]=useState(true),[error,setError]=useState("");
@@ -258,18 +258,22 @@ function NativeFileLibrary({onClose}){
     finally{if(!c.signal.aborted)setLoading(false);}
   },[]);
   useEffect(()=>{void refresh();return()=>request.current?.abort();},[refresh]);
-  const [sort,setSort]=useState("newest"),[pageIndex,setPageIndex]=useState(0);
-  useEffect(()=>setPageIndex(0),[query,filter,sort]);
+  const [sort,setSort]=useState("newest"),[pageIndex,setPageIndex]=useState(0),[category,setCategory]=useState("all"),[layout,setLayout]=useState("grid");
+  useEffect(()=>setPageIndex(0),[query,filter,sort,category]);
+  const categories=[["all","All"],["documents","Documents"],["spreadsheets","Spreadsheets"],["slides","Slides"],["code","Code"],["media","Media"],["other","Other"]];
+  const extension=f=>f.filename.includes(".")?f.filename.split(".").pop().toLowerCase():"";
+  const kind=f=>{const ext=extension(f);return ["doc","docx","pdf","txt","md","rtf","odt"].includes(ext)?"documents":["xls","xlsx","csv","tsv","ods"].includes(ext)?"spreadsheets":["ppt","pptx","odp"].includes(ext)?"slides":["py","js","ts","jsx","tsx","html","css","json","yaml","yml","sh","sql","java","cpp","c","ipynb","xml"].includes(ext)?"code":["png","jpg","jpeg","gif","webp","svg","mp4","webm","mp3","wav","ogg","m4a"].includes(ext)?"media":"other";};
   const date=f=>Date.parse(f.created_at||f.uploaded_at||"")||0;
-  const shown=files.filter(f=>(filter==="all"||f.direction===filter)&&f.filename.toLowerCase().includes(query.trim().toLowerCase())).sort((a,b)=>sort==="newest"?date(b)-date(a):sort==="size"?(Number.isSafeInteger(b.size)?b.size:-1)-(Number.isSafeInteger(a.size)?a.size:-1)||a.filename.localeCompare(b.filename):sort==="reverse"?b.filename.localeCompare(a.filename):a.filename.localeCompare(b.filename));
+  const shown=files.filter(f=>(filter==="all"||f.direction===filter)&&(!dashboard||category==="all"||kind(f)===category)&&f.filename.toLowerCase().includes(query.trim().toLowerCase())).sort((a,b)=>sort==="newest"?date(b)-date(a):sort==="size"?(Number.isSafeInteger(b.size)?b.size:-1)-(Number.isSafeInteger(a.size)?a.size:-1)||a.filename.localeCompare(b.filename):sort==="reverse"?b.filename.localeCompare(a.filename):a.filename.localeCompare(b.filename));
   const pageSize=25,lastPage=Math.max(0,Math.ceil(shown.length/pageSize)-1),currentPage=Math.min(pageIndex,lastPage);
   const size=n=>!Number.isSafeInteger(n)||n<0?"Size unavailable":n<1024?n+" B":n<1048576?(n/1024).toFixed(1)+" KB":(n/1048576).toFixed(1)+" MB";
-  return <div className="dz-center-stack"><div className="dz-center-intro"><h2>Library</h2><p>Files you've uploaded and work DragonZpyder has produced.</p></div>
+  return <div className={"dz-center-stack"+(dashboard?" v4-files-page":"")}><div className="dz-center-intro"><h2>{dashboard?"Files":"Library"}</h2><p>Files you've uploaded and work DragonZpyder has produced.</p></div>
+    {dashboard&&<div className="v4-filter-row"><div role="group" aria-label="File category">{categories.map(([value,title])=><button type="button" key={value} aria-pressed={category===value} onClick={()=>setCategory(value)}>{title}</button>)}</div><div role="group" aria-label="File layout">{["grid","list"].map(value=><button type="button" key={value} aria-pressed={layout===value} onClick={()=>setLayout(value)}>{value==="grid"?"Grid":"List"}</button>)}</div></div>}
     <div className="dz-center-search"><UiIcon name="search"/><input type="search" aria-label="Search files" placeholder="Search files" value={query} onChange={e=>setQuery(e.target.value)}/></div>
     <div className="dz-library-toolbar"><div className="dz-library-filters" role="group" aria-label="File type">{[["all","All files"],["generated","Generated"],["upload","Uploaded"]].map(([value,title])=><button type="button" key={value} aria-pressed={filter===value} onClick={()=>setFilter(value)}>{title}</button>)}</div><label className="dz-library-sort">Sort <select aria-label="Sort files" value={sort} onChange={e=>setSort(e.target.value)}><option value="newest">Newest first</option><option value="name">Name A–Z</option><option value="reverse">Name Z–A</option><option value="size">Largest first</option></select></label><button type="button" className="dz-center-small-button" disabled={loading} onClick={()=>void refresh()}>Refresh files</button></div><p role="status">{!loading&&!error?`${shown.length} of ${files.length} files${truncated?" (listing limit reached)":""}`:""}</p>
     {loading&&<p role="status">Loading files…</p>}{error&&<p className="dz-center-error" role="alert">{error}</p>}
     {!loading&&!error&&!shown.length&&<div className="dz-center-empty"><strong>{files.length?"No matching files":"Your library is empty"}</strong><p>{files.length?"Try another search or filter.":"Generated files and uploads will appear here."}</p></div>}
-    {!!shown.length&&<div className="dz-center-list">{shown.slice(currentPage*pageSize,(currentPage+1)*pageSize).map(f=><article className="dz-center-row" key={f.id}><span className="dz-center-provider"><UiIcon name="file"/></span><div className="dz-center-row-body"><strong>{f.filename}</strong><small>{f.direction==="generated"?"Generated":"Uploaded"} · {size(f.size)}</small>{f.parent_artifact_id&&<small>Revision of {files.find(parent=>parent.id===f.parent_artifact_id)?.filename||"earlier file"}</small>}{f.editable_source&&<small>Editable structured document</small>}</div><div className="dz-center-row-actions">{canAttach&&<button type="button" disabled={workspace.agentFiles.some(file=>file.artifactId===f.id)||workspace.agentFiles.length>=5} onClick={()=>{if(window.dragonzpyderQueueLibraryFile?.(f))onClose?.();}}>Attach to chat</button>}{supportsArtifactPreview(f)&&<button type="button" aria-expanded={previewId===f.id} onClick={()=>void previewFile(f)}>Preview</button>}<a className="dz-center-small-button" aria-label={"Download "+f.filename} href={"/dz/v2/personal/files/"+encodeURIComponent(f.id)} download={f.filename}>Download</a></div></article>)}</div>}
+    {!!shown.length&&<div className={"dz-center-list"+(dashboard&&layout==="grid"?" v4-file-grid":"")}>{shown.slice(currentPage*pageSize,(currentPage+1)*pageSize).map(f=><article className={"dz-center-row"+(dashboard&&layout==="grid"?" v4-file-card":"")} key={f.id}>{dashboard&&layout==="grid"?<div className="v4-file-thumb" aria-hidden="true"><UiIcon name="file" size={36}/><small>{(extension(f)||"file").slice(0,8).toUpperCase()}</small></div>:<span className="dz-center-provider"><UiIcon name="file"/></span>}<div className="dz-center-row-body"><strong>{f.filename}</strong><small>{f.direction==="generated"?"Generated":"Uploaded"} · {size(f.size)}</small>{f.parent_artifact_id&&<small>Revision of {files.find(parent=>parent.id===f.parent_artifact_id)?.filename||"earlier file"}</small>}{f.editable_source&&<small>Editable structured document</small>}</div><div className="dz-center-row-actions">{canAttach&&<button type="button" disabled={workspace.agentFiles.some(file=>file.artifactId===f.id)||workspace.agentFiles.length>=5} onClick={()=>{if(window.dragonzpyderQueueLibraryFile?.(f))onClose?.();}}>Attach to chat</button>}{supportsArtifactPreview(f)&&<button type="button" aria-expanded={previewId===f.id} onClick={()=>void previewFile(f)}>Preview</button>}<a className="dz-center-small-button" aria-label={"Download "+f.filename} href={"/dz/v2/personal/files/"+encodeURIComponent(f.id)} download={f.filename}>Download</a></div></article>)}</div>}
     {preview&&<section ref={previewPanel} className="dz-center-detail" aria-label="File preview"><div className="dz-center-section-header"><h3>{preview.file.filename}</h3><button type="button" disabled={saving} onClick={closePreview}>Close preview</button></div>{preview.loading&&<p role="status">Reading file…</p>}{previewError&&<p role="alert">{previewError}</p>}{preview.document&&<><p>Structured source preview. Saving renders a new {preview.document.kind.toUpperCase()} file; the original is retained.</p>{editing?<StructuredDocumentEditor key={preview.file.id} kind={preview.document.kind} spec={documentDraft||preview.document.specification} disabled={saving} onChange={setDocumentDraft}/>:<DocumentSourcePreview key={preview.file.id} document={preview.document}/>}<div className="dz-center-row-actions">{editing?<><button type="button" disabled={saving} onClick={()=>void saveCopy()}>Save edited document</button><button type="button" disabled={saving} onClick={()=>{setDocumentDraft(preview.document.specification);setEditing(false);}}>Cancel edit</button></>:<button type="button" onClick={()=>{setDocumentDraft(preview.document.specification);setEditing(true);setSaveNotice("");}}>Edit document</button>}</div>{saveNotice&&<p role="status">{saveNotice}</p>}</>}{preview.binary&&<BinaryArtifactPreview key={preview.file.id} bytes={preview.binary} kind={preview.kind}/>}{preview.document&&!editing&&<details className="dz-original-preview"><summary>Preview original binary file</summary><OriginalFilePreview file={preview.file}/></details>}{preview.url&&<MediaPreview url={preview.url} file={preview.file}/>}{typeof preview.text==="string"&&<>{editing?<textarea aria-label="Edit text copy" rows={12} value={draft} disabled={saving} onChange={e=>setDraft(e.target.value)} style={{width:"100%",boxSizing:"border-box"}}/>:<TextFilePreview file={preview.file} text={preview.text} truncated={false}/>}{preview.truncated?<p>First 64 KiB shown. Download the complete file.</p>:<div className="dz-center-row-actions">{editing?<><button type="button" disabled={saving} onClick={()=>void saveCopy()}>Save edited copy</button><button type="button" disabled={saving} onClick={()=>setEditing(false)}>Cancel edit</button></>:<button type="button" onClick={()=>{setDraft(preview.text);setEditing(true);setSaveNotice("");}}>Edit a copy</button>}</div>}{saveNotice&&<p role="status">{saveNotice}</p>}</>}</section>}
     {shown.length>pageSize&&<div className="dz-center-row-actions" aria-label="File pages"><button type="button" disabled={currentPage===0} onClick={()=>setPageIndex(currentPage-1)}>Previous</button><span role="status">Page {currentPage+1} of {lastPage+1}</span><button type="button" disabled={currentPage===lastPage} onClick={()=>setPageIndex(currentPage+1)}>Next</button></div>}
   </div>;
@@ -287,6 +291,8 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const [appQuery,setAppQuery]=useState("");
+  const appMatch=(...values)=>values.some(value=>typeof value==="string"&&value.toLowerCase().includes(appQuery.trim().toLowerCase()));
 
   const refresh = useCallback(async () => {
     setBusy(true); setError("");
@@ -355,7 +361,8 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false 
       <div className="dz-center-content">
         <header className="dz-center-top"><strong>{activePage==="library"?"Files":activePage==="tasks"?(embedded?"Tasks":"Activity"):activePage==="activity"?"Activity":embedded?"Apps":"Connections & tools"}</strong><button type="button" onClick={onClose} aria-label="Close capability center"><UiIcon name="close"/> {embedded?"Back to chat":"Close"}</button></header>
         <div className="dz-center-body">
-          {activePage==="library"?<NativeFileLibrary onClose={onClose}/>:["tasks","activity"].includes(activePage)?<NativeGoals dashboard={embedded} activityOnly={activePage==="activity"} onNewTask={embedded?onClose:undefined}/>:<div className="dz-center-stack"><div className="dz-center-intro"><h2>Connected apps</h2><p>Connect an app, then choose which accounts DragonZpyder may use in this conversation.</p></div>
+          {activePage==="library"?<NativeFileLibrary onClose={onClose} dashboard={embedded}/>:["tasks","activity"].includes(activePage)?<NativeGoals dashboard={embedded} activityOnly={activePage==="activity"} onNewTask={embedded?onClose:undefined}/>:<div className={"dz-center-stack"+(embedded?" v4-apps-page":"")}><div className="dz-center-intro"><h2>Connected apps</h2><p>Connect an app, then choose which accounts DragonZpyder may use in this conversation.</p></div>
+          {embedded&&<><div className="dz-center-search"><UiIcon name="search"/><input type="search" aria-label="Search apps" placeholder="Search connected accounts or providers" value={appQuery} onChange={e=>setAppQuery(e.target.value)}/></div>{!busy&&!error&&<div className="v4-stat-grid"><article><small>Connected accounts</small><strong>{connections.length}</strong></article><article><small>Selected for chat</small><strong>{selection.length}</strong></article><article><small>Reviewed providers</small><strong>{providers.length}</strong></article></div>}</>}
           {error && <div className="dz-center-error" role="alert">{error}</div>}
           {success && <p role="status">{success}</p>}
           {!["connections","tasks","library","activity"].includes(page) && <p>Other legacy workspace controls are not
@@ -367,7 +374,8 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false 
           </div>
           {busy&&<p role="status">Checking connections…</p>}{!busy&&!error&&connections.length === 0 && <p>No connected MCP accounts. You can still
             use DragonZpyder's core agent without an Operly account.</p>}
-          {connections.map(account => <div className="dz-center-row" key={account.connection_id}>
+          <div className={embedded?"v4-app-grid":"dz-center-list"}>{connections.filter(account=>!embedded||appMatch(account.label,account.provider_id)).map(account => <div className={"dz-center-row"+(embedded?" v4-app-card":"")} key={account.connection_id}>
+            {embedded&&<div className="v4-app-symbol"><UiIcon name="plug"/><span>Connected</span></div>}
             <label className="dz-center-row-body">
               <input type="checkbox" disabled={busy}
                 checked={selection.includes(account.connection_id)}
@@ -378,15 +386,17 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false 
             <button className="dz-center-small-button" type="button" disabled={busy} onClick={() => void disconnect(account)}>
               Disconnect
             </button>
-          </div>)}
+          </div>)}</div>
           <div className="dz-center-section-header"><h3>Add a provider</h3></div>
           {!busy&&!error&&providers.length === 0 && <p>No reviewed OAuth providers are enabled
             for this deployment.</p>}
-          {providers.map(p => <div className="dz-center-row" key={p.provider_id}>
+          <div className={embedded?"v4-app-grid":"dz-center-list"}>{providers.filter(p=>!embedded||appMatch(p.provider_id,p.description)).map(p => <div className={"dz-center-row"+(embedded?" v4-app-card":"")} key={p.provider_id}>
+            {embedded&&<div className="v4-app-symbol"><UiIcon name="plug"/><span>Provider</span></div>}
             <div className="dz-center-row-body"><strong>{p.provider_id}</strong>
               <small>{p.description || "MCP provider"} · Scope approved by provider</small></div>
             <button className="dz-center-small-button" type="button" disabled={busy} onClick={() => void connect(p.provider_id)}>Connect</button>
-          </div>)}
+          </div>)}</div>
+          {embedded&&!busy&&!error&&appQuery.trim()&&!connections.some(x=>appMatch(x.label,x.provider_id))&&!providers.some(x=>appMatch(x.provider_id,x.description))&&<p role="status">No matching accounts or providers.</p>}
           <p className="dz-center-fineprint">Read-only capabilities require a reviewed tool
             policy. Mutating business actions require independent authorization
             and approval. Connecting does not grant all provider permissions.</p></div>}
