@@ -236,7 +236,7 @@ async def managed_catalog_tools(
         entries.append(CatalogGrant(
             McpGrant(alias, provider.mcp_url,
                      frozenset({urlsplit(provider.mcp_url).hostname}),
-                     {}, frozenset(names)),
+                     {}, frozenset(names), provider.sdk_mode),
             frozenset(names), provider.description,
         ))
     catalog = ManagedMcpRunCatalog(
