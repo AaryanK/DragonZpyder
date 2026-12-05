@@ -1,5 +1,15 @@
 # Codebase change records
 
+## 2026-12-05 — Finite workflow MCP approval wait
+
+- `api/agent_platform/mcp_actions.py`: Gated internal exact owner/conversation-bound receipt lookup, distinguish waiting, ready and blocked; poll at most until the original action expiry. Never invoke, approve, expose provider data or grant new scope.
+- `api/agent_platform/native_workflows.py`: Optional immutable phase dependency `wait_for_mcp_action_id`; preserve historical plan hashes when unset. Existing Hatchet timed-wait dispatch and maintenance lease handle waits before inference or compute starts. Ready provides fixed receipt evidence, not independent effect verification; cancelled, expired, rejected, uncertain or missing receipts fail closed. Tool chains and trigger-generated occurrences excluded.
+- `api/agent_platform/hatchet_cron.py`, `api/agent_platform/hatchet_library_events.py`, `api/agent_platform/first_party_chat.py`: Reject MCP action waits in recurring/event plans and cron proposals.
+- `api/tests/test_mcp_actions.py`: Real approval ledger pending/complete/uncertain and cross-owner/thread wait checks.
+- `api/tests/test_native_workflows_postgres.py`: Persist wait state, lease recovery, phase cursor preservation and no inference on unconfirmed receipt.
+
+Feature gate `DRAGONZPYDER_MCP_WORKFLOW_WAIT_ENABLED=1` plus existing approval and workflow gates required. Original workflow authority, cancellation and budget still apply. No new sandbox, worker, schema migration, automatic mutation, provider onboarding or autonomous chat inference. CI pending.
+
 ## 2026-12-05 — MCP receipt context for subsequent chat turns
 
 - `api/agent_platform/mcp_actions.py`: Project at most twelve ledger status messages with stable action IDs and fixed server-authored text; no provider content, arguments, answers or grants.
