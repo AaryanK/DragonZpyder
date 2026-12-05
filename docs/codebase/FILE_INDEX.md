@@ -113,6 +113,7 @@ Shared harness, runtime, capabilities, MCP, bridges, scheduling, budgets, memory
 | [`mcp_adapter.py`](../../api/agent_platform/mcp_adapter.py) | ApprovedMCPServer and reviewed remote bindings; allowlisted hosts/tools, no arbitrary stdio or user endpoints. | Reviewed |
 | [`mcp_host.py`](../../api/agent_platform/mcp_host.py) | Version-aware MCP host adapter, capability profile, bounded official SDK discovery and invocation. | Reviewed source; pending conformance |
 | [`MCP_HOST_ARCHITECTURE.md`](../../api/agent_platform/MCP_HOST_ARCHITECTURE.md) | Protocol and provider-independent host requirements, existing code reuse and staged acceptance. | Architecture |
+| [`mcp_actions.py`](../../api/agent_platform/mcp_actions.py) | Encrypted exact action approvals, owner-scoped claim and one-shot execution receipts. | Pending qualification |
 | [`mcp_broker.py`](../../api/agent_platform/mcp_broker.py) | Provider-neutral grant-scoped discovery, tool schema validation, invocation receipts, lazy catalog tools. | Reviewed |
 | [`mcp_connection_http.py`](../../api/agent_platform/mcp_connection_http.py) | Browser/native connection start, callback, completion, listing and disconnect routes; session/CSRF boundary. | Reviewed |
 | [`mcp_connections.py`](../../api/agent_platform/mcp_connections.py) | Reviewed provider OAuth discovery and encrypted user-scoped connection lifecycle; not MCP protocol transport. | Reviewed |
@@ -185,6 +186,7 @@ SQL migrations for Personal goals/chat, request ledger, MCP and native voice/his
 | --- | --- | --- |
 | [`20261121_personal_goal_receipts.sql`](../../api/agent_platform/migrations/20261121_personal_goal_receipts.sql) | SQL named for 20261121 personal goal receipts; inspect statements, transaction requirements and target database before use. | Indexed |
 | [`20261122_first_party_chat.sql`](../../api/agent_platform/migrations/20261122_first_party_chat.sql) | SQL named for 20261122 first party chat; inspect statements, transaction requirements and target database before use. | Indexed |
+| [`20261205_mcp_action_approvals.sql`](../../api/agent_platform/migrations/20261205_mcp_action_approvals.sql) | Manual additive approval ledger in dedicated MCP credential database. | Pending qualification |
 | [`20261122_mcp_connections.sql`](../../api/agent_platform/migrations/20261122_mcp_connections.sql) | SQL named for 20261122 mcp connections; inspect statements, transaction requirements and target database before use. | Indexed |
 | [`20261122_personal_mcp_goal_selections.sql`](../../api/agent_platform/migrations/20261122_personal_mcp_goal_selections.sql) | SQL named for 20261122 personal mcp goal selections; inspect statements, transaction requirements and target database before use. | Indexed |
 | [`20261125_first_party_request_ledger.sql`](../../api/agent_platform/migrations/20261125_first_party_request_ledger.sql) | SQL named for 20261125 first party request ledger; inspect statements, transaction requirements and target database before use. | Indexed |
@@ -354,6 +356,7 @@ Backend contracts, regressions, PostgreSQL integration, and explicitly gated liv
 | [`test_local_monitor_receipt_integrity.py`](../../api/tests/test_local_monitor_receipt_integrity.py) | Test target: local monitor receipt integrity; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_long_horizon_monitoring_acceptance.py`](../../api/tests/test_long_horizon_monitoring_acceptance.py) | Test target: long horizon monitoring acceptance; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_mcp_adapter.py`](../../api/tests/test_mcp_adapter.py) | Test target: mcp adapter; inspect assertions and fixtures for the exact contract. | Indexed |
+| [`test_mcp_actions.py`](../../api/tests/test_mcp_actions.py) | Action policy, digest, model tool isolation and concurrent PostgreSQL approval regression tests. | Indexed |
 | [`test_mcp_host.py`](../../api/tests/test_mcp_host.py) | Offline SDK mode, capability negotiation, pagination, schema and receipt tests. | Indexed |
 | [`test_mcp_host_sdk2.py`](../../api/tests/test_mcp_host_sdk2.py) | Pinned SDK real in-process HTTP protocol qualification. | Indexed |
 | [`test_mcp_broker.py`](../../api/tests/test_mcp_broker.py) | Test target: mcp broker; inspect assertions and fixtures for the exact contract. | Indexed |
