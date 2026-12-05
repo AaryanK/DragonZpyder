@@ -138,3 +138,6 @@ Test account storage shows owner file count and byte quota, paginated ready file
 V4 secondary surfaces: native Tasks, Activity, Files and Apps can render inside the Personal shell via NativeMcpCenter embedded mode; legacy modal remains for V3. Computer page displays real capability availability only; direct VM controls and metrics not implemented. Chat DOM stays mounted while secondary pages are active.
 
 V4 secondary pages: Memory, Approvals and Customize use existing authorized operations; settings uses responsive card layout. Personal project folders are owner-scoped, additive PostgreSQL storage with authenticated CRUD and assignment; folder deletion preserves conversations; no folder-based execution authority. CI and production checks pending.
+
+## Canonical Luminous shell increment
+`LuminousShell.jsx` owns the presentation shell and prototype-inspired welcome; `PersonalTemplate.jsx` supplies navigation and chat callbacks, retains the live composer/transcript and secondary surfaces, and keeps the `?ui=v3` rollback. The four quick actions enter the existing chat prompt path and are disabled when sending is unavailable. No standalone demo records or simulated API are imported. Scoped styling lives in design-tokens.css. CI and authenticated browser fidelity remain pending.
