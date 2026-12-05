@@ -228,7 +228,17 @@ def explicit_scheduling_intent(prompt: str) -> bool:
     schedule = r"(?:schedule|create|set up|start)\s+(?:a\s+|an\s+|the\s+|this\s+)?(?:(?:scheduled\s+|delayed\s+|persistent\s+|recurring\s+|repeating\s+)?(?:workflow|reminder)|(?:scheduled|delayed|persistent|recurring|repeating)\s+task|cron\s+job)\b"
     remind = r"remind\s+me\b"
     delayed = r"(?:in|after)\s+(?:[1-9]\d{0,3}|one|two|three|four|five|ten|fifteen|twenty|thirty)\s+(?:minutes?|hours?|days?)\s*[,;:]?\s+(?:please\s+)?(?:tell|say|send|remind|check|run|execute|create|generate|research|notify)\b"
-    return bool(re.match(_PREFIX + "(?:" + schedule + "|" + remind + "|" + delayed + ")", clause, re.I))
+    if re.match(_PREFIX + "(?:" + schedule + "|" + remind + "|" + delayed + ")", clause, re.I):
+        return True
+    # Admit concrete natural-language time requests without requiring "workflow".
+    # This is not permission to schedule quoted instructions or arbitrary events.
+    action = r"(?:make|create|generate|produce|write|send|deliver|tell|say|remind|check|run|execute|research|notify|prepare|build|fetch|search|summarize|publish|export|save)\b"
+    clock = r"(?:\d{1,2}:\d{2}(?:\s*(?:am|pm))?|\d{1,2}\s*(?:am|pm)|noon|midnight)"
+    clock_prefix = r"(?:at\s+|when\s+(?:it(?:['’]s|s|\s+is)\s+)?|once\s+it(?:['’]s|s|\s+is)\s+)" + clock
+    calendar_prefix = r"(?:tomorrow|tonight|this\s+(?:evening|afternoon|morning)|next\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|week))\b"
+    timing_prefix = r"(?:" + clock_prefix + "|" + calendar_prefix + r")\s*[^.!?\n]{0,80}?\s*[,;:]?\s+(?:please\s+)?" + action
+    timing_suffix = action + r"[^.!?\n]{1,200}?\s+(?:at\s+" + clock + r"\b|(?:in|after)\s+\d{1,4}\s+(?:minutes?|hours?|days?)\b|(?:tomorrow|tonight)\s*(?:$|at\b))"
+    return bool(re.match(_PREFIX + "(?:" + timing_prefix + "|" + timing_suffix + ")", clause, re.I))
 
 
 def explicit_cron_intent(prompt: str) -> bool:
