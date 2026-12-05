@@ -442,6 +442,21 @@ export function appendWorkflowResults(receipts,conversationId){
   }
   return count;
 }
+export function applyMcpActionUpdates(updates,conversationId){
+  if(!Array.isArray(updates))return 0;
+  const labels={pending:"Awaiting your approval in Connected Apps.",executing:"Approved action is executing.",completed:"The MCP provider returned a response. The external effect has not been independently verified.",cancelled:"Action cancelled.",expired:"Action approval expired.",rejected:"Action rejected.",uncertain:"Action outcome is uncertain. Do not retry automatically."};
+  let count=0;
+  for(const item of updates.slice(0,175)){
+    if(item?.conversation_id!==conversationId||typeof item.action_id!=="string"||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(item.action_id)||!Object.hasOwn(labels,item.state))continue;
+    const old=transcript.rows.find(row=>row.mcpActionId===item.action_id);
+    const content=labels[item.state];
+    if(old?.mcpActionState===item.state)continue;
+    if(old)publishTranscript({rows:transcript.rows.map(row=>row.id===old.id?{...row,content,mcpActionState:item.state}:row)});
+    else addTranscriptRow("assistant",content,{mcpActionId:item.action_id,mcpActionState:item.state,meta:"MCP action · "+item.action_id.slice(0,8),restoring:true});
+    count++;
+  }
+  return count;
+}
 export function addTranscriptRow(role,content,options={}){
   const id=++transcriptSequence;
   publishTranscript({visible:true,rows:[...transcript.rows,{id,role,content:String(content||""),...options}]});
