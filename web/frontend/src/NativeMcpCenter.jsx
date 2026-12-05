@@ -355,7 +355,7 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false 
       <div className="dz-center-content">
         <header className="dz-center-top"><strong>{activePage==="library"?"Files":activePage==="tasks"?(embedded?"Tasks":"Activity"):activePage==="activity"?"Activity":embedded?"Apps":"Connections & tools"}</strong><button type="button" onClick={onClose} aria-label="Close capability center"><UiIcon name="close"/> {embedded?"Back to chat":"Close"}</button></header>
         <div className="dz-center-body">
-          {activePage==="library"?<NativeFileLibrary onClose={onClose}/>:["tasks","activity"].includes(activePage)?<NativeGoals dashboard={embedded} activityOnly={activePage==="activity"}/>:<div className="dz-center-stack"><div className="dz-center-intro"><h2>Connected apps</h2><p>Connect an app, then choose which accounts DragonZpyder may use in this conversation.</p></div>
+          {activePage==="library"?<NativeFileLibrary onClose={onClose}/>:["tasks","activity"].includes(activePage)?<NativeGoals dashboard={embedded} activityOnly={activePage==="activity"} onNewTask={embedded?onClose:undefined}/>:<div className="dz-center-stack"><div className="dz-center-intro"><h2>Connected apps</h2><p>Connect an app, then choose which accounts DragonZpyder may use in this conversation.</p></div>
           {error && <div className="dz-center-error" role="alert">{error}</div>}
           {success && <p role="status">{success}</p>}
           {!["connections","tasks","library","activity"].includes(page) && <p>Other legacy workspace controls are not
