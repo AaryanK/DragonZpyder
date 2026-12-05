@@ -402,6 +402,11 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             raise ValueError("Durable workflow tools disabled")
         from .workflow_chains import discovery_tool, REFERENCE_HELP
         workflow_tools.append(discovery_tool([*search_tools,*native_computer_tools,*artifact_tools]))
+        if any(getattr(t,"name","")=="watch_next_library_pdf" for t in workflow_tools):
+            prompt += ("\nUse watch_next_library_pdf when the user requests an action on the next uploaded PDF in their Library. "
+                       "This is a one-shot native Hatchet event subscription, not polling. It expires in 30 days or on original session revocation. "
+                       "Do not create the output now or claim the trigger already fired. Define the required output artifact in the response phase. "
+                       "The triggering PDF is not attached or read in this increment. Never silently substitute this watch for repeating monitoring. ")
         if any(getattr(t,"name","")=="schedule_cron_workflow" for t in workflow_tools):
             prompt += ("\nUse schedule_cron_workflow for explicitly requested recurrence only. Hatchet owns cron timing. "
                        "Explain the UTC cadence, expiry and run cap; ask for an explicit bounded request if the requested recurrence exceeds supported bounds. "
