@@ -10,7 +10,7 @@ const bounded=(x,min,max)=>Array.isArray(x)&&x.length>=min&&x.length<=max;
 const number=x=>typeof x==="number"&&Number.isFinite(x)&&Math.abs(x)<=1e12;
 const nonnegative=x=>number(x)&&x>=0;
 const point=(x,check)=>exact(x,["label","value"])&&label(x.label)&&check(x.value);
-const range=x=>exact(x,["label","type","min","max","step","initial"])&&label(x.label)&&x.type==="range"&&[x.min,x.max,x.step,x.initial].every(number)&&x.min<x.max&&x.step>0&&x.step<=x.max-x.min&&x.initial>=x.min&&x.initial<=x.max;
+const range=x=>exact(x,["label","type","min","max","step","initial"])&&label(x.label)&&x.type==="range"&&[x.min,x.max,x.step,x.initial].every(number)&&x.min<x.max&&x.step>0&&x.step<=x.max-x.min&&x.initial>=x.min&&x.initial<=x.max&&Math.abs((x.initial-x.min)/x.step-Math.round((x.initial-x.min)/x.step))<=1e-7;
 const field=x=>{
   if(!object(x)||!label(x.label))return false;
   if(x.type==="range")return range(x);
@@ -75,7 +75,7 @@ function Bars({items}){
   return <div className="v4-generated-bars">{items.map((item,i)=><div key={i} className="v4-generated-bar"><div><span>{item.label}</span><strong>{format(item.value)}</strong></div><meter min={0} max={max} value={item.value} aria-label={item.label}/></div>)}</div>;
 }
 function DataTable({columns,rows}){
-  return <div className="v4-generated-table-scroll" tabIndex={0} role="region" aria-label="Scrollable data table"><table><thead><tr>{columns.map((c,i)=><th scope="col" key={i}>{c}</th>)}</tr></thead><tbody>{rows.map((row,i)=><tr key={i}>{row.map((cell,j)=><td key={j}>{typeof cell==="number"?format(cell):cell}</td>)}</tr>)}</tbody></table></div>;
+  return <div className="v4-generated-table-scroll" tabIndex={0} role="region" aria-label="Scrollable data table"><table><thead><tr>{columns.map((c,i)=><th scope="col" key={i}>{c}</th>)}</tr></thead><tbody>{rows.map((row,i)=><tr key={i}>{row.map((cell,j)=><td key={j}>{typeof cell==="number"?String(cell):cell}</td>)}</tr>)}</tbody></table></div>;
 }
 function Values({items}){
   return <details className="v4-generated-details"><summary>View data values</summary><DataTable columns={["Label","Value"]} rows={items.map(i=>[i.label,i.value])}/></details>;
@@ -83,7 +83,7 @@ function Values({items}){
 function Line({items}){
   const lo=Math.min(...items.map(i=>i.value)),hi=Math.max(...items.map(i=>i.value));
   const span=hi-lo||1;
-  const xy=items.map((i,n)=>[18+n/(items.length-1)*284,132-((i.value-lo)/span)*112]);
+  const xy=items.map((i,n)=>[18+n/(items.length-1)*284,hi===lo?76:132-((i.value-lo)/span)*112]);
   return <><div className="v4-generated-chart-axis"><span>{format(hi)}</span><span>{format(lo)}</span></div><svg className="v4-generated-line" viewBox="0 0 320 150" role="img" aria-label="Line chart; exact values in the data table">
     {[20,76,132].map(y=><line className="v4-generated-gridline" key={y} x1="18" x2="302" y1={y} y2={y}/>)}
     <polyline className="v4-generated-series" points={xy.map(p=>p.join(",")).join(" ")} fill="none" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round"/>
