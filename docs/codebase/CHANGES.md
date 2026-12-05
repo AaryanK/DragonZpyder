@@ -1740,3 +1740,7 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 
 ## 2026-12-05 — Reconcile V4 with concurrent MCP authority changes
 - Preserved upstream exact action approval UI and finite workflow connector grant review, expiry, revocation and authorization while carrying forward PR #288 presentation changes onto current develop. No permission expansion, backend change, or production deployment. New head requires CI and authenticated visual acceptance.
+
+## 2026-12-05 — V4 project folder sidebar inventory
+- `web/frontend/src/PersonalTemplate.jsx`: load actual owner-scoped project records in chat, render expandable folders and native conversation links, refresh on return from manager, abort requests on unmount. No new API or authorization.
+- `web/frontend/src/design-tokens.css`: responsive folder styles. `web/frontend/tests/native-routing.spec.js`: verify newly created project appears in sidebar and expands on return. CI pending.
