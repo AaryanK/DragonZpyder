@@ -674,6 +674,11 @@ These paths are additional to the original 427 tracked files; the generated inde
 - [`.github/workflows/README.md`](../../.github/workflows/README.md) — Local directory guide.
 - [`.github/workflows/codebase-docs.yml`](../../.github/workflows/codebase-docs.yml) — Documentation CI workflow.
 - [`CODEBASE.md`](../../CODEBASE.md) — Codebase navigation documentation.
+- [`api/auth/__init__.py`](../../api/auth/__init__.py) — Request authentication domain.
+- [`api/auth/principal.py`](../../api/auth/principal.py) — Request authentication domain.
+- [`api/auth/dependencies.py`](../../api/auth/dependencies.py) — Request authentication domain.
+- [`api/auth/README.md`](../../api/auth/README.md) — Request authentication domain.
+- [`api/tests/test_identity_request_dependencies.py`](../../api/tests/test_identity_request_dependencies.py) — Request authentication regression tests.
 - [`api/README.md`](../../api/README.md) — Local directory guide.
 - [`api/agent_platform/CODE_MAP.md`](../../api/agent_platform/CODE_MAP.md) — Local directory guide.
 - [`api/agent_platform/benchmarks/README.md`](../../api/agent_platform/benchmarks/README.md) — Local directory guide.

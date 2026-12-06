@@ -4,6 +4,10 @@
 
 Baseline: [develop at d38aa819af86](https://github.com/AaryanK/DragonZpyder/tree/d38aa819af869c3b4f5d979939441b711324d3e5).
 
+## Request authentication (refactor branch)
+
+For request-to-user resolution, start at [api/auth/README.md](api/auth/README.md), then [dependencies.py](api/auth/dependencies.py). Existing chat `_owner` is a compatibility adapter; the identity session implementation remains authoritative. CI and production verification pending.
+
 ## API domain refactor plan
 
 Start at [API domain refactor — implementation plan](docs/codebase/API_REFACTOR_PLAN.md) for the proposed module layout, current-to-target ownership inventory, authentication and harness flows, deployment compatibility, and dependency-ordered migration gates. Planning only; existing source paths remain authoritative until verified migration.

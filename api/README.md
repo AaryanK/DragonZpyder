@@ -25,6 +25,10 @@ Read [repository instructions](../AGENTS.md) and [codebase navigation](../CODEBA
 | [`staging_ui.html`](staging_ui.html) | Navigation hint: staging ui; source behavior not independently reviewed. | Indexed |
 | [`usage_ledger.py`](usage_ledger.py) | Append-only PostgreSQL metering, normalized token/cost usage and optional AES-GCM payload escrow; unknown cost is not zero. | Reviewed |
 
+## Request authentication
+
+Start at [auth/README.md](auth/README.md) for the new request-level dependency and compatibility boundary. Existing login and session storage remain in identity/.
+
 ## API architecture refactor (planning)
 
 See [API domain refactor — implementation plan](../docs/codebase/API_REFACTOR_PLAN.md) for the target package layout, file ownership and migration sequence. Existing runtime paths and service contracts are unchanged.
