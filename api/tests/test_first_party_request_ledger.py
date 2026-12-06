@@ -339,15 +339,16 @@ def test_workflow_receipts_are_projected_by_owner_and_conversation():
                         report=report, report_sha256=digest, state="completed",
                         objective="Pulse", created_at=datetime.now(timezone.utc))
         db = AsyncMock()
-        db.fetch.return_value = [record(2, "invalid"), record(1, engine.plan_digest(report)),
-                                 record(0, engine.plan_digest(report))]
+        phase_rows = [record(2, "invalid"), record(1, engine.plan_digest(report)),
+                      record(0, engine.plan_digest(report))]
+        db.fetch.side_effect = [phase_rows, [], phase_rows, []]
         first = await delivery.results(db, owner, conversation)
         second = await delivery.results(db, owner, conversation)
         assert [x["content"] for x in first] == ["PULSE-OK", "PULSE-OK"]
         assert [x["id"] for x in first] == [x["id"] for x in second]
         assert first[0]["id"] != first[1]["id"]
         assert all(x["conversation_id"] == str(conversation) for x in first)
-        sql, scoped_owner, scoped_conversation, bound = db.fetch.await_args.args
+        sql, scoped_owner, scoped_conversation, bound = db.fetch.await_args_list[0].args
         assert "w.owner_id=$1 AND w.conversation_id=$2" in sql
         assert (scoped_owner, scoped_conversation, bound) == (owner, conversation, 100)
         context = delivery.context_messages(first)
@@ -374,5 +375,54 @@ def test_scheduling_reconciliation_reports_evidence_without_replaying_or_complet
         db.execute.assert_not_awaited()
         db.fetchrow.side_effect = [None, None]
         assert await delivery.scheduling_receipt(db, owner, conversation, request_id) is None
+
+    asyncio.run(scenario())
+
+
+def test_workflow_failure_is_projected_in_original_conversation():
+    from datetime import datetime, timezone
+    from agent_platform import workflow_conversation as delivery
+
+    async def scenario():
+        owner, conversation, goal = "owner-a", uuid4(), uuid4()
+        failure = dict(goal_id=goal, next_sequence=1, state="uncertain",
+                       blocked_reason="chain_tool_timeout", updated_at=datetime.now(timezone.utc),
+                       objective="Pulse", failure_report=None)
+        db = AsyncMock()
+        db.fetch.side_effect = [[], [failure], [], [failure]]
+        first = await delivery.results(db, owner, conversation)
+        second = await delivery.results(db, owner, conversation)
+        assert len(first) == 1 and first == second
+        item = first[0]
+        assert item["conversation_id"] == str(conversation)
+        assert item["id"] == f"workflow-result:{goal}:failure:1"
+        assert item["acceptance_verified"] is False
+        assert item["error_code"] == "chain_tool_timeout"
+        assert "may have taken effect" in item["content"]
+        sql, *args = db.fetch.await_args_list[1].args
+        assert "owner_id=$1 AND conversation_id=$2" in sql
+        assert args == [owner, conversation, 100]
+        assert delivery.context_messages(first)[0]["role"] == "assistant"
+
+    asyncio.run(scenario())
+
+
+def test_failure_report_fallback_is_durable_without_model_authority():
+    import json
+    from agent_platform import workflow_conversation as delivery
+
+    async def scenario():
+        db = AsyncMock()
+        goal = uuid4()
+        await delivery.store_failure_reply(db, goal_id=goal, owner="owner-a",
+            state="blocked", reason="chain_tool_arguments_invalid", sequence=0,
+            step_id="parse", tool_name="workflow_sum", can_generate=False)
+        db.execute.assert_awaited_once()
+        sql, *args = db.execute.await_args.args
+        assert args[:3] == [goal, "owner-a", "blocked"]
+        report = json.loads(args[3])
+        assert report["model_generated"] is False
+        assert "parse (workflow_sum)" in report["content"]
+        assert "did not complete" in report["content"]
 
     asyncio.run(scenario())
