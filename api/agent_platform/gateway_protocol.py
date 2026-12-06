@@ -15,7 +15,9 @@ OUTPUT_LIMIT_CODE = "agent_output_limit_reached"
 TOOL_SELECTION_CODE = "agent_tool_selection_rejected"
 REQUEST_SHAPE_CODE = "agent_request_shape_rejected"
 TOOL_COUNT_CODE = "agent_tool_count_rejected"
-MAX_AGENT_TOOLS = 40
+# Permit the full native/authorized catalog on ordinary runs. Retain a finite
+# protocol ceiling; larger catalogs use model-led schema selection.
+MAX_AGENT_TOOLS = 128
 
 
 class AgentProtocolError(ValueError):
