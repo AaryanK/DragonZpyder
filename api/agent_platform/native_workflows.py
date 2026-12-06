@@ -28,7 +28,7 @@ from langchain.tools import ToolRuntime
 
 from .first_party_chat import _owner,_conversation_db,_require_conversation
 from .budget_reservations import amount
-from .workflow_chains import ToolChain,ChainRejected,ChainFailure,validate_chain,execute_chain,REFERENCE_HELP
+from .workflow_chains import ToolChain,ChainRejected,ChainFailure,ChainOutcomeUnconfirmed,validate_chain,execute_chain,REFERENCE_HELP
 
 router=APIRouter(tags=["native-durable-workflows"])
 MAX_STEPS=6
@@ -1120,7 +1120,7 @@ async def execute_phase(goal_id,app_state):
                     allowed=await auth_db.fetchval("""SELECT EXISTS(SELECT 1 FROM dz_native_workflows
                         WHERE goal_id=$1 AND owner_id=$2 AND state IN ('active','inflight') AND NOT cancel_requested)""",goal_id,owner)
                 if not allowed:raise PermissionError("Workflow cancelled or blocked")
-            async def stop(reason,state="blocked"):
+            async def stop(reason,state="blocked",*,step_id=None,tool_name=None):
                 from .hatchet_library_events import ready as event_ready,publish
                 if event_ready() and state in ("blocked","uncertain"):
                     async with db.transaction():
@@ -1129,8 +1129,25 @@ async def execute_phase(goal_id,app_state):
                         if updated:
                             await publish(db,owner=owner,event_type="workflow.failed",subject=goal_id,data={"state":state})
                 else:
-                    await db.execute("""UPDATE dz_native_workflows SET state=$2,blocked_reason=$3,
-                        updated_at=now() WHERE goal_id=$1 AND state IN ('active','inflight')""",goal_id,state,reason)
+                    updated=await db.fetchval("""UPDATE dz_native_workflows SET state=$2,blocked_reason=$3,
+                        updated_at=now() WHERE goal_id=$1 AND state IN ('active','inflight') RETURNING goal_id""",goal_id,state,reason)
+                if updated and state in ("blocked","uncertain"):
+                    # Failure is committed first; a failed model or notification cannot
+                    # turn an unsuccessful phase into a success or replay the phase.
+                    try:
+                        from .workflow_conversation import store_failure_reply
+                        can_generate=False
+                        if reason!="authority_or_cancellation":
+                            try:
+                                await verify_workflow_authority(row,owner,goal_id)
+                                can_generate=True
+                            except Exception:
+                                pass
+                        await store_failure_reply(db,goal_id=goal_id,owner=owner,state=state,
+                            reason=reason,sequence=row["next_sequence"],step_id=step_id,
+                            tool_name=tool_name,can_generate=can_generate)
+                    except Exception as exc:
+                        log.warning("DZ_WORKFLOW_FAILURE_REPORT_UNAVAILABLE goal=%s type=%s",goal_id,type(exc).__name__)
                 return {"goal_id":str(goal_id),"state":state,"reason":reason}
             try:
                 await authorize()
@@ -1446,6 +1463,8 @@ async def execute_phase(goal_id,app_state):
                 cancelled=await db.fetchval("SELECT cancel_requested FROM dz_native_workflows WHERE goal_id=$1",goal_id)
                 if cancelled:
                     return await stop("cancelled","cancelled")
+                if isinstance(exc,ChainOutcomeUnconfirmed):
+                    return await stop(str(exc),"uncertain",step_id=exc.step_id,tool_name=exc.tool_name)
                 if isinstance(exc,(ChainRejected,ChainFailure)):
                     # Only fixed internal codes; never expose tool payloads or
                     # provider exception text through status or logs.
@@ -1456,11 +1475,11 @@ async def execute_phase(goal_id,app_state):
                         "chain_reference_unavailable", "chain_reference_path_invalid",
                         "chain_condition_not_boolean", "chain_receipt_missing",
                         "chain_nonstructured_result", "chain_tool_rejected", "chain_tool_failed",
-                        "invalid_chain_result", "chain_result_bound",
+                        "invalid_chain_result", "chain_result_bound", "chain_tool_arguments_invalid",
                     }
                     code = str(exc) if str(exc) in allowed_codes else "chain_contract_failed"
                     log.warning("DZ_WORKFLOW_CHAIN_FAILED goal=%s phase=%s code=%s",goal_id,seq,code)
-                    return await stop(code)
+                    return await stop(code,step_id=getattr(exc,"step_id",None),tool_name=getattr(exc,"tool_name",None))
                 # An explicit gateway rejection is not an ambiguous external
                 # effect. Preserve the existing checkpoint, never replay it.
                 from .personal_bridge import inference_failure_code
