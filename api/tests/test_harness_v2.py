@@ -443,7 +443,7 @@ def test_capability_selection_respects_combined_gateway_ceiling():
         return [t.name for t in request.tools]
 
     async def run():
-        optional=[SimpleNamespace(name=f"optional_{i}") for i in range(55)]
+        optional=[SimpleNamespace(name=f"optional_{i}") for i in range(MAX_AGENT_TOOLS + 15)]
         core=[SimpleNamespace(name=f"core_{i}") for i in range(12)]
         select, middleware, _ = model_capability_selector({"external_apps":optional})
         request=Request(core+optional+[select])
