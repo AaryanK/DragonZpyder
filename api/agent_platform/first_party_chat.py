@@ -23,6 +23,7 @@ from typing import Literal
 
 from identity.http_bridge import _identity_db, _issuer, _enabled as _identity_enabled
 from identity.sessions import SessionDenied, resolve_browser_session
+from auth.dependencies import resolve_browser_principal
 from .execution_contract import graph_superstep_limit
 from .product_appearance import AppearanceInput, get_appearance, update_appearance, appearance_tools
 from .user_context import UserContext, user_context_tools
@@ -54,20 +55,13 @@ def _enabled() -> None:
 
 
 async def _owner(request: Request, *, changing: bool) -> str:
+    """Compatibility entry point; enforce chat gates and resolve via auth."""
     _enabled()
-    # Origin is checked by the first-party issuer and by the web's restricted
-    # same-origin reverse proxy. A browser cannot choose its execution user.
-    if changing and request.headers.get("origin") != _issuer():
-        raise HTTPException(403, "Origin rejected")
-    secret = request.cookies.get("__Host-dz_identity", "")
-    csrf = request.headers.get("x-dz-csrf", "") if changing else None
-    try:
-        async with _identity_db() as conn:
-            return await resolve_browser_session(
-                conn, secret=secret, csrf=csrf, require_csrf=changing,
-            )
-    except SessionDenied:
-        raise HTTPException(401, "Active DragonZpyder session required") from None
+    principal = await resolve_browser_principal(
+        request, changing=changing, db_factory=_identity_db,
+        issuer_resolver=_issuer, session_resolver=resolve_browser_session,
+    )
+    return principal.subject
 
 
 @asynccontextmanager

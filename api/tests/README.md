@@ -10,6 +10,7 @@ Read [repository instructions](../../AGENTS.md) and [codebase navigation](../../
 | [`acceptance_computer.py`](acceptance_computer.py) | Independent isolated-computer verification fixture; preserves actual export, publication readback and cleanup checks. | Test support; CI pending |
 | [`acceptance_synthetic_business.py`](acceptance_synthetic_business.py) | Synthetic business tools for offline graph acceptance; never bound in production. | Test support; CI pending |
 | [`acceptance_subjective_monitoring.py`](acceptance_subjective_monitoring.py) | Evidence-bound subjective recommendation contract exercised by offline tests; not a product execution path. | Test support; CI pending |
+| [`test_identity_request_dependencies.py`](test_identity_request_dependencies.py) | Offline request-to-principal, HTTP method, session denial and rollout gate regression tests. | CI pending |
 | [`test_agent_evaluation.py`](test_agent_evaluation.py) | Test target: agent evaluation; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_agent_gateway_protocol.py`](test_agent_gateway_protocol.py) | Test target: agent gateway protocol; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_voice_presentation.py`](test_voice_presentation.py) | Offline speech projection, modality fingerprint, phrase buffer and context preservation regression contracts. | Implemented; verification pending |

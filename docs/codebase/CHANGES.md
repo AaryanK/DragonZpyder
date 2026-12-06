@@ -1,5 +1,15 @@
 # Codebase change records
 
+## 2026-12-06 — API refactor: extract request authentication
+
+- `api/auth/__init__.py`: expose the typed user principal from the new domain; no middleware or runtime registration.
+- `api/auth/principal.py`: frozen subject-only UserPrincipal, no secrets or resource authority.
+- `api/auth/dependencies.py`: canonical request authentication, preserving origin/CSRF/session denial semantics; new CurrentUser dependency checks identity gates and HTTP method, and remains distinct from service/OIDC/delegated authority.
+- `api/agent_platform/first_party_chat.py`: replace inline _owner authentication with a thin compatibility adapter; retain original chat gates, subject string, HTTP errors and monkeypatch seams for existing callers. No route/SQL change.
+- `api/tests/test_identity_request_dependencies.py`: exercise new and old-compatible resolver contracts, method policy, gates, no bearer fallback and error behavior with offline mocks; existing session/first-party regressions remain in CI.
+
+No database migration, feature enablement, deployment or paid calls. New tests are included by existing test_identity_*.py CI glob. CI and deployed behavior pending. Rollback by reverting this source-only increment; no state transformation.
+
 ## 2026-12-06 — Authorized tool exposure and originating-chat workflow failure delivery
 
 - `api/agent_platform/first_party_chat.py`: Add best-effort additive failure-report column migration; preserve existing workflow authority and chat ledger.

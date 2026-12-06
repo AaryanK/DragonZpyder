@@ -1,6 +1,6 @@
 # api/identity
 
-First-party identity HTTP handlers, auth/session/token primitives, account migration and SQL schemas.
+First-party identity HTTP handlers, auth/session/token primitives, account migration and SQL schemas. For the request-level browser authentication facade, start at [api/auth](../auth/README.md).
 
 Read [repository instructions](../../AGENTS.md) and [codebase navigation](../../CODEBASE.md). See the [implementation guide](../../docs/codebase/IMPLEMENTATION.md) and [complete baseline file inventory](../../docs/codebase/FILE_INDEX.md). This is a navigation note, not proof that a feature is enabled or deployed.
 
