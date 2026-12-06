@@ -4,7 +4,57 @@ The phase receipt is already committed atomically with the execution cursor.
 Project it rather than copying it into a second mutable execution ledger.
 Stable goal/sequence IDs support retry, historical recovery and UI deduplication.
 """
+import asyncio
+import json
+import logging
 import asyncpg
+
+log = logging.getLogger(__name__)
+
+
+def failure_content(state, reason, sequence, *, step_id=None, tool_name=None):
+    text = f"Workflow {state} at phase {sequence + 1}. Error: {reason}."
+    if step_id and tool_name:
+        text += f" Step: {step_id} ({tool_name})."
+    if state == "uncertain":
+        return text + " The operation may have taken effect. Inspect its outcome before retrying."
+    return text + " This phase did not complete successfully; dependent phases were not run."
+
+
+async def store_failure_reply(db, *, goal_id, owner, state, reason, sequence,
+                              step_id=None, tool_name=None, can_generate=False):
+    """Best-effort metered explanation; never execute tools or replace the failure fence."""
+    fallback = failure_content(state, reason, sequence, step_id=step_id, tool_name=tool_name)
+    report = {"content": fallback, "step_id": step_id, "tool_name": tool_name,
+              "model_generated": False}
+    query = """UPDATE dz_native_workflows SET failure_report=$4::jsonb
+        WHERE goal_id=$1 AND owner_id=$2 AND state=$3"""
+    try:
+        await db.execute(query, goal_id, owner, state, json.dumps(report))
+    except (asyncpg.UndefinedColumnError, asyncpg.UndefinedTableError):
+        # Older schema still projects the terminal state directly into chat.
+        return
+    if not can_generate:
+        return
+    try:
+        from .runtime import model_client
+        from langchain_core.messages import SystemMessage, HumanMessage
+        model = model_client(parent_job_id=str(goal_id))
+        response = await asyncio.wait_for(model.ainvoke([
+            SystemMessage(content="Explain the recorded workflow failure in one or two concise sentences. "
+                "Use only the provided failure facts; do not invent a cause, claim success, perform actions, "
+                "or recommend replaying uncertain operations. Do not expose secrets or request credentials."),
+            HumanMessage(content=fallback),
+        ]), timeout=15)
+        answer = response.content
+        if isinstance(answer, str) and answer.strip():
+            report["content"] = fallback + "\n\n" + answer.strip()[:1200]
+            report["model_generated"] = True
+            await db.execute(query, goal_id, owner, state, json.dumps(report))
+    except Exception as exc:
+        # A failed notification model or exhausted parent budget cannot hide the
+        # committed failure or trigger another paid inference attempt.
+        log.warning("DZ_WORKFLOW_FAILURE_REPLY_UNAVAILABLE goal=%s type=%s", goal_id, type(exc).__name__)
 
 
 async def results(db, owner, conversation_id, limit=100):
@@ -45,7 +95,41 @@ async def results(db, owner, conversation_id, limit=100):
             "artifacts": files[:20],
             "acceptance_verified": report.get("acceptance_verified") is True,
         })
-    return out
+    # Failure rows do not advance the phase cursor or masquerade as successful
+    # phase receipts. A stable ID also makes repeated reads/wakes idempotent.
+    try:
+        failures = await db.fetch("""
+            SELECT goal_id,next_sequence,state,blocked_reason,updated_at,
+                   plan->>'objective' AS objective,
+                   to_jsonb(w)->'failure_report' AS failure_report
+            FROM dz_native_workflows w
+            WHERE owner_id=$1 AND conversation_id=$2 AND state IN ('blocked','uncertain')
+            ORDER BY updated_at DESC,goal_id DESC LIMIT $3
+            """, owner, conversation_id, limit)
+    except (asyncpg.UndefinedTableError, asyncpg.UndefinedColumnError):
+        failures = []
+    for row in failures:
+        seq = row["next_sequence"]
+        report = as_json(row["failure_report"]) if row["failure_report"] else {}
+        report = report if isinstance(report, dict) else {}
+        reason = row["blocked_reason"] or "failure_reason_unavailable"
+        content = report.get("content") or failure_content(row["state"], reason, seq)
+        out.append({
+            "id": f"workflow-result:{row['goal_id']}:failure:{seq}",
+            "conversation_id": str(conversation_id),
+            "goal_id": str(row["goal_id"]),
+            "sequence": seq,
+            "phase_id": "failure",
+            "objective": (row["objective"] or "")[:400],
+            "created_at": row["updated_at"].isoformat(),
+            "content": content[:4000],
+            "artifacts": [],
+            "acceptance_verified": False,
+            "state": row["state"],
+            "error_code": reason,
+            "model_generated": report.get("model_generated") is True,
+        })
+    return sorted(out, key=lambda item: (item["created_at"], item["id"]))[-limit:]
 
 
 async def scheduling_receipt(db, owner, conversation_id, request_id):

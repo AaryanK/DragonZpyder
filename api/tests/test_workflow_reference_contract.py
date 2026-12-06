@@ -105,3 +105,27 @@ def test_discovery_advertises_addressable_schema():
     assert tool["reference_examples"]["value"] == ["result", "value"]
     assert tool["output_schema"]["oneOf"][0]["properties"]["result"]["properties"]["value"] == {"type": "number"}
     assert '["result","value"]' in result["reference_contract"]
+
+
+def test_invalid_tool_arguments_identify_the_failing_step():
+    from agent_platform.workflow_chains import ChainFailure
+    chain = plan([{"id": "total", "tool": "workflow_sum", "arguments": {}}],
+                 ref("total", "result", "value"))
+    with pytest.raises(ChainFailure, match="chain_tool_arguments_invalid") as failure:
+        execute(chain)
+    assert failure.value.step_id == "total"
+    assert failure.value.tool_name == "workflow_sum"
+
+
+def test_native_tool_outcomes_detect_semantic_failures():
+    import json
+    from langchain_core.messages import ToolMessage
+    from agent_platform.tool_outcomes import tool_outcome
+    for name, payload in [
+        ("computer_shell", {"exit_code": 1}),
+        ("computer_python", {"timed_out": True}),
+        ("schedule_workflow", {"state": "blocked"}),
+        ("select_capabilities", {"status": "failed"}),
+    ]:
+        message = ToolMessage(name=name, tool_call_id="x", content=json.dumps(payload))
+        assert tool_outcome(message) == "failed"

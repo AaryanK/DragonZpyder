@@ -112,7 +112,7 @@ def test_history_filters_internal_messages_and_restores_owner_outputs(monkeypatc
     class DB:
         async def fetch(self,query,owner,conversation,*bounds):
             assert owner=="owner-a" and conversation==cid
-            if "dz_native_workflow_phases" in query:
+            if "dz_native_workflow_phases" in query or "AS failure_report" in query:
                 assert bounds == (100,)
                 return []
             if "AS source_hashes" in query:

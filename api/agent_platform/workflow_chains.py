@@ -107,6 +107,20 @@ class ChainRejected(ValueError):
 class ChainFailure(RuntimeError):
     """Known contract failure, not an uncertain external effect."""
 
+    def __init__(self, code, *, step_id=None, tool_name=None):
+        super().__init__(code)
+        self.step_id = step_id
+        self.tool_name = tool_name
+
+
+class ChainOutcomeUnconfirmed(RuntimeError):
+    """A dispatched operation may have taken effect; never replay it."""
+
+    def __init__(self, code, *, step_id, tool_name):
+        super().__init__(code)
+        self.step_id = step_id
+        self.tool_name = tool_name
+
 def packed(value):
     try:
         raw=json.dumps(value,ensure_ascii=False,allow_nan=False,separators=(",",":"))
@@ -231,7 +245,7 @@ def pure_tools():
 def reviewed_registry(tools):
     return {t.name:t for t in [*pure_tools(),*tools] if t.name in CONTRACTS}
 
-def discovery_tool(tools):
+def discovery_tool(tools, *, agent_tools=()):
     from langchain_core.tools import tool
     registry=reviewed_registry(tools)
     @tool
@@ -248,7 +262,14 @@ def discovery_tool(tools):
                             "reference_examples":reference_examples(name),
                             "effect":risk,"bindable_arguments":list(bindings),
                             "on_error":["stop","continue"] if risk in {"pure","read"} else ["stop"]})
-        return {"tools":matches,"reference_contract":REFERENCE_HELP,"agent_phase":"Omit tool_chain to invoke the canonical scoped agent.",
+        # A foreground binding is only a candidate for a future authorized agent phase;
+        # it is not a reviewed deterministic step or a durable connector grant.
+        agent_candidates=[{"name":t.name,"description":t.description,
+                           "execution_kind":"agent_phase_candidate"}
+                          for t in agent_tools if t.name not in registry
+                          and (not q or any(word in (t.name+" "+t.description).casefold() for word in q.split()))]
+        return {"tools":matches,"agent_phase_candidates":agent_candidates,
+                "reference_contract":REFERENCE_HELP,"agent_phase":"Omit tool_chain to invoke the canonical scoped agent; live durable authority is still required.",
                 "wait":"Hatchet schedules the initial wake; in-chain durable waits are not implemented."}
     return discover_workflow_tools
 
@@ -256,6 +277,7 @@ async def execute_chain(chain:ToolChain,*,tools,dependencies,origin,authorize,al
     """Execute bound tools once, collecting real tool receipts and selected output."""
     from langchain_core.messages import AIMessage, ToolMessage
     from langchain_core.tools import ToolException
+    from pydantic import ValidationError
     from .tool_outcomes import tool_outcome
     registry=reviewed_registry(tools)
     validate_chain(chain,dependencies=dependencies,allow_computer=allow_computer,available=registry)
@@ -268,13 +290,26 @@ async def execute_chain(chain:ToolChain,*,tools,dependencies,origin,authorize,al
         if step.when is not None:
             condition=read_ref(step.when,outputs)
             if type(condition) is not bool:
-                raise ChainFailure("chain_condition_not_boolean")
+                raise ChainFailure("chain_condition_not_boolean",step_id=step.id,tool_name=step.tool)
             if not condition:
                 outputs[step.id]={"ok":False,"skipped":True}
                 continue
-        args={**step.arguments,**{key:read_ref(ref,outputs) for key,ref in step.bindings.items()}}
-        packed(args)
+        try:
+            args={**step.arguments,**{key:read_ref(ref,outputs) for key,ref in step.bindings.items()}}
+            packed(args)
+        except ChainFailure as exc:
+            raise ChainFailure(str(exc),step_id=step.id,tool_name=step.tool) from exc
         actual=registry[step.tool].model_copy(update={"handle_tool_error":False,"handle_validation_error":False})
+        # Validate before dispatch. Do not interpret a validation exception raised
+        # inside a dispatched tool as proof that it had no side effect.
+        try:
+            actual.get_input_schema().model_validate(args)
+        except ValidationError as exc:
+            if step.on_error=="continue" and CONTRACTS[step.tool][1] in {"pure","read"}:
+                failed+=1
+                outputs[step.id]={"ok":False,"error":"tool_failed"}
+                continue
+            raise ChainFailure("chain_tool_arguments_invalid",step_id=step.id,tool_name=step.tool) from exc
         call_id=str(uuid4())
         call={"name":step.tool,"args":args,"id":call_id,"type":"tool_call"}
         # This is a deterministic dispatch descriptor, not model-generated text.
@@ -296,19 +331,26 @@ async def execute_chain(chain:ToolChain,*,tools,dependencies,origin,authorize,al
                       or result.get("timed_out") is True or ("exit_code" in result and result["exit_code"]!=0))
             if rejected:
                 if CONTRACTS[step.tool][1] not in {"pure","read"}:
-                    raise RuntimeError("chain_effect_outcome_unconfirmed")
+                    raise ChainOutcomeUnconfirmed("chain_effect_outcome_unconfirmed",step_id=step.id,tool_name=step.tool)
                 raise ChainFailure("chain_tool_rejected")
             messages.append(receipt)
             successful.append(step.tool)
             outputs[step.id]={"ok":True,"result":result}
         except (ChainFailure,ToolException) as exc:
             if CONTRACTS[step.tool][1] not in {"pure","read"}:
-                raise RuntimeError("chain_effect_outcome_unconfirmed") from exc
+                raise ChainOutcomeUnconfirmed("chain_effect_outcome_unconfirmed",step_id=step.id,tool_name=step.tool) from exc
             failed+=1
             messages.append(ToolMessage(content="Known tool contract failure",name=step.tool,tool_call_id=call_id,status="error"))
             if step.on_error!="continue":
-                raise ChainFailure("chain_tool_failed") from exc
+                code=str(exc) if isinstance(exc,ChainFailure) else "chain_tool_failed"
+                raise ChainFailure(code,step_id=step.id,tool_name=step.tool) from exc
             outputs[step.id]={"ok":False,"error":"tool_failed"}
+        except ChainOutcomeUnconfirmed:
+            raise
+        except TimeoutError as exc:
+            raise ChainOutcomeUnconfirmed("chain_tool_timeout",step_id=step.id,tool_name=step.tool) from exc
+        except Exception as exc:
+            raise ChainOutcomeUnconfirmed("chain_effect_outcome_unconfirmed",step_id=step.id,tool_name=step.tool) from exc
     await authorize()
     value=read_ref(chain.result,outputs)
     packed(value)

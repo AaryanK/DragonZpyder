@@ -214,10 +214,11 @@ def test_personal_mcp_gateway_accepts_bounded_combined_agent_registry():
             },
         }
     base = {"model": MODEL, "messages": [{"role": "user", "content": "list my tasks"}]}
-    allowed = validate_agent_body({**base, "tools": [tool(i) for i in range(40)]}, [MODEL])
-    assert len(allowed["tools"]) == 40
+    from agent_platform.gateway_protocol import MAX_AGENT_TOOLS
+    allowed = validate_agent_body({**base, "tools": [tool(i) for i in range(MAX_AGENT_TOOLS)]}, [MODEL])
+    assert len(allowed["tools"]) == MAX_AGENT_TOOLS
     with pytest.raises(AgentProtocolError, match="Invalid tool count"):
-        validate_agent_body({**base, "tools": [tool(i) for i in range(41)]}, [MODEL])
+        validate_agent_body({**base, "tools": [tool(i) for i in range(MAX_AGENT_TOOLS + 1)]}, [MODEL])
 
 
 def test_gpt_oss_agent_requests_use_low_reasoning_without_raising_output_ceiling():
