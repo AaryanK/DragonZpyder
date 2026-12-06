@@ -155,6 +155,7 @@ def model_capability_selector(groups):
     all_optional={name for names in registry.values() for name in names}
     selected=set()
     selected_names=set()
+    selection_made=False
     from .gateway_protocol import MAX_AGENT_TOOLS, AgentProtocolError, TOOL_COUNT_CODE
     import logging
     logger = logging.getLogger(__name__)
@@ -168,8 +169,13 @@ def model_capability_selector(groups):
         replace=true. No new permissions, connector grants, scheduling consent,
         or spending are created. Never select a tool absent from the catalog.
         """
+        nonlocal selection_made
         families=families or []
         tool_names=tool_names or []
+        if not families and not tool_names and not replace:
+            return {"status":"catalog","candidate_tools":registry,"optional_slots":capacity,
+                    "tool_limit":MAX_AGENT_TOOLS,"all_available":len(all_optional)<=capacity,
+                    "note":"All authorized candidates are discoverable. Selection does not grant permissions."}
         if len(families)>len(_CAPABILITY_DESCRIPTIONS) or len(tool_names)>len(all_optional):
             return {"status":"failed","message":"Selection exceeds catalog bounds"}
         missing=sorted((set(families)-set(registry)) | (set(tool_names)-all_optional))
@@ -182,6 +188,7 @@ def model_capability_selector(groups):
             return {"status":"failed","message":"Selection exceeds available schema slots; use replace=true and select exact tool names.",
                     "requested_count":len(requested),"optional_slots":capacity,
                     "tool_limit":MAX_AGENT_TOOLS,"candidate_tools":registry}
+        selection_made=True
         selected.clear()
         selected.update(next_families)
         selected_names.clear()
@@ -201,7 +208,10 @@ def model_capability_selector(groups):
             logger.warning("Tool exposure rejected category=core_tool_count tool_count=%d tool_limit=%d",len(core),MAX_AGENT_TOOLS)
             raise AgentProtocolError(400, "Core tool count exceeds gateway limit", code=TOOL_COUNT_CODE)
         capacity = MAX_AGENT_TOOLS - len(core)
-        active=selected_names | {name for family in selected for name in registry[family]}
+        # Expose every authorized tool by default when the actual provider request fits.
+        # For a large catalog, retain semantic selection rather than truncating it.
+        active=(all_optional if not selection_made and len(all_optional)<=capacity else
+                selected_names | {name for family in selected for name in registry[family]})
         tools=[item for item in request.tools
                if _capability_name(item) not in all_optional or _capability_name(item) in active]
         if len(tools) > MAX_AGENT_TOOLS:
@@ -213,7 +223,7 @@ def model_capability_selector(groups):
             tools=core
         return await handler(request.override(tools=tools))
 
-    catalog="; ".join(f"{family}: {_CAPABILITY_DESCRIPTIONS[family]}" for family in sorted(registry))
+    catalog="; ".join(f"{family}: {_CAPABILITY_DESCRIPTIONS[family]} (tools: {", ".join(registry[family])})" for family in sorted(registry))
     return select_capabilities,expose_selected_capabilities,catalog
 
 
@@ -864,7 +874,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         })
         workflow_docs_tools.append(selector)
         capability_middleware.append(exposure)
-        prompt += ("\nSelect optional capabilities yourself with select_capabilities whenever a task "
+        prompt += ("\nAll authorized tools are directly exposed when they fit the provider limit. Otherwise select optional capabilities yourself with select_capabilities whenever a task "
                    "needs tools not currently visible. Select relevant families or exact candidate tool names together. If a selection exceeds available schema slots, use replace=true and select fewer exact names. A changed core tool set may require selecting again. "
                    "Do not require a user keyword or toggle; use semantic intent. "
                    "Do not call select_capabilities for a simple response or a direct tool already visible. "
