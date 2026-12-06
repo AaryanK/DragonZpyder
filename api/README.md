@@ -1,5 +1,7 @@
 # api
 
+Operator-only historical Operly broker acceptance lives in [`diagnostics/`](diagnostics/README.md); it is not part of the user-facing harness.
+
 FastAPI inference/API composition, provider transport, ledgers, service images, staging and implementation packages.
 
 Read [repository instructions](../AGENTS.md) and [codebase navigation](../CODEBASE.md). See the [implementation guide](../docs/codebase/IMPLEMENTATION.md) and [complete baseline file inventory](../docs/codebase/FILE_INDEX.md). This is a navigation note, not proof that a feature is enabled or deployed.

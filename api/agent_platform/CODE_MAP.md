@@ -1,5 +1,7 @@
 # api/agent_platform — navigation
 
+Runtime cleanup (2026-12-06): the historical Operly broker adapters and their four acceptance entry points/helpers now live in [`api/diagnostics`](../diagnostics/README.md). The production MCP broker and bridges are unchanged. Staging commands and the synthetic canary Dockerfile use the new module path; regression assertions are preserved. CI pending.
+
 Runtime-package cleanup (2026-12-05): Three test-only helpers now live in `api/tests/` with their existing acceptance tests. No runtime routes, tool policies, computer transport, workflow registration, or feature gates changed. Older workflow and Operly paths remain pending actual authority, configuration, persisted-work and external-consumer audit. CI pending.
 
 Conversation-bound MCP receipt increment (2026-12-05): The authenticated first-party chat binds newly prepared actions to its conversation in the encrypted approval payload. A selected interactive account/tool catalog exposes `get_mcp_action_status` to read only the exact original conversation's owner-scoped receipt state. This does not grant execution, expose remote payloads, or resume automatically; it supports a subsequent user turn. Existing unbound approvals remain in Connected Apps. The existing owner-checked history and workflow-results polling responses now also carry a separate minimal action status projection; the web transcript deduplicates by action ID and replaces status in the originating conversation. This delivers status without model inference or checkpoint mutation. Automatic agent resumption and workflow pause/resume remain pending; no additional database migration. CI pending.
@@ -70,8 +72,6 @@ Source reading (opt-in): `web_research.py` creates a fresh search/fetch grant fo
 | [`__init__.py`](__init__.py) | Navigation hint:   init  ; source behavior not independently reviewed. | Indexed |
 | [`artifact_evidence.py`](artifact_evidence.py) | Matches successful writes to later reads of the latest exact virtual path; filenames alone are not evidence. | Reviewed |
 | [`budget_reservations.py`](budget_reservations.py) | PostgreSQL AtomicBudgetStore and Decimal validation; transactional budget holds and unknown-cost reservations. | Reviewed |
-| [`business_canary.py`](business_canary.py) | Navigation hint: business canary; source behavior not independently reviewed. | Indexed |
-| [`business_canary_cli.py`](business_canary_cli.py) | Navigation hint: business canary cli; source behavior not independently reviewed. | Indexed |
 | [`capability_hub.py`](capability_hub.py) | Per-run tool discovery and binding; capability authority must not be cached across runs. | Reviewed |
 | [`computer_capabilities.py`](computer_capabilities.py) | Model-facing descriptions and declared template manifest; optional wording experiment, not authority or live verification. | Source reviewed; acceptance pending |
 | [`computer.py`](computer.py) | Signed transport for existing Operly sandbox runner; not itself a bound agent tool. | Reviewed |
@@ -90,7 +90,6 @@ Source reading (opt-in): `web_research.py` creates a fresh search/fetch grant fo
 | [`jobs.py`](jobs.py) | Hatchet task factories and API delegation for bounded internal agent jobs and ping. | Reviewed |
 | [`key_budget.py`](key_budget.py) | Provider-enforced non-resetting OpenRouter per-key cap verification before paid staging tests. | Reviewed |
 | [`live_operly_mcp_smoke.py`](live_operly_mcp_smoke.py) | Navigation hint: live operly mcp smoke; source behavior not independently reviewed. | Indexed |
-| [`live_platform_tool_smoke.py`](live_platform_tool_smoke.py) | Navigation hint: live platform tool smoke; source behavior not independently reviewed. | Indexed |
 | [`local_monitor.py`](local_monitor.py) | Worker-health monitor with local tools, policy decisions and PostgreSQL deduplication/history; no model or remote accounts. | Reviewed |
 | [`local_monitor_cli.py`](local_monitor_cli.py) | Navigation hint: local monitor cli; source behavior not independently reviewed. | Indexed |
 | [`local_tools.py`](local_tools.py) | Operator-defined read-only worker observations (memory/disk/time); not user's computer or arbitrary shell. | Reviewed |
@@ -105,9 +104,7 @@ Source reading (opt-in): `web_research.py` creates a fresh search/fetch grant fo
 | [`monitor_admin.py`](monitor_admin.py) | Navigation hint: monitor admin; source behavior not independently reviewed. | Indexed |
 | [`native_canary.py`](native_canary.py) | Finite native-only scheduled LangChain tool canary with signed Personal scope and persisted receipts. | Reviewed |
 | [`openrouter_spend_guard.py`](openrouter_spend_guard.py) | Strict provider cap preflight, rejecting missing, reset or excessive limits before model dispatch. | Reviewed |
-| [`operly_broker.py`](operly_broker.py) | Verifies Operly wrapper context and uses short-lived opaque leases for remote read-only tools. | Reviewed |
 | [`operly_mcp_client.py`](operly_mcp_client.py) | Upstream LangChain MCP adapter loads authorized Operly tools from validated URL, token and exact allowlist. | Reviewed |
-| [`operly_readonly_tools.py`](operly_readonly_tools.py) | Scoped LangChain adapter for Operly Kernel search/execute broker; broker rechecks live authority. | Reviewed |
 | [`operly_workflow_dispatch.py`](operly_workflow_dispatch.py) | Shared Hatchet pulse dispatch to governed Operly business executor; explicit cron provisioning and dispatch gate. | Reviewed |
 | [`ops_benchmark.py`](ops_benchmark.py) | Navigation hint: ops benchmark; source behavior not independently reviewed. | Indexed |
 | [`orchestration.py`](orchestration.py) | LangGraph StateGraph and Send fan-out for bounded independent investigation tracks and sanitized reports. | Reviewed |
@@ -125,7 +122,6 @@ Source reading (opt-in): `web_research.py` creates a fresh search/fetch grant fo
 | [`runtime.py`](runtime.py) | Model selection, LangGraph checkpoint runtime, model client, telemetry and result/termination summaries. | Reviewed |
 | [`scientific_oracles.py`](scientific_oracles.py) | Bounded deterministic Decimal numerical audits for quadratic gradient updates and trilinear interpolation; no dynamic code. | Reviewed |
 | [`staging_smokes.py`](staging_smokes.py) | Navigation hint: staging smokes; source behavior not independently reviewed. | Indexed |
-| [`synthetic_business_cron.py`](synthetic_business_cron.py) | Navigation hint: synthetic business cron; source behavior not independently reviewed. | Indexed |
 | [`web_research.py`](web_research.py) | Bounded provider-specific search, query/excerpt normalization and source URL safety; external text untrusted. | Reviewed |
 | [`worker.py`](worker.py) | Hatchet worker startup and conditional workflow registration; registration alone does not schedule work. | Reviewed |
 | [`workspace_bridge.py`](workspace_bridge.py) | Signed Operly workspace delegation bridge; scoped MCP bearer excluded from model context. | Reviewed |

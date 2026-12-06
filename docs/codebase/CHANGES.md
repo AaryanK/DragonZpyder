@@ -1,5 +1,29 @@
 # Codebase change records
 
+## 2026-12-06 — Isolate historical Operly broker acceptance tooling
+
+- `api/agent_platform/operly_broker.py`: Remove from the runtime package; move to api/diagnostics/operly_broker.py with the existing staging and authorization boundaries preserved.
+- `api/diagnostics/operly_broker.py`: Scoped historical Operly read-only broker used only by staging business acceptance. Relocated without changing execution or authority policy; CI pending.
+- `api/agent_platform/operly_readonly_tools.py`: Remove from the runtime package; move to api/diagnostics/operly_readonly_tools.py with the existing staging and authorization boundaries preserved.
+- `api/diagnostics/operly_readonly_tools.py`: Older scoped LangChain adapter used by synthetic platform acceptance. Relocated without changing execution or authority policy; CI pending.
+- `api/agent_platform/business_canary.py`: Remove from the runtime package; move to api/diagnostics/business_canary.py with the existing staging and authorization boundaries preserved.
+- `api/diagnostics/business_canary.py`: Explicitly gated staging-only read-only business canary. Relocated without changing execution or authority policy; CI pending.
+- `api/agent_platform/business_canary_cli.py`: Remove from the runtime package; move to api/diagnostics/business_canary_cli.py with the existing staging and authorization boundaries preserved.
+- `api/diagnostics/business_canary_cli.py`: Operator entry point for the staging business canary. Relocated without changing execution or authority policy; CI pending.
+- `api/agent_platform/synthetic_business_cron.py`: Remove from the runtime package; move to api/diagnostics/synthetic_business_cron.py with the existing staging and authorization boundaries preserved.
+- `api/diagnostics/synthetic_business_cron.py`: Credential-free fixed synthetic broker test launcher. Relocated without changing execution or authority policy; CI pending.
+- `api/agent_platform/live_platform_tool_smoke.py`: Remove from the runtime package; move to api/diagnostics/live_platform_tool_smoke.py with the existing staging and authorization boundaries preserved.
+- `api/diagnostics/live_platform_tool_smoke.py`: Explicitly budget-gated live-model acceptance against a simulated broker. Relocated without changing execution or authority policy; CI pending.
+- `api/diagnostics/__init__.py`: Mark the isolated operator-only package; no boot-time imports or tool registration.
+- `api/tests/test_harness_tool_acceptance.py`: Change legacy adapter import to diagnostics; preserve all existing assertions.
+- `api/tests/test_live_platform_tool_smoke.py`: Import relocated acceptance helper; preserve paid-run guard and simulated broker tests.
+- `api/tests/test_operly_business_canary.py`: Import relocated canary and broker; retain scoped authorization and rejection tests.
+- `api/tests/test_synthetic_business_cron.py`: Import relocated credential-free runner; preserve the fixed suite and denial tests.
+- `api/Dockerfile.business-canary`: Point the isolated synthetic canary image at diagnostics.synthetic_business_cron; no production image or worker change.
+
+The old CLI module paths are replaced in the tracked operator docs. No staging services exist in the accessible staging project; external consumers or untracked operator commands are not certified absent. Live workflow retirement is separately blocked by redacted feature values and unverified persisted work. No deployment or paid tests requested by this PR. CI pending.
+
+
 ## 2026-12-05 — Move test-only helpers out of the runtime package
 
 - `api/agent_platform/computer_acceptance.py`: Remove from runtime namespace; repository references are test-only, implementation preserved at api/tests/acceptance_computer.py. No runtime registration or authority change; CI pending.

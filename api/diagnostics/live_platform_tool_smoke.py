@@ -20,10 +20,10 @@ import httpx
 from langchain_core.messages import ToolMessage
 from langgraph.checkpoint.memory import MemorySaver
 
-from .harness import build_frontier_agent
+from agent_platform.harness import build_frontier_agent
 from .operly_readonly_tools import OperlyReadOnlyTools
-from .paid_tool_smoke import _gateway_guard_ready
-from .runtime import model_client
+from agent_platform.paid_tool_smoke import _gateway_guard_ready
+from agent_platform.runtime import model_client
 
 log = logging.getLogger("dragonzpyder.live_platform_tool_smoke")
 KEY = "staging-harness-live-platform-tools-20261120-v2-diagnostic"

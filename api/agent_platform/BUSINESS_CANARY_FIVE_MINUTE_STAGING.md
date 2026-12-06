@@ -8,7 +8,7 @@ Repository: AaryanK/DragonZpyder
 Branch: test/operly-business-five-minute-staging-20261119
 Dockerfile: /api/Dockerfile.business-canary
 Root directory: /api
-Start command: python -m agent_platform.synthetic_business_cron
+Start command: python -m diagnostics.synthetic_business_cron
 Cron expression: */5 * * * *
 Required, server-only environment variables:
 

@@ -208,7 +208,7 @@ def test_operly_real_graph_discover_execute_verify_with_http_broker(monkeypatch)
     import httpx
     import json
     from langchain_core.messages import ToolMessage
-    from agent_platform.operly_readonly_tools import OperlyReadOnlyTools
+    from diagnostics.operly_readonly_tools import OperlyReadOnlyTools
 
     monkeypatch.setenv("DRAGONZPYDER_OPERLY_TOOLS_ENABLED", "1")
     monkeypatch.setenv("DRAGONZPYDER_AGENT_QUICKJS_ENABLED", "0")
@@ -288,7 +288,7 @@ def test_operly_broker_requires_discovery_and_fails_closed(monkeypatch):
     import json
     import httpx
     import pytest
-    from agent_platform.operly_readonly_tools import (
+    from diagnostics.operly_readonly_tools import (
         OperlyReadOnlyTools, OperlyBrokerError,
     )
     monkeypatch.delenv("DRAGONZPYDER_OPERLY_TOOLS_ENABLED", raising=False)

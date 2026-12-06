@@ -8,4 +8,4 @@ RUN pip install --no-cache-dir "httpx>=0.27,<1" "langchain-core>=0.3,<2" "pytest
 COPY . /app
 RUN chown -R dragonzpyder:dragonzpyder /app
 USER dragonzpyder
-CMD ["python", "-m", "agent_platform.synthetic_business_cron"]
+CMD ["python", "-m", "diagnostics.synthetic_business_cron"]
