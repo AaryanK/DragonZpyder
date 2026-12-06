@@ -245,7 +245,7 @@ def pure_tools():
 def reviewed_registry(tools):
     return {t.name:t for t in [*pure_tools(),*tools] if t.name in CONTRACTS}
 
-def discovery_tool(tools):
+def discovery_tool(tools, *, agent_tools=()):
     from langchain_core.tools import tool
     registry=reviewed_registry(tools)
     @tool
@@ -262,7 +262,14 @@ def discovery_tool(tools):
                             "reference_examples":reference_examples(name),
                             "effect":risk,"bindable_arguments":list(bindings),
                             "on_error":["stop","continue"] if risk in {"pure","read"} else ["stop"]})
-        return {"tools":matches,"reference_contract":REFERENCE_HELP,"agent_phase":"Omit tool_chain to invoke the canonical scoped agent.",
+        # A foreground binding is only a candidate for a future authorized agent phase;
+        # it is not a reviewed deterministic step or a durable connector grant.
+        agent_candidates=[{"name":t.name,"description":t.description,
+                           "execution_kind":"agent_phase_candidate"}
+                          for t in agent_tools if t.name not in registry
+                          and (not q or any(word in (t.name+" "+t.description).casefold() for word in q.split()))]
+        return {"tools":matches,"agent_phase_candidates":agent_candidates,
+                "reference_contract":REFERENCE_HELP,"agent_phase":"Omit tool_chain to invoke the canonical scoped agent; live durable authority is still required.",
                 "wait":"Hatchet schedules the initial wake; in-chain durable waits are not implemented."}
     return discover_workflow_tools
 
@@ -283,7 +290,7 @@ async def execute_chain(chain:ToolChain,*,tools,dependencies,origin,authorize,al
         if step.when is not None:
             condition=read_ref(step.when,outputs)
             if type(condition) is not bool:
-                raise ChainFailure("chain_condition_not_boolean")
+                raise ChainFailure("chain_condition_not_boolean",step_id=step.id,tool_name=step.tool)
             if not condition:
                 outputs[step.id]={"ok":False,"skipped":True}
                 continue
@@ -298,6 +305,10 @@ async def execute_chain(chain:ToolChain,*,tools,dependencies,origin,authorize,al
         try:
             actual.get_input_schema().model_validate(args)
         except ValidationError as exc:
+            if step.on_error=="continue" and CONTRACTS[step.tool][1] in {"pure","read"}:
+                failed+=1
+                outputs[step.id]={"ok":False,"error":"tool_failed"}
+                continue
             raise ChainFailure("chain_tool_arguments_invalid",step_id=step.id,tool_name=step.tool) from exc
         call_id=str(uuid4())
         call={"name":step.tool,"args":args,"id":call_id,"type":"tool_call"}
