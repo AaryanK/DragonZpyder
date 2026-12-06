@@ -61,15 +61,43 @@ _WORKFLOW_GUIDE = {
     ),
     "recurrence": (
         "schedule_cron_workflow is a gated bounded UTC cron pilot, not general recurrence. "
-        "Requires explicit matching limits of 1–10 occurrences over 1–30 days, five-field "
+        "Requires explicit matching run count and duration within the runtime policy limits, five-field "
         "numeric UTC cron, and current session authority. No private connectors, attached files "
         "or computer. Do not promise indefinite subscriptions or local-time DST behavior. "
         "Never silently substitute one-shot execution. inspect_cron_workflow is read-only. "
         "Owner-scoped cancellation is available through the cron API, not a bound chat tool by default."
     ),
+    "events": (
+        "When bound, discover_events lists registered owner-scoped event types and typed filter fields. "
+        "prepare_event_workflow creates an inert one-shot draft, not an active subscription. "
+        "Confirm the exact draft through the user approval flow. Attach the triggering Library file only "
+        "when the user requests reading it. Private MCP connectors and computer execution are excluded. "
+        "Do not confuse registered native events with arbitrary webhooks or tool-output monitoring."
+    ),
+    "monitoring": (
+        "A tool invocation is not an event subscription. A bounded cron can execute a compatible "
+        "read and evaluate a condition on each occurrence if the plan meets acceptance requirements. "
+        "Independent occurrences do not imply shared observation state, change detection or deduplication. "
+        "A generic durable tool-output observer or indefinite subscription is not implemented here. "
+        "Use a registered native event if one matches; otherwise explain the actual limitation. "
+        "Do not poll mutating tools or invent trigger schemas."
+    ),
+    "receipts": (
+        "Distinguish draft, registration, phase execution, acceptance and delivery. Inspect persisted "
+        "receipts with the appropriate bound inspection tool. A failed or uncertain phase stops "
+        "dependent work; a durable failure report can appear in the originating chat, with a best-effort "
+        "metered explanation. Never retry uncertain effects blindly or claim that a reply proves recovery."
+    ),
+    "approval": (
+        "Scheduling may return an inert proposal requiring explicit confirmation of the exact stored ID. "
+        "Confirmation cannot create additional authority or silently change a plan. Finite agent phases "
+        "can wait for an existing MCP action receipt in the same conversation when the wait feature "
+        "is enabled; this is not a new action or grant. Cron, event and deterministic chain waits "
+        "for MCP action receipts are excluded."
+    ),
     "limits": (
-        "General event/webhook triggers, indefinite renewable subscriptions, durable human approval "
-        "and parallel native phase execution are not established by this finite engine. "
+        "Generic external webhook ingestion, indefinite renewable subscriptions and parallel native phase "
+        "execution are not established by this engine. Registered native events are separately supported. "
         "Conditional deterministic chains are different from an unattended polling subscription. "
         "Do not simulate a future schedule with an immediate Python script. An acknowledgement "
         "does not prove work occurred. Inspect receipts, report blocked or uncertain states, "
@@ -79,6 +107,9 @@ _WORKFLOW_GUIDE = {
         "Choose direct tools for simple immediate objectives and foreground plans for immediate "
         "multi-tool work. Choose a finite durable plan for a requested later start or staged waits. "
         "Choose the bounded cron pilot only for a compatible explicit recurring request. "
+        "For a matching native event, discover its registered schema and prepare an event draft. "
+        "For tool observation or semantic monitoring, check the monitoring topic; do not infer support "
+        "from tool visibility alone. "
         "Use a deterministic chain when exact operations and references are known; otherwise use "
         "a scoped agent phase. Use inspection for status, not a new schedule. If a necessary "
         "capability is unbound, explain that it is unavailable in this turn; do not claim the "
@@ -91,33 +122,86 @@ _WORKFLOW_TOOL_NAMES = frozenset({
     "schedule_workflow", "inspect_workflow", "stop_workflow", "discover_workflow_tools",
     "schedule_cron_workflow", "inspect_cron_workflow", "confirm_workflow", "goal_schedule", "goal_status",
     "goal_cancel", "graph_schedule", "graph_status", "graph_cancel",
+    "discover_events", "prepare_event_workflow", "confirm_event_workflow",
 })
 
 
-def workflow_engine_guide(bound_tools):
+def _tool_documentation(item):
+    """Return model-facing schema only; never expose injected runtime or tool state."""
+    name = _capability_name(item)
+    if isinstance(item, dict):
+        function = item.get("function") or item
+        return {"name": name, "description": function.get("description", ""),
+                "input_schema": function.get("parameters")}
+    schema = getattr(item, "tool_call_schema", None)
+    if hasattr(schema, "model_json_schema"):
+        schema = schema.model_json_schema()
+    return {"name": name, "description": getattr(item, "description", ""),
+            "input_schema": schema if isinstance(schema, dict) else None}
+
+
+def workflow_engine_guide(bound_tools, *, native_tools=()):
     """Read-only per-run guide; bound names are not evidence of execution readiness."""
     from langchain_core.tools import tool
 
-    available = sorted({getattr(item, "name", "") for item in bound_tools} & _WORKFLOW_TOOL_NAMES)
+    # Include the actual native workflow bindings, including future registrations.
+    # Delegated tools are restricted to known workflow names.
+    registry = {_capability_name(t): t for t in bound_tools
+                if _capability_name(t) in _WORKFLOW_TOOL_NAMES}
+    registry.update({_capability_name(t): t for t in native_tools if _capability_name(t)})
+    available = sorted(registry)
 
     @tool
-    async def describe_workflow_engine(topic: str = "overview") -> dict:
-        """Read DragonZpyder workflow documentation and currently bound workflow tool names.
-        Topics: overview, selection, finite, chains, recurrence, limits. This does not
-        schedule, authorize, inspect private goals, or change anything.
+    async def describe_workflow_engine(topic: str = "overview", tool_name: str | None = None) -> dict:
+        """Read current workflow capability guidance, bound tool contracts and policy limits.
+        Topics: overview, selection, finite, chains, recurrence, events, monitoring,
+        receipts, approval, limits. Supply an exact bound tool_name for its input schema.
+        Does not schedule, authorize, inspect private goals, or change anything.
         """
-        return {
+        from . import native_workflows as native, hatchet_cron as cron, hatchet_library_events as events
+        from .event_registry import discover
+        from .gateway_protocol import MAX_AGENT_TOOLS
+
+        topic = topic if topic in _WORKFLOW_GUIDE else "overview"
+        plan_fields = native.WorkflowPlan.model_json_schema()["properties"]
+        phase_fields = native.DispatchPhase.model_json_schema()["properties"]
+        report = {
             "summary": WORKFLOW_ENGINE_SUMMARY,
             "topics": list(_WORKFLOW_GUIDE),
-            "topic": topic if topic in _WORKFLOW_GUIDE else "overview",
-            "guidance": _WORKFLOW_GUIDE.get(topic, _WORKFLOW_GUIDE["overview"]),
+            "topic": topic,
+            "guidance": _WORKFLOW_GUIDE[topic],
             "bound_workflow_tools": available,
-            "availability_note": "These are authorized candidate bindings, not guaranteed visible schemas or execution readiness. Select workflows with select_capabilities. Documentation and selection are not permission to dispatch.",
+            "tool_descriptions": [{"name": name, "description": getattr(registry[name], "description", "")}
+                                  for name in available],
+            "policies": {
+                "finite": {"candidate": "schedule_workflow" in registry,
+                           "max_phases": native.MAX_STEPS,
+                           "max_relative_start_minutes": plan_fields["start_after_minutes"]["maximum"],
+                           "max_phase_wait_minutes": phase_fields["wait_after_previous_minutes"]["maximum"],
+                           "max_queued_per_owner": native.MAX_QUEUED_WORKFLOWS_PER_OWNER,
+                           "parallel_phases": False},
+                "recurrence": {"candidate": "schedule_cron_workflow" in registry,
+                               "max_runs": cron.MAX_RUNS, "max_days": cron.MAX_DAYS,
+                               "max_active_per_owner": cron.MAX_ACTIVE, "timezone": "UTC",
+                               "indefinite": False, "private_connectors": False, "computer": False},
+                "events": {"discovery_candidate": "discover_events" in registry,
+                           "draft_candidate": "prepare_event_workflow" in registry,
+                           "max_active_or_pending_per_owner": events.MAX_ACTIVE,
+                           "delivery": "one_shot", "private_connectors": False, "computer": False},
+                "monitoring": {"generic_tool_observation": False, "generic_external_webhook": False},
+                "schema_exposure_limit": MAX_AGENT_TOOLS,
+            },
+            "availability_note": "These are authorized candidate bindings, not guaranteed visible schemas or execution readiness. Select workflows with select_capabilities only if needed. Documentation and selection are not permission to dispatch.",
             "engineering_documentation": "https://github.com/AaryanK/DragonZpyder/blob/develop/docs/codebase/IMPLEMENTATION.md#model-led-workflow-capability-guide",
         }
+        if topic == "events" and "discover_events" in registry:
+            report["registered_events"] = discover()
+        if tool_name is not None:
+            report["tool"] = (_tool_documentation(registry[tool_name]) if tool_name in registry
+                              else {"status": "unavailable", "name": tool_name})
+        return report
 
     return describe_workflow_engine
-
 
 
 # Optional first-party capabilities are registered only by the trusted caller.
@@ -153,6 +237,7 @@ def model_capability_selector(groups):
     registry={family:sorted({_capability_name(t) for t in items if _capability_name(t)})
               for family,items in groups.items() if items}
     all_optional={name for names in registry.values() for name in names}
+    tool_registry={_capability_name(t):t for items in groups.values() for t in items if _capability_name(t)}
     selected=set()
     selected_names=set()
     selection_made=False
@@ -162,16 +247,25 @@ def model_capability_selector(groups):
     capacity = 0  # Established by the actual model request before selection.
 
     @tool
-    async def select_capabilities(families:list[str]|None=None,tool_names:list[str]|None=None,replace:bool=False)->dict:
+    async def select_capabilities(families:list[str]|None=None,tool_names:list[str]|None=None,replace:bool=False,describe_tool_names:list[str]|None=None)->dict:
         """Discover and choose optional tool schemas to expose for this run.
         Request one or more catalog family names, exact candidate tool names,
-        or both. Omit both to list the catalog. Selection is additive unless
-        replace=true. No new permissions, connector grants, scheduling consent,
+        or both. Omit both to list the catalog. Use describe_tool_names (up to eight exact
+        candidate names) for read-only descriptions and model-facing input schemas; this
+        does not change the current selection and cannot be combined with selection.
+        Selection is additive unless replace=true. No new permissions, connector grants, scheduling consent,
         or spending are created. Never select a tool absent from the catalog.
         """
         nonlocal selection_made
         families=families or []
         tool_names=tool_names or []
+        if describe_tool_names is not None:
+            if families or tool_names or replace or len(describe_tool_names)>8:
+                return {"status":"failed","message":"Describe up to eight exact candidate names without selection"}
+            return {"status":"documentation","tools":[_tool_documentation(tool_registry[n])
+                    for n in dict.fromkeys(describe_tool_names) if n in tool_registry],
+                    "unavailable":sorted(set(describe_tool_names)-all_optional),
+                    "note":"Candidate schemas only; no permissions or selection changed."}
         if not families and not tool_names and not replace:
             return {"status":"catalog","candidate_tools":registry,"optional_slots":capacity,
                     "tool_limit":MAX_AGENT_TOOLS,"all_available":len(all_optional)<=capacity,
@@ -680,7 +774,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
     # Only trusted first-party text runs receive the selection catalog. Worker
     # phases, delegated voice and specialists do not gain new capabilities.
     if first_party_selection:
-        workflow_docs_tools.append(workflow_engine_guide([*workflow_tools, *delegated_tools]))
+        workflow_docs_tools.append(workflow_engine_guide(delegated_tools, native_tools=workflow_tools))
         prompt += "\n" + WORKFLOW_ENGINE_SUMMARY
         if any(t.name=="confirm_workflow" for t in workflow_tools):
             prompt += "\nThe current user submitted an exact workflow confirmation. Call confirm_workflow once; do not prepare a new workflow."
@@ -878,6 +972,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         prompt += ("\nAll authorized tools are directly exposed when they fit the provider limit. Otherwise select optional capabilities yourself with select_capabilities whenever a task "
                    "needs tools not currently visible. Select relevant families or exact candidate tool names together. If a selection exceeds available schema slots, use replace=true and select fewer exact names. A changed core tool set may require selecting again. "
                    "Do not require a user keyword or toggle; use semantic intent. "
+                   "Use describe_tool_names for exact candidate documentation when needed without changing selection. "
                    "Do not call select_capabilities for a simple response or a direct tool already visible. "
                    "The current candidate catalog is: "+(catalog or "none")+
                    ". Selection reveals schemas, not permission. Never interpret a draft as an active workflow.")
