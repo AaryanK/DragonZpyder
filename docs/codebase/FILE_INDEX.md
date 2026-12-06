@@ -684,6 +684,7 @@ These paths are additional to the original 427 tracked files; the generated inde
 - [`api/personal_core/CODE_MAP.md`](../../api/personal_core/CODE_MAP.md) — Local directory guide.
 - [`api/tests/README.md`](../../api/tests/README.md) — Local directory guide.
 - [`docs/README.md`](../../docs/README.md) — Local directory guide.
+- [`docs/codebase/API_REFACTOR_PLAN.md`](../../docs/codebase/API_REFACTOR_PLAN.md) — API domain refactor plan and proposed ownership map.
 - [`docs/codebase/CHANGES.md`](../../docs/codebase/CHANGES.md) — Codebase navigation documentation.
 - [`docs/codebase/FILE_INDEX.md`](../../docs/codebase/FILE_INDEX.md) — Codebase navigation documentation.
 - [`docs/codebase/IMPLEMENTATION.md`](../../docs/codebase/IMPLEMENTATION.md) — Codebase navigation documentation.

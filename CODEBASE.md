@@ -4,6 +4,10 @@
 
 Baseline: [develop at d38aa819af86](https://github.com/AaryanK/DragonZpyder/tree/d38aa819af869c3b4f5d979939441b711324d3e5).
 
+## API domain refactor plan
+
+Start at [API domain refactor — implementation plan](docs/codebase/API_REFACTOR_PLAN.md) for the proposed module layout, current-to-target ownership inventory, authentication and harness flows, deployment compatibility, and dependency-ordered migration gates. Planning only; existing source paths remain authoritative until verified migration.
+
 ## Workflow engine: model-facing capability guide
 
 See [the workflow capability and execution guide](docs/codebase/IMPLEMENTATION.md#model-led-workflow-capability-guide) for the concise model contract, current execution modes and limitations, source links, examples, and the review-branch separation of model-led selection from backend execution authorization. The runtime guide and selector in [harness.py](api/agent_platform/harness.py) reveal authorized candidate schemas on demand; they are not scheduling grants. [First-party chat](api/agent_platform/first_party_chat.py) handles exact proposal confirmation, while the existing engine admits budgets at registration.
