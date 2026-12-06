@@ -360,6 +360,40 @@ def test_workflow_engine_guide_reports_only_bound_names_and_never_grants():
     asyncio.run(run())
 
 
+def test_workflow_guide_uses_registered_events_and_runtime_limits(monkeypatch):
+    import asyncio
+    from langchain_core.tools import tool
+    from agent_platform import hatchet_cron, native_workflows
+    from agent_platform.event_registry import discover
+    from agent_platform.harness import workflow_engine_guide
+
+    @tool
+    def discover_events(query: str = "") -> dict:
+        """List available event types."""
+        return {"events": []}
+
+    @tool
+    def future_registered_workflow(objective: str) -> dict:
+        """A newly registered workflow capability."""
+        raise AssertionError("Documentation must never invoke the tool")
+
+    monkeypatch.setattr(hatchet_cron, "MAX_RUNS", 37)
+    guide = workflow_engine_guide([], native_tools=[discover_events, future_registered_workflow])
+    report = asyncio.run(guide.ainvoke({"topic": "events", "tool_name": "future_registered_workflow"}))
+    assert report["registered_events"] == discover()
+    assert report["bound_workflow_tools"] == ["discover_events", "future_registered_workflow"]
+    assert report["tool"]["input_schema"]["properties"]["objective"]["type"] == "string"
+    assert report["policies"]["recurrence"]["max_runs"] == 37
+    assert not report["policies"]["recurrence"]["candidate"]
+    assert report["policies"]["finite"]["max_phases"] == native_workflows.MAX_STEPS
+    assert report["policies"]["events"]["discovery_candidate"]
+    assert not report["policies"]["events"]["draft_candidate"]
+    assert not report["policies"]["monitoring"]["generic_tool_observation"]
+    absent = asyncio.run(workflow_engine_guide([]).ainvoke({"topic": "events", "tool_name": "discover_events"}))
+    assert "registered_events" not in absent
+    assert absent["tool"]["status"] == "unavailable"
+
+
 def test_authenticated_text_harness_exposes_guide_without_schedule_tools(monkeypatch):
     from types import SimpleNamespace
     from unittest.mock import Mock
@@ -411,6 +445,13 @@ def test_model_selected_capabilities_expose_only_authorized_candidates():
         assert chosen["selected_families"]==["workflows"]
         assert await middleware.awrap_model_call(request,handler)==[
             "schedule_workflow","schedule_cron_workflow","web_search","select_capabilities"]
+        docs=await select.ainvoke({"describe_tool_names":["computer_python","unbound_tool"]})
+        assert docs["status"]=="documentation"
+        assert [t["name"] for t in docs["tools"]]==["computer_python"]
+        assert docs["unavailable"]==["unbound_tool"]
+        assert await middleware.awrap_model_call(request,handler)==[
+            "schedule_workflow","schedule_cron_workflow","web_search","select_capabilities"]
+        assert (await select.ainvoke({"describe_tool_names":["computer_python"],"replace":True}))["status"]=="failed"
         catalog_result=await select.ainvoke({})
         assert catalog_result["candidate_tools"]["computer"]==["computer_python"]
         await select.ainvoke({"tool_names":["computer_python"],"replace":True})
