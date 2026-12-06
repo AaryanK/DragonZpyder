@@ -250,7 +250,11 @@ def discovery_tool(tools, *, agent_tools=()):
     registry=reviewed_registry(tools)
     @tool
     def discover_workflow_tools(query:str="")->dict:
-        """Discover reviewed deterministic workflow tools, actual input schemas, output contracts and error policies. Does not grant permission."""
+        """Discover reviewed deterministic workflow tools, actual input schemas, output contracts and error policies.
+        Agent-phase candidates are separate: their foreground binding does not grant unattended use.
+        A conditional chain executes only after a trigger; it is not a durable observation subscription.
+        An empty result means no matching reviewed contract in this context, not a new permission.
+        """
         q=query.casefold().strip()
         matches=[]
         for name,t in registry.items():
