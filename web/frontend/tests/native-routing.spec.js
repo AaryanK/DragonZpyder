@@ -1316,3 +1316,26 @@ test("Streaming GenUI previews only complete presentation blocks and reconciles 
   await expect(metric).toHaveCount(0);
   expect(approvalReads).toBe(0);
 });
+
+
+test("MCP action status updates stay in their origin chat and replace prior status",async({page})=>{
+  const cid="00000000-0000-4000-8000-000000000101";
+  const other="00000000-0000-4000-8000-000000000102";
+  const aid="00000000-0000-4000-8000-000000000103";
+  const receipt=(state,conversation_id=cid,action_id=aid)=>({state,conversation_id,action_id});
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,agent_stream_enabled:true,durable_workflows_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"MCP test"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"MCP chat",updated_at:"2026-12-05T19:32:00Z"}]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"user",content:"Prepare an action"}],workflow_results:[],mcp_action_updates:[receipt("pending"),receipt("pending")]}}));
+  await page.route("**/dz/v2/personal/conversations/"+cid+"/workflow-results",r=>r.fulfill({json:{workflow_results:[],mcp_action_updates:[receipt("completed"),receipt("completed"),receipt("uncertain",other,"00000000-0000-4000-8000-000000000104")]}}));
+  await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[]}}));
+  await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
+  await page.goto("/app");
+  await expect(page.getByText("Prepare an action",{exact:true})).toBeVisible();
+  await expect(page.getByText("The MCP provider returned a response. The external effect has not been independently verified.",{exact:true})).toHaveCount(1,{timeout:20000});
+  await expect(page.getByText("Awaiting your approval in Connected Apps.",{exact:true})).toHaveCount(0);
+  await expect(page.getByText("Action outcome is uncertain. Do not retry automatically.",{exact:true})).toHaveCount(0);
+});

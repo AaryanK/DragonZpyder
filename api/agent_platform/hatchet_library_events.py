@@ -192,6 +192,8 @@ async def create_draft(*,owner,session_hash,plan,event_type,filters,include_even
     await native.verify_authority(owner,session_hash)
     if plan.attachment_ids or plan.mcp_connection_ids or plan.allow_computer or plan.workspace_snapshot or plan.start_at or plan.origin_artifacts:
         raise ValueError("Initial event scope excludes attachments, private connectors and computer")
+    if any(p.wait_for_mcp_action_id is not None for p in plan.phases):
+        raise ValueError("MCP action waits are finite-workflow dependencies only")
     if type(include_event_file) is not bool or (include_event_file and event_type not in ("library.file.uploaded","library.file.generated")):
         raise ValueError("This event does not provide a readable file")
     if plan.phases[0].required_input_artifact_names or plan.phases[0].required_workspace_paths:

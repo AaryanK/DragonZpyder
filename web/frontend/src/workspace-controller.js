@@ -1,6 +1,6 @@
 import {ApiError,getCookie,errorDetail,requestJson,workspaceState as state,patchWorkspace,setWorkspaceDraft,clearWorkspaceConsent} from "./runtime.jsx";
 import {clearRememberedWidgets} from "./WidgetState.jsx";
-import { createExecutionProgress, clearTranscript, setTranscriptVisibility, setTranscriptFiles, setTranscriptNotice, addTranscriptRow, appendWorkflowResults, retainTranscript, restoreTranscript, releaseTranscript } from "./PersonalTemplate.jsx";
+import { createExecutionProgress, clearTranscript, setTranscriptVisibility, setTranscriptFiles, setTranscriptNotice, addTranscriptRow, appendWorkflowResults, applyMcpActionUpdates, retainTranscript, restoreTranscript, releaseTranscript } from "./PersonalTemplate.jsx";
 
 // Browser transport orchestration. React owns the workspace presentation.
 // Initialize only after the workspace has mounted, never during prerender.
@@ -341,7 +341,7 @@ async function openConversation(id, { archived = false } = {}) {
     if(state.firstParty&&Array.isArray(rows.artifacts)&&rows.artifacts.length){
       setTranscriptFiles(rows.artifacts);
     }
-    if(state.firstParty)appendWorkflowResults(rows.workflow_results,id);
+    if(state.firstParty){appendWorkflowResults(rows.workflow_results,id);applyMcpActionUpdates(rows.mcp_action_updates,id);}
     scrollToBottom(true);
   } catch (error) {
     if (version !== state.selectionVersion || !state.session) return;
@@ -492,7 +492,9 @@ async function refreshConversationWorkflowResults(session){
   try{
     const saved=await api("/dz/v2/personal/conversations/"+encodeURIComponent(id)+"/workflow-results",{csrf:false});
     if(state.session!==session||state.conversationId!==id||state.selectionVersion!==version||state.archiveSelected||state.sending||historyLoadingVersion===version||window.dragonzpyderMesh?.isActive())return;
-    if(appendWorkflowResults(saved.workflow_results,id))scrollToBottom();
+    const workflowChanges=appendWorkflowResults(saved.workflow_results,id);
+    const actionChanges=applyMcpActionUpdates(saved.mcp_action_updates,id);
+    if(workflowChanges||actionChanges)scrollToBottom();
   }catch{}
 }
 function startWorkflowWatch(){

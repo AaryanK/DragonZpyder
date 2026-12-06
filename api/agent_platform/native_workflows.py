@@ -214,6 +214,7 @@ class WorkflowPhase(BaseModel):
     required_input_artifact_names:list[str]=Field(default_factory=list,max_length=5)
     tool_chain:ToolChain|None=None
     wait_after_previous_minutes:int=Field(default=0,ge=0,le=10080,strict=True)
+    wait_for_mcp_action_id:UUID|None=Field(default=None,description="Existing approved-action ID in this conversation; wait for provider completion receipt, never execute the action")
 
 
 class DispatchPhase(WorkflowPhase):
@@ -297,6 +298,11 @@ def validate_plan(plan:WorkflowPlan):
                 valid=False
             if not valid:
                 raise WorkflowPlanRejected("invalid_artifact_name")
+        if phase.wait_for_mcp_action_id is not None:
+            if os.getenv("DRAGONZPYDER_MCP_WORKFLOW_WAIT_ENABLED")!="1":
+                raise WorkflowPlanRejected("mcp_action_wait_unavailable")
+            if phase.tool_chain is not None:
+                raise WorkflowPlanRejected("mcp_action_wait_chain_unsupported")
         if phase.tool_chain is not None:
             if phase.required_workspace_paths:
                 raise WorkflowPlanRejected("chain_virtual_workspace_unsupported")
@@ -325,7 +331,7 @@ def validate_plan(plan:WorkflowPlan):
     for phase in frozen["phases"]:
         if phase.get("tool_chain") is None:
             phase.pop("tool_chain",None)
-        for field in ("required_workspace_paths","required_artifact_names","expected_answer","required_input_artifact_names","wait_after_previous_minutes"):
+        for field in ("required_workspace_paths","required_artifact_names","expected_answer","required_input_artifact_names","wait_after_previous_minutes","wait_for_mcp_action_id"):
             if not phase[field]:
                 phase.pop(field)
     return frozen
@@ -435,6 +441,8 @@ async def schedule(*,owner,session_hash,plan,http,origin_budget=None,trigger_fir
     schema. Keep non-default explicit timing and all subsequent phase waits.
     """
     ceiling=require_gate()
+    if trigger_fired and any(p.wait_for_mcp_action_id is not None for p in plan.phases):
+        raise WorkflowPlanRejected("mcp_action_wait_finite_only")
     plan=plan.model_copy(update={"acceptance_version":2})
     require_acceptance(plan)
     now=datetime.now(timezone.utc)
@@ -744,6 +752,7 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
         names and success evidence. Use earlier dependencies to pass actual artifacts or observations;
         do not rely on another phase's conversation memory. Independent phases may be listed separately
         but this engine executes them in stored order, not concurrently. Do not nest new schedules.
+        For an explicitly requested dependency on an existing MCP action in this same chat, set wait_for_mcp_action_id to its exact ID; the worker waits for a completed provider receipt, not proof of external effect. Never invent IDs or execute the action from the workflow.
         No external mutations or unattended media generation. Use selected reviewed read capabilities,
         authorized compute if granted, and publish artifacts for later phases.
         Declare required_workspace_paths for files a phase must read, and
@@ -887,7 +896,7 @@ def make_native_workflow_task(hatchet):
                 if response.status_code!=200 or len(response.content)>16000:
                     raise RuntimeError("Workflow wake outcome unavailable")
                 result=response.json()
-                if result.get("state")=="active" and result.get("reason")=="timed_phase_wait":
+                if result.get("state")=="active" and result.get("reason") in ("timed_phase_wait","mcp_action_wait"):
                     # Schedule the exact persisted due time using the existing
                     # Hatchet task. If scheduling is ambiguous, the durable
                     # maintenance lease can recover it; phase fences prevent replay.
@@ -939,7 +948,7 @@ async def claim_capacity_waiters(db_factory):
             SELECT goal_id FROM dz_native_workflows AS w
             WHERE (
               state='active' AND NOT cancel_requested
-              AND blocked_reason IN ('sandbox_capacity_wait','timed_phase_wait')
+              AND blocked_reason IN ('sandbox_capacity_wait','timed_phase_wait','mcp_action_wait')
               AND capacity_retry_at<=now()
             ) OR (
               state='inflight' AND updated_at<now()-interval '20 minutes'
@@ -954,7 +963,7 @@ async def claim_capacity_waiters(db_factory):
             ORDER BY COALESCE(capacity_retry_at,updated_at),goal_id LIMIT 8 FOR UPDATE SKIP LOCKED
         ) UPDATE dz_native_workflows AS w
           SET capacity_retry_at=now()+interval '2 minutes',
-              updated_at=CASE WHEN w.blocked_reason IN ('sandbox_capacity_wait','timed_phase_wait')
+              updated_at=CASE WHEN w.blocked_reason IN ('sandbox_capacity_wait','timed_phase_wait','mcp_action_wait')
                               THEN now() ELSE w.updated_at END
           FROM due WHERE w.goal_id=due.goal_id
           RETURNING w.goal_id""")
@@ -1154,7 +1163,25 @@ async def execute_phase(goal_id,app_state):
                     capacity_retry_at=$2,updated_at=now() WHERE goal_id=$1 AND state='active'
                     AND NOT cancel_requested""",goal_id,due)
                 return {"goal_id":str(goal_id),"state":"active","reason":"timed_phase_wait","next_wake_at":due.isoformat()}
-            inputs=[]
+            approval_observation=None
+            if phase.wait_for_mcp_action_id is not None:
+                from .mcp_actions import workflow_wait
+                try:
+                    action_wait=await workflow_wait(getattr(app_state,"mcp_connections",None),
+                        owner=owner,conversation_id=plan.conversation_id,aid=phase.wait_for_mcp_action_id)
+                except Exception:
+                    return await stop("mcp_action_receipt_unavailable")
+                if action_wait["state"]=="waiting" and row["state"]=="active":
+                    due=action_wait["next_wake_at"]
+                    await db.execute("""UPDATE dz_native_workflows SET blocked_reason='mcp_action_wait',
+                        capacity_retry_at=$2,updated_at=now() WHERE goal_id=$1 AND state='active'
+                        AND NOT cancel_requested""",goal_id,due)
+                    return {"goal_id":str(goal_id),"state":"active","reason":"mcp_action_wait","next_wake_at":due.isoformat()}
+                if action_wait["state"]!="ready":
+                    return await stop("mcp_action_not_completed")
+                approval_observation={"mcp_action_id":action_wait["action_id"],
+                    "provider_response_observed":True,"effect_verified":False}
+            inputs=[approval_observation] if approval_observation is not None else []
             chain_dependencies={}
             attachments=list(plan.attachment_ids)
             input_manifest={str(x.id):(x.filename,x.sha256) for x in plan.origin_artifacts}

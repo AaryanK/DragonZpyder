@@ -1,5 +1,45 @@
 # Codebase change records
 
+## 2026-12-05 — Finite workflow MCP approval wait
+
+- `api/agent_platform/mcp_actions.py`: Gated internal exact owner/conversation-bound receipt lookup, distinguish waiting, ready and blocked; poll at most until the original action expiry. Never invoke, approve, expose provider data or grant new scope.
+- `api/agent_platform/native_workflows.py`: Optional immutable phase dependency `wait_for_mcp_action_id`; preserve historical plan hashes when unset. Existing Hatchet timed-wait dispatch and maintenance lease handle waits before inference or compute starts. Ready provides fixed receipt evidence, not independent effect verification; cancelled, expired, rejected, uncertain or missing receipts fail closed. Tool chains and trigger-generated occurrences excluded.
+- `api/agent_platform/hatchet_cron.py`: Reject finite MCP action wait dependencies in recurring cron plans before registration.
+- `api/agent_platform/hatchet_library_events.py`: Reject finite MCP action wait dependencies in event-triggered workflow drafts.
+- `api/agent_platform/first_party_chat.py`: Reject MCP action waits in recurring cron proposals before user confirmation.
+- `api/tests/test_mcp_actions.py`: Real approval ledger pending/complete/uncertain and cross-owner/thread wait checks.
+- `api/tests/test_native_workflows_postgres.py`: Persist wait state, lease recovery, phase cursor preservation and no inference on unconfirmed receipt.
+
+Feature gate `DRAGONZPYDER_MCP_WORKFLOW_WAIT_ENABLED=1` plus existing approval and workflow gates required. Original workflow authority, cancellation and budget still apply. No new sandbox, worker, schema migration, automatic mutation, provider onboarding or autonomous chat inference. CI pending.
+
+## 2026-12-05 — MCP receipt context for subsequent chat turns
+
+- `api/agent_platform/mcp_actions.py`: Project at most twelve ledger status messages with stable action IDs and fixed server-authored text; no provider content, arguments, answers or grants.
+- `api/agent_platform/first_party_chat.py`: Restore action status alongside workflow context in the existing authenticated chat turn and omit projected messages from raw history to avoid duplicate UI rows. Delegated voice authority path unchanged.
+- `api/tests/test_mcp_actions.py`: Verify stable IDs, bounded context and denial of implicit authorization or sensitive content.
+
+User-initiated continuation only. No autonomous inference, external replay, durable workflow resumption, new service or migration. CI pending.
+
+## 2026-12-05 — Same-conversation MCP action status delivery
+
+- `api/agent_platform/mcp_actions.py`: Bounded authenticated owner receipt projection, encrypted conversation binding, no arguments or opaque state.
+- `api/agent_platform/first_party_chat.py`: Return separate MCP action updates alongside existing workflow polling and history restoration; optional failures do not break history.
+- `web/frontend/src/PersonalTemplate.jsx`: Render one status row per action in the exact originating conversation, replace stale state and never claim external effect verification.
+- `web/frontend/src/workspace-controller.js`: Reuse the existing guarded workflow polling lifecycle and conversation history; no separate timer or service.
+- `api/tests/test_mcp_actions.py`: Verify owner and conversation scope and exact projection fields.
+- `web/frontend/tests/native-routing.spec.js`: Exercise history and polling deduplication, cross-conversation filtering and terminal status replacement.
+
+No automatic inference restart, new sandbox, workflow dispatch, provider OAuth or new migration. CI pending.
+
+## 2026-12-05 — Conversation-bound MCP action receipts
+
+- `api/agent_platform/mcp_actions.py`: Bind new action drafts to the authenticated originating conversation in the existing encrypted digest-protected payload. Read exact receipt state by owner, conversation, action and selected reviewed account/tool pair; no provider call or replay.
+- `api/agent_platform/mcp_managed_catalog.py`: Expose read-only `get_mcp_action_status` only to interactive conversation-bound catalogs. Existing unbound drafts and scheduled callers cannot use the tool. No opaque state, approval digest, answer, arguments or provider content returned.
+- `api/agent_platform/first_party_chat.py`: Bind the originating conversation to the authorized interactive MCP tool catalog.
+- `api/tests/test_mcp_actions.py`: Verify cross-owner/conversation rejection, selected-tool scope, status transitions and absence of duplicate dispatch.
+
+This increment enabled user-initiated follow-up in the originating chat; the subsequent increments above add polled status delivery and finite workflow waits, while autonomous chat inference remains pending. No additional migration or production gate change. CI pending.
+
 ## 2026-12-05 — Explicit MCP form continuations
 
 - `api/agent_platform/mcp_interactive.py`: Single-leg official SDK 2026-07-28 multi-round-trip invocation, restricted form parser and exact answer validation, opaque continuation state, bounded rounds, no automatic retries.

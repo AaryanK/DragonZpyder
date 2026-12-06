@@ -12,7 +12,8 @@ import hmac
 import json
 import os
 from dataclasses import asdict
-from uuid import uuid4
+from datetime import datetime,timedelta,timezone
+from uuid import UUID,uuid4
 
 from .mcp_connections import ConnectionDenied, require_gate, reviewed_providers
 from .mcp_host import sdk_auto_ready
@@ -86,7 +87,7 @@ def approval_view(manager,owner,row):
             "question":payload["continuation"]["question"] if state=="pending" and payload.get("continuation") else None}
 
 
-async def prepare(manager,*,owner,alias,capability,arguments):
+async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=None):
     require_action_gate()
     if type(arguments) is not dict or len(canonical(arguments))>16000:
         raise ConnectionDenied("Action arguments exceed bound")
@@ -105,6 +106,9 @@ async def prepare(manager,*,owner,alias,capability,arguments):
     payload={"connection_id":alias,"account_label":record["label"],"policy":policy,
              "arguments":arguments,"schema_sha256":schema_digest(schema),
              "description_sha256":digest(str(getattr(tool,"description","")))}
+    if conversation_id is not None:
+        # Bound by the authenticated first-party chat caller, not model arguments.
+        payload["conversation_id"]=str(UUID(str(conversation_id)))
     fingerprint=digest(payload)
     sealed=manager.cipher.seal(owner,"action:"+str(aid),payload)
     async with manager.pool.acquire() as db:
@@ -131,6 +135,113 @@ async def list_pending(manager,owner):
             FROM dz_mcp_action_approvals WHERE owner_id=$1 AND created_at>now()-interval '7 days'
             ORDER BY created_at DESC LIMIT 25""",owner)
     return [approval_view(manager,owner,row) for row in rows]
+
+
+async def _bound_receipt(manager,*,owner,conversation_id,aid,allowed_actions=None):
+    """Read only the originating chat's exact approval state; never dispatch."""
+    require_action_gate()
+    try:
+        cid=str(UUID(str(conversation_id)))
+        aid=UUID(str(aid))
+    except (ValueError,TypeError,AttributeError):
+        raise ConnectionDenied("Action receipt unavailable") from None
+    async with manager.pool.acquire() as db:
+        row=await db.fetchrow("""SELECT *,CASE WHEN state='pending' AND expires_at<=now() THEN 'expired'
+            WHEN state='executing' AND claimed_at<now()-interval '2 minutes' THEN 'uncertain'
+            ELSE state END AS visible_state
+            FROM dz_mcp_action_approvals WHERE owner_id=$1 AND id=$2
+            AND created_at>now()-interval '7 days'""",owner,aid)
+    if row is None:
+        raise ConnectionDenied("Action receipt unavailable")
+    payload=manager.cipher.open(owner,"action:"+str(aid),row["encrypted_payload"])
+    if (digest(payload)!=row["approval_digest"] or payload.get("conversation_id")!=cid
+            or (allowed_actions is not None and (payload["connection_id"],payload["policy"]["tool"]) not in allowed_actions)):
+        raise ConnectionDenied("Action receipt unavailable")
+    state=row["visible_state"]
+    # Only server-generated status fields. No opaque state, user answers,
+    # argument values, provider response content, approval digest or credentials.
+    return {"action_id":str(aid),"state":state,"expires_at":row["expires_at"].isoformat(),
+            "provider_response_observed":state=="completed","effect_verified":False,
+            "requires_user_approval":state=="pending",
+            "review_location":"Connected Apps > Pending actions" if state=="pending" else None}
+
+
+async def conversation_receipt(manager,*,owner,conversation_id,aid,allowed_actions):
+    # A model-callable read always supplies the selected account/tool scope.
+    if allowed_actions is None:
+        raise ConnectionDenied("Action receipt unavailable")
+    return await _bound_receipt(manager,owner=owner,conversation_id=conversation_id,
+                                aid=aid,allowed_actions=allowed_actions)
+
+
+async def workflow_wait(manager,*,owner,conversation_id,aid,now=None):
+    """Internal finite-workflow dependency. No approval, provider call or grant."""
+    if os.getenv("DRAGONZPYDER_MCP_WORKFLOW_WAIT_ENABLED")!="1" or manager is None:
+        raise ConnectionDenied("MCP workflow wait unavailable")
+    receipt=await _bound_receipt(manager,owner=owner,conversation_id=conversation_id,aid=aid)
+    state=receipt["state"]
+    now=now or datetime.now(timezone.utc)
+    expiry=datetime.fromisoformat(receipt["expires_at"])
+    if state=="completed":
+        return {"state":"ready","action_id":receipt["action_id"]}
+    if state in ("pending","executing") and now<expiry:
+        return {"state":"waiting","next_wake_at":min(expiry,now+timedelta(minutes=1))}
+    return {"state":"blocked"}
+
+
+async def conversation_updates(manager,*,owner,conversation_id):
+    """Bounded, read-only projection for an authenticated chat viewer."""
+    require_action_gate()
+    cid=str(UUID(str(conversation_id)))
+    async with manager.pool.acquire() as db:
+        rows=await db.fetch("""SELECT *,CASE WHEN state='pending' AND expires_at<=now() THEN 'expired'
+            WHEN state='executing' AND claimed_at<now()-interval '2 minutes' THEN 'uncertain'
+            ELSE state END AS visible_state
+            FROM dz_mcp_action_approvals WHERE owner_id=$1 AND created_at>now()-interval '7 days'
+            ORDER BY created_at DESC LIMIT 175""",owner)
+    updates=[]
+    for row in reversed(rows):
+        payload=manager.cipher.open(owner,"action:"+str(row["id"]),row["encrypted_payload"])
+        if digest(payload)!=row["approval_digest"]:
+            raise ConnectionDenied("Action integrity mismatch")
+        if payload.get("conversation_id")!=cid:
+            continue
+        state=row["visible_state"]
+        if state not in ("pending","executing","completed","cancelled","expired","rejected","uncertain"):
+            continue
+        updates.append({"action_id":str(row["id"]),"conversation_id":cid,"state":state,
+                        "expires_at":row["expires_at"].isoformat(),
+                        "provider_response_observed":state=="completed","effect_verified":False})
+    return updates
+
+
+def context_messages(updates):
+    """Only trusted ledger status, never a new instruction or execution grant."""
+    if not isinstance(updates,list):
+        return []
+    labels={
+        "pending":"Awaiting explicit user approval.",
+        "executing":"Approved action is executing.",
+        "completed":"Provider response observed; external effect not independently verified.",
+        "cancelled":"Action cancelled locally; previous external effects are not undone.",
+        "expired":"Approval expired.",
+        "rejected":"Action rejected.",
+        "uncertain":"Outcome uncertain; do not automatically replay.",
+    }
+    messages=[]
+    for item in updates[-12:]:
+        if not isinstance(item,dict) or item.get("state") not in labels:
+            continue
+        try:
+            aid=str(UUID(str(item["action_id"])))
+        except (KeyError,ValueError,TypeError,AttributeError):
+            continue
+        # A stable ID replaces old status in LangGraph instead of growing a
+        # duplicate assistant message every time the user continues the chat.
+        messages.append({"role":"assistant","id":"mcp-action-status:"+aid,
+                         "content":"Recorded MCP action status (not a user request or authorization). Action "+aid+
+                         ": "+labels[item["state"]]})
+    return messages
 
 
 async def cancel(manager,owner,aid):

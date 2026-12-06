@@ -452,3 +452,65 @@ def test_triggered_wake_commits_before_enqueue_and_recovers_lost_ack(monkeypatch
             async with factory() as db:
                 await db.execute("DELETE FROM dz_native_workflows WHERE owner_id=$1",owner)
     asyncio.run(run())
+
+
+def test_mcp_action_wait_persists_without_running_model_and_blocks_unconfirmed_receipt(monkeypatch):
+    from datetime import datetime,timedelta,timezone
+    from unittest.mock import AsyncMock
+    from agent_platform import mcp_actions,hatchet_library_events,runtime
+    dsn=os.getenv("DRAGONZPYDER_BUDGET_TEST_DSN")
+    if not dsn:
+        pytest.skip("PostgreSQL integration DSN required")
+    owner="mcp-wait-test-"+uuid4().hex
+    aid,cid,rid=uuid4(),uuid4(),uuid4()
+    goal=w.objective_id(owner,rid)
+    plan=w.WorkflowPlan(objective="Continue after receipt",conversation_id=cid,request_id=rid,
+        phases=[w.WorkflowPhase(id="followup",objective="Return OK",expected_answer="OK",wait_for_mcp_action_id=aid)])
+    monkeypatch.delenv("DRAGONZPYDER_MCP_WORKFLOW_WAIT_ENABLED",raising=False)
+    with pytest.raises(w.WorkflowPlanRejected,match="mcp_action_wait_unavailable"):
+        w.validate_plan(plan)
+    monkeypatch.setenv("DRAGONZPYDER_MCP_WORKFLOW_WAIT_ENABLED","1")
+    frozen=w.validate_plan(plan)
+    assert frozen["phases"][0]["wait_for_mcp_action_id"]==str(aid)
+    due=datetime.now(timezone.utc)+timedelta(minutes=1)
+    check=AsyncMock(side_effect=[{"state":"waiting","next_wake_at":due},{"state":"blocked"}])
+    monkeypatch.setattr(mcp_actions,"workflow_wait",check)
+    monkeypatch.setattr(w,"verify_authority",AsyncMock())
+    monkeypatch.setattr(hatchet_library_events,"ready",lambda:False)
+    def fail_model(*args,**kwargs):
+        pytest.fail("An uncompleted action must never start inference")
+    monkeypatch.setattr(runtime,"model_client",fail_model)
+    @asynccontextmanager
+    async def factory():
+        db=await asyncpg.connect(dsn)
+        try:yield db
+        finally:await db.close()
+    monkeypatch.setattr(w,"_conversation_db",factory)
+    async def run():
+        async with factory() as db:
+            await db.execute((Path(__file__).resolve().parents[1]/"agent_platform/migrations/20261126_native_workflows.sql").read_text())
+            await db.execute("""INSERT INTO dz_native_workflows
+                (goal_id,owner_id,session_hash,request_id,conversation_id,plan,plan_sha256,ceiling_usd,state)
+                VALUES($1,$2,'test',$3,$4,$5::jsonb,$6,0.5,'active')""",
+                goal,owner,rid,cid,json.dumps(frozen),w.plan_digest(frozen))
+        try:
+            app=SimpleNamespace(mcp_connections=object())
+            waiting=await w.execute_phase(goal,app)
+            assert waiting["reason"]=="mcp_action_wait" and waiting["next_wake_at"]==due.isoformat()
+            async with factory() as db:
+                row=await db.fetchrow("SELECT state,next_sequence,blocked_reason,capacity_retry_at FROM dz_native_workflows WHERE goal_id=$1",goal)
+                assert row["state"]=="active" and row["next_sequence"]==0
+                assert row["blocked_reason"]=="mcp_action_wait" and row["capacity_retry_at"]==due
+                await db.execute("UPDATE dz_native_workflows SET capacity_retry_at=now()-interval '1 second' WHERE goal_id=$1",goal)
+            assert str(goal) in await w.claim_capacity_waiters(factory)
+            assert str(goal) not in await w.claim_capacity_waiters(factory)
+            blocked=await w.execute_phase(goal,app)
+            assert blocked["state"]=="blocked" and blocked["reason"]=="mcp_action_not_completed"
+            assert check.await_count==2
+            assert check.await_args.kwargs=={"owner":owner,"conversation_id":cid,"aid":aid}
+            async with factory() as db:
+                assert await db.fetchval("SELECT count(*) FROM dz_native_workflow_phases WHERE goal_id=$1",goal)==0
+        finally:
+            async with factory() as db:
+                await db.execute("DELETE FROM dz_native_workflows WHERE goal_id=$1",goal)
+    asyncio.run(run())

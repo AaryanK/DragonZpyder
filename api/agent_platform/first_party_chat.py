@@ -484,13 +484,27 @@ async def conversations(request: Request):
     ]}
 
 
+async def _conversation_mcp_updates(request,owner,conversation_id):
+    from .mcp_actions import action_enabled,conversation_updates
+    manager=getattr(request.app.state,"mcp_connections",None)
+    if manager is None or not action_enabled():
+        return []
+    # Optional integration must not break core history/workflow restoration.
+    try:
+        return await conversation_updates(manager,owner=owner,conversation_id=conversation_id)
+    except Exception:
+        return None
+
+
 @router.get("/conversations/{conversation_id}/workflow-results")
 async def conversation_workflow_results(conversation_id: UUID, request: Request):
     user = await _owner(request, changing=False)
     from .workflow_conversation import results
     async with _conversation_db() as db:
         await _require_conversation(db, user=user, conversation_id=conversation_id)
-        return {"workflow_results": await results(db, user, conversation_id)}
+        background=await results(db,user,conversation_id)
+    return {"workflow_results":background,
+            "mcp_action_updates":await _conversation_mcp_updates(request,user,conversation_id)}
 
 
 @router.get("/conversations/{conversation_id}/messages")
@@ -513,7 +527,7 @@ async def messages(conversation_id: UUID, request: Request):
     rows = []
     for item in (state.values or {}).get("messages", [])[-200:]:
         # Background outputs are projected directly from their durable receipts.
-        if str(getattr(item, "id", "")).startswith("workflow-result:"):
+        if str(getattr(item, "id", "")).startswith(("workflow-result:","mcp-action-status:")):
             continue
         role = getattr(item, "type", None)
         content = getattr(item, "content", None)
@@ -571,7 +585,8 @@ async def messages(conversation_id: UUID, request: Request):
     async with _conversation_db() as db:
         background = await workflow_results(db, user, conversation_id)
     return {"messages": rows, "artifacts": outputs,
-            "artifacts_available": outputs_available, "workflow_results": background}
+            "artifacts_available": outputs_available, "workflow_results": background,
+            "mcp_action_updates":await _conversation_mcp_updates(request,user,conversation_id)}
 
 
 def _attach_history_source_evidence(rows, evidence_rows):
@@ -991,7 +1006,8 @@ def _make_workflow_draft(kind,plan,cron=None):
                 or type(cron["max_runs"]) is not int or type(cron["days"]) is not int
                 or not 1<=cron["max_runs"]<=MAX_RUNS or not 1<=cron["days"]<=MAX_DAYS
                 or plan.start_at is not None or plan.start_after_minutes!=1
-                or plan.attachment_ids or plan.mcp_connection_ids or plan.allow_computer):
+                or plan.attachment_ids or plan.mcp_connection_ids or plan.allow_computer
+                or any(p.wait_for_mcp_action_id is not None for p in plan.phases)):
             raise ValueError("Invalid bounded recurring proposal")
     if plan.start_at is not None and plan.start_at<=datetime.now(timezone.utc)+timedelta(seconds=10):
         raise ValueError("Requested absolute start has passed")
@@ -1434,7 +1450,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         try:
             tools = await managed_catalog_tools(
                 manager=manager, owner=user, selected_account_ids=chosen,
-                scheduled=False, objective=payload.message, **({"authorize":authority} if authority else {}),
+                scheduled=False, objective=payload.message, conversation_id=conversation_id,
+                **({"authorize":authority} if authority else {}),
             )
         except (ConnectionDenied, ValueError, RuntimeError):
             raise HTTPException(403, "MCP connection not authorized") from None
@@ -1638,6 +1655,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             if authority is None:
                 from .workflow_conversation import results as workflow_results, context_messages
                 background = context_messages(await workflow_results(db, user, conversation_id, limit=12))
+                from .mcp_actions import context_messages as mcp_context_messages
+                background.extend(mcp_context_messages(await _conversation_mcp_updates(request,user,conversation_id)))
                 report = await _run_checkpointed_turn(agent, message, config, db, user, payload.request_id, emit,
                     **({"workflow_context": background} if background else {}))
             else:
