@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-06 — Runtime-derived tool and workflow documentation
+
+- `api/agent_platform/harness.py`: Report actual native workflow bindings, registered events when authorized, policy limits from scheduler constants and Pydantic schemas, and model-facing tool schemas on request. Add read-only optional capability documentation without changing selection or authority; explain observation, approvals, failures and receipts.
+- `api/agent_platform/workflow_chains.py`: Distinguish reviewed deterministic execution contracts, candidate agent tools and durable trigger observation in discovery description.
+- `api/tests/test_harness_v2.py`: Test dynamically derived limits, event discovery scope, future native registrations, unbound tool rejection, and documentation without tool selection changes.
+- `docs/codebase/IMPLEMENTATION.md`: Align guide topics, schema inspection, current schema ceiling, event and approval limitations with implemented behavior.
+
+Documentation only; no additional event sources, polling engine, execution grant, recurrence limit, service or deployment configuration changed. CI and production verification pending.
+
 ## 2026-12-06 — Authorized tool exposure and originating-chat workflow failure delivery
 
 - `api/agent_platform/first_party_chat.py`: Add best-effort additive failure-report column migration; preserve existing workflow authority and chat ledger.
