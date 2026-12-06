@@ -372,6 +372,10 @@ def test_authenticated_text_harness_exposes_guide_without_schedule_tools(monkeyp
     tools = {t.name for t in capture.call_args.kwargs["tools"]}
     assert "describe_workflow_engine" in tools
     assert "select_capabilities" in tools
+    assert not {"check_quadratic_gradient_step", "check_trilinear_interpolation"} & tools
+    verifier = next(s for s in capture.call_args.kwargs["subagents"] if s["name"] == "verifier")
+    assert {t.name for t in verifier["tools"]} == {
+        "check_quadratic_gradient_step", "check_trilinear_interpolation"}
     assert "schedule_workflow" not in tools
     assert "schedule_cron_workflow" not in tools
     assert "describe_workflow_engine" in capture.call_args.kwargs["system_prompt"]

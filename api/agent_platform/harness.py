@@ -314,7 +314,8 @@ def specialist_specs(models: dict | None = None, search_tools=None) -> list[dict
             "name": "verifier",
             "description": (
                 "Critically review a result, argument or artifact against "
-                "explicit acceptance criteria; report unverified claims."
+                "explicit acceptance criteria; report unverified claims. Includes deterministic "
+                "quadratic-gradient and trilinear numerical checks when relevant."
             ),
             "system_prompt": REVIEWER_PROMPT,
             "tools": [check_quadratic_gradient_step, check_trilinear_interpolation],
@@ -405,7 +406,11 @@ def bounded_inference_recovery():
 
 
 def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthetic_tools=None, delegated_tools=None, computer_run=None, computer_artifacts=None, artifact_tools=None, media_run=None, workflow_tools=None, memory_tools=None, product_tools=None, routing_middleware=None, product_surface="dragonzpyder", interaction_modality="text"):
-    """Compose real LangChain primitives without making a provider request."""
+    """Compose real LangChain primitives without making a provider request.
+
+    Numerical oracles are verifier-specialist tools, not root chat tools.
+    Native scheduler canaries retain their independent execution bindings.
+    """
     virtual_state = StateBackend()
     # Explicit staging/test injection only. Never enable synthetic business tools
     # on user-facing agent runs or as an implicit environment-wide default.
@@ -883,7 +888,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
                    ". Selection reveals schemas, not permission. Never interpret a draft as an active workflow.")
     return create_deep_agent(
         model=model,
-        tools=[*search_tools, *synthetic_tools, *delegated_tools, *native_computer_tools, *artifact_tools, *native_media_tools, *workflow_tools, *workflow_docs_tools, *memory_tools, *product_tools, check_quadratic_gradient_step, check_trilinear_interpolation],
+        tools=[*search_tools, *synthetic_tools, *delegated_tools, *native_computer_tools, *artifact_tools, *native_media_tools, *workflow_tools, *workflow_docs_tools, *memory_tools, *product_tools],
         backend=virtual_state,
         checkpointer=checkpointer,
         # First match wins; default is otherwise permissive. These rules

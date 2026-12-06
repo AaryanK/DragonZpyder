@@ -2,6 +2,12 @@
 
 > **Canonical direction:** Read [Universal Harness V4](../../docs/universal-harness-v4.md) and [repository instructions](../../AGENTS.md) before implementing or modifying the harness. The following staged-integration notes preserve historical setup and test evidence; they are not a current deployment inventory. The V4 plan owns the target architecture and acceptance sequence.
 
+## Current navigation
+
+Use the [code map](CODE_MAP.md), [execution flows](../../docs/codebase/IMPLEMENTATION.md), and [repository navigation](../../CODEBASE.md) for current implementation. V2/V3 and dated migration, benchmark and canary reports are historical evidence; their original paths are retained for inbound links and reproducibility. Do not infer current deployment from them.
+
+## Historical integration notes
+
 DragonZpyder owns the shared inference, agent harness, durable jobs, personal
 memory, and tool adapters. **Operly retains workspaces, business data, business
 authorization, approvals and workspace-specific capabilities.**

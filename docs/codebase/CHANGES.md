@@ -1,5 +1,11 @@
 # Codebase change records
 
+## 2026-12-06 — Harness cleanup, first reversible increment
+
+- `api/agent_platform/harness.py`: Remove unconditional root exposure of two numerical oracles; preserve verifier-specialist tool bindings and native canary execution. Clarify verifier discovery. No new authority or execution path.
+- `api/agent_platform/first_party_chat.py`: Natural-language event intent no longer hides finite/cron candidate schemas; exact confirmation restrictions, direct-consent heuristics, one-workflow claim and persisted receipt checks remain. Event-like requests cannot automatically dispatch a time-based plan without existing direct consent; inert proposals remain subject to exact confirmation.
+- `api/tests/test_harness_v2.py`: Assert the root excludes numerical oracles and the verifier retains both; existing model-led discovery assertions remain. CI and deployment acceptance pending.
+
 ## 2026-12-06 — Authorized tool exposure and originating-chat workflow failure delivery
 
 - `api/agent_platform/first_party_chat.py`: Add best-effort additive failure-report column migration; preserve existing workflow authority and chat ledger.
