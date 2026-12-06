@@ -5,7 +5,7 @@ from pathlib import Path
 from subprocess import CompletedProcess
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from agent_platform import synthetic_business_cron as cron
+from diagnostics import synthetic_business_cron as cron
 
 
 def _enable(monkeypatch):

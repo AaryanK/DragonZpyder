@@ -32,9 +32,9 @@ Only after Operly PR #373 and the matching read-only broker are deployed in an i
 
 Then, from a private operator-controlled staging shell:
 
-    python -m agent_platform.business_canary_cli daily_operations
-    python -m agent_platform.business_canary_cli business_search --query "synthetic"
-    python -m agent_platform.business_canary_cli customer_review --contact-id "synthetic-contact"
+    python -m diagnostics.business_canary_cli daily_operations
+    python -m diagnostics.business_canary_cli business_search --query "synthetic"
+    python -m diagnostics.business_canary_cli customer_review --contact-id "synthetic-contact"
 
 Never paste tokens or real customer data into chat, PRs, CLI args, or model prompts. These commands are examples, not records of live execution.
 

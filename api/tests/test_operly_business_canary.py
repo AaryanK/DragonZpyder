@@ -14,10 +14,10 @@ import httpx
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from agent_platform.business_canary import (
+from diagnostics.business_canary import (
     BusinessCanaryError, run_business_canary,
 )
-from agent_platform import operly_broker
+from diagnostics import operly_broker
 
 
 URL = "http://operly-staging.railway.internal:8080/api/internal/agent-tools"

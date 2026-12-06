@@ -87,8 +87,6 @@ Shared harness, runtime, capabilities, MCP, bridges, scheduling, budgets, memory
 | [`__init__.py`](../../api/agent_platform/__init__.py) | Navigation hint:   init  ; source behavior not independently reviewed. | Indexed |
 | [`artifact_evidence.py`](../../api/agent_platform/artifact_evidence.py) | Matches successful writes to later reads of the latest exact virtual path; filenames alone are not evidence. | Reviewed |
 | [`budget_reservations.py`](../../api/agent_platform/budget_reservations.py) | PostgreSQL AtomicBudgetStore and Decimal validation; transactional budget holds and unknown-cost reservations. | Reviewed |
-| [`business_canary.py`](../../api/agent_platform/business_canary.py) | Navigation hint: business canary; source behavior not independently reviewed. | Indexed |
-| [`business_canary_cli.py`](../../api/agent_platform/business_canary_cli.py) | Navigation hint: business canary cli; source behavior not independently reviewed. | Indexed |
 | [`capability_hub.py`](../../api/agent_platform/capability_hub.py) | Per-run tool discovery and binding; capability authority must not be cached across runs. | Reviewed |
 | [`computer.py`](../../api/agent_platform/computer.py) | Signed transport for existing Operly sandbox runner; not itself a bound agent tool. | Reviewed |
 | [`delegation_trace.py`](../../api/agent_platform/delegation_trace.py) | Privacy-minimal LangChain callback measuring task invocation and overlap without prompts or outputs. | Reviewed |
@@ -106,7 +104,6 @@ Shared harness, runtime, capabilities, MCP, bridges, scheduling, budgets, memory
 | [`jobs.py`](../../api/agent_platform/jobs.py) | Hatchet task factories and API delegation for bounded internal agent jobs and ping. | Reviewed |
 | [`key_budget.py`](../../api/agent_platform/key_budget.py) | Provider-enforced non-resetting OpenRouter per-key cap verification before paid staging tests. | Reviewed |
 | [`live_operly_mcp_smoke.py`](../../api/agent_platform/live_operly_mcp_smoke.py) | Navigation hint: live operly mcp smoke; source behavior not independently reviewed. | Indexed |
-| [`live_platform_tool_smoke.py`](../../api/agent_platform/live_platform_tool_smoke.py) | Navigation hint: live platform tool smoke; source behavior not independently reviewed. | Indexed |
 | [`local_monitor.py`](../../api/agent_platform/local_monitor.py) | Worker-health monitor with local tools, policy decisions and PostgreSQL deduplication/history; no model or remote accounts. | Reviewed |
 | [`local_monitor_cli.py`](../../api/agent_platform/local_monitor_cli.py) | Navigation hint: local monitor cli; source behavior not independently reviewed. | Indexed |
 | [`local_tools.py`](../../api/agent_platform/local_tools.py) | Operator-defined read-only worker observations (memory/disk/time); not user's computer or arbitrary shell. | Reviewed |
@@ -126,9 +123,7 @@ Shared harness, runtime, capabilities, MCP, bridges, scheduling, budgets, memory
 | [`monitor_admin.py`](../../api/agent_platform/monitor_admin.py) | Navigation hint: monitor admin; source behavior not independently reviewed. | Indexed |
 | [`native_canary.py`](../../api/agent_platform/native_canary.py) | Finite native-only scheduled LangChain tool canary with signed Personal scope and persisted receipts. | Reviewed |
 | [`openrouter_spend_guard.py`](../../api/agent_platform/openrouter_spend_guard.py) | Strict provider cap preflight, rejecting missing, reset or excessive limits before model dispatch. | Reviewed |
-| [`operly_broker.py`](../../api/agent_platform/operly_broker.py) | Verifies Operly wrapper context and uses short-lived opaque leases for remote read-only tools. | Reviewed |
 | [`operly_mcp_client.py`](../../api/agent_platform/operly_mcp_client.py) | Upstream LangChain MCP adapter loads authorized Operly tools from validated URL, token and exact allowlist. | Reviewed |
-| [`operly_readonly_tools.py`](../../api/agent_platform/operly_readonly_tools.py) | Scoped LangChain adapter for Operly Kernel search/execute broker; broker rechecks live authority. | Reviewed |
 | [`operly_workflow_dispatch.py`](../../api/agent_platform/operly_workflow_dispatch.py) | Shared Hatchet pulse dispatch to governed Operly business executor; explicit cron provisioning and dispatch gate. | Reviewed |
 | [`ops_benchmark.py`](../../api/agent_platform/ops_benchmark.py) | Navigation hint: ops benchmark; source behavior not independently reviewed. | Indexed |
 | [`orchestration.py`](../../api/agent_platform/orchestration.py) | LangGraph StateGraph and Send fan-out for bounded independent investigation tracks and sanitized reports. | Reviewed |
@@ -147,7 +142,6 @@ Shared harness, runtime, capabilities, MCP, bridges, scheduling, budgets, memory
 | [`runtime.py`](../../api/agent_platform/runtime.py) | Model selection, LangGraph checkpoint runtime, model client, telemetry and result/termination summaries. Recover classified provider failures. Method receipt checks. Preflight reviewed candidate models. Eligible benchmark preflight. | Reviewed |
 | [`scientific_oracles.py`](../../api/agent_platform/scientific_oracles.py) | Bounded deterministic Decimal numerical audits for quadratic gradient updates and trilinear interpolation; no dynamic code. | Reviewed |
 | [`staging_smokes.py`](../../api/agent_platform/staging_smokes.py) | Navigation hint: staging smokes; source behavior not independently reviewed. | Indexed |
-| [`synthetic_business_cron.py`](../../api/agent_platform/synthetic_business_cron.py) | Navigation hint: synthetic business cron; source behavior not independently reviewed. | Indexed |
 | [`web_research.py`](../../api/agent_platform/web_research.py) | Bounded provider-specific search, query/excerpt normalization and source URL safety; external text untrusted. | Reviewed |
 | [`worker.py`](../../api/agent_platform/worker.py) | Hatchet worker startup and conditional workflow registration; registration alone does not schedule work. | Reviewed |
 | [`workspace_bridge.py`](../../api/agent_platform/workspace_bridge.py) | Signed Operly workspace delegation bridge; scoped MCP bearer excluded from model context. Recover exact-turn partial evidence on provider timeout. Align production supersteps. | Reviewed |
@@ -207,6 +201,19 @@ Historical execution evidence and investigations, not a deployment manifest.
 | [`FIVE_FIXES_AND_F08_LIVE_REGRESSION_20261108.md`](../../api/agent_platform/reports/FIVE_FIXES_AND_F08_LIVE_REGRESSION_20261108.md) | Documentation: FIVE FIXES AND F08 LIVE REGRESSION 20261108; check date and canonical status. | Indexed |
 | [`LIVE_LONGHORIZON_RESULTS_20261108.md`](../../api/agent_platform/reports/LIVE_LONGHORIZON_RESULTS_20261108.md) | Documentation: LIVE LONGHORIZON RESULTS 20261108; check date and canonical status. | Indexed |
 | [`STAGING_TRACING_AND_LOOP_DEBUG_20261108.md`](../../api/agent_platform/reports/STAGING_TRACING_AND_LOOP_DEBUG_20261108.md) | Documentation: STAGING TRACING AND LOOP DEBUG 20261108; check date and canonical status. | Indexed |
+
+## api/diagnostics
+
+| Path | Responsibility / navigation | Evidence |
+| --- | --- | --- |
+| [`__init__.py`](../../api/diagnostics/__init__.py) | Operator diagnostics package marker. | Indexed |
+| [`README.md`](../../api/diagnostics/README.md) | Diagnostic entry points and staging-only boundaries. | Reviewed |
+| [`operly_broker.py`](../../api/diagnostics/operly_broker.py) | Scoped historical Operly read-only broker used only by staging business acceptance. | Relocated; CI pending |
+| [`operly_readonly_tools.py`](../../api/diagnostics/operly_readonly_tools.py) | Older scoped LangChain adapter used by synthetic platform acceptance. | Relocated; CI pending |
+| [`business_canary.py`](../../api/diagnostics/business_canary.py) | Explicitly gated staging-only read-only business canary. | Relocated; CI pending |
+| [`business_canary_cli.py`](../../api/diagnostics/business_canary_cli.py) | Operator entry point for the staging business canary. | Relocated; CI pending |
+| [`synthetic_business_cron.py`](../../api/diagnostics/synthetic_business_cron.py) | Credential-free fixed synthetic broker test launcher. | Relocated; CI pending |
+| [`live_platform_tool_smoke.py`](../../api/diagnostics/live_platform_tool_smoke.py) | Explicitly budget-gated live-model acceptance against a simulated broker. | Relocated; CI pending |
 
 ## api/identity
 

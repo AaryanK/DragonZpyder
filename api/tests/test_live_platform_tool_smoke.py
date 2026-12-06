@@ -10,7 +10,7 @@ import httpx
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from agent_platform.live_platform_tool_smoke import _gate, _synthetic_handler, _terminal_ai_answer
+from diagnostics.live_platform_tool_smoke import _gate, _synthetic_handler, _terminal_ai_answer
 from langchain_core.messages import AIMessage, ToolMessage
 
 
