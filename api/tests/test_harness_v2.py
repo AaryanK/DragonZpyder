@@ -479,3 +479,16 @@ def test_request_rejection_keeps_prior_tool_evidence_distinct():
     assert not previous["pre_dispatch_rejected"]
     assert previous["status"]=="incomplete"
     assert not summarize_checkpoint_evidence(None,termination_reason=reason)["pre_dispatch_rejected"]
+
+
+def test_capability_selection_rejects_duplicate_identity_across_families():
+    from types import SimpleNamespace
+    import pytest
+    from agent_platform.capability_hub import CapabilityHubError
+    from agent_platform.harness import model_capability_selector
+
+    with pytest.raises(CapabilityHubError, match="Duplicate"):
+        model_capability_selector({
+            "workflows": [SimpleNamespace(name="shared_tool")],
+            "external_apps": [SimpleNamespace(name="shared_tool")],
+        })

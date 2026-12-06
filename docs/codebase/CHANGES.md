@@ -1,5 +1,16 @@
 # Codebase change records
 
+## 2026-12-06 — Shared tool identity validation
+
+- `api/agent_platform/capability_hub.py`: Centralize function-schema/tool names and fail-closed run-local indexing; preserve binding capacity and asynchronous execution checks.
+- `api/agent_platform/harness.py`: Use the shared index for optional family candidates. Duplicate names across families cannot be collapsed into an ambiguous function binding; provider visibility and authorization filters remain unchanged.
+- `api/agent_platform/workflow_chains.py`: Use the same identity index for pure/native chain bindings; reject shadowing and duplicates before dispatch. Keep reviewed chain contracts and wake-time authorization as distinct policy checks. No arbitrary MCP or mutation execution granted.
+- `api/tests/test_harness_v2.py`: Regression for duplicate cross-family names.
+- `api/tests/test_capability_hub.py`: Regression for schema/tool name collision.
+- `api/tests/test_workflow_reference_contract.py`: Regression for pure-tool shadowing and unreviewed tool exclusion.
+
+CI pending for this increment; no deployment or schema migration.
+
 ## 2026-12-06 — Harness cleanup, first reversible increment
 
 - `api/agent_platform/harness.py`: Remove unconditional root exposure of two numerical oracles; preserve verifier-specialist tool bindings and native canary execution. Clarify verifier discovery. No new authority or execution path.

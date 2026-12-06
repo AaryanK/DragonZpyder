@@ -15,6 +15,7 @@ from deepagents.middleware import FilesystemMiddleware
 from langchain.agents.middleware import TodoListMiddleware, ModelCallLimitMiddleware, ToolCallLimitMiddleware
 from .progress_guard import stop_repeating_agent, stop_repeating_specialist, bounded_finalization, reject_unsupported_research
 from .execution_contract import PRODUCTION_MODEL_TURNS
+from .capability_hub import capability_name as _capability_name, index_capabilities
 from .scientific_oracles import check_quadratic_gradient_step, check_trilinear_interpolation
 
 VIRTUAL_TOOLS = ("ls", "read_file", "write_file", "edit_file", "glob", "grep")
@@ -133,12 +134,6 @@ _CAPABILITY_DESCRIPTIONS = {
 }
 
 
-def _capability_name(item):
-    if isinstance(item,dict):
-        return (item.get("function") or {}).get("name") or item.get("name")
-    return getattr(item,"name",None)
-
-
 def model_capability_selector(groups):
     """Per-run schema exposure, not a new authorization or execution layer.
 
@@ -150,8 +145,12 @@ def model_capability_selector(groups):
     from langchain_core.tools import tool
     from langchain.agents.middleware import wrap_model_call
 
-    registry={family:sorted({_capability_name(t) for t in items if _capability_name(t)})
-              for family,items in groups.items() if items}
+    groups = {family: list(items) for family, items in groups.items() if items}
+    # Duplicate identities must fail closed across families, not silently
+    # collapse to the same visible provider function name.
+    index_capabilities(t for items in groups.values() for t in items)
+    registry={family:sorted(_capability_name(t) for t in items)
+              for family,items in groups.items()}
     all_optional={name for names in registry.values() for name in names}
     selected=set()
     selected_names=set()

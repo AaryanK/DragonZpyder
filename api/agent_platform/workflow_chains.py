@@ -14,6 +14,7 @@ from typing import Any, Literal
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
+from .capability_hub import CapabilityHubError, index_capabilities
 
 # Output contracts and permitted data bindings are reviewed explicitly.
 CONTRACTS = {
@@ -243,7 +244,16 @@ def pure_tools():
     return [workflow_clock,workflow_value,workflow_compare,workflow_sum,workflow_assert]
 
 def reviewed_registry(tools):
-    return {t.name:t for t in [*pure_tools(),*tools] if t.name in CONTRACTS}
+    """Resolve reviewed chain contracts against the same binding identity rules.
+
+    An authorized foreground tool without a reviewed deterministic contract
+    stays ineligible for chain execution. Built-in names cannot be shadowed.
+    """
+    try:
+        indexed = index_capabilities([*pure_tools(), *tools])
+    except CapabilityHubError as exc:
+        raise ChainRejected("chain_capability_binding_conflict") from exc
+    return {name: tool for name, tool in indexed.items() if name in CONTRACTS}
 
 def discovery_tool(tools, *, agent_tools=()):
     from langchain_core.tools import tool

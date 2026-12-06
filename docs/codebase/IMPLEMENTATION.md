@@ -19,6 +19,8 @@ The production three-second cron attempt hit the private inference gateway reque
 
 ## Harness cleanup (2026-12-06)
 
+The run-local capability index now shares identity resolution and collision checks between the capability hub, foreground model selector and deterministic chain binding. Duplicate names fail closed instead of being silently deduplicated or overwritten. The index does not expand permissions or replace reviewed deterministic contracts; a foreground candidate still needs the proper durable policy and wake-time authority. CI pending for this increment.
+
 Root chat no longer includes the two numerical oracles; the verifier retains those tools and canary dispatch remains independent. Natural-language event intent is not a candidate visibility filter: only exact confirmation actions narrow the workflow schema set. Existing direct-dispatch consent, event-draft approval, live authority and receipt checks remain. This is not general tool-output observation or indefinite recurrence. Regression tests are included; CI and deployment verification pending.
 
 ## Model-led workflow capability guide
