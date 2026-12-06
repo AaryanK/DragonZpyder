@@ -41,3 +41,11 @@ def test_duplicate_name_cannot_override_a_registered_tool():
 def test_invalid_capability_binding_is_rejected(provider, risk, tool):
     with pytest.raises(CapabilityHubError):
         CapabilityHub().register(provider=provider, risk=risk, tools=[tool])
+
+
+def test_shared_capability_index_rejects_schema_name_collision():
+    from agent_platform.capability_hub import index_capabilities
+    schema = {"type": "function", "function": {"name": "safe_tool"}}
+    assert index_capabilities([schema]) == {"safe_tool": schema}
+    with pytest.raises(CapabilityHubError, match="Duplicate"):
+        index_capabilities([fake("safe_tool"), schema])

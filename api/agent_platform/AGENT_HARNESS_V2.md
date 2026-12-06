@@ -1,5 +1,7 @@
 # DragonZpyder Agent Harness V2 — staging integration
 
+> Historical record only. Superseded by [Universal Harness V4](../../docs/universal-harness-v4.md). Do not use these staging instructions as current runtime or deployment guidance.
+
 Built on Deep Agents + LangGraph, **not a competing framework**.
 Source: `api/agent_platform/harness.py`, called through
 `api/agent_platform/runtime.py`.

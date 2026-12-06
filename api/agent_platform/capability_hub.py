@@ -20,6 +20,31 @@ class CapabilityHubError(RuntimeError):
     pass
 
 
+def capability_name(item):
+    """Resolve a bound tool or provider function schema without executing it."""
+    if isinstance(item, dict):
+        function = item.get("function")
+        return (function.get("name") if isinstance(function, dict) else None) or item.get("name")
+    return getattr(item, "name", None)
+
+
+def index_capabilities(items):
+    """Index trusted run-local bindings; reject ambiguous names, never overwrite.
+
+    This is identity validation only. A binding or schema is not execution
+    authority, and foreground discovery does not imply durable eligibility.
+    """
+    indexed = {}
+    for item in items:
+        name = capability_name(item)
+        if not isinstance(name, str) or not _NAME.fullmatch(name):
+            raise CapabilityHubError("Invalid tool name")
+        if name in indexed:
+            raise CapabilityHubError("Duplicate or conflicting capability names")
+        indexed[name] = item
+    return indexed
+
+
 @dataclass(frozen=True)
 class ToolBinding:
     name: str
@@ -45,14 +70,12 @@ class CapabilityHub:
         pending = list(tools)
         if len(pending) + len(self._bindings) > self._max_tools:
             raise CapabilityHubError("Capability tool budget exceeded")
-        names = [getattr(tool, "name", None) for tool in pending]
-        if any(not isinstance(name, str) or not _NAME.fullmatch(name) for name in names):
-            raise CapabilityHubError("Invalid tool name")
-        if len(set(names)) != len(names) or any(name in self._bindings for name in names):
+        indexed = index_capabilities(pending)
+        if any(name in self._bindings for name in indexed):
             raise CapabilityHubError("Duplicate or conflicting capability names")
         if any(not callable(getattr(tool, "ainvoke", None)) for tool in pending):
             raise CapabilityHubError("Tool must support asynchronous invocation")
-        for name, tool in zip(names, pending):
+        for name, tool in indexed.items():
             self._bindings[name] = ToolBinding(name, provider, risk, tool)
 
     def tools(self) -> list:

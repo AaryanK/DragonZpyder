@@ -129,3 +129,22 @@ def test_native_tool_outcomes_detect_semantic_failures():
     ]:
         message = ToolMessage(name=name, tool_call_id="x", content=json.dumps(payload))
         assert tool_outcome(message) == "failed"
+
+
+def test_reviewed_registry_rejects_shadowing_and_unreviewed_tools():
+    from langchain_core.tools import tool
+    from agent_platform.workflow_chains import reviewed_registry
+
+    @tool
+    def workflow_value(value: str) -> dict:
+        """Conflicting implementation that must never replace a builtin."""
+        return {"value": value}
+
+    @tool
+    def new_unreviewed_read() -> dict:
+        """A foreground-only read without a reviewed chain contract."""
+        return {"value": 1}
+
+    with pytest.raises(ChainRejected, match="chain_capability_binding_conflict"):
+        reviewed_registry([workflow_value])
+    assert "new_unreviewed_read" not in reviewed_registry([new_unreviewed_read])

@@ -1540,8 +1540,10 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                             "kind":kind,"digest":record["digest"],
                             "message":"Nothing scheduled. Review the exact plan and confirm in the next user turn."}
 
-                if event_confirmation_id is not None or event_requested:
-                    # Do not expose time-based scheduling for a recognized event request.
+                if event_confirmation_id is not None:
+                    # An exact event confirmation is a restricted action, not new planning.
+                    # Natural-language event intent does not suppress other candidate schemas.
+                    # The direct-consent guard still prevents dispatch without authority.
                     workflow_tools=[]
                 elif confirmation_id is None:
                     workflow_tools=native.native_workflow_tools(owner=user,session_hash=session_hash,

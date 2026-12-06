@@ -4,6 +4,10 @@
 
 Baseline: [develop at d38aa819af86](https://github.com/AaryanK/DragonZpyder/tree/d38aa819af869c3b4f5d979939441b711324d3e5).
 
+## Harness cleanup roadmap (P0–P2)
+
+First increment: isolate numerical oracle exposure to the verifier and remove the remaining event-intent visibility exclusion. Track existing capability-registry PR #246, diagnostic relocation PR #295, tool-documentation PR #297 and external-event PR #289 before duplicating changes. The next increments require current-head reconciliation, a reviewed capability contract for deterministic chains, a durable observation state machine, migration of active legacy goals and connector/voice/computer compatibility verification. Do not delete active jobs, migrations, or compatibility adapters based on module age alone. Historical V2/V3 notes are not canonical.
+
 ## Workflow engine: model-facing capability guide
 
 See [the workflow capability and execution guide](docs/codebase/IMPLEMENTATION.md#model-led-workflow-capability-guide) for the concise model contract, current execution modes and limitations, source links, examples, and the review-branch separation of model-led selection from backend execution authorization. The runtime guide and selector in [harness.py](api/agent_platform/harness.py) reveal authorized candidate schemas on demand; they are not scheduling grants. [First-party chat](api/agent_platform/first_party_chat.py) handles exact proposal confirmation, while the existing engine admits budgets at registration.

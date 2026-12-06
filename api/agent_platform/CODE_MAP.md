@@ -1,5 +1,7 @@
 # api/agent_platform — navigation
 
+> Cleanup: numerical oracles are scoped to the verifier specialist; natural-language event intent no longer hides finite/cron candidate schemas. See codebase change records.
+
 Runtime-package cleanup (2026-12-05): Three test-only helpers now live in `api/tests/` with their existing acceptance tests. No runtime routes, tool policies, computer transport, workflow registration, or feature gates changed. Older workflow and Operly paths remain pending actual authority, configuration, persisted-work and external-consumer audit. CI pending.
 
 Conversation-bound MCP receipt increment (2026-12-05): The authenticated first-party chat binds newly prepared actions to its conversation in the encrypted approval payload. A selected interactive account/tool catalog exposes `get_mcp_action_status` to read only the exact original conversation's owner-scoped receipt state. This does not grant execution, expose remote payloads, or resume automatically; it supports a subsequent user turn. Existing unbound approvals remain in Connected Apps. The existing owner-checked history and workflow-results polling responses now also carry a separate minimal action status projection; the web transcript deduplicates by action ID and replaces status in the originating conversation. This delivers status without model inference or checkpoint mutation. Automatic agent resumption and workflow pause/resume remain pending; no additional database migration. CI pending.
@@ -72,7 +74,7 @@ Source reading (opt-in): `web_research.py` creates a fresh search/fetch grant fo
 | [`budget_reservations.py`](budget_reservations.py) | PostgreSQL AtomicBudgetStore and Decimal validation; transactional budget holds and unknown-cost reservations. | Reviewed |
 | [`business_canary.py`](business_canary.py) | Navigation hint: business canary; source behavior not independently reviewed. | Indexed |
 | [`business_canary_cli.py`](business_canary_cli.py) | Navigation hint: business canary cli; source behavior not independently reviewed. | Indexed |
-| [`capability_hub.py`](capability_hub.py) | Per-run tool discovery and binding; capability authority must not be cached across runs. | Reviewed |
+| [`capability_hub.py`](capability_hub.py) | Shared run-local capability identity indexing and binding; rejects duplicate names across selector families and chain bindings. Authority must not be cached across runs. | Reviewed |
 | [`computer_capabilities.py`](computer_capabilities.py) | Model-facing descriptions and declared template manifest; optional wording experiment, not authority or live verification. | Source reviewed; acceptance pending |
 | [`computer.py`](computer.py) | Signed transport for existing Operly sandbox runner; not itself a bound agent tool. | Reviewed |
 | [`delegation_trace.py`](delegation_trace.py) | Privacy-minimal LangChain callback measuring task invocation and overlap without prompts or outputs. | Reviewed |

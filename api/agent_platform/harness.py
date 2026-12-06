@@ -15,6 +15,7 @@ from deepagents.middleware import FilesystemMiddleware
 from langchain.agents.middleware import TodoListMiddleware, ModelCallLimitMiddleware, ToolCallLimitMiddleware
 from .progress_guard import stop_repeating_agent, stop_repeating_specialist, bounded_finalization, reject_unsupported_research
 from .execution_contract import PRODUCTION_MODEL_TURNS
+from .capability_hub import capability_name as _capability_name, index_capabilities
 from .scientific_oracles import check_quadratic_gradient_step, check_trilinear_interpolation
 
 VIRTUAL_TOOLS = ("ls", "read_file", "write_file", "edit_file", "glob", "grep")
@@ -133,12 +134,6 @@ _CAPABILITY_DESCRIPTIONS = {
 }
 
 
-def _capability_name(item):
-    if isinstance(item,dict):
-        return (item.get("function") or {}).get("name") or item.get("name")
-    return getattr(item,"name",None)
-
-
 def model_capability_selector(groups):
     """Per-run schema exposure, not a new authorization or execution layer.
 
@@ -150,8 +145,12 @@ def model_capability_selector(groups):
     from langchain_core.tools import tool
     from langchain.agents.middleware import wrap_model_call
 
-    registry={family:sorted({_capability_name(t) for t in items if _capability_name(t)})
-              for family,items in groups.items() if items}
+    groups = {family: list(items) for family, items in groups.items() if items}
+    # Duplicate identities must fail closed across families, not silently
+    # collapse to the same visible provider function name.
+    index_capabilities(t for items in groups.values() for t in items)
+    registry={family:sorted(_capability_name(t) for t in items)
+              for family,items in groups.items()}
     all_optional={name for names in registry.values() for name in names}
     selected=set()
     selected_names=set()
@@ -314,7 +313,8 @@ def specialist_specs(models: dict | None = None, search_tools=None) -> list[dict
             "name": "verifier",
             "description": (
                 "Critically review a result, argument or artifact against "
-                "explicit acceptance criteria; report unverified claims."
+                "explicit acceptance criteria; report unverified claims. Includes deterministic "
+                "quadratic-gradient and trilinear numerical checks when relevant."
             ),
             "system_prompt": REVIEWER_PROMPT,
             "tools": [check_quadratic_gradient_step, check_trilinear_interpolation],
@@ -405,7 +405,11 @@ def bounded_inference_recovery():
 
 
 def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthetic_tools=None, delegated_tools=None, computer_run=None, computer_artifacts=None, artifact_tools=None, media_run=None, workflow_tools=None, memory_tools=None, product_tools=None, routing_middleware=None, product_surface="dragonzpyder", interaction_modality="text"):
-    """Compose real LangChain primitives without making a provider request."""
+    """Compose real LangChain primitives without making a provider request.
+
+    Numerical oracles are verifier-specialist tools, not root chat tools.
+    Native scheduler canaries retain their independent execution bindings.
+    """
     virtual_state = StateBackend()
     # Explicit staging/test injection only. Never enable synthetic business tools
     # on user-facing agent runs or as an implicit environment-wide default.
@@ -883,7 +887,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
                    ". Selection reveals schemas, not permission. Never interpret a draft as an active workflow.")
     return create_deep_agent(
         model=model,
-        tools=[*search_tools, *synthetic_tools, *delegated_tools, *native_computer_tools, *artifact_tools, *native_media_tools, *workflow_tools, *workflow_docs_tools, *memory_tools, *product_tools, check_quadratic_gradient_step, check_trilinear_interpolation],
+        tools=[*search_tools, *synthetic_tools, *delegated_tools, *native_computer_tools, *artifact_tools, *native_media_tools, *workflow_tools, *workflow_docs_tools, *memory_tools, *product_tools],
         backend=virtual_state,
         checkpointer=checkpointer,
         # First match wins; default is otherwise permissive. These rules
