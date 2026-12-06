@@ -41,9 +41,9 @@ _WORKFLOW_GUIDE = {
         "appropriate bound workflow capability; the engine validates scope, timing and budgets."
     ),
     "finite": (
-        "schedule_workflow supports a finite plan of up to six serial phases. Use start_after_minutes "
-        "for a relative start or start_at with an explicit offset within 30 days. Later phases can "
-        "wait_after_previous_minutes (up to seven days) from the committed earlier receipt. "
+        "schedule_workflow supports finite serial phases within the runtime policy limits. Use start_after_minutes "
+        "for a relative start or start_at with an explicit offset within the supported calendar horizon. Later phases can "
+        "wait_after_previous_minutes within the runtime policy limit from the committed earlier receipt. "
         "Each phase declares id, objective, earlier dependencies, required_artifact_names and "
         "expected_answer; one acceptance field must be meaningful. For open-ended work use a "
         "real published artifact, not an invented exact answer. Independent phases are still serial. "
@@ -133,11 +133,16 @@ def _tool_documentation(item):
         function = item.get("function") or item
         return {"name": name, "description": function.get("description", ""),
                 "input_schema": function.get("parameters")}
-    schema = getattr(item, "tool_call_schema", None)
-    if hasattr(schema, "model_json_schema"):
-        schema = schema.model_json_schema()
+    try:
+        schema = getattr(item, "tool_call_schema", None)
+        if hasattr(schema, "model_json_schema"):
+            schema = schema.model_json_schema()
+    except Exception:
+        # Never fall back to a raw schema containing injected runtime fields.
+        schema = None
     return {"name": name, "description": getattr(item, "description", ""),
-            "input_schema": schema if isinstance(schema, dict) else None}
+            "input_schema": schema if isinstance(schema, dict) else None,
+            "schema_status": "available" if isinstance(schema, dict) else "unavailable"}
 
 
 def workflow_engine_guide(bound_tools, *, native_tools=()):
@@ -171,12 +176,15 @@ def workflow_engine_guide(bound_tools, *, native_tools=()):
             "topic": topic,
             "guidance": _WORKFLOW_GUIDE[topic],
             "bound_workflow_tools": available,
-            "tool_descriptions": [{"name": name, "description": getattr(registry[name], "description", "")}
+            "tool_descriptions": [{"name": name, "description": (
+                (registry[name].get("function") or registry[name]).get("description", "")
+                if isinstance(registry[name], dict) else getattr(registry[name], "description", ""))}
                                   for name in available],
             "policies": {
                 "finite": {"candidate": "schedule_workflow" in registry,
                            "max_phases": native.MAX_STEPS,
                            "max_relative_start_minutes": plan_fields["start_after_minutes"]["maximum"],
+                           "max_absolute_start_days": 30,
                            "max_phase_wait_minutes": phase_fields["wait_after_previous_minutes"]["maximum"],
                            "max_queued_per_owner": native.MAX_QUEUED_WORKFLOWS_PER_OWNER,
                            "parallel_phases": False},
@@ -187,7 +195,8 @@ def workflow_engine_guide(bound_tools, *, native_tools=()):
                 "events": {"discovery_candidate": "discover_events" in registry,
                            "draft_candidate": "prepare_event_workflow" in registry,
                            "max_active_or_pending_per_owner": events.MAX_ACTIVE,
-                           "delivery": "one_shot", "private_connectors": False, "computer": False},
+                           "delivery": "one_shot", "draft_expiry_hours": 1, "active_expiry_days": 30,
+                           "private_connectors": False, "computer": False},
                 "monitoring": {"generic_tool_observation": False, "generic_external_webhook": False},
                 "schema_exposure_limit": MAX_AGENT_TOOLS,
             },
