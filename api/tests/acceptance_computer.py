@@ -50,9 +50,9 @@ async def verify_computer_objective(*, model, checkpointer, run, publish_and_rea
     It must not simply echo input or mint a mock receipt in production.
     This function intentionally has no automatic live CLI or billing bypass.
     """
-    from .computer_run import ComputerRun
-    from .harness import build_frontier_agent
-    from .runtime import summarize_agent_result
+    from agent_platform.computer_run import ComputerRun
+    from agent_platform.harness import build_frontier_agent
+    from agent_platform.runtime import summarize_agent_result
     if not isinstance(run, ComputerRun) or not callable(publish_and_readback):
         raise ValueError("Trusted computer and publication services required")
     case_id = uuid4().hex
@@ -132,7 +132,7 @@ def artifact_publication_adapter(db_factory, *, owner):
         raise ValueError("Authenticated artifact owner required")
 
     async def publish_and_readback(case_id, name, data):
-        from .artifacts import put, get
+        from agent_platform.artifacts import put, get
         run_id = UUID(case_id)
         async with db_factory() as db:
             item = await put(db,owner=owner,name=name,mime="text/plain",
