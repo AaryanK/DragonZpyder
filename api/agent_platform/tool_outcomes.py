@@ -16,7 +16,10 @@ UNKNOWN = frozenset({"unknown", "uncertain", "outcome_unknown", "outcome_unconfi
 NATIVE_CONTROL = frozenset({"schedule_workflow", "inspect_workflow", "stop_workflow",
                             "schedule_cron_workflow", "inspect_cron_workflow", "confirm_workflow",
                             "prepare_event_workflow", "confirm_event_workflow",
-                            "inspect_image", "transcribe_audio", "generate_image", "generate_speech"})
+                            "inspect_image", "transcribe_audio", "generate_image", "generate_speech",
+                            "select_capabilities", "discover_workflow_tools", "describe_workflow_engine",
+                            "inspect_attachment", "create_text_artifact", "create_document_artifact",
+                            "create_spreadsheet_artifact"})
 
 
 def _structured_outcome(value: Any, depth: int = 0) -> str:
@@ -92,8 +95,8 @@ def tool_outcome(message: Any) -> str:
     # structured business-envelope detection to known broker/capability tools.
     structured = (name.startswith("operly_")
                   or name in {"invoke_tool", "search_tools", "describe_tool"})
-    if name in NATIVE_CONTROL:
-        # These native tools own their top-level envelope; do not inspect nested data.
+    if name in NATIVE_CONTROL or name.startswith("computer_"):
+        # These native tools own their top-level envelope; do not interpret arbitrary business records.
         for value in (getattr(message, "content", None), getattr(message, "artifact", None)):
             if isinstance(value, str):
                 try:
@@ -106,6 +109,11 @@ def tool_outcome(message: Any) -> str:
                     return "approval_required"
                 if isinstance(state, str) and state in UNKNOWN:
                     return "unknown"
+                if isinstance(state, str) and state in FAILURE:
+                    return "failed"
+                if (value.get("error") not in (None, False, "") or value.get("timed_out") is True
+                        or (name.startswith("computer_") and value.get("exit_code") not in (None, 0))):
+                    return "failed"
                 outcome = _structured_outcome(value)
                 if outcome != "returned":
                     return outcome
