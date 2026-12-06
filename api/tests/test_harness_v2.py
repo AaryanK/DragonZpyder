@@ -403,10 +403,10 @@ def test_model_selected_capabilities_expose_only_authorized_candidates():
             def override(self,**changes):
                 return Request(changes.get("tools",self.tools))
         request=Request([finite,cron,python,core,select])
-        assert await middleware.awrap_model_call(request,handler)==["web_search","select_capabilities"]
+        assert await middleware.awrap_model_call(request,handler)==["schedule_workflow","schedule_cron_workflow","computer_python","web_search","select_capabilities"]
         rejected=await select.ainvoke({"families":["external_apps","workflows"]})
         assert rejected["status"]=="failed"
-        assert await middleware.awrap_model_call(request,handler)==["web_search","select_capabilities"]
+        assert await middleware.awrap_model_call(request,handler)==["schedule_workflow","schedule_cron_workflow","computer_python","web_search","select_capabilities"]
         chosen=await select.ainvoke({"families":["workflows"]})
         assert chosen["selected_families"]==["workflows"]
         assert await middleware.awrap_model_call(request,handler)==[
@@ -424,7 +424,7 @@ def test_model_selected_capabilities_expose_only_authorized_candidates():
         # New run has no retained model selection.
         new_select,new_middleware,_=model_capability_selector({"workflows":[finite]})
         assert await new_middleware.awrap_model_call(Request([finite,core,new_select]),handler)==[
-            "web_search","select_capabilities"]
+            "schedule_workflow","web_search","select_capabilities"]
     asyncio.run(run())
 
 def test_capability_selection_respects_combined_gateway_ceiling():
