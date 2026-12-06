@@ -1,5 +1,22 @@
 # Codebase change records
 
+## 2026-12-06 — Authorized tool exposure and originating-chat workflow failure delivery
+
+- `api/agent_platform/first_party_chat.py`: Add best-effort additive failure-report column migration; preserve existing workflow authority and chat ledger.
+- `api/agent_platform/gateway_protocol.py`: Expand bounded function schema limit from 40 to 128; retain strict schema validation.
+- `api/agent_platform/harness.py`: Expose all bound authorized tools when within the ceiling; retain semantic selection above it and advertise scoped agent-phase candidates.
+- `api/agent_platform/native_workflows.py`: Commit terminal phase failures before a best-effort metered, tool-free explanation; preserve step/tool identifiers and uncertain-effect fencing.
+- `api/agent_platform/tool_outcomes.py`: Recognize native structured error envelopes and computer execution failures.
+- `api/agent_platform/workflow_chains.py`: Validate arguments before dispatch; preserve precise step identity and distinguish uncertain execution from known errors; advertise agent-phase candidates separately.
+- `api/agent_platform/workflow_conversation.py`: Project stable owner/conversation-scoped failure messages independently of successful phase receipts, with deterministic fallback if inference is unavailable.
+- `api/tests/test_agent_gateway_protocol.py`: Exercise the expanded bounded schema count and rejection above the limit.
+- `api/tests/test_first_party_request_ledger.py`: Verify owner-scoped failure projection, stable IDs, and persisted fallback.
+- `api/tests/test_harness_v2.py`: Verify default authorized exposure, semantic selection and gateway capacity.
+- `api/tests/test_workflow_reference_contract.py`: Verify invalid arguments identify their step and tool; test native semantic failures.
+- `api/tests/test_first_party_chat.py`: Update history fixture for the additional owner-scoped failure projection query.
+
+CI and production acceptance pending. No new service or external execution authority. Provider capacity, failure explanation budget, migration, and same-conversation delivery require live verification.
+
 ## 2026-12-05 — Move test-only helpers out of the runtime package
 
 - `api/agent_platform/computer_acceptance.py`: Remove from runtime namespace; repository references are test-only, implementation preserved at api/tests/acceptance_computer.py. No runtime registration or authority change; CI pending.
