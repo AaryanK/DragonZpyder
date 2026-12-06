@@ -223,7 +223,7 @@ def model_capability_selector(groups):
             tools=core
         return await handler(request.override(tools=tools))
 
-    catalog="; ".join(f"{family}: {_CAPABILITY_DESCRIPTIONS[family]} (tools: {", ".join(registry[family])})" for family in sorted(registry))
+    catalog="; ".join(f"{family}: {_CAPABILITY_DESCRIPTIONS[family]} (tools: {', '.join(registry[family])})" for family in sorted(registry))
     return select_capabilities,expose_selected_capabilities,catalog
 
 
