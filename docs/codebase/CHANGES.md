@@ -1,5 +1,19 @@
 # Codebase change records
 
+## 2026-12-05 — Move test-only helpers out of the runtime package
+
+- `api/agent_platform/computer_acceptance.py`: Remove from runtime namespace; repository references are test-only, implementation preserved at api/tests/acceptance_computer.py. No runtime registration or authority change; CI pending.
+- `api/tests/acceptance_computer.py`: Independent isolated-computer verification fixture; preserves actual export, publication readback and cleanup checks. Moved implementation without changing verification logic; CI pending.
+- `api/agent_platform/synthetic_business_tools.py`: Remove from runtime namespace; repository references are test-only, implementation preserved at api/tests/acceptance_synthetic_business.py. No runtime registration or authority change; CI pending.
+- `api/tests/acceptance_synthetic_business.py`: Synthetic business tools for offline graph acceptance; never bound in production. Moved implementation without changing verification logic; CI pending.
+- `api/agent_platform/subjective_monitoring.py`: Remove from runtime namespace; repository references are test-only, implementation preserved at api/tests/acceptance_subjective_monitoring.py. No runtime registration or authority change; CI pending.
+- `api/tests/acceptance_subjective_monitoring.py`: Evidence-bound subjective recommendation contract exercised by offline tests; not a product execution path. Moved implementation without changing verification logic; CI pending.
+- `api/tests/test_harness_tool_acceptance.py`: Update imports to relocated computer and simulated business acceptance helpers; preserve all existing tests and assertions. CI pending.
+- `api/tests/test_subjective_monitoring.py`: Update import to relocated evidence-bound monitoring contract; preserve all validation and rejection tests. CI pending.
+
+Legacy workflow, voice, MCP and computer runtime modules intentionally retained; production variable names are visible but values and persisted execution state are not verified.
+
+
 ## 2026-12-05 — Finite workflow MCP approval wait
 
 - `api/agent_platform/mcp_actions.py`: Gated internal exact owner/conversation-bound receipt lookup, distinguish waiting, ready and blocked; poll at most until the original action expiry. Never invoke, approve, expose provider data or grant new scope.

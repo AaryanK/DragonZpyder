@@ -108,7 +108,7 @@ def test_simulated_business_tools_real_graph_approval_and_replay(monkeypatch):
     """Actual LangGraph dispatch: read, preview, reject, commit, replay, verify."""
     import json
     from langchain_core.messages import ToolMessage
-    from agent_platform.synthetic_business_tools import SyntheticBusiness
+    from acceptance_synthetic_business import SyntheticBusiness
 
     monkeypatch.setenv("DRAGONZPYDER_SYNTHETIC_TOOLS_ENABLED", "1")
     monkeypatch.setenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED", "0")
@@ -160,7 +160,7 @@ def test_simulated_business_tools_real_graph_approval_and_replay(monkeypatch):
 def test_simulated_business_denials_and_transient_recovery():
     """The simulated provider, not the model, enforces permissions and dedup."""
     import json
-    from agent_platform.synthetic_business_tools import SyntheticBusiness
+    from acceptance_synthetic_business import SyntheticBusiness
     fake = SyntheticBusiness(fail_next_commit=True)
     tools = {tool.name: tool for tool in fake.tools()}
 
@@ -190,7 +190,7 @@ def test_simulated_business_denials_and_transient_recovery():
 
 def test_synthetic_tools_must_be_explicitly_enabled(monkeypatch):
     import pytest
-    from agent_platform.synthetic_business_tools import SyntheticBusiness
+    from acceptance_synthetic_business import SyntheticBusiness
     monkeypatch.delenv("DRAGONZPYDER_SYNTHETIC_TOOLS_ENABLED", raising=False)
     with pytest.raises(ValueError, match="disabled"):
         build_frontier_agent(
@@ -494,7 +494,7 @@ def test_computer_acceptance_requires_actual_export_publication_checkpoint_and_c
     import base64
     import hashlib
     import pytest
-    from agent_platform import computer_acceptance as acceptance
+    import acceptance_computer as acceptance
     from agent_platform.computer import ComputerScope
     from agent_platform.computer_run import ComputerRun, ComputerRunGrant
     from langgraph.checkpoint.memory import InMemorySaver

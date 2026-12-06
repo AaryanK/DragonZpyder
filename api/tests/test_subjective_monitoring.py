@@ -6,7 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from agent_platform.subjective_monitoring import (
+from acceptance_subjective_monitoring import (
     SubjectiveRecommendation, validate_subjective_recommendation,
 )
 
