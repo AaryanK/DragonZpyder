@@ -1,5 +1,11 @@
 # Codebase change records
 
+## 2026-12-06 — Live administrator-scoped API reference
+
+- `api/api_reference.py`: Generate a read-only reference from the registered FastAPI operations, including hidden routes, with an explicit gateway inventory, scoped authentication notes and a self-contained browser viewer.
+- `api/main.py`: Register the reference endpoints before the catch-all inference dispatch without altering existing gateway authentication.
+- `api/tests/test_fastapi_gateway.py`: Check reference access, route coverage, representative auth contracts and absence of credential values.
+
 ## 2026-12-06 — Authorized tool exposure and originating-chat workflow failure delivery
 
 - `api/agent_platform/first_party_chat.py`: Add best-effort additive failure-report column migration; preserve existing workflow authority and chat ledger.
