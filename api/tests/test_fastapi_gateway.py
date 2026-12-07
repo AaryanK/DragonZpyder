@@ -167,7 +167,7 @@ def test_dedicated_agent_gateway_service_principal_is_route_scoped(monkeypatch):
 
 
 def test_complete_api_reference_is_admin_scoped_and_covers_registered_routes(monkeypatch):
-    from api_reference import build_schema, METHODS, CATCH_ALL, gateway_operations
+    from api_reference import METHODS, gateway_operations, registered_operations
     from fastapi.routing import APIRoute
     monkeypatch.setenv("DRAGONZPYDER_ADMIN_TOKEN", "a" * 44)
     monkeypatch.setenv("DRAGONZPYDER_RUNTIME_TOKEN", TOKEN)
@@ -179,8 +179,9 @@ def test_complete_api_reference_is_admin_scoped_and_covers_registered_routes(mon
     assert response.status_code == 200
     schema = response.json()
     paths = schema["paths"]
-    expected = {(r.path_format, m.lower()) for r in app.routes if isinstance(r, APIRoute)
-                and r.path != CATCH_ALL for m in r.methods or () if m.lower() in METHODS}
+    expected = {(r.path_format, m.lower()) for r in registered_operations(app)
+                for m in r.methods or () if m.lower() in METHODS}
+    assert len(expected) >= 95  # the included router inventory cannot silently disappear
     concrete = {(p, m) for p, ops in gateway_operations().items() for m in ops}
     actual = {(p, m) for p, ops in paths.items() for m in ops if m in METHODS}
     assert actual == expected | concrete
