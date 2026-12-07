@@ -571,6 +571,11 @@ async def admin_platform_activity(request: Request, days: int):
                         "mcp_manager_initialized": getattr(request.app.state, "mcp_connections", None) is not None}}
 
 
+# The documentation must be registered before the catch-all gateway.
+from api_reference import install_api_docs
+install_api_docs(app, admin_authorized)
+
+
 @app.api_route("/{prefix:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"])
 async def inference(prefix: str, request: Request):
     if (prefix.strip("/")=="internal/agent/v1/chat/completions"
