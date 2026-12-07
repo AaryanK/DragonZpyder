@@ -12,6 +12,11 @@ from fastapi import Request, HTTPException
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.routing import APIRoute
+try:
+    from fastapi.routing import RouteContext, iter_route_contexts
+except ImportError:  # FastAPI versions which eagerly flatten included routers
+    RouteContext = None
+    iter_route_contexts = None
 
 METHODS = {"get", "post", "put", "patch", "delete", "head", "options", "trace"}
 DOC_PATHS = {"/docs", "/docs/openapi.json"}
@@ -229,14 +234,29 @@ def gateway_operations():
             AUTH+"; dedicated agent media gate, approved operation/model and budget required.",object_body({"model":{"type":"string"}},["model"]))
     return routes
 
+def registered_operations(app):
+    # Modern FastAPI lazily includes nested routers. Use effective route
+    # contexts so prefixes, dependencies and router-level settings survive.
+    candidates = iter_route_contexts(app.routes) if iter_route_contexts else app.routes
+    return [r for r in candidates
+            if isinstance(getattr(r, "original_route", r), APIRoute) and r.path != CATCH_ALL]
+
+def visible_copy(route):
+    if RouteContext is not None and isinstance(route, RouteContext):
+        effective = route._route_context
+        if effective is not None:
+            clone = copy(effective)
+            clone.include_in_schema = True
+            return RouteContext(route.original_route, clone)
+        route = route.original_route
+    clone = copy(route)
+    clone.include_in_schema = True
+    return clone
+
 def build_schema(app):
-    registered = [r for r in app.routes if isinstance(r, APIRoute) and r.path != CATCH_ALL]
-    # Copy routes, never modify the app's actual routing or existing schema policy.
-    copies = []
-    for r in registered:
-        clone = copy(r)
-        clone.include_in_schema = True
-        copies.append(clone)
+    registered = registered_operations(app)
+    # Copy routes/contexts, never modify the app's actual routing or schema policy.
+    copies = [visible_copy(r) for r in registered]
     schema = get_openapi(title="DragonZpyder API — complete route reference", version="1.0.0",
                          description="Live registered FastAPI routes, hidden aliases and explicitly dispatched gateway operations. "
                          "Feature gates and permissions still apply. This is read-only documentation; no credentials are included.",
@@ -272,7 +292,7 @@ def build_schema(app):
     }
     return schema
 
-PAGE = """<!doctype html><html lang="en"><meta charset="utf-8">
+PAGE = r"""<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DragonZpyder API reference</title>
 <style>
