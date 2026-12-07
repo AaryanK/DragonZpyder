@@ -164,3 +164,34 @@ def test_dedicated_agent_gateway_service_principal_is_route_scoped(monkeypatch):
     monkeypatch.setenv("DRAGONZPYDER_AGENT_TOOL_CALLS_ENABLED", "1")
     monkeypatch.setenv("DRAGONZPYDER_AGENT_GATEWAY_SERVICE_TOKEN", "too-short")
     assert identity("/internal/agent/v1/chat/completions", "too-short") is None
+
+
+def test_complete_api_reference_is_admin_scoped_and_covers_registered_routes(monkeypatch):
+    from api_reference import build_schema, METHODS, CATCH_ALL, gateway_operations
+    from fastapi.routing import APIRoute
+    monkeypatch.setenv("DRAGONZPYDER_ADMIN_TOKEN", "a" * 44)
+    monkeypatch.setenv("DRAGONZPYDER_RUNTIME_TOKEN", TOKEN)
+    client = TestClient(app)
+    assert client.get("/docs").status_code == 200
+    assert client.get("/docs/openapi.json").status_code == 401
+    assert client.get("/docs/openapi.json", headers=HEADERS).status_code == 401
+    response = client.get("/docs/openapi.json", headers={"Authorization": "Bearer " + "a" * 44})
+    assert response.status_code == 200
+    schema = response.json()
+    paths = schema["paths"]
+    expected = {(r.path_format, m.lower()) for r in app.routes if isinstance(r, APIRoute)
+                and r.path != CATCH_ALL for m in r.methods or () if m.lower() in METHODS}
+    concrete = {(p, m) for p, ops in gateway_operations().items() for m in ops}
+    actual = {(p, m) for p, ops in paths.items() for m in ops if m in METHODS}
+    assert actual == expected | concrete
+    assert schema["x-coverage"]["registered_http_operations"] == len(expected)
+    assert schema["x-coverage"]["total_documented_operations"] == len(actual)
+    assert paths["/.well-known/jwks.json"]["get"]["x-originally-hidden"]
+    assert paths["/v2/personal/chat"]["post"]["security"] == [{"IdentityCookie": []}]
+    assert {p["name"] for p in paths["/v2/personal/chat"]["post"]["parameters"] if p.get("required")} >= {"X-DZ-CSRF", "Origin"}
+    assert paths["/internal/admin/usage"]["get"]["security"] == [{"AdminBearer": []}]
+    assert paths["/v1/chat/completions"]["post"]["security"] == [{"ServiceBearer": []}]
+    assert "a" * 44 not in response.text
+    assert TOKEN not in response.text
+    assert all(r.include_in_schema is False for r in app.routes
+               if isinstance(r, APIRoute) and r.path in {"/docs", "/docs/openapi.json"})
