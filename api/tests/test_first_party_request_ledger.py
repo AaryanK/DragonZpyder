@@ -29,7 +29,10 @@ class LedgerDB:
 
     async def execute(self, query, owner, rid, *args):
         row = self.rows[(owner, rid)]
-        if "status='completed'" in query:
+        if "SET failure_evidence=" in query:
+            if row["status"]=="uncertain" and row.get("failure_evidence") is None:
+                row["failure_evidence"]=args[0]
+        elif "status='completed'" in query:
             row.update(status="completed", response=args[0])
         else:
             row.update(status="uncertain")
@@ -425,4 +428,56 @@ def test_failure_report_fallback_is_durable_without_model_authority():
         assert "parse (workflow_sum)" in report["content"]
         assert "did not complete" in report["content"]
 
+    asyncio.run(scenario())
+
+
+def test_failed_request_preserves_safe_diagnostics_and_replay_fence(ledger,monkeypatch):
+    import json
+    from agent_platform.run_telemetry import RunTelemetry
+    from langchain_core.messages import ToolMessage
+    monkeypatch.setattr(native,"_failure_evidence_ready",True)
+    async def execution(*args):
+        capture=native._failure_capture.get()
+        collector=RunTelemetry()
+        capture["collector"]=collector
+        collector.on_tool_start({"name":"web_search"},"secret arguments",run_id="a")
+        collector.on_tool_end(ToolMessage(name="web_search",tool_call_id="a",content="private content"),run_id="a")
+        raise TimeoutError("private upstream message")
+    invocation=AsyncMock(side_effect=execution)
+    monkeypatch.setattr(native,"_execute_chat",invocation)
+    async def scenario():
+        rid=uuid4()
+        payload=native.ChatInput(message="hello",request_id=rid)
+        with pytest.raises(TimeoutError,match="private upstream message"):
+            await native.chat(payload,object())
+        row=ledger.rows["owner-a",rid]
+        assert row["status"]=="uncertain" and row["response"] is None
+        evidence=json.loads(row["failure_evidence"])
+        assert evidence["category"]=="timeout" and evidence["stage"]=="execution"
+        assert evidence["execution_telemetry"]["tool_started"]==1
+        assert "private" not in str(evidence) and "secret" not in str(evidence)
+        assert native._failure_capture.get() is None
+        with pytest.raises(HTTPException) as retry:
+            await native.chat(payload,object())
+        assert retry.value.status_code==409 and invocation.await_count==1
+        public=await native.request_status(rid,object())
+        assert "failure_evidence" not in public
+    asyncio.run(scenario())
+
+
+def test_failure_evidence_write_error_does_not_mask_original(ledger,monkeypatch):
+    monkeypatch.setattr(native,"_failure_evidence_ready",True)
+    original=ledger.execute
+    async def failing(query,*args):
+        if "SET failure_evidence=" in query:
+            raise RuntimeError("telemetry unavailable")
+        return await original(query,*args)
+    monkeypatch.setattr(ledger,"execute",failing)
+    monkeypatch.setattr(native,"_execute_chat",AsyncMock(side_effect=TimeoutError("original")))
+    async def scenario():
+        rid=uuid4()
+        with pytest.raises(TimeoutError,match="original"):
+            await native.chat(native.ChatInput(message="hello",request_id=rid),object())
+        assert ledger.rows["owner-a",rid]["status"]=="uncertain"
+        assert native._failure_capture.get() is None
     asyncio.run(scenario())
