@@ -1,5 +1,19 @@
 # Codebase change records
 
+## 2026-12-09 — Callback receipts, workflow operations and product evidence
+
+- `api/agent_platform/run_telemetry.py`: Retain up to 256 privacy-minimal per-call observations in the existing callback receipt; record relative start, elapsed duration, outcome and reviewed tool family. Count observations omitted by the active and retained caps. No raw arguments, tool names derived from accounts, output, exception text or extra persistence.
+- `api/agent_platform/workflow_chains.py`: Optionally forward the same existing callback collector to deterministic chain tool invocation; preserve validation, dispatch, timeouts and authority.
+- `api/agent_platform/native_workflows.py`: Attach existing phase collector to deterministic tool chains; completed phase receipts remain the authoritative storage location for callback metadata, not evidence of every failed or interrupted call.
+- `api/admin_evidence.py`: Reconstruct a single bounded projection module, owner-bind inference correlation, expose whitelisted callback receipt scalars and separate overlapping streaming observations. Add workflow/cron/outbox operations, calendar-day request-owner engagement and first-observed exact-day return cohorts, and incident candidates. Use bounded read-only timeouts; no raw reports or payloads. Older receipts may lack fields. Stale timestamps are not worker heartbeats; outbox sent markers are not proof of downstream delivery. Cohorts may include operator tests and imported accounts.
+- `api/main.py`: Allow the new evidence views only under the existing independent administrator bearer.
+- `api/api_reference.py`: Document allowed evidence view values.
+- `web/main.py`: Allow the same fixed views in the authorized metadata proxy.
+- `web/frontend/src/admin.jsx`: Expose the new workflow, product and incident candidate tables and provenance notes in the operations evidence console.
+- `api/tests/test_admin_evidence.py`: Test callback bounds, redaction, workflow and owner-correlated receipt projections, cron/outbox state and exact-day retention using isolated temporary PostgreSQL tables, with no external provider invocation.
+
+Previous reconstructed revision passed API, Web and general CI; new revision requires fresh CI and live acceptance. No deployment, external authorization change, additional telemetry database or new storage migration. Complete lifecycle tracing, failed-run receipt coverage, worker health and actual invoice reconciliation remain pending.
+
 ## 2026-12-09 — Read-only operational evidence and observed tool analytics
 
 - `api/admin_evidence.py`: Add fixed bounded catalog queries, recent request metadata, owner/conversation-constrained workflow correlation, inference observations and completeness counts, grouped inference failures and sanitized root-stream tool event projections. Latest 1,000 requests within 30 days for tool aggregate; persisted snapshots capped at 512 events by the existing recorder. Missing sources are unavailable; returned tools are not verified successful external effects. No new telemetry storage or customer content disclosure.
