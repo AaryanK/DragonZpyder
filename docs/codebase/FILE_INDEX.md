@@ -45,7 +45,6 @@ FastAPI inference/API composition, provider transport, ledgers, service images, 
 | --- | --- | --- |
 | [`Dockerfile`](../../api/Dockerfile) | Non-root Python 3.12 FastAPI service image and Uvicorn entrypoint. Install DejaVu fonts. | Reviewed |
 | [`Dockerfile.business-canary`](../../api/Dockerfile.business-canary) | Navigation hint: Dockerfile; source behavior not independently reviewed. | Indexed |
-| [`Dockerfile.personal`](../../api/Dockerfile.personal) | Navigation hint: Dockerfile; source behavior not independently reviewed. | Indexed |
 | [`Dockerfile.staging`](../../api/Dockerfile.staging) | Navigation hint: Dockerfile; source behavior not independently reviewed. Install DejaVu fonts. | Indexed |
 | [`inference.mjs`](../../api/inference.mjs) | Legacy Node private inference handler with backend bearer, model allowlist, bounded parsing and per-hour admission. | Reviewed |
 | [`api_reference.py`](../../api/api_reference.py) | Live administrator-scoped OpenAPI route inventory and self-contained documentation viewer. | Reviewed |
@@ -54,7 +53,6 @@ FastAPI inference/API composition, provider transport, ledgers, service images, 
 | [`package.json`](../../api/package.json) | Data/configuration fixture: package; inspect schema and consumers. | Indexed |
 | [`provider_gateway.py`](../../api/provider_gateway.py) | Scoped OpenRouter transport, operation classification, provider-key selection, metering and tracing. | Reviewed |
 | [`requirements-agent.txt`](../../api/requirements-agent.txt) | Navigation hint: requirements agent; source behavior not independently reviewed. | Indexed |
-| [`requirements-personal.txt`](../../api/requirements-personal.txt) | Navigation hint: requirements personal; source behavior not independently reviewed. | Indexed |
 | [`requirements.txt`](../../api/requirements.txt) | Navigation hint: requirements; source behavior not independently reviewed. | Indexed |
 | [`server.mjs`](../../api/server.mjs) | Legacy standalone Node HTTP API server; wraps internal inference with concurrency limits and headers. | Reviewed |
 | [`staging.css`](../../api/staging.css) | Stylesheet: staging; inspect selectors and importing page. | Indexed |
@@ -269,19 +267,6 @@ First-party identity HTTP handlers, auth/session/token primitives, account migra
 | [`source_recovery_inventory_manual.sql`](../../api/identity/source_recovery_inventory_manual.sql) | SQL named for source recovery inventory manual; inspect statements, transaction requirements and target database before use. | Indexed |
 | [`tokens.py`](../../api/identity/tokens.py) | RS256 SigningIdentity, PKCE helpers and issuer/token signing primitives; private signing keys never reach agent context. | Reviewed |
 
-## api/personal_core
-
-Earlier feature-gated Personal API foundation; separate from first-party agent chat.
-
-| File | Purpose / navigation | Evidence |
-| --- | --- | --- |
-| [`CAPABILITIES.md`](../../api/personal_core/CAPABILITIES.md) | Documentation: CAPABILITIES; check date and canonical status. | Indexed |
-| [`README.md`](../../api/personal_core/README.md) | Documentation: README; check date and canonical status. | Indexed |
-| [`__init__.py`](../../api/personal_core/__init__.py) | Navigation hint:   init  ; source behavior not independently reviewed. | Indexed |
-| [`app.py`](../../api/personal_core/app.py) | Navigation hint: app; source behavior not independently reviewed. | Indexed |
-| [`budget.py`](../../api/personal_core/budget.py) | Navigation hint: budget; source behavior not independently reviewed. | Indexed |
-| [`identity.py`](../../api/personal_core/identity.py) | Navigation hint: identity; source behavior not independently reviewed. | Indexed |
-| [`models.py`](../../api/personal_core/models.py) | Navigation hint: models; source behavior not independently reviewed. | Indexed |
 
 ## api/tests
 
@@ -384,7 +369,6 @@ Backend contracts, regressions, PostgreSQL integration, and explicitly gated liv
 | [`test_persistent_graph_postgres.py`](../../api/tests/test_persistent_graph_postgres.py) | Test target: persistent graph postgres; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_persistent_tool_canary.py`](../../api/tests/test_persistent_tool_canary.py) | Test target: persistent tool canary; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_persistent_tool_canary_postgres.py`](../../api/tests/test_persistent_tool_canary_postgres.py) | Test target: persistent tool canary postgres; inspect assertions and fixtures for the exact contract. | Indexed |
-| [`test_personal_core.py`](../../api/tests/test_personal_core.py) | Test target: personal core; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_personal_goal_tools.py`](../../api/tests/test_personal_goal_tools.py) | Test target: personal goal tools; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_personal_mcp_bridge.py`](../../api/tests/test_personal_mcp_bridge.py) | Test target: personal mcp bridge; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_personal_mcp_checkpoint_postgres.py`](../../api/tests/test_personal_mcp_checkpoint_postgres.py) | Test target: personal mcp checkpoint postgres; inspect assertions and fixtures for the exact contract. | Indexed |
@@ -682,7 +666,6 @@ These paths are additional to the original 427 tracked files; the generated inde
 - [`api/agent_platform/migrations/README.md`](../../api/agent_platform/migrations/README.md) — Local directory guide.
 - [`api/agent_platform/reports/README.md`](../../api/agent_platform/reports/README.md) — Local directory guide.
 - [`api/identity/README.md`](../../api/identity/README.md) — Local directory guide.
-- [`api/personal_core/CODE_MAP.md`](../../api/personal_core/CODE_MAP.md) — Local directory guide.
 - [`api/tests/README.md`](../../api/tests/README.md) — Local directory guide.
 - [`docs/README.md`](../../docs/README.md) — Local directory guide.
 - [`docs/codebase/CHANGES.md`](../../docs/codebase/CHANGES.md) — Codebase navigation documentation.

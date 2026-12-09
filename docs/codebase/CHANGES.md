@@ -1,5 +1,27 @@
 # Codebase change records
 
+## 2026-12-09 — Retire standalone Personal Core staging experiment (draft)
+
+- `api/Dockerfile.personal`: Remove dedicated standalone staging build definition.
+- `api/requirements-personal.txt`: Remove standalone dependency manifest; main API dependencies unchanged.
+- `api/personal_core/CAPABILITIES.md`: Remove retired staging capability plan; Git history preserves it.
+- `api/personal_core/CODE_MAP.md`: Remove obsolete directory guide.
+- `api/personal_core/README.md`: Remove obsolete deployment instructions; see canonical API guide.
+- `api/personal_core/__init__.py`: Remove retired standalone package initializer.
+- `api/personal_core/app.py`: Remove standalone disabled-by-default staging HTTP app; native chat and private gateway unchanged.
+- `api/personal_core/budget.py`: Remove standalone budget implementation; no changes to canonical quota, ledger or stored state.
+- `api/personal_core/identity.py`: Remove standalone OIDC verifier; canonical identity remains unchanged.
+- `api/personal_core/models.py`: Remove standalone economy model selector; canonical model routing unchanged.
+- `api/tests/test_personal_core.py`: Remove tests of retired standalone app only; preserve the private gateway regression in test_fastapi_gateway.py.
+- `api/tests/test_fastapi_gateway.py`: Preserve the existing private Personal gateway rejection and ledger requirement regression unchanged.
+- `.github/workflows/dragonzpyder-api.yml`: Remove only the standalone Personal Core test job; retained gateway regression runs in fastapi-contract.
+- `api/README.md`: Identify canonical native chat and note staged retirement boundary.
+- `api/tests/README.md`: Remove obsolete test inventory row.
+- `docs/codebase/FILE_INDEX.md`: Remove deleted paths and directory guide; keep retained gateway test inventory.
+- `docs/codebase/IMPLEMENTATION.md`: Document execution-path retirement, preserved contracts and verification limits.
+
+Railway inventory showed no standalone Personal Core service in inspected projects. No external client census, source-index regeneration, CI execution, production change, database migration or paid inference was performed. Draft only; verify dependency and rollback gates before merge.
+
 ## 2026-12-06 — Live administrator-scoped API reference
 
 - `api/api_reference.py`: Generate a read-only reference from the registered FastAPI operations, including hidden routes, with an explicit gateway inventory, scoped authentication notes and a self-contained browser viewer.

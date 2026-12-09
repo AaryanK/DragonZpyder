@@ -196,3 +196,23 @@ def test_complete_api_reference_is_admin_scoped_and_covers_registered_routes(mon
     assert TOKEN not in response.text
     assert all(r.include_in_schema is False for r in app.routes
                if isinstance(r, APIRoute) and r.path in {"/docs", "/docs/openapi.json"})
+
+
+def test_private_personal_gateway_rejects_legacy_auth_and_missing_ledger(monkeypatch):
+    from main import app as gateway
+    monkeypatch.setenv("DRAGONZPYDER_PERSONAL_GATEWAY_ENABLED", "1")
+    monkeypatch.setenv("DRAGONZPYDER_PERSONAL_BACKEND_TOKEN", "z" * 48)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test")
+    monkeypatch.delenv("DRAGONZPYDER_USAGE_DATABASE_URL", raising=False)
+    monkeypatch.setenv("DRAGONZPYDER_USAGE_REQUIRED", "0")
+    data = {"model": "openai/gpt-oss-120b",
+            "messages": [{"role": "user", "content": "hello"}]}
+    with TestClient(gateway) as client:
+        url = "/internal/personal/v1/chat/completions"
+        assert client.post(url, json=data).status_code == 401
+        assert client.post(url, json=data, headers={
+            "Authorization": "Bearer " + "z" * 48,
+        }).status_code == 503
+        assert client.post("/internal/v1/chat/completions", json=data, headers={
+            "Authorization": "Bearer " + "z" * 48,
+        }).status_code == 401

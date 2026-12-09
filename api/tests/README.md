@@ -96,7 +96,6 @@ Read [repository instructions](../../AGENTS.md) and [codebase navigation](../../
 | [`test_persistent_graph_postgres.py`](test_persistent_graph_postgres.py) | Test target: persistent graph postgres; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_persistent_tool_canary.py`](test_persistent_tool_canary.py) | Test target: persistent tool canary; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_persistent_tool_canary_postgres.py`](test_persistent_tool_canary_postgres.py) | Test target: persistent tool canary postgres; inspect assertions and fixtures for the exact contract. | Indexed |
-| [`test_personal_core.py`](test_personal_core.py) | Test target: personal core; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_personal_goal_tools.py`](test_personal_goal_tools.py) | Test target: personal goal tools; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_personal_mcp_bridge.py`](test_personal_mcp_bridge.py) | Test target: personal mcp bridge; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_personal_mcp_checkpoint_postgres.py`](test_personal_mcp_checkpoint_postgres.py) | Test target: personal mcp checkpoint postgres; inspect assertions and fixtures for the exact contract. | Indexed |
