@@ -199,6 +199,27 @@ def reviewed_providers() -> dict[str, ReviewedProvider]:
     rows = json.loads(raw)
     if not isinstance(rows, list) or len(rows) > 100:
         raise ConnectionDenied("Invalid operator registry")
+    # GitHub App user tokens carry installation/repository permissions, not
+    # OAuth scopes. Initially expose only independently reviewed read tools.
+    # Do not infer write grants from an empty scope or the app's registration.
+    if os.getenv("DRAGONZPYDER_GITHUB_APP_MCP_ENABLED") == "1":
+        client_id = os.getenv("DZ_GITHUB_APP_CLIENT_ID", "")
+        if not client_id or not os.getenv("DZ_GITHUB_APP_CLIENT_SECRET", ""):
+            raise ConnectionDenied("GitHub App credentials unavailable")
+        rows.append({
+            "provider_id": "github",
+            "mcp_url": "https://api.githubcopilot.com/mcp",
+            "issuer": "https://github.com/login/oauth",
+            "readonly_tools": ["get_file_contents", "issue_read"],
+            "scheduled_tools": [],
+            "requested_scopes": [],
+            "registration": "pre_registered",
+            "client_id": client_id,
+            "client_secret_env": "DZ_GITHUB_APP_CLIENT_SECRET",
+            "token_endpoint_auth_method": "client_secret_post",
+            "sdk_mode": "legacy_adapter",
+            "description": "Read GitHub repository files and issues using your authorized GitHub App account",
+        })
     providers = [ReviewedProvider.parse(row) for row in rows]
     if len({p.provider_id for p in providers}) != len(providers):
         raise ConnectionDenied("Duplicate reviewed provider")
