@@ -1,5 +1,17 @@
 # Codebase change records
 
+## 2026-12-09 — Read-only operational evidence and observed tool analytics
+
+- `api/admin_evidence.py`: Add fixed bounded catalog queries, recent request metadata, owner/conversation-constrained workflow correlation, inference observations and completeness counts, grouped inference failures and sanitized root-stream tool event projections. Latest 1,000 requests within 30 days for tool aggregate; persisted snapshots capped at 512 events by the existing recorder. Missing sources are unavailable; returned tools are not verified successful external effects. No new telemetry storage or customer content disclosure.
+- `api/main.py`: Add independent admin-bearer GET endpoint with fixed view allowlist and validated request UUID; no-store responses.
+- `api/api_reference.py`: Document the evidence endpoint and permitted parameters.
+- `web/main.py`: Add native administrator-only read proxy with actor-hash audit log and fixed upstream path; never forward browser credentials.
+- `web/frontend/src/admin.jsx`: Add operational evidence section for database catalog, recent requests, request-specific tool/workflow/inference records and inference/tool aggregate views, with bounded-source coverage notes.
+- `api/tests/test_admin_evidence.py`: Add focused read-only, parameter, redaction, bounds and availability tests. These are not a live database acceptance test.
+- `.github/workflows/dragonzpyder-api.yml`: Explicitly compile the new module and run its tests in the API contract job.
+
+CI and live acceptance pending for this increment. No deployment, migration or changes to tool execution authority. Tool snapshots omit unobserved calls, older evicted events and may exclude non-streaming/subagent/workflow paths. No claim of complete trace coverage.
+
 ## 2026-12-06 — Live administrator-scoped API reference
 
 - `api/api_reference.py`: Generate a read-only reference from the registered FastAPI operations, including hidden routes, with an explicit gateway inventory, scoped authentication notes and a self-contained browser viewer.
