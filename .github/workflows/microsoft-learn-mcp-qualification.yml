@@ -34,7 +34,7 @@ jobs:
           cases = {
               "microsoft_learn": ("https://learn.microsoft.com/api/mcp", "microsoft_docs_search", {"query":"Azure Blob Storage overview"}, "learn.microsoft.com", "Microsoft documentation"),
               "cloudflare_docs": ("https://docs.mcp.cloudflare.com/mcp", "search_cloudflare_documentation", {"query":"Cloudflare Workers overview"}, "workers", "Cloudflare documentation"),
-              "huggingface": ("https://huggingface.co/mcp", "hub_repo_search", {"query":"bert-base-uncased", "repo_types":["model"], "limit":3}, "bert-base-uncased", "Hugging Face model repositories"),
+              "huggingface": ("https://huggingface.co/mcp", "hf_fs", {"operations":[{"cmd":"stat","args":["hf://models/google-bert/bert-base-uncased"]}]}, "bert-base-uncased", "Hugging Face model repositories"),
           }
           async def main():
               p=os.environ["PROBE_PROVIDER"]
