@@ -24,7 +24,11 @@ ORDER BY table_name, ordinal_position LIMIT 2001
 """
 RECENT = """
 SELECT request_id, conversation_id, status, cancel_requested, created_at,
-       updated_at, CASE WHEN jsonb_typeof(progress_events)='array'
+       updated_at, CASE WHEN status='completed' THEN
+           extract(epoch FROM (updated_at-created_at))::double precision*1000 END AS ledger_elapsed_ms,
+       CASE WHEN response->>'status' IN ('completed','incomplete','failed','cancelled','unknown')
+            THEN response->>'status' END AS execution_status,
+       CASE WHEN jsonb_typeof(progress_events)='array'
        THEN jsonb_array_length(progress_events) END AS progress_count
 FROM dz_first_party_chat_requests
 WHERE created_at >= now() - interval '30 days'
@@ -32,7 +36,11 @@ ORDER BY created_at DESC LIMIT 101
 """
 REQUEST = """
 SELECT request_id, conversation_id, status, cancel_requested, created_at,
-       updated_at, CASE WHEN jsonb_typeof(progress_events)='array'
+       updated_at, CASE WHEN status='completed' THEN
+           extract(epoch FROM (updated_at-created_at))::double precision*1000 END AS ledger_elapsed_ms,
+       CASE WHEN response->>'status' IN ('completed','incomplete','failed','cancelled','unknown')
+            THEN response->>'status' END AS execution_status,
+       CASE WHEN jsonb_typeof(progress_events)='array'
        THEN jsonb_array_length(progress_events) END AS progress_count
 FROM dz_first_party_chat_requests WHERE request_id=$1
 ORDER BY created_at DESC LIMIT 21
@@ -131,9 +139,12 @@ async def evidence(ledger, view, request_id=None):
         # Request IDs are owner-scoped in the chat ledger. Never guess which
         # owner a UUID belongs to when more than one record is found.
         if requests["state"] == "available" and len(requests["rows"]) == 1:
-            result["sources"]["workflows"], result["sources"]["tool_events"] = await asyncio.gather(
+            (result["sources"]["workflows"], result["sources"]["tool_events"],
+             result["sources"]["callback_receipts"], result["sources"]["callback_events"]) = await asyncio.gather(
                 _read(_conversation_db, WORKFLOWS, request_id),
-                _read(_conversation_db, TOOL_EVENTS, request_id, limit=512))
+                _read(_conversation_db, TOOL_EVENTS, request_id, limit=512),
+                _read(_conversation_db, CALLBACK_RECEIPTS, request_id),
+                _read(_conversation_db, CALLBACK_EVENTS, request_id, limit=512))
             try:
                 async with asyncio.timeout(7):
                     observations = await ledger.observations(request_id=request_id, limit=100)
@@ -141,7 +152,7 @@ async def evidence(ledger, view, request_id=None):
                 result["inference"] = observations
                 result["note"] = ("Inference matches by origin request UUID in the last 30 days; "
                                   "older or unlinked calls are not represented. "
-                                  "A match is correlation evidence, not proof of complete execution.")
+                                  "A match is correlation evidence, not proof of complete execution. Callback receipts are available only when persisted; older receipts may not have per-call observations. Callback durations and offsets are relative to each collector, not wall-clock spans.")
             except Exception:
                 result["inference"] = None
         else:
@@ -824,6 +835,839 @@ SELECT count(*) AS sampled_requests,
            THEN jsonb_array_length(progress_events)>=512 ELSE false END) AS at_snapshot_limit,
        count(*) FILTER (WHERE progress_events @> '[{"type":"tool_status"}]'::jsonb) AS with_tool_events
 FROM sampled
+"""
+
+
+# Chat responses and completed phase reports already persist callback snapshots.
+# Project reviewed scalar metadata only, never return the response/report JSON.
+RECEIPTS = """
+WITH target AS (
+    SELECT owner_id, request_id, conversation_id, response, updated_at
+    FROM dz_first_party_chat_requests WHERE request_id=$1
+    AND (SELECT count(*) FROM dz_first_party_chat_requests WHERE request_id=$1)=1
+), receipts AS (
+    SELECT 'chat'::text AS source, NULL::uuid AS goal_id, NULL::integer AS phase,
+           t.updated_at AS recorded_at, t.response->'execution_telemetry' AS telemetry
+    FROM target t WHERE jsonb_typeof(t.response->'execution_telemetry')='object'
+    UNION ALL
+    SELECT 'workflow_phase', w.goal_id, p.sequence, p.created_at,
+           p.report->'execution_telemetry'
+    FROM target t JOIN dz_native_workflows w ON w.request_id=t.request_id
+         AND w.owner_id=t.owner_id AND w.conversation_id=t.conversation_id
+    JOIN dz_native_workflow_phases p ON p.goal_id=w.goal_id
+    WHERE jsonb_typeof(p.report->'execution_telemetry')='object'
+)
+"""
+CALLBACK_RECEIPTS = RECEIPTS + """
+SELECT source, goal_id, phase, recorded_at,
+       CASE WHEN telemetry->>'status' IN ('completed','incomplete','failed','cancelled','unknown')
+            THEN telemetry->>'status' END AS execution_status,
+       CASE WHEN telemetry->>'elapsed_ms' ~ '^[0-9]{1,10}([.][0-9]{1,3})?
+    def value(v):
+        if v is None or isinstance(v, (str, int, float, bool)):
+            return v
+        if isinstance(v, datetime):
+            return v.isoformat()
+        if isinstance(v, UUID):
+            return str(v)
+        raise TypeError("Unexpected evidence type")
+    return {"state": "available", "rows": [
+        {k: value(v) for k, v in dict(row).items()} for row in rows[:limit]],
+        "truncated": len(rows) > limit}
+
+
+async def _read(connect, sql, *args, limit=100):
+    try:
+        async with asyncio.timeout(7):
+            async with connect() as db:
+                async with db.transaction(readonly=True):
+                    rows = await db.fetch(sql, *args)
+        return _safe(rows, limit)
+    except Exception:
+        return {"state": "unavailable", "rows": [], "truncated": False}
+
+
+async def evidence(ledger, view, request_id=None):
+    from agent_platform.first_party_chat import _conversation_db
+    from identity.http_bridge import _identity_db
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def usage_db():
+        if ledger.pool is None:
+            raise RuntimeError("Usage unavailable")
+        async with ledger.pool.acquire() as db:
+            yield db
+
+    result = {"view": view, "observed_at": datetime.now(timezone.utc).isoformat(),
+              "sources": {}}
+    if view == "catalog":
+        async def store(connect):
+            tables, columns = await asyncio.gather(
+                _read(connect, CATALOG, limit=250),
+                _read(connect, COLUMNS, limit=2000))
+            return {"tables": tables, "columns": columns}
+        names = ("application", "identity", "usage")
+        stores = await asyncio.gather(*(store(c) for c in
+                                       (_conversation_db, _identity_db, usage_db)))
+        result["sources"] = dict(zip(names, stores))
+        result["note"] = ("Logical connection roles may point to the same physical database. "
+                          "Only public schema metadata is inspected; no row contents. "
+                          "Row counts are PostgreSQL estimates and column visibility depends on grants. "
+                          "Hatchet and runner-only connections are not inspected here.")
+    elif view == "recent":
+        result["sources"]["requests"] = await _read(_conversation_db, RECENT)
+        result["note"] = "Latest 100 persisted requests in 30 days; not a live request census."
+    elif view == "request":
+        requests = await _read(_conversation_db, REQUEST, request_id, limit=20)
+        result["sources"]["requests"] = requests
+        # Request IDs are owner-scoped in the chat ledger. Never guess which
+        # owner a UUID belongs to when more than one record is found.
+        if requests["state"] == "available" and len(requests["rows"]) == 1:
+            result["sources"]["workflows"] = await _read(_conversation_db, WORKFLOWS, request_id)
+            try:
+                async with asyncio.timeout(7):
+                    observations = await ledger.observations(request_id=request_id, limit=100)
+                # The existing reviewed observation projection is metadata only.
+                result["inference"] = observations
+                result["note"] = ("Inference matches by origin request UUID in the last 30 days; "
+                                  "older or unlinked calls are not represented. "
+                                  "A match is correlation evidence, not proof of complete execution.")
+            except Exception:
+                result["inference"] = None
+        else:
+            result["note"] = "Correlation withheld: exactly one matching persisted chat request is required."
+        result["request_id"] = str(request_id)
+    elif view == "coverage":
+        coverage, failures = await asyncio.gather(_read(usage_db, COVERAGE, limit=1),
+                                                  _read(usage_db, FAILURES))
+        result["sources"] = {"inference_coverage": coverage, "inference_failures": failures}
+        result["note"] = ("30-day ledger field coverage only, not the percentage of real traffic captured. "
+                          "A trace ID does not prove export or retention. Failure groups are limited to 100.")
+    else:
+        raise ValueError("Unsupported evidence view")
+    return result
+
+            THEN (telemetry->>'elapsed_ms')::double precision END AS elapsed_ms,
+       CASE WHEN telemetry->>'model_started' ~ '^[0-9]{1,9}
+    def value(v):
+        if v is None or isinstance(v, (str, int, float, bool)):
+            return v
+        if isinstance(v, datetime):
+            return v.isoformat()
+        if isinstance(v, UUID):
+            return str(v)
+        raise TypeError("Unexpected evidence type")
+    return {"state": "available", "rows": [
+        {k: value(v) for k, v in dict(row).items()} for row in rows[:limit]],
+        "truncated": len(rows) > limit}
+
+
+async def _read(connect, sql, *args, limit=100):
+    try:
+        async with asyncio.timeout(7):
+            async with connect() as db:
+                async with db.transaction(readonly=True):
+                    rows = await db.fetch(sql, *args)
+        return _safe(rows, limit)
+    except Exception:
+        return {"state": "unavailable", "rows": [], "truncated": False}
+
+
+async def evidence(ledger, view, request_id=None):
+    from agent_platform.first_party_chat import _conversation_db
+    from identity.http_bridge import _identity_db
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def usage_db():
+        if ledger.pool is None:
+            raise RuntimeError("Usage unavailable")
+        async with ledger.pool.acquire() as db:
+            yield db
+
+    result = {"view": view, "observed_at": datetime.now(timezone.utc).isoformat(),
+              "sources": {}}
+    if view == "catalog":
+        async def store(connect):
+            tables, columns = await asyncio.gather(
+                _read(connect, CATALOG, limit=250),
+                _read(connect, COLUMNS, limit=2000))
+            return {"tables": tables, "columns": columns}
+        names = ("application", "identity", "usage")
+        stores = await asyncio.gather(*(store(c) for c in
+                                       (_conversation_db, _identity_db, usage_db)))
+        result["sources"] = dict(zip(names, stores))
+        result["note"] = ("Logical connection roles may point to the same physical database. "
+                          "Only public schema metadata is inspected; no row contents. "
+                          "Row counts are PostgreSQL estimates and column visibility depends on grants. "
+                          "Hatchet and runner-only connections are not inspected here.")
+    elif view == "recent":
+        result["sources"]["requests"] = await _read(_conversation_db, RECENT)
+        result["note"] = "Latest 100 persisted requests in 30 days; not a live request census."
+    elif view == "request":
+        requests = await _read(_conversation_db, REQUEST, request_id, limit=20)
+        result["sources"]["requests"] = requests
+        # Request IDs are owner-scoped in the chat ledger. Never guess which
+        # owner a UUID belongs to when more than one record is found.
+        if requests["state"] == "available" and len(requests["rows"]) == 1:
+            result["sources"]["workflows"] = await _read(_conversation_db, WORKFLOWS, request_id)
+            try:
+                async with asyncio.timeout(7):
+                    observations = await ledger.observations(request_id=request_id, limit=100)
+                # The existing reviewed observation projection is metadata only.
+                result["inference"] = observations
+                result["note"] = ("Inference matches by origin request UUID in the last 30 days; "
+                                  "older or unlinked calls are not represented. "
+                                  "A match is correlation evidence, not proof of complete execution.")
+            except Exception:
+                result["inference"] = None
+        else:
+            result["note"] = "Correlation withheld: exactly one matching persisted chat request is required."
+        result["request_id"] = str(request_id)
+    elif view == "coverage":
+        coverage, failures = await asyncio.gather(_read(usage_db, COVERAGE, limit=1),
+                                                  _read(usage_db, FAILURES))
+        result["sources"] = {"inference_coverage": coverage, "inference_failures": failures}
+        result["note"] = ("30-day ledger field coverage only, not the percentage of real traffic captured. "
+                          "A trace ID does not prove export or retention. Failure groups are limited to 100.")
+    else:
+        raise ValueError("Unsupported evidence view")
+    return result
+
+            THEN (telemetry->>'model_started')::integer END AS model_started,
+       CASE WHEN telemetry->>'tool_started' ~ '^[0-9]{1,9}
+    def value(v):
+        if v is None or isinstance(v, (str, int, float, bool)):
+            return v
+        if isinstance(v, datetime):
+            return v.isoformat()
+        if isinstance(v, UUID):
+            return str(v)
+        raise TypeError("Unexpected evidence type")
+    return {"state": "available", "rows": [
+        {k: value(v) for k, v in dict(row).items()} for row in rows[:limit]],
+        "truncated": len(rows) > limit}
+
+
+async def _read(connect, sql, *args, limit=100):
+    try:
+        async with asyncio.timeout(7):
+            async with connect() as db:
+                async with db.transaction(readonly=True):
+                    rows = await db.fetch(sql, *args)
+        return _safe(rows, limit)
+    except Exception:
+        return {"state": "unavailable", "rows": [], "truncated": False}
+
+
+async def evidence(ledger, view, request_id=None):
+    from agent_platform.first_party_chat import _conversation_db
+    from identity.http_bridge import _identity_db
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def usage_db():
+        if ledger.pool is None:
+            raise RuntimeError("Usage unavailable")
+        async with ledger.pool.acquire() as db:
+            yield db
+
+    result = {"view": view, "observed_at": datetime.now(timezone.utc).isoformat(),
+              "sources": {}}
+    if view == "catalog":
+        async def store(connect):
+            tables, columns = await asyncio.gather(
+                _read(connect, CATALOG, limit=250),
+                _read(connect, COLUMNS, limit=2000))
+            return {"tables": tables, "columns": columns}
+        names = ("application", "identity", "usage")
+        stores = await asyncio.gather(*(store(c) for c in
+                                       (_conversation_db, _identity_db, usage_db)))
+        result["sources"] = dict(zip(names, stores))
+        result["note"] = ("Logical connection roles may point to the same physical database. "
+                          "Only public schema metadata is inspected; no row contents. "
+                          "Row counts are PostgreSQL estimates and column visibility depends on grants. "
+                          "Hatchet and runner-only connections are not inspected here.")
+    elif view == "recent":
+        result["sources"]["requests"] = await _read(_conversation_db, RECENT)
+        result["note"] = "Latest 100 persisted requests in 30 days; not a live request census."
+    elif view == "request":
+        requests = await _read(_conversation_db, REQUEST, request_id, limit=20)
+        result["sources"]["requests"] = requests
+        # Request IDs are owner-scoped in the chat ledger. Never guess which
+        # owner a UUID belongs to when more than one record is found.
+        if requests["state"] == "available" and len(requests["rows"]) == 1:
+            result["sources"]["workflows"] = await _read(_conversation_db, WORKFLOWS, request_id)
+            try:
+                async with asyncio.timeout(7):
+                    observations = await ledger.observations(request_id=request_id, limit=100)
+                # The existing reviewed observation projection is metadata only.
+                result["inference"] = observations
+                result["note"] = ("Inference matches by origin request UUID in the last 30 days; "
+                                  "older or unlinked calls are not represented. "
+                                  "A match is correlation evidence, not proof of complete execution.")
+            except Exception:
+                result["inference"] = None
+        else:
+            result["note"] = "Correlation withheld: exactly one matching persisted chat request is required."
+        result["request_id"] = str(request_id)
+    elif view == "coverage":
+        coverage, failures = await asyncio.gather(_read(usage_db, COVERAGE, limit=1),
+                                                  _read(usage_db, FAILURES))
+        result["sources"] = {"inference_coverage": coverage, "inference_failures": failures}
+        result["note"] = ("30-day ledger field coverage only, not the percentage of real traffic captured. "
+                          "A trace ID does not prove export or retention. Failure groups are limited to 100.")
+    else:
+        raise ValueError("Unsupported evidence view")
+    return result
+
+            THEN (telemetry->>'tool_started')::integer END AS tool_started,
+       CASE WHEN telemetry->>'tool_failed' ~ '^[0-9]{1,9}
+    def value(v):
+        if v is None or isinstance(v, (str, int, float, bool)):
+            return v
+        if isinstance(v, datetime):
+            return v.isoformat()
+        if isinstance(v, UUID):
+            return str(v)
+        raise TypeError("Unexpected evidence type")
+    return {"state": "available", "rows": [
+        {k: value(v) for k, v in dict(row).items()} for row in rows[:limit]],
+        "truncated": len(rows) > limit}
+
+
+async def _read(connect, sql, *args, limit=100):
+    try:
+        async with asyncio.timeout(7):
+            async with connect() as db:
+                async with db.transaction(readonly=True):
+                    rows = await db.fetch(sql, *args)
+        return _safe(rows, limit)
+    except Exception:
+        return {"state": "unavailable", "rows": [], "truncated": False}
+
+
+async def evidence(ledger, view, request_id=None):
+    from agent_platform.first_party_chat import _conversation_db
+    from identity.http_bridge import _identity_db
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def usage_db():
+        if ledger.pool is None:
+            raise RuntimeError("Usage unavailable")
+        async with ledger.pool.acquire() as db:
+            yield db
+
+    result = {"view": view, "observed_at": datetime.now(timezone.utc).isoformat(),
+              "sources": {}}
+    if view == "catalog":
+        async def store(connect):
+            tables, columns = await asyncio.gather(
+                _read(connect, CATALOG, limit=250),
+                _read(connect, COLUMNS, limit=2000))
+            return {"tables": tables, "columns": columns}
+        names = ("application", "identity", "usage")
+        stores = await asyncio.gather(*(store(c) for c in
+                                       (_conversation_db, _identity_db, usage_db)))
+        result["sources"] = dict(zip(names, stores))
+        result["note"] = ("Logical connection roles may point to the same physical database. "
+                          "Only public schema metadata is inspected; no row contents. "
+                          "Row counts are PostgreSQL estimates and column visibility depends on grants. "
+                          "Hatchet and runner-only connections are not inspected here.")
+    elif view == "recent":
+        result["sources"]["requests"] = await _read(_conversation_db, RECENT)
+        result["note"] = "Latest 100 persisted requests in 30 days; not a live request census."
+    elif view == "request":
+        requests = await _read(_conversation_db, REQUEST, request_id, limit=20)
+        result["sources"]["requests"] = requests
+        # Request IDs are owner-scoped in the chat ledger. Never guess which
+        # owner a UUID belongs to when more than one record is found.
+        if requests["state"] == "available" and len(requests["rows"]) == 1:
+            result["sources"]["workflows"] = await _read(_conversation_db, WORKFLOWS, request_id)
+            try:
+                async with asyncio.timeout(7):
+                    observations = await ledger.observations(request_id=request_id, limit=100)
+                # The existing reviewed observation projection is metadata only.
+                result["inference"] = observations
+                result["note"] = ("Inference matches by origin request UUID in the last 30 days; "
+                                  "older or unlinked calls are not represented. "
+                                  "A match is correlation evidence, not proof of complete execution.")
+            except Exception:
+                result["inference"] = None
+        else:
+            result["note"] = "Correlation withheld: exactly one matching persisted chat request is required."
+        result["request_id"] = str(request_id)
+    elif view == "coverage":
+        coverage, failures = await asyncio.gather(_read(usage_db, COVERAGE, limit=1),
+                                                  _read(usage_db, FAILURES))
+        result["sources"] = {"inference_coverage": coverage, "inference_failures": failures}
+        result["note"] = ("30-day ledger field coverage only, not the percentage of real traffic captured. "
+                          "A trace ID does not prove export or retention. Failure groups are limited to 100.")
+    else:
+        raise ValueError("Unsupported evidence view")
+    return result
+
+            THEN (telemetry->>'tool_failed')::integer END AS tool_failed,
+       CASE WHEN telemetry->>'unfinished_callbacks' ~ '^[0-9]{1,9}
+    def value(v):
+        if v is None or isinstance(v, (str, int, float, bool)):
+            return v
+        if isinstance(v, datetime):
+            return v.isoformat()
+        if isinstance(v, UUID):
+            return str(v)
+        raise TypeError("Unexpected evidence type")
+    return {"state": "available", "rows": [
+        {k: value(v) for k, v in dict(row).items()} for row in rows[:limit]],
+        "truncated": len(rows) > limit}
+
+
+async def _read(connect, sql, *args, limit=100):
+    try:
+        async with asyncio.timeout(7):
+            async with connect() as db:
+                async with db.transaction(readonly=True):
+                    rows = await db.fetch(sql, *args)
+        return _safe(rows, limit)
+    except Exception:
+        return {"state": "unavailable", "rows": [], "truncated": False}
+
+
+async def evidence(ledger, view, request_id=None):
+    from agent_platform.first_party_chat import _conversation_db
+    from identity.http_bridge import _identity_db
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def usage_db():
+        if ledger.pool is None:
+            raise RuntimeError("Usage unavailable")
+        async with ledger.pool.acquire() as db:
+            yield db
+
+    result = {"view": view, "observed_at": datetime.now(timezone.utc).isoformat(),
+              "sources": {}}
+    if view == "catalog":
+        async def store(connect):
+            tables, columns = await asyncio.gather(
+                _read(connect, CATALOG, limit=250),
+                _read(connect, COLUMNS, limit=2000))
+            return {"tables": tables, "columns": columns}
+        names = ("application", "identity", "usage")
+        stores = await asyncio.gather(*(store(c) for c in
+                                       (_conversation_db, _identity_db, usage_db)))
+        result["sources"] = dict(zip(names, stores))
+        result["note"] = ("Logical connection roles may point to the same physical database. "
+                          "Only public schema metadata is inspected; no row contents. "
+                          "Row counts are PostgreSQL estimates and column visibility depends on grants. "
+                          "Hatchet and runner-only connections are not inspected here.")
+    elif view == "recent":
+        result["sources"]["requests"] = await _read(_conversation_db, RECENT)
+        result["note"] = "Latest 100 persisted requests in 30 days; not a live request census."
+    elif view == "request":
+        requests = await _read(_conversation_db, REQUEST, request_id, limit=20)
+        result["sources"]["requests"] = requests
+        # Request IDs are owner-scoped in the chat ledger. Never guess which
+        # owner a UUID belongs to when more than one record is found.
+        if requests["state"] == "available" and len(requests["rows"]) == 1:
+            result["sources"]["workflows"] = await _read(_conversation_db, WORKFLOWS, request_id)
+            try:
+                async with asyncio.timeout(7):
+                    observations = await ledger.observations(request_id=request_id, limit=100)
+                # The existing reviewed observation projection is metadata only.
+                result["inference"] = observations
+                result["note"] = ("Inference matches by origin request UUID in the last 30 days; "
+                                  "older or unlinked calls are not represented. "
+                                  "A match is correlation evidence, not proof of complete execution.")
+            except Exception:
+                result["inference"] = None
+        else:
+            result["note"] = "Correlation withheld: exactly one matching persisted chat request is required."
+        result["request_id"] = str(request_id)
+    elif view == "coverage":
+        coverage, failures = await asyncio.gather(_read(usage_db, COVERAGE, limit=1),
+                                                  _read(usage_db, FAILURES))
+        result["sources"] = {"inference_coverage": coverage, "inference_failures": failures}
+        result["note"] = ("30-day ledger field coverage only, not the percentage of real traffic captured. "
+                          "A trace ID does not prove export or retention. Failure groups are limited to 100.")
+    else:
+        raise ValueError("Unsupported evidence view")
+    return result
+
+            THEN (telemetry->>'unfinished_callbacks')::integer END AS unfinished_callbacks,
+       CASE WHEN telemetry->>'callback_observation_complete' IN ('true','false')
+            THEN (telemetry->>'callback_observation_complete')::boolean END AS callback_observation_complete,
+       CASE WHEN jsonb_typeof(telemetry->'call_observations')='array'
+            THEN jsonb_array_length(telemetry->'call_observations') END AS retained_observations,
+       CASE WHEN telemetry->>'call_observations_omitted' ~ '^[0-9]{1,9}
+    def value(v):
+        if v is None or isinstance(v, (str, int, float, bool)):
+            return v
+        if isinstance(v, datetime):
+            return v.isoformat()
+        if isinstance(v, UUID):
+            return str(v)
+        raise TypeError("Unexpected evidence type")
+    return {"state": "available", "rows": [
+        {k: value(v) for k, v in dict(row).items()} for row in rows[:limit]],
+        "truncated": len(rows) > limit}
+
+
+async def _read(connect, sql, *args, limit=100):
+    try:
+        async with asyncio.timeout(7):
+            async with connect() as db:
+                async with db.transaction(readonly=True):
+                    rows = await db.fetch(sql, *args)
+        return _safe(rows, limit)
+    except Exception:
+        return {"state": "unavailable", "rows": [], "truncated": False}
+
+
+async def evidence(ledger, view, request_id=None):
+    from agent_platform.first_party_chat import _conversation_db
+    from identity.http_bridge import _identity_db
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def usage_db():
+        if ledger.pool is None:
+            raise RuntimeError("Usage unavailable")
+        async with ledger.pool.acquire() as db:
+            yield db
+
+    result = {"view": view, "observed_at": datetime.now(timezone.utc).isoformat(),
+              "sources": {}}
+    if view == "catalog":
+        async def store(connect):
+            tables, columns = await asyncio.gather(
+                _read(connect, CATALOG, limit=250),
+                _read(connect, COLUMNS, limit=2000))
+            return {"tables": tables, "columns": columns}
+        names = ("application", "identity", "usage")
+        stores = await asyncio.gather(*(store(c) for c in
+                                       (_conversation_db, _identity_db, usage_db)))
+        result["sources"] = dict(zip(names, stores))
+        result["note"] = ("Logical connection roles may point to the same physical database. "
+                          "Only public schema metadata is inspected; no row contents. "
+                          "Row counts are PostgreSQL estimates and column visibility depends on grants. "
+                          "Hatchet and runner-only connections are not inspected here.")
+    elif view == "recent":
+        result["sources"]["requests"] = await _read(_conversation_db, RECENT)
+        result["note"] = "Latest 100 persisted requests in 30 days; not a live request census."
+    elif view == "request":
+        requests = await _read(_conversation_db, REQUEST, request_id, limit=20)
+        result["sources"]["requests"] = requests
+        # Request IDs are owner-scoped in the chat ledger. Never guess which
+        # owner a UUID belongs to when more than one record is found.
+        if requests["state"] == "available" and len(requests["rows"]) == 1:
+            result["sources"]["workflows"] = await _read(_conversation_db, WORKFLOWS, request_id)
+            try:
+                async with asyncio.timeout(7):
+                    observations = await ledger.observations(request_id=request_id, limit=100)
+                # The existing reviewed observation projection is metadata only.
+                result["inference"] = observations
+                result["note"] = ("Inference matches by origin request UUID in the last 30 days; "
+                                  "older or unlinked calls are not represented. "
+                                  "A match is correlation evidence, not proof of complete execution.")
+            except Exception:
+                result["inference"] = None
+        else:
+            result["note"] = "Correlation withheld: exactly one matching persisted chat request is required."
+        result["request_id"] = str(request_id)
+    elif view == "coverage":
+        coverage, failures = await asyncio.gather(_read(usage_db, COVERAGE, limit=1),
+                                                  _read(usage_db, FAILURES))
+        result["sources"] = {"inference_coverage": coverage, "inference_failures": failures}
+        result["note"] = ("30-day ledger field coverage only, not the percentage of real traffic captured. "
+                          "A trace ID does not prove export or retention. Failure groups are limited to 100.")
+    else:
+        raise ValueError("Unsupported evidence view")
+    return result
+
+            THEN (telemetry->>'call_observations_omitted')::integer END AS omitted_observations
+FROM receipts ORDER BY recorded_at, source, goal_id, phase LIMIT 101
+"""
+# Stable, privacy-reviewed families only. Unknown/dynamic tool names are grouped.
+CALLBACK_EVENTS = RECEIPTS + """
+SELECT r.source, r.goal_id, r.phase, r.recorded_at,
+       CASE WHEN e.event->>'sequence' ~ '^[0-9]{1,9}
+    def value(v):
+        if v is None or isinstance(v, (str, int, float, bool)):
+            return v
+        if isinstance(v, datetime):
+            return v.isoformat()
+        if isinstance(v, UUID):
+            return str(v)
+        raise TypeError("Unexpected evidence type")
+    return {"state": "available", "rows": [
+        {k: value(v) for k, v in dict(row).items()} for row in rows[:limit]],
+        "truncated": len(rows) > limit}
+
+
+async def _read(connect, sql, *args, limit=100):
+    try:
+        async with asyncio.timeout(7):
+            async with connect() as db:
+                async with db.transaction(readonly=True):
+                    rows = await db.fetch(sql, *args)
+        return _safe(rows, limit)
+    except Exception:
+        return {"state": "unavailable", "rows": [], "truncated": False}
+
+
+async def evidence(ledger, view, request_id=None):
+    from agent_platform.first_party_chat import _conversation_db
+    from identity.http_bridge import _identity_db
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def usage_db():
+        if ledger.pool is None:
+            raise RuntimeError("Usage unavailable")
+        async with ledger.pool.acquire() as db:
+            yield db
+
+    result = {"view": view, "observed_at": datetime.now(timezone.utc).isoformat(),
+              "sources": {}}
+    if view == "catalog":
+        async def store(connect):
+            tables, columns = await asyncio.gather(
+                _read(connect, CATALOG, limit=250),
+                _read(connect, COLUMNS, limit=2000))
+            return {"tables": tables, "columns": columns}
+        names = ("application", "identity", "usage")
+        stores = await asyncio.gather(*(store(c) for c in
+                                       (_conversation_db, _identity_db, usage_db)))
+        result["sources"] = dict(zip(names, stores))
+        result["note"] = ("Logical connection roles may point to the same physical database. "
+                          "Only public schema metadata is inspected; no row contents. "
+                          "Row counts are PostgreSQL estimates and column visibility depends on grants. "
+                          "Hatchet and runner-only connections are not inspected here.")
+    elif view == "recent":
+        result["sources"]["requests"] = await _read(_conversation_db, RECENT)
+        result["note"] = "Latest 100 persisted requests in 30 days; not a live request census."
+    elif view == "request":
+        requests = await _read(_conversation_db, REQUEST, request_id, limit=20)
+        result["sources"]["requests"] = requests
+        # Request IDs are owner-scoped in the chat ledger. Never guess which
+        # owner a UUID belongs to when more than one record is found.
+        if requests["state"] == "available" and len(requests["rows"]) == 1:
+            result["sources"]["workflows"] = await _read(_conversation_db, WORKFLOWS, request_id)
+            try:
+                async with asyncio.timeout(7):
+                    observations = await ledger.observations(request_id=request_id, limit=100)
+                # The existing reviewed observation projection is metadata only.
+                result["inference"] = observations
+                result["note"] = ("Inference matches by origin request UUID in the last 30 days; "
+                                  "older or unlinked calls are not represented. "
+                                  "A match is correlation evidence, not proof of complete execution.")
+            except Exception:
+                result["inference"] = None
+        else:
+            result["note"] = "Correlation withheld: exactly one matching persisted chat request is required."
+        result["request_id"] = str(request_id)
+    elif view == "coverage":
+        coverage, failures = await asyncio.gather(_read(usage_db, COVERAGE, limit=1),
+                                                  _read(usage_db, FAILURES))
+        result["sources"] = {"inference_coverage": coverage, "inference_failures": failures}
+        result["note"] = ("30-day ledger field coverage only, not the percentage of real traffic captured. "
+                          "A trace ID does not prove export or retention. Failure groups are limited to 100.")
+    else:
+        raise ValueError("Unsupported evidence view")
+    return result
+
+            THEN (e.event->>'sequence')::integer END AS sequence,
+       e.event->>'kind' AS kind,
+       CASE WHEN e.event->>'family' IN ('model','ls','read_file','write_file','edit_file','glob','grep',
+           'write_todos','task','eval','web_search','web_fetch','check_quadratic_gradient_step',
+           'check_trilinear_interpolation','search_tools','describe_tool','invoke_tool',
+           'operly_search','operly_execute','artifact_capability','computer_capability',
+           'mcp_capability','operly_capability','persistent_capability','other')
+            THEN e.event->>'family' ELSE 'other' END AS family,
+       e.event->>'outcome' AS outcome,
+       CASE WHEN e.event->>'started_offset_ms' ~ '^[0-9]{1,10}([.][0-9]{1,3})?
+    def value(v):
+        if v is None or isinstance(v, (str, int, float, bool)):
+            return v
+        if isinstance(v, datetime):
+            return v.isoformat()
+        if isinstance(v, UUID):
+            return str(v)
+        raise TypeError("Unexpected evidence type")
+    return {"state": "available", "rows": [
+        {k: value(v) for k, v in dict(row).items()} for row in rows[:limit]],
+        "truncated": len(rows) > limit}
+
+
+async def _read(connect, sql, *args, limit=100):
+    try:
+        async with asyncio.timeout(7):
+            async with connect() as db:
+                async with db.transaction(readonly=True):
+                    rows = await db.fetch(sql, *args)
+        return _safe(rows, limit)
+    except Exception:
+        return {"state": "unavailable", "rows": [], "truncated": False}
+
+
+async def evidence(ledger, view, request_id=None):
+    from agent_platform.first_party_chat import _conversation_db
+    from identity.http_bridge import _identity_db
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def usage_db():
+        if ledger.pool is None:
+            raise RuntimeError("Usage unavailable")
+        async with ledger.pool.acquire() as db:
+            yield db
+
+    result = {"view": view, "observed_at": datetime.now(timezone.utc).isoformat(),
+              "sources": {}}
+    if view == "catalog":
+        async def store(connect):
+            tables, columns = await asyncio.gather(
+                _read(connect, CATALOG, limit=250),
+                _read(connect, COLUMNS, limit=2000))
+            return {"tables": tables, "columns": columns}
+        names = ("application", "identity", "usage")
+        stores = await asyncio.gather(*(store(c) for c in
+                                       (_conversation_db, _identity_db, usage_db)))
+        result["sources"] = dict(zip(names, stores))
+        result["note"] = ("Logical connection roles may point to the same physical database. "
+                          "Only public schema metadata is inspected; no row contents. "
+                          "Row counts are PostgreSQL estimates and column visibility depends on grants. "
+                          "Hatchet and runner-only connections are not inspected here.")
+    elif view == "recent":
+        result["sources"]["requests"] = await _read(_conversation_db, RECENT)
+        result["note"] = "Latest 100 persisted requests in 30 days; not a live request census."
+    elif view == "request":
+        requests = await _read(_conversation_db, REQUEST, request_id, limit=20)
+        result["sources"]["requests"] = requests
+        # Request IDs are owner-scoped in the chat ledger. Never guess which
+        # owner a UUID belongs to when more than one record is found.
+        if requests["state"] == "available" and len(requests["rows"]) == 1:
+            result["sources"]["workflows"] = await _read(_conversation_db, WORKFLOWS, request_id)
+            try:
+                async with asyncio.timeout(7):
+                    observations = await ledger.observations(request_id=request_id, limit=100)
+                # The existing reviewed observation projection is metadata only.
+                result["inference"] = observations
+                result["note"] = ("Inference matches by origin request UUID in the last 30 days; "
+                                  "older or unlinked calls are not represented. "
+                                  "A match is correlation evidence, not proof of complete execution.")
+            except Exception:
+                result["inference"] = None
+        else:
+            result["note"] = "Correlation withheld: exactly one matching persisted chat request is required."
+        result["request_id"] = str(request_id)
+    elif view == "coverage":
+        coverage, failures = await asyncio.gather(_read(usage_db, COVERAGE, limit=1),
+                                                  _read(usage_db, FAILURES))
+        result["sources"] = {"inference_coverage": coverage, "inference_failures": failures}
+        result["note"] = ("30-day ledger field coverage only, not the percentage of real traffic captured. "
+                          "A trace ID does not prove export or retention. Failure groups are limited to 100.")
+    else:
+        raise ValueError("Unsupported evidence view")
+    return result
+
+            THEN (e.event->>'started_offset_ms')::double precision END AS started_offset_ms,
+       CASE WHEN e.event->>'duration_ms' ~ '^[0-9]{1,10}([.][0-9]{1,3})?
+    def value(v):
+        if v is None or isinstance(v, (str, int, float, bool)):
+            return v
+        if isinstance(v, datetime):
+            return v.isoformat()
+        if isinstance(v, UUID):
+            return str(v)
+        raise TypeError("Unexpected evidence type")
+    return {"state": "available", "rows": [
+        {k: value(v) for k, v in dict(row).items()} for row in rows[:limit]],
+        "truncated": len(rows) > limit}
+
+
+async def _read(connect, sql, *args, limit=100):
+    try:
+        async with asyncio.timeout(7):
+            async with connect() as db:
+                async with db.transaction(readonly=True):
+                    rows = await db.fetch(sql, *args)
+        return _safe(rows, limit)
+    except Exception:
+        return {"state": "unavailable", "rows": [], "truncated": False}
+
+
+async def evidence(ledger, view, request_id=None):
+    from agent_platform.first_party_chat import _conversation_db
+    from identity.http_bridge import _identity_db
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def usage_db():
+        if ledger.pool is None:
+            raise RuntimeError("Usage unavailable")
+        async with ledger.pool.acquire() as db:
+            yield db
+
+    result = {"view": view, "observed_at": datetime.now(timezone.utc).isoformat(),
+              "sources": {}}
+    if view == "catalog":
+        async def store(connect):
+            tables, columns = await asyncio.gather(
+                _read(connect, CATALOG, limit=250),
+                _read(connect, COLUMNS, limit=2000))
+            return {"tables": tables, "columns": columns}
+        names = ("application", "identity", "usage")
+        stores = await asyncio.gather(*(store(c) for c in
+                                       (_conversation_db, _identity_db, usage_db)))
+        result["sources"] = dict(zip(names, stores))
+        result["note"] = ("Logical connection roles may point to the same physical database. "
+                          "Only public schema metadata is inspected; no row contents. "
+                          "Row counts are PostgreSQL estimates and column visibility depends on grants. "
+                          "Hatchet and runner-only connections are not inspected here.")
+    elif view == "recent":
+        result["sources"]["requests"] = await _read(_conversation_db, RECENT)
+        result["note"] = "Latest 100 persisted requests in 30 days; not a live request census."
+    elif view == "request":
+        requests = await _read(_conversation_db, REQUEST, request_id, limit=20)
+        result["sources"]["requests"] = requests
+        # Request IDs are owner-scoped in the chat ledger. Never guess which
+        # owner a UUID belongs to when more than one record is found.
+        if requests["state"] == "available" and len(requests["rows"]) == 1:
+            result["sources"]["workflows"] = await _read(_conversation_db, WORKFLOWS, request_id)
+            try:
+                async with asyncio.timeout(7):
+                    observations = await ledger.observations(request_id=request_id, limit=100)
+                # The existing reviewed observation projection is metadata only.
+                result["inference"] = observations
+                result["note"] = ("Inference matches by origin request UUID in the last 30 days; "
+                                  "older or unlinked calls are not represented. "
+                                  "A match is correlation evidence, not proof of complete execution.")
+            except Exception:
+                result["inference"] = None
+        else:
+            result["note"] = "Correlation withheld: exactly one matching persisted chat request is required."
+        result["request_id"] = str(request_id)
+    elif view == "coverage":
+        coverage, failures = await asyncio.gather(_read(usage_db, COVERAGE, limit=1),
+                                                  _read(usage_db, FAILURES))
+        result["sources"] = {"inference_coverage": coverage, "inference_failures": failures}
+        result["note"] = ("30-day ledger field coverage only, not the percentage of real traffic captured. "
+                          "A trace ID does not prove export or retention. Failure groups are limited to 100.")
+    else:
+        raise ValueError("Unsupported evidence view")
+    return result
+
+            THEN (e.event->>'duration_ms')::double precision END AS duration_ms
+FROM receipts r CROSS JOIN LATERAL jsonb_array_elements(
+    CASE WHEN jsonb_typeof(r.telemetry->'call_observations')='array'
+         THEN r.telemetry->'call_observations' ELSE '[]'::jsonb END) AS e(event)
+WHERE e.event->>'kind' IN ('model','tool')
+AND e.event->>'outcome' IN ('returned','failed','unknown','approval_required','unfinished')
+ORDER BY r.recorded_at,r.source,r.goal_id,r.phase,sequence LIMIT 513
 """
 
 def _safe(rows, limit):
