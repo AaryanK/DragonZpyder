@@ -991,6 +991,38 @@ async def admin_route(request: Request):
         return JSONResponse({"detail": "Admin usage gateway is not configured"},
                             status_code=503)
     params = request.query_params
+    if request.url.path == "/admin/api/evidence":
+        import logging
+        from hashlib import sha256
+        from uuid import UUID
+        if not request.cookies.get("__Host-dz_identity") or not getattr(request.state, "admin_subject", None):
+            return JSONResponse({"detail": "Native administrator session required"}, status_code=403,
+                                headers={"cache-control": "no-store"})
+        view = params.get("view", "coverage")
+        if view not in {"catalog", "recent", "request", "coverage"}:
+            return JSONResponse({"detail": "Invalid evidence view"}, status_code=400)
+        forwarded = {"view": view}
+        if view == "request":
+            try:
+                forwarded["request_id"] = str(UUID(params.get("request_id", "")))
+            except ValueError:
+                return JSONResponse({"detail": "Invalid request UUID"}, status_code=400)
+        actor = sha256(request.state.admin_subject.encode()).hexdigest()[:24]
+        logging.getLogger("dragonzpyder.admin").info("Operational evidence read view=%s actor=%s", view, actor)
+        try:
+            upstream = await request.app.state.http.get(
+                API + "/internal/admin/evidence", params=forwarded,
+                headers={"authorization": "Bearer " + secret, "cookie": ""},
+                timeout=20, follow_redirects=False)
+        except httpx.HTTPError:
+            return JSONResponse({"detail": "Evidence service unavailable"}, status_code=502,
+                                headers={"cache-control": "no-store"})
+        if upstream.status_code != 200:
+            return JSONResponse({"detail": "Evidence source unavailable"}, status_code=upstream.status_code,
+                                headers={"cache-control": "no-store"})
+        return Response(content=upstream.content, status_code=200, media_type="application/json",
+                        headers={"cache-control": "no-store"})
+
     if request.url.path=="/admin/api/observations":
         request_id=params.get("request_id","")
         if request_id and not re.fullmatch(r"[a-f0-9-]{36}",request_id):
@@ -1047,7 +1079,7 @@ async def dispatch(path: str, request: Request):
             return JSONResponse({"detail": "Test frontend not built"}, status_code=503)
         return FileResponse(target, media_type="text/html",
                             headers={"cache-control": "no-store", "x-frame-options": "DENY"})
-    if route in {"/admin", "/admin/api/usage", "/admin/api/operations", "/admin/api/config", "/admin/api/observations"}:
+    if route in {"/admin", "/admin/api/usage", "/admin/api/operations", "/admin/api/config", "/admin/api/observations", "/admin/api/evidence"}:
         return await admin_route(request)
     # First-party identity, native chat and browser-only MCP routes terminate
     # at DragonZpyder API. No wildcard /internal proxy: browsers must never
