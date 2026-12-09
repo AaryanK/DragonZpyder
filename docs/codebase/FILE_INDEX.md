@@ -48,6 +48,7 @@ FastAPI inference/API composition, provider transport, ledgers, service images, 
 | [`Dockerfile.personal`](../../api/Dockerfile.personal) | Navigation hint: Dockerfile; source behavior not independently reviewed. | Indexed |
 | [`Dockerfile.staging`](../../api/Dockerfile.staging) | Navigation hint: Dockerfile; source behavior not independently reviewed. Install DejaVu fonts. | Indexed |
 | [`inference.mjs`](../../api/inference.mjs) | Legacy Node private inference handler with backend bearer, model allowlist, bounded parsing and per-hour admission. | Reviewed |
+| [`admin_hatchet.py`](../../api/admin_hatchet.py) | Bounded read-only configured-tenant Hatchet worker, slot, heartbeat, queue and task metrics with safe projections and per-source cache. | Reviewed; CI pending |
 | [`admin_evidence.py`](../../api/admin_evidence.py) | Bounded read-only operational catalog, request correlation and inference/tool observation projections; no customer content. | Reviewed; CI pending |
 | [`api_reference.py`](../../api/api_reference.py) | Live administrator-scoped OpenAPI route inventory and self-contained documentation viewer. | Reviewed |
 | [`main.py`](../../api/main.py) | FastAPI gateway composition root, lifespan, caller auth, inference dispatch and bounded admin native activity aggregates. Private decision protocol with shared provider pacing. | Reviewed |
