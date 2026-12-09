@@ -1,5 +1,29 @@
 # Codebase change records
 
+## 2026-12-09 — Retire disabled decision shadow experiment (draft)
+
+- `api/agent_platform/decision_routing.py`: Remove experimental classifier, metered shadow transport and local decision prototype; production flag observed off. Preserve authoring procedures in file skills and historical usage records.
+- `api/agent_platform/file_skills.py`: Move unchanged reviewed authoring skill tool into shared procedural skills.
+- `api/agent_platform/harness.py`: Bind the same authoring tool from file skills; no capability grant change.
+- `api/agent_platform/first_party_chat.py`: Remove advisory shadow invocation; keep response field null for older clients.
+- `api/main.py`: Existing authenticated experimental endpoint now rejects with 410, no provider call; preserve auth boundary.
+- `api/api_reference.py`: Document retired endpoint status.
+- `api/tests/test_decision_routing.py`: Remove tests tied to retired classifier/transport; preserve independent artifact and skill contracts.
+- `api/tests/test_authoring_skills.py`: Retain reviewed skill and artifact requirement regression cases.
+- `api/tests/test_fastapi_gateway.py`: Verify retired endpoint refuses dispatch even when stale shadow flag is on.
+- `.github/workflows/dragonzpyder-api.yml`: Run retained authoring regression module instead.
+- `api/agent_platform/luna_benchmark.env.sh`: Remove obsolete shadow flag from isolated benchmark profile.
+- `api/agent_platform/README.md`: Clarify retired shadow experiment.
+- `api/agent_platform/CODE_MAP.md`: Update skill ownership.
+- `api/tests/README.md`: Update regression navigation.
+- `web/frontend/src/admin.jsx`: Remove retired Jev-only benchmark and evidence checks; preserve multilingual task and adaptive routing fixtures.
+- `web/frontend/src/README.md`: Distinguish historical acceptance corpus from current shadow retirement.
+- `docs/codebase/FILE_INDEX.md`: Update deleted/renamed path inventory and current gateway ownership.
+- `docs/codebase/IMPLEMENTATION.md`: Record retirement and preserved compatibility.
+
+No live deployment, flag change, data deletion or paid inference. Source dependency search and operator dashboard support the retirement; CI, external consumer checks and rollback review pending.
+
+
 ## 2026-12-09 — Retire standalone Node inference API (draft)
 
 - `api/server.mjs`: Remove the redundant Node HTTP listener; FastAPI remains the sole API listener.

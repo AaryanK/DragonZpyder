@@ -261,3 +261,23 @@ def test_legacy_operly_json_completion_contract_on_canonical_gateway(monkeypatch
                            json={**payload, "stream": True}).status_code == 400
         assert client.get("/api/auth/sessions", headers=HEADERS).status_code == 404
     assert len(calls) == 2
+
+def test_retired_decision_endpoint_cannot_dispatch_even_with_old_flag(monkeypatch):
+    """Keep the compatibility rejection explicit and prohibit provider dispatch."""
+    import main
+
+    token = "retired-decision-test-token-" + "x" * 40
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_GATEWAY_SERVICE_TOKEN", token)
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_TOOL_CALLS_ENABLED", "1")
+    monkeypatch.setenv("DRAGONZPYDER_DECISION_SHADOW_ENABLED", "1")
+    monkeypatch.setenv("DRAGONZPYDER_AGENTS_ENABLED", "0")
+
+    async def unexpected_post(*args, **kwargs):
+        pytest.fail("Retired decision route must not call a provider")
+
+    with TestClient(main.app) as client:
+        monkeypatch.setattr(main.app.state.http, "post", unexpected_post)
+        route = "/internal/agent/v1/decisions"
+        assert client.post(route, json={}).status_code == 403
+        assert client.post(route, headers={"Authorization": "Bearer " + token},
+                           json={}).status_code == 410

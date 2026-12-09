@@ -120,7 +120,7 @@ Read [repository instructions](../../AGENTS.md) and [codebase navigation](../../
 ## Integrated harness changes
 
 - [test_agent_platform_contract.py](test_agent_platform_contract.py): Check agent contract and scoped runner/gateway compatibility.
-- [test_decision_routing.py](test_decision_routing.py): Test offline decision route validation and conservative fallback.
+- [test_authoring_skills.py](test_authoring_skills.py): Retained authoring skill and artifact requirement contracts; retired shadow classifier tests removed.
 - [test_first_party_agent_stream.py](test_first_party_agent_stream.py): Test exact request recovery and stream evidence after bounded termination.
 - [test_first_party_request_ledger.py](test_first_party_request_ledger.py): Check immutable request fingerprints including explicit compute consent.
 - [test_harness_product_surface.py](test_harness_product_surface.py): Preserve product-specific prompts and authorized capability separation.

@@ -591,7 +591,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         prompt += "\nUse computer_inspect_attachment for bounded format-aware reading of selected PDFs, Office documents, images, ZIP inventories and Parquet schemas. Follow source locations and pagination; distinguish extraction from visual review and do not infer unread pages or cells. When specialized extraction is needed, use computer_import_attachment and the reviewed format guidance to process the actual input in the isolated VM. Use computer_publish_file for completed downloadable outputs. Inspect and verify output content before publishing."
     artifact_tools = list(artifact_tools or [])
     if artifact_tools:
-        from .decision_routing import authoring_skill_tool
+        from .file_skills import authoring_skill_tool
         artifact_tools.append(authoring_skill_tool())
         from .file_skills import file_skill_tool
         artifact_tools.append(file_skill_tool())
