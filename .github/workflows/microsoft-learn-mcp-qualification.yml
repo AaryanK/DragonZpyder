@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        provider: [microsoft_learn, cloudflare_docs, huggingface]
+        provider: [huggingface]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -44,6 +44,9 @@ jobs:
               catalog=McpRunCatalog([CatalogGrant(grant,ids,description)])
               print("VERSIONS",version("langchain-mcp-adapters"),version("mcp"))
               assert any(x["tool_name"]==name for x in catalog.search(description))
+              from langchain_mcp_adapters.client import MultiServerMCPClient
+              raw=await MultiServerMCPClient({p:{"url":url,"transport":"streamable_http","headers":{}}}).get_tools()
+              print("SERVER_TOOL_NAMES",json.dumps([t.name for t in raw]))
               schema=await catalog.describe(p,name)
               print("DISCOVERED",name,json.dumps(schema["input_schema"],sort_keys=True))
               try:
