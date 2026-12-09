@@ -50,3 +50,15 @@ def test_sensitive_payloads_not_selected():
     assert "owner_id," not in REQUEST
     assert "failure_report IS NOT NULL" in WORKFLOWS
     assert "r.owner_id=w.owner_id" in WORKFLOWS
+
+
+def test_tool_projection_is_bounded_and_excludes_raw_event_payload():
+    from admin_evidence import TOOL_EVENTS, TOOL_SUMMARY, TOOL_COVERAGE
+    assert "WHERE r.request_id=$1" in TOOL_EVENTS
+    assert "LIMIT 513" in TOOL_EVENTS
+    assert "LIMIT 1000" in TOOL_SUMMARY and "LIMIT 1000" in TOOL_COVERAGE
+    assert "owner_id, request_id, call_id, tool" in TOOL_SUMMARY
+    assert "returned AND NOT failed" in TOOL_SUMMARY
+    assert "outcome_unconfirmed" in TOOL_SUMMARY
+    assert "SELECT e.event" not in TOOL_EVENTS
+    assert "at_snapshot_limit" in TOOL_COVERAGE
