@@ -70,19 +70,6 @@ jobs:
         run: pytest -q api/tests/test_persistent_graph_postgres.py api/tests/test_native_canary_postgres.py api/tests/test_budget_postgres_integration.py api/tests/test_local_monitor_postgres.py api/tests/test_long_horizon_monitoring_acceptance.py api/tests/test_local_autonomy_100_postgres.py api/tests/test_persistent_tool_canary_postgres.py api/tests/test_personal_mcp_wake_postgres.py api/tests/test_personal_mcp_checkpoint_postgres.py api/tests/test_first_party_request_ledger_postgres.py api/tests/test_shared_artifacts_postgres.py api/tests/test_native_workflows_postgres.py api/tests/test_mcp_durable_grants.py api/tests/test_openrouter_voice.py
 
 
-  legacy-compatibility:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    defaults:
-      run:
-        working-directory: api
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - run: npm test
 
   identity-contracts:
     runs-on: ubuntu-latest
