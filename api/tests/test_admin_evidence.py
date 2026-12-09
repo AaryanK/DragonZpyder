@@ -158,7 +158,8 @@ def test_real_postgres_operational_projections():
     import pytest
     from admin_evidence import (CALLBACK_RECEIPTS, CALLBACK_EVENTS, WORKFLOW_INVENTORY,
         WORKFLOW_RECENT, CRON_INVENTORY, CRON_RECENT, EVENT_OUTBOX, PRODUCT_ACTIVITY,
-        PRODUCT_DAILY, PRODUCT_RETENTION, REQUEST_ATTENTION, WORKFLOWS)
+        PRODUCT_DAILY, PRODUCT_RETENTION, REQUEST_ATTENTION, WORKFLOWS,
+        FAILED_CHAT, FAILED_CALLBACK_RECEIPTS, FAILED_CALLBACK_EVENTS, FAILURE_COVERAGE, FAILURE_GROUPS)
     dsn=os.getenv("DRAGONZPYDER_BUDGET_TEST_DSN")
     if not dsn:
         pytest.skip("Requires disposable CI PostgreSQL")
@@ -169,7 +170,7 @@ def test_real_postgres_operational_projections():
             await db.execute("""CREATE TEMP TABLE dz_first_party_chat_requests
               (owner_id text, request_id uuid, conversation_id uuid, status text, response jsonb,
                cancel_requested bool DEFAULT false, created_at timestamptz DEFAULT now(),
-               updated_at timestamptz DEFAULT now(), progress_events jsonb DEFAULT '[]');
+               updated_at timestamptz DEFAULT now(), progress_events jsonb DEFAULT '[]',failure_evidence jsonb);
               CREATE TEMP TABLE dz_native_workflows
               (goal_id uuid, owner_id text, request_id uuid, conversation_id uuid, state text,
                next_sequence int DEFAULT 0, cancel_requested bool DEFAULT false,
@@ -228,6 +229,19 @@ def test_real_postgres_operational_projections():
             assert retention["d1_returned"]==1 and retention["d7_returned"]==1
             assert retention["d30_eligible"]==0
             assert len(await db.fetch(REQUEST_ATTENTION))==2
+            failed_id=await db.fetchval("SELECT request_id FROM dz_first_party_chat_requests WHERE status='uncertain'")
+            failure=json.dumps({"category":"timeout","stage":"execution","execution_telemetry":telemetry,
+                                "private":"must not be returned"})
+            await db.execute("UPDATE dz_first_party_chat_requests SET failure_evidence=$2::jsonb WHERE request_id=$1",failed_id,failure)
+            diagnostic=await db.fetchrow(FAILED_CHAT,failed_id)
+            assert diagnostic["failure_category"]=="timeout" and diagnostic["failure_stage"]=="execution"
+            assert "private" not in str(diagnostic)
+            assert len(await db.fetch(FAILED_CALLBACK_RECEIPTS,failed_id))==1
+            failed_events=await db.fetch(FAILED_CALLBACK_EVENTS,failed_id)
+            assert len(failed_events)==1 and failed_events[0]["family"]=="other"
+            assert "private" not in str(failed_events)
+            assert (await db.fetchrow(FAILURE_COVERAGE))["with_failure_evidence"]==1
+            assert (await db.fetchrow(FAILURE_GROUPS))["category"]=="timeout"
             await db.execute("""INSERT INTO dz_first_party_chat_requests
                 (owner_id,request_id,conversation_id,status) VALUES ('other',$1,$2,'accepted')""",rid,cid)
             assert not await db.fetch(CALLBACK_EVENTS,rid)
