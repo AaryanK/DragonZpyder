@@ -144,7 +144,7 @@ Reviewed entries are source-inspected summaries; indexed entries are navigation 
 - [computer_admission.py](computer_admission.py): Transactional per-owner/global VM exposure holds and unresolved cleanup fences.
 - [computer_artifacts.py](computer_artifacts.py): Import selected authorized files, publish verified VM exports and inspect same-run rendered images through authorized media.
 - [computer_run.py](computer_run.py): Lazy scoped VM allocation, bounded pre-dispatch capacity wait, per-call authority, deadlines, serialization and cleanup receipts.
-- [decision_routing.py](decision_routing.py): Typed decision validation, descriptor-only private metered shadow transport using the shared OpenRouter key and calibration foundation; live qualification required.
+- Reviewed authoring procedures now live in [file_skills.py](file_skills.py); the experimental shadow classifier and provider transport are retired.
 - [execution_contract.py](execution_contract.py): Shared bounded execution and exact current-turn checkpoint identification.
 - [first_party_chat.py](first_party_chat.py): Bind native chat request ledger to selected MCP, artifact, computer, media and workflow capabilities, adaptive routing and exact recovery while preserving login independence.
 - [first_party_voice.py](first_party_voice.py): Opt-in realtime WebRTC voice transport and authenticated transcript handoff into canonical chat with exact event identity.

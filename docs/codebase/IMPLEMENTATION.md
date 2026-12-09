@@ -133,7 +133,7 @@ Current investigation: [latest engineering findings (2026-12-03)](LATEST_FINDING
 
 ## 2026-11-29 — Acceptance lab V2
 
-Acceptance lab V2: 30 families × 200 = 6,000 cases. First batch defaults to one per category. Adds independent randomized text/CSV/PDF/DOCX/XLSX/ZIP uploads, exact secret readback with inspect_attachment, automatic Python and text artifact fixtures, native PDF/DOCX/PPTX and four-format artifact pack checks (authenticated download SHA-256 plus native structural receipts), reasoning/authoring route tier and actual gateway model receipts, and Jev shadow candidate plus metered decision receipt checks. No applied Jev claim, cross-document semantic or visual quality claim, or live qualification. Uploaded fixtures are retained and count against storage; use a dedicated account. Ledger recovery verifies completed responses without resubmission.
+Historical acceptance lab V2 (before shadow retirement): 30 families × 200 = 6,000 cases. First batch defaults to one per category. Adds independent randomized text/CSV/PDF/DOCX/XLSX/ZIP uploads, exact secret readback with inspect_attachment, automatic Python and text artifact fixtures, native PDF/DOCX/PPTX and four-format artifact pack checks (authenticated download SHA-256 plus native structural receipts), reasoning/authoring route tier and actual gateway model receipts, and Jev shadow candidate plus metered decision receipt checks. The retired shadow benchmark is no longer offered. No cross-document semantic or visual quality claim, or live qualification. Uploaded fixtures are retained and count against storage; use a dedicated account. Ledger recovery verifies completed responses without resubmission.
 
 
 Operator production acceptance uses `scripts/production_acceptance_probe.ts` on the existing private Railway Function. An operator-only expiring principal is provisioned by `api/identity/schema_operator_test_manual.sql`; normal password login, session cookies, CSRF and the canonical chat/request ledger execute each test. Identity RLS expiry and protected provisioning fields keep these principals bounded. This path adds no public auth endpoint, provider bypass, workspace grant or alternate agent runtime. Live evidence is reported separately from CI.
@@ -226,18 +226,12 @@ a selected subset of successful calls.
 The adaptive router can use operator-reviewed independent benchmark profiles
 with an explicit minimum sample and quality floor. Provider cost per success
 and p95 latency rank only approved candidates; attachment and durable paths
-retain conservative routing. Local decision inference is an offline classifier
-prototype with typed abstention, not a trained production neural model.
+retain conservative routing. The experimental local decision classifier was retired.
 No benchmark results or active model assignments are invented.
 
-## P2 decision transport
+## P2 decision transport (retired)
 
-The private Decisions adapter accepts a fixed routing descriptor rather than
-user text, reuses OPENROUTER_API_KEY under the existing production key ceiling
-and staging restrictions, and records an origin-correlated usage event and trace.
-Shadow decisions remain advisory and are excluded from parent-budget work.
-Enable DRAGONZPYDER_DECISION_SHADOW_ENABLED=1 after validation; the key must
-have an approved non-resetting limit. Live compatibility and calibration are outstanding.
+The shadow classifier, separate metered decision transport and benchmark are retired in this review branch. The authenticated legacy endpoint rejects with HTTP 410; existing receipt field is null for client compatibility. Historical usage records are retained. Reviewed authoring procedures moved unchanged to file_skills.py. No provider call or authority change.
 
 ## P2 structured native authoring
 
@@ -255,10 +249,7 @@ computer and media tools without composer checkboxes. Each action retains the
 existing session, scope, budget and admission checks; durable scheduling and
 voice retain distinct grants. Existing clients may still opt in explicitly.
 An approved builder candidate can be selected for explicit artifact requests.
-The existing System One module supports typed shadow decisions with an injected
-metered transport and labeled calibration. No live decision endpoint or
-self-training is implied. Reviewed skill instructions are read-only procedural
-knowledge, not authority.
+Reviewed skill instructions are read-only procedural knowledge, not authority.
 
 ## Live multi-artifact execution
 

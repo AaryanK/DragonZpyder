@@ -1596,11 +1596,6 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         conversation_id=conversation_id,request_id=payload.request_id,message=payload.message,
                         claim=claim_workflow)
                     workflow_tools=bound_events if event_confirmation_id else [*workflow_tools,*bound_events]
-            from .decision_routing import gateway_shadow_decision
-            decision=None
-            if automatic:
-                decision=await gateway_shadow_decision(request.app.state.http,objective=payload.message,
-                    durable=payload.allow_durable,has_attachments=bool(payload.attachment_ids))
             selected_model,routing,route_middleware=routed_model(payload.message,
                 model_factory=model_client,has_tools=bool(tools or computer_run or media_run or workflow_tools or artifact_tools),
                 has_attachments=bool(payload.attachment_ids),durable=payload.allow_durable)
@@ -1914,7 +1909,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         "message": report["answer"][:16000],
         "dispatch": "dragonzpyder_first_party",
         "model_route": routing.tier if routing else "default",
-        "decision_shadow": {"route":decision.route,"reason":decision.reason,"confidence":decision.confidence,"proposed_route":decision.proposed_route,"margin":decision.margin,"applied":False} if decision else None,
+        "decision_shadow": None,  # Retired advisory field; preserve older client shape.
         "execution_telemetry":run_telemetry.snapshot(status=report["status"],termination_reason=report.get("termination_reason")),
         "status": report["status"],
         "termination_reason": report.get("termination_reason"),
