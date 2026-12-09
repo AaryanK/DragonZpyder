@@ -751,7 +751,11 @@ async def prepare_execution_progress():
             async with _conversation_db() as db:
                 async with db.transaction():
                     await db.execute("SET LOCAL lock_timeout = '2s'")
-                    await db.execute("ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS failure_evidence jsonb")
+                    exists = await db.fetchval("""SELECT EXISTS(SELECT 1 FROM information_schema.columns
+                        WHERE table_schema=current_schema() AND table_name='dz_first_party_chat_requests'
+                        AND column_name='failure_evidence' AND data_type='jsonb')""")
+                    if not exists:
+                        await db.execute("ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS failure_evidence jsonb")
         _failure_evidence_ready = True
     except Exception:
         pass
