@@ -13,6 +13,7 @@ import json
 import os
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
+from time import monotonic_ns
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
@@ -699,6 +700,9 @@ def _failure_snapshot(exc, capture):
         category = "unclassified"
     stage = capture.get("stage", "execution")
     receipt = {"category":category,"stage":stage if stage in ("execution","persistence") else "execution"}
+    progress = capture.get("progress")
+    if progress is not None:
+        receipt["stream_metrics"] = progress.metrics()
     collector = capture.get("collector")
     if collector is not None:
         receipt["execution_telemetry"] = collector.snapshot(
@@ -785,19 +789,28 @@ async def prepare_execution_progress():
 
 class ExecutionProgress:
     """Bounded public event snapshot, bound only after the ledger accepts a request."""
-    def __init__(self, owner, request_id):
+    def __init__(self, owner, request_id, *, clock=monotonic_ns):
         self.owner, self.request_id = owner, request_id
+        self.clock = clock
+        self.started_ns = self.stopped_ns = None
+        self.first_text_ns = self.first_enqueued_text_ns = None
+        self.emitted_text_chunks = self.enqueued_text_chunks = self.queue_dropped = 0
         self.events = []
         self.active = False
         self.task = None
         self.sequence = 0
 
     def begin(self):
+        self.started_ns = self.clock()
         self.active = True
         if _progress_ready:
             self.task = asyncio.create_task(self._periodic())
 
     def record(self, event):
+        if self.active and event.get("type") == "delta":
+            self.emitted_text_chunks += 1
+            if self.first_text_ns is None:
+                self.first_text_ns = self.clock()
         if not self.active or event.get("type") not in ("phase","tool_status","artifact_status","plan_status"):
             return event
         # Only server-authored metadata, never deltas or raw tool results.
@@ -807,6 +820,32 @@ class ExecutionProgress:
         projected = {**event, "sequence": self.sequence, "server_observed_at": datetime.now(timezone.utc).isoformat()}
         self.events.append(projected)
         return projected
+
+    def note_enqueue(self, event, enqueued):
+        if not self.active:
+            return
+        if not enqueued:
+            self.queue_dropped += 1
+        elif event.get("type") == "delta":
+            self.enqueued_text_chunks += 1
+            if self.first_enqueued_text_ns is None:
+                self.first_enqueued_text_ns = self.clock()
+
+    def metrics(self):
+        def elapsed(end):
+            if self.started_ns is None or end is None:
+                return None
+            return round(max(0,end-self.started_ns)/1_000_000,3)
+        return {
+            "collector_to_first_text_ms":elapsed(self.first_text_ns),
+            "collector_to_first_enqueued_text_ms":elapsed(self.first_enqueued_text_ns),
+            "collector_to_stop_ms":elapsed(self.stopped_ns),
+            "emitted_text_chunks":self.emitted_text_chunks,
+            "enqueued_text_chunks":self.enqueued_text_chunks,
+            "queue_dropped_before_stop":self.queue_dropped,
+            "root_progress_events_observed":self.sequence,
+            "progress_events_retained":len(self.events),
+        }
 
     async def flush(self):
         if not _progress_ready or not self.events:
@@ -826,6 +865,10 @@ class ExecutionProgress:
             await self.flush()
 
     async def stop(self):
+        # Capture server-side execution stop, not response persistence/delivery.
+        if self.stopped_ns is None:
+            self.stopped_ns = self.clock()
+        self.active = False
         if self.task:
             self.task.cancel()
             await asyncio.gather(self.task, return_exceptions=True)
@@ -935,8 +978,10 @@ async def chat_stream(payload: ChatInput, request: Request):
         # A disconnected or slow consumer must never block agent execution.
         try:
             queue.put_nowait(event)
+            progress.note_enqueue(event,True)
         except asyncio.QueueFull:
             stream_dropped += 1
+            progress.note_enqueue(event,False)
     emit.progress = progress
     def encode(event):
         return "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
@@ -1190,7 +1235,8 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
     # The reservation is committed before execution. A process loss between
     # external side effects and result persistence remains uncertain, never
     # automatically replayed. This is not an exactly-once tool guarantee.
-    capture = {"stage":"execution","collector":None}
+    capture = {"stage":"execution","collector":None,
+               "progress":progress if isinstance(progress,ExecutionProgress) else None}
     capture_token = _failure_capture.set(capture)
     try:
         # Preserve the ledger fingerprint of the exact submitted request.
@@ -1204,6 +1250,7 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
         if isinstance(progress, ExecutionProgress):
             await progress.stop()
             result["progress_events"] = progress.events
+            result["stream_metrics"] = progress.metrics()
         async with _conversation_db() as db:
             from .hatchet_library_events import ready as event_ready,publish
             if (event_ready() and authority is None and result.get("status")=="completed"
