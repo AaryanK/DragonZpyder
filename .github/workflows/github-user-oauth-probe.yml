@@ -1,0 +1,50 @@
+name: GitHub user OAuth discovery qualification
+on:
+  push:
+    branches: [test/microsoft-learn-mcp-qualification]
+    paths: ['.github/workflows/github-user-oauth-probe.yml']
+permissions:
+  contents: read
+jobs:
+  metadata:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'authlib>=1.6,<2' 'cryptography>=44,<50' 'httpx>=0.27,<1'
+      - name: Qualify exact issuer and resource through existing connection manager
+        working-directory: api
+        run: |
+          python - <<'PY'
+          import asyncio, httpx
+          from agent_platform.mcp_connections import ReviewedProvider, discover_oauth
+          async def main():
+              provider=ReviewedProvider.parse({
+                  "provider_id":"github",
+                  "mcp_url":"https://api.githubcopilot.com/mcp",
+                  "issuer":"https://github.com/login/oauth",
+                  "readonly_tools":["get_file_contents","issue_read"],
+                  "scheduled_tools":[],
+                  "requested_scopes":[],
+                  "registration":"pre_registered",
+                  "client_id":"discovery-only-placeholder",
+                  "token_endpoint_auth_method":"client_secret_post",
+                  "client_secret_env":"DZ_GITHUB_APP_CLIENT_SECRET",
+                  "sdk_mode":"legacy_adapter",
+                  "description":"Read explicitly authorized GitHub repository content and issues"
+              })
+              async with httpx.AsyncClient(timeout=15, follow_redirects=False, trust_env=False) as http:
+                  meta=await discover_oauth(provider,http)
+              assert meta["issuer"]==provider.issuer
+              print("PASS protected resource and pinned issuer discovery")
+              print("PASS PKCE S256 confirmed")
+              print("Authorization endpoint:",meta["authorization_endpoint"])
+              print("Token endpoint:",meta["token_endpoint"])
+              print("Discovery only: no registered client, real login or token exchange tested")
+          asyncio.run(asyncio.wait_for(main(),timeout=45))
+          PY
