@@ -1089,6 +1089,23 @@ def phase_prompt(plan,phase,inputs):
             ("\nAfter completing all required tool work, output the exact final answer only, with no explanation, Markdown, quotes or labels beyond the required text. The answer does not replace required independent artifact evidence." if plan.acceptance_version>=2 and phase.expected_answer is not None else ""))
 
 
+async def _save_phase_failure_evidence(db, *, goal_id, owner, sequence, state, collector, recovering):
+    # The terminal state must already be committed. Do not modify its timestamp,
+    # failure explanation, cursor, or execution authority. Older schemas and
+    # lost processes leave a missing receipt rather than a fabricated outcome.
+    try:
+        async with asyncio.timeout(2):
+            receipt={"phase":sequence,"state":state,"recovery":bool(recovering)}
+            if collector is not None and not recovering:
+                receipt["execution_telemetry"]=collector.snapshot(
+                    status="cancelled" if state=="cancelled" else "failed")
+            await db.execute("""UPDATE dz_native_workflows SET failure_evidence=$5::jsonb
+                WHERE goal_id=$1 AND owner_id=$2 AND next_sequence=$3 AND state=$4
+                AND failure_evidence IS NULL""",goal_id,owner,sequence,state,json.dumps(receipt))
+    except Exception:
+        pass
+
+
 async def execute_phase(goal_id,app_state):
     """One phase per authenticated Hatchet wake; retries reconcile, never replay."""
     from . import artifacts
@@ -1106,6 +1123,8 @@ async def execute_phase(goal_id,app_state):
         run=None
         from .inference_telemetry import origin_context
         origin_token=None
+        run_telemetry=None
+        recovering=False
         try:
             row=await db.fetchrow("SELECT * FROM dz_native_workflows WHERE goal_id=$1",goal_id)
             if row is None:
@@ -1113,6 +1132,7 @@ async def execute_phase(goal_id,app_state):
             if row["state"] not in ("active","inflight"):
                 return {"goal_id":str(goal_id),"state":row["state"]}
             owner=row["owner_id"]
+            recovering=row["state"]=="inflight"
             from .mcp_durable_grants import verify_authority as verify_workflow_authority
             async def authorize():
                 await verify_workflow_authority(row,owner,goal_id)
@@ -1131,6 +1151,10 @@ async def execute_phase(goal_id,app_state):
                 else:
                     updated=await db.fetchval("""UPDATE dz_native_workflows SET state=$2,blocked_reason=$3,
                         updated_at=now() WHERE goal_id=$1 AND state IN ('active','inflight') RETURNING goal_id""",goal_id,state,reason)
+                if updated and state in ("blocked","uncertain","cancelled"):
+                    await _save_phase_failure_evidence(db,goal_id=goal_id,owner=owner,
+                        sequence=row["next_sequence"],state=state,
+                        collector=run_telemetry,recovering=recovering)
                 if updated and state in ("blocked","uncertain"):
                     # Failure is committed first; a failed model or notification cannot
                     # turn an unsuccessful phase into a success or replay the phase.
