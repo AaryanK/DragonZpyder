@@ -414,8 +414,241 @@ FROM dz_agent_artifacts WHERE created_at>=now()-interval '30 days'
 GROUP BY direction ORDER BY 1 LIMIT 101
 """
 COMPUTER_RESOURCES = """
-SELECT state,CASE WHEN runtime_backend IN ('railway','e2b','daytona')
-                 THEN runtime_backend WHEN runtime_backend IS NULL THEN NULL ELSE 'other' END AS backend,
+SELECT state,CASE WHEN runtime_backend='railway_vm' THEN 'railway_vm'
+                 WHEN runtime_backend ~ '^namespace:[0-9a-f]{32}
+       count(*) AS allocation_records,count(DISTINCT owner_id) AS owners,
+       count(*) FILTER (WHERE sandbox_id IS NOT NULL) AS with_sandbox_reference,
+       count(*) FILTER (WHERE dispatch_started) AS dispatch_started,
+       count(*) FILTER (WHERE warm_until>now()) AS warm_until_future,
+       sum(held_usd)::text AS recorded_held_usd,
+       min(created_at) AS oldest_record,max(updated_at) AS latest_update
+FROM dz_computer_allocations
+WHERE created_at>=now()-interval '30 days' OR state<>'destroyed'
+GROUP BY 1,2 ORDER BY 1,2 LIMIT 101
+"""
+MEDIA_ADOPTION = """
+SELECT kind,state,count(*) AS attempts,count(DISTINCT owner_id) AS owners,
+       count(*) FILTER (WHERE gateway_request_id IS NOT NULL) AS with_gateway_reference
+FROM dz_agent_media_attempts WHERE created_at>=now()-interval '30 days'
+GROUP BY kind,state ORDER BY kind,state LIMIT 101
+"""
+VOICE_ADOPTION = """
+SELECT CASE WHEN transport IN ('livekit','openrouter') THEN transport
+            WHEN transport IS NULL THEN NULL ELSE 'other' END AS transport,
+       state,count(*) AS session_records,count(DISTINCT owner_id) AS owners,
+       count(*) FILTER (WHERE expires_at>now()) AS unexpired_session_records
+FROM dz_native_voice_sessions WHERE created_at>=now()-interval '30 days' OR expires_at>now()
+GROUP BY 1,2 ORDER BY 1,2 LIMIT 101
+"""
+VOICE_TURNS = """
+SELECT count(*) AS turn_records,count(DISTINCT owner_id) AS owners,
+       count(DISTINCT session_id) AS sessions
+FROM dz_openrouter_voice_turns WHERE created_at>=now()-interval '30 days'
+"""
+BUDGET_RESERVATIONS = """
+SELECT status,count(*) AS reservation_records,
+       sum(estimate_usd)::text AS estimated_usd,
+       count(actual_usd) AS with_actual_amount,
+       sum(actual_usd)::text AS recorded_actual_usd
+FROM agent_budget_reservations GROUP BY status ORDER BY status LIMIT 101
+"""
+JOB_BUDGETS = """
+SELECT count(*) AS budget_records,sum(ceiling_usd)::text AS ceiling_usd,
+       sum(reserved_usd)::text AS reserved_usd,sum(settled_usd)::text AS settled_usd
+FROM agent_job_budgets
+"""
+PROVIDER_COSTS = """
+SELECT app_id,provider,operation,count(*) AS calls,
+       count(provider_cost_usd) AS calls_with_cost,
+       sum(provider_cost_usd)::text AS reported_cost_usd,
+       count(*) FILTER (WHERE status<>'ok') AS non_ok_calls,
+       sum(provider_cost_usd) FILTER (WHERE status<>'ok')::text AS non_ok_reported_cost_usd
+FROM model_usage_events WHERE occurred_at>=now()-interval '30 days'
+GROUP BY 1,2,3 ORDER BY count(*) DESC,1,2,3 LIMIT 101
+"""
+
+
+def _safe(rows, limit):
+    def value(v):
+        if v is None or isinstance(v, (str, int, float, bool)):
+            return v
+        if isinstance(v, datetime):
+            return v.isoformat()
+        if isinstance(v, UUID):
+            return str(v)
+        raise TypeError("Unexpected evidence type")
+    return {"state": "available", "rows": [
+        {k: value(v) for k, v in dict(row).items()} for row in rows[:limit]],
+        "truncated": len(rows) > limit}
+
+
+async def _read(connect, sql, *args, limit=100):
+    try:
+        async with asyncio.timeout(5):
+            async with connect() as db:
+                async with db.transaction(readonly=True):
+                    rows = await db.fetch(sql, *args)
+        return _safe(rows, limit)
+    except Exception:
+        return {"state": "unavailable", "rows": [], "truncated": False}
+
+
+async def _origin_key(connect, request_id):
+    # Resolve a unique owner internally; never return owner IDs or origin keys.
+    from agent_platform.inference_telemetry import origin_key
+    try:
+        async with asyncio.timeout(5):
+            async with connect() as db:
+                async with db.transaction(readonly=True):
+                    rows = await db.fetch(
+                        "SELECT owner_id FROM dz_first_party_chat_requests WHERE request_id=$1 LIMIT 2",
+                        request_id)
+        if len(rows) == 1:
+            return origin_key(rows[0]["owner_id"], request_id)
+    except Exception:
+        pass
+    return None
+
+
+async def evidence(ledger, view, request_id=None):
+    from agent_platform.first_party_chat import _conversation_db
+    from identity.http_bridge import _identity_db
+
+    @asynccontextmanager
+    async def usage_db():
+        if ledger.pool is None:
+            raise RuntimeError("Usage unavailable")
+        async with ledger.pool.acquire() as db:
+            yield db
+
+    result = {"view": view, "observed_at": datetime.now(timezone.utc).isoformat(),
+              "sources": {}}
+    if view == "catalog":
+        async def store(connect):
+            tables, columns = await asyncio.gather(
+                _read(connect, CATALOG, limit=250), _read(connect, COLUMNS, limit=2000))
+            return {"tables": tables, "columns": columns}
+        names = ("application", "identity", "usage")
+        stores = await asyncio.gather(*(store(c) for c in
+                                       (_conversation_db, _identity_db, usage_db)))
+        result["sources"] = dict(zip(names, stores))
+        result["note"] = ("Logical connection roles may point to the same physical database. "
+                          "Public schema metadata only; counts are PostgreSQL estimates; "
+                          "column visibility depends on grants. Hatchet and runner-only stores not included.")
+    elif view == "recent":
+        result["sources"]["requests"] = await _read(_conversation_db, RECENT)
+        result["note"] = ("Latest 100 persisted requests in 30 days, not a live request census. "
+                          "Ledger completed means a response was stored, not that its objective succeeded. "
+                          "Ledger elapsed time is creation to last update, not end-user latency.")
+    elif view == "request":
+        requests = await _read(_conversation_db, REQUEST, request_id, limit=20)
+        result["sources"]["requests"] = requests
+        if requests["state"] == "available" and len(requests["rows"]) == 1:
+            names = ("workflows", "tool_events", "callback_receipts", "callback_events",
+                     "failure_diagnostic", "failed_callback_receipts", "failed_callback_events",
+                     "failed_workflow_callback_receipts", "failed_workflow_callback_events")
+            reports = await asyncio.gather(
+                _read(_conversation_db, WORKFLOWS, request_id),
+                _read(_conversation_db, TOOL_EVENTS, request_id, limit=512),
+                _read(_conversation_db, CALLBACK_RECEIPTS, request_id),
+                _read(_conversation_db, CALLBACK_EVENTS, request_id, limit=512),
+                _read(_conversation_db, FAILED_CHAT, request_id, limit=20),
+                _read(_conversation_db, FAILED_CALLBACK_RECEIPTS, request_id),
+                _read(_conversation_db, FAILED_CALLBACK_EVENTS, request_id, limit=512),
+                _read(_conversation_db, FAILED_WORKFLOW_CALLBACK_RECEIPTS, request_id),
+                _read(_conversation_db, FAILED_WORKFLOW_CALLBACK_EVENTS, request_id, limit=512))
+            result["sources"].update(zip(names, reports))
+            try:
+                key = await _origin_key(_conversation_db, request_id)
+                async with asyncio.timeout(5):
+                    result["inference"] = (
+                        await ledger.observations(origin_key=key, request_id=request_id, limit=100)
+                        if key else None)
+            except Exception:
+                result["inference"] = None
+            result["note"] = ("Inference correlation is owner-derived; older unlinked calls are excluded. "
+                              "Callback receipts exist only when persisted; older receipts may lack per-call "
+                              "observations. Offsets and durations are relative to each collector, "
+                              "not wall-clock spans or proof of complete execution. "
+                              "Root stream tool events overlap callback observations; do not sum them.")
+        else:
+            result["note"] = "Correlation withheld: exactly one matching persisted chat request is required."
+        result["request_id"] = str(request_id)
+    elif view == "tools":
+        summary, coverage = await asyncio.gather(_read(_conversation_db, TOOL_SUMMARY),
+                                                  _read(_conversation_db, TOOL_COVERAGE, limit=1))
+        result["sources"] = {"tool_summary": summary, "snapshot_coverage": coverage}
+        result["note"] = ("Sample: latest 1000 persisted chat requests in 30 days; bounded root streaming "
+                          "snapshots only. Missing or evicted events are not zero. Returned is not "
+                          "verified success. Durations are observed between stream events, not precise "
+                          "dispatcher timing. Nonstreaming, subagent and workflow calls may be absent.")
+    elif view == "workflows":
+        names = ("workflow_states", "recent_workflows", "cron_states", "recent_cron_runs", "event_outbox",
+                 "terminal_workflow_diagnostic_coverage")
+        queries = (WORKFLOW_INVENTORY, WORKFLOW_RECENT, CRON_INVENTORY, CRON_RECENT, EVENT_OUTBOX,
+                   WORKFLOW_FAILURE_COVERAGE)
+        reports = await asyncio.gather(*(_read(_conversation_db, sql) for sql in queries))
+        result["sources"].update(zip(names, reports))
+        result["note"] = ("30-day persisted native records plus relevant older active/uncertain/pending records. "
+                          "Old inflight timestamps and retry due dates are attention signals, not proof of a stalled worker. "
+                          "Claimed cron runs do not establish completion. Outbox sent markers do not establish downstream "
+                          "receipt. Hatchet internal queues and worker heartbeats are not queried.")
+    elif view == "product":
+        names = ("engagement", "daily_activity", "first_observed_retention")
+        queries = ((PRODUCT_ACTIVITY, 1), (PRODUCT_DAILY, 30), (PRODUCT_RETENTION, 60))
+        reports = await asyncio.gather(*(_read(_conversation_db, sql, limit=limit) for sql, limit in queries))
+        result["sources"].update(zip(names, reports))
+        result["note"] = ("UTC calendar days; distinct persisted request owners, including possible test or imported "
+                          "identities. First observed means first in retained request history, not registration. "
+                          "D1/D7/D30 measure requests on the exact return day, only fully elapsed eligible days. "
+                          "Reported task completion is not objective verification; absent dates are not inferred as zero.")
+    elif view == "incidents":
+        attention, failures, failure_coverage, failure_groups = await asyncio.gather(
+            _read(_conversation_db, REQUEST_ATTENTION), _read(usage_db, FAILURES),
+            _read(_conversation_db, FAILURE_COVERAGE, limit=1), _read(_conversation_db, FAILURE_GROUPS))
+        result["sources"] = {"requests_needing_attention": attention, "inference_failure_groups": failures,
+                             "uncertain_request_diagnostic_coverage": failure_coverage,
+                             "uncertain_request_failure_groups": failure_groups}
+        result["note"] = ("Recorded request uncertainty, reported incomplete/failed/cancelled tasks and accepted "
+                          "requests last updated over 20 minutes ago. The latter can be legitimate long-running tasks. "
+                          "Failure categories are best-effort observations, not evidence of absent external effects. Not exhaustive incidents or proof of user-visible failure.")
+    elif view == "resources":
+        names = ("artifact_storage", "artifact_adoption_30d", "computer_allocations",
+                 "media_attempts_30d", "voice_sessions", "voice_turns_30d")
+        queries = ((ARTIFACT_STORAGE,100),(ARTIFACT_ADOPTION,100),(COMPUTER_RESOURCES,100),
+                   (MEDIA_ADOPTION,100),(VOICE_ADOPTION,100),(VOICE_TURNS,1))
+        reports = await asyncio.gather(*(_read(_conversation_db, sql, limit=limit) for sql,limit in queries))
+        result["sources"].update(zip(names,reports))
+        result["note"] = ("Declared artifact content bytes, not billed object storage or physical database bytes. "
+                          "Computer allocation and voice session rows are not confirmed live instances. "
+                          "Media attempts do not prove a result was delivered. Owners may include operator tests.")
+    elif view == "costs":
+        provider, reservations, jobs = await asyncio.gather(
+            _read(usage_db,PROVIDER_COSTS),_read(_conversation_db,BUDGET_RESERVATIONS),
+            _read(_conversation_db,JOB_BUDGETS,limit=1))
+        result["sources"] = {"provider_cost_30d":provider,"reservation_ledger_all_retained":reservations,
+                             "job_budget_ledger_all_retained":jobs}
+        result["note"] = ("Provider-reported costs may be incomplete. Reservations, estimates, settled budgets and "
+                          "provider usage overlap and must not be added. Budget tables have no period timestamp; "
+                          "these totals cover all retained rows, not the same 30-day window. Not invoices or total operating cost.")
+    elif view == "hatchet":
+        from admin_hatchet import monitor
+        result["sources"] = await monitor.snapshot()
+        result["note"] = ("Scheduler-reported workers, heartbeat timestamps, queue metrics and task status counts "
+                          "for the configured Hatchet tenant. Cached for up to 15 seconds per process; each source has "
+                          "its own observation time. Status counts cover the previous 24 hours and may include internal "
+                          "or test tasks. A worker marked active is not evidence of end-to-end capability success.")
+    elif view == "coverage":
+        coverage, failures = await asyncio.gather(_read(usage_db, COVERAGE, limit=1),
+                                                  _read(usage_db, FAILURES))
+        result["sources"] = {"inference_coverage": coverage, "inference_failures": failures}
+        result["note"] = ("30-day ledger field coverage only, not the percentage of real traffic captured. "
+                          "A trace ID does not prove export or retention. Failure groups limited to 100.")
+    else:
+        raise ValueError("Unsupported evidence view")
+    return result
+ THEN 'namespace'
+                 WHEN runtime_backend IS NULL THEN NULL ELSE 'other' END AS backend,
        count(*) AS allocation_records,count(DISTINCT owner_id) AS owners,
        count(*) FILTER (WHERE sandbox_id IS NOT NULL) AS with_sandbox_reference,
        count(*) FILTER (WHERE dispatch_started) AS dispatch_started,
