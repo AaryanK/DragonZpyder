@@ -41,7 +41,10 @@ WORKFLOWS = """
 SELECT goal_id, request_id, conversation_id, state, next_sequence,
        cancel_requested, created_at, updated_at, scheduled_wake_at,
        failure_report IS NOT NULL AS has_failure_report
-FROM dz_native_workflows WHERE request_id=$1
+FROM dz_native_workflows w WHERE request_id=$1
+AND EXISTS (SELECT 1 FROM dz_first_party_chat_requests r
+            WHERE r.request_id=w.request_id AND r.owner_id=w.owner_id
+            AND r.conversation_id=w.conversation_id)
 ORDER BY created_at DESC LIMIT 101
 """
 COVERAGE = """
@@ -128,6 +131,9 @@ async def evidence(ledger, view, request_id=None):
                     observations = await ledger.observations(request_id=request_id, limit=100)
                 # The existing reviewed observation projection is metadata only.
                 result["inference"] = observations
+                result["note"] = ("Inference matches by origin request UUID in the last 30 days; "
+                                  "older or unlinked calls are not represented. "
+                                  "A match is correlation evidence, not proof of complete execution.")
             except Exception:
                 result["inference"] = None
         else:
