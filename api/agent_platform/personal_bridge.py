@@ -311,9 +311,9 @@ async def operly_personal_run(
             approved_tool_names=approved,
             max_tools=20,
         ), timeout=20)
-        # Internal goal tools are native DragonZpyder capabilities, not
-        # Operly MCP permissions. The signed service payload fixes identity.
-        # Never allow model arguments to choose another user/session.
+        # Legacy workflows are in drain-only mode. New scheduling belongs to
+        # native durable workflows under their own authority and consent model.
+        # Preserve owner-scoped historical status and cancellation here.
         if (not payload.scheduled_wake and
                 os.getenv("DRAGONZPYDER_PERSONAL_GOAL_TOOLS_ENABLED") == "1"):
             from .personal_goal_tools import personal_goal_tools
@@ -322,6 +322,7 @@ async def operly_personal_run(
                 session_id=payload.session_id,
                 conversation_id=payload.conversation_id,
                 mcp_connection_ids=payload.mcp_connection_ids,
+                history_only=True,
             )]
         if (not payload.scheduled_wake and
                 os.getenv("DRAGONZPYDER_NATIVE_CANARY_ENABLED") == "1"):
@@ -337,6 +338,7 @@ async def operly_personal_run(
                 user_id=payload.user_id,
                 session_id=payload.session_id,
                 conversation_id=payload.conversation_id,
+                history_only=True,
             )]
         if payload.mcp_connection_ids:
             if os.getenv('DRAGONZPYDER_MCP_PERSONAL_PUBLIC_CATALOG_ENABLED') == '1':

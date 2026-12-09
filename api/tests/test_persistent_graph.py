@@ -89,3 +89,10 @@ def test_graph_feature_gate_is_off_by_default():
     with patch.dict("os.environ", {}, clear=True):
         with pytest.raises(RuntimeError,match="disabled"):
             require_graph_gate()
+
+def test_history_only_graph_tools_do_not_advertise_scheduling():
+    bound = graph_tools(user_id=str(uuid4()), session_id=str(uuid4()),
+                        conversation_id=str(uuid4()), history_only=True)
+    assert [tool.name for tool in bound] == ["graph_status", "graph_cancel"]
+    for tool in bound:
+        assert "user_id" not in tool.args_schema.model_json_schema()["properties"]

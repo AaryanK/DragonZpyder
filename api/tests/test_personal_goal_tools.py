@@ -59,3 +59,9 @@ def test_rejects_too_frequent_scheduling():
         }))
     assert reply["status"] == "rejected"
     assert reply["reason"] == "interval_out_of_bounds"
+
+def test_history_only_goal_tools_do_not_advertise_scheduling():
+    tools = personal_goal_tools(**_ids(), history_only=True)
+    assert {tool.name for tool in tools} == {"goal_status", "goal_cancel"}
+    for tool in tools:
+        assert "user_id" not in tool.args_schema.model_json_schema()["properties"]

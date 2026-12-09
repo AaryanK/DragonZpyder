@@ -73,11 +73,11 @@ function TrafficHistory({report}) {
 function Activity({report}) {
   if (!report) return null;
   const data=report;
-  const groups=[["requests","Request states"],["workflows","Native workflow states"],["goals","Personal MCP goal states"]];
+  const groups=[["requests","Request states"],["workflows","Native workflow states"],["goals","Legacy Personal MCP goals (all time)"],["legacy_graphs","Legacy execution graphs (all time)"]];
   const con=data.conversations?.rows?.[0], mem=data.memory?.rows?.[0];
   const accounts=data.identity?.accounts, sessions=data.identity?.sessions;
   return <>
-    <p className="data-note">Identity inventory and native request activity over {data.days} days. Account and live-session totals are current snapshots, not period counts. Workflow groups include current active or uncertain records even if older.</p>
+    <p className="data-note">Identity inventory and native request activity over {data.days} days. Account and live-session totals are current snapshots, not period counts. Native workflow counts include current active or uncertain records even if older. Legacy goal and graph counts cover all available history; they do not establish Hatchet queue state.</p>
     <h2 className="ops-subtitle">Accounts and sessions · {data.identity?.state||"unavailable"}</h2>
     <section className="stats">{[["Registered non-test accounts",accounts?.total_accounts],["Enabled accounts",accounts?.active_accounts],["Pending accounts",accounts?.pending_accounts],["Disabled accounts",accounts?.disabled_accounts],["Native signups in period",accounts?.native_signups],["Unexpired sessions",sessions?.live_sessions],["Accounts with unexpired sessions",sessions?.session_holders],["Distinct request owners in period",data.request_owners?.rows?.[0]?.distinct_request_owners]].map(([label,value])=>
       <article className="stat" key={label}><span>{label}</span><strong>{formatInteger(value)}</strong></article>)}</section>
@@ -88,6 +88,8 @@ function Activity({report}) {
     <section className="stats">{[["Active conversations",con?.active_conversations],["Conversation owners",con?.conversation_owners],["New saved memory entries",mem?.saved_entries],["Memory owners (new entries)",mem?.memory_owners],["New recall-enabled entries",mem?.recall_enabled_entries]].map(([label,value])=>
       <article className="stat" key={label}><span>{label}</span><strong>{formatInteger(value)}</strong></article>)}</section>
     <div className="ops-distributions">{groups.map(([key,label])=><Distribution key={key} title={label+" · "+(data[key]?.state||"unavailable")} values={Object.fromEntries((data[key]?.rows||[]).map(r=>[r.state||r.status,r.count]))}/>)}</div>
+    <OpsTable title="Legacy Personal MCP goal inventory" rows={data.goals?.rows||[]} columns={[["state","State"],["count","Records"],["last_update","Latest update"]]}/>
+    <OpsTable title="Legacy execution graph inventory" rows={data.legacy_graphs?.rows||[]} columns={[["state","State"],["count","Records"],["last_update","Latest update"]]}/>
     <Distribution title={"Requests by UTC day · "+(data.daily?.state||"unavailable")} values={Object.fromEntries((data.daily?.rows||[]).map(r=>[r.day,r.requests]))}/>
     <OpsTable title="Daily activity (UTC)" rows={data.daily?.rows||[]} columns={[["day","Day"],["requests","Accepted requests"],["active_users","Distinct request owners"],["completed","Completed"]]}/>
     <OpsTable title="Runtime initialization" rows={Object.entries(data.runtime||{}).map(([name,enabled])=>({name,status:enabled?"Ready / initialized":"Not ready / not initialized"}))} columns={[["name","Component"],["status","Reported state"]]}/>

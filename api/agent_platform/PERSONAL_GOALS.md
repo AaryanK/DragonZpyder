@@ -1,5 +1,7 @@
 # Native Personal recurring goals — deployment/acceptance gate
 
+> Retirement preparation (2026-12-09 review branch): the signed Operly Personal product bridge offers status and cancellation only. New work must use native durable workflows under their own authorization. Existing worker tasks, historical storage and offline scheduler tests remain until the Hatchet inventory and uncertain records have been reconciled. No migration or cancellation is performed by this change.
+
 This implementation belongs to DragonZpyder. Operly remains the signed
 identity and MCP permission authority; users do not name Hatchet.
 
