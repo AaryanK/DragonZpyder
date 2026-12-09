@@ -70,6 +70,7 @@ class RunTelemetry(BaseCallbackHandler):
             self._counts[kind+"_started"]+=1
             if len(self._active)>=_MAX_ACTIVE:
                 self._overflow=True
+                self._omitted_observations+=1
                 return
             started=self._clock()
             index=None
