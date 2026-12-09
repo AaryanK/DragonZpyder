@@ -1371,7 +1371,7 @@ async def execute_phase(goal_id,app_state):
                         try:
                             chain_result=await asyncio.wait_for(execute_chain(phase.tool_chain,tools=chain_tools,
                                 dependencies=chain_dependencies,origin=origin,authorize=authorize,
-                                allow_computer=phase_computer),timeout=180 if run else 90)
+                                allow_computer=phase_computer,telemetry=run_telemetry),timeout=180 if run else 90)
                             current={"messages":chain_result["messages"],"files":workspace}
                         finally:
                             if run and not await run.close():
