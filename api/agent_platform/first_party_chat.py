@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
@@ -675,10 +676,57 @@ def _fingerprint(payload: ChatInput) -> str:
 # Progress is an additive, bounded projection of the existing request ledger.
 # A missing migration never changes request admission or executes work twice.
 _progress_ready = False
+_failure_evidence_ready = False
+# Bound only after the request reservation, private to this execution context.
+_failure_capture = ContextVar("dz_request_failure_capture", default=None)
+
+
+def _failure_snapshot(exc, capture):
+    # Explicit classifications only; never retain exception messages or locals.
+    if isinstance(exc, asyncio.CancelledError):
+        category = "cancelled"
+    elif isinstance(exc, TimeoutError):
+        category = "timeout"
+    elif isinstance(exc, HTTPException):
+        category = ("http_client_error" if 400 <= exc.status_code < 500
+                    else "http_server_error" if 500 <= exc.status_code < 600
+                    else "http_other")
+    elif isinstance(exc, asyncpg.PostgresError):
+        category = "database_error"
+    elif isinstance(exc, PermissionError):
+        category = "permission_error"
+    else:
+        category = "unclassified"
+    stage = capture.get("stage", "execution")
+    receipt = {"category":category,"stage":stage if stage in ("execution","persistence") else "execution"}
+    collector = capture.get("collector")
+    if collector is not None:
+        receipt["execution_telemetry"] = collector.snapshot(
+            status="cancelled" if category=="cancelled" else "failed")
+    return receipt
+
+
+async def _save_failure_evidence(owner, request_id, exc, capture):
+    if not _failure_evidence_ready:
+        return
+    # Separate best-effort write after the authority-bearing uncertainty marker.
+    # Never change a completed request or clear an uncertain reservation.
+    try:
+        async with asyncio.timeout(2):
+            receipt = _failure_snapshot(exc, capture)
+            async with _conversation_db() as db:
+                await db.execute("""UPDATE dz_first_party_chat_requests
+                    SET failure_evidence=$3::jsonb
+                    WHERE owner_id=$1 AND request_id=$2 AND status='uncertain'
+                    AND failure_evidence IS NULL""", owner, request_id, json.dumps(receipt))
+    except Exception:
+        pass
+
 
 async def prepare_execution_progress():
-    global _progress_ready
+    global _progress_ready, _failure_evidence_ready
     _progress_ready = False
+    _failure_evidence_ready = False
     if os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") != "1":
         return
     try:
@@ -696,6 +744,16 @@ async def prepare_execution_progress():
         _progress_ready = True
     except Exception:
         # Ordinary chat remains available. Clients can see replay unavailable.
+        pass
+    # Diagnostic schema is independent of progress replay and admission.
+    try:
+        async with asyncio.timeout(5):
+            async with _conversation_db() as db:
+                async with db.transaction():
+                    await db.execute("SET LOCAL lock_timeout = '2s'")
+                    await db.execute("ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS failure_evidence jsonb")
+        _failure_evidence_ready = True
+    except Exception:
         pass
     # Scheduling metadata is independent of replay readiness. Never bootstrap
     # a missing scheduler table or modify its authority/dispatch state.
@@ -1127,6 +1185,8 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
     # The reservation is committed before execution. A process loss between
     # external side effects and result persistence remains uncertain, never
     # automatically replayed. This is not an exactly-once tool guarantee.
+    capture = {"stage":"execution","collector":None}
+    capture_token = _failure_capture.set(capture)
     try:
         # Preserve the ledger fingerprint of the exact submitted request.
         # Model discovery is independent of dispatch consent.
@@ -1134,6 +1194,7 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
             result = await _execute_chat(payload, request, user, conversation_id, emit, authority=authority)
         else:
             result = await (_execute_chat(payload, request, user, conversation_id, emit) if emit is not None else _execute_chat(payload, request, user, conversation_id))
+        capture["stage"] = "persistence"
         result["request_id"] = str(request_id)
         if isinstance(progress, ExecutionProgress):
             await progress.stop()
@@ -1156,7 +1217,7 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
                        WHERE owner_id=$1 AND request_id=$2 AND status='accepted'""",
                     user, request_id, json.dumps(result))
         return result
-    except BaseException:
+    except BaseException as exc:
         if isinstance(progress, ExecutionProgress) and progress.active:
             await progress.stop()
         # Best-effort uncertainty marker; if storage is unavailable the durable
@@ -1169,7 +1230,10 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
                     user, request_id)
         except Exception:
             pass
+        await _save_failure_evidence(user, request_id, exc, capture)
         raise
+    finally:
+        _failure_capture.reset(capture_token)
 
 
 async def _stream_agent(agent, inputs, config, emit):
@@ -1498,6 +1562,9 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             from .adaptive_routing import routed_model
             from .run_telemetry import RunTelemetry
             run_telemetry=RunTelemetry()
+            capture = _failure_capture.get()
+            if capture is not None:
+                capture["collector"] = run_telemetry
             workflow_tools=[]
             from . import native_workflows as native
             from .execution_contract import explicit_cron_intent, explicit_cron_grant, explicit_library_event_intent
