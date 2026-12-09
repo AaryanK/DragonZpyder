@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-12-09 — GitHub App read-only MCP pilot
+
+- `api/agent_platform/mcp_connections.py`: Add opt-in pinned GitHub App provider, using existing user OAuth, owner-bound credentials and exact read allowlist; empty OAuth scopes are intentional for GitHub App tokens. No write or scheduled grants. Flag remains off by default.
+- `api/tests/test_mcp_connections.py`: Verify disabled registry, missing secret failure, empty-scope encrypted credential handling, owner separation and write denial. CI and real user OAuth exchange pending.
+
+No production activation, schema changes or new services. GitHub App write permissions require separately reviewed permission-aware authorization, not synthetic OAuth scopes.
+
+
 ## 2026-12-06 — Live administrator-scoped API reference
 
 - `api/api_reference.py`: Generate a read-only reference from the registered FastAPI operations, including hidden routes, with an explicit gateway inventory, scoped authentication notes and a self-contained browser viewer.
