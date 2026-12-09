@@ -1,4 +1,4 @@
-name: Isolated Microsoft Learn MCP qualification
+name: Isolated public MCP qualification
 on:
   push:
     branches: [test/microsoft-learn-mcp-qualification]
@@ -8,6 +8,10 @@ jobs:
   probe:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        provider: [microsoft_learn, cloudflare_docs, huggingface]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -15,44 +19,51 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Install existing broker dependencies
-        run: python -m pip install 'langchain-mcp-adapters>=0.3,<0.4' 'jsonschema>=4.22,<5'
-      - name: Qualify exact public read through the existing broker
+      - name: Install qualified broker dependencies
+        run: python -m pip install 'langchain-mcp-adapters==0.3.2' 'mcp==1.30.0' 'jsonschema>=4.22,<5'
+      - name: Qualify provider through existing broker
         working-directory: api
+        env:
+          PROBE_PROVIDER: ${{ matrix.provider }}
         run: |
           python - <<'PY'
-          import asyncio, json
-          from importlib.metadata import version
+          import asyncio, json, os
+          from urllib.parse import urlsplit
           from agent_platform.mcp_broker import McpGrant, CatalogGrant, McpRunCatalog
+          from importlib.metadata import version
+          cases = {
+              "microsoft_learn": ("https://learn.microsoft.com/api/mcp", "microsoft_docs_search", {"query":"Azure Blob Storage overview"}, "learn.microsoft.com", "Microsoft documentation"),
+              "cloudflare_docs": ("https://docs.mcp.cloudflare.com/mcp", "search_cloudflare_documentation", {"query":"Cloudflare Workers overview"}, "workers", "Cloudflare documentation"),
+              "huggingface": ("https://huggingface.co/mcp", "hub_repo_search", {"query":"bert-base-uncased", "repo_types":["model"], "limit":3}, "bert-base-uncased", "Hugging Face model repositories"),
+          }
           async def main():
-              ids = frozenset({"microsoft_docs_search", "microsoft_docs_fetch", "microsoft_code_sample_search"})
-              grant = McpGrant("microsoft_learn", "https://learn.microsoft.com/api/mcp",
-                               frozenset({"learn.microsoft.com"}), {}, ids)
-              catalog = McpRunCatalog([CatalogGrant(grant, ids, "Microsoft Learn documentation")])
-              print("Adapter version:", version("langchain-mcp-adapters"), "SDK:", version("mcp"))
-              print("Catalog candidates:", catalog.search("Microsoft Learn documentation"))
-              schemas = {}
-              for name in sorted(ids):
-                  schema = await catalog.describe("microsoft_learn", name)
-                  schemas[name] = schema
-                  print("DISCOVERED", name, schema["schema_sha256"])
-              target = "microsoft_docs_search"
+              p=os.environ["PROBE_PROVIDER"]
+              url, name, args, expected, description=cases[p]
+              ids=frozenset({name})
+              grant=McpGrant(p,url,frozenset({urlsplit(url).hostname}),{},ids)
+              catalog=McpRunCatalog([CatalogGrant(grant,ids,description)])
+              print("VERSIONS",version("langchain-mcp-adapters"),version("mcp"))
+              assert any(x["tool_name"]==name for x in catalog.search(description))
+              schema=await catalog.describe(p,name)
+              print("DISCOVERED",name,json.dumps(schema["input_schema"],sort_keys=True))
               try:
-                  await catalog.invoke("microsoft_learn", target, {"query": "Azure Blob Storage"}, "0"*64)
-              except ValueError:
-                  print("PASS schema drift rejected")
-              else:
-                  raise AssertionError("incorrect schema was accepted")
-              outcome = await catalog.invoke("microsoft_learn", target, {"query": "Azure Blob Storage overview"}, schemas[target]["schema_sha256"])
-              assert outcome["receipt"]["status"] == "completed"
-              assert outcome["receipt"]["capability_id"] == target
-              assert "learn.microsoft.com" in json.dumps(outcome["result"]).lower()
-              print("PASS live read", json.dumps(outcome["receipt"], sort_keys=True))
-              try:
-                  await catalog.describe("microsoft_learn", "unapproved_tool")
+                  await catalog.describe(p,"unapproved_tool")
               except PermissionError:
-                  print("PASS unapproved tool rejected")
+                  print("PASS unapproved capability rejected")
               else:
-                  raise AssertionError("unapproved capability was accepted")
-          asyncio.run(asyncio.wait_for(main(), timeout=150))
+                  raise AssertionError("unapproved capability")
+              try:
+                  await catalog.invoke(p,name,args,"0"*64)
+              except ValueError:
+                  print("PASS schema mismatch rejected")
+              else:
+                  raise AssertionError("schema mismatch accepted")
+              outcome=await catalog.invoke(p,name,args,schema["schema_sha256"])
+              assert outcome["receipt"]["status"]=="completed"
+              assert outcome["receipt"]["capability_id"]==name
+              result=json.dumps(outcome["result"]).lower()
+              assert expected.lower() in result, "expected public result not observed"
+              print("PASS LIVE READ",json.dumps(outcome["receipt"],sort_keys=True))
+              print("RESULT_CHECK",expected,"bytes",len(result),"truncated",outcome["result_truncated"])
+          asyncio.run(asyncio.wait_for(main(),timeout=150))
           PY
