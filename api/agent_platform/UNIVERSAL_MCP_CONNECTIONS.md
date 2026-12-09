@@ -1,5 +1,10 @@
 # Universal MCP Connection Manager (review-gated)
 
+## GitHub App read pilot (2026-12-09)
+
+The opt-in `DRAGONZPYDER_GITHUB_APP_MCP_ENABLED=1` registry entry consumes `DZ_GITHUB_APP_CLIENT_ID` and `DZ_GITHUB_APP_CLIENT_SECRET` from API-only configuration. It pins `https://api.githubcopilot.com/mcp` and `https://github.com/login/oauth`, with pre-registered confidential client and PKCE through the existing connection manager. Do not duplicate the provider in the JSON manifest. No OAuth scopes are requested: GitHub App permissions are enforced by GitHub, and no generic write or scheduled grant is issued. Only `get_file_contents` and `issue_read` are initially reviewed. Start OAuth from an authenticated Zpydy session; a GitHub-initiated installation callback without matching state is not authorization. All existing global gates remain required. No production activation until dedicated credential database migrations, independent outbound egress verification and actual user-token exchange, refresh, revocation, repository isolation and chat invocation pass. For writes, qualify GitHub App permission-aware policy before enabling approval tools; never invent scopes.
+
+
 This is an additive connection layer for api/agent_platform/mcp_broker.py.
 The broker continues using langchain-mcp-adapters (the upstream SDK); OAuth
 exchanges use Authlib. There is no second MCP protocol stack or agent runtime.
