@@ -1,5 +1,15 @@
 # Codebase change records
 
+## 2026-12-09 — Operator-only uncertain-request diagnostic receipts
+
+- `api/agent_platform/first_party_chat.py`: Bind a private per-admitted-request failure context to the existing callback collector. After the original uncertainty marker, best-effort persist a fixed category and execution/persistence stage with the bounded callback snapshot, only for the exact owner/request still uncertain and only once. The optional column is prepared independently of progress replay. Original exceptions, authority, cancellation and duplicate-execution fences are preserved; no raw error text, user content or public response changes. Diagnostic writes have a two-second deadline and do not modify the authoritative ledger timestamp.
+- `api/agent_platform/migrations/20261125_first_party_request_ledger.sql`: Add the nullable, idempotent diagnostic metadata column; no change to request state, response check or retry identity.
+- `api/admin_evidence.py`: Independently project whitelisted failure categories and callback receipt/event fields under unique request correlation, plus 30-day failure category groups and coverage in incident candidates. Missing optional schema, hard process loss and failed writes remain unobserved, not successes. No raw diagnostic JSON is returned.
+- `api/tests/test_first_party_request_ledger.py`: Verify that interrupted requests retain a private bounded receipt, preserve the uncertain no-replay fence and original exception, and do not expose diagnostics in user status. Simulate diagnostic write failure.
+- `api/tests/test_admin_evidence.py`: Exercise failure categories, receipt/event projection and coverage on isolated temporary PostgreSQL tables.
+
+The previous operational evidence revision passed API, Web, general and documentation CI. This increment requires fresh CI and production migration/readback validation. Failed workflow phase receipts and process-loss diagnostics remain gaps. No production changes have been made.
+
 ## 2026-12-09 — Callback receipts, workflow operations and product evidence
 
 - `api/agent_platform/run_telemetry.py`: Retain up to 256 privacy-minimal per-call observations in the existing callback receipt; record relative start, elapsed duration, outcome and reviewed tool family. Count observations omitted by the active and retained caps. No raw arguments, tool names derived from accounts, output, exception text or extra persistence.
