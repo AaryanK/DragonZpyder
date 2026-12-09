@@ -231,7 +231,8 @@ async def direct_graph_status(payload: OperlyPersonalRun) -> dict | None:
     try:
         available = graph_tools(user_id=payload.user_id,
                                 session_id=payload.session_id,
-                                conversation_id=payload.conversation_id)
+                                conversation_id=payload.conversation_id,
+                                history_only=True)
         status_tool = next(t for t in available if t.name == "graph_status")
         result = await asyncio.wait_for(
             status_tool.ainvoke({"goal_id": goal_id}), timeout=25,

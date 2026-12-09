@@ -127,7 +127,7 @@ Source reading (opt-in): `web_research.py` creates a fresh search/fetch grant fo
 | [`staging_smokes.py`](staging_smokes.py) | Navigation hint: staging smokes; source behavior not independently reviewed. | Indexed |
 | [`synthetic_business_cron.py`](synthetic_business_cron.py) | Navigation hint: synthetic business cron; source behavior not independently reviewed. | Indexed |
 | [`web_research.py`](web_research.py) | Bounded provider-specific search, query/excerpt normalization and source URL safety; external text untrusted. | Reviewed |
-| [`worker.py`](worker.py) | Hatchet worker startup and conditional workflow registration; registration alone does not schedule work. | Reviewed |
+| [`worker.py`](worker.py) | Hatchet worker startup and conditional native workflow registration; legacy Personal wake, graph and controller registrations retired in this review branch. | Reviewed |
 | [`workspace_bridge.py`](workspace_bridge.py) | Signed Operly workspace delegation bridge; scoped MCP bearer excluded from model context. | Reviewed |
 
 Reviewed entries are source-inspected summaries; indexed entries are navigation only. Neither proves deployment.
@@ -160,7 +160,7 @@ Reviewed entries are source-inspected summaries; indexed entries are navigation 
 - [runtime.py](runtime.py): Use bounded exact-turn recovery, shared routing and execution telemetry for internal harness runs.
 - [tool_outcomes.py](tool_outcomes.py): Classify observed native and external tool messages, distinguish unknown effects from successful results.
 - [tool_relevance.py](tool_relevance.py): Rank authorized metadata conservatively and abstain on ambiguous matching.
-- [worker.py](worker.py): Register gated native durable workflow Hatchet controller alongside existing jobs.
+- [worker.py](worker.py): Register native durable workflow, cron/event, maintenance and retained operator tasks; legacy Personal wake, graph and controller registrations removed.
 - [workspace_bridge.py](workspace_bridge.py): Recover exact Workspace turn evidence on bounded failures and use the configured model without changing tenant scope.
 
 ### P0 gateway termination handling

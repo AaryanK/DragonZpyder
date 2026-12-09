@@ -1,5 +1,20 @@
 # Codebase change records
 
+## 2026-12-09 — Retire legacy workflow worker registrations (draft)
+
+- `api/agent_platform/worker.py`: Remove Personal MCP wake, execution graph and goal controller registrations; stale flags cannot restore them. Preserve native workflow, cron/event, maintenance and retained operator tasks.
+- `api/agent_platform/personal_bridge.py`: Bind direct historical graph status using history-only tools.
+- `api/tests/test_personal_mcp_bridge.py`: Verify direct status binds history-only tools with unchanged server-owned scope.
+- `api/tests/test_agent_stack_integration.py`: Offline regression test confirms stale legacy flags do not register tasks and canonical native dispatch remains.
+- `api/agent_platform/CODE_MAP.md`: Update worker ownership.
+- `docs/codebase/FILE_INDEX.md`: Update worker description.
+- `docs/codebase/IMPLEMENTATION.md`: Record operator-reported scheduler inventory and staged retirement boundary.
+- `api/agent_platform/PERSONAL_GOALS.md`: Mark legacy worker retirement.
+- `api/agent_platform/GOAL_CONTROLLER.md`: Mark legacy worker retirement.
+
+No production deployment, environment mutation, scheduler cancellation or database state change. Legacy implementation files remain temporarily for offline regressions/rollback review; web monitor untouched. Reverify queue/schedule inventory immediately before coordinated rollout.
+
+
 ## 2026-12-09 — Prepare legacy workflow drain (draft)
 
 - `api/agent_platform/personal_bridge.py`: Bind legacy goal and graph tools in history-only mode; preserve signed authority, status and cancellation; no new legacy scheduling exposed to the product agent.
