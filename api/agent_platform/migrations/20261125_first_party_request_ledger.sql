@@ -22,3 +22,6 @@ ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS cancel_request
 
 -- Optional public execution projection. No model text, arguments or private tool payloads.
 ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS progress_events jsonb NOT NULL DEFAULT '[]'::jsonb;
+
+-- Optional operator-only diagnostic metadata for uncertain requests; never used for replay.
+ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS failure_evidence jsonb;
