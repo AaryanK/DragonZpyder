@@ -327,6 +327,48 @@ WHERE (status='uncertain' AND created_at>=now()-interval '30 days')
 ORDER BY updated_at DESC,request_id LIMIT 101
 """
 
+# Keep optional diagnostic schema independent of the core request projections.
+FAILED_CHAT = """
+SELECT request_id,
+       CASE WHEN failure_evidence->>'category' IN ('cancelled','timeout','http_client_error',
+            'http_server_error','http_other','database_error','permission_error','unclassified')
+            THEN failure_evidence->>'category' END AS failure_category,
+       CASE WHEN failure_evidence->>'stage' IN ('execution','persistence')
+            THEN failure_evidence->>'stage' END AS failure_stage,
+       updated_at AS ledger_updated_at
+FROM dz_first_party_chat_requests WHERE request_id=$1 AND status='uncertain'
+AND (SELECT count(*) FROM dz_first_party_chat_requests WHERE request_id=$1)=1
+AND jsonb_typeof(failure_evidence)='object' LIMIT 21
+"""
+FAILURE_RECEIPTS = """
+WITH receipts AS (
+    SELECT 'uncertain_chat'::text AS source,NULL::uuid AS goal_id,NULL::integer AS phase,
+           updated_at AS recorded_at,failure_evidence->'execution_telemetry' AS telemetry
+    FROM dz_first_party_chat_requests WHERE request_id=$1 AND status='uncertain'
+    AND (SELECT count(*) FROM dz_first_party_chat_requests WHERE request_id=$1)=1
+    AND jsonb_typeof(failure_evidence->'execution_telemetry')='object'
+)
+"""
+FAILED_CALLBACK_RECEIPTS = FAILURE_RECEIPTS + CALLBACK_RECEIPTS.removeprefix(RECEIPTS)
+FAILED_CALLBACK_EVENTS = FAILURE_RECEIPTS + CALLBACK_EVENTS.removeprefix(RECEIPTS)
+FAILURE_COVERAGE = """
+SELECT count(*) AS uncertain_requests,
+       count(*) FILTER (WHERE jsonb_typeof(failure_evidence)='object') AS with_failure_evidence,
+       count(*) FILTER (WHERE jsonb_typeof(failure_evidence->'execution_telemetry')='object') AS with_callbacks
+FROM dz_first_party_chat_requests WHERE status='uncertain'
+AND created_at>=now()-interval '30 days'
+"""
+FAILURE_GROUPS = """
+SELECT CASE WHEN failure_evidence->>'category' IN ('cancelled','timeout','http_client_error',
+           'http_server_error','http_other','database_error','permission_error','unclassified')
+           THEN failure_evidence->>'category' ELSE 'not_recorded' END AS category,
+       CASE WHEN failure_evidence->>'stage' IN ('execution','persistence')
+           THEN failure_evidence->>'stage' ELSE 'not_recorded' END AS stage,
+       count(*) AS uncertain_requests,min(created_at) AS first_seen,max(created_at) AS last_seen
+FROM dz_first_party_chat_requests WHERE status='uncertain'
+AND created_at>=now()-interval '30 days' GROUP BY 1,2 ORDER BY 3 DESC,1,2 LIMIT 101
+"""
+
 
 def _safe(rows, limit):
     def value(v):
@@ -404,12 +446,16 @@ async def evidence(ledger, view, request_id=None):
         requests = await _read(_conversation_db, REQUEST, request_id, limit=20)
         result["sources"]["requests"] = requests
         if requests["state"] == "available" and len(requests["rows"]) == 1:
-            names = ("workflows", "tool_events", "callback_receipts", "callback_events")
+            names = ("workflows", "tool_events", "callback_receipts", "callback_events",
+                     "failure_diagnostic", "failed_callback_receipts", "failed_callback_events")
             reports = await asyncio.gather(
                 _read(_conversation_db, WORKFLOWS, request_id),
                 _read(_conversation_db, TOOL_EVENTS, request_id, limit=512),
                 _read(_conversation_db, CALLBACK_RECEIPTS, request_id),
-                _read(_conversation_db, CALLBACK_EVENTS, request_id, limit=512))
+                _read(_conversation_db, CALLBACK_EVENTS, request_id, limit=512),
+                _read(_conversation_db, FAILED_CHAT, request_id, limit=20),
+                _read(_conversation_db, FAILED_CALLBACK_RECEIPTS, request_id),
+                _read(_conversation_db, FAILED_CALLBACK_EVENTS, request_id, limit=512))
             result["sources"].update(zip(names, reports))
             try:
                 key = await _origin_key(_conversation_db, request_id)
@@ -454,12 +500,15 @@ async def evidence(ledger, view, request_id=None):
                           "D1/D7/D30 measure requests on the exact return day, only fully elapsed eligible days. "
                           "Reported task completion is not objective verification; absent dates are not inferred as zero.")
     elif view == "incidents":
-        attention, failures = await asyncio.gather(_read(_conversation_db, REQUEST_ATTENTION),
-                                                   _read(usage_db, FAILURES))
-        result["sources"] = {"requests_needing_attention": attention, "inference_failure_groups": failures}
+        attention, failures, failure_coverage, failure_groups = await asyncio.gather(
+            _read(_conversation_db, REQUEST_ATTENTION), _read(usage_db, FAILURES),
+            _read(_conversation_db, FAILURE_COVERAGE, limit=1), _read(_conversation_db, FAILURE_GROUPS))
+        result["sources"] = {"requests_needing_attention": attention, "inference_failure_groups": failures,
+                             "uncertain_request_diagnostic_coverage": failure_coverage,
+                             "uncertain_request_failure_groups": failure_groups}
         result["note"] = ("Recorded request uncertainty, reported incomplete/failed/cancelled tasks and accepted "
                           "requests last updated over 20 minutes ago. The latter can be legitimate long-running tasks. "
-                          "Not exhaustive incidents, stack traces or proof of user-visible failure.")
+                          "Failure categories are best-effort observations, not evidence of absent external effects. Not exhaustive incidents or proof of user-visible failure.")
     elif view == "coverage":
         coverage, failures = await asyncio.gather(_read(usage_db, COVERAGE, limit=1),
                                                   _read(usage_db, FAILURES))
