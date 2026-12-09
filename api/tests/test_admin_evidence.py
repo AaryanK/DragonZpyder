@@ -130,3 +130,108 @@ def test_real_postgres_tool_projection():
         finally:
             await db.close()
     asyncio.run(scenario())
+
+
+def test_callback_per_call_timing_is_bounded_and_private():
+    from agent_platform.run_telemetry import RunTelemetry
+    from langchain_core.messages import ToolMessage
+    ticks=iter(range(0,10000000000,1000000))
+    t=RunTelemetry(clock=lambda:next(ticks))
+    for i in range(257):
+        t.on_tool_start({"name":"mcp_read_private_account"},"secret arguments",run_id=str(i))
+        t.on_tool_end(ToolMessage(name="mcp_read_private_account",tool_call_id=str(i),
+                                 content="private payload"),run_id=str(i))
+    r=t.snapshot(status="completed")
+    assert r["tool_started"]==257 and len(r["call_observations"])==256
+    assert r["call_observations_omitted"]==1
+    assert r["call_observations"][0]["family"]=="mcp_capability"
+    assert r["call_observations"][0]["duration_ms"]==1
+    assert "private" not in str(r) and "secret" not in str(r)
+    t.on_tool_start({"name":"web_search"},"",run_id="pending")
+    assert t.snapshot(status="incomplete")["unfinished_callbacks"]==1
+
+
+def test_real_postgres_operational_projections():
+    import json
+    import os
+    import asyncpg
+    import pytest
+    from admin_evidence import (CALLBACK_RECEIPTS, CALLBACK_EVENTS, WORKFLOW_INVENTORY,
+        WORKFLOW_RECENT, CRON_INVENTORY, CRON_RECENT, EVENT_OUTBOX, PRODUCT_ACTIVITY,
+        PRODUCT_DAILY, PRODUCT_RETENTION, REQUEST_ATTENTION, WORKFLOWS)
+    dsn=os.getenv("DRAGONZPYDER_BUDGET_TEST_DSN")
+    if not dsn:
+        pytest.skip("Requires disposable CI PostgreSQL")
+    async def scenario():
+        db=await asyncpg.connect(dsn)
+        rid,cid,gid,cronid=uuid4(),uuid4(),uuid4(),uuid4()
+        try:
+            await db.execute("""CREATE TEMP TABLE dz_first_party_chat_requests
+              (owner_id text, request_id uuid, conversation_id uuid, status text, response jsonb,
+               cancel_requested bool DEFAULT false, created_at timestamptz DEFAULT now(),
+               updated_at timestamptz DEFAULT now(), progress_events jsonb DEFAULT '[]');
+              CREATE TEMP TABLE dz_native_workflows
+              (goal_id uuid, owner_id text, request_id uuid, conversation_id uuid, state text,
+               next_sequence int DEFAULT 0, cancel_requested bool DEFAULT false,
+               created_at timestamptz DEFAULT now(),updated_at timestamptz DEFAULT now(),
+               scheduled_wake_at timestamptz,capacity_wait_since timestamptz,
+               capacity_retry_at timestamptz,failure_report jsonb,blocked_reason text);
+              CREATE TEMP TABLE dz_native_workflow_phases
+              (goal_id uuid,sequence int,report jsonb,created_at timestamptz DEFAULT now());
+              CREATE TEMP TABLE dz_native_crons
+              (id uuid,state text,expires_at timestamptz,claimed_runs int,max_runs int,
+               created_at timestamptz DEFAULT now());
+              CREATE TEMP TABLE dz_native_cron_runs
+              (cron_id uuid,run_id uuid,state text,goal_id uuid,created_at timestamptz DEFAULT now());
+              CREATE TEMP TABLE dz_event_outbox
+              (event_type text,created_at timestamptz DEFAULT now(),sent_at timestamptz,
+               retry_at timestamptz,attempts int);""")
+            telemetry={"status":"completed","elapsed_ms":12.5,"model_started":1,"tool_started":1,
+              "tool_failed":0,"unfinished_callbacks":0,"callback_observation_complete":True,
+              "call_observations_omitted":0,"call_observations":[{"sequence":1,"kind":"tool",
+              "family":"secret_dynamic_account","outcome":"returned","started_offset_ms":1.2,
+              "duration_ms":3.4,"arguments":"private"}]}
+            response=json.dumps({"status":"completed","execution_telemetry":telemetry,"message":"private"})
+            await db.execute("""INSERT INTO dz_first_party_chat_requests
+                (owner_id,request_id,conversation_id,status,response,created_at)
+                VALUES ('owner',$1,$2,'completed',$3::jsonb,now()-interval '9 days')""",rid,cid,response)
+            await db.execute("""INSERT INTO dz_first_party_chat_requests
+                (owner_id,request_id,conversation_id,status,created_at,updated_at)
+                VALUES ('owner',$1,$2,'accepted',now()-interval '8 days',now()-interval '8 days')""",uuid4(),cid)
+            await db.execute("""INSERT INTO dz_first_party_chat_requests
+                (owner_id,request_id,conversation_id,status,created_at)
+                VALUES ('owner',$1,$2,'uncertain',now()-interval '2 days')""",uuid4(),cid)
+            await db.execute("""INSERT INTO dz_native_workflows
+                (goal_id,owner_id,request_id,conversation_id,state,updated_at,failure_report)
+                VALUES ($1,'owner',$2,$3,'inflight',now()-interval '21 minutes','{"private":true}'),
+                       ($4,'other',$2,$3,'active',now(),null)""",gid,rid,cid,uuid4())
+            await db.execute("INSERT INTO dz_native_workflow_phases(goal_id,sequence,report) VALUES ($1,0,$2::jsonb)",gid,response)
+            await db.execute("INSERT INTO dz_native_crons(id,state,expires_at,claimed_runs,max_runs) VALUES ($1,'active',now()+interval '1 day',1,3)",cronid)
+            await db.execute("INSERT INTO dz_native_cron_runs(cron_id,run_id,state,goal_id) VALUES ($1,$2,'claimed',$3)",cronid,uuid4(),gid)
+            await db.execute("INSERT INTO dz_event_outbox(event_type,retry_at,attempts) VALUES ('workflow.failed',now()-interval '1 minute',2)")
+            receipts=await db.fetch(CALLBACK_RECEIPTS,rid)
+            assert len(receipts)==2 and all(r["elapsed_ms"]==12.5 for r in receipts)
+            observations=await db.fetch(CALLBACK_EVENTS,rid)
+            assert len(observations)==2 and all(r["family"]=="other" for r in observations)
+            assert "private" not in str(observations) and "secret" not in str(observations)
+            assert len(await db.fetch(WORKFLOWS,rid))==1
+            state={r["state"]:r for r in await db.fetch(WORKFLOW_INVENTORY)}
+            assert state["inflight"]["inflight_last_update_over_20m"]==1
+            assert len(await db.fetch(WORKFLOW_RECENT))==2
+            assert (await db.fetchrow(CRON_INVENTORY))["claimed_runs"]==1
+            assert len(await db.fetch(CRON_RECENT))==1
+            assert (await db.fetchrow(EVENT_OUTBOX))["pending_retry_due"]==1
+            activity=await db.fetchrow(PRODUCT_ACTIVITY)
+            assert activity["active_owners_30_calendar_days"]==1 and activity["requests_30_calendar_days"]==3
+            assert len(await db.fetch(PRODUCT_DAILY))==3
+            retention=await db.fetchrow(PRODUCT_RETENTION)
+            assert retention["d1_returned"]==1 and retention["d7_returned"]==1
+            assert retention["d30_eligible"]==0
+            assert len(await db.fetch(REQUEST_ATTENTION))==2
+            await db.execute("""INSERT INTO dz_first_party_chat_requests
+                (owner_id,request_id,conversation_id,status) VALUES ('other',$1,$2,'accepted')""",rid,cid)
+            assert not await db.fetch(CALLBACK_EVENTS,rid)
+            assert not await db.fetch(WORKFLOWS,rid)
+        finally:
+            await db.close()
+    asyncio.run(scenario())
