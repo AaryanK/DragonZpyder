@@ -159,7 +159,8 @@ def test_real_postgres_operational_projections():
     from admin_evidence import (CALLBACK_RECEIPTS, CALLBACK_EVENTS, WORKFLOW_INVENTORY,
         WORKFLOW_RECENT, CRON_INVENTORY, CRON_RECENT, EVENT_OUTBOX, PRODUCT_ACTIVITY,
         PRODUCT_DAILY, PRODUCT_RETENTION, REQUEST_ATTENTION, WORKFLOWS,
-        FAILED_CHAT, FAILED_CALLBACK_RECEIPTS, FAILED_CALLBACK_EVENTS, FAILURE_COVERAGE, FAILURE_GROUPS)
+        FAILED_CHAT, FAILED_CALLBACK_RECEIPTS, FAILED_CALLBACK_EVENTS, FAILURE_COVERAGE, FAILURE_GROUPS,
+        FAILED_WORKFLOW_CALLBACK_RECEIPTS, FAILED_WORKFLOW_CALLBACK_EVENTS, WORKFLOW_FAILURE_COVERAGE)
     dsn=os.getenv("DRAGONZPYDER_BUDGET_TEST_DSN")
     if not dsn:
         pytest.skip("Requires disposable CI PostgreSQL")
@@ -176,7 +177,7 @@ def test_real_postgres_operational_projections():
                next_sequence int DEFAULT 0, cancel_requested bool DEFAULT false,
                created_at timestamptz DEFAULT now(),updated_at timestamptz DEFAULT now(),
                scheduled_wake_at timestamptz,capacity_wait_since timestamptz,
-               capacity_retry_at timestamptz,failure_report jsonb,blocked_reason text);
+               capacity_retry_at timestamptz,failure_report jsonb,blocked_reason text,failure_evidence jsonb);
               CREATE TEMP TABLE dz_native_workflow_phases
               (goal_id uuid,sequence int,report jsonb,created_at timestamptz DEFAULT now());
               CREATE TEMP TABLE dz_native_crons
@@ -242,10 +243,157 @@ def test_real_postgres_operational_projections():
             assert "private" not in str(failed_events)
             assert (await db.fetchrow(FAILURE_COVERAGE))["with_failure_evidence"]==1
             assert (await db.fetchrow(FAILURE_GROUPS))["category"]=="timeout"
+            await db.execute("UPDATE dz_native_workflows SET state='uncertain',failure_evidence=$2::jsonb WHERE goal_id=$1",gid,
+                json.dumps({"phase":0,"state":"uncertain","recovery":False,"execution_telemetry":telemetry}))
+            assert len(await db.fetch(FAILED_WORKFLOW_CALLBACK_RECEIPTS,rid))==1
+            terminal_events=await db.fetch(FAILED_WORKFLOW_CALLBACK_EVENTS,rid)
+            assert len(terminal_events)==1 and terminal_events[0]["family"]=="other"
+            assert (await db.fetchrow(WORKFLOW_FAILURE_COVERAGE))["with_callbacks"]==1
             await db.execute("""INSERT INTO dz_first_party_chat_requests
                 (owner_id,request_id,conversation_id,status) VALUES ('other',$1,$2,'accepted')""",rid,cid)
             assert not await db.fetch(CALLBACK_EVENTS,rid)
+            assert not await db.fetch(FAILED_WORKFLOW_CALLBACK_EVENTS,rid)
             assert not await db.fetch(WORKFLOWS,rid)
+        finally:
+            await db.close()
+    asyncio.run(scenario())
+
+
+def test_workflow_failure_diagnostic_write_is_bounded_and_private():
+    import json
+    from agent_platform.native_workflows import _save_phase_failure_evidence
+    from agent_platform.run_telemetry import RunTelemetry
+    class DB:
+        def __init__(self):
+            self.calls=[]
+        async def execute(self,sql,*args):
+            self.calls.append((sql,args))
+    async def scenario():
+        db=DB()
+        collector=RunTelemetry()
+        collector.on_tool_start({"name":"mcp_read_secret_account"},"private",run_id="secret")
+        gid=uuid4()
+        await _save_phase_failure_evidence(db,goal_id=gid,owner="owner",sequence=2,
+                                          state="uncertain",collector=collector,recovering=False)
+        sql,args=db.calls[0]
+        assert "next_sequence=$3 AND state=$4" in sql and "failure_evidence IS NULL" in sql
+        assert "updated_at" not in sql and args[:4]==(gid,"owner",2,"uncertain")
+        receipt=json.loads(args[4])
+        assert receipt["phase"]==2 and receipt["execution_telemetry"]["unfinished_callbacks"]==1
+        assert "private" not in args[4] and "secret" not in args[4]
+        await _save_phase_failure_evidence(db,goal_id=gid,owner="owner",sequence=2,
+                                          state="uncertain",collector=collector,recovering=True)
+        assert "execution_telemetry" not in json.loads(db.calls[1][1][4])
+        class Broken:
+            async def execute(self,*args):
+                raise RuntimeError("private database error")
+        await _save_phase_failure_evidence(Broken(),goal_id=gid,owner="owner",sequence=2,
+                                          state="uncertain",collector=collector,recovering=False)
+    asyncio.run(scenario())
+
+
+def test_hatchet_read_projections_exclude_unreviewed_fields():
+    from types import SimpleNamespace as Obj
+    from admin_hatchet import project_workers, project_queues, project_tasks
+    now=datetime.now(timezone.utc)
+    worker=Obj(metadata=Obj(id=str(uuid4())),name="private tenant",
+               status=Obj(value="ACTIVE"),last_heartbeat_at=now,last_listener_established=now,
+               actions=["private action"],registered_workflows=["private workflow"],
+               slot_config={"default":Obj(limit=2,available=1),"private key":Obj(limit=6,available=5)},
+               webhook_url="private secret")
+    workers=project_workers(Obj(rows=[worker],pagination=Obj(next_page=2)))
+    assert workers["truncated"] and workers["rows"][0]["default_slots_available"]==1
+    assert workers["rows"][0]["durable_slot_limit"] is None
+    assert "private" not in str(workers)
+    assert project_workers(Obj(rows=None))["state"]=="unavailable"
+    queues=project_queues(Obj(queues={"private name":4,"other":3}))
+    assert queues["rows"][0]["queued_step_runs_total"]==7
+    assert "private" not in str(queues)
+    assert project_queues(Obj(queues={"private":None}))["rows"][0]["queued_step_runs_total"] is None
+    tasks=project_tasks([Obj(status=Obj(value="RUNNING"),count=2)],now,now)
+    assert next(x for x in tasks["rows"] if x["status"]=="running")["count"]==2
+    assert next(x for x in tasks["rows"] if x["status"]=="failed")["count"] is None
+    assert project_tasks([Obj(status=Obj(value="FAILED"),count=1)]*2,now,now)["state"]=="unavailable"
+
+
+def test_hatchet_monitor_coalesces_concurrent_reads():
+    from admin_hatchet import HatchetMonitor, report
+    calls=[]
+    def read(name):
+        calls.append(name)
+        return report([{"source":name}])
+    async def scenario():
+        monitor=HatchetMonitor(read=read)
+        a,b=await asyncio.gather(monitor.snapshot(),monitor.snapshot())
+        assert a==b and sorted(calls)==["queue","tasks","workers"]
+        assert await monitor.snapshot()==a
+        assert len(calls)==3
+    asyncio.run(scenario())
+
+
+def test_real_postgres_resource_and_cost_projections():
+    import os
+    import asyncpg
+    import pytest
+    from admin_evidence import (ARTIFACT_STORAGE, ARTIFACT_ADOPTION, COMPUTER_RESOURCES,
+        MEDIA_ADOPTION, VOICE_ADOPTION, VOICE_TURNS, BUDGET_RESERVATIONS, JOB_BUDGETS, PROVIDER_COSTS)
+    dsn=os.getenv("DRAGONZPYDER_BUDGET_TEST_DSN")
+    if not dsn:
+        pytest.skip("Requires disposable CI PostgreSQL")
+    async def scenario():
+        db=await asyncpg.connect(dsn)
+        try:
+            await db.execute("""CREATE TEMP TABLE dz_agent_artifacts
+                (direction text,storage_state text,owner_id text,byte_count int,object_key text,
+                 ciphertext bytea,created_at timestamptz DEFAULT now());
+              CREATE TEMP TABLE dz_computer_allocations
+                (state text,runtime_backend text,owner_id text,sandbox_id text,dispatch_started bool,
+                 warm_until timestamptz,held_usd numeric,created_at timestamptz DEFAULT now(),
+                 updated_at timestamptz DEFAULT now());
+              CREATE TEMP TABLE dz_agent_media_attempts
+                (kind text,state text,owner_id text,gateway_request_id text,created_at timestamptz DEFAULT now());
+              CREATE TEMP TABLE dz_native_voice_sessions
+                (transport text,state text,owner_id text,expires_at timestamptz,created_at timestamptz DEFAULT now());
+              CREATE TEMP TABLE dz_openrouter_voice_turns
+                (owner_id text,session_id uuid,created_at timestamptz DEFAULT now());
+              CREATE TEMP TABLE agent_budget_reservations
+                (status text,estimate_usd numeric,actual_usd numeric);
+              CREATE TEMP TABLE agent_job_budgets
+                (ceiling_usd numeric,reserved_usd numeric,settled_usd numeric);
+              CREATE TEMP TABLE model_usage_events
+                (app_id text,provider text,operation text,status text,provider_cost_usd numeric,
+                 occurred_at timestamptz DEFAULT now());""")
+            await db.execute("""INSERT INTO dz_agent_artifacts(direction,storage_state,owner_id,byte_count,object_key)
+                  VALUES ('generated','ready','owner',120,'private-key');
+              INSERT INTO dz_computer_allocations(state,runtime_backend,owner_id,sandbox_id,dispatch_started,held_usd)
+                  VALUES ('active','railway_vm','owner','private-sandbox',true,0.25),
+                         ('active','namespace:0123456789abcdef0123456789abcdef','owner','private-id',true,0.1);
+              INSERT INTO dz_agent_media_attempts(kind,state,owner_id,gateway_request_id)
+                  VALUES ('image','accepted','owner','private-reference');
+              INSERT INTO dz_native_voice_sessions(transport,state,owner_id,expires_at)
+                  VALUES ('openrouter','active','owner',now()+interval '1 hour');
+              INSERT INTO agent_budget_reservations VALUES ('settled',0.2,0.1),('reserved',0.3,NULL);
+              INSERT INTO agent_job_budgets VALUES (1.0,0.3,0.1);
+              INSERT INTO model_usage_events(app_id,provider,operation,status,provider_cost_usd)
+                  VALUES ('personal','openrouter','chat','ok',0.1),
+                         ('personal','openrouter','chat','failed',NULL);""")
+            await db.execute("INSERT INTO dz_openrouter_voice_turns(owner_id,session_id) VALUES ('owner',$1)",uuid4())
+            artifact=await db.fetchrow(ARTIFACT_STORAGE)
+            assert artifact["declared_content_bytes"]==120 and artifact["with_object_reference"]==1
+            assert "private" not in str(artifact)
+            assert (await db.fetchrow(ARTIFACT_ADOPTION))["owners"]==1
+            computers=await db.fetch(COMPUTER_RESOURCES)
+            assert {r["backend"] for r in computers}=={"namespace","railway_vm"}
+            assert "private" not in str(computers)
+            assert (await db.fetchrow(MEDIA_ADOPTION))["with_gateway_reference"]==1
+            assert (await db.fetchrow(VOICE_ADOPTION))["unexpired_session_records"]==1
+            assert (await db.fetchrow(VOICE_TURNS))["turn_records"]==1
+            reservations={r["status"]:r for r in await db.fetch(BUDGET_RESERVATIONS)}
+            assert reservations["reserved"]["recorded_actual_usd"] is None
+            assert float((await db.fetchrow(JOB_BUDGETS))["reserved_usd"])==0.3
+            costs=await db.fetchrow(PROVIDER_COSTS)
+            assert costs["calls"]==2 and costs["calls_with_cost"]==1
+            assert costs["non_ok_reported_cost_usd"] is None
         finally:
             await db.close()
     asyncio.run(scenario())
