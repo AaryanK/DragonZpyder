@@ -222,7 +222,7 @@ function EvidenceTable({title,report}) {
   if(!report)return null;
   const rows=Array.isArray(report.rows)?report.rows:[];
   const columns=Object.keys(rows[0]||{}).map(k=>[k,k.replaceAll("_"," ")]);
-  return <div><p className="data-note">{title}: {report.state} · {rows.length} returned records{report.truncated?" · truncated":""}</p>
+  return <div><p className="data-note">{title}: {report.state} · {rows.length} returned records{report.truncated?" · truncated":""}{report.observed_at?" · observed "+report.observed_at:""}</p>
     {report.state==="available"&&columns.length>0?<OpsTable title={title} rows={rows} columns={columns}/>:null}
     {report.state==="available"&&rows.length===0?<p>No matching persisted records.</p>:null}
   </div>;
@@ -243,7 +243,7 @@ function EvidencePanel(){
     return ()=>controller.abort();
   },[view,requestId,revision]);
   return <section><p className="data-note">Read-only persisted metadata. Source unavailability is not zero activity; results are bounded. No customer content or credentials.</p>
-    <div className="toolbar"><label>Evidence view <select value={view} onChange={e=>{setView(e.target.value);setError("");setBusy(false);setData(null)}}><option value="catalog">Database inventory</option><option value="recent">Recent requests</option><option value="request">Request explorer</option><option value="coverage">Inference coverage and failures</option><option value="tools">Observed tool performance</option><option value="workflows">Workflow and event operations</option><option value="product">Product engagement and retention</option><option value="incidents">Incident candidates</option></select></label><button disabled={busy||(view==="request"&&!requestId)} onClick={()=>setRevision(v=>v+1)}>Refresh</button></div>
+    <div className="toolbar"><label>Evidence view <select value={view} onChange={e=>{setView(e.target.value);setError("");setBusy(false);setData(null)}}><option value="catalog">Database inventory</option><option value="recent">Recent requests</option><option value="request">Request explorer</option><option value="coverage">Inference coverage and failures</option><option value="tools">Observed tool performance</option><option value="workflows">Workflow and event operations</option><option value="product">Product engagement and retention</option><option value="incidents">Incident candidates</option><option value="hatchet">Hatchet worker and queue health</option><option value="resources">Artifacts, computer, media and voice</option><option value="costs">Cost and budget ledgers</option></select></label><button disabled={busy||(view==="request"&&!requestId)} onClick={()=>setRevision(v=>v+1)}>Refresh</button></div>
     {view==="request"&&<form className="toolbar" onSubmit={e=>{e.preventDefault();setRequestId(input.trim());setRevision(v=>v+1)}}><label>Request UUID <input required value={input} onChange={e=>setInput(e.target.value)} maxLength={36}/></label><button disabled={busy}>Inspect</button></form>}
     {busy&&<p role="status">Loading persisted evidence…</p>}{error&&<p role="alert">{error}</p>}
     {data&&<><p className="data-note">Observed at {data.observed_at}</p>{data.note&&<p>{data.note}</p>}
