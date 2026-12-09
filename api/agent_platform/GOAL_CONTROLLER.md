@@ -1,5 +1,7 @@
 # Bounded Hatchet Personal Goal Controller (opt-in)
 
+> Worker retirement (2026-12-09 review branch): new legacy scheduling is not offered by the product bridge and the worker no longer registers Personal MCP wake, execution graph or goal controller tasks. Historical records and owner-scoped status/cancellation remain. Implementation/test removal and rollout reconciliation are separate; no existing state or live schedules are changed by this branch.
+
 This is a fail-closed **read-only Personal MCP** orchestration slice, not a general autonomous goal manager. The existing `dragonzpyder-personal-mcp-wake` Hatchet task, PostgreSQL `dz_personal_mcp_goals` and `dz_personal_mcp_receipts`, and Operly's live-session renewal remain authoritative.
 
 ## Execution contract

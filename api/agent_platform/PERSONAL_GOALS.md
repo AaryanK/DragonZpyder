@@ -1,5 +1,7 @@
 # Native Personal recurring goals — deployment/acceptance gate
 
+> Worker retirement (2026-12-09 review branch): new legacy scheduling is not offered by the product bridge and the worker no longer registers Personal MCP wake, execution graph or goal controller tasks. Historical records and owner-scoped status/cancellation remain. Implementation/test removal and rollout reconciliation are separate; no existing state or live schedules are changed by this branch.
+
 > Retirement preparation (2026-12-09 review branch): the signed Operly Personal product bridge offers status and cancellation only. New work must use native durable workflows under their own authorization. Existing worker tasks, historical storage and offline scheduler tests remain until the Hatchet inventory and uncertain records have been reconciled. No migration or cancellation is performed by this change.
 
 This implementation belongs to DragonZpyder. Operly remains the signed

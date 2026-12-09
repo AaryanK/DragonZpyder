@@ -145,7 +145,7 @@ Shared harness, runtime, capabilities, MCP, bridges, scheduling, budgets, memory
 | [`staging_smokes.py`](../../api/agent_platform/staging_smokes.py) | Navigation hint: staging smokes; source behavior not independently reviewed. | Indexed |
 | [`synthetic_business_cron.py`](../../api/agent_platform/synthetic_business_cron.py) | Navigation hint: synthetic business cron; source behavior not independently reviewed. | Indexed |
 | [`web_research.py`](../../api/agent_platform/web_research.py) | Bounded provider-specific search, query/excerpt normalization and source URL safety; external text untrusted. | Reviewed |
-| [`worker.py`](../../api/agent_platform/worker.py) | Hatchet worker startup and conditional workflow registration; registration alone does not schedule work. | Reviewed |
+| [`worker.py`](../../api/agent_platform/worker.py) | Hatchet worker startup and conditional native workflow registration; legacy Personal wake, graph and controller registrations retired in review branch. | Reviewed |
 | [`workspace_bridge.py`](../../api/agent_platform/workspace_bridge.py) | Signed Operly workspace delegation bridge; scoped MCP bearer excluded from model context. Recover exact-turn partial evidence on provider timeout. Align production supersteps. | Reviewed |
 
 ## api/agent_platform/benchmarks

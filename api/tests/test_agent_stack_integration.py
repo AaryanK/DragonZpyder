@@ -120,3 +120,46 @@ def test_shared_builder_propagates_specialists_and_authorized_capabilities(monke
     calls.clear()
     runtime.build_agent("supervisor","checkpoint",artifact_tools=marker)
     assert captured["artifact_tools"] is marker and all("parent_job_id" not in x for x in calls)
+
+def test_worker_ignores_stale_legacy_workflow_flags(monkeypatch):
+    """No live Hatchet, provider, database or external dispatch."""
+    from agent_platform import worker, native_workflows, hatchet_cron, hatchet_library_events
+
+    for flag in (
+        "AGENTS_ENABLED", "AGENT_WORKER_ALLOWED",
+        "PERSONAL_MCP_SCHEDULED_ENABLED", "EXECUTION_GRAPH_ENABLED",
+        "PERSONAL_GOAL_CONTROLLER_ENABLED", "NATIVE_DURABLE_WORKFLOWS_ENABLED",
+        "NATIVE_CRON_ENABLED",
+    ):
+        monkeypatch.setenv("DRAGONZPYDER_" + flag, "1")
+    for flag in ("WEB_MONITOR_ENABLED", "LOCAL_MONITOR_ENABLED",
+                 "NATIVE_CANARY_ENABLED", "OPERLY_WORKFLOW_DISPATCH_ENABLED"):
+        monkeypatch.setenv("DRAGONZPYDER_" + flag, "0")
+    monkeypatch.setenv("HATCHET_CLIENT_TOKEN", "offline-test")
+    observed = {}
+
+    class FakeWorker:
+        def start(self):
+            observed["started"] = True
+
+    class FakeHatchet:
+        def worker(self, name, *, slots, workflows):
+            observed.update(name=name, slots=slots, workflows=workflows)
+            return FakeWorker()
+
+    monkeypatch.setattr(worker, "Hatchet", FakeHatchet)
+    monkeypatch.setattr(worker, "make_ping_task", lambda h: "ping")
+    monkeypatch.setattr(worker, "make_agent_task", lambda h: "agent")
+    monkeypatch.setattr(native_workflows, "_worker_endpoint", lambda: "offline")
+    monkeypatch.setattr(native_workflows, "make_native_workflow_task", lambda h: "native")
+    monkeypatch.setattr(native_workflows, "make_sandbox_maintenance_task", lambda h: "maintenance")
+    monkeypatch.setattr(hatchet_cron, "make_cron_task", lambda h: "cron")
+    monkeypatch.setattr(hatchet_library_events, "enabled_flag", lambda: True)
+    monkeypatch.setattr(hatchet_library_events, "make_event_task", lambda h: "event")
+
+    worker.main()
+    assert observed == {
+        "name": "dragonzpyder-agent-worker", "slots": 2,
+        "workflows": ["ping", "agent", "native", "maintenance", "cron", "event"],
+        "started": True,
+    }
