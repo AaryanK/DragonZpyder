@@ -397,6 +397,76 @@ AND (updated_at>=now()-interval '30 days' OR state='uncertain')
 GROUP BY state ORDER BY state LIMIT 101
 """
 
+# Resource ledgers are not invoice records. Never add reservations to actual
+# provider usage or assume a declared artifact size equals backend bytes.
+ARTIFACT_STORAGE = """
+SELECT direction,storage_state,count(*) AS artifact_records,
+       count(DISTINCT owner_id) AS owners,
+       sum(byte_count)::bigint AS declared_content_bytes,
+       count(*) FILTER (WHERE object_key IS NOT NULL) AS with_object_reference,
+       count(*) FILTER (WHERE ciphertext IS NOT NULL) AS with_inline_ciphertext
+FROM dz_agent_artifacts GROUP BY direction,storage_state ORDER BY 1,2 LIMIT 101
+"""
+ARTIFACT_ADOPTION = """
+SELECT direction,count(*) AS artifact_records,count(DISTINCT owner_id) AS owners,
+       sum(byte_count)::bigint AS declared_content_bytes
+FROM dz_agent_artifacts WHERE created_at>=now()-interval '30 days'
+GROUP BY direction ORDER BY 1 LIMIT 101
+"""
+COMPUTER_RESOURCES = """
+SELECT state,CASE WHEN runtime_backend IN ('railway','e2b','daytona')
+                 THEN runtime_backend WHEN runtime_backend IS NULL THEN NULL ELSE 'other' END AS backend,
+       count(*) AS allocation_records,count(DISTINCT owner_id) AS owners,
+       count(*) FILTER (WHERE sandbox_id IS NOT NULL) AS with_sandbox_reference,
+       count(*) FILTER (WHERE dispatch_started) AS dispatch_started,
+       count(*) FILTER (WHERE warm_until>now()) AS warm_until_future,
+       sum(held_usd)::text AS recorded_held_usd,
+       min(created_at) AS oldest_record,max(updated_at) AS latest_update
+FROM dz_computer_allocations
+WHERE created_at>=now()-interval '30 days' OR state<>'destroyed'
+GROUP BY 1,2 ORDER BY 1,2 LIMIT 101
+"""
+MEDIA_ADOPTION = """
+SELECT kind,state,count(*) AS attempts,count(DISTINCT owner_id) AS owners,
+       count(*) FILTER (WHERE gateway_request_id IS NOT NULL) AS with_gateway_reference
+FROM dz_agent_media_attempts WHERE created_at>=now()-interval '30 days'
+GROUP BY kind,state ORDER BY kind,state LIMIT 101
+"""
+VOICE_ADOPTION = """
+SELECT CASE WHEN transport IN ('livekit','openrouter') THEN transport
+            WHEN transport IS NULL THEN NULL ELSE 'other' END AS transport,
+       state,count(*) AS session_records,count(DISTINCT owner_id) AS owners,
+       count(*) FILTER (WHERE expires_at>now()) AS unexpired_session_records
+FROM dz_native_voice_sessions WHERE created_at>=now()-interval '30 days' OR expires_at>now()
+GROUP BY 1,2 ORDER BY 1,2 LIMIT 101
+"""
+VOICE_TURNS = """
+SELECT count(*) AS turn_records,count(DISTINCT owner_id) AS owners,
+       count(DISTINCT session_id) AS sessions
+FROM dz_openrouter_voice_turns WHERE created_at>=now()-interval '30 days'
+"""
+BUDGET_RESERVATIONS = """
+SELECT status,count(*) AS reservation_records,
+       sum(estimate_usd)::text AS estimated_usd,
+       count(actual_usd) AS with_actual_amount,
+       sum(actual_usd)::text AS recorded_actual_usd
+FROM agent_budget_reservations GROUP BY status ORDER BY status LIMIT 101
+"""
+JOB_BUDGETS = """
+SELECT count(*) AS budget_records,sum(ceiling_usd)::text AS ceiling_usd,
+       sum(reserved_usd)::text AS reserved_usd,sum(settled_usd)::text AS settled_usd
+FROM agent_job_budgets
+"""
+PROVIDER_COSTS = """
+SELECT app_id,provider,operation,count(*) AS calls,
+       count(provider_cost_usd) AS calls_with_cost,
+       sum(provider_cost_usd)::text AS reported_cost_usd,
+       count(*) FILTER (WHERE status<>'ok') AS non_ok_calls,
+       sum(provider_cost_usd) FILTER (WHERE status<>'ok')::text AS non_ok_reported_cost_usd
+FROM model_usage_events WHERE occurred_at>=now()-interval '30 days'
+GROUP BY 1,2,3 ORDER BY count(*) DESC,1,2,3 LIMIT 101
+"""
+
 
 def _safe(rows, limit):
     def value(v):
@@ -542,6 +612,32 @@ async def evidence(ledger, view, request_id=None):
         result["note"] = ("Recorded request uncertainty, reported incomplete/failed/cancelled tasks and accepted "
                           "requests last updated over 20 minutes ago. The latter can be legitimate long-running tasks. "
                           "Failure categories are best-effort observations, not evidence of absent external effects. Not exhaustive incidents or proof of user-visible failure.")
+    elif view == "resources":
+        names = ("artifact_storage", "artifact_adoption_30d", "computer_allocations",
+                 "media_attempts_30d", "voice_sessions", "voice_turns_30d")
+        queries = ((ARTIFACT_STORAGE,100),(ARTIFACT_ADOPTION,100),(COMPUTER_RESOURCES,100),
+                   (MEDIA_ADOPTION,100),(VOICE_ADOPTION,100),(VOICE_TURNS,1))
+        reports = await asyncio.gather(*(_read(_conversation_db, sql, limit=limit) for sql,limit in queries))
+        result["sources"].update(zip(names,reports))
+        result["note"] = ("Declared artifact content bytes, not billed object storage or physical database bytes. "
+                          "Computer allocation and voice session rows are not confirmed live instances. "
+                          "Media attempts do not prove a result was delivered. Owners may include operator tests.")
+    elif view == "costs":
+        provider, reservations, jobs = await asyncio.gather(
+            _read(usage_db,PROVIDER_COSTS),_read(_conversation_db,BUDGET_RESERVATIONS),
+            _read(_conversation_db,JOB_BUDGETS,limit=1))
+        result["sources"] = {"provider_cost_30d":provider,"reservation_ledger_all_retained":reservations,
+                             "job_budget_ledger_all_retained":jobs}
+        result["note"] = ("Provider-reported costs may be incomplete. Reservations, estimates, settled budgets and "
+                          "provider usage overlap and must not be added. Budget tables have no period timestamp; "
+                          "these totals cover all retained rows, not the same 30-day window. Not invoices or total operating cost.")
+    elif view == "hatchet":
+        from admin_hatchet import monitor
+        result["sources"] = await monitor.snapshot()
+        result["note"] = ("Scheduler-reported workers, heartbeat timestamps, queue metrics and task status counts "
+                          "for the configured Hatchet tenant. Cached for up to 15 seconds per process; each source has "
+                          "its own observation time. Status counts cover the previous 24 hours and may include internal "
+                          "or test tasks. A worker marked active is not evidence of end-to-end capability success.")
     elif view == "coverage":
         coverage, failures = await asyncio.gather(_read(usage_db, COVERAGE, limit=1),
                                                   _read(usage_db, FAILURES))
