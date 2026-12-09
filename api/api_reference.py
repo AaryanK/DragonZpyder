@@ -196,7 +196,8 @@ def gateway_operations():
     for path, title in (("/internal/admin/config", "Runtime configuration status"),
                         ("/internal/admin/activity", "Platform activity"),
                         ("/internal/admin/usage", "Usage accounting"),
-                        ("/internal/admin/observations", "Inference observations")):
+                        ("/internal/admin/observations", "Inference observations"),
+                        ("/internal/admin/evidence", "Operational evidence")):
         params = []
         if path.endswith(("/activity", "/usage")):
             params.append(field("days", "query", False, "Range 1–90; default 30.", {"type":"integer","minimum":1,"maximum":90,"default":30}))
@@ -204,6 +205,9 @@ def gateway_operations():
             params.append(field("app", "query", False, "Optional application ID."))
         if path.endswith("/observations"):
             params.append(field("request_id", "query", False, "Optional origin request UUID.", {"type":"string","format":"uuid"}))
+        if path.endswith("/evidence"):
+            params.append(field("view", "query", False, "Bounded read-only view; defaults to coverage.", {"type":"string","enum":["catalog","recent","request","coverage","tools"]}))
+            params.append(field("request_id", "query", False, "Required for request view only.", {"type":"string","format":"uuid"}))
         add(path,"get",title,"Admin","AdminBearer",AUTH+"; operator/admin scope only.",params=params)
     agent_body = object_body({"model":{"type":"string"},"messages":{"type":"array","items":{"type":"object"}},
                               "tools":{"type":"array","items":{"type":"object"}},"tool_choice":{},
