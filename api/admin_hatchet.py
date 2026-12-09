@@ -39,6 +39,8 @@ def project_workers(payload):
         actions=getattr(worker,"actions",None)
         workflows=getattr(worker,"registered_workflows",None)
         slots=getattr(worker,"slot_config",None)
+        default_slot=slots.get("default") if isinstance(slots,dict) else None
+        durable_slot=slots.get("durable") if isinstance(slots,dict) else None
         # Never return arbitrary worker labels, names, webhook URLs or task data.
         rows.append({
             "worker_id":_worker_id(getattr(getattr(worker,"metadata",None),"id",None)),
@@ -49,6 +51,10 @@ def project_workers(payload):
             "registered_actions":len(actions) if isinstance(actions,list) else None,
             "registered_workflows":len(workflows) if isinstance(workflows,list) else None,
             "slot_config_entries":len(slots) if isinstance(slots,dict) else None,
+            "default_slot_limit":_count(getattr(default_slot,"limit",None)),
+            "default_slots_available":_count(getattr(default_slot,"available",None)),
+            "durable_slot_limit":_count(getattr(durable_slot,"limit",None)),
+            "durable_slots_available":_count(getattr(durable_slot,"available",None)),
         })
     pagination=getattr(payload,"pagination",None)
     return report(rows,truncated=len(workers)>100 or getattr(pagination,"next_page",None) is not None)
