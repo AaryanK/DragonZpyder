@@ -369,6 +369,34 @@ FROM dz_first_party_chat_requests WHERE status='uncertain'
 AND created_at>=now()-interval '30 days' GROUP BY 1,2 ORDER BY 3 DESC,1,2 LIMIT 101
 """
 
+WORKFLOW_FAILURE_RECEIPTS = """
+WITH target AS (
+    SELECT owner_id,request_id,conversation_id FROM dz_first_party_chat_requests
+    WHERE request_id=$1 AND
+    (SELECT count(*) FROM dz_first_party_chat_requests WHERE request_id=$1)=1
+), receipts AS (
+    SELECT 'terminal_workflow_phase'::text AS source,w.goal_id,w.next_sequence AS phase,
+           w.updated_at AS recorded_at,w.failure_evidence->'execution_telemetry' AS telemetry
+    FROM target t JOIN dz_native_workflows w ON w.request_id=t.request_id
+         AND w.owner_id=t.owner_id AND w.conversation_id=t.conversation_id
+    WHERE w.state IN ('blocked','uncertain','cancelled')
+    AND jsonb_typeof(w.failure_evidence->'execution_telemetry')='object'
+    AND w.failure_evidence->>'phase'=w.next_sequence::text
+)
+"""
+FAILED_WORKFLOW_CALLBACK_RECEIPTS = WORKFLOW_FAILURE_RECEIPTS + CALLBACK_RECEIPTS.removeprefix(RECEIPTS)
+FAILED_WORKFLOW_CALLBACK_EVENTS = WORKFLOW_FAILURE_RECEIPTS + CALLBACK_EVENTS.removeprefix(RECEIPTS)
+WORKFLOW_FAILURE_COVERAGE = """
+SELECT state,count(*) AS terminal_workflows,
+       count(*) FILTER (WHERE jsonb_typeof(failure_evidence)='object') AS with_diagnostics,
+       count(*) FILTER (WHERE jsonb_typeof(failure_evidence->'execution_telemetry')='object') AS with_callbacks,
+       count(*) FILTER (WHERE failure_evidence->>'recovery'='true') AS recovery_observed
+FROM dz_native_workflows
+WHERE state IN ('blocked','uncertain','cancelled')
+AND (updated_at>=now()-interval '30 days' OR state='uncertain')
+GROUP BY state ORDER BY state LIMIT 101
+"""
+
 
 def _safe(rows, limit):
     def value(v):
@@ -447,7 +475,8 @@ async def evidence(ledger, view, request_id=None):
         result["sources"]["requests"] = requests
         if requests["state"] == "available" and len(requests["rows"]) == 1:
             names = ("workflows", "tool_events", "callback_receipts", "callback_events",
-                     "failure_diagnostic", "failed_callback_receipts", "failed_callback_events")
+                     "failure_diagnostic", "failed_callback_receipts", "failed_callback_events",
+                     "failed_workflow_callback_receipts", "failed_workflow_callback_events")
             reports = await asyncio.gather(
                 _read(_conversation_db, WORKFLOWS, request_id),
                 _read(_conversation_db, TOOL_EVENTS, request_id, limit=512),
@@ -455,7 +484,9 @@ async def evidence(ledger, view, request_id=None):
                 _read(_conversation_db, CALLBACK_EVENTS, request_id, limit=512),
                 _read(_conversation_db, FAILED_CHAT, request_id, limit=20),
                 _read(_conversation_db, FAILED_CALLBACK_RECEIPTS, request_id),
-                _read(_conversation_db, FAILED_CALLBACK_EVENTS, request_id, limit=512))
+                _read(_conversation_db, FAILED_CALLBACK_EVENTS, request_id, limit=512),
+                _read(_conversation_db, FAILED_WORKFLOW_CALLBACK_RECEIPTS, request_id),
+                _read(_conversation_db, FAILED_WORKFLOW_CALLBACK_EVENTS, request_id, limit=512))
             result["sources"].update(zip(names, reports))
             try:
                 key = await _origin_key(_conversation_db, request_id)
@@ -482,8 +513,10 @@ async def evidence(ledger, view, request_id=None):
                           "verified success. Durations are observed between stream events, not precise "
                           "dispatcher timing. Nonstreaming, subagent and workflow calls may be absent.")
     elif view == "workflows":
-        names = ("workflow_states", "recent_workflows", "cron_states", "recent_cron_runs", "event_outbox")
-        queries = (WORKFLOW_INVENTORY, WORKFLOW_RECENT, CRON_INVENTORY, CRON_RECENT, EVENT_OUTBOX)
+        names = ("workflow_states", "recent_workflows", "cron_states", "recent_cron_runs", "event_outbox",
+                 "terminal_workflow_diagnostic_coverage")
+        queries = (WORKFLOW_INVENTORY, WORKFLOW_RECENT, CRON_INVENTORY, CRON_RECENT, EVENT_OUTBOX,
+                   WORKFLOW_FAILURE_COVERAGE)
         reports = await asyncio.gather(*(_read(_conversation_db, sql) for sql in queries))
         result["sources"].update(zip(names, reports))
         result["note"] = ("30-day persisted native records plus relevant older active/uncertain/pending records. "
