@@ -6,7 +6,6 @@ Read [repository instructions](../../AGENTS.md) and [codebase navigation](../../
 
 | Local file | Navigation | Evidence |
 | --- | --- | --- |
-| [`gateway.test.mjs`](gateway.test.mjs) | Test target: gateway.test; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`acceptance_computer.py`](acceptance_computer.py) | Independent isolated-computer verification fixture; preserves actual export, publication readback and cleanup checks. | Test support; CI pending |
 | [`acceptance_synthetic_business.py`](acceptance_synthetic_business.py) | Synthetic business tools for offline graph acceptance; never bound in production. | Test support; CI pending |
 | [`acceptance_subjective_monitoring.py`](acceptance_subjective_monitoring.py) | Evidence-bound subjective recommendation contract exercised by offline tests; not a product execution path. | Test support; CI pending |

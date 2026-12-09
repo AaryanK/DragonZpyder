@@ -1,5 +1,9 @@
 # Implementation and execution flows
 
+## Standalone Node inference API retirement (2026-12-09, review branch)
+
+The Python FastAPI entrypoint and authenticated compatibility aliases remain authoritative. The unused standalone Node API, its package manifest, test suite and CI job are removed; the former Operly JSON-completion success contract and stream rejection are exercised in the retained FastAPI gateway suite with a mocked provider and ledger. Existing web Node tooling, proxy compatibility, public routes, authorization and metering remain unchanged. Railway API and Web use Uvicorn; the agent worker uses the Python module entrypoint. No production cutover, paid provider calls or database changes; CI, downstream-client parity and rollback review remain required before merge.
+
 ## Standalone Personal Core retirement (2026-12-09, review branch)
 
 Native first-party chat remains the canonical user-facing Personal runtime. The earlier disabled-by-default standalone Personal Core staging application is removed from this proposed source tree, along with its dedicated image, dependencies and obsolete standalone tests. The private `/internal/personal/v1/chat/completions` gateway, identity, usage accounting and persisted data are unchanged; its existing fail-closed regression is preserved in the main gateway suite. No service or database is removed. Railway inventory shows no standalone Personal Core service in the inspected DragonZpyder projects, but external consumers and deployment flags must be checked before merge. CI and production parity are pending.

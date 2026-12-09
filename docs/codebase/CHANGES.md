@@ -1,5 +1,21 @@
 # Codebase change records
 
+## 2026-12-09 — Retire standalone Node inference API (draft)
+
+- `api/server.mjs`: Remove the redundant Node HTTP listener; FastAPI remains the sole API listener.
+- `api/inference.mjs`: Remove the standalone Node provider transport; preserve existing FastAPI aliases and authorization.
+- `api/package.json`: Remove the now-unused API-local Node package manifest; web and runner manifests are unchanged.
+- `api/tests/gateway.test.mjs`: Remove tests tied to the retired listener; retain equivalent external contract coverage in FastAPI.
+- `api/tests/test_fastapi_gateway.py`: Add offline authenticated JSON-completion and usage parity across both aliases, stream rejection and unknown route checks.
+- `.github/workflows/dragonzpyder-api.yml`: Remove standalone Node compatibility job; Python gateway contracts run in the retained FastAPI job.
+- `api/README.md`: Document sole FastAPI entrypoint.
+- `api/tests/README.md`: Remove the retired test path.
+- `docs/codebase/FILE_INDEX.md`: Remove four retired inventory entries.
+- `docs/codebase/IMPLEMENTATION.md`: Document boundaries, preserved routes and verification gates.
+
+Source search and Railway startup commands establish no standalone Node production service. Existing web compatibility paths, provider routes, database and credentials remain unchanged. CI and external consumer parity pending; no production deployment or paid provider test. This change is stacked on the standalone Personal Core retirement.
+
+
 ## 2026-12-09 — Retire standalone Personal Core staging experiment (draft)
 
 - `api/Dockerfile.personal`: Remove dedicated standalone staging build definition.

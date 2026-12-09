@@ -1,5 +1,7 @@
 # api
 
+FastAPI (`main.py`) is the sole standalone inference API entrypoint in this proposed cleanup. The former Node HTTP API and its separate package manifest are retired; existing authenticated `/v1` and `/internal/v1` aliases remain unchanged. Web frontend Node tooling and sandbox runner are separate and unaffected.
+
 The canonical Personal chat API is the native first-party chat router in `agent_platform/first_party_chat.py`. The earlier standalone Personal Core staging experiment is retired in this cleanup branch; the private gateway route and its authorization regression remain unchanged. Production deployment and external-client dependency checks are required before merge.
 
 FastAPI inference/API composition, provider transport, ledgers, service images, staging and implementation packages.
@@ -11,14 +13,11 @@ Read [repository instructions](../AGENTS.md) and [codebase navigation](../CODEBA
 | [`Dockerfile`](Dockerfile) | Non-root Python 3.12 FastAPI service image and Uvicorn entrypoint. | Reviewed |
 | [`Dockerfile.business-canary`](Dockerfile.business-canary) | Navigation hint: Dockerfile; source behavior not independently reviewed. | Indexed |
 | [`Dockerfile.staging`](Dockerfile.staging) | Navigation hint: Dockerfile; source behavior not independently reviewed. | Indexed |
-| [`inference.mjs`](inference.mjs) | Legacy Node private inference handler with backend bearer, model allowlist, bounded parsing and per-hour admission. | Reviewed |
 | [`main.py`](main.py) | FastAPI gateway composition root, lifespan, router registration, caller auth and catch-all inference dispatch. | Reviewed |
 | [`observability.py`](observability.py) | Configures OpenTelemetry/Langfuse OTLP export and redacted inference spans; full encrypted payload storage is separate. | Reviewed |
-| [`package.json`](package.json) | Data/configuration fixture: package; inspect schema and consumers. | Indexed |
 | [`provider_gateway.py`](provider_gateway.py) | Scoped OpenRouter transport, operation classification, provider-key selection, metering and tracing. | Reviewed |
 | [`requirements-agent.txt`](requirements-agent.txt) | Navigation hint: requirements agent; source behavior not independently reviewed. | Indexed |
 | [`requirements.txt`](requirements.txt) | Navigation hint: requirements; source behavior not independently reviewed. | Indexed |
-| [`server.mjs`](server.mjs) | Legacy standalone Node HTTP API server; wraps internal inference with concurrency limits and headers. | Reviewed |
 | [`staging.css`](staging.css) | Stylesheet: staging; inspect selectors and importing page. | Indexed |
 | [`staging.js`](staging.js) | Navigation hint: staging; source behavior not independently reviewed. | Indexed |
 | [`staging_app.py`](staging_app.py) | Password-gated staging smoke lab for agent, search, memory and Hatchet diagnostics; no workspace/computer grants. | Reviewed |

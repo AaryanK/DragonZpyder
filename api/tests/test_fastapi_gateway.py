@@ -216,3 +216,48 @@ def test_private_personal_gateway_rejects_legacy_auth_and_missing_ledger(monkeyp
         assert client.post("/internal/v1/chat/completions", json=data, headers={
             "Authorization": "Bearer " + "z" * 48,
         }).status_code == 401
+
+def test_legacy_operly_json_completion_contract_on_canonical_gateway(monkeypatch):
+    """Preserve the retired Node gateway's external JSON completion contract offline."""
+    import main
+    import httpx
+
+    monkeypatch.setenv("DRAGONZPYDER_RUNTIME_TOKEN", TOKEN)
+    monkeypatch.setenv("DRAGONZPYDER_RUNTIME_ALLOWED_MODELS", BODY["model"])
+    monkeypatch.setenv("OPENROUTER_API_KEY", "offline-provider-test-key")
+    monkeypatch.setenv("DRAGONZPYDER_AGENTS_ENABLED", "0")
+    monkeypatch.setenv("DRAGONZPYDER_USAGE_REQUIRED", "0")
+    monkeypatch.delenv("DRAGONZPYDER_USAGE_DATABASE_URL", raising=False)
+
+    calls = []
+
+    async def charge():
+        return True
+
+    async def post(url, *, json, headers):
+        calls.append((url, json))
+        assert url == main.OPENROUTER_URL
+        assert headers["authorization"] == "Bearer offline-provider-test-key"
+        assert json["response_format"] == {"type": "json_object"}
+        assert json["stream"] is False
+        assert json["max_tokens"] == 300
+        return httpx.Response(200, json={
+            "id": "offline-generation",
+            "model": BODY["model"],
+            "choices": [{"message": {"content": '{"ok":true}'}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 23, "completion_tokens": 4, "total_tokens": 27},
+        })
+
+    monkeypatch.setattr(runtime, "charge", charge)
+    with TestClient(app) as client:
+        monkeypatch.setattr(app.state.http, "post", post)
+        payload = {**BODY, "response_format": {"type": "json_object"}, "max_tokens": 300}
+        for route in ("/v1/chat/completions", "/internal/v1/chat/completions"):
+            result = client.post(route, headers=HEADERS, json=payload)
+            assert result.status_code == 200, result.text
+            assert result.json()["choices"][0]["message"]["content"] == '{"ok":true}'
+            assert result.json()["usage"]["total_tokens"] == 27
+        assert client.post("/internal/v1/chat/completions", headers=HEADERS,
+                           json={**payload, "stream": True}).status_code == 400
+        assert client.get("/api/auth/sessions", headers=HEADERS).status_code == 404
+    assert len(calls) == 2
