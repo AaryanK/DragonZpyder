@@ -1,5 +1,21 @@
 # Codebase change records
 
+## 2026-12-09 — Terminal workflow diagnostics, scheduler-native health and resource accounting
+
+- `api/agent_platform/native_workflows.py`: After the existing committed terminal state, best-effort retain one private bounded terminal phase diagnostic using the exact goal, owner, cursor and terminal state; no rewrite of failure explanations or timestamp, no replay, no authority change. Recovered checkpoints do not imply original callback completeness.
+- `api/agent_platform/first_party_chat.py`: Prepare the optional nullable workflow diagnostic column in the existing best-effort schema compatibility path.
+- `api/agent_platform/migrations/20261126_native_workflows.sql`: Idempotent nullable diagnostic column, separate from the execution fence and authoritative phase receipts.
+- `api/admin_hatchet.py`: Read the configured tenant's worker status, last heartbeat/listener, reviewed default/durable slot capacity, queue counts and previous 24-hour task status metrics via SDK v1 generated GET APIs. Bounded worker page, explicit transport timeout, single in-flight read per source and 15-second process cache with source observation times. No dispatch or mutation, no tenant-selected URL, no task payloads, labels or credential exposure. Missing values remain unknown. Verified against Hatchet v0.107.2 source; actual production SDK/server compatibility and read credentials remain to be tested.
+- `api/admin_evidence.py`: Add independently queried terminal workflow callback receipts and coverage, artifact declared content bytes and feature usage, computer allocation state and reviewed backend class, media/voice state and turn counts, separate provider-reported 30-day costs and all-retained reservation/job ledgers. Never sum overlapping ledgers or imply invoice reconciliation. Add scheduler-native health view.
+- `api/main.py`: Extend fixed administrator GET allowlist for scheduler, resources and costs.
+- `web/main.py`: Extend the matching private web proxy allowlist.
+- `web/frontend/src/admin.jsx`: Add scheduler, resources and costs views, show individual observation timestamps when supplied.
+- `api/api_reference.py`: Include new fixed evidence view names.
+- `api/tests/test_admin_evidence.py`: Test terminal workflow diagnostic redaction, owner scope, cursor/state fence, missing/failed diagnostic writes, worker/queue/task projection and concurrent read coalescing; test resource and cost SQL against disposable PostgreSQL.
+- `.github/workflows/dragonzpyder-api.yml`: Explicitly compile scheduler evidence module with existing API contracts.
+
+Previous head e3fffa85056d085ec96f69e062f4a3e31e15dd68 passed all four CI workflows. Fresh CI, deployed readback and access verification remain pending. No production deployment, added service, background scheduler, or new execution permission. Worker status is not a capability canary; provider costs are not invoices and stored resource state is not confirmed live inventory.
+
 ## 2026-12-09 — Operator-only uncertain-request diagnostic receipts
 
 - `api/agent_platform/first_party_chat.py`: Bind a private per-admitted-request failure context to the existing callback collector. After the original uncertainty marker, best-effort persist a fixed category and execution/persistence stage with the bounded callback snapshot, only for the exact owner/request still uncertain and only once. The optional column is prepared independently of progress replay. Original exceptions, authority, cancellation and duplicate-execution fences are preserved; no raw error text, user content or public response changes. Diagnostic writes have a two-second deadline and do not modify the authoritative ledger timestamp.
