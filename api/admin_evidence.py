@@ -71,9 +71,9 @@ CASE WHEN e.event->>'name' IN ('ls','read_file','write_file','edit_file','glob',
     'operly_search','operly_execute') THEN e.event->>'name'
 WHEN e.event->>'name' IN ('create_text_artifact','create_document_artifact',
     'create_spreadsheet_artifact','inspect_attachment') THEN 'artifact_capability'
-WHEN e.event->>'name' LIKE 'computer_%' THEN 'computer_capability'
-WHEN e.event->>'name' LIKE 'mcp_read_%' THEN 'mcp_capability'
-WHEN e.event->>'name' LIKE 'operly_%' THEN 'operly_capability'
+WHEN e.event->>'name' ~ '^computer_' THEN 'computer_capability'
+WHEN e.event->>'name' ~ '^mcp_read_' THEN 'mcp_capability'
+WHEN e.event->>'name' ~ '^operly_' THEN 'operly_capability'
 WHEN e.event->>'name' ~ '^(goal_|graph_|native_canary_)' THEN 'persistent_capability'
 ELSE 'other' END
 """
@@ -210,6 +210,123 @@ AND e.event->>'outcome' IN ('returned','failed','unknown','approval_required','u
 ORDER BY r.recorded_at,r.source,r.goal_id,r.phase,sequence LIMIT 513
 """
 
+# State is an application record, not a worker heartbeat or a Hatchet receipt.
+WORKFLOW_INVENTORY = """
+SELECT state,count(*) AS workflows,
+       count(*) FILTER (WHERE cancel_requested) AS cancellation_requested,
+       count(*) FILTER (WHERE failure_report IS NOT NULL) AS with_failure_report,
+       count(*) FILTER (WHERE state='inflight' AND updated_at < now()-interval '20 minutes')
+           AS inflight_last_update_over_20m,
+       count(*) FILTER (WHERE state='active' AND capacity_retry_at IS NOT NULL) AS with_capacity_retry,
+       max(updated_at) AS latest_update
+FROM dz_native_workflows
+WHERE created_at>=now()-interval '30 days' OR state IN ('active','inflight','uncertain')
+GROUP BY state ORDER BY state LIMIT 101
+"""
+WORKFLOW_RECENT = """
+SELECT goal_id,request_id,conversation_id,state,next_sequence,cancel_requested,
+       created_at,updated_at,scheduled_wake_at,capacity_wait_since,capacity_retry_at,
+       failure_report IS NOT NULL AS has_failure_report,
+       blocked_reason IS NOT NULL AS has_blocked_reason
+FROM dz_native_workflows
+WHERE created_at>=now()-interval '30 days' OR state IN ('active','inflight','uncertain')
+ORDER BY updated_at DESC,goal_id LIMIT 101
+"""
+CRON_INVENTORY = """
+SELECT state,count(*) AS schedules,
+       count(*) FILTER (WHERE expires_at>now()) AS not_expired,
+       sum(claimed_runs)::bigint AS claimed_runs,
+       sum(max_runs)::bigint AS configured_run_limit
+FROM dz_native_crons
+WHERE created_at>=now()-interval '30 days' OR state IN ('active','preparing','uncertain')
+GROUP BY state ORDER BY state LIMIT 101
+"""
+CRON_RECENT = """
+SELECT cron_id,run_id,state,goal_id,created_at FROM dz_native_cron_runs
+WHERE created_at>=now()-interval '30 days'
+ORDER BY created_at DESC,run_id LIMIT 101
+"""
+EVENT_OUTBOX = """
+SELECT CASE WHEN event_type IN ('chat.request.completed','workflow.completed','workflow.failed',
+         'library.file.uploaded','library.file.generated','user.session.surface.ui.changed')
+         THEN event_type ELSE 'other' END AS event_family,
+       count(*) AS recorded_events,
+       count(*) FILTER (WHERE sent_at IS NOT NULL) AS marked_sent,
+       count(*) FILTER (WHERE sent_at IS NULL) AS pending,
+       count(*) FILTER (WHERE attempts>1) AS multiple_attempts,
+       count(*) FILTER (WHERE sent_at IS NULL AND retry_at<=now()) AS pending_retry_due,
+       min(created_at) FILTER (WHERE sent_at IS NULL) AS oldest_pending,
+       max(sent_at) AS latest_marked_sent
+FROM dz_event_outbox WHERE created_at>=now()-interval '30 days' OR sent_at IS NULL
+GROUP BY 1 ORDER BY 1 LIMIT 101
+"""
+# All retained request owners, including possible test/imported identities.
+# "Active" denotes at least one persisted request, not a visitor or login.
+PRODUCT_ACTIVITY = """
+WITH now_utc AS (SELECT (now() AT TIME ZONE 'UTC')::date AS today)
+SELECT count(DISTINCT owner_id) FILTER (WHERE created_at >= (today::timestamp AT TIME ZONE 'UTC'))
+           AS active_owners_today,
+       count(DISTINCT owner_id) FILTER (WHERE created_at >= ((today-6)::timestamp AT TIME ZONE 'UTC'))
+           AS active_owners_7_calendar_days,
+       count(DISTINCT owner_id) AS active_owners_30_calendar_days,
+       count(*) AS requests_30_calendar_days,
+       count(*) FILTER (WHERE status='completed') AS persisted_responses,
+       count(*) FILTER (WHERE status='uncertain') AS uncertain_requests,
+       count(*) FILTER (WHERE status='accepted') AS accepted_not_finalized,
+       count(*) FILTER (WHERE response->>'status'='completed') AS reported_completed_tasks,
+       count(*) FILTER (WHERE response->>'status'='incomplete') AS reported_incomplete_tasks,
+       count(*) FILTER (WHERE status='completed' AND
+           coalesce(response->>'status','') NOT IN ('completed','incomplete','failed','cancelled','unknown'))
+           AS stored_responses_without_known_task_status
+FROM dz_first_party_chat_requests CROSS JOIN now_utc
+WHERE created_at>=((today-29)::timestamp AT TIME ZONE 'UTC')
+"""
+PRODUCT_DAILY = """
+SELECT (created_at AT TIME ZONE 'UTC')::date::text AS day,
+       count(DISTINCT owner_id) AS active_owners,count(*) AS requests,
+       count(*) FILTER (WHERE status='completed') AS persisted_responses,
+       count(*) FILTER (WHERE response->>'status'='completed') AS reported_completed_tasks,
+       count(*) FILTER (WHERE status='uncertain') AS uncertain_requests,
+       count(*) FILTER (WHERE cancel_requested) AS cancellation_requested
+FROM dz_first_party_chat_requests
+WHERE created_at>=(((now() AT TIME ZONE 'UTC')::date-29)::timestamp AT TIME ZONE 'UTC')
+GROUP BY 1 ORDER BY 1 LIMIT 31
+"""
+PRODUCT_RETENTION = """
+WITH days AS MATERIALIZED (
+    SELECT DISTINCT owner_id,(created_at AT TIME ZONE 'UTC')::date AS day
+    FROM dz_first_party_chat_requests
+), first_seen AS (
+    SELECT owner_id,min(day) AS cohort_day FROM days GROUP BY owner_id
+), cohorts AS (
+    SELECT f.owner_id,f.cohort_day,
+           EXISTS(SELECT 1 FROM days d WHERE d.owner_id=f.owner_id AND d.day=f.cohort_day+1) AS d1,
+           EXISTS(SELECT 1 FROM days d WHERE d.owner_id=f.owner_id AND d.day=f.cohort_day+7) AS d7,
+           EXISTS(SELECT 1 FROM days d WHERE d.owner_id=f.owner_id AND d.day=f.cohort_day+30) AS d30
+    FROM first_seen f
+    WHERE cohort_day>=((now() AT TIME ZONE 'UTC')::date-59)
+), mature AS (
+    SELECT *, (now() AT TIME ZONE 'UTC')::date AS today FROM cohorts
+)
+SELECT cohort_day::text AS cohort_day,count(*) AS first_observed_owners,
+       count(*) FILTER (WHERE cohort_day+1<today) AS d1_eligible,
+       count(*) FILTER (WHERE cohort_day+1<today AND d1) AS d1_returned,
+       count(*) FILTER (WHERE cohort_day+7<today) AS d7_eligible,
+       count(*) FILTER (WHERE cohort_day+7<today AND d7) AS d7_returned,
+       count(*) FILTER (WHERE cohort_day+30<today) AS d30_eligible,
+       count(*) FILTER (WHERE cohort_day+30<today AND d30) AS d30_returned
+FROM mature GROUP BY cohort_day ORDER BY cohort_day DESC LIMIT 61
+"""
+# Incident candidates, not a proven error/incident census. No payload details.
+REQUEST_ATTENTION = "SELECT " + REQUEST_FIELDS + """
+FROM dz_first_party_chat_requests
+WHERE (status='uncertain' AND created_at>=now()-interval '30 days')
+   OR (status='accepted' AND updated_at<now()-interval '20 minutes')
+   OR (status='completed' AND response->>'status' IN ('failed','incomplete','cancelled')
+       AND created_at>=now()-interval '30 days')
+ORDER BY updated_at DESC,request_id LIMIT 101
+"""
+
 
 def _safe(rows, limit):
     def value(v):
@@ -227,7 +344,7 @@ def _safe(rows, limit):
 
 async def _read(connect, sql, *args, limit=100):
     try:
-        async with asyncio.timeout(7):
+        async with asyncio.timeout(5):
             async with connect() as db:
                 async with db.transaction(readonly=True):
                     rows = await db.fetch(sql, *args)
@@ -240,7 +357,7 @@ async def _origin_key(connect, request_id):
     # Resolve a unique owner internally; never return owner IDs or origin keys.
     from agent_platform.inference_telemetry import origin_key
     try:
-        async with asyncio.timeout(7):
+        async with asyncio.timeout(5):
             async with connect() as db:
                 async with db.transaction(readonly=True):
                     rows = await db.fetch(
@@ -296,7 +413,7 @@ async def evidence(ledger, view, request_id=None):
             result["sources"].update(zip(names, reports))
             try:
                 key = await _origin_key(_conversation_db, request_id)
-                async with asyncio.timeout(7):
+                async with asyncio.timeout(5):
                     result["inference"] = (
                         await ledger.observations(origin_key=key, request_id=request_id, limit=100)
                         if key else None)
@@ -318,6 +435,31 @@ async def evidence(ledger, view, request_id=None):
                           "snapshots only. Missing or evicted events are not zero. Returned is not "
                           "verified success. Durations are observed between stream events, not precise "
                           "dispatcher timing. Nonstreaming, subagent and workflow calls may be absent.")
+    elif view == "workflows":
+        names = ("workflow_states", "recent_workflows", "cron_states", "recent_cron_runs", "event_outbox")
+        queries = (WORKFLOW_INVENTORY, WORKFLOW_RECENT, CRON_INVENTORY, CRON_RECENT, EVENT_OUTBOX)
+        reports = await asyncio.gather(*(_read(_conversation_db, sql) for sql in queries))
+        result["sources"].update(zip(names, reports))
+        result["note"] = ("30-day persisted native records plus relevant older active/uncertain/pending records. "
+                          "Old inflight timestamps and retry due dates are attention signals, not proof of a stalled worker. "
+                          "Claimed cron runs do not establish completion. Outbox sent markers do not establish downstream "
+                          "receipt. Hatchet internal queues and worker heartbeats are not queried.")
+    elif view == "product":
+        names = ("engagement", "daily_activity", "first_observed_retention")
+        queries = ((PRODUCT_ACTIVITY, 1), (PRODUCT_DAILY, 30), (PRODUCT_RETENTION, 60))
+        reports = await asyncio.gather(*(_read(_conversation_db, sql, limit=limit) for sql, limit in queries))
+        result["sources"].update(zip(names, reports))
+        result["note"] = ("UTC calendar days; distinct persisted request owners, including possible test or imported "
+                          "identities. First observed means first in retained request history, not registration. "
+                          "D1/D7/D30 measure requests on the exact return day, only fully elapsed eligible days. "
+                          "Reported task completion is not objective verification; absent dates are not inferred as zero.")
+    elif view == "incidents":
+        attention, failures = await asyncio.gather(_read(_conversation_db, REQUEST_ATTENTION),
+                                                   _read(usage_db, FAILURES))
+        result["sources"] = {"requests_needing_attention": attention, "inference_failure_groups": failures}
+        result["note"] = ("Recorded request uncertainty, reported incomplete/failed/cancelled tasks and accepted "
+                          "requests last updated over 20 minutes ago. The latter can be legitimate long-running tasks. "
+                          "Not exhaustive incidents, stack traces or proof of user-visible failure.")
     elif view == "coverage":
         coverage, failures = await asyncio.gather(_read(usage_db, COVERAGE, limit=1),
                                                   _read(usage_db, FAILURES))
