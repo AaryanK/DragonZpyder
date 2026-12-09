@@ -16,6 +16,7 @@ from langchain_core.callbacks import BaseCallbackHandler
 from .tool_outcomes import tool_outcome
 
 _MAX_ACTIVE = 256
+_MAX_OBSERVATIONS = 256
 _NATIVE = frozenset({"ls","read_file","write_file","edit_file","glob","grep",
                      "write_todos","task","eval","web_search","web_fetch",
                      "check_quadratic_gradient_step","check_trilinear_interpolation"})
@@ -56,6 +57,8 @@ class RunTelemetry(BaseCallbackHandler):
         self._output_tokens=0
         self._missing_usage=0
         self._overflow=False
+        self._observations=[]
+        self._omitted_observations=0
         self._snippet_sources=set()
         self._direct_sources=set()
 
@@ -68,7 +71,18 @@ class RunTelemetry(BaseCallbackHandler):
             if len(self._active)>=_MAX_ACTIVE:
                 self._overflow=True
                 return
-            self._active[run_id]=(kind,family,self._clock())
+            started=self._clock()
+            index=None
+            if len(self._observations)<_MAX_OBSERVATIONS:
+                index=len(self._observations)
+                self._observations.append({
+                    "sequence":index+1,"kind":kind,"family":family,
+                    "started_offset_ms":round(max(0,started-self._origin)/1_000_000,3),
+                    "duration_ms":None,"outcome":"unfinished",
+                })
+            else:
+                self._omitted_observations+=1
+            self._active[run_id]=(kind,family,started,index)
 
     def on_chat_model_start(self,serialized,messages,*,run_id,**kwargs):
         self._start(run_id,"model","model")
@@ -86,9 +100,13 @@ class RunTelemetry(BaseCallbackHandler):
             if started is None:
                 self._overflow=True
                 return
-            kind,family,start=started
+            kind,family,start,index=started
             self._counts[kind+"_"+status]+=1
-            self._latencies[kind]+=max(0,self._clock()-start)
+            elapsed=max(0,self._clock()-start)
+            self._latencies[kind]+=elapsed
+            if index is not None:
+                self._observations[index]["duration_ms"]=round(elapsed/1_000_000,3)
+                self._observations[index]["outcome"]=status
             if kind=="tool":
                 self._tool_counts[(family,status)]+=1
             elif status=="returned":
@@ -207,6 +225,9 @@ class RunTelemetry(BaseCallbackHandler):
                 "elapsed_ms":round(max(0,self._clock()-self._origin)/1_000_000,3),
                 **counts,"unfinished_callbacks":len(self._active),
                 "callback_observation_complete":not incomplete,
+                "call_observations":[dict(event) for event in self._observations],
+                "call_observations_omitted":self._omitted_observations,
+                "call_observations_limit":_MAX_OBSERVATIONS,
                 "model_latency_ms_sum":round(self._latencies["model"]/1_000_000,3),
                 "tool_latency_ms_sum":round(self._latencies["tool"]/1_000_000,3),
                 "tool_outcomes_by_family":[{"family":f,"outcome":s,"count":n}
