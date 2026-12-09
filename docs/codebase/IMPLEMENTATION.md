@@ -133,7 +133,7 @@ Current investigation: [latest engineering findings (2026-12-03)](LATEST_FINDING
 
 ## 2026-11-29 — Acceptance lab V2
 
-Historical acceptance lab V2 (before shadow retirement): 30 families × 200 = 6,000 cases. First batch defaults to one per category. Adds independent randomized text/CSV/PDF/DOCX/XLSX/ZIP uploads, exact secret readback with inspect_attachment, automatic Python and text artifact fixtures, native PDF/DOCX/PPTX and four-format artifact pack checks (authenticated download SHA-256 plus native structural receipts), reasoning/authoring route tier and actual gateway model receipts, and Jev shadow candidate plus metered decision receipt checks. The retired shadow benchmark is no longer offered. No cross-document semantic or visual quality claim, or live qualification. Uploaded fixtures are retained and count against storage; use a dedicated account. Ledger recovery verifies completed responses without resubmission.
+Historical acceptance lab V2 (before shadow retirement): 30 families × 200 = 6,000 cases. First batch defaults to one per category. Adds independent randomized text/CSV/PDF/DOCX/XLSX/ZIP uploads, exact secret readback with inspect_attachment, automatic Python and text artifact fixtures, native PDF/DOCX/PPTX and four-format artifact pack checks (authenticated download SHA-256 plus native structural receipts), reasoning/authoring route tier and actual gateway model receipts, and Jev shadow candidate plus metered decision receipt checks. The retired shadow benchmark is no longer offered; former routing fixtures verify the configured route and actual model receipts. No cross-document semantic or visual quality claim, or live qualification. Uploaded fixtures are retained and count against storage; use a dedicated account. Ledger recovery verifies completed responses without resubmission.
 
 
 Operator production acceptance uses `scripts/production_acceptance_probe.ts` on the existing private Railway Function. An operator-only expiring principal is provisioned by `api/identity/schema_operator_test_manual.sql`; normal password login, session cookies, CSRF and the canonical chat/request ledger execute each test. Identity RLS expiry and protected provisioning fields keep these principals bounded. This path adds no public auth endpoint, provider bypass, workspace grant or alternate agent runtime. Live evidence is reported separately from CI.
@@ -221,13 +221,9 @@ claim visual appearance, factual accuracy or comprehensive semantic success.
 A model profile with missing cost or latency is excluded, not ranked using
 a selected subset of successful calls.
 
-## P2 performance-informed selection
+## P2 performance-informed selection (retired runtime routing)
 
-The adaptive router can use operator-reviewed independent benchmark profiles
-with an explicit minimum sample and quality floor. Provider cost per success
-and p95 latency rank only approved candidates; attachment and durable paths
-retain conservative routing. The experimental local decision classifier was retired.
-No benchmark results or active model assignments are invented.
+Reviewed independent benchmark aggregates and validated profile-driven startup preflight are retained. The experimental keyword and benchmark-based runtime routing policy is removed; explicit configured supervisor and specialist overrides are the only model selection paths. Existing gateway recovery retries one transient model invocation on the same configured model. No model selection grants tools or widens budgets.
 
 ## P2 decision transport (retired)
 
@@ -248,7 +244,7 @@ A ledger-backed first-party automatic-tools request can bind available lazy
 computer and media tools without composer checkboxes. Each action retains the
 existing session, scope, budget and admission checks; durable scheduling and
 voice retain distinct grants. Existing clients may still opt in explicitly.
-An approved builder candidate can be selected for explicit artifact requests.
+Explicit approved builder specialist overrides remain available.
 Reviewed skill instructions are read-only procedural knowledge, not authority.
 
 ## Live multi-artifact execution
@@ -274,9 +270,7 @@ uncertain phase fence and are not automatically replayed.
 
 ## Cross-capability recovery
 
-Adaptive routing can retry a transient model failure once using an existing
-approved alternate client within the original graph and deadline. The standard
-same-model retry is not stacked with adaptive recovery. A computer reservation
+Bounded inference recovery retries a transient model failure once on the same configured gateway model. A computer reservation
 whose response is lost before remote dispatch can be released by owner and run;
 uncertain dispatched allocations retain their hold. First-party usage evidence
 reports the observed gateway subtotal and missing costs, not a settled total.
@@ -342,7 +336,7 @@ The checkout-specific generated directory contains an index, a page for every tr
 
 ## Integrated V4 candidate paths
 
-Native chat uses the shared adaptive router and the canonical Deep Agents graph. Selected MCP reads may be bound directly or through bounded QuickJS. Selected artifacts pass through owner-bound encrypted storage and the signed scoped VM runner. Reviewed media operations pass through the capped provider gateway. Native voice transcripts enter the chat ledger; spoken playback remains separate. Native durable objectives are finite dependent phases dispatched by Hatchet with checkpoint/receipt fencing, original authority and shared model budget. All rollout gates remain off unless separately authorized. Tests use scripted providers; production validation remains outstanding.
+Native chat uses the configured supervisor and the canonical Deep Agents graph. Selected MCP reads may be bound directly or through bounded QuickJS. Selected artifacts pass through owner-bound encrypted storage and the signed scoped VM runner. Reviewed media operations pass through the capped provider gateway. Native voice transcripts enter the chat ledger; spoken playback remains separate. Native durable objectives are finite dependent phases dispatched by Hatchet with checkpoint/receipt fencing, original authority and shared model budget. All rollout gates remain off unless separately authorized. Tests use scripted providers; production validation remains outstanding.
 
 ### Browser sign-in correction
 

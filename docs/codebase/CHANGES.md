@@ -1,5 +1,33 @@
 # Codebase change records
 
+## 2026-12-09 — Retire disabled adaptive model router (draft)
+
+- `api/agent_platform/adaptive_routing.py`: Remove disabled keyword-based and benchmark-based automatic runtime switching and alternate-model middleware; retain explicit configured supervisor/specialist models, benchmark aggregation and existing bounded same-model recovery.
+- `api/agent_platform/model_capabilities.py`: Move reviewed profile validation unchanged; preserve optional approved-profile startup preflight.
+- `api/agent_platform/runtime.py`: Use configured model client and canonical builder; retain parent budget propagation, preflight and default model route receipt.
+- `api/agent_platform/harness.py`: Remove alternate routing middleware injection; retain bounded gateway inference recovery.
+- `api/agent_platform/first_party_chat.py`: Use configured model, keep default route receipt and capability binding.
+- `api/agent_platform/native_workflows.py`: Use configured parent-budget model; preserve checkpoint and authority boundaries.
+- `api/agent_platform/personal_bridge.py`: Use configured model without changing signed delegation.
+- `api/agent_platform/workspace_bridge.py`: Use configured model without changing workspace authorization.
+- `api/main.py`: Remove retired adaptive gate from reviewed runtime configuration.
+- `web/main.py`: Remove retired gate from reviewed web configuration.
+- `api/tests/test_agent_stack_integration.py`: Preserve specialist model and parent-budget forwarding assertions without obsolete routing injection.
+- `api/tests/test_native_harness_extensions.py`: Remove retired route-selection and alternate-model tests; preserve independent benchmark evidence assertions.
+- `api/tests/test_native_workflows_postgres.py`: Drop obsolete gate from fixture.
+- `api/tests/test_authoring_skills.py`: Preserve artifact requirement detection without retired selector.
+- `api/agent_platform/luna_benchmark.env.sh`: Remove obsolete adaptive model aliases and gate.
+- `api/agent_platform/README.md`: Document configured model and retired experiments.
+- `api/agent_platform/CODE_MAP.md`: Update source responsibilities and preflight.
+- `web/frontend/src/admin.jsx`: Retain task/receipt checks, replace experimental tier requirements with default configured route.
+- `web/frontend/src/README.md`: Distinguish historical acceptance corpus from retained verification.
+- `CODEBASE.md`: Link canonical preflight.
+- `docs/codebase/FILE_INDEX.md`: Remove retired file entry and update chat description.
+- `docs/codebase/IMPLEMENTATION.md`: Document model policy and preserve historical qualification limits.
+
+Production adaptive flag observed off on API and desired Worker. No provider, authorization, budget, data, deployment or environment change. CI, downstream-client compatibility and rollback review pending. Stacked after decision-shadow retirement.
+
+
 ## 2026-12-09 — Retire disabled decision shadow experiment (draft)
 
 - `api/agent_platform/decision_routing.py`: Remove experimental classifier, metered shadow transport and local decision prototype; production flag observed off. Preserve authoring procedures in file skills and historical usage records.

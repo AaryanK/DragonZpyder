@@ -7,14 +7,10 @@ def test_authoring_skill_only_returns_reviewed_instructions():
     assert "independently computed" in skill.invoke({"skill":"spreadsheet"})
 
 
-def test_compound_authoring_requests_are_detected_and_routed():
+def test_compound_authoring_requests_are_detected():
     from agent_platform.execution_contract import explicit_artifact_requirements
-    from agent_platform.adaptive_routing import choose_route
     prompt="Create and deliver a downloadable PDF named acceptance-1.pdf. Include a table."
     assert explicit_artifact_requirements(prompt)==[{"filename":"acceptance-1.pdf"}]
-    assert choose_route(objective=prompt,default_model="default",cheap_model=None,
-        reasoning_model="reason",builder_model="builder",
-        approved_models=frozenset({"default","reason","builder"})).tier=="authoring"
 
 
 def test_inline_multi_document_obligations_and_missing_native_structure():

@@ -134,7 +134,7 @@ Reviewed entries are source-inspected summaries; indexed entries are navigation 
 
 ## Integrated harness changes
 
-- [adaptive_routing.py](adaptive_routing.py): Conservative fast/default/reasoning selection and sticky escalation after observed failures, through the approved model gateway.
+- [model_capabilities.py](model_capabilities.py): Approved startup model preflight, including reviewed benchmark profile validation; selection uses the configured supervisor and specialist overrides.
 - [artifact_formats.py](artifact_formats.py): Render bounded PDF, DOCX, XLSX and PPTX outputs from validated structured data.
 - [file_skills.py](file_skills.py): Format-aware read/transform/generate/verify procedures and trusted fixed isolated parser programs; source-located extraction, PDF page rendering and OCR.
 - [artifact_http.py](artifact_http.py): Authenticated owner-scoped upload, list, download and deletion; only committed artifacts visible.
@@ -146,22 +146,22 @@ Reviewed entries are source-inspected summaries; indexed entries are navigation 
 - [computer_run.py](computer_run.py): Lazy scoped VM allocation, bounded pre-dispatch capacity wait, per-call authority, deadlines, serialization and cleanup receipts.
 - Reviewed authoring procedures now live in [file_skills.py](file_skills.py); the experimental shadow classifier and provider transport are retired.
 - [execution_contract.py](execution_contract.py): Shared bounded execution and exact current-turn checkpoint identification.
-- [first_party_chat.py](first_party_chat.py): Bind native chat request ledger to selected MCP, artifact, computer, media and workflow capabilities, adaptive routing and exact recovery while preserving login independence.
+- [first_party_chat.py](first_party_chat.py): Bind native chat request ledger to selected MCP, artifact, computer, media and workflow capabilities, configured model and exact recovery while preserving login independence.
 - [first_party_voice.py](first_party_voice.py): Opt-in realtime WebRTC voice transport and authenticated transcript handoff into canonical chat with exact event identity.
-- [harness.py](harness.py): Bind reviewed native, delegated and programmatic tools and adaptive middleware in one Deep Agents graph.
+- [harness.py](harness.py): Bind reviewed native, delegated and programmatic tools and bounded inference recovery in one Deep Agents graph.
 - [mcp_broker.py](mcp_broker.py): Normalize relevance of authorized capability metadata while retaining schema and invocation grants.
 - [mcp_managed_catalog.py](mcp_managed_catalog.py): Bound direct reviewed reads and QuickJS bridge, recheck account authority, enforce shared quotas and scheduled policy.
 - [media_policy.py](media_policy.py): Validate selected inline image/audio bytes and approved model/modality payloads without arbitrary remote URLs.
 - [media_tools.py](media_tools.py): Bind scoped media tools to capped metered provider gateway, durable attempts and verified artifact publication.
 - [native_workflows.py](native_workflows.py): Hatchet finite phase dispatch through the common checkpointed harness with owner authority, shared model budget and no blind replay.
-- [personal_bridge.py](personal_bridge.py): Apply common adaptive model policy to signed Operly Personal bridge.
+- [personal_bridge.py](personal_bridge.py): Use the configured model in the signed Operly Personal bridge.
 - [progress_guard.py](progress_guard.py): Detect stagnant observed action loops and stop after unresolved external outcomes.
 - [run_telemetry.py](run_telemetry.py): Privacy-minimal bounded callback for observed model/tool counts, latency and token usage; cost remains gateway-owned.
 - [runtime.py](runtime.py): Use bounded exact-turn recovery, shared routing and execution telemetry for internal harness runs.
 - [tool_outcomes.py](tool_outcomes.py): Classify observed native and external tool messages, distinguish unknown effects from successful results.
 - [tool_relevance.py](tool_relevance.py): Rank authorized metadata conservatively and abstain on ambiguous matching.
 - [worker.py](worker.py): Register gated native durable workflow Hatchet controller alongside existing jobs.
-- [workspace_bridge.py](workspace_bridge.py): Recover exact Workspace turn evidence on bounded failures and share adaptive routing without changing tenant scope.
+- [workspace_bridge.py](workspace_bridge.py): Recover exact Workspace turn evidence on bounded failures and use the configured model without changing tenant scope.
 
 ### P0 gateway termination handling
 
@@ -172,7 +172,7 @@ The metered SDK transport explicitly disables provider streaming even when a gra
 Research search-only quota denial permits synthesis without further search execution: supervisor five, researcher two. The model call and deadline limits remain bounded; snippets do not prove full-page verification.
 
 ### Unified model construction
-All production entrypoints use runtime.build_agent for role-specific model clients. Native workflow specialists inherit the same parent-budget job ID. The runtime preflight checks configured fast/reasoning roles as well as specialist roles when adaptive routing is enabled. Existing capability arguments remain authority-scoped; no new tools granted by model routing.
+All production entrypoints use runtime.build_agent for role-specific model clients. Native workflow specialists inherit the same parent-budget job ID. The runtime preflight checks the configured supervisor, explicit specialist roles and eligible reviewed profiles. Existing capability arguments remain authority-scoped; no new tools granted by model routing.
 
 ### Bounded synthesis and invalid tool recovery
 Normal supervisor has 16 model calls and specialist 7, with the last reserved for text-only synthesis. A typed gateway rejection of an undeclared tool batch permits one text-only, metered inference repair; no tool from that batch is dispatched. Generic errors are not retried. Builder's virtual-only scope is explicit. See progress_guard.py, gateway_protocol.py and test_progress_guard.py.

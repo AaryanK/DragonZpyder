@@ -1495,7 +1495,6 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         modality_token=modality_context.set(payload.interaction_modality)
         keep_warm = False
         try:
-            from .adaptive_routing import routed_model
             from .run_telemetry import RunTelemetry
             run_telemetry=RunTelemetry()
             workflow_tools=[]
@@ -1596,9 +1595,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         conversation_id=conversation_id,request_id=payload.request_id,message=payload.message,
                         claim=claim_workflow)
                     workflow_tools=bound_events if event_confirmation_id else [*workflow_tools,*bound_events]
-            selected_model,routing,route_middleware=routed_model(payload.message,
-                model_factory=model_client,has_tools=bool(tools or computer_run or media_run or workflow_tools or artifact_tools),
-                has_attachments=bool(payload.attachment_ids),durable=payload.allow_durable)
+            selected_model=model_client()
             memory_tools=[]
             if (authority is None and getattr(request.app.state,"personal_memory_ready",False)
                     and os.getenv("DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED", "1") == "1"):
@@ -1635,7 +1632,6 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 **({"artifact_tools":artifact_tools} if artifact_tools else {}),
                 **({"media_run":media_run} if media_run else {}),
                 **({"workflow_tools":workflow_tools} if workflow_tools else {}),
-                **({"routing_middleware":route_middleware} if route_middleware else {}),
                 **({"computer_run":computer_run,"computer_artifacts":computer_artifacts} if computer_run else {}),
             )
             config = {
@@ -1645,7 +1641,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 "recursion_limit": graph_superstep_limit(default=NATIVE_RECURSION_LIMIT),
                 "callbacks":[run_telemetry],
                 "metadata": {"native_computer":computer_run is not None,
-                             "model_route": routing.tier if routing else "default",
+                             "model_route": "default",
                              "selected_model": selected_model.model_name if hasattr(selected_model, "model_name") else None},
             }
             if authority is None:
@@ -1908,7 +1904,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         "conversation_id": str(conversation_id),
         "message": report["answer"][:16000],
         "dispatch": "dragonzpyder_first_party",
-        "model_route": routing.tier if routing else "default",
+        "model_route": "default",
         "decision_shadow": None,  # Retired advisory field; preserve older client shape.
         "execution_telemetry":run_telemetry.snapshot(status=report["status"],termination_reason=report.get("termination_reason")),
         "status": report["status"],

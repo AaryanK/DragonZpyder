@@ -9,6 +9,9 @@ without a separately approved routing and spend policy.
 from __future__ import annotations
 
 import httpx
+import json
+import math
+import os
 
 CATALOG_URL = "https://openrouter.ai/api/v1/models"
 MAX_CATALOG_BYTES = 5_000_000
@@ -70,3 +73,30 @@ async def preflight_tool_model(
     finally:
         if owned:
             await client.aclose()
+
+
+def reviewed_profiles():
+    """Load operator-reviewed aggregates, never model-generated routing flags."""
+    raw=os.getenv("DRAGONZPYDER_REVIEWED_MODEL_PROFILES","")
+    if not raw or len(raw)>32000:
+        return []
+    try:
+        profiles=json.loads(raw)
+        if not isinstance(profiles,list) or len(profiles)>80:
+            return []
+        valid=[]
+        for p in profiles:
+            if not isinstance(p,dict) or set(p)!={"tier","model","samples","successes","quality_lower_bound","cost_per_success","p95_latency_ms"}:
+                return []
+            if p["tier"] not in {"fast","default","reasoning","authoring"} or not isinstance(p["model"],str):
+                return []
+            if type(p["samples"]) is not int or type(p["successes"]) is not int or not 0<=p["successes"]<=p["samples"]:
+                return []
+            if any(type(p[k]) not in (int,float) or not math.isfinite(p[k]) or p[k]<0 for k in ("quality_lower_bound","cost_per_success","p95_latency_ms")):
+                return []
+            if p["quality_lower_bound"]>1 or p["quality_lower_bound"]>p["successes"]/max(1,p["samples"]):
+                return []
+            valid.append(p)
+        return valid
+    except (ValueError,TypeError,OverflowError):
+        return []
