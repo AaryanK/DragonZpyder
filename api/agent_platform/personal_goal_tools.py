@@ -50,7 +50,8 @@ def _schedule_gate() -> str:
 
 
 def personal_goal_tools(*, user_id: str, session_id: str, conversation_id: str,
-                        mcp_connection_ids: list[str] | None = None):
+                        mcp_connection_ids: list[str] | None = None,
+                        history_only: bool = False):
     """Generate tools bound to a verified service payload, NEVER model input."""
     user_id, session_id, conversation_id = (
         _canonical(value) for value in (user_id, session_id, conversation_id)
@@ -269,4 +270,6 @@ def personal_goal_tools(*, user_id: str, session_id: str, conversation_id: str,
         finally:
             await pool.close()
 
-    return [goal_schedule, goal_status, goal_cancel]
+    # Retiring product surfaces retain owner-scoped status and cancellation,
+    # but cannot advertise or dispatch the old scheduling tool.
+    return [goal_status, goal_cancel] if history_only else [goal_schedule, goal_status, goal_cancel]

@@ -112,10 +112,10 @@ Source reading (opt-in): `web_research.py` creates a fresh search/fetch grant fo
 | [`ops_benchmark.py`](ops_benchmark.py) | Navigation hint: ops benchmark; source behavior not independently reviewed. | Indexed |
 | [`orchestration.py`](orchestration.py) | LangGraph StateGraph and Send fan-out for bounded independent investigation tracks and sanitized reports. | Reviewed |
 | [`paid_tool_smoke.py`](paid_tool_smoke.py) | Navigation hint: paid tool smoke; source behavior not independently reviewed. | Indexed |
-| [`persistent_graph.py`](persistent_graph.py) | Typed resumable read-only execution graph, wake authorization, deterministic composition and verification. | Reviewed |
+| [`persistent_graph.py`](persistent_graph.py) | Legacy read-only execution graph, wake authorization, deterministic composition and verification; product bridge history-only during retirement. | Reviewed |
 | [`persistent_tool_canary.py`](persistent_tool_canary.py) | Bounded three-wake model-selected local-tool canary; validates actual tool calls and persisted result digest. | Reviewed |
 | [`personal_bridge.py`](personal_bridge.py) | Private Operly signed-session Personal entry point, isolated thread key, scheduled reads and receipt reporting. | Reviewed |
-| [`personal_goal_tools.py`](personal_goal_tools.py) | Signed-user native persistent-goal tools with trusted owner/session scope; short read-only jobs. | Reviewed |
+| [`personal_goal_tools.py`](personal_goal_tools.py) | Legacy signed-user goal tools; product bridge retains owner-scoped status and cancellation only during retirement. | Reviewed |
 | [`personal_history_http.py`](personal_history_http.py) | Gated read-only archive conversation/message endpoints; archived content never replayed into agents. | Reviewed |
 | [`personal_history_import.py`](personal_history_import.py) | Operator-only transcript export/prepare/seal/open/import with expected counts and approved owners; archive not a checkpoint. | Reviewed |
 | [`personal_wake.py`](personal_wake.py) | Durable sequential Personal MCP wakes and goal controller; renews exact-capability authority per wake. | Reviewed |

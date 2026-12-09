@@ -1,5 +1,21 @@
 # Codebase change records
 
+## 2026-12-09 — Prepare legacy workflow drain (draft)
+
+- `api/agent_platform/personal_bridge.py`: Bind legacy goal and graph tools in history-only mode; preserve signed authority, status and cancellation; no new legacy scheduling exposed to the product agent.
+- `api/agent_platform/personal_goal_tools.py`: Add history-only tool binding; preserve existing worker and offline scheduler behavior for drain.
+- `api/agent_platform/persistent_graph.py`: Add history-only tool binding; preserve existing worker and historical lookup.
+- `api/tests/test_personal_goal_tools.py`: Verify history-only binding excludes schedule and keeps identity server-bound.
+- `api/tests/test_persistent_graph.py`: Verify history-only binding excludes schedule and keeps identity server-bound.
+- `api/main.py`: Add all-time, aggregate legacy execution graph and Personal MCP goal inventories with latest updates; no private goal identifiers or payloads.
+- `web/frontend/src/admin.jsx`: Display legacy inventories and distinguish all-time database states from Hatchet state.
+- `api/agent_platform/PERSONAL_GOALS.md`: Document drain scope and remaining scheduler reconciliation.
+- `api/agent_platform/CODE_MAP.md`: Update legacy tool responsibility.
+- `docs/codebase/IMPLEMENTATION.md`: Record retirement phase, evidence and preserved authority.
+
+No data mutation, paid inference, worker deregistration, flag change or production deployment. Existing Hatchet jobs and direct operator dispatch remain pending separate reconciliation. CI and rollout review required.
+
+
 ## 2026-12-09 — Retire disabled adaptive model router (draft)
 
 - `api/agent_platform/adaptive_routing.py`: Remove disabled keyword-based and benchmark-based automatic runtime switching and alternate-model middleware; retain explicit configured supervisor/specialist models, benchmark aggregation and existing bounded same-model recovery.
