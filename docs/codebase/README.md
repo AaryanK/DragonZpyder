@@ -12,6 +12,7 @@ None.
 
 | Path | Responsibility / navigation | Evidence |
 | --- | --- | --- |
+| [`API_REFACTOR_PLAN.md`](API_REFACTOR_PLAN.md) | Proposed API module ownership, migration and compatibility gates; planning only. | Planning |
 | [`CHANGES.md`](CHANGES.md) | New documentation or navigation infrastructure; inspect its own contents. | Indexed |
 | [`FILE_INDEX.md`](FILE_INDEX.md) | New documentation or navigation infrastructure; inspect its own contents. | Indexed |
 | [`IMPLEMENTATION.md`](IMPLEMENTATION.md) | New documentation or navigation infrastructure; inspect its own contents. | Indexed |
