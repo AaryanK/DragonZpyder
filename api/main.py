@@ -683,6 +683,24 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
             return denied(405, "Method not allowed")
         return JSONResponse(admin_runtime_config(request), headers={"cache-control": "no-store"})
 
+    if path == "/internal/admin/evidence":
+        if not admin_authorized(request):
+            return denied(401, "Admin service authentication required")
+        if request.method != "GET":
+            return denied(405, "Method not allowed")
+        view = request.query_params.get("view", "coverage")
+        if view not in {"catalog", "recent", "request", "coverage"}:
+            return denied(400, "Invalid evidence view")
+        origin_id = None
+        if view == "request":
+            try:
+                origin_id = UUID(request.query_params.get("request_id", ""))
+            except ValueError:
+                return denied(400, "Invalid request UUID")
+        from admin_evidence import evidence
+        return JSONResponse(await evidence(ledger, view, origin_id),
+                            headers={"cache-control": "no-store"})
+
     if path == "/internal/admin/activity":
         if not admin_authorized(request):
             return denied(401, "Admin service authentication required")
