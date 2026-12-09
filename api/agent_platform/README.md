@@ -10,7 +10,7 @@ The original integration slice below was staging-only. Later first-party chat, v
 
 ## Luna native-harness development benchmark
 
-From the repository root, source `api/agent_platform/luna_benchmark.env.sh` in an isolated test shell before starting the API and worker or the existing acceptance runners. The supervisor and four specialist roles use `openai/gpt-6-luna`; GPT-OSS remains allowlisted for explicit control runs. Adaptive routing is off; the retired Jev shadow experiment is no longer invoked. No prompts, tools, limits, authorization, or gateway paths change. For a control run, explicitly set the supervisor and every specialist override to the control model in a fresh shell. Restart test processes after changing model settings. Supply existing approved test credentials and metered gateway separately; this profile neither authorizes paid tests nor provisions services. It is never loaded automatically and refuses to load when the Railway environment is named production. Compare actual inference receipts, verified outcomes, latency and billed costs. Full integration and provider-gateway validation are pending.
+From the repository root, source `api/agent_platform/luna_benchmark.env.sh` in an isolated test shell before starting the API and worker or the existing acceptance runners. The supervisor and four specialist roles use `openai/gpt-6-luna`; GPT-OSS remains allowlisted for explicit control runs. The retired adaptive and Jev shadow experiments are no longer invoked. No prompts, tools, limits, authorization, or gateway paths change. For a control run, explicitly set the supervisor and every specialist override to the control model in a fresh shell. Restart test processes after changing model settings. Supply existing approved test credentials and metered gateway separately; this profile neither authorizes paid tests nor provisions services. It is never loaded automatically and refuses to load when the Railway environment is named production. Compare actual inference receipts, verified outcomes, latency and billed costs. Full integration and provider-gateway validation are pending.
 
 ## Structured native authoring
 
@@ -25,7 +25,7 @@ truth of source data.
 Automatic ordinary tool binding is request-scoped and lazy; media and computer
 operations retain their independent admission controls. Approved authoring model
 routing and progressive read-only skill instructions reuse the core harness.
-System One has a private metered descriptor-only transport using OPENROUTER_API_KEY under existing production/staging caps; enable DRAGONZPYDER_DECISION_SHADOW_ENABLED=1 after validation. Live acceptance remains outstanding. Reviewed benchmark profiles may rank approved candidates after independent evaluation; the local classifier is an offline prototype.
+The retired shadow classifier and adaptive router are no longer runtime selection paths. Reviewed benchmark aggregates remain available for offline model evaluation and approved startup preflight. Model selection uses the configured supervisor and explicit, allowlisted specialist role overrides.
 Durable and voice grants remain explicit.
 
 ## Native renderer reliability

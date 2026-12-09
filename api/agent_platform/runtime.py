@@ -87,7 +87,7 @@ class AgentPipelineError(RuntimeError):
         self.phase = phase
 
 
-def build_agent(model, checkpointer, *, parent_job_id: str | None = None, routing_middleware=None, **capabilities):
+def build_agent(model, checkpointer, *, parent_job_id: str | None = None, **capabilities):
     """Single Deep Agents harness for internal API and Hatchet execution.
 
     The historical V1 flag no longer selects a second agent implementation.
@@ -111,7 +111,7 @@ def build_agent(model, checkpointer, *, parent_job_id: str | None = None, routin
             finally:
                 role_context.reset(role_token)
     return build_frontier_agent(model, checkpointer, specialist_models=models,
-        **capabilities, **({"routing_middleware":routing_middleware} if routing_middleware else {}))
+        **capabilities)
 
 
 def model_client(*, model_override: str | None = None,
@@ -366,7 +366,7 @@ class AgentRuntime:
         if os.getenv("DRAGONZPYDER_AGENTS_ENABLED") != "1":
             raise RuntimeError("Agent runtime feature flag is disabled")
         model_client()  # Validate the model and gateway credentials at startup.
-        from .adaptive_routing import reviewed_profiles
+        from .model_capabilities import reviewed_profiles
         approved={x.strip() for x in os.getenv("DRAGONZPYDER_RUNTIME_ALLOWED_MODELS","openai/gpt-oss-120b").split(",")}
         benchmark_models={p["model"] for p in reviewed_profiles() if p["model"] in approved and p["samples"]>=30 and p["quality_lower_bound"]>=.80}
         if os.getenv("DRAGONZPYDER_AGENT_REQUIRE_MODEL_PREFLIGHT") == "1" or benchmark_models:
@@ -376,8 +376,6 @@ class AgentRuntime:
             from .model_capabilities import preflight_tool_model
             selected = {configured_model(),*(configured_model(m) for m in benchmark_models)}
             roles = ["analyst", "verifier", "researcher", "builder"]
-            if os.getenv("DRAGONZPYDER_ADAPTIVE_ROUTING_ENABLED") == "1":
-                roles.extend(("fast", "reasoning"))
             for role in roles:
                 override = os.getenv(
                     "DRAGONZPYDER_AGENT_" + role.upper() + "_MODEL_ID", ""
@@ -415,9 +413,7 @@ class AgentRuntime:
         if not isinstance(prompt, str) or not 1 <= len(prompt.strip()) <= 12000:
             raise ValueError("Prompt must be 1–12000 characters")
         key = thread_key(service_id, thread_id)
-        from .adaptive_routing import routed_model
-        model,route,route_middleware=routed_model(prompt,model_factory=model_client,
-            has_tools=False,parent_job_id=parent_job_id,durable=parent_job_id is not None)
+        model=model_client(**({"parent_job_id":parent_job_id} if parent_job_id is not None else {}))
         from .delegation_trace import DelegationTrace
         delegation_trace = DelegationTrace()
         from .run_telemetry import RunTelemetry
@@ -434,8 +430,7 @@ class AgentRuntime:
         try:
             agent = (
                 build_agent(model,self._checkpointer,
-                    **({"parent_job_id":parent_job_id} if parent_job_id is not None else {}),
-                    **({"routing_middleware":route_middleware} if route_middleware else {}))
+                    **({"parent_job_id":parent_job_id} if parent_job_id is not None else {}))
             )
         except Exception as exc:
             raise AgentPipelineError("construction") from exc
@@ -497,7 +492,7 @@ class AgentRuntime:
             report = summarize_agent_result(current)
         trace = delegation_trace.snapshot()
         report["execution_id"] = trace["execution_id"]
-        report["model_route"] = route.tier if route else "default"
+        report["model_route"] = "default"
         report["execution_telemetry"] = emit_execution(report["status"],report.get("termination_reason"))
         report["delegation_spans"] = trace["spans"]
         report["parallelism_observed"] = trace["parallelism_observed"]

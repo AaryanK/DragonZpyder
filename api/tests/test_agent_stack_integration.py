@@ -113,8 +113,8 @@ def test_shared_builder_propagates_specialists_and_authorized_capabilities(monke
         return "graph"
     monkeypatch.setattr(harness,"build_frontier_agent",factory)
     marker=object()
-    assert runtime.build_agent("supervisor","checkpoint",parent_job_id="parent",delegated_tools=marker,routing_middleware=marker)=="graph"
-    assert captured["delegated_tools"] is marker and captured["routing_middleware"] is marker
+    assert runtime.build_agent("supervisor","checkpoint",parent_job_id="parent",delegated_tools=marker)=="graph"
+    assert captured["delegated_tools"] is marker
     assert captured["specialist_models"]=={x:"test/"+x for x in ("analyst","verifier","researcher","builder")}
     assert all(x["parent_job_id"]=="parent" for x in calls)
     calls.clear()

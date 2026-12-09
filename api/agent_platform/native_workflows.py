@@ -1096,7 +1096,6 @@ async def execute_phase(goal_id,app_state):
     from .runtime import build_agent
     from .execution_contract import exact_turn_state, graph_superstep_limit
     from .personal_bridge import personal_thread
-    from .adaptive_routing import routed_model
     async with _conversation_db() as db:
         key="dz-native-workflow:"+str(goal_id)
         if not await db.fetchval("SELECT pg_try_advisory_lock(hashtextextended($1,0))",key):
@@ -1271,9 +1270,7 @@ async def execute_phase(goal_id,app_state):
                 step.tool.startswith("computer_") for step in phase.tool_chain.steps))
             try:
                 if phase.tool_chain is None:
-                    model,route,route_middleware=routed_model(phase.objective,model_factory=model_client,
-                        has_tools=bool(plan.mcp_connection_ids),has_attachments=bool(attachments),
-                        durable=True,parent_job_id=str(goal_id))
+                    model=model_client(parent_job_id=str(goal_id))
                 elif recovering:
                     return await stop("chain_outcome_unconfirmed","uncertain")
                 if recovering:
@@ -1379,8 +1376,7 @@ async def execute_phase(goal_id,app_state):
                     else:
                         agent=build_agent(model,runtime._checkpointer,parent_job_id=str(goal_id),
                             delegated_tools=delegated or None,artifact_tools=native_artifacts,
-                            computer_run=run,computer_artifacts=computer_binding,
-                            routing_middleware=route_middleware)
+                            computer_run=run,computer_artifacts=computer_binding)
                         graph_input={"messages":[{"role":"user","content":prompt,"id":str(run_id)}]}
                         if workspace:
                             graph_input["files"]=workspace
