@@ -671,13 +671,15 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
   syncComposerAction();
 
   try {
+    const deliveryStart=performance.now();
+    let firstDeltaMs=null;
     let preview="";
     const result = voiceTurn ? await api("/dz/v2/personal/voice/"+encodeURIComponent(voiceTurn.sessionId)+"/turn",{method:"POST",body:{event_id:voiceTurn.eventId,transcript:clean}}) : await submitViaClientAdapter(clean, requestId,{files:selectedFiles,allowComputer,allowMedia,allowDurable,session:requestSession,conversationId:requestConversation,onEvent:event=>{
       if(state.session!==requestSession)return;
       if(event.type==="request_identity"&&event.request_id===requestId){bindRunConversation(run,event.conversation_id);return;}
       progress.event(event);
       if(event.type==="reset"){preview="";pending.update({content:""});}
-      if(event.type==="delta"&&typeof event.text==="string"){preview=(preview+event.text).slice(0,16000);pending.update({content:preview});}
+      if(event.type==="delta"&&typeof event.text==="string"){if(firstDeltaMs===null&&event.text.length)firstDeltaMs=Math.round(performance.now()-deliveryStart);preview=(preview+event.text).slice(0,16000);pending.update({content:preview});}
       if(event.type==="phase"&&!preview&&typeof event.message==="string")pending.update({content:event.message.slice(0,300)});
     }});
     if(state.session!==requestSession)return;
@@ -701,7 +703,9 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
     // Best-effort receipt after applying a persisted native response to client state.
     // Never delay completion, retry execution, or acknowledge a different session.
     if(result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId&&state.session===requestSession){
-      void api("/dz/v2/personal/requests/"+encodeURIComponent(requestId)+"/delivery-receipt",{method:"POST",body:{}}).catch(()=>{});
+      const appliedMs=Math.round(performance.now()-deliveryStart);
+      const metrics=appliedMs<=3600000?{first_delta_ms:firstDeltaMs,applied_ms:appliedMs,visible_at_apply:document.visibilityState==="visible"&&ownsView()}:{};
+      void api("/dz/v2/personal/requests/"+encodeURIComponent(requestId)+"/delivery-receipt",{method:"POST",body:metrics}).catch(()=>{});
     }
     await Promise.all([loadConversations({ restoreLatest: !run }), refreshApprovals()]);
     // MCP tools may request Kernel approval inside the model run. The agent's
