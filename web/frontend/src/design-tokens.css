@@ -521,3 +521,10 @@ body:has(.v4-settings-shell){background:radial-gradient(ellipse at 16% 0%,color-
 #app-shell.dz-luminous-v4 .v4-generated-live-list article{display:grid;gap:4px;min-width:0;padding:10px;border:1px solid var(--v4-line);border-radius:10px;background:var(--v4-fill);overflow-wrap:anywhere}
 #app-shell.dz-luminous-v4 .v4-generated-live-list strong{font-size:13px}
 #app-shell.dz-luminous-v4 .v4-generated-live-list small{font-size:11px;color:var(--v4-muted)}
+
+/* Compact contextual execution: same authoritative transcript store as chat. */
+#app-shell.dz-luminous-v4 .v4-context-tabs{flex-wrap:wrap}
+#app-shell.dz-luminous-v4 .v4-context-execution{min-width:0;margin:8px 0;padding:10px;overflow-wrap:anywhere}
+#app-shell.dz-luminous-v4 .v4-context-execution .dz-execution-row{flex-wrap:wrap}
+#app-shell.dz-luminous-v4 .v4-context-execution a,#app-shell.dz-luminous-v4 .v4-context-file-list a{color:var(--v4-accent);overflow-wrap:anywhere}
+#app-shell.dz-luminous-v4 .v4-context button:focus-visible{outline:2px solid var(--v4-accent);outline-offset:2px}
