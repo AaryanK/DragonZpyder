@@ -22,6 +22,7 @@ async def resolve_browser_principal(
     db_factory=None,
     issuer_resolver=None,
     session_resolver=None,
+    denial_detail: str = "Active DragonZpyder session required",
 ) -> UserPrincipal:
     """Validate an existing browser session and return its authenticated subject.
 
@@ -34,8 +35,10 @@ async def resolve_browser_principal(
     database = _identity_db if db_factory is None else db_factory
     issuer = _issuer if issuer_resolver is None else issuer_resolver
     resolver = resolve_browser_session if session_resolver is None else session_resolver
-    if changing and request.headers.get("origin") != issuer():
-        raise HTTPException(403, "Origin rejected")
+    if changing:
+        expected = issuer()
+        if not expected or request.headers.get("origin") != expected:
+            raise HTTPException(403, "Origin rejected")
     secret = request.cookies.get("__Host-dz_identity", "")
     csrf = request.headers.get("x-dz-csrf", "") if changing else None
     try:
@@ -44,7 +47,7 @@ async def resolve_browser_principal(
                 conn, secret=secret, csrf=csrf, require_csrf=changing,
             )
     except SessionDenied:
-        raise HTTPException(401, "Active DragonZpyder session required") from None
+        raise HTTPException(401, denial_detail) from None
     return UserPrincipal(subject=subject)
 
 

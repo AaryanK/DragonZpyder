@@ -595,3 +595,7 @@ OpenRouter owns native session admission, transcription, canonical chat and spee
 ## Shared execution evidence and recovery classification (review branch)
 
 The canonical execution contract now owns typed inference failure classification, its recovery reason mapping and bounded public receipt projection. Internal runtime, browser chat, Workspace bridge, durable workflow, harness and progress guard import it directly; Personal bridge retains compatibility exports. Workspace retains its stricter request-rejection recovery policy, and each surface keeps its existing authority, deadline, checkpoint and cancellation semantics. No new retries or inference dispatch are introduced. This is not a full orchestration merger.
+
+## Shared browser authentication adoption
+
+MCP browser connection endpoints and the independent identity-status route delegate to the shared request resolver, with existing gates and error messages retained. Missing mutation Origin configuration fails closed. Identity consent, logout, and account mutations retain existing transaction-scoped session validation to preserve lock/recheck semantics. Service and delegated authentication remain distinct.

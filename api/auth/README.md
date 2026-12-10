@@ -35,3 +35,5 @@ pytest -q api/tests/test_identity_request_dependencies.py api/tests/test_first_p
 ```
 
 The first-party compatibility wrapper retains trusted in-process adapter seams used by existing tests. Tests cover method-based CSRF routing, bad Origin, session rejection, read behavior, immutable identity, missing cookie despite bearer, feature/production gating and infrastructure failure. Existing DB tests remain authoritative for SQL account checks. No deploy, DB changes, or paid inference.
+
+First-party chat, identity status and MCP browser endpoints use the same request resolver. MCP preserves its separate feature gate and OAuth attempt binding; transaction-scoped identity consent, logout and profile operations continue using the same low-level identity session validator inside their existing transaction. No service/OIDC/delegated token authority is merged.
