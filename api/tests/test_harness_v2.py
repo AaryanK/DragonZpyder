@@ -445,7 +445,9 @@ def test_capability_selection_respects_combined_gateway_ceiling():
     async def run():
         optional=[SimpleNamespace(name=f"optional_{i}") for i in range(MAX_AGENT_TOOLS + 15)]
         core=[SimpleNamespace(name=f"core_{i}") for i in range(12)]
-        select, middleware, _ = model_capability_selector({"external_apps":optional})
+        from agent_platform.run_telemetry import RunTelemetry
+        telemetry=RunTelemetry()
+        select, middleware, _ = model_capability_selector({"external_apps":optional},telemetry=telemetry)
         request=Request(core+optional+[select])
         initial=await middleware.awrap_model_call(request,handler)
         assert len(initial)==13
@@ -461,6 +463,10 @@ def test_capability_selection_respects_combined_gateway_ceiling():
         import pytest
         with pytest.raises(AgentProtocolError):
             await middleware.awrap_model_call(Request([SimpleNamespace(name=f"c{i}") for i in range(MAX_AGENT_TOOLS+1)]),handler)
+        events=telemetry.snapshot(status="completed")["selection_events"]
+        assert [e["action"] for e in events]==["exposure_selected","selection_over_capacity","exposure_selected","selection_accepted","exposure_selected","exposure_reset","core_over_limit"]
+        assert events[0]["exposed"]==13 and events[4]["exposed"]==MAX_AGENT_TOOLS
+        assert "optional_0" not in str(events)
     asyncio.run(run())
 
 
