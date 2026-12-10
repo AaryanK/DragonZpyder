@@ -476,3 +476,71 @@ async def managed_catalog_tools(
             os.getenv("DRAGONZPYDER_MCP_DIRECT_READS_ENABLED") == "1"):
         bound.extend(await direct_read_tools(catalog, objective))
     return bound
+
+
+def automatic_chat_accounts(rows, selected_account_ids, reviewed):
+    """Pick only an unambiguous explicitly opted-in account per provider.
+
+    A manual selection overrides automatic routing for that provider. Never
+    infer the intended account when several active accounts exist.
+    """
+    selected = set(selected_account_ids)
+    by_provider = {}
+    for row in rows:
+        if row["status"] == "active" and row["provider_id"] in reviewed:
+            by_provider.setdefault(row["provider_id"], []).append(row)
+    return tuple(sorted(group[0]["connection_id"] for group in by_provider.values()
+                        if len(group) == 1
+                        and group[0]["connection_id"] not in selected
+                        and group[0].get("automatic_chat") is True))
+
+
+def app_directory_tools(*, manager, owner, selected_account_ids, authorize):
+    """One bounded metadata retrieval tool, even when no app is connected."""
+    from langchain_core.tools import tool, ToolException
+    from .tool_relevance import rank_candidates
+
+    @tool("search_apps")
+    async def search_apps(query: str, limit: int = 10) -> list[dict]:
+        """Find installed/reviewed external app capabilities by task or service name.
+
+        Search does not contact providers, connect accounts or grant access.
+        Use when a user asks to work with an external service, including when
+        its account is not yet connected. Results identify access requirements.
+        """
+        if not isinstance(query, str) or not 1 <= len(query.strip()) <= 300 or type(limit) is not int or not 1 <= limit <= 20:
+            raise ToolException("Provide a bounded app search query")
+        try:
+            await authorize()
+            reviewed = reviewed_providers()
+            rows = await manager.list_connections(owner)
+            active = [r for r in rows if r["status"] == "active"]
+            selected = set(selected_account_ids)
+            automatic = set(automatic_chat_accounts(rows, selected, reviewed))
+            ranked = rank_candidates(query, (
+                (p.provider_id, p.description, p.readonly_tools | frozenset(dict(p.approval_tools)))
+                for p in reviewed.values()
+            ))
+            result = []
+            for candidate in ranked[:limit]:
+                p = reviewed[candidate.provider_id]
+                capability = candidate.tool_name
+                read = capability in p.readonly_tools
+                accounts = [r for r in active if r["provider_id"] == p.provider_id]
+                eligible = [r for r in accounts if r["connection_id"] in selected or
+                            (read and r["connection_id"] in automatic)]
+                status = ("available" if len(eligible) == 1 else
+                          "choose_account" if len(eligible) > 1 or len(accounts) > 1 else
+                          "enable_chat_access" if accounts else "connection_required")
+                item = {"service": p.provider_id, "tool_name": capability,
+                        "access": status, "mode": "read" if read else "exact_approval_required",
+                        "manage_url": "https://dragonzpyder.xyz/app?panel=connections&provider=" + p.provider_id}
+                if status == "available":
+                    item["provider_id"] = eligible[0]["connection_id"]
+                result.append(item)
+            return result
+        except Exception:
+            raise ToolException("App directory temporarily unavailable") from None
+
+    search_apps.handle_tool_error = True
+    return [search_apps]
