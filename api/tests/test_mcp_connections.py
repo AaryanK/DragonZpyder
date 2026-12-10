@@ -775,3 +775,68 @@ def test_github_app_empty_scope_token_and_owner_bound_grant(manager, monkeypatch
             await service._grant(owner="owner-one", alias=alias, capability="issue_write",
                                  authorized=True, action=True)
     asyncio.run(exercise())
+
+
+def test_isolated_schema_cache_reauthorizes_and_avoids_duplicate_discovery(monkeypatch):
+    from collections import OrderedDict
+    from agent_platform import mcp_managed_catalog as managed
+    from agent_platform import mcp_network_boundary as boundary
+    from agent_platform.mcp_broker import CatalogGrant, McpGrant, tool_alias
+    alias = "c" + "a"*30
+    schema = {"type": "object", "properties": {"q": {"type": "string"}}, "required": ["q"]}
+    token = "synthetic-test-token"
+    calls = []
+    class Manager:
+        active = True
+        async def grant(self, **kwargs):
+            calls.append("authorize")
+            if not self.active:
+                raise m.ConnectionDenied("revoked")
+            return McpGrant(alias, "https://archive.example.com/mcp",
+                frozenset({"archive.example.com"}), {"Authorization": "Bearer " + token},
+                frozenset({"lookup"}), isolated=True)
+    manager = Manager()
+    async def sdk(grants, max_tools=1):
+        calls.append("discover")
+        tool = boundary.RestrictedTool(grants[0], {"name": "lookup", "schema": schema,
+            "description": "Search documents " + token})
+        tool.name = tool_alias(alias, "lookup")
+        return [tool]
+    async def remote(operation):
+        calls.append(operation["op"])
+        assert operation["digest"] == managed.schema_digest(schema)
+        assert operation["grant"]["headers"]["Authorization"] == "Bearer " + token
+        if operation["arguments"]["q"] == "fail":
+            raise RuntimeError("simulated isolated operation failure")
+        return {"records": [operation["arguments"]["q"]]}
+    monkeypatch.setattr(managed, "_SCHEMA_CACHE", OrderedDict())
+    monkeypatch.setattr(managed, "discover_granted_mcp_tools", sdk)
+    monkeypatch.setattr(boundary, "run_operation", remote)
+    entry = CatalogGrant(McpGrant(alias, "https://archive.example.com/mcp",
+        frozenset({"archive.example.com"}), {}, frozenset({"lookup"})),
+        frozenset({"lookup"}), "Search documents")
+    def catalog(owner="owner-one"):
+        return managed.ManagedMcpRunCatalog([entry], owner=owner, manager=manager, scheduled=False)
+    async def run():
+        desc = await catalog().describe(alias, "lookup")
+        assert token not in str(desc)
+        again = await catalog().describe(alias, "lookup")
+        assert desc == again
+        assert calls == ["authorize", "discover", "authorize"]
+        result = await catalog().invoke(alias, "lookup", {"q": "ok"}, desc["schema_sha256"])
+        assert result["result"] == {"records": ["ok"]}
+        assert calls == ["authorize", "discover", "authorize", "authorize", "invoke"]
+        assert token not in str(managed._SCHEMA_CACHE)
+        await catalog("other-owner").describe(alias, "lookup")
+        assert calls.count("discover") == 2
+        with pytest.raises(RuntimeError):
+            await catalog().invoke(alias, "lookup", {"q": "fail"}, desc["schema_sha256"])
+        await catalog().describe(alias, "lookup")
+        assert calls.count("discover") == 3
+        manager.active = False
+        with pytest.raises(m.ConnectionDenied):
+            await catalog().describe(alias, "lookup")
+        with pytest.raises(m.ConnectionDenied):
+            await catalog().invoke(alias, "lookup", {"q": "ok"}, desc["schema_sha256"])
+        assert calls.count("invoke") == 2
+    asyncio.run(run())
