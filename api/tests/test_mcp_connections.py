@@ -722,3 +722,56 @@ def test_mcp_session_uses_shared_resolver_and_keeps_opaque_reference(monkeypatch
         asyncio.run(routes._session(request, changing=True))
     assert exc.value.status_code == 401
     assert exc.value.detail == "Active first-party browser session required"
+
+
+
+def test_github_app_read_pilot_registry(monkeypatch):
+    env(monkeypatch)
+    monkeypatch.delenv("DRAGONZPYDER_GITHUB_APP_MCP_ENABLED", raising=False)
+    monkeypatch.setenv("DZ_GITHUB_APP_CLIENT_ID", "test-client-id")
+    monkeypatch.setenv("DZ_GITHUB_APP_CLIENT_SECRET", "synthetic-secret")
+    assert "github" not in m.reviewed_providers()
+    monkeypatch.setenv("DRAGONZPYDER_GITHUB_APP_MCP_ENABLED", "1")
+    provider = m.reviewed_providers()["github"]
+    assert provider.client_id == "test-client-id"
+    assert provider.client_secret_env == "DZ_GITHUB_APP_CLIENT_SECRET"
+    assert provider.issuer == "https://github.com/login/oauth"
+    assert provider.mcp_url == "https://api.githubcopilot.com/mcp"
+    assert provider.requested_scopes == ()
+    assert provider.readonly_tools == {"get_file_contents", "issue_read"}
+    assert not provider.approval_tools and not provider.scheduled_tools
+    assert "synthetic-secret" not in repr(provider)
+    monkeypatch.delenv("DZ_GITHUB_APP_CLIENT_SECRET")
+    with pytest.raises(m.ConnectionDenied):
+        m.reviewed_providers()
+
+
+def test_github_app_empty_scope_token_and_owner_bound_grant(manager, monkeypatch):
+    service, db = manager
+    monkeypatch.setenv("DRAGONZPYDER_GITHUB_APP_MCP_ENABLED", "1")
+    monkeypatch.setenv("DZ_GITHUB_APP_CLIENT_ID", "test-client-id")
+    monkeypatch.setenv("DZ_GITHUB_APP_CLIENT_SECRET", "synthetic-secret")
+    provider = m.reviewed_providers()["github"]
+
+    async def exercise():
+        connection = await service._persist_token("owner-one", provider, "GitHub test", {
+            "access_token": "synthetic-user-access-token",
+            "refresh_token": "synthetic-refresh-token",
+            "token_type": "bearer",
+            "scope": "",
+            "expires_in": 28800,
+        })
+        alias = connection["connection_id"]
+        assert connection["scopes"] == []
+        grant = await service.grant(owner="owner-one", alias=alias,
+                                    capability="get_file_contents", authorized=True)
+        assert grant.capability_ids == {"get_file_contents"}
+        assert grant.headers["Authorization"] == "Bearer synthetic-user-access-token"
+        for owner, capability in (("owner-two", "get_file_contents"), ("owner-one", "issue_write")):
+            with pytest.raises(m.ConnectionDenied):
+                await service.grant(owner=owner, alias=alias,
+                                    capability=capability, authorized=True)
+        with pytest.raises(m.ConnectionDenied):
+            await service._grant(owner="owner-one", alias=alias, capability="issue_write",
+                                 authorized=True, action=True)
+    asyncio.run(exercise())

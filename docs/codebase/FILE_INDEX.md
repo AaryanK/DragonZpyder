@@ -2,6 +2,17 @@
 
 | Added path | Responsibility | Evidence |
 | --- | --- | --- |
+| [`MCP_EGRESS_QUALIFICATION.md`](../../api/agent_platform/MCP_EGRESS_QUALIFICATION.md) | External MCP network boundary design and independent staging acceptance criteria. | Design only |
+| [`mcp_network_boundary.py`](../../api/agent_platform/mcp_network_boundary.py) | Single opt-in provider-independent namespace boundary; exact OAuth and signed grants, both SDK generations. | CI/live qualification pending |
+| [`test_mcp_github_boundary.py`](../../api/tests/test_mcp_github_boundary.py) | Offline DNS, grant, transport and gate regressions. | CI pending |
+| [`mcp_github_boundary_live.py`](../../api/tests/mcp_github_boundary_live.py) | Credential-free live OAuth discovery through actual production transport. | Railway smoke pending |
+| [`mcp_egress_railway_probe.py`](../../api/tests/mcp_egress_railway_probe.py) | One-shot Railway staging namespace and Unix socket relay feasibility probe; no credentials. | Pending live test |
+| [`Dockerfile.mcp-egress-probe`](../../api/tests/Dockerfile.mcp-egress-probe) | Minimal image for disposable staging probe, not an application service. | Pending build |
+| [`mcp_egress_authenticated_ci.py`](../../api/tests/mcp_egress_authenticated_ci.py) | Real GitHub metadata and catalog read using ephemeral CI token through restricted namespace. | CI pending; not user OAuth |
+| [`mcp_egress_ci_fixture.py`](../../api/tests/mcp_egress_ci_fixture.py) | Disposable CI canaries and pinned allowlisted HTTPS relay; not production proxy. | CI pending |
+| [`mcp_egress_linux_canary.sh`](../../api/tests/mcp_egress_linux_canary.sh) | Linux namespace direct IPv4/IPv6 deny counters and public GitHub TLS checks. | CI pending |
+| [`mcp_egress_probe.py`](../../api/agent_platform/mcp_egress_probe.py) | Operator-only controlled TCP canary probe; never certifies firewall enforcement. | Offline tests |
+| [`test_mcp_egress_probe.py`](../../api/tests/test_mcp_egress_probe.py) | No-network tests for canary validation and inconclusive denial semantics. | CI pending |
 | [`docs/codebase/LATEST_FINDINGS.md`](../../docs/codebase/LATEST_FINDINGS.md) | Dated engineering findings, observed failures and next capability-layer acceptance priorities. | Assessment; not runtime verification |
 | [`schema_operator_test_manual.sql`](../../api/identity/schema_operator_test_manual.sql) | Explicit operator-only expiring Personal test identities, bounded provisioning, reserved identifiers and restrictive runtime RLS. | Reviewed |
 | [`test_identity_operator_test_postgres.py`](../../api/tests/test_identity_operator_test_postgres.py) | Disposable real PostgreSQL login/CSRF/expiry/least-privilege tests preserving imported-user activation fences. | Reviewed |

@@ -75,6 +75,10 @@ async def bind_reviewed_remote_mcp(hub: CapabilityHub, manifests: list[ApprovedM
     # Keep the previous manifest shape as a compatibility boundary. It stores
     # aliases prefixed with the server name; the original tool name is the
     # suffix. All discovery now passes through the provider-neutral broker.
+    from .mcp_network_boundary import enabled as namespace_enabled, as_langchain_tool
+    isolated=namespace_enabled()
+    if os.getenv("RAILWAY_ENVIRONMENT_NAME","").lower()=="production" and not isolated:
+        raise CapabilityHubError("Production public MCP requires namespace isolation")
     grants = []
     for manifest in manifests:
         prefix = manifest.name + "_"
@@ -82,6 +86,7 @@ async def bind_reviewed_remote_mcp(hub: CapabilityHub, manifests: list[ApprovedM
             manifest.name, manifest.url,
             frozenset({urlsplit(manifest.url).hostname}), {},
             frozenset(name[len(prefix):] for name in manifest.allowed_readonly_tools),
+            isolated=isolated,
         ))
     try:
         selected = await asyncio.wait_for(
@@ -92,7 +97,7 @@ async def bind_reviewed_remote_mcp(hub: CapabilityHub, manifests: list[ApprovedM
     allowed = {name for manifest in manifests for name in manifest.allowed_readonly_tools}
     if {tool.name for tool in selected} != allowed:
         raise CapabilityHubError("Approved MCP tools could not be verified")
-    hub.register(provider="mcp", tools=selected, risk="approved")
+    hub.register(provider="mcp", tools=[as_langchain_tool(t) for t in selected] if isolated else selected, risk="approved")
     return hub
 
 
@@ -109,6 +114,10 @@ def reviewed_public_catalog_tools() -> list:
     if (os.getenv("DRAGONZPYDER_MCP_EXPERIMENTAL_ENABLED") != "1"
             or os.getenv("DRAGONZPYDER_MCP_EGRESS_FIREWALL_ENFORCED") != "1"):
         raise CapabilityHubError("Reviewed MCP catalog requires enforced egress")
+    from .mcp_network_boundary import enabled as namespace_enabled
+    isolated=namespace_enabled()
+    if os.getenv("RAILWAY_ENVIRONMENT_NAME","").lower()=="production" and not isolated:
+        raise CapabilityHubError("Production public MCP requires namespace isolation")
     hosts = frozenset(x.strip().lower() for x in
         os.getenv("DRAGONZPYDER_MCP_TRUSTED_HOSTS", "").split(",") if x.strip())
     raw = os.getenv("DRAGONZPYDER_MCP_PUBLIC_CATALOG_JSON", "[]")
@@ -151,7 +160,7 @@ def reviewed_public_catalog_tools() -> list:
                 raise ValueError("Local endpoint forbidden")
             exact_names = frozenset(names)
             entries.append(CatalogGrant(
-                McpGrant(provider, url, hosts, {}, exact_names),
+                McpGrant(provider, url, hosts, {}, exact_names, isolated=isolated),
                 exact_names, description,
             ))
         return catalog_tools(McpRunCatalog(entries))
