@@ -1,5 +1,10 @@
 # Codebase change records
 
+## 2026-12-10 — Composer notice pointer interaction
+
+- `web/frontend/src/design-tokens.css`: Explicitly enable pointer hit testing and visible keyboard focus for actionable background/app notices inside the floating composer; preserve transparent overlay behavior elsewhere.
+- `web/frontend/tests/native-routing.spec.js`: Preserve actual browser click, assert hit testing with a trial click, and coordinate fixture recovery with the pointer event rather than racing periodic polling. CI rerun pending.
+
 ## 2026-12-10 — Native recurring and event trigger management
 
 - `web/frontend/src/NativeTriggers.jsx`: Add first-party owner-scoped cron and event list/read management via the shared JSON/CSRF client. Present authoritative UTC expression, occurrence claim bounds, expiry, trigger filters/phase plan and one-run event-file authority. Fresh exact record review precedes explicit confirm/cancel; validate returned identity/state and distinguish local cancellation from scheduler cleanup. Fence session/view reads; do not create schedules, infer next-run times, retry mutations or claim verified execution.
