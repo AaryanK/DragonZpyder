@@ -4,13 +4,13 @@ const calls=new Set();
 // Native voice reservations belong to the authenticated session, not the
 // legacy companion. Let a submitted start settle even if the UI closes,
 // so a late accepted provider call can be ended rather than orphaned.
-let nativeCall=null,nativePending=null,nativeClosing=null,expiryTimer=null,nativeBusy=false,modularRoom=null;
+let nativeCall=null,nativePending=null,nativeClosing=null,expiryTimer=null,nativeRoom=null;
 function voiceContext(){return window.dragonzpyderVoiceContext?.()||{available:false,native:false}}
 function endNative(call){
   if(!call||call.ending)return call?.ending;
   call.ending=(async()=>{
     try{
-      const res=await fetch("/dz/v2/personal/voice/"+(call.openrouter?"sessions/":call.modular?"modular/":"")+call.id+"/end",{
+      const res=await fetch("/dz/v2/personal/voice/sessions/"+call.id+"/end",{
         method:"POST",credentials:"same-origin",headers:{"X-DZ-CSRF":call.csrf},cache:"no-store",keepalive:true,redirect:"error"
       });
       if(!res.ok)throw Error("Voice hangup unconfirmed");
@@ -122,10 +122,9 @@ function row(id,label,value,append=false){
 }
 function send(event){if(channel?.readyState==="open")channel.send(JSON.stringify(event))}
 function cleanup(){
-  nativeBusy=false;
   version++;clearTimeout(expiryTimer);expiryTimer=null;
   const closing=nativeCall;nativeCall=null;
-  const room=modularRoom;modularRoom=null;if(room)void room.disconnect();
+  const room=nativeRoom;nativeRoom=null;if(room)void room.disconnect();
   if(closing){closing.closed=true;if(closing.settled)void endNative(closing);}
   else controller?.abort();
   controller=null;
@@ -140,7 +139,7 @@ function cleanup(){
   window.dispatchEvent(new Event("dragonzpyder:voice-closed"));
 }
 function close(){cleanup();panel.hidden=true;setStatus("Ended");launch.focus()}
-window.addEventListener("dragonzpyder:voice-playback-mute",event=>modularRoom?.setPlaybackMuted?.(Boolean(event.detail?.muted)));
+window.addEventListener("dragonzpyder:voice-playback-mute",event=>nativeRoom?.setPlaybackMuted?.(Boolean(event.detail?.muted)));
 async function handleTool(item,v){
   if(!item.call_id||calls.has(item.call_id))return;
   calls.add(item.call_id);
@@ -156,32 +155,7 @@ async function handleTool(item,v){
   send({type:"conversation.item.create",item:{type:"function_call_output",call_id:item.call_id,output:JSON.stringify(output)}});
   send({type:"response.create"});setStatus("Listening — speak naturally","listening");
 }
-function finishAgentPlayback(){
-  nativeBusy=false;
-  for(const t of mic?.getAudioTracks()||[])t.enabled=!silent;
-  setStatus(silent?"Microphone muted":"Listening — speak naturally","listening");
-}
-async function handleAgentTranscript(e,v){
-  const call=nativeCall,transcript=String(e.transcript||"").trim(),eventId=e.item_id;
-  if(!call?.agentMode||!eventId||!transcript||silent||nativeBusy||calls.has(eventId))return;
-  calls.add(eventId);nativeBusy=true;
-  for(const t of mic?.getAudioTracks()||[])t.enabled=false;
-  setStatus("Working through DragonZpyder…","working");
-  try{
-    const result=await window.dragonzpyderNativeVoiceTurn(call.id,eventId,transcript);
-    if(v!==version||call!==nativeCall)return;
-    send({type:"response.create",response:{conversation:"none",
-      instructions:"Read the supplied answer naturally without adding facts, claims or actions.",
-      input:[{type:"message",role:"user",content:[{type:"input_text",text:String(result?.message||"No confirmed agent response was returned.").slice(0,10000)}]}]}});
-    setStatus("Reading the agent result…","speaking");
-  }catch{
-    if(v===version&&call===nativeCall){
-      row("native-error-"+eventId,"DragonZpyder","The request outcome is unconfirmed. Check the conversation before repeating it.");
-      finishAgentPlayback();
-    }
-  }
-}
-function onEvent(text,v,native=false){
+function onEvent(text,v){
   if(v!==version)return;
   let e;try{e=JSON.parse(text)}catch{return}
   if(e.type==="input_audio_buffer.speech_started")setStatus("Listening…","listening");
@@ -189,10 +163,9 @@ function onEvent(text,v,native=false){
   if(e.type==="response.created")setStatus("Speaking…","speaking");
   if(["response.output_audio_transcript.delta","response.audio_transcript.delta"].includes(e.type))row(e.item_id||e.response_id||"agent","DragonZpyder",e.delta,true);
   if(["response.output_audio_transcript.done","response.audio_transcript.done"].includes(e.type))row(e.item_id||e.response_id||"agent","DragonZpyder",e.transcript);
-  if(e.type==="conversation.item.input_audio_transcription.completed"){row(e.item_id||"user","You",e.transcript);if(nativeCall?.agentMode)void handleAgentTranscript(e,v);}
-  if(!native&&e.type==="response.output_item.done"&&e.item?.type==="function_call"&&e.item.name==="delegate_personal_task")handleTool(e.item,v);
-  if(nativeCall?.agentMode&&e.type==="output_audio_buffer.stopped")finishAgentPlayback();
-  if(e.type==="response.done"&&!nativeCall?.agentMode)setStatus("Listening — speak naturally","listening");
+  if(e.type==="conversation.item.input_audio_transcription.completed")row(e.item_id||"user","You",e.transcript);
+  if(e.type==="response.output_item.done"&&e.item?.type==="function_call"&&e.item.name==="delegate_personal_task")handleTool(e.item,v);
+  if(e.type==="response.done")setStatus("Listening — speak naturally","listening");
   if(e.type==="error")setStatus(String(e.error?.message||"Voice error"),"error");
 }
 async function start(){
@@ -203,7 +176,9 @@ async function start(){
   window.dispatchEvent(new Event("dragonzpyder:live-start"));
   panel.hidden=false;launch.setAttribute("aria-expanded","true");
   window.dispatchEvent(new Event("dragonzpyder:voice-open"));
-  if(!navigator.mediaDevices?.getUserMedia||!window.RTCPeerConnection){
+  // Native voice is transport-neutral and must not fall back to Operly.
+  if(native&&!context.openrouterVoice){setStatus("Native voice is not available for this session.","error");return;}
+  if(!navigator.mediaDevices?.getUserMedia||(!native&&!window.RTCPeerConnection)||(native&&(!(window.AudioContext||window.webkitAudioContext)||!window.AudioWorkletNode))){
     if(native||!beginBrowserFallback())setStatus("This browser cannot stream live audio. Use chat dictation instead.","error");
     return;
   }
@@ -213,9 +188,9 @@ async function start(){
     if(v!==version){ acquired.getTracks().forEach(track=>track.stop()); return; }
     mic=acquired;
     window.dispatchEvent(new CustomEvent("dragonzpyder:voice-input",{detail:{stream:mic}}));
-    if(native&&context.openrouterVoice){
+    if(native){
       const token=csrf(true);if(!token)throw Error("Secure session missing. Sign in again.");
-      const call={id:crypto.randomUUID(),csrf:token,settled:false,closed:false,ending:null,openrouter:true};
+      const call={id:crypto.randomUUID(),csrf:token,settled:false,closed:false,ending:null};
       nativeCall=call;nativePending=call;
       let response;
       try{response=await fetch("/dz/v2/personal/voice/sessions",{method:"POST",credentials:"same-origin",
@@ -241,66 +216,11 @@ async function start(){
           calls.add(data.event_id);
           row("user-"+data.event_id,"You",String(data.transcript||""));
           row("agent-"+data.event_id,"DragonZpyder",String(data.message||""));
-          void window.dragonzpyderModularVoiceResult?.(data,context.conversationId);
+          void window.dragonzpyderCanonicalVoiceResult?.(data,context);
         }});
       if(v!==version){await room.disconnect();return;}
-      modularRoom=room;room.setPlaybackMuted?.(audio.muted);live=true;starting=false;
+      nativeRoom=room;room.setPlaybackMuted?.(audio.muted);live=true;starting=false;
       browserEvent("voice-mode",{mode:"openrouter"});
-      browserEvent("voice-session",{connected:true});setStatus("Listening — speak naturally","listening");return;
-    }
-    if(native&&context.modularVoice){
-      const token=csrf(true);if(!token)throw Error("Secure session missing. Sign in again.");
-      const call={id:crypto.randomUUID(),csrf:token,settled:false,closed:false,ending:null,modular:true};
-      nativeCall=call;nativePending=call;
-      let response;
-      try{response=await fetch("/dz/v2/personal/voice/modular/start",{method:"POST",credentials:"same-origin",
-        headers:{"Content-Type":"application/json","X-DZ-CSRF":token},cache:"no-store",redirect:"error",
-        body:JSON.stringify({session_id:call.id,conversation_id:context.conversationId,mcp_connection_ids:context.mcpConnectionIds})});}
-      catch(error){call.settled=true;void endNative(call);throw error;}
-      finally{if(nativePending===call)nativePending=null;}
-      call.settled=true;
-      if(v!==version||call.closed){if(response.ok||response.status>=500)void endNative(call);return;}
-      if(!response.ok){if(response.status<500)nativeCall=null;throw Error("Modular voice unavailable ("+response.status+").");}
-      const grant=await response.json();
-      if(grant.session_id!==call.id||grant.transport!=="modular"||typeof grant.participant_token!=="string"||
-        typeof grant.server_url!=="string"||!grant.server_url.startsWith("wss://")||
-        !Number.isFinite(grant.duration_seconds)||grant.duration_seconds<1||grant.duration_seconds>600)throw Error("Invalid voice grant.");
-      if(v!==version)return;
-      const expiry=Date.parse(grant.expires_at);
-      if(!Number.isFinite(expiry)||expiry<=Date.now())throw Error("Expired voice grant.");
-      expiryTimer=setTimeout(()=>{if(v===version){cleanup();panel.hidden=false;setStatus("Voice session ended.","idle");}},Math.min(grant.duration_seconds*1000,expiry-Date.now()));
-      const {connectModularVoice}=await import("./frontend/src/modular-voice.js");
-      if(v!==version)return;
-      const room=await connectModularVoice({url:grant.server_url,token:grant.participant_token,
-        track:mic.getAudioTracks()[0],audio,
-        onRemote:stream=>{if(v===version)browserEvent("voice-output",{stream});},
-        onDisconnect:()=>{if(v===version&&live)close();},
-        onData:data=>{
-          if(v!==version||!data||typeof data.event_id!=="string")return;
-          if(data.type==="working")setStatus("Working through DragonZpyder…","working");
-          if(data.type==="progress"){
-            setStatus(data.phase==="queued"?"Listening — next request queued":"Working through DragonZpyder…","working");
-          }
-          if(data.type==="transcript"){
-            browserEvent("voice-transcript",{text:String(data.text||""),final:data.final===true});
-          }
-          if(data.type==="draft_delta"){
-            browserEvent("voice-draft",{eventId:data.event_id,text:String(data.text||""),provisional:true});
-          }
-          if(data.type==="draft_reset"||data.type==="result"||data.type==="uncertain"){
-            browserEvent("voice-draft-reset",{eventId:data.event_id});
-          }
-          if(data.type==="uncertain"){row("error-"+data.event_id,"DragonZpyder","Result unconfirmed. Check chat before retrying.");setStatus("Listening","listening");}
-          if(data.type==="result"&&!calls.has(data.event_id)){
-            calls.add(data.event_id);
-            row("user-"+data.event_id,"You",String(data.transcript||""));
-            row("agent-"+data.event_id,"DragonZpyder",String(data.message||""));
-            void window.dragonzpyderModularVoiceResult?.(data,context.conversationId);
-            setStatus("Listening — speak naturally","listening");
-          }
-        }});
-      if(v!==version){await room.disconnect();return;}
-      modularRoom=room;live=true;starting=false;
       browserEvent("voice-session",{connected:true});setStatus("Listening — speak naturally","listening");return;
     }
     peer=new RTCPeerConnection();peer.ontrack=e=>{
@@ -310,39 +230,21 @@ async function start(){
       audio.play().catch(()=>setStatus("Tap to enable audio playback","error"));
     };
     for(const t of mic.getAudioTracks())peer.addTrack(t,mic);
-    channel=peer.createDataChannel("oai-events");channel.onmessage=e=>onEvent(e.data,v,native);
+    channel=peer.createDataChannel("oai-events");channel.onmessage=e=>onEvent(e.data,v);
     channel.onclose=()=>{if(v===version&&live)close()};
     const offer=await peer.createOffer();if(v!==version)return;
     await peer.setLocalDescription(offer);if(v!==version)return;
     setStatus("Connecting live voice…","connecting");
-    let r,call;
-    if(native){
-      const token=csrf(true);if(!token)throw Error("Secure session missing. Sign in again.");
-      if(!window.crypto?.randomUUID)throw Error("Secure browser context required.");
-      call={id:crypto.randomUUID(),csrf:token,settled:false,closed:false,ending:null,agentMode:context.agentMode===true};nativeCall=call;nativePending=call;
-      try{r=await fetch("/dz/v2/personal/voice/start",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-DZ-CSRF":token},body:JSON.stringify({session_id:call.id,sdp:peer.localDescription.sdp,...(call.agentMode?{agent_mode:true,conversation_id:context.conversationId,mcp_connection_ids:context.mcpConnectionIds}: {})}),cache:"no-store",redirect:"error"});}
-      catch(err){call.settled=true;void endNative(call);throw err;}
-      finally{if(nativePending===call)nativePending=null;}
-      call.settled=true;
-      if(v!==version||call.closed){if(r.ok||r.status>=500)void endNative(call);return;}
-    }else r=await fetch("/companion/realtime",{method:"POST",credentials:"same-origin",headers:{"content-type":"application/sdp","x-csrf-token":csrf()},body:peer.localDescription.sdp,signal:controller.signal});
+    const r=await fetch("/companion/realtime",{method:"POST",credentials:"same-origin",headers:{"content-type":"application/sdp","x-csrf-token":csrf()},body:peer.localDescription.sdp,signal:controller.signal});
     if(!r.ok){
       const data=await r.json().catch(()=>({}));
       if(v!==version)return;
       // Only provider availability failures can fall back; never bypass an
       // authentication error, CSRF rejection, or the provider rate limit.
-      if(!native&&(r.status===502||r.status===503)&&beginBrowserFallback())return;
-      if(native&&r.status<500)nativeCall=null;
+      if((r.status===502||r.status===503)&&beginBrowserFallback())return;
       throw Error(typeof data.detail==="string"?data.detail:data.detail?.message||"Connection failed: "+r.status);
     }
-    let answer;
-    if(native){
-      const result=await r.json();if(v!==version)return;
-      if(result.session_id!==call.id||(call.agentMode&&result.agent_mode!==true)||typeof result.sdp!=="string"||!result.sdp.startsWith("v=0")||result.sdp.length>65536||!Number.isFinite(result.duration_seconds)||result.duration_seconds<=0||result.duration_seconds>600)throw Error("Invalid native voice response.");
-      answer=result.sdp;
-      const expires=Date.parse(result.expires_at),duration=result.duration_seconds*1000;
-      expiryTimer=setTimeout(()=>{if(v===version){cleanup();panel.hidden=false;setStatus("Voice session allowance reached. Return to chat to continue.","error");}},Number.isFinite(expires)?Math.max(0,Math.min(duration,expires-Date.now())):duration);
-    }else answer=await r.text();
+    const answer=await r.text();
     if(v!==version)return;
     await peer.setRemoteDescription({type:"answer",sdp:answer});if(v!==version)return;live=true;starting=false;
     window.dispatchEvent(new CustomEvent("dragonzpyder:voice-session",{detail:{connected:true}}));
@@ -357,10 +259,10 @@ mute.addEventListener("click",()=>{
     return;
   }
   if(!mic||!live)return;
-  silent=!silent;mic.getAudioTracks().forEach(t=>t.enabled=!silent&&!nativeBusy);
-  modularRoom?.setMuted?.(silent);
+  silent=!silent;mic.getAudioTracks().forEach(t=>t.enabled=!silent);
+  nativeRoom?.setMuted?.(silent);
   window.dispatchEvent(new CustomEvent("dragonzpyder:voice-mute",{detail:{muted:silent}}));
-  if(panel.dataset.state!=="error"&&!(nativeCall?.openrouter&&["working","speaking"].includes(panel.dataset.state)))setStatus(silent?"Microphone muted":"Listening — speak naturally","listening");
+  if(panel.dataset.state!=="error"&&!(nativeCall&&["working","speaking"].includes(panel.dataset.state)))setStatus(silent?"Microphone muted":"Listening — speak naturally","listening");
 });
 window.addEventListener("keydown",e=>{if(e.ctrlKey&&e.code==="Space"&&!e.repeat&&!e.altKey&&!e.metaKey){e.preventDefault();if(panel.hidden){if(voiceContext().available&&!launch.disabled)start()}else close()}else if(e.key==="Escape"&&!panel.hidden)close()});
 window.addEventListener("pagehide",cleanup);window.addEventListener("dragonzpyder:logout",close);

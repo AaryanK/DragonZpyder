@@ -1,12 +1,13 @@
 # api/tests
 
+- [test_identity_request_dependencies.py](test_identity_request_dependencies.py): Browser principal, Origin/CSRF, session denial and readiness regressions.
+
 Backend contracts, regressions, PostgreSQL integration, and explicitly gated live tests.
 
 Read [repository instructions](../../AGENTS.md) and [codebase navigation](../../CODEBASE.md). See the [implementation guide](../../docs/codebase/IMPLEMENTATION.md) and [complete baseline file inventory](../../docs/codebase/FILE_INDEX.md). This is a navigation note, not proof that a feature is enabled or deployed.
 
 | Local file | Navigation | Evidence |
 | --- | --- | --- |
-| [`gateway.test.mjs`](gateway.test.mjs) | Test target: gateway.test; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`acceptance_computer.py`](acceptance_computer.py) | Independent isolated-computer verification fixture; preserves actual export, publication readback and cleanup checks. | Test support; CI pending |
 | [`acceptance_synthetic_business.py`](acceptance_synthetic_business.py) | Synthetic business tools for offline graph acceptance; never bound in production. | Test support; CI pending |
 | [`acceptance_subjective_monitoring.py`](acceptance_subjective_monitoring.py) | Evidence-bound subjective recommendation contract exercised by offline tests; not a product execution path. | Test support; CI pending |
@@ -27,7 +28,7 @@ Read [repository instructions](../../AGENTS.md) and [codebase navigation](../../
 | [`test_first_party_goal_management.py`](test_first_party_goal_management.py) | Test target: first party goal management; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_first_party_request_ledger.py`](test_first_party_request_ledger.py) | Test target: first party request ledger; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_first_party_request_ledger_postgres.py`](test_first_party_request_ledger_postgres.py) | Test target: first party request ledger postgres; inspect assertions and fixtures for the exact contract. | Indexed |
-| [`test_first_party_voice.py`](test_first_party_voice.py) | Test target: first party voice; inspect assertions and fixtures for the exact contract. | Indexed |
+| [`test_first_party_voice.py`](test_first_party_voice.py) | Historical realtime hangup and teardown-only route tests. | Indexed |
 | [`test_frontier_batch.py`](test_frontier_batch.py) | Test target: frontier batch; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_frontier_live_trust_boundary.py`](test_frontier_live_trust_boundary.py) | Test target: frontier live trust boundary; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_frontier_stress.py`](test_frontier_stress.py) | Test target: frontier stress; inspect assertions and fixtures for the exact contract. | Indexed |
@@ -104,12 +105,9 @@ Read [repository instructions](../../AGENTS.md) and [codebase navigation](../../
 | [`test_persistent_graph_postgres.py`](test_persistent_graph_postgres.py) | Test target: persistent graph postgres; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_persistent_tool_canary.py`](test_persistent_tool_canary.py) | Test target: persistent tool canary; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_persistent_tool_canary_postgres.py`](test_persistent_tool_canary_postgres.py) | Test target: persistent tool canary postgres; inspect assertions and fixtures for the exact contract. | Indexed |
-| [`test_personal_core.py`](test_personal_core.py) | Test target: personal core; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_personal_goal_tools.py`](test_personal_goal_tools.py) | Test target: personal goal tools; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_personal_mcp_bridge.py`](test_personal_mcp_bridge.py) | Test target: personal mcp bridge; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_personal_mcp_checkpoint_postgres.py`](test_personal_mcp_checkpoint_postgres.py) | Test target: personal mcp checkpoint postgres; inspect assertions and fixtures for the exact contract. | Indexed |
-| [`test_personal_mcp_wake.py`](test_personal_mcp_wake.py) | Test target: personal mcp wake; inspect assertions and fixtures for the exact contract. | Indexed |
-| [`test_personal_mcp_wake_postgres.py`](test_personal_mcp_wake_postgres.py) | Test target: personal mcp wake postgres; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_personal_quota_checkpoint.py`](test_personal_quota_checkpoint.py) | Test target: personal quota checkpoint; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_progress_guard.py`](test_progress_guard.py) | Test target: progress guard; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_provider_gateway.py`](test_provider_gateway.py) | Test target: provider gateway; inspect assertions and fixtures for the exact contract. | Indexed |
@@ -130,7 +128,7 @@ Read [repository instructions](../../AGENTS.md) and [codebase navigation](../../
 ## Integrated harness changes
 
 - [test_agent_platform_contract.py](test_agent_platform_contract.py): Check agent contract and scoped runner/gateway compatibility.
-- [test_decision_routing.py](test_decision_routing.py): Test offline decision route validation and conservative fallback.
+- [test_authoring_skills.py](test_authoring_skills.py): Retained authoring skill and artifact requirement contracts; retired shadow classifier tests removed.
 - [test_first_party_agent_stream.py](test_first_party_agent_stream.py): Test exact request recovery and stream evidence after bounded termination.
 - [test_first_party_request_ledger.py](test_first_party_request_ledger.py): Check immutable request fingerprints including explicit compute consent.
 - [test_harness_product_surface.py](test_harness_product_surface.py): Preserve product-specific prompts and authorized capability separation.

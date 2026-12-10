@@ -216,37 +216,45 @@ test("verified avatar uses only the owner-scoped image route and falls back when
   await expect(page.locator("#profile-avatar")).toBeHidden();
 });
 
-test("native realtime voice preserves orb and uses owner-scoped start and hangup",async({page})=>{
-  const starts=[],ends=[],legacy=[];
+test("canonical native voice uses owner-scoped session start and hangup without WebRTC",async({page})=>{
+  const starts=[],ends=[],retired=[];
   await page.context().addCookies([{name:"__Host-dz_csrf",value:"native-voice-csrf",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
   await page.addInitScript(()=>{
-    window.__voiceNative={closed:0,stopped:0};
+    window.__voiceNative={closed:0,stopped:0,worklets:0};
     const track={enabled:true,stop(){window.__voiceNative.stopped++}};
     Object.defineProperty(navigator,"mediaDevices",{configurable:true,value:{getUserMedia:async()=>({getTracks:()=>[track],getAudioTracks:()=>[track]})}});
-    class Peer {
-      addTrack(){}
-      createDataChannel(){return {readyState:"open",close(){},send(){}}}
-      async createOffer(){return {type:"offer",sdp:"v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n"}}
-      async setLocalDescription(o){this.localDescription=o}
-      async setRemoteDescription(a){window.__voiceNative.answer=a.sdp}
-      close(){window.__voiceNative.closed++}
+    Object.defineProperty(window,"RTCPeerConnection",{configurable:true,value:undefined});
+    const link=()=>({connect(){},disconnect(){}});
+    class Context{
+      constructor(){this.sampleRate=16000;this.destination={};this.state="running";this.audioWorklet={addModule:async()=>{}};}
+      async resume(){}
+      async close(){window.__voiceNative.closed++;this.state="closed";}
+      createMediaStreamSource(){return link();}
+      createMediaStreamDestination(){return {...link(),stream:{}};}
+      createGain(){return {...link(),gain:{value:1}};}
+      createAnalyser(){return {...link(),fftSize:2048,frequencyBinCount:1024,getByteTimeDomainData(a){a.fill(128)},getByteFrequencyData(a){a.fill(0)},getFloatTimeDomainData(a){a.fill(0)}};}
     }
-    Object.defineProperty(window,"RTCPeerConnection",{configurable:true,value:Peer});
+    class Worklet{constructor(){window.__voiceNative.worklets++;this.port={};}connect(){}disconnect(){}}
+    Object.defineProperty(window,"AudioContext",{configurable:true,value:Context});
+    Object.defineProperty(window,"AudioWorkletNode",{configurable:true,value:Worklet});
   });
-  await page.route("**/api/**",r=>{legacy.push(r.request().url());return r.fulfill({status:410})});
-  await page.route("**/companion/realtime",r=>{legacy.push(r.request().url());return r.fulfill({status:410})});
+  for(const route of ["**/api/**","**/companion/realtime","**/dz/v2/personal/voice/start","**/dz/v2/personal/voice/modular/**"]){
+    await page.route(route,r=>{retired.push(r.request().url());return r.fulfill({status:410});});
+  }
   await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{openrouter_voice_enabled:true}}));
   await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true,voice_enabled:true}}));
   await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Test User"}}));
   await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
   await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
-  await page.route("**/dz/v2/personal/voice/start",r=>{
+  await page.route("**/dz/v2/personal/voice/sessions",r=>{
     expect(r.request().headers()["x-dz-csrf"]).toBe("native-voice-csrf");
     expect(r.request().headers()["x-csrf-token"]).toBeUndefined();
     const body=r.request().postDataJSON();starts.push(body);
-    return r.fulfill({json:{session_id:body.session_id,sdp:body.sdp,duration_seconds:60,expires_at:new Date(Date.now()+60000).toISOString()}});
+    expect(body).not.toHaveProperty("sdp");
+    return r.fulfill({json:{session_id:body.session_id,transport:"openrouter",contract_version:1,duration_seconds:60,expires_at:new Date(Date.now()+60000).toISOString()}});
   });
-  await page.route("**/dz/v2/personal/voice/*/end",r=>{
+  await page.route("**/dz/v2/personal/voice/sessions/*/end",r=>{
     const id=new URL(r.request().url()).pathname.split("/").at(-2);ends.push(id);
     expect(r.request().headers()["x-dz-csrf"]).toBe("native-voice-csrf");
     return r.fulfill({json:{session_id:id,state:"closed"}});
@@ -263,7 +271,25 @@ test("native realtime voice preserves orb and uses owner-scoped start and hangup
   await expect.poll(()=>ends.length).toBe(1);
   expect(starts.length).toBe(1);expect(ends[0]).toBe(starts[0].session_id);
   expect(await page.evaluate(()=>window.__voiceNative.stopped)).toBe(1);
-  expect(legacy).toEqual([]);
+  expect(await page.evaluate(()=>window.__voiceNative.worklets)).toBe(1);
+  expect(retired).toEqual([]);
+});
+
+test("native voice never falls back to retired transports when canonical readiness is false",async({page})=>{
+  const calls=[];
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{openrouter_voice_enabled:false,modular_voice_enabled:true,voice_agent_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true,voice_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Voice fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/voice/**",r=>{calls.push(r.request().url());return r.fulfill({status:410});});
+  await page.route("**/companion/realtime",r=>{calls.push(r.request().url());return r.fulfill({status:410});});
+  await page.goto("/app");
+  await expect.poll(()=>page.evaluate(()=>window.dragonzpyderVoiceContext?.().native)).toBe(true);
+  await expect(page.locator("#companion-open")).toBeHidden();
+  await page.keyboard.press("Control+Space");
+  expect(calls).toEqual([]);
 });
 
 test("signed-out native chat goes directly to compact sign-in",async({page})=>{
@@ -497,6 +523,9 @@ test("structured document edits create an immutable linked revision",async({page
   await dialog.getByRole("button",{name:"Save edited document"}).click();
   await expect(dialog.getByText(/Saved a separate copy/)).toBeVisible();
   await expect(dialog.getByText("Revision of report.docx",{exact:true})).toBeVisible();
+  const lineage=dialog.getByRole("region",{name:"Revision history"});
+  await expect(lineage.getByText("Direct revision",{exact:true})).toBeVisible();
+  await expect(lineage.getByRole("button",{name:/Open revision report-edited/})).toBeVisible();
   await expect(dialog.getByRole("link",{name:"Download report.docx",exact:true})).toHaveCount(1);
   expect(edits).toBe(1);
 });
@@ -1296,13 +1325,17 @@ test("Streaming GenUI previews only complete presentation blocks and reconciles 
   await expect.poll(()=>page.evaluate(()=>typeof window.__widgetStream)).toBe("function");
   const emit=event=>page.evaluate(e=>window.__widgetStream(e),event);
   const metric=page.getByRole("region",{name:"Provisional metrics",exact:true});
-  await emit({type:"delta",text:preview.slice(0,-3)});
+  await emit({type:"delta",text:"Context sentence. ".repeat(1100)+"\n\n"+preview.slice(0,-3)});
   await expect(metric).toHaveCount(0);
-  await emit({type:"delta",text:preview.slice(-3)+"\n\n"+action+"\n\n"+receipt});
+  await expect(page.getByText("Preparing visual preview…",{exact:true})).toBeVisible();
+  const excess=fence({version:2,type:"metrics",title:"Fourth preview must stay literal",items:[{label:"Count",value:"8"}]});
+  await emit({type:"delta",text:preview.slice(-3)+"\n\n"+action+"\n\n"+receipt+"\n\n"+excess});
   await expect(metric.getByText("7",{exact:true})).toBeVisible();
   await expect(page.getByText(/Provisional visual preview/)).toBeVisible();
   await expect(page.getByRole("region",{name:"Deferred approval",exact:true})).toHaveCount(0);
   await expect(page.getByRole("region",{name:"Recorded execution",exact:true})).toHaveCount(0);
+  await expect(page.getByRole("region",{name:"Fourth preview must stay literal",exact:true})).toHaveCount(0);
+  await expect(page.getByText("Interactive or recorded panel will appear with the final response.",{exact:true})).toHaveCount(2);
   expect(approvalReads).toBe(0);
   await emit({type:"reset"});
   await expect(metric).toHaveCount(0);
@@ -1338,4 +1371,250 @@ test("MCP action status updates stay in their origin chat and replace prior stat
   await expect(page.getByText("The MCP provider returned a response. The external effect has not been independently verified.",{exact:true})).toHaveCount(1,{timeout:20000});
   await expect(page.getByText("Awaiting your approval in Connected Apps.",{exact:true})).toHaveCount(0);
   await expect(page.getByText("Action outcome is uncertain. Do not retry automatically.",{exact:true})).toHaveCount(0);
+});
+
+
+
+test("GenUI accepts bounded long CRLF responses without weakening fence validation",async({page})=>{
+  const id="00000000-0000-4000-8000-000000000111";
+  const widget={version:2,type:"metrics",title:"Long response metrics",items:[{label:"Total",value:"42"}]};
+  const fence=(data)=>["\x60\x60\x60dz-ui",JSON.stringify(data),"\x60\x60\x60"].join("\r\n");
+  const content=["Long response introduction.",("Context sentence. ".repeat(1100)),fence(widget),fence({...widget,title:"Unsafe generated URL",url:"https://example.invalid"}),"End of long answer."].join("\r\n\r\n");
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"UI fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id,title:"Long response"}]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/conversations/"+id+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content}]}}));
+  await page.goto("/app");
+  await page.locator("#sidebar").getByRole("button",{name:"Long response",exact:true}).click();
+  await expect(page.getByRole("region",{name:"Long response metrics",exact:true}).getByText("42",{exact:true})).toBeVisible();
+  await expect(page.getByRole("region",{name:"Unsafe generated URL",exact:true})).toHaveCount(0);
+  await expect(page.getByText("End of long answer.",{exact:true})).toBeVisible();
+  const response=page.locator(".message.assistant").filter({has:page.getByRole("region",{name:"Long response metrics",exact:true})});
+  const order=await response.evaluate(el=>Array.from(el.querySelectorAll(".message-content,.v4-generated-ui")).map(node=>node.classList.contains("v4-generated-ui")?node.getAttribute("aria-label"):node.textContent.includes("Long response introduction.")?"before":node.textContent.includes("End of long answer.")?"after":"unexpected"));
+  expect(order).toEqual(["before","Long response metrics","after"]);
+});
+
+test("Workflow failure receipts appear once in their originating conversation",async({page})=>{
+  const cid="00000000-0000-4000-8000-000000000112";
+  const other="00000000-0000-4000-8000-000000000113";
+  const goal="00000000-0000-4000-8000-000000000114";
+  const receipt={id:"workflow-result:"+goal+":failure:2",conversation_id:cid,goal_id:goal,sequence:2,phase_id:"failure",state:"blocked",content:"Recorded workflow failure.",artifacts:[]};
+  const rows=[receipt,receipt,{...receipt,conversation_id:other,content:"Foreign receipt"},{...receipt,id:"workflow-result:"+goal+":invalid:2",content:"Malformed receipt"}];
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Workflow fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Failure chat"}]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"user",content:"Schedule work"}],workflow_results:rows}}));
+  await page.route("**/dz/v2/personal/conversations/"+cid+"/workflow-results",r=>r.fulfill({json:{workflow_results:rows}}));
+  await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[]}}));
+  await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
+  await page.goto("/app");
+  await page.locator("#sidebar").getByRole("button",{name:"Failure chat",exact:true}).click();
+  await expect(page.getByText("Recorded workflow failure.",{exact:true})).toHaveCount(1);
+  await expect(page.getByText("Background workflow · needs attention",{exact:true})).toBeVisible();
+  await expect(page.getByText("Foreign receipt",{exact:true})).toHaveCount(0);
+  await expect(page.getByText("Malformed receipt",{exact:true})).toHaveCount(0);
+});
+
+
+test("Connected apps preserve selections on failed refresh and expose inactive lifecycle states",async({page})=>{
+  const alias="c"+"a".repeat(30),expired="c"+"b".repeat(30);
+  let unavailable=false;
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Apps fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/internal/mcp/providers",r=>r.fulfill({json:{providers:[{provider_id:"fixture",description:"Fixture provider",requested_scopes:["read:repo"]}]}}));
+  await page.route("**/dz/internal/mcp/connections",r=>unavailable?r.fulfill({status:503,json:{detail:"Unavailable"}}):r.fulfill({json:{connections:[{connection_id:alias,status:"active",provider_id:"fixture",label:"Active fixture",scopes:["read:repo"]},{connection_id:expired,status:"expired",provider_id:"fixture",label:"Expired fixture",scopes:[]}]}}));
+  await page.goto("/app");
+  await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Apps",exact:true}).click();
+  const apps=page.getByRole("region",{name:"DragonZpyder MCP connections"});
+  const active=apps.getByRole("checkbox",{name:"Active fixture",exact:true});
+  const inactive=apps.getByRole("checkbox",{name:"Expired fixture",exact:true});
+  await expect(active).toBeEnabled();
+  await expect(inactive).toBeDisabled();
+  await expect(apps.getByRole("button",{name:"Reconnect (new authorization)"})).toBeVisible();
+  await active.check();
+  unavailable=true;
+  await apps.getByRole("button",{name:"Refresh",exact:true}).click();
+  await expect(apps.getByText(/Last verified accounts are shown/)).toBeVisible();
+  await expect(active).toBeChecked();
+  await expect(active).toBeDisabled();
+  unavailable=false;
+  await apps.getByRole("button",{name:"Refresh",exact:true}).click();
+  await expect(active).toBeEnabled();
+  await expect(active).toBeChecked();
+});
+
+test("Failed background result read is visible and retry reconciles without resending",async({page})=>{
+  const cid="00000000-0000-4000-8000-000000000121";
+  const goal="00000000-0000-4000-8000-000000000122";
+  let unavailable=true,chatCalls=0;
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,agent_stream_enabled:true,durable_workflows_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Polling fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Polling chat",updated_at:"2026-12-09T00:00:00Z"}]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"user",content:"Schedule work"}],workflow_results:[]}}));
+  const result={id:"workflow-result:"+goal+":1",conversation_id:cid,content:"Recovered background result."};
+  await page.route("**/dz/v2/personal/conversations/"+cid+"/workflow-results",r=>unavailable?r.fulfill({status:503,json:{detail:"Unavailable"}}):r.fulfill({json:{workflow_results:[result,result],mcp_action_updates:[]}}));
+  await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[]}}));
+  await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
+  await page.route("**/dz/v2/personal/chat*",r=>{chatCalls++;return r.fulfill({status:500,json:{}});});
+  await page.goto("/app");
+  await expect(page.getByText("Schedule work",{exact:true})).toBeVisible();
+  const retry=page.getByRole("button",{name:"Retry background updates"});
+  await expect(retry).toBeVisible({timeout:20000});
+  // Verify real pointer hit testing while the failed read remains stable.
+  await retry.click({trial:true});
+  // Change the fixture only when the actual user click is dispatched, so
+  // the periodic read cannot remove the button before the test clicks it.
+  await page.exposeFunction("allowBackgroundFixtureRecovery",()=>{unavailable=false;});
+  await retry.evaluate(button=>button.addEventListener("pointerdown",()=>window.allowBackgroundFixtureRecovery(),{once:true}));
+  await retry.click();
+  await expect(page.getByText("Recovered background result.",{exact:true})).toHaveCount(1,{timeout:20000});
+  await expect(retry).toHaveCount(0);
+  expect(chatCalls).toBe(0);
+});
+
+
+test("Recurring and event trigger management uses reviewed owner records and explicit mutations",async({page})=>{
+  const cronId="00000000-0000-4000-8000-000000000131",eventId="00000000-0000-4000-8000-000000000132";
+  const cron={cron_id:cronId,state:"active",expression_utc:"0 8 * * 1",max_runs:3,claimed_runs:1,expires_at:"2027-01-01T00:00:00Z",last_goal_id:null};
+  const event={subscription_id:eventId,state:"draft",event_type:"library.file.uploaded",objective:"Review the uploaded report",filters:{extension:"pdf"},phases:[{id:"review",objective:"Read and summarize the exact report."}],include_event_file:true,expires_at:"2027-01-01T00:00:00Z",goal_id:null,authorization:"one_run_original_session"};
+  const mutations=[];
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"trigger-fixture",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{native_cron_enabled:true,native_events_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Trigger fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[]}}));
+  await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
+  await page.route("**/dz/v2/personal/crons",r=>r.fulfill({json:{crons:[cron]}}));
+  await page.route("**/dz/v2/personal/crons/"+cronId,r=>r.fulfill({json:cron}));
+  await page.route("**/dz/v2/personal/crons/"+cronId+"/cancel",r=>{
+    expect(r.request().method()).toBe("POST");expect(r.request().headers()["x-dz-csrf"]).toBe("trigger-fixture");mutations.push("cancel");
+    cron.state="cancelled";return r.fulfill({json:{...cron,hatchet_delete_confirmed:false,inflight_work_may_continue:true}});
+  });
+  await page.route("**/dz/v2/personal/event-subscriptions",r=>r.fulfill({json:{subscriptions:[event]}}));
+  await page.route("**/dz/v2/personal/event-subscriptions/"+eventId,r=>r.fulfill({json:event}));
+  await page.route("**/dz/v2/personal/event-subscriptions/"+eventId+"/confirm",r=>{
+    expect(r.request().method()).toBe("POST");expect(r.request().headers()["x-dz-csrf"]).toBe("trigger-fixture");mutations.push("confirm");
+    event.state="active";return r.fulfill({json:event});
+  });
+  await page.goto("/app");
+  await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Tasks",exact:true}).click();
+  const crons=page.getByRole("region",{name:"Recurring schedules",exact:true});
+  const events=page.getByRole("region",{name:"Event subscriptions",exact:true});
+  await expect(crons.getByText("0 8 * * 1",{exact:true})).toBeVisible();
+  await expect(crons.getByText(/1 of 3 permitted occurrences claimed/)).toBeVisible();
+  await expect(events.getByText("Review the uploaded report",{exact:true})).toBeVisible();
+  expect(mutations).toEqual([]);
+  await events.getByRole("button",{name:"Review event activation"}).click();
+  const eventReview=events.getByRole("region",{name:"Exact trigger review"});
+  await expect(eventReview.getByText(/Read and summarize the exact report/)).toBeVisible();
+  await expect(eventReview.getByText(/single matching event file/)).toBeVisible();
+  expect(mutations).toEqual([]);
+  await eventReview.getByRole("button",{name:"Confirm event activation"}).click();
+  await expect(events.getByText(/Event activation recorded/)).toBeVisible();
+  expect(mutations).toEqual(["confirm"]);
+  await crons.getByRole("button",{name:"Review cancellation"}).click();
+  const cronReview=crons.getByRole("region",{name:"Exact trigger review"});
+  await expect(cronReview.getByText(cronId,{exact:false})).toBeVisible();
+  expect(mutations).toEqual(["confirm"]);
+  await cronReview.getByRole("button",{name:"Confirm cancellation"}).click();
+  await expect(crons.getByText(/Scheduler deletion not confirmed/)).toBeVisible();
+  await expect(crons.getByText("Cancelled",{exact:true})).toBeVisible();
+  expect(mutations).toEqual(["confirm","cancel"]);
+});
+
+test("Native approvals inbox and originating receipt share the exact-action reviewer",async({page})=>{
+  const cid="00000000-0000-4000-8000-000000000151",aid="00000000-0000-4000-8000-000000000152",other="00000000-0000-4000-8000-000000000153";
+  const action=id=>({action_id:id,approval_digest:"a".repeat(64),provider_id:"fixture",tool_name:"write_record",account_label:"Test account",connection_id:"c"+"a".repeat(30),state:"pending",expires_at:"2027-01-01T00:00:00Z",arguments:{value:id===aid?"origin argument":"other argument"},required_scopes:["write:record"],question:null});
+  let reads=0,posts=0;
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Approval fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Origin review"}]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"user",content:"Review my action"}],workflow_results:[],mcp_action_updates:[{action_id:aid,conversation_id:cid,state:"pending"}]}}));
+  await page.route("**/dz/internal/mcp/actions",r=>{reads++;return r.fulfill({json:{enabled:true,actions:[action(aid),action(other)]}});});
+  await page.route("**/dz/internal/mcp/actions/**",r=>{posts++;return r.fulfill({status:500,json:{}});});
+  await page.goto("/app");
+  await page.locator("#sidebar").getByRole("button",{name:"Origin review",exact:true}).click();
+  const inline=page.getByRole("region",{name:"External action approvals",exact:true});
+  await expect(inline.getByRole("button",{name:"Load action reviews"})).toBeVisible();
+  expect(reads).toBe(0);
+  await inline.getByRole("button",{name:"Load action reviews"}).click();
+  await expect(inline.getByText(/origin argument/)).toBeVisible();
+  await expect(inline.getByText(/other argument/)).toHaveCount(0);
+  const nav=page.getByRole("navigation",{name:"Main navigation"});
+  await nav.getByRole("button",{name:"Approvals",exact:true}).click();
+  const inbox=page.getByRole("region",{name:"Pending approvals",exact:true});
+  await expect(inbox.getByText(/origin argument/)).toBeVisible();
+  await expect(inbox.getByText(/other argument/)).toBeVisible();
+  expect(posts).toBe(0);
+});
+
+test("V4 keyboard navigation focuses the active workspace and Escape restores chat",async({page})=>{
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Keyboard fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/files",r=>r.fulfill({json:{files:[],next_offset:null}}));
+  await page.goto("/app");
+  await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Files",exact:true}).click();
+  await expect(page.getByRole("region",{name:"Product workspace"})).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("region",{name:"Product workspace"})).toHaveCount(0);
+  await expect(page.locator("#message-input")).toBeFocused();
+  await page.getByRole("button",{name:"Toggle assistant panel"}).click();
+  await expect(page.getByRole("complementary",{name:"Assistant panel"})).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("complementary",{name:"Assistant panel"})).toHaveCount(0);
+  await expect(page.getByRole("button",{name:"Toggle assistant panel"})).toBeFocused();
+});
+
+test("Unconfirmed revision does not resubmit and can be reconciled from library metadata",async({page})=>{
+  const id="00000000-0000-4000-8000-000000000161",revision="00000000-0000-4000-8000-000000000162";
+  const files=[{id,filename:"report.docx",direction:"generated",size:1234,editable_source:true}];
+  let posts=0;
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"revision-fixture",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{artifacts_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Revision fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/files",r=>r.fulfill({json:{files,next_offset:null}}));
+  await page.route("**/dz/v2/personal/files/"+id+"/editor",r=>r.fulfill({json:{kind:"docx",specification:{title:"Original",paragraphs:["Original paragraph"]}}}));
+  await page.route("**/dz/v2/personal/files/"+id+"/revisions",r=>{
+    posts++;const body=r.request().postDataJSON();
+    files.push({id:revision,filename:body.filename,direction:"upload",size:1300,parent_artifact_id:id,editable_source:true});
+    return r.fulfill({status:503,json:{detail:"Copy may exist; linkage not confirmed."}});
+  });
+  await page.goto("/app");
+  await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Files",exact:true}).click();
+  const library=page.getByRole("region",{name:"DragonZpyder file library"});
+  await library.getByRole("button",{name:"Preview",exact:true}).click();
+  await library.getByRole("button",{name:"Edit document",exact:true}).click();
+  await library.getByRole("button",{name:"Save edited document",exact:true}).click();
+  const outcome=library.getByRole("region",{name:"Unconfirmed revision"});
+  await expect(outcome).toBeVisible();
+  await expect(library.getByRole("button",{name:"Save edited document",exact:true})).toBeDisabled();
+  await outcome.getByRole("button",{name:"Check library records"}).click();
+  await expect(outcome.getByText(/Matching linked file returned/)).toBeVisible();
+  await outcome.getByRole("button",{name:"Close this edit without retrying"}).click();
+  await expect(outcome).toHaveCount(0);
+  expect(posts).toBe(1);
 });

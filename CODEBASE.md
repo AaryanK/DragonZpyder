@@ -1,5 +1,9 @@
 # DragonZpyder — codebase navigation
 
+## Canonical browser request authentication
+
+Start with [api/auth/README.md](api/auth/README.md). The shared browser principal resolver preserves the existing chat compatibility adapter. Service, OIDC and delegated authority remain distinct.
+
 **Read this alongside, not instead of, [README.md](README.md) and [AGENTS.md](AGENTS.md).** The product goal and [canonical V4 architecture](docs/universal-harness-v4.md) remain authoritative and unchanged. This is an implementation/navigation companion, not a new specification or deployment claim.
 
 Baseline: [develop at d38aa819af86](https://github.com/AaryanK/DragonZpyder/tree/d38aa819af869c3b4f5d979939441b711324d3e5).
@@ -27,11 +31,11 @@ See [2026-12-03 findings and capability-layer roadmap](docs/codebase/LATEST_FIND
 | Personal chat, streaming, cancellation | [first_party_chat.py](api/agent_platform/first_party_chat.py) | [chat](api/tests/test_first_party_chat.py), [stream](api/tests/test_first_party_agent_stream.py), [request ledger](api/tests/test_first_party_request_ledger.py) |
 | Core agent and specialists | [harness.py](api/agent_platform/harness.py), [runtime.py](api/agent_platform/runtime.py) | [harness](api/tests/test_harness_v2.py), [tool acceptance](api/tests/test_harness_tool_acceptance.py) |
 | MCP and authorization | [mcp_broker.py](api/agent_platform/mcp_broker.py), [mcp_connections.py](api/agent_platform/mcp_connections.py) | [broker](api/tests/test_mcp_broker.py), [connections](api/tests/test_mcp_connections.py) |
-| Jobs and scheduled objectives | [worker.py](api/agent_platform/worker.py), [personal_wake.py](api/agent_platform/personal_wake.py), [persistent_graph.py](api/agent_platform/persistent_graph.py) | [wake](api/tests/test_personal_mcp_wake.py), [graph](api/tests/test_persistent_graph.py) |
+| Jobs and scheduled objectives | [worker.py](api/agent_platform/worker.py), [native_workflows.py](api/agent_platform/native_workflows.py), [persistent_graph.py](api/agent_platform/persistent_graph.py) (history only) | [native workflow tests](api/tests/test_native_workflows_postgres.py), [historical graph tests](api/tests/test_persistent_graph.py) |
 | Identity and login | [api/identity/](api/identity/README.md) | [password](api/tests/test_identity_password_login.py), [mobile](api/tests/test_identity_mobile_provider.py), [sessions](api/tests/test_identity_browser_sessions.py) |
 | Frontend and browser routing | [web/main.py](web/main.py), [React source](web/frontend/src/README.md), [workspace controller](web/frontend/src/workspace-controller.js) | [native routing](web/frontend/tests/native-routing.spec.js), [native proxy](web/tests/test_native_first_party_proxy.py) |
 | Model gateway and budgets | [api/main.py](api/main.py), [provider_gateway.py](api/provider_gateway.py) | [gateway](api/tests/test_fastapi_gateway.py), [budget](api/tests/test_budget_reservations.py) |
-| Voice | [first_party_voice.py](api/agent_platform/first_party_voice.py), [VoiceOrb.jsx](web/frontend/src/VoiceOrb.jsx) | [API voice](api/tests/test_first_party_voice.py), [browser voice](web/frontend/tests/voice-orb.spec.js) |
+| Voice | [openrouter_voice.py](api/agent_platform/openrouter_voice.py), [VoiceOrb.jsx](web/frontend/src/VoiceOrb.jsx) | [API voice](api/tests/test_openrouter_voice.py), [browser voice](web/frontend/tests/voice-orb.spec.js) |
 | Operly delegation | [workspace_bridge.py](api/agent_platform/workspace_bridge.py), [personal_bridge.py](api/agent_platform/personal_bridge.py) | [workspace](api/tests/test_workspace_bridge.py), [Personal MCP](api/tests/test_personal_mcp_bridge.py) |
 
 ## Keeping this useful
@@ -44,7 +48,7 @@ See [web frontend V2](web/frontend/README.md) and [Android implementation and re
 
 ## Integrated harness candidate
 
-See [adaptive routing](api/agent_platform/adaptive_routing.py), [media tools](api/agent_platform/media_tools.py), [durable workflows](api/agent_platform/native_workflows.py), [artifact service](api/agent_platform/artifacts.py) and [scoped VM runner](apps/sandbox_runner/README.md). These are gated implementation paths, not deployment evidence.
+See [model preflight](api/agent_platform/model_capabilities.py), [media tools](api/agent_platform/media_tools.py), [durable workflows](api/agent_platform/native_workflows.py), [artifact service](api/agent_platform/artifacts.py) and [scoped VM runner](apps/sandbox_runner/README.md). These are gated implementation paths, not deployment evidence.
 
 The scoped sandbox runner's optional shared PostgreSQL coordination lives in [coordination.mjs](apps/sandbox_runner/coordination.mjs). See its [rollout contract](apps/sandbox_runner/README.md) before changing replica count.
 

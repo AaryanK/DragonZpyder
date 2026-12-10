@@ -22,7 +22,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from typing import Literal
 
 from identity.http_bridge import _identity_db, _issuer, _enabled as _identity_enabled
-from identity.sessions import SessionDenied, resolve_browser_session
+from identity.sessions import resolve_browser_session
+from auth.dependencies import resolve_browser_principal
 from .execution_contract import graph_superstep_limit
 from .product_appearance import AppearanceInput, get_appearance, update_appearance, appearance_tools
 from .user_context import UserContext, user_context_tools
@@ -54,20 +55,13 @@ def _enabled() -> None:
 
 
 async def _owner(request: Request, *, changing: bool) -> str:
+    """Compatibility entry point; enforce chat gates and resolve via auth."""
     _enabled()
-    # Origin is checked by the first-party issuer and by the web's restricted
-    # same-origin reverse proxy. A browser cannot choose its execution user.
-    if changing and request.headers.get("origin") != _issuer():
-        raise HTTPException(403, "Origin rejected")
-    secret = request.cookies.get("__Host-dz_identity", "")
-    csrf = request.headers.get("x-dz-csrf", "") if changing else None
-    try:
-        async with _identity_db() as conn:
-            return await resolve_browser_session(
-                conn, secret=secret, csrf=csrf, require_csrf=changing,
-            )
-    except SessionDenied:
-        raise HTTPException(401, "Active DragonZpyder session required") from None
+    principal = await resolve_browser_principal(
+        request, changing=changing, db_factory=_identity_db,
+        issuer_resolver=_issuer, session_resolver=resolve_browser_session,
+    )
+    return principal.subject
 
 
 @asynccontextmanager
@@ -302,13 +296,15 @@ async def status():
     enabled = (os.getenv("DRAGONZPYDER_FIRST_PARTY_CHAT_ENABLED") == "1"
                and os.getenv("DRAGONZPYDER_IDENTITY_HTTP_ENABLED") == "1"
                and os.getenv("DRAGONZPYDER_AGENTS_ENABLED") == "1")
-    from .modular_voice import enabled as modular_voice_enabled
     from .openrouter_voice import enabled as openrouter_voice_enabled
     from .media_tools import enabled as media_ready
     from .media_policy import configured_operations
-    return {"native_chat_enabled": enabled,
+    sha = os.getenv("RAILWAY_GIT_COMMIT_SHA", "")
+    staging = ({"staging_release": {"environment": "staging", "commit_sha": sha if len(sha)==40 and all(c in "0123456789abcdef" for c in sha) else None}}
+               if os.getenv("RAILWAY_ENVIRONMENT_NAME")=="staging" else {})
+    return {**staging, "native_chat_enabled": enabled,
             "web_search_enabled": enabled and os.getenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED") == "1",
-            "modular_voice_enabled": enabled and modular_voice_enabled(),
+            "modular_voice_enabled": False,  # Retired transport; compatibility field.
             "openrouter_voice_enabled": enabled and openrouter_voice_enabled(),
             "artifacts_enabled": enabled and os.getenv("DRAGONZPYDER_AGENT_ARTIFACTS_ENABLED") == "1" and bool(os.getenv("DRAGONZPYDER_ARTIFACT_KEY_B64")),
             "computer_enabled": enabled and all(os.getenv(flag) == "1" for flag in (
@@ -318,11 +314,11 @@ async def status():
                 "DRAGONZPYDER_COMPUTER_OWNER_DAILY_USD","DRAGONZPYDER_COMPUTER_GLOBAL_DAILY_USD",
                 "DRAGONZPYDER_COMPUTER_RUNNER_URL","DRAGONZPYDER_COMPUTER_RUNNER_TOKEN",
                 "DRAGONZPYDER_COMPUTER_RUNNER_SIGNING_KEY","DRAGONZPYDER_ARTIFACT_KEY_B64")),
-            "voice_enabled": enabled and os.getenv("DRAGONZPYDER_NATIVE_VOICE_ENABLED") == "1" and bool(os.getenv("DRAGONZPYDER_NATIVE_VOICE_API_KEY")),
+            "voice_enabled": False,  # Retired realtime transport.
             "durable_workflows_enabled": enabled and all(os.getenv(x)=="1" for x in ("DRAGONZPYDER_NATIVE_DURABLE_WORKFLOWS_ENABLED","DRAGONZPYDER_AGENT_USE_GATEWAY","DRAGONZPYDER_AGENT_PARALLEL_GATEWAY_ENABLED","DRAGONZPYDER_AGENT_ARTIFACTS_ENABLED","DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED")) and bool(os.getenv("DRAGONZPYDER_NATIVE_DURABLE_MAX_USD")),
             "media_enabled": enabled and media_ready() and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED")=="1",
             "media_operations": sorted(configured_operations()) if enabled and media_ready() else [],
-            "voice_agent_enabled": enabled and os.getenv("DRAGONZPYDER_NATIVE_VOICE_AGENT_ENABLED")=="1" and os.getenv("DRAGONZPYDER_NATIVE_VOICE_ENABLED")=="1" and bool(os.getenv("DRAGONZPYDER_NATIVE_VOICE_API_KEY")) and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED")=="1",
+            "voice_agent_enabled": False,  # No separate voice agent.
             "request_ledger_enabled": enabled and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") == "1",
             "agent_stream_enabled": enabled and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") == "1" and os.getenv("DRAGONZPYDER_FIRST_PARTY_STREAM_ENABLED") == "1",
             "automatic_tools_enabled": enabled and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") == "1",
@@ -371,11 +367,10 @@ async def session(request: Request):
     # Authentication is independent of the agent rollout. Do not make a valid
     # identity appear invalid just because the conversation schema is gated.
     _identity_enabled()
-    try:
-        async with _identity_db() as conn:
-            await resolve_browser_session(conn, secret=request.cookies.get("__Host-dz_identity", ""))
-    except SessionDenied:
-        raise HTTPException(401, "Active DragonZpyder session required") from None
+    await resolve_browser_principal(
+        request, changing=False, db_factory=_identity_db,
+        issuer_resolver=_issuer, session_resolver=resolve_browser_session,
+    )
     capabilities = await status()
     return {"authenticated": True, "runtime": "dragonzpyder",
             "native_chat_enabled": capabilities["native_chat_enabled"],
@@ -1271,27 +1266,17 @@ async def _invoke_cancellable(agent, inputs, config, db, user, request_id, emit)
         raise HTTPException(409, "Cancellation requested before execution")
     if emit is not None:
         emit({"type":"phase","message":"Agent running"})
-    work = asyncio.create_task(_stream_agent(agent,inputs,config,emit) if emit is not None
-                               else agent.ainvoke(inputs,config=config))
+    from .execution_contract import execute_once
     native = config.get("metadata",{}).get("native_computer") is True
     production = os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production"
-    deadline = asyncio.get_running_loop().time() + ((360 if native else 300) if production else (180 if native else 90))
-    try:
-        while True:
-            done, _ = await asyncio.wait({work}, timeout=1)
-            if done:
-                return work.result()
-            if asyncio.get_running_loop().time() >= deadline:
-                raise TimeoutError("Agent execution limit reached")
-            if await cancelled():
-                raise HTTPException(409, "Cancellation requested; prior external effects are not undone")
-    finally:
-        if not work.done():
-            work.cancel()
-            try:
-                await work
-            except (Exception, asyncio.CancelledError):
-                pass
+    timeout = (360 if native else 300) if production else (180 if native else 90)
+    async def check():
+        if await cancelled():
+            raise HTTPException(409, "Cancellation requested; prior external effects are not undone")
+    return await execute_once(
+        _stream_agent(agent,inputs,config,emit) if emit is not None else agent.ainvoke(inputs,config=config),
+        timeout_seconds=timeout, check_authority=check, poll_seconds=1,
+    )
 
 
 # Graph supersteps include middleware overhead, not just model calls.
@@ -1311,7 +1296,7 @@ async def _run_checkpointed_turn(agent, prompt, config, db, user, request_id, em
     """Recover bounded failures without executing the request twice."""
     from .runtime import (controlled_termination_reason, summarize_agent_result,
                           summarize_checkpoint_evidence)
-    from .personal_bridge import inference_failure_code
+    from .execution_contract import inference_recovery_reason
 
     turn_id = str(uuid4())
     reason = None
@@ -1328,20 +1313,14 @@ async def _run_checkpointed_turn(agent, prompt, config, db, user, request_id, em
         if reason is None and isinstance(error, TimeoutError):
             reason = "execution_deadline"
         if reason is None:
-            reason = {
-                "INFERENCE_LIMIT_REACHED": "inference_limit_reached",
-                "INFERENCE_OUTPUT_LIMIT_REACHED": "inference_output_limit_reached",
-                "INFERENCE_TOOL_SELECTION_REJECTED": "inference_tool_selection_rejected",
-                "INFERENCE_REQUEST_REJECTED": "inference_request_rejected",
-                "INFERENCE_PROVIDER_UNAVAILABLE": "inference_provider_unavailable",
-            }.get(inference_failure_code(error))
+            reason = inference_recovery_reason(error)
         if reason is None:
             raise HTTPException(503, "DragonZpyder agent execution unavailable; outcome unconfirmed") from None
 
     try:
-        readback = await asyncio.wait_for(agent.aget_state(config), timeout=10)
-        current = _exact_turn_state(readback.values, turn_id, prompt,
-                                    require_answer=reason is None)
+        from .execution_contract import read_current_turn
+        current = await read_current_turn(agent, config, turn_id=turn_id,
+                                          prompt=prompt, require_answer=reason is None)
         report = (summarize_checkpoint_evidence(current, termination_reason=reason)
                   if reason else summarize_agent_result(current))
     except Exception:
@@ -1359,7 +1338,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     if runtime is None or runtime._checkpointer is None:
         raise HTTPException(503, "Agent checkpoints unavailable")
 
-    from .personal_bridge import personal_thread, execution_receipt_report
+    from .personal_bridge import personal_thread
+    from .execution_contract import execution_receipt_report
     from .runtime import model_client
     from .runtime import build_agent
 
@@ -1495,7 +1475,6 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         modality_token=modality_context.set(payload.interaction_modality)
         keep_warm = False
         try:
-            from .adaptive_routing import routed_model
             from .run_telemetry import RunTelemetry
             run_telemetry=RunTelemetry()
             workflow_tools=[]
@@ -1596,14 +1575,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         conversation_id=conversation_id,request_id=payload.request_id,message=payload.message,
                         claim=claim_workflow)
                     workflow_tools=bound_events if event_confirmation_id else [*workflow_tools,*bound_events]
-            from .decision_routing import gateway_shadow_decision
-            decision=None
-            if automatic:
-                decision=await gateway_shadow_decision(request.app.state.http,objective=payload.message,
-                    durable=payload.allow_durable,has_attachments=bool(payload.attachment_ids))
-            selected_model,routing,route_middleware=routed_model(payload.message,
-                model_factory=model_client,has_tools=bool(tools or computer_run or media_run or workflow_tools or artifact_tools),
-                has_attachments=bool(payload.attachment_ids),durable=payload.allow_durable)
+            selected_model=model_client()
             memory_tools=[]
             if (authority is None and getattr(request.app.state,"personal_memory_ready",False)
                     and os.getenv("DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED", "1") == "1"):
@@ -1640,7 +1612,6 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 **({"artifact_tools":artifact_tools} if artifact_tools else {}),
                 **({"media_run":media_run} if media_run else {}),
                 **({"workflow_tools":workflow_tools} if workflow_tools else {}),
-                **({"routing_middleware":route_middleware} if route_middleware else {}),
                 **({"computer_run":computer_run,"computer_artifacts":computer_artifacts} if computer_run else {}),
             )
             config = {
@@ -1650,7 +1621,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 "recursion_limit": graph_superstep_limit(default=NATIVE_RECURSION_LIMIT),
                 "callbacks":[run_telemetry],
                 "metadata": {"native_computer":computer_run is not None,
-                             "model_route": routing.tier if routing else "default",
+                             "model_route": "default",
                              "selected_model": selected_model.model_name if hasattr(selected_model, "model_name") else None},
             }
             if authority is None:
@@ -1913,8 +1884,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         "conversation_id": str(conversation_id),
         "message": report["answer"][:16000],
         "dispatch": "dragonzpyder_first_party",
-        "model_route": routing.tier if routing else "default",
-        "decision_shadow": {"route":decision.route,"reason":decision.reason,"confidence":decision.confidence,"proposed_route":decision.proposed_route,"margin":decision.margin,"applied":False} if decision else None,
+        "model_route": "default",
+        "decision_shadow": None,  # Retired advisory field; preserve older client shape.
         "execution_telemetry":run_telemetry.snapshot(status=report["status"],termination_reason=report.get("termination_reason")),
         "status": report["status"],
         "termination_reason": report.get("termination_reason"),

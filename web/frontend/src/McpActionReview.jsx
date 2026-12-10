@@ -1,5 +1,5 @@
 import React,{useCallback,useEffect,useRef,useState} from "react";
-import {requestJson,useWorkspaceState,workspaceState} from "./runtime.jsx";
+import {requestJson,useWorkspaceState,workspaceState,patchWorkspace} from "./runtime.jsx";
 
 // Shared exact-action review for the native apps workspace and generated
 // panels. All authority-bearing fields originate from the authenticated
@@ -59,10 +59,10 @@ function ElicitationForm({action,busy,onApprove,onCancel}){
   </section>;
 }
 
-export function McpActionReview({inline=false,origin}){
+export function McpActionReview({inline=false,origin,targetActionId=null,inbox=false}){
   const s=useWorkspaceState();
   const ctx=inline?origin?{...origin,inline:true}:null:{session:s.session,inline:false};
-  const available=sameContext(ctx,s);
+  const available=sameContext(ctx,s)&&(targetActionId===null||uuid(targetActionId));
   const latest=useRef(null);latest.current=available?ctx:null;
   const generation=useRef(0),read=useRef(null);
   const [snapshot,setSnapshot]=useState(null),[error,setError]=useState(""),[busy,setBusy]=useState(false),[loading,setLoading]=useState(false);
@@ -75,26 +75,34 @@ export function McpActionReview({inline=false,origin}){
     try{
       const data=await requestJson(ROUTE,{signal:c.signal});
       if(typeof data?.enabled!=="boolean"||!Array.isArray(data.actions)||data.actions.length>25||!data.actions.every(validAction)||new Set(data.actions.map(a=>a.action_id)).size!==data.actions.length)throw Error("Invalid approval response");
-      if(!c.signal.aborted&&g===generation.current&&sameContext(start,workspaceState))setSnapshot({session:start.session,conversationId:start.conversationId,selectionVersion:start.selectionVersion,enabled:data.enabled,actions:data.actions});
+      if(!c.signal.aborted&&g===generation.current&&sameContext(start,workspaceState)){
+        setSnapshot({session:start.session,conversationId:start.conversationId,selectionVersion:start.selectionVersion,enabled:data.enabled,actions:data.actions});
+        patchWorkspace({nativeApprovalSummary:{session:start.session,status:data.enabled?"current":"unavailable",pending:data.actions.filter(a=>a.state==="pending").length,checkedAt:new Date().toISOString()}});
+      }
     }catch{
-      if(!c.signal.aborted&&g===generation.current)setError("Action approvals unavailable. Refresh to check the recorded state.");
+      if(!c.signal.aborted&&g===generation.current&&sameContext(start,workspaceState)){
+        setError("Action approvals unavailable. Refresh to check the recorded state.");
+        patchWorkspace({nativeApprovalSummary:{session:start.session,status:"unavailable",pending:null}});
+      }
     }finally{if(read.current===c){read.current=null;setLoading(false);}}
   },[]);
   useEffect(()=>{
     generation.current++;setSnapshot(null);setError("");setBusy(false);setLoading(false);
     if(available&&!inline)void refresh();
     return()=>{generation.current++;read.current?.abort();read.current=null;};
-  },[available,s.session,origin?.conversationId,origin?.selectionVersion,inline,refresh]);
+  },[available,s.session,origin?.conversationId,origin?.selectionVersion,inline,targetActionId,refresh]);
   const view=available&&snapshot&&snapshot.session===s.session&&(!inline||snapshot.conversationId===s.conversationId&&snapshot.selectionVersion===s.selectionVersion)?snapshot:null;
+  const visibleActions=view?.actions.filter(a=>targetActionId===null||a.action_id===targetActionId)||[];
   const decide=async(action,decision,answers)=>{
     const start=latest.current,g=generation.current;
-    if(!sameContext(start,workspaceState)||!view?.enabled||busy||loading||inFlight.has(action.action_id)||!["approve","cancel"].includes(decision)||!view.actions.includes(action)||action.state!=="pending"||!validAction(action))return;
+    if(!sameContext(start,workspaceState)||!view?.enabled||busy||loading||inFlight.has(action.action_id)||!["approve","cancel"].includes(decision)||!visibleActions.includes(action)||action.state!=="pending"||!validAction(action))return;
     if(decision==="approve"){
       if(Date.parse(action.expires_at)<=Date.now()||action.question&&!validQuestion(action.question)||Boolean(action.question)!==(answers!==undefined))return;
       if(!window.confirm(action.question?"Send these exact answers and continue the original external action once?":"Execute this exact reviewed external action once?"))return;
     }
     if(!current()||g!==generation.current||inFlight.has(action.action_id))return;
     inFlight.add(action.action_id);setBusy(true);setError("");
+    patchWorkspace({nativeApprovalSummary:{session:start.session,status:"stale",pending:null}});
     try{
       const result=await requestJson(ROUTE+"/"+encodeURIComponent(action.action_id)+"/"+decision,{method:"POST",body:decision==="approve"?{approval_digest:action.approval_digest,...(answers===undefined?{}:{answers})}:undefined});
       if(!validAction(result)||result.action_id!==action.action_id)throw Error("Invalid action receipt");
@@ -109,16 +117,17 @@ export function McpActionReview({inline=false,origin}){
       }
     }finally{inFlight.delete(action.action_id);if(g===generation.current)setBusy(false);}
   };
-  if(!inline&&!view?.enabled&&!error&&!loading)return null;
+  if(!inbox&&!inline&&!view?.enabled&&!error&&!loading)return null;
   return <section className="dz-center-stack" aria-label="External action approvals">
     <div className="dz-center-section-header"><h3>Pending actions</h3>{available&&<button type="button" disabled={busy||loading} onClick={()=>void refresh()}>{inline&&!view&&!error?"Load action reviews":"Refresh actions"}</button>}</div>
-    {inline&&<p className="v4-generated-caption">Account-wide external action review. Only real recorded approvals can be executed. Review every argument; this panel is not limited to the current conversation.</p>}
+    {inline&&<p className="v4-generated-caption">{targetActionId?"Review the exact action referenced by the recorded conversation receipt.":"Account-wide external action review. Only real recorded approvals can be executed. Review every argument; this panel is not limited to the current conversation."}</p>}
+    {inbox&&<p>Review each exact provider operation. Up to 25 recent account records are returned; this is not an exhaustive historical list.</p>}
     {!available&&<p role="status">Action review is unavailable in this view.</p>}
     {loading&&<p role="status">Reading action approval records…</p>}
     {error&&<p role="alert">{error}</p>}
     {view&&!view.enabled&&<p>External action approvals are unavailable.</p>}
-    {view?.enabled&&!view.actions.length&&<p>No external action requests.</p>}
-    {view?.enabled&&view.actions.map(action=><section className="dz-center-row" key={action.action_id}>
+    {view?.enabled&&!visibleActions.length&&<p>{targetActionId?"The exact action was not returned. Check the Approvals workspace.":"No external action requests returned."}</p>}
+    {view?.enabled&&visibleActions.map(action=><section className="dz-center-row" key={action.action_id}>
       <div className="dz-center-row-body">
         <strong>{escapeControls(action.provider_id)} · {escapeControls(action.tool_name)}</strong>
         <small>{escapeControls(action.account_label)} · {escapeControls(action.connection_id)} · {action.state} · expires {new Date(action.expires_at).toLocaleString()}</small>

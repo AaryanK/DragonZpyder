@@ -269,3 +269,54 @@ def test_only_typed_gateway_shape_rejections_are_classified():
     generic = BadRequestError("Invalid tool count",response=response,body={"error":{"message":"Invalid tool count"}})
     assert inference_failure_code(typed) == "INFERENCE_REQUEST_REJECTED"
     assert inference_failure_code(generic) is None
+
+def test_shared_inference_recovery_mapping_preserves_surface_policy(monkeypatch):
+    from agent_platform import execution_contract as contract, personal_bridge
+    assert personal_bridge.inference_failure_code is contract.inference_failure_code
+    assert personal_bridge.execution_receipt_report is contract.execution_receipt_report
+    monkeypatch.setattr(contract, "inference_failure_code", lambda _: "INFERENCE_REQUEST_REJECTED")
+    assert contract.inference_recovery_reason(RuntimeError()) == "inference_request_rejected"
+    assert contract.inference_recovery_reason(RuntimeError(), include_request_rejection=False) is None
+    monkeypatch.setattr(contract, "inference_failure_code", lambda _: "INFERENCE_PROVIDER_UNAVAILABLE")
+    assert contract.inference_recovery_reason(RuntimeError()) == "inference_provider_unavailable"
+    assert contract.inference_recovery_reason(RuntimeError(), include_request_rejection=False) == "inference_provider_unavailable"
+
+def test_shared_execution_runs_once_and_cancels_on_revocation():
+    import asyncio
+    from agent_platform.execution_contract import execute_once
+    calls = []
+    async def operation():
+        calls.append("start")
+        try:
+            await asyncio.sleep(60)
+        finally:
+            calls.append("stop")
+    async def revoke():
+        raise PermissionError("authority revoked")
+    with pytest.raises(PermissionError):
+        asyncio.run(execute_once(operation(), timeout_seconds=1,
+                                  check_authority=revoke, poll_seconds=.001))
+    assert calls == ["start", "stop"]
+    async def success():
+        return 42
+    assert asyncio.run(execute_once(success(), timeout_seconds=1)) == 42
+    assert asyncio.run(execute_once(success(), timeout_seconds=1,
+                                    check_authority=revoke, poll_seconds=.1)) == 42
+
+
+def test_shared_execution_deadline_cancels_without_replaying():
+    import asyncio
+    from agent_platform.execution_contract import execute_once
+    calls = []
+    async def operation():
+        calls.append("start")
+        try:
+            await asyncio.sleep(60)
+        finally:
+            calls.append("stop")
+    async def allowed():
+        return None
+    with pytest.raises(TimeoutError):
+        asyncio.run(execute_once(operation(), timeout_seconds=.01,
+                                  check_authority=allowed, poll_seconds=.002))
+    assert calls == ["start", "stop"]

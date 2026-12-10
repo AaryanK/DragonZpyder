@@ -75,14 +75,14 @@ Source reading (opt-in): `web_research.py` creates a fresh search/fetch grant fo
 | [`budget_reservations.py`](budget_reservations.py) | PostgreSQL AtomicBudgetStore and Decimal validation; transactional budget holds and unknown-cost reservations. | Reviewed |
 | [`business_canary.py`](business_canary.py) | Navigation hint: business canary; source behavior not independently reviewed. | Indexed |
 | [`business_canary_cli.py`](business_canary_cli.py) | Navigation hint: business canary cli; source behavior not independently reviewed. | Indexed |
-| [`capability_hub.py`](capability_hub.py) | Per-run tool discovery and binding; capability authority must not be cached across runs. | Reviewed |
+| [`capability_hub.py`](capability_hub.py) | Run-scoped provider binding and model-led schema exposure; shared gateway ceiling. | Reviewed |
 | [`computer_capabilities.py`](computer_capabilities.py) | Model-facing descriptions and declared template manifest; optional wording experiment, not authority or live verification. | Source reviewed; acceptance pending |
 | [`computer.py`](computer.py) | Signed transport for existing Operly sandbox runner; not itself a bound agent tool. | Reviewed |
 | [`delegation_trace.py`](delegation_trace.py) | Privacy-minimal LangChain callback measuring task invocation and overlap without prompts or outputs. | Reviewed |
 | [`eval_runner.py`](eval_runner.py) | Navigation hint: eval runner; source behavior not independently reviewed. | Indexed |
 | [`evaluation.py`](evaluation.py) | Navigation hint: evaluation; source behavior not independently reviewed. | Indexed |
 | [`first_party_chat.py`](first_party_chat.py) | First-party Personal HTTP session, conversations, chat, streaming, request ledger, goal lookup and cancellation; resolves owner before execution and binds managed MCP tools. | Reviewed |
-| [`first_party_voice.py`](first_party_voice.py) | Opt-in audio-only WebRTC start/end and expired-session cleanup; durable reservations, no embedded provider key or agent tools. | Reviewed |
+| [`first_party_voice.py`](first_party_voice.py) | Historical realtime end and expiry cleanup only. | Reviewed |
 | [`frontier_batch.py`](frontier_batch.py) | Navigation hint: frontier batch; source behavior not independently reviewed. | Indexed |
 | [`frontier_stress.py`](frontier_stress.py) | Navigation hint: frontier stress; source behavior not independently reviewed. | Indexed |
 | [`gateway_parent_budget.py`](gateway_parent_budget.py) | ParentBudgetGateway reserves a conservative ceiling before dispatch; ambiguous costs retain their hold. | Reviewed |
@@ -105,7 +105,6 @@ Source reading (opt-in): `web_research.py` creates a fresh search/fetch grant fo
 | [`memory.py`](memory.py) | PersonalMemory and Mem0 configuration for separately provisioned or explicitly approved shared pgvector; caller owns consent. | Reviewed |
 | [`model_capabilities.py`](model_capabilities.py) | Fixed OpenRouter catalog preflight for advertised tool support and context size; live smoke still required. | Reviewed |
 | [`monitor.py`](monitor.py) | Deterministic staging web monitor: normalize snapshots, compare sources, fingerprint and persist state across wakes. | Reviewed |
-| [`monitor_admin.py`](monitor_admin.py) | Navigation hint: monitor admin; source behavior not independently reviewed. | Indexed |
 | [`native_canary.py`](native_canary.py) | Finite native-only scheduled LangChain tool canary with signed Personal scope and persisted receipts. | Reviewed |
 | [`openrouter_spend_guard.py`](openrouter_spend_guard.py) | Strict provider cap preflight, rejecting missing, reset or excessive limits before model dispatch. | Reviewed |
 | [`operly_broker.py`](operly_broker.py) | Verifies Operly wrapper context and uses short-lived opaque leases for remote read-only tools. | Reviewed |
@@ -115,13 +114,12 @@ Source reading (opt-in): `web_research.py` creates a fresh search/fetch grant fo
 | [`ops_benchmark.py`](ops_benchmark.py) | Navigation hint: ops benchmark; source behavior not independently reviewed. | Indexed |
 | [`orchestration.py`](orchestration.py) | LangGraph StateGraph and Send fan-out for bounded independent investigation tracks and sanitized reports. | Reviewed |
 | [`paid_tool_smoke.py`](paid_tool_smoke.py) | Navigation hint: paid tool smoke; source behavior not independently reviewed. | Indexed |
-| [`persistent_graph.py`](persistent_graph.py) | Typed resumable read-only execution graph, wake authorization, deterministic composition and verification. | Reviewed |
+| [`persistent_graph.py`](persistent_graph.py) | Historical graph status, integrity verification and scoped cancellation only. | Reviewed |
 | [`persistent_tool_canary.py`](persistent_tool_canary.py) | Bounded three-wake model-selected local-tool canary; validates actual tool calls and persisted result digest. | Reviewed |
 | [`personal_bridge.py`](personal_bridge.py) | Private Operly signed-session Personal entry point, isolated thread key, scheduled reads and receipt reporting. | Reviewed |
-| [`personal_goal_tools.py`](personal_goal_tools.py) | Signed-user native persistent-goal tools with trusted owner/session scope; short read-only jobs. | Reviewed |
+| [`personal_goal_tools.py`](personal_goal_tools.py) | Historical Personal goal status and scoped cancellation only. | Reviewed |
 | [`personal_history_http.py`](personal_history_http.py) | Gated read-only archive conversation/message endpoints; archived content never replayed into agents. | Reviewed |
 | [`personal_history_import.py`](personal_history_import.py) | Operator-only transcript export/prepare/seal/open/import with expected counts and approved owners; archive not a checkpoint. | Reviewed |
-| [`personal_wake.py`](personal_wake.py) | Durable sequential Personal MCP wakes and goal controller; renews exact-capability authority per wake. | Reviewed |
 | [`progress_guard.py`](progress_guard.py) | Before-model middleware fingerprints current-turn tool actions and terminates repeated cycles as incomplete. | Reviewed |
 | [`provider_pacing.py`](provider_pacing.py) | Gateway-local admission pacing and capped Retry-After parsing; not cross-replica accounting. | Reviewed |
 | [`router.py`](router.py) | Internal service-authenticated experimental /internal/agents/run route. | Reviewed |
@@ -130,14 +128,14 @@ Source reading (opt-in): `web_research.py` creates a fresh search/fetch grant fo
 | [`staging_smokes.py`](staging_smokes.py) | Navigation hint: staging smokes; source behavior not independently reviewed. | Indexed |
 | [`synthetic_business_cron.py`](synthetic_business_cron.py) | Navigation hint: synthetic business cron; source behavior not independently reviewed. | Indexed |
 | [`web_research.py`](web_research.py) | Bounded provider-specific search, query/excerpt normalization and source URL safety; external text untrusted. | Reviewed |
-| [`worker.py`](worker.py) | Hatchet worker startup and conditional workflow registration; registration alone does not schedule work. | Reviewed |
+| [`worker.py`](worker.py) | Hatchet worker startup and conditional native workflow registration; legacy Personal wake, graph and controller registrations retired in this review branch. | Reviewed |
 | [`workspace_bridge.py`](workspace_bridge.py) | Signed Operly workspace delegation bridge; scoped MCP bearer excluded from model context. | Reviewed |
 
 Reviewed entries are source-inspected summaries; indexed entries are navigation only. Neither proves deployment.
 
 ## Integrated harness changes
 
-- [adaptive_routing.py](adaptive_routing.py): Conservative fast/default/reasoning selection and sticky escalation after observed failures, through the approved model gateway.
+- [model_capabilities.py](model_capabilities.py): Approved startup model preflight, including reviewed benchmark profile validation; selection uses the configured supervisor and specialist overrides.
 - [artifact_formats.py](artifact_formats.py): Render bounded PDF, DOCX, XLSX and PPTX outputs from validated structured data.
 - [file_skills.py](file_skills.py): Format-aware read/transform/generate/verify procedures and trusted fixed isolated parser programs; source-located extraction, PDF page rendering and OCR.
 - [artifact_http.py](artifact_http.py): Authenticated owner-scoped upload, list, download and deletion; only committed artifacts visible.
@@ -147,24 +145,24 @@ Reviewed entries are source-inspected summaries; indexed entries are navigation 
 - [computer_admission.py](computer_admission.py): Transactional per-owner/global VM exposure holds and unresolved cleanup fences.
 - [computer_artifacts.py](computer_artifacts.py): Import selected authorized files, publish verified VM exports and inspect same-run rendered images through authorized media.
 - [computer_run.py](computer_run.py): Lazy scoped VM allocation, bounded pre-dispatch capacity wait, per-call authority, deadlines, serialization and cleanup receipts.
-- [decision_routing.py](decision_routing.py): Typed decision validation, descriptor-only private metered shadow transport using the shared OpenRouter key and calibration foundation; live qualification required.
+- Reviewed authoring procedures now live in [file_skills.py](file_skills.py); the experimental shadow classifier and provider transport are retired.
 - [execution_contract.py](execution_contract.py): Shared bounded execution and exact current-turn checkpoint identification.
-- [first_party_chat.py](first_party_chat.py): Bind native chat request ledger to selected MCP, artifact, computer, media and workflow capabilities, adaptive routing and exact recovery while preserving login independence.
-- [first_party_voice.py](first_party_voice.py): Opt-in realtime WebRTC voice transport and authenticated transcript handoff into canonical chat with exact event identity.
-- [harness.py](harness.py): Bind reviewed native, delegated and programmatic tools and adaptive middleware in one Deep Agents graph.
+- [first_party_chat.py](first_party_chat.py): Bind native chat request ledger to selected MCP, artifact, computer, media and workflow capabilities, configured model and exact recovery while preserving login independence.
+- [first_party_voice.py](first_party_voice.py): Historical realtime teardown only; native sessions use openrouter_voice.py.
+- [harness.py](harness.py): Bind reviewed native, delegated and programmatic tools and bounded inference recovery in one Deep Agents graph.
 - [mcp_broker.py](mcp_broker.py): Normalize relevance of authorized capability metadata while retaining schema and invocation grants.
 - [mcp_managed_catalog.py](mcp_managed_catalog.py): Bound direct reviewed reads and QuickJS bridge, recheck account authority, enforce shared quotas and scheduled policy.
 - [media_policy.py](media_policy.py): Validate selected inline image/audio bytes and approved model/modality payloads without arbitrary remote URLs.
 - [media_tools.py](media_tools.py): Bind scoped media tools to capped metered provider gateway, durable attempts and verified artifact publication.
 - [native_workflows.py](native_workflows.py): Hatchet finite phase dispatch through the common checkpointed harness with owner authority, shared model budget and no blind replay.
-- [personal_bridge.py](personal_bridge.py): Apply common adaptive model policy to signed Operly Personal bridge.
+- [personal_bridge.py](personal_bridge.py): Use the configured model in the signed Operly Personal bridge.
 - [progress_guard.py](progress_guard.py): Detect stagnant observed action loops and stop after unresolved external outcomes.
 - [run_telemetry.py](run_telemetry.py): Privacy-minimal bounded callback for observed model/tool counts, latency and token usage; cost remains gateway-owned.
 - [runtime.py](runtime.py): Use bounded exact-turn recovery, shared routing and execution telemetry for internal harness runs.
 - [tool_outcomes.py](tool_outcomes.py): Classify observed native and external tool messages, distinguish unknown effects from successful results.
 - [tool_relevance.py](tool_relevance.py): Rank authorized metadata conservatively and abstain on ambiguous matching.
-- [worker.py](worker.py): Register gated native durable workflow Hatchet controller alongside existing jobs.
-- [workspace_bridge.py](workspace_bridge.py): Recover exact Workspace turn evidence on bounded failures and share adaptive routing without changing tenant scope.
+- [worker.py](worker.py): Register native durable workflow, cron/event, maintenance and retained operator tasks; legacy Personal wake, graph and controller registrations removed.
+- [workspace_bridge.py](workspace_bridge.py): Recover exact Workspace turn evidence on bounded failures and use the configured model without changing tenant scope.
 
 ### P0 gateway termination handling
 
@@ -175,7 +173,7 @@ The metered SDK transport explicitly disables provider streaming even when a gra
 Research search-only quota denial permits synthesis without further search execution: supervisor five, researcher two. The model call and deadline limits remain bounded; snippets do not prove full-page verification.
 
 ### Unified model construction
-All production entrypoints use runtime.build_agent for role-specific model clients. Native workflow specialists inherit the same parent-budget job ID. The runtime preflight checks configured fast/reasoning roles as well as specialist roles when adaptive routing is enabled. Existing capability arguments remain authority-scoped; no new tools granted by model routing.
+All production entrypoints use runtime.build_agent for role-specific model clients. Native workflow specialists inherit the same parent-budget job ID. The runtime preflight checks the configured supervisor, explicit specialist roles and eligible reviewed profiles. Existing capability arguments remain authority-scoped; no new tools granted by model routing.
 
 ### Bounded synthesis and invalid tool recovery
 Normal supervisor has 16 model calls and specialist 7, with the last reserved for text-only synthesis. A typed gateway rejection of an undeclared tool batch permits one text-only, metered inference repair; no tool from that batch is dispatched. Generic errors are not retried. Builder's virtual-only scope is explicit. See progress_guard.py, gateway_protocol.py and test_progress_guard.py.
@@ -208,3 +206,9 @@ First-party chat history now projects widget_request_id from the unique exact ow
 Native text harness can select a top-level version-5 action_review panel only to surface existing account-wide exact MCP approvals/provider questions. The model cannot supply approval authority or action arguments in UI schemas; the shared native reviewer uses existing backend owner/digest/CSRF/live authorization checks.
 
 The native text harness describes version-6 execution_records and static streaming previews. First-party history projects only bounded current-response receipt metadata from unique exact owner-scoped ledger matches. The existing root public SSE transport excludes raw tool payloads, private reasoning and subordinate state; no new endpoint or tool authority.
+
+Shared typed inference failure classification and public execution receipt projection live in `execution_contract.py`; the Personal bridge retains compatibility exports only.
+
+The capability hub also assembles all trusted root tool families and rejects collisions before graph creation. Provider execution grants remain separate.
+
+`execution_contract.py` owns single-dispatch bounded graph execution, cancellation/authority polling and exact-turn checkpoint readback; callers retain their specific admission and resource cleanup.

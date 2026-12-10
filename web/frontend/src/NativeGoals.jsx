@@ -1,61 +1,38 @@
 import React,{useCallback,useEffect,useRef,useState} from "react";
 import {UiIcon} from "./UiIcon.jsx";
+import {NativeTriggers} from "./NativeTriggers.jsx";
+import {requestJson,useWorkspaceState,workspaceState} from "./runtime.jsx";
 
 // Owner-scoped readback and explicit cancellation. No guessed progress,
 // client scheduling, legacy tool execution, or caller-selected user ID.
 const validId=id=>typeof id==="string"&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id);
 async function requestGoal(id=null,cancel=false,signal) {
   if(id!==null&&!validId(id))throw Error("Invalid goal identifier.");
-  const headers={Accept:"application/json"};
-  if(cancel){
-    const cookie=document.cookie.split(";").map(s=>s.trim()).find(s=>s.startsWith("__Host-dz_csrf="));
-    if(!cookie)throw Error("Secure session missing. Sign in again.");
-    headers["X-DZ-CSRF"]=decodeURIComponent(cookie.slice("__Host-dz_csrf=".length));
-  }
-  const response=await fetch("/dz/v2/personal/goals"+(id?"/"+id:"")+(cancel?"/cancel":""),{method:cancel?"POST":"GET",headers,credentials:"same-origin",cache:"no-store",redirect:"error",signal});
-  const result=await response.json().catch(()=>null);
-  if(!response.ok||!result)throw Error([404,503].includes(response.status)?"Goal management is unavailable for this session.":typeof result?.detail==="string"?result.detail:"Goal request could not be completed.");
-  return result;
+  try{return await requestJson("/dz/v2/personal/goals"+(id?"/"+id:"")+(cancel?"/cancel":""),{method:cancel?"POST":"GET",signal});}
+  catch(e){if([404,503].includes(e.status))throw Error("Goal management is unavailable for this session.");throw e;}
 }
 const stamp=v=>typeof v==="string"&&Number.isFinite(Date.parse(v))?new Date(v).toLocaleString():"Time unavailable";
 const label=v=>({uncertain:"Result not yet verified",outcome_unconfirmed:"Result not yet verified",inflight:"Running (last recorded)",active:"Scheduled",preparing:"Preparing",blocked:"Needs attention",completed:"Completed",cancelled:"Cancelled",failed:"Failed"})[v]||(typeof v==="string"&&v?v.replace(/_/g," "):"Unknown");
 const meaningfulTitle=value=>typeof value==="string"&&value.trim()&&!/^(?:goal|workflow)\s+[a-f0-9-]{8,}$/i.test(value.trim())?value.trim():"";
 const activityTitle=(item,kind)=>meaningfulTitle(item.objective)||meaningfulTitle(item.title)||(kind==="goal"&&meaningfulTitle(item.conversation_title)?`Scheduled goal · ${meaningfulTitle(item.conversation_title)}`:kind==="goal"?"Scheduled goal":"Untitled workflow");
 async function requestWorkflow(id=null,signal,action=false){
-  const stop=action===true, resume=action==="resume";
+  const stop=action===true,resume=action==="resume";
   if(id!==null&&!validId(id))throw Error("Invalid workflow identifier.");
-  const headers={Accept:"application/json"};
-  if(stop||resume){
-    const cookie=document.cookie.split(";").map(s=>s.trim()).find(s=>s.startsWith("__Host-dz_csrf="));
-    if(!cookie)throw Error("Secure session missing. Sign in again.");
-    headers["X-DZ-CSRF"]=decodeURIComponent(cookie.slice("__Host-dz_csrf=".length));
-  }
-  const res=await fetch("/dz/v2/personal/workflows"+(id?"/"+id:"")+(stop?"/cancel":resume?"/resume":""),{method:stop||resume?"POST":"GET",credentials:"same-origin",cache:"no-store",redirect:"error",signal,headers});
-  if(!res.ok)throw Error(stop?"Cancellation was not confirmed.":resume?"Resume was not confirmed. Check the recorded state.":"Native workflow status is unavailable.");
-  return res.json();
+  try{return await requestJson("/dz/v2/personal/workflows"+(id?"/"+id:"")+(stop?"/cancel":resume?"/resume":""),{method:stop||resume?"POST":"GET",signal});}
+  catch(e){if(e.name==="AbortError")throw e;throw Error(stop?"Cancellation was not confirmed.":resume?"Resume was not confirmed. Check the recorded state.":"Native workflow status is unavailable.");}
 }
 async function connectorGrantRequest(goal,method="GET",body){
   if(!validId(goal)||!["GET","POST","DELETE"].includes(method))throw Error("Invalid workflow grant request.");
-  const headers={Accept:"application/json"};
-  if(method!=="GET"){
-    const cookie=document.cookie.split(";").map(s=>s.trim()).find(s=>s.startsWith("__Host-dz_csrf="));
-    if(!cookie)throw Error("Secure session missing. Sign in again.");
-    headers["X-DZ-CSRF"]=decodeURIComponent(cookie.slice("__Host-dz_csrf=".length));
-    headers["Content-Type"]="application/json";
-  }
-  const res=await fetch("/dz/v2/personal/workflows/"+encodeURIComponent(goal)+"/connector-grant",{
-    method,headers,credentials:"same-origin",cache:"no-store",redirect:"error",
-    ...(body===undefined?{}:{body:JSON.stringify(body)})});
-  const data=await res.json().catch(()=>null);
-  if(!res.ok||!data||data.goal_id!==goal)throw Error(typeof data?.detail==="string"?data.detail:"Workflow connector grant request was not confirmed.");
+  const data=await requestJson("/dz/v2/personal/workflows/"+encodeURIComponent(goal)+"/connector-grant",{method,body});
+  if(!data||data.goal_id!==goal)throw Error("Workflow connector grant request was not confirmed.");
   return data;
 }
-function ConnectorGrantPanel({detail,onChange}){
+function ConnectorGrantPanel({detail,onChange,session}){
   const goal=detail.goal_id;
   const [review,setReview]=useState(null),[selected,setSelected]=useState({}),[hours,setHours]=useState("24"),
     [busy,setBusy]=useState(false),[error,setError]=useState("");
   const lock=useRef(false);
-  const run=async work=>{if(lock.current)return;lock.current=true;setBusy(true);setError("");
+  const run=async work=>{if(lock.current||workspaceState.session!==session)return;lock.current=true;setBusy(true);setError("");
     try{await work();}catch(e){setError(e.message);}finally{lock.current=false;setBusy(false);}};
   const load=()=>run(async()=>{const p=await connectorGrantRequest(goal);
     if(!Array.isArray(p.accounts)||!p.accounts.length||!p.plan||!p.review_digest)throw Error("Invalid grant review.");
@@ -91,7 +68,7 @@ function ConnectorGrantPanel({detail,onChange}){
         <div className="dz-center-row-actions"><button type="button" disabled={busy} onClick={()=>void approve()}>Approve exact workflow access</button><button type="button" disabled={busy} onClick={()=>setReview(null)}>Cancel review</button></div></>}</>}
   </section>;
 }
-function NativeWorkflowActivity({dashboard=false,filter="All",query=""}={}){
+function NativeWorkflowActivity({dashboard=false,filter="All",query="",requestedWorkflow=null,session}={}){
   const [items,setItems]=useState([]),[error,setError]=useState(""),[loading,setLoading]=useState(true),[detail,setDetail]=useState(null),[selected,setSelected]=useState(null),[stopTarget,setStopTarget]=useState(null),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
   const list=useRef(null),lookup=useRef(null),mounted=useRef(true),detailPanel=useRef(null),stopPanel=useRef(null);
   useEffect(()=>{if(selected)detailPanel.current?.scrollIntoView({block:"nearest"});},[selected]);
@@ -109,13 +86,14 @@ function NativeWorkflowActivity({dashboard=false,filter="All",query=""}={}){
     try{const r=await requestWorkflow(id,c.signal);if(r.goal_id!==id)throw Error("Workflow response mismatch.");if(!c.signal.aborted)setDetail(r);}
     catch(e){if(!c.signal.aborted)setError(e.message);}
   }
+  useEffect(()=>{if(validId(requestedWorkflow?.id))void inspect(requestedWorkflow.id);},[requestedWorkflow]);
   useEffect(()=>{
     if(!selected)return;
     const timer=setInterval(()=>{if(document.visibilityState==="visible"&&!lookup.current?.signal.aborted){const c=new AbortController();lookup.current?.abort();lookup.current=c;requestWorkflow(selected,c.signal).then(r=>{if(!c.signal.aborted&&r.goal_id===selected)setDetail(r);}).catch(()=>{});}},15000);
     return()=>clearInterval(timer);
   },[selected]);
   async function stop(){
-    if(!validId(stopTarget)||busy)return;
+    if(!validId(stopTarget)||busy||workspaceState.session!==session)return;
     setBusy(true);setNotice("");
     try{
       const r=await requestWorkflow(stopTarget,undefined,true);
@@ -125,7 +103,7 @@ function NativeWorkflowActivity({dashboard=false,filter="All",query=""}={}){
     finally{if(mounted.current)setBusy(false);}
   }
   async function resumeWorkflow(id){
-    if(busy||!validId(id)||!window.confirm("Request another scheduler wake? Only the server can determine if the existing workflow may safely resume."))return;
+    if(busy||workspaceState.session!==session||!validId(id)||!window.confirm("Request another scheduler wake? Only the server can determine if the existing workflow may safely resume."))return;
     setBusy(true);setNotice("");
     try{const r=await requestWorkflow(id,undefined,"resume");if(r.goal_id!==id||r.state!=="resume_dispatched")throw Error("Resume was not confirmed.");if(mounted.current){setNotice("Resume dispatched; waiting for recorded execution.");await refresh();if(selected===id)await inspect(id);}}
     catch(e){if(mounted.current)setNotice(e.message);}finally{if(mounted.current)setBusy(false);}
@@ -142,19 +120,26 @@ function NativeWorkflowActivity({dashboard=false,filter="All",query=""}={}){
     {dashboard&&items.length>0&&!shown.length&&<p>No matching workflows.</p>}
     {shown.length>0&&<div className={"dz-center-list"+(dashboard?" v4-product-grid":"")}>{shown.map(x=><article className={"dz-center-row dz-workflow-row"+(dashboard?" v4-task-card":"")} data-state={x.state} key={x.goal_id}><span className="dz-center-provider"><UiIcon name="tasks"/></span><div className="dz-center-row-body"><strong>{activityTitle(x,"workflow")}</strong>{dashboard?<><span className="v4-task-status">{stateName(x)}</span><small>Updated {stamp(x.updated_at)}</small></>:<small>{stateName(x)} · Updated {stamp(x.updated_at)}</small>}{x.scheduled_wake_at&&<small>Recorded scheduler target: {stamp(x.scheduled_wake_at)}</small>}{Number.isInteger(x.completed_phases)&&Number.isInteger(x.total_phases)&&x.total_phases>0&&x.completed_phases>=0&&x.completed_phases<=x.total_phases&&<><progress aria-label="Completed workflow phases" value={x.completed_phases} max={x.total_phases}/><small>{x.completed_phases} of {x.total_phases} phases recorded</small></>}{x.blocked_reason&&<p>{label(x.blocked_reason)}</p>}</div><div className="dz-center-row-actions"><button type="button" aria-expanded={selected===x.goal_id} onClick={()=>void inspect(x.goal_id)}>Workflow details</button>{["active","inflight"].includes(x.state)&&!x.cancel_requested&&<button type="button" disabled={busy} onClick={()=>void resumeWorkflow(x.goal_id)}>Request resume</button>}{["active","inflight","preparing"].includes(x.state)&&!x.cancel_requested&&<button type="button" disabled={busy} onClick={()=>setStopTarget(x.goal_id)}>Stop workflow</button>}</div></article>)}</div>}
     {stopTarget&&<div ref={stopPanel} className="dz-center-info"><strong>Stop this workflow?</strong><p>Completed actions and files are not undone.</p><button type="button" disabled={busy} onClick={()=>setStopTarget(null)}>Keep workflow</button><button type="button" disabled={busy} onClick={()=>void stop()}>Confirm stop</button></div>}
-    {selected&&<div ref={detailPanel} className="dz-center-detail" aria-label="Workflow execution details"><div className="dz-center-section-header"><h3>Phase receipts</h3><button type="button" onClick={()=>{lookup.current?.abort();setDetail(null);setSelected(null);}}>Close workflow details</button></div>{detail?<><p>{stateName(detail)} · {detail.acceptance_verified===true?"Phase acceptance checks passed":"Phase acceptance not confirmed"} · {detail.objective_verified===true?"Objective verified":"Objective not independently verified"}</p><ConnectorGrantPanel key={detail.goal_id} detail={detail} onChange={()=>inspect(detail.goal_id)}/>{Array.isArray(detail.phase_plan)&&<div className={"dz-center-stack"+(dashboard?" v4-phase-timeline":"")} aria-label="Workflow phase plan">{detail.phase_plan.map((p,i)=>{const receipt=(detail.phase_receipts||[]).find(r=>r.phase_id===p.id);const accepted=receipt?.report?.acceptance_verified===true;return <article key={p.id} className="dz-center-row" data-phase-state={accepted?"verified":receipt?"recorded":detail.state==="inflight"&&i===detail.completed_phases?"running":"waiting"}>{dashboard&&<span className="v4-phase-number" aria-hidden="true">{accepted?<UiIcon name="check" size={16}/>:i+1}</span>}<div className="dz-center-row-body"><strong>{p.title||p.id}</strong><small>{accepted?"Acceptance verified":receipt?"Receipt recorded":detail.state==="inflight"&&i===detail.completed_phases?"In progress (last recorded)":"Awaiting execution"}</small>{Array.isArray(p.required_artifact_names)&&p.required_artifact_names.length>0&&<p>Required files: {p.required_artifact_names.join(", ")}</p>}</div></article>})}</div>}{(Array.isArray(detail.phase_receipts)?detail.phase_receipts:[]).map(r=><article className="dz-center-row" key={r.sequence}><div className="dz-center-row-body"><strong>Phase {Number.isInteger(r.sequence)?r.sequence+1:"—"} · Recorded {stamp(r.created_at)}</strong><small>{label(r.phase_id)}</small><p>{r.report?.answer}</p>{(Array.isArray(r.report?.artifacts)?r.report.artifacts:[]).filter(a=>validId(a.id)&&typeof a.filename==="string").map(a=><a key={a.id} href={"/dz/v2/personal/files/"+encodeURIComponent(a.id)} download={a.filename}>{a.filename}</a>)}</div></article>)}</>:!error&&<p role="status">Loading phase receipts…</p>}</div>}
+    {selected&&<div ref={detailPanel} className="dz-center-detail" aria-label="Workflow execution details"><div className="dz-center-section-header"><h3>Phase receipts</h3><button type="button" onClick={()=>{lookup.current?.abort();setDetail(null);setSelected(null);}}>Close workflow details</button></div>{detail?<><p>{stateName(detail)} · {detail.acceptance_verified===true?"Phase acceptance checks passed":"Phase acceptance not confirmed"} · {detail.objective_verified===true?"Objective verified":"Objective not independently verified"}</p><ConnectorGrantPanel key={detail.goal_id} detail={detail} onChange={()=>inspect(detail.goal_id)} session={session}/>{Array.isArray(detail.phase_plan)&&<div className={"dz-center-stack"+(dashboard?" v4-phase-timeline":"")} aria-label="Workflow phase plan">{detail.phase_plan.map((p,i)=>{const receipt=(detail.phase_receipts||[]).find(r=>r.phase_id===p.id);const accepted=receipt?.report?.acceptance_verified===true;return <article key={p.id} className="dz-center-row" data-phase-state={accepted?"verified":receipt?"recorded":detail.state==="inflight"&&i===detail.completed_phases?"running":"waiting"}>{dashboard&&<span className="v4-phase-number" aria-hidden="true">{accepted?<UiIcon name="check" size={16}/>:i+1}</span>}<div className="dz-center-row-body"><strong>{p.title||p.id}</strong><small>{accepted?"Acceptance verified":receipt?"Receipt recorded":detail.state==="inflight"&&i===detail.completed_phases?"In progress (last recorded)":"Awaiting execution"}</small>{Array.isArray(p.required_artifact_names)&&p.required_artifact_names.length>0&&<p>Required files: {p.required_artifact_names.join(", ")}</p>}</div></article>})}</div>}{(Array.isArray(detail.phase_receipts)?detail.phase_receipts:[]).map(r=><article className="dz-center-row" key={r.sequence}><div className="dz-center-row-body"><strong>Phase {Number.isInteger(r.sequence)?r.sequence+1:"—"} · Recorded {stamp(r.created_at)}</strong><small>{label(r.phase_id)}</small><p>{r.report?.answer}</p>{(Array.isArray(r.report?.artifacts)?r.report.artifacts:[]).filter(a=>validId(a.id)&&typeof a.filename==="string").map(a=><a key={a.id} href={"/dz/v2/personal/files/"+encodeURIComponent(a.id)} download={a.filename}>{a.filename}</a>)}</div></article>)}</>:!error&&<p role="status">Loading phase receipts…</p>}</div>}
     <p className="dz-center-fineprint">Status refreshes while this view is open. Wake targets are shown only when recorded by the scheduler; older workflows may have no recorded time.</p>
   </section>;
 }
-export function NativeGoals({dashboard=false,activityOnly=false,onNewTask}={}){
-  const [filter,setFilter]=useState("All"),[query,setQuery]=useState("");
+const taskSessionKeys=new WeakMap();let taskSessionSequence=0;
+export function NativeGoals(props={}){
+  const {session,firstParty}=useWorkspaceState();
+  if(!firstParty||!session)return <p>Sign in to read your task records.</p>;
+  if(!taskSessionKeys.has(session))taskSessionKeys.set(session,++taskSessionSequence);
+  return <GoalSession key={taskSessionKeys.get(session)} {...props} session={session}/>;
+}
+function GoalSession({dashboard=false,activityOnly=false,onNewTask,session}){
+  const [filter,setFilter]=useState("All"),[query,setQuery]=useState(""),[requestedWorkflow,setRequestedWorkflow]=useState(null);
   const [goals,setGoals]=useState([]),[detail,setDetail]=useState(null),[selected,setSelected]=useState(null),[loading,setLoading]=useState(true),[error,setError]=useState(""),[cancelTarget,setCancelTarget]=useState(null),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
   const list=useRef(null),lookup=useRef(null),mounted=useRef(true);
   const refresh=useCallback(async()=>{
     list.current?.abort();const c=new AbortController();list.current=c;
     setLoading(true);setError("");
     try{const r=await requestGoal(null,false,c.signal);if(!Array.isArray(r.goals))throw Error("Invalid goal list.");if(!c.signal.aborted)setGoals(r.goals.filter(g=>validId(g.goal_id)));}
-    catch(err){if(!c.signal.aborted){setGoals([]);setError(err.message);}}
+    catch(err){if(!c.signal.aborted)setError(err.message);}
     finally{if(!c.signal.aborted)setLoading(false);}
   },[]);
   useEffect(()=>{mounted.current=true;void refresh();const timer=setInterval(()=>{if(document.visibilityState==="visible")void refresh();},15000);return()=>{mounted.current=false;clearInterval(timer);list.current?.abort();lookup.current?.abort();};},[refresh]);
@@ -165,7 +150,7 @@ export function NativeGoals({dashboard=false,activityOnly=false,onNewTask}={}){
     catch(err){if(!c.signal.aborted)setError(err.message);}
   }
   async function cancel(){
-    const id=cancelTarget;if(!validId(id)||busy)return;
+    const id=cancelTarget;if(!validId(id)||busy||workspaceState.session!==session)return;
     setBusy(true);setError("");setNotice("");
     try{const r=await requestGoal(id,true);if(r.goal_id!==id||r.state!=="cancelled")throw Error("Cancellation was not confirmed.");if(!mounted.current)return;setCancelTarget(null);setNotice("Cancellation confirmed by DragonZpyder.");await refresh();if(mounted.current&&selected===id)await inspect(id);}
     catch(err){if(mounted.current)setError(err.message);}
@@ -175,7 +160,8 @@ export function NativeGoals({dashboard=false,activityOnly=false,onNewTask}={}){
   return <div className="dz-center-stack">
     <div className="dz-center-intro v4-task-heading"><div><h2>{dashboard&&!activityOnly?"Tasks":"Activity"}</h2><p>{dashboard&&!activityOnly?"Schedule work in chat and manage recorded task executions.":"Track recorded workflow phases and scheduled goal executions."}</p></div>{dashboard&&!activityOnly&&onNewTask&&<button type="button" className="v4-new-task" onClick={onNewTask}><UiIcon name="plus" size={16}/> New task in chat</button>}</div>
     {dashboard&&<div className="v4-filter-row"><div role="group" aria-label="Task status">{["All","Active","Completed","Needs attention"].map(v=><button key={v} type="button" aria-pressed={filter===v} onClick={()=>setFilter(v)}>{v}</button>)}</div><input type="search" aria-label="Find tasks" placeholder="Find a task" value={query} onChange={e=>setQuery(e.target.value)}/></div>}
-    <NativeWorkflowActivity dashboard={dashboard} filter={filter} query={query}/>
+    <NativeWorkflowActivity dashboard={dashboard} filter={filter} query={query} requestedWorkflow={requestedWorkflow} session={session}/>
+    {!activityOnly&&<NativeTriggers dashboard={dashboard} filter={filter} query={query} onOpenWorkflow={id=>{if(validId(id))setRequestedWorkflow({id});}}/>}
     <div className="dz-center-section-header"><h3>Scheduled goals</h3><button type="button" disabled={loading||busy} onClick={()=>void refresh()}>Refresh</button></div>
     {loading&&<p role="status">Loading goals…</p>}{error&&<div className="dz-center-error" role="alert">{error}</div>}{notice&&<p className="dz-center-info" role="status">{notice}</p>}
     {!loading&&!error&&!goals.length&&<div className="dz-center-empty"><strong>No goals found</strong><p>No persistent goals were returned for your Personal account.</p></div>}

@@ -691,6 +691,39 @@ def test_reviewed_action_scope_and_owner_rechecked(manager,monkeypatch):
             await action()
     asyncio.run(exercise())
 
+def test_mcp_session_uses_shared_resolver_and_keeps_opaque_reference(monkeypatch):
+    from fastapi import HTTPException
+    from agent_platform import mcp_connection_http as routes
+    from auth import dependencies
+    from identity.sessions import SessionDenied
+    assert routes.resolve_browser_principal is dependencies.resolve_browser_principal
+    calls = []
+    @asynccontextmanager
+    async def db():
+        calls.append("open")
+        yield object()
+    async def resolve(conn, *, secret, csrf, require_csrf):
+        if secret != "s" or (require_csrf and csrf != "csrf"):
+            raise SessionDenied("rejected")
+        return "owner"
+    monkeypatch.setattr(routes, "_identity_db", db)
+    monkeypatch.setattr(routes, "resolve_browser_session", resolve)
+    request = SimpleNamespace(headers={"origin":"", "x-dz-csrf":"csrf"},
+                              cookies={"__Host-dz_identity":"s"})
+    monkeypatch.delenv("DRAGONZPYDER_IDENTITY_ISSUER", raising=False)
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(routes._session(request, changing=True))
+    assert exc.value.status_code == 403 and calls == []
+    monkeypatch.setenv("DRAGONZPYDER_IDENTITY_ISSUER", "https://identity.example.com/")
+    request.headers["origin"] = "https://identity.example.com"
+    assert asyncio.run(routes._session(request, changing=True)) == ("owner", "s")
+    request.headers["x-dz-csrf"] = ""
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(routes._session(request, changing=True))
+    assert exc.value.status_code == 401
+    assert exc.value.detail == "Active first-party browser session required"
+
+
 
 def test_github_app_read_pilot_registry(monkeypatch):
     env(monkeypatch)

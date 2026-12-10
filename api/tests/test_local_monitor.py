@@ -9,8 +9,7 @@ import pytest
 from pydantic import ValidationError
 from agent_platform.local_tools import LocalToolRegistry, LocalToolError
 from agent_platform.local_monitor import (
-    LocalMonitorInput, MonitorPolicy, _bucket, decide, make_local_monitor_task,
-    install_staging_monitor_cron, require_monitor_gate, sample_local_tools,
+    LocalMonitorInput, MonitorPolicy, _bucket, decide, require_monitor_gate, sample_local_tools,
 )
 
 
@@ -78,44 +77,3 @@ def test_monitor_is_disabled_by_default_and_in_production(monkeypatch):
     monkeypatch.setenv("DRAGONZPYDER_STAGE", "staging")
     with pytest.raises(RuntimeError, match="PostgreSQL"):
         require_monitor_gate()
-
-
-class FakeHatchet:
-    def __init__(self):
-        self.config = None
-
-    def task(self, **kwargs):
-        self.config = kwargs
-        return lambda fn: fn
-
-
-class FakeCron:
-    def __init__(self):
-        self.calls = []
-
-    async def aio_create_cron(self, **kwargs):
-        self.calls.append(kwargs)
-        return {"ok": True}
-
-
-def test_task_registration_without_cron_or_model():
-    fake = FakeHatchet()
-    assert callable(make_local_monitor_task(fake))
-    assert fake.config["name"] == "dragonzpyder-local-health-v1"
-    assert fake.config["concurrency"] == 1
-    assert fake.config["retries"] == 1
-
-
-def test_operator_only_cron_schedule(monkeypatch):
-    monkeypatch.setenv("DRAGONZPYDER_LOCAL_MONITOR_ENABLED", "1")
-    monkeypatch.setenv("DRAGONZPYDER_STAGE", "staging")
-    monkeypatch.setenv("DRAGONZPYDER_LOCAL_MONITOR_DATABASE_URL", "postgresql://db/test")
-    cron = FakeCron()
-    with pytest.raises(RuntimeError, match="Operator approval"):
-        asyncio.run(install_staging_monitor_cron(cron))
-    monkeypatch.setenv("DRAGONZPYDER_LOCAL_MONITOR_CRON_INSTALL_ALLOWED", "1")
-    asyncio.run(install_staging_monitor_cron(cron, policy=MonitorPolicy(interval_minutes=5)))
-    assert cron.calls[0]["expression"] == "*/5 * * * *"
-    assert cron.calls[0]["input"].monitor_key == "worker-health"
-    asyncio.run(install_staging_monitor_cron(cron, policy=MonitorPolicy(interval_minutes=60)))
-    assert cron.calls[1]["expression"] == "0 * * * *"

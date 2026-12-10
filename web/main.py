@@ -44,6 +44,18 @@ class _RejectUpstreamCookies(DefaultCookiePolicy):
         return False
 
 
+def staging_release():
+    # Staging readiness is not proof of isolation: require the separately
+    # configured private API route and actual deployment SHA for acceptance.
+    if os.getenv("RAILWAY_ENVIRONMENT_NAME") != "staging":
+        return {}
+    sha = os.getenv("RAILWAY_GIT_COMMIT_SHA", "")
+    private = bool(re.fullmatch(r"https?://[a-z0-9-]+\.railway\.internal(?::[0-9]+)?", API))
+    return {"staging_release": {"environment": "staging",
+            "commit_sha": sha if re.fullmatch(r"[a-f0-9]{40}", sha) else None,
+            "private_api_route": private}}
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     jar = CookieJar(policy=_RejectUpstreamCookies())
@@ -529,7 +541,6 @@ ADMIN_CONFIG_FLAGS = (
     "DRAGONZPYDER_MCP_USER_CONNECTIONS_PRODUCTION_APPROVED",
     "DRAGONZPYDER_MCP_PROGRAMMATIC_READS_ENABLED",
     "DRAGONZPYDER_AGENT_QUICKJS_ENABLED",
-    "DRAGONZPYDER_ADAPTIVE_ROUTING_ENABLED",
     "DRAGONZPYDER_AGENT_MEDIA_ENABLED",
     "DRAGONZPYDER_NATIVE_VOICE_ENABLED",
     "DRAGONZPYDER_NATIVE_VOICE_AGENT_ENABLED",
@@ -1055,7 +1066,8 @@ async def dispatch(path: str, request: Request):
     if route == "/dz/status" and request.method == "GET":
         return JSONResponse({"web_cutover_enabled":
             os.getenv("DRAGONZPYDER_FIRST_PARTY_WEB_CUTOVER_ENABLED") == "1",
-            **({"native_session_present": True} if native_web_session(request) else {})},
+            **({"native_session_present": True} if native_web_session(request) else {}),
+            **staging_release()},
             headers={"Cache-Control": "no-store"})
     if route == "/dz/recovery/status" and request.method == "GET":
         return JSONResponse({"enabled": os.getenv("DRAGONZPYDER_ACTIVE_RECOVERY_WEB_ENABLED") == "1"},
@@ -1068,6 +1080,8 @@ async def dispatch(path: str, request: Request):
             and os.getenv("DRAGONZPYDER_NATIVE_PENDING_RECOVERY_WEB_ENABLED") == "1"},
             headers={"Cache-Control":"no-store"})
     if route.startswith("/dz/"):
+        if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "staging" and not staging_release()["staging_release"]["private_api_route"]:
+            return JSONResponse({"detail":"Staging native API must use an explicitly configured private route"},status_code=503,headers={"Cache-Control":"no-store"})
         native = route[3:]
         proof_routes = {
             "/identity/v1/import-proof/password",

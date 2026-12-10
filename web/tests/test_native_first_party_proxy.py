@@ -206,3 +206,60 @@ def test_discord_and_mobile_callbacks_relay_bound_cookies_without_legacy(monkeyp
                                headers={"origin": "https://evil.invalid"}).status_code == 403
         finally:
             client.app.state.http = original
+
+def test_native_capability_proxy_methods_preserve_origin_and_route(monkeypatch):
+    calls = []
+    def handler(request):
+        calls.append((request.method, request.url.path, request.headers.get("origin")))
+        return httpx.Response(200, json={"fixture": True})
+    monkeypatch.setenv("DRAGONZPYDER_FIRST_PARTY_WEB_CUTOVER_ENABLED", "1")
+    identity = "00000000-0000-4000-8000-000000000001"
+    routes = [
+        ("GET", "/v2/personal/conversations/" + identity + "/workflow-results"),
+        ("GET", "/v2/personal/crons"),
+        ("POST", "/v2/personal/crons/" + identity + "/cancel"),
+        ("GET", "/v2/personal/event-subscriptions"),
+        ("POST", "/v2/personal/event-subscriptions/" + identity + "/confirm"),
+        ("GET", "/v2/personal/files"),
+        ("POST", "/v2/personal/files/" + identity + "/revisions"),
+        ("POST", "/v2/personal/voice/sessions"),
+        ("POST", "/v2/personal/voice/sessions/" + identity + "/end"),
+        ("GET", "/v2/personal/computer/allocations"),
+        ("GET", "/internal/mcp/actions"),
+        ("POST", "/internal/mcp/actions/" + identity + "/approve"),
+    ]
+    with TestClient(app, base_url="https://www.dragonzpyder.xyz") as client:
+        original = client.app.state.http
+        client.app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        try:
+            for method, path in routes:
+                before = len(calls)
+                if method != "GET":
+                    assert client.request(method, "/dz" + path, headers={"origin": "https://evil.invalid"}).status_code == 403
+                    assert len(calls) == before
+                result = client.request(method, "/dz" + path, headers={
+                    "origin": "https://www.dragonzpyder.xyz",
+                    "cookie": "__Host-dz_identity=fixture",
+                    "x-dz-csrf": "fixture",
+                })
+                assert result.status_code == 200
+                assert len(calls) == before + 1
+                assert calls[-1][:2] == (method, path)
+                if method != "GET":
+                    assert calls[-1][2] == "https://api.dragonzpyder.xyz"
+        finally:
+            client.app.state.http = original
+
+def test_staging_status_and_native_proxy_fail_closed_on_public_api(monkeypatch):
+    import main
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", "staging")
+    monkeypatch.setenv("RAILWAY_GIT_COMMIT_SHA", "a" * 40)
+    monkeypatch.setattr(main, "API", "https://api.dragonzpyder.xyz")
+    with TestClient(app, base_url="https://staging.dragonzpyder.xyz") as client:
+        release = client.get("/dz/status").json()["staging_release"]
+        assert release == {"environment": "staging", "commit_sha": "a" * 40, "private_api_route": False}
+        assert client.get("/dz/v2/personal/status").status_code == 503
+        monkeypatch.setattr(main, "API", "http://staging-api.railway.internal:8080")
+        assert client.get("/dz/status").json()["staging_release"]["private_api_route"] is True
+        monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", "production")
+        assert "staging_release" not in client.get("/dz/status").json()

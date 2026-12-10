@@ -35,7 +35,6 @@ def test_native_workflow_commits_and_recovers_exact_phase_without_replay(monkeyp
         "DRAGONZPYDER_ARTIFACT_STORAGE_BACKEND":"postgres",
         "DRAGONZPYDER_AGENT_MODEL_ID":"test/model",
         "DRAGONZPYDER_RUNTIME_ALLOWED_MODELS":"test/model",
-        "DRAGONZPYDER_ADAPTIVE_ROUTING_ENABLED":"0",
         "DRAGONZPYDER_AGENT_QUICKJS_ENABLED":"0",
         "DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED":"0",
         "DRAGONZPYDER_NATIVE_DURABLE_WORKFLOWS_ENABLED":"1",

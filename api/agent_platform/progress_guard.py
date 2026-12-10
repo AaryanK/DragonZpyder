@@ -204,7 +204,7 @@ def bounded_finalization(limit: int):
         try:
             return await handler(request)
         except Exception as exc:
-            from .personal_bridge import inference_failure_code
+            from .execution_contract import inference_failure_code
             if (repaired or not request.tools or turns >= limit - 1 or
                     inference_failure_code(exc) != "INFERENCE_TOOL_SELECTION_REJECTED"):
                 raise

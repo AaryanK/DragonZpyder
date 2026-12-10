@@ -141,18 +141,3 @@ async def run_monitor(input: MonitorInput, *, search=search_sources,
         "sources": [{"title": x["title"], "url": x["url"]} for x in current],
         "provider": input.provider,
     }
-
-
-def make_monitor_task(hatchet):
-    """Register a Hatchet task; this does NOT create any recurring cron."""
-    @hatchet.task(
-        name="dragonzpyder-staging-web-monitor",
-        input_validator=MonitorInput,
-        concurrency=1,
-        retries=0,
-        execution_timeout=timedelta(seconds=45),
-    )
-    async def check(input: MonitorInput, ctx) -> dict:
-        return await run_monitor(input)
-
-    return check

@@ -49,3 +49,15 @@ Widget memory regression covers exact receipt and conversation isolation, explic
 The shared action review fixture verifies explicit inline load, rejected model-injected authority fields, dismiss/confirm, exact backend digests and rotated question answers, CSRF, unconfirmed response handling, isolation on conversation navigation and Apps cancellation. Uses synthetic approval responses, not a live external provider.
 
 A controlled ReadableStream fixture verifies incomplete/complete presentation fences, provisional labels, suppression of action/receipt widgets while streaming, reset and final authoritative receipt rendering with no unsolicited approval request. No live model/provider inference is performed.
+
+Frontend contract regressions cover long CRLF GenUI messages and long provisional streams while retaining malformed widget rejection, plus origin-scoped workflow failure receipts and duplicate suppression. These are mocked browser fixtures; live acceptance and CI pending.
+
+GenUI composition fixtures assert that a widget appears between its surrounding prose, neutral placeholders replace unfinished/deferred UI JSON during streaming, the fourth valid block remains unmounted, and final-only action/evidence panels never execute during preview. CI pending; no live inference.
+
+Mocked browser fixtures cover stale MCP refresh retaining selection, expired account recovery controls, and visible background result read failure followed by explicit read-only retry without inference or duplicate receipt. No live OAuth, paid dispatch, or deployment in these fixtures. CI pending.
+
+Recurring/event task browser fixture covers authenticated owner-record rendering, exact readback before explicit activation/cancellation, CSRF, and distinction between confirmed local cancellation and unconfirmed scheduler deletion. Synthetic responses only; no live Hatchet dispatch. CI pending.
+
+Canonical native voice browser fixture tests session start/end and AudioWorklet setup without WebRTC plus fail-closed readiness. Synthetic API/audio fixtures, not real speech acceptance.
+
+Native approval inbox fixture checks user-initiated inline load, exact trusted receipt filtering and canonical account-wide inbox without automatic mutation. No live external action in tests.
