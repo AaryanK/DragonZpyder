@@ -1296,7 +1296,7 @@ test("Streaming GenUI previews only complete presentation blocks and reconciles 
   await expect.poll(()=>page.evaluate(()=>typeof window.__widgetStream)).toBe("function");
   const emit=event=>page.evaluate(e=>window.__widgetStream(e),event);
   const metric=page.getByRole("region",{name:"Provisional metrics",exact:true});
-  await emit({type:"delta",text:preview.slice(0,-3)});
+  await emit({type:"delta",text:"Context sentence. ".repeat(1100)+"\n\n"+preview.slice(0,-3)});
   await expect(metric).toHaveCount(0);
   await emit({type:"delta",text:preview.slice(-3)+"\n\n"+action+"\n\n"+receipt});
   await expect(metric.getByText("7",{exact:true})).toBeVisible();
@@ -1338,4 +1338,47 @@ test("MCP action status updates stay in their origin chat and replace prior stat
   await expect(page.getByText("The MCP provider returned a response. The external effect has not been independently verified.",{exact:true})).toHaveCount(1,{timeout:20000});
   await expect(page.getByText("Awaiting your approval in Connected Apps.",{exact:true})).toHaveCount(0);
   await expect(page.getByText("Action outcome is uncertain. Do not retry automatically.",{exact:true})).toHaveCount(0);
+});
+
+
+
+test("GenUI accepts bounded long CRLF responses without weakening fence validation",async({page})=>{
+  const id="00000000-0000-4000-8000-000000000111";
+  const widget={version:2,type:"metrics",title:"Long response metrics",items:[{label:"Total",value:"42"}]};
+  const fence=(data)=>["\x60\x60\x60dz-ui",JSON.stringify(data),"\x60\x60\x60"].join("\r\n");
+  const content=["Long response introduction.",("Context sentence. ".repeat(1100)),fence(widget),fence({...widget,title:"Unsafe generated URL",url:"https://example.invalid"}),"End of long answer."].join("\r\n\r\n");
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"UI fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id,title:"Long response"}]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/conversations/"+id+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content}]}}));
+  await page.goto("/app");
+  await page.locator("#sidebar").getByRole("button",{name:"Long response",exact:true}).click();
+  await expect(page.getByRole("region",{name:"Long response metrics",exact:true}).getByText("42",{exact:true})).toBeVisible();
+  await expect(page.getByRole("region",{name:"Unsafe generated URL",exact:true})).toHaveCount(0);
+  await expect(page.getByText("End of long answer.",{exact:true})).toBeVisible();
+});
+
+test("Workflow failure receipts appear once in their originating conversation",async({page})=>{
+  const cid="00000000-0000-4000-8000-000000000112";
+  const other="00000000-0000-4000-8000-000000000113";
+  const goal="00000000-0000-4000-8000-000000000114";
+  const receipt={id:"workflow-result:"+goal+":failure:2",conversation_id:cid,goal_id:goal,sequence:2,phase_id:"failure",state:"blocked",content:"Recorded workflow failure.",artifacts:[]};
+  const rows=[receipt,receipt,{...receipt,conversation_id:other,content:"Foreign receipt"},{...receipt,id:"workflow-result:"+goal+":invalid:2",content:"Malformed receipt"}];
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Workflow fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Failure chat"}]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"user",content:"Schedule work"}],workflow_results:rows}}));
+  await page.route("**/dz/v2/personal/conversations/"+cid+"/workflow-results",r=>r.fulfill({json:{workflow_results:rows}}));
+  await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[]}}));
+  await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
+  await page.goto("/app");
+  await page.locator("#sidebar").getByRole("button",{name:"Failure chat",exact:true}).click();
+  await expect(page.getByText("Recorded workflow failure.",{exact:true})).toHaveCount(1);
+  await expect(page.getByText("Background workflow · needs attention",{exact:true})).toBeVisible();
+  await expect(page.getByText("Foreign receipt",{exact:true})).toHaveCount(0);
+  await expect(page.getByText("Malformed receipt",{exact:true})).toHaveCount(0);
 });
