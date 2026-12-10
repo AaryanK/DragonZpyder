@@ -489,8 +489,11 @@ def test_browser_ack_is_owner_scoped_completed_and_idempotent(ledger,monkeypatch
     async def scenario():
         rid=uuid4()
         calls=[]
-        async def update(sql,owner,request_id):
+        async def update(sql,owner,request_id,*args):
             assert "owner_id=$1 AND request_id=$2 AND status='completed'" in sql
+            if args:
+                assert "client_delivery_metrics=coalesce" in sql
+                assert json.loads(args[0])=={"first_delta_ms":12,"applied_ms":30,"visible_at_apply":True}
             assert "coalesce(client_received_at,now())" in sql
             assert "updated_at" not in sql
             calls.append((owner,request_id))
@@ -498,7 +501,12 @@ def test_browser_ack_is_owner_scoped_completed_and_idempotent(ledger,monkeypatch
         monkeypatch.setattr(ledger,"fetchval",update)
         assert await native.acknowledge_delivery(rid,object())=={"recorded":True}
         assert await native.acknowledge_delivery(rid,object())=={"recorded":True}
-        assert len(calls)==2
+        import json
+        assert await native.acknowledge_delivery(rid,object(),native.DeliveryMetrics(first_delta_ms=12,applied_ms=30,visible_at_apply=True))=={"recorded":True}
+        assert len(calls)==3
+        with pytest.raises(HTTPException) as invalid:
+            await native.acknowledge_delivery(rid,object(),native.DeliveryMetrics(first_delta_ms=40,applied_ms=30))
+        assert invalid.value.status_code==422
         assert native._owner.await_args.kwargs["changing"] is True
         monkeypatch.setattr(native,"_owner",AsyncMock(return_value="owner-b"))
         with pytest.raises(HTTPException) as wrong_owner:
