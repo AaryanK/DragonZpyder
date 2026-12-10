@@ -36,6 +36,7 @@ export async function runMcpOperation(operation,response) {
         stdio:["pipe","pipe","pipe"],
       });
       let settled=false,total=0;const chunks=[];
+      let diagnostic=Buffer.alloc(0);
       const terminate=()=>{
         if(child.pid)try{process.kill(-child.pid,"SIGKILL");}catch{}
       };
@@ -57,11 +58,17 @@ export async function runMcpOperation(operation,response) {
         chunks.push(chunk);
       });
       // Never log arbitrary provider data or credential material.
-      child.stderr.on("data",()=>{});
+      child.stderr.on("data",chunk=>{
+        if(diagnostic.length<4096)diagnostic=Buffer.concat([diagnostic,chunk.subarray(0,4096-diagnostic.length)]);
+      });
       child.on("close",code=>{
         if(settled)return;
         try {
-          if(code!==0)throw new Error("Child exited");
+          if(code!==0){
+            const category=diagnostic.toString("utf8").match(/MCP namespace exit stage=(launch|preflight|operation) category=(namespace_creation|launcher_permission|launcher_path_or_mount|launcher_version|child_import|child_rejected|unclassified_child_exit) code=(-?\d{1,3})/);
+            console.warn("DZ_MCP_EXECUTION_HOST_CHILD_FAILED"+(category?" stage="+category[1]+" category="+category[2]+" code="+category[3]:""));
+            throw new Error("Child exited");
+          }
           complete(null,decodeMcpReceipt(Buffer.concat(chunks)));
         } catch(error){complete(error);}
       });
