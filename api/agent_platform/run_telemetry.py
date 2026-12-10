@@ -126,7 +126,7 @@ class RunTelemetry(BaseCallbackHandler):
         if stage not in {"model_escalation","model_provider_fallback","model_provider_retry",
                          "memory_retrieval","mcp_describe","mcp_invoke","mcp_discovery",
                          "computer_admission","computer_allocate","computer_execute","computer_cleanup",
-                         "computer_warm_claim"}:
+                         "computer_warm_claim","memory_context_exposure","semantic_memory_retrieval"}:
             return
         if outcome not in {"attempted","returned","failed","cancelled","denied","unknown","retained","confirmed","unconfirmed"}:
             return
@@ -189,6 +189,14 @@ class RunTelemetry(BaseCallbackHandler):
 
     def on_chat_model_start(self,serialized,messages,*,run_id,**kwargs):
         self._start(run_id,"model","model",kwargs.get("parent_run_id"),self._tool_schema_count(kwargs))
+        # Count only tool messages from the explicit native memory tool in the
+        # actual callback input. Never retain their contents or approximate
+        # causal influence. A later model call may see the same message again.
+        if isinstance(messages,list) and len(messages)==1 and isinstance(messages[0],list):
+            count=sum(1 for m in messages[0] if getattr(m,"type",None)=="tool"
+                      and getattr(m,"name",None)=="memory_search")
+            if count:
+                self.record_boundary("memory_context_exposure","returned",result_count=count)
 
     def on_llm_start(self,serialized,prompts,*,run_id,**kwargs):
         self._start(run_id,"model","model",kwargs.get("parent_run_id"),self._tool_schema_count(kwargs))
