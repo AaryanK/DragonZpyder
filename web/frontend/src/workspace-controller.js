@@ -1,4 +1,4 @@
-import {ApiError,getCookie,errorDetail,requestJson,workspaceState as state,patchWorkspace,setWorkspaceDraft,clearWorkspaceConsent} from "./runtime.jsx";
+import {ApiError,getCookie,errorDetail,requestJson,workspaceState as state,patchWorkspace,setWorkspaceDraft,clearWorkspaceConsent,readMcpSelection,clearMcpSelection} from "./runtime.jsx";
 import {clearRememberedWidgets} from "./WidgetState.jsx";
 import { createExecutionProgress, clearTranscript, setTranscriptVisibility, setTranscriptFiles, setTranscriptNotice, addTranscriptRow, appendWorkflowResults, applyMcpActionUpdates, retainTranscript, restoreTranscript, releaseTranscript } from "./transcript-store.js";
 
@@ -97,15 +97,15 @@ function hideAuth(){patchWorkspace({authError:""});}
 function setSession(session){
   const changed=state.session!==session;
   if(changed)clearRememberedWidgets();
-  patchWorkspace({session,profile:session?{displayName:session.displayName||"",avatarAvailable:session.avatarAvailable===true}:null,...(changed?{selectedMcpConnections:[],mcpCatalog:null,workflowSync:null,nativeApprovalSummary:null}:{})});
-  if(!session){discardAllRuns();patchWorkspace({agentFiles:[],lastRequestId:null,selectedMcpConnections:[],approvals:[],sending:false});clearCapabilityConsent();clearTrackedExecution();}
+  patchWorkspace({session,profile:session?{displayName:session.displayName||"",avatarAvailable:session.avatarAvailable===true}:null,...(changed?{selectedMcpConnections:readMcpSelection(session?.accountId),mcpCatalog:null,workflowSync:null,nativeApprovalSummary:null}:{})});
+  if(!session){clearMcpSelection();discardAllRuns();patchWorkspace({agentFiles:[],lastRequestId:null,selectedMcpConnections:[],approvals:[],sending:false});clearCapabilityConsent();clearTrackedExecution();}
   setArchiveMode(state.archiveSelected);
 }
 
 async function ensurePersonalSession() {
   if (state.firstParty) {
     const result = await api("/dz/v2/personal/session", { csrf: false });
-    const session = { device: "DragonZpyder", scope: "personal", nativeChatEnabled: result.native_chat_enabled !== false, voiceEnabled: result.voice_enabled === true || result.voice_agent_enabled === true, voiceAgentEnabled: result.voice_agent_enabled === true };
+    const session = { device: "DragonZpyder", scope: "personal", accountId:typeof result.account_id==="string"?result.account_id:null, nativeChatEnabled: result.native_chat_enabled !== false, voiceEnabled: result.voice_enabled === true || result.voice_agent_enabled === true, voiceAgentEnabled: result.voice_agent_enabled === true };
     setSession(session);
     // Optional identity presentation data; never use it to grant authority.
     void api("/dz/identity/v1/me", { csrf: false }).then(profile => {

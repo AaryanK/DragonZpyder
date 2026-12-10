@@ -1,5 +1,18 @@
 # Codebase change records
 
+## 2026-12-10 — Preserve explicit MCP selections across native pages
+
+- `web/frontend/src/runtime.jsx`: tab-scoped selection storage keyed to confirmed account identity; opaque aliases only, bounded to ten, with identity separation and logout clearing.
+- `web/frontend/src/AccountTemplate.jsx`: restore the confirmed account's explicit selection instead of resetting it.
+- `web/frontend/src/workspace-controller.js`: restore explicit selection from the server-confirmed session account when entering chat, including full navigation and reload; retain existing request-scoped alias transmission.
+- `web/frontend/src/NativeMcpCenter.jsx`: persist explicit toggles, remove revoked/unavailable aliases after verified refresh, and clarify same-tab persistence.
+- `web/frontend/src/PersonalTemplate.jsx`: visible selected-account count and direct review link in the composer.
+- `api/agent_platform/first_party_chat.py`: return authenticated account identity from session endpoint; emit non-secret selection/bound tool counts and reject empty catalogs for selected accounts; report binding counts alongside other capability evidence.
+- `web/frontend/tests/native-routing.spec.js`: regression for account-page checkbox selection, full navigation, reload, streaming request alias and different-identity isolation.
+
+Live OAuth succeeded. Chat reported missing GitHub tools; source confirmed that account and chat pages reset selections independently. Whether the previous request had a nonempty selection is not established by existing logs. No automatic grants, permissions, OAuth or infrastructure changes.
+
+
 ## 2026-12-10 — OAuth HTTP client compatibility
 
 - `api/agent_platform/mcp_connections.py`: select the actual Authlib client's HTTPX transport and response types for authorization, token exchange, refresh and revocation while retaining the canonical reviewed namespace wire transport. Live browser authorization initiation returned 200 but callback crashed because Authlib's httpx2 client received an incompatible httpx response stream. No direct-connect fallback or credential/authority changes.
