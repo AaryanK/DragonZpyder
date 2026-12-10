@@ -891,8 +891,12 @@ def make_native_workflow_task(hatchet):
         endpoint,token=_worker_endpoint()
         async with httpx.AsyncClient(trust_env=False,follow_redirects=False) as http:
             for _ in range(MAX_STEPS+1):
-                response=await http.post(endpoint,json={"goal_id":str(input.goal_id)},
-                    headers={"Authorization":"Bearer "+token},timeout=220)
+                from observability import operation_span,outbound_trace_headers
+                with operation_span("worker.workflow.wake") as span:
+                    span.set_attribute("dragonzpyder.goal_id",str(input.goal_id))
+                    response=await http.post(endpoint,json={"goal_id":str(input.goal_id)},
+                        headers={"Authorization":"Bearer "+token,**outbound_trace_headers()},timeout=220)
+                    span.set_attribute("http.response.status_code",response.status_code)
                 if response.status_code!=200 or len(response.content)>16000:
                     raise RuntimeError("Workflow wake outcome unavailable")
                 result=response.json()
@@ -1046,7 +1050,10 @@ async def wake(payload:WorkflowWake,request:Request):
     if len(token)<40 or not hmac.compare_digest(bearer,"Bearer "+token):
         raise HTTPException(403,"Dedicated workflow worker required")
     require_gate()
-    result=await execute_phase(payload.goal_id,request.app.state)
+    from observability import operation_span
+    with operation_span("api.workflow.wake",parent_headers=request.headers) as span:
+        span.set_attribute("dragonzpyder.goal_id",str(payload.goal_id))
+        result=await execute_phase(payload.goal_id,request.app.state)
     if result.get("state") in ("completed","blocked","uncertain","cancelled"):
         try:
             from .first_party_chat import publish_workflow_push
