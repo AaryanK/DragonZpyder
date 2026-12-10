@@ -124,13 +124,19 @@ def span_trace_id(span) -> str:
 
 
 @contextmanager
-def operation_span(name, *, parent_headers=None):
+def operation_span(name, *, parent_headers=None, linked_traceparent=None):
     """Fixed internal operation names only. Never attach exception content."""
     from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
     parent=None if parent_headers is None else TraceContextTextMapPropagator().extract(
         {"traceparent":parent_headers.get("traceparent","")})
+    links=[]
+    if linked_traceparent:
+        linked=TraceContextTextMapPropagator().extract({"traceparent":linked_traceparent})
+        linked_context=trace.get_current_span(linked).get_span_context()
+        if linked_context.is_valid:
+            links.append(trace.Link(linked_context,attributes={"dragonzpyder.link.kind":"workflow_scheduled_from"}))
     tracer=trace.get_tracer("dragonzpyder.operations","1.0")
-    with tracer.start_as_current_span(name,context=parent,record_exception=False,
+    with tracer.start_as_current_span(name,context=parent,links=links,record_exception=False,
                                      set_status_on_exception=False) as span:
         try:
             yield span
