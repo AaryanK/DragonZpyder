@@ -7,15 +7,20 @@ import socket
 import httpx
 import pytest
 
-from agent_platform import mcp_github_boundary as b
+from agent_platform import mcp_network_boundary as b
 from agent_platform import mcp_connections as c
 from agent_platform import mcp_broker as broker
 from agent_platform import mcp_host as host
 
 
+def provider():
+    return c.ReviewedProvider.parse({"provider_id":"github","mcp_url":b.GITHUB_URL,
+        "issuer":"https://github.com/login/oauth","readonly_tools":["get_file_contents"],"client_id":"test"})
+
+
 def grant(names=frozenset({"get_file_contents"}), **kwargs):
     return broker.McpGrant("github",b.GITHUB_URL,frozenset({"api.githubcopilot.com"}),
-                           {"Authorization":"Bearer synthetic-test-only"},names,**kwargs)
+                           {"Authorization":"Bearer synthetic-test-only"},names,isolated=True,**kwargs)
 
 
 @pytest.mark.parametrize("method,url",[
@@ -30,7 +35,7 @@ def grant(names=frozenset({"get_file_contents"}), **kwargs):
 ])
 def test_reject_unreviewed_oauth_paths(method,url):
     with pytest.raises(b.BoundaryDenied):
-        b._oauth_target(method,url)
+        b._oauth_target(method,url,b.oauth_policy(provider()))
 
 
 @pytest.mark.parametrize("ip",["127.0.0.1","10.0.0.1","169.254.169.254",
@@ -42,15 +47,13 @@ def test_reject_any_private_or_mapped_dns_answer(monkeypatch,ip):
         (family,socket.SOCK_STREAM,6,"",(ip,443)),
     ])
     with pytest.raises(b.BoundaryDenied):
-        b._answers("github.com")
+        b._answers("github.com",{"github.com"})
 
 
-def test_grant_does_not_allow_mutations_or_unreviewed_primitives():
-    with pytest.raises(b.BoundaryDenied):
-        b._grant_payload(grant(frozenset({"create_issue"})))
-    with pytest.raises(b.BoundaryDenied):
-        b._grant_payload(grant(sdk_mode="sdk_auto"))
-    with pytest.raises(b.BoundaryDenied):
+def test_grant_preserves_exact_reviewed_tool_and_sdk():
+    assert b._grant_payload(grant(frozenset({"create_issue"}),sdk_mode="sdk_auto"))["capabilities"]==["create_issue"]
+    assert b._grant_payload(grant(sdk_mode="sdk_auto"))["sdk_mode"]=="sdk_auto"
+    with pytest.raises((ValueError,PermissionError,b.BoundaryDenied)):
         b._grant_payload(grant(primitive_kind="resource",primitive_id="file://secret"))
 
 
@@ -60,17 +63,17 @@ def test_production_gate_rejects_missing_boundary_and_other_external_modes(monke
                  "DRAGONZPYDER_MCP_EGRESS_FIREWALL_ENFORCED",
                  "DRAGONZPYDER_MCP_USER_CONNECTIONS_PRODUCTION_APPROVED"):
         monkeypatch.setenv(flag,"1")
-    monkeypatch.delenv("DRAGONZPYDER_MCP_GITHUB_NAMESPACE_ENABLED",raising=False)
+    monkeypatch.delenv("DRAGONZPYDER_MCP_NAMESPACE_ENABLED",raising=False)
     with pytest.raises(c.ConnectionDenied):
         c.require_gate()
-    monkeypatch.setenv("DRAGONZPYDER_MCP_GITHUB_NAMESPACE_ENABLED","1")
-    monkeypatch.setenv("DRAGONZPYDER_MCP_APPROVED_ACTIONS_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_MCP_NAMESPACE_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_MCP_PERSONAL_PUBLIC_CATALOG_ENABLED","1")
     with pytest.raises(c.ConnectionDenied):
         c.require_gate()
 
 
-def test_only_github_provider_in_namespace_mode(monkeypatch):
-    monkeypatch.setenv("DRAGONZPYDER_MCP_GITHUB_NAMESPACE_ENABLED","1")
+def test_multiple_reviewed_providers_in_namespace_mode(monkeypatch):
+    monkeypatch.setenv("DRAGONZPYDER_MCP_NAMESPACE_ENABLED","1")
     monkeypatch.setenv("DRAGONZPYDER_GITHUB_APP_MCP_ENABLED","1")
     monkeypatch.setenv("DZ_GITHUB_APP_CLIENT_ID","test-client")
     monkeypatch.setenv("DZ_GITHUB_APP_CLIENT_SECRET","synthetic-secret")
@@ -79,8 +82,7 @@ def test_only_github_provider_in_namespace_mode(monkeypatch):
     monkeypatch.setenv("DRAGONZPYDER_MCP_OAUTH_PROVIDERS_JSON",json.dumps([{
         "provider_id":"other","mcp_url":"https://other.example/mcp",
         "issuer":"https://other.example","readonly_tools":["lookup"],"client_id":"x"}]))
-    with pytest.raises(c.ConnectionDenied):
-        c.reviewed_providers()
+    assert set(c.reviewed_providers())=={"github","other"}
 
 
 def test_http_transport_preserves_only_reviewed_headers_and_never_direct_dials(monkeypatch):
@@ -91,7 +93,7 @@ def test_http_transport_preserves_only_reviewed_headers_and_never_direct_dials(m
                 "body":base64.b64encode(b'{"ok":true}').decode()}
     monkeypatch.setattr(b,"run_operation",run)
     async def exercise():
-        async with httpx.AsyncClient(transport=b.GitHubOAuthTransport()) as http:
+        async with httpx.AsyncClient(transport=b.ReviewedOAuthTransport(provider())) as http:
             response=await http.post("https://github.com/login/oauth/access_token",
                 data={"code":"test-only"},headers={"Cookie":"not-allowed","Accept":"application/json"})
             assert response.json()=={"ok":True}
@@ -103,7 +105,7 @@ def test_http_transport_preserves_only_reviewed_headers_and_never_direct_dials(m
 
 
 def test_broker_and_probe_route_through_boundary_without_fallback(monkeypatch):
-    monkeypatch.setenv("DRAGONZPYDER_MCP_GITHUB_NAMESPACE_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_MCP_NAMESPACE_ENABLED","1")
     calls=[]
     async def run(payload):
         calls.append(payload["op"])
@@ -129,6 +131,6 @@ def test_broker_and_probe_route_through_boundary_without_fallback(monkeypatch):
 
 
 def test_disabled_runner_fails_closed(monkeypatch):
-    monkeypatch.delenv("DRAGONZPYDER_MCP_GITHUB_NAMESPACE_ENABLED",raising=False)
+    monkeypatch.delenv("DRAGONZPYDER_MCP_NAMESPACE_ENABLED",raising=False)
     with pytest.raises(b.BoundaryDenied):
         asyncio.run(b.run_operation({"op":"discover"}))
