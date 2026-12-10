@@ -8,6 +8,7 @@
 
 - `api/tests/mcp_egress_authenticated_ci.py`: Execute actual OAuth metadata discovery and broker repository read through the kernel-restricted namespace, using only read-scoped ephemeral CI token; no user OAuth or production authorization.
 - `api/tests/mcp_egress_ci_fixture.py`: Disposable credential-free CI canary listeners and exact-host CONNECT relay, numeric DNS address pinning; not a deployable production proxy.
+- `api/tests/mcp_egress_linux_canary.sh`: Stage a read-only copy of tracked Python source outside the inaccessible CI runner home, preserving the unprivileged UID and network rules; remove the temporary fixture on exit. Previous network checks passed but authenticated execution failed before Python startup with EACCES; rerun required.
 - `api/tests/mcp_egress_linux_canary.sh`: Disposable Linux namespace with unprivileged client, direct IPv4/IPv6 firewall denial and policy counters, public GitHub HTTPS verification and anonymous MCP endpoint check; no production credentials or routes.
 - `.github/workflows/mcp-connections.yml`: Include offline probe contracts and a separate actual Linux network qualification job; CI pending for the latest revision.
 
