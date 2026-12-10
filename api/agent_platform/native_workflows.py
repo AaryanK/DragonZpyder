@@ -490,6 +490,20 @@ async def schedule(*,owner,session_hash,plan,http,origin_budget=None,trigger_fir
                  ceiling_usd,state) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,$8,'preparing')""",
                 goal_id,owner,session_hash,plan.request_id,plan.conversation_id,
                 json.dumps(frozen),plan_digest(frozen),amount(ceiling))
+    # Persist the trusted scheduling context independently of the immutable
+    # plan and authorization state. Delayed wakes form new traces linked to
+    # this origin, rather than keeping the original span open indefinitely.
+    from observability import outbound_trace_headers
+    scheduling_parent=outbound_trace_headers().get("traceparent")
+    if scheduling_parent:
+        try:
+            async with asyncio.timeout(2):
+                async with _conversation_db() as db:
+                    await db.execute("""UPDATE dz_native_workflows SET scheduling_traceparent=$3
+                        WHERE goal_id=$1 AND owner_id=$2 AND state='preparing'
+                        AND scheduling_traceparent IS NULL""",goal_id,owner,scheduling_parent)
+        except Exception:
+            pass
     # A known budget rejection occurs BEFORE any Hatchet dispatch. Do not
     # classify it as an uncertain scheduler effect, or retry this request.
     if origin_budget is None:
@@ -1051,7 +1065,16 @@ async def wake(payload:WorkflowWake,request:Request):
         raise HTTPException(403,"Dedicated workflow worker required")
     require_gate()
     from observability import operation_span
-    with operation_span("api.workflow.wake",parent_headers=request.headers) as span:
+    scheduling_parent=None
+    try:
+        async with asyncio.timeout(2):
+            async with _conversation_db() as db:
+                scheduling_parent=await db.fetchval("""SELECT to_jsonb(w)->>'scheduling_traceparent'
+                    FROM dz_native_workflows w WHERE goal_id=$1""",payload.goal_id)
+    except Exception:
+        pass
+    with operation_span("api.workflow.wake",parent_headers=request.headers,
+                        linked_traceparent=scheduling_parent) as span:
         span.set_attribute("dragonzpyder.goal_id",str(payload.goal_id))
         result=await execute_phase(payload.goal_id,request.app.state)
     if result.get("state") in ("completed","blocked","uncertain","cancelled"):
