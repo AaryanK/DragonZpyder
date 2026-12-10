@@ -1,5 +1,11 @@
 # Codebase change records
 
+## 2026-12-10 — Ordered GenUI composition and provisional fence states
+
+- `web/frontend/src/GenerativeUI.jsx`: Emit ordered prose, widget and neutral provisional parts using the existing lossless top-level token and exact-schema checks. Incomplete recognized UI fences and valid final-only panels show neutral status during streaming; invalid/excess blocks remain ordinary text, and the same three-block limit applies to preview and final. Reference-style links retain combined prose rendering to preserve document-scoped definitions. No new network/approval authority.
+- `web/frontend/src/PersonalTemplate.jsx`: Render sanitized prose parts in source order with trusted React widgets; aggregate and deduplicate existing response links across the prose parts, preserving existing receipt scope and final-only authority.
+- `web/frontend/tests/native-routing.spec.js`: Extend mocked browser regressions to assert prose-widget-prose ordering, incomplete and deferred placeholders, and the shared preview/final widget limit. CI pending; no live provider or production change.
+
 ## 2026-12-10 — Frontend contract and GenUI correctness
 
 - `web/frontend/src/GenerativeUI.jsx`: Normalize CRLF before token validation and raise the bounded whole-response parse limit to 128 Ki characters; retain three top-level widgets, 8192-character per-widget payload, exact schemas, and static-only preview rules. Oversized responses fall back to ordinary markdown. No authority change.
