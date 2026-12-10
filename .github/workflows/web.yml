@@ -30,7 +30,6 @@ jobs:
           node --check mesh.js
           node --check mesh-picker.js
           node --check script.js
-          node --check server.mjs
       - name: Guard governed frontend boundary
         run: |
           # Scan only browser assets; the Python backend owns model calls.
@@ -40,7 +39,9 @@ jobs:
           grep -q '/api/personal-agent/chat' web/frontend/src/workspace-controller.js
           grep -q '/api/auth/personal-scope' web/frontend/src/workspace-controller.js
           grep -q '/api/personal-tools/approvals' web/frontend/src/workspace-controller.js
-          grep -q 'https://operly.dragonzpyder.xyz' web/server.mjs
+          grep -q 'https://operly.dragonzpyder.xyz' web/backend/security.py
+          grep -q 'from backend.security import OPERLY' web/main.py
+          test ! -e web/server.mjs
       - name: Check retained browser controllers and site content
         run: |
           test -s web/app.css
@@ -69,7 +70,7 @@ jobs:
           python-version: "3.12"
       - run: pip install -r web/requirements.txt pytest
       - run: python -m compileall -q web/main.py web/backend web/tests
-      - run: pytest -q web/tests/test_fastapi_web.py web/tests/test_chat_demo.py web/tests/test_mesh_attachments.py web/tests/test_mesh_model_catalogue.py web/tests/test_admin_protection.py web/tests/test_native_first_party_proxy.py
+      - run: pytest -q web/tests/test_fastapi_web.py web/tests/test_chat_demo.py web/tests/test_mesh_attachments.py web/tests/test_mesh_model_catalogue.py web/tests/test_mesh_image_generation.py web/tests/test_admin_protection.py web/tests/test_native_first_party_proxy.py
 
   react-vite:
     runs-on: ubuntu-latest

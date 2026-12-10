@@ -599,3 +599,7 @@ The canonical execution contract now owns typed inference failure classification
 ## Shared browser authentication adoption
 
 MCP browser connection endpoints and the independent identity-status route delegate to the shared request resolver, with existing gates and error messages retained. Missing mutation Origin configuration fails closed. Identity consent, logout, and account mutations retain existing transaction-scoped session validation to preserve lock/recheck semantics. Service and delegated authentication remain distinct.
+
+## Web HTTP backend retirement (review branch)
+
+FastAPI `web/main.py` is the only Web server. Remove the obsolete Node server, its three server-only handlers and two obsolete Node backend test suites. Keep React/Vite, browser image-progress tests, Python Mesh and voice compatibility until account cutover, and canonical API gateway tests. AI Mesh CI exercises actual FastAPI routes plus the independent browser timing utility. No Railway configuration, user records or production routes changed. Native account cutover is separate.

@@ -513,19 +513,15 @@ FastAPI web gateway, styles and compatibility JavaScript; React source in fronte
 | [`companion.js`](../../web/companion.js) | Navigation hint: companion; source behavior not independently reviewed. | Indexed |
 | [`dictation.js`](../../web/dictation.js) | Navigation hint: dictation; source behavior not independently reviewed. | Indexed |
 | [`image-progress.mjs`](../../web/image-progress.mjs) | Navigation hint: image progress; source behavior not independently reviewed. | Indexed |
-| [`internal-inference.mjs`](../../web/internal-inference.mjs) | Navigation hint: internal inference; source behavior not independently reviewed. | Indexed |
 | [`main.py`](../../web/main.py) | FastAPI compiled-page server, native API and compatibility proxy dispatch, admin protection, bounded read-only operations provider adapters and security headers. | Reviewed |
 | [`mesh-picker.js`](../../web/mesh-picker.js) | Navigation hint: mesh picker; source behavior not independently reviewed. | Indexed |
-| [`mesh-server.mjs`](../../web/mesh-server.mjs) | Navigation hint: mesh server; source behavior not independently reviewed. | Indexed |
 | [`mesh.css`](../../web/mesh.css) | Stylesheet: mesh; inspect selectors and importing page. | Indexed |
 | [`mesh.js`](../../web/mesh.js) | Navigation hint: mesh; source behavior not independently reviewed. | Indexed |
 | [`package.json`](../../web/package.json) | Data/configuration fixture: package; inspect schema and consumers. | Indexed |
 | [`privacy.html`](../../web/privacy.html) | Navigation hint: privacy; source behavior not independently reviewed. | Indexed |
-| [`realtime-server.mjs`](../../web/realtime-server.mjs) | Navigation hint: realtime server; source behavior not independently reviewed. | Indexed |
 | [`requirements.txt`](../../web/requirements.txt) | Navigation hint: requirements; source behavior not independently reviewed. | Indexed |
 | [`robots.txt`](../../web/robots.txt) | Navigation hint: robots; source behavior not independently reviewed. | Indexed |
 | [`script.js`](../../web/script.js) | Navigation hint: script; source behavior not independently reviewed. | Indexed |
-| [`server.mjs`](../../web/server.mjs) | Navigation hint: server; source behavior not independently reviewed. | Indexed |
 | [`sitemap.xml`](../../web/sitemap.xml) | Navigation hint: sitemap; source behavior not independently reviewed. | Indexed |
 | [`terms.html`](../../web/terms.html) | Navigation hint: terms; source behavior not independently reviewed. | Indexed |
 | [`ui-v1.css`](../../web/ui-v1.css) | Stylesheet: ui v1; inspect selectors and importing page. | Indexed |
@@ -634,8 +630,6 @@ Web proxy, security, mesh and compatibility backend tests.
 | File | Purpose / navigation | Evidence |
 | --- | --- | --- |
 | [`image-progress.test.mjs`](../../web/tests/image-progress.test.mjs) | Test target: image progress.test; inspect assertions and fixtures for the exact contract. | Indexed |
-| [`internal-inference.test.mjs`](../../web/tests/internal-inference.test.mjs) | Test target: internal inference.test; inspect assertions and fixtures for the exact contract. | Indexed |
-| [`mesh.test.mjs`](../../web/tests/mesh.test.mjs) | Test target: mesh.test; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_admin_protection.py`](../../web/tests/test_admin_protection.py) | Test target: admin protection; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_chat_demo.py`](../../web/tests/test_chat_demo.py) | Test target: chat demo; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_fastapi_web.py`](../../web/tests/test_fastapi_web.py) | Test target: fastapi web; inspect assertions and fixtures for the exact contract. | Indexed |
