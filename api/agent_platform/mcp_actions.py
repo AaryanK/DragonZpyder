@@ -43,14 +43,20 @@ def digest(value):
     return hashlib.sha256(canonical(value)).hexdigest()
 
 
-def policy_identity(provider,capability):
+def policy_identity(provider,capability,*,dynamic=False):
     scopes=dict(provider.approval_tools).get(capability)
     app_permissions=dict(provider.app_permissions).get(capability)
-    if scopes is None or (not scopes and not app_permissions):
+    if dynamic:
+        if capability in provider.readonly_tools or scopes is not None or provider.provider_id=="operly":
+            raise ConnectionDenied("Dynamic action overlaps reviewed policy")
+        scopes=()
+    elif scopes is None or (not scopes and not app_permissions):
         raise ConnectionDenied("Action not reviewed")
     policy={"provider":provider.provider_id,"endpoint":provider.mcp_url,"issuer":provider.issuer,
             "registration":provider.registration,"client":provider.client_id or provider.client_id_metadata_url,
             "mode":provider.sdk_mode,"tool":capability,"required_scopes":list(scopes)}
+    if dynamic:
+        policy["dynamic_action"]=True
     if app_permissions:
         # These are declared GitHub App permissions, not OAuth scopes. The
         # upstream API enforces the current user/installation intersection.
@@ -129,15 +135,16 @@ def routine_request_matches(policy, arguments, prompt):
     return False
 
 
-async def resolve(manager,owner,alias,capability,*,automatic_chat=False):
+async def resolve(manager,owner,alias,capability,*,automatic_chat=False,dynamic=False):
     require_action_gate()
     records=await manager.list_connections(owner)
     record=next((r for r in records if r["connection_id"]==alias and r["status"]=="active"),None)
     provider=reviewed_providers().get(record["provider_id"]) if record else None
     if not provider:
         raise ConnectionDenied("Action account unavailable")
-    policy=policy_identity(provider,capability)
-    grant=await manager.grant_reviewed_action(owner=owner,alias=alias,capability=capability,authorized=True,
+    policy=policy_identity(provider,capability,dynamic=dynamic)
+    grant_fn=manager.grant_dynamic_action if dynamic else manager.grant_reviewed_action
+    grant=await grant_fn(owner=owner,alias=alias,capability=capability,authorized=True,
         **({"automatic_chat":True} if automatic_chat else {}))
     if grant.url!=policy["endpoint"] or grant.sdk_mode!=policy["mode"]:
         raise ConnectionDenied("Action provider changed")
@@ -165,12 +172,13 @@ def approval_view(manager,owner,row):
             "question":payload["continuation"]["question"] if state=="pending" and payload.get("continuation") else None}
 
 
-async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=None,automatic_chat=False,routine_request=None):
+async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=None,automatic_chat=False,routine_request=None,dynamic=False):
     require_action_gate()
     if type(arguments) is not dict or len(canonical(arguments))>16000:
         raise ConnectionDenied("Action arguments exceed bound")
     record,policy,grant,tool=await resolve(manager,owner,alias,capability,
-        **({"automatic_chat":True} if automatic_chat else {}))
+        **({"automatic_chat":True} if automatic_chat else {}),
+        **({"dynamic":True} if dynamic else {}))
     if policy.get("interactive_form"):
         from .mcp_interactive import enabled
         if not enabled():raise ConnectionDenied("Interactive MCP actions unavailable")
@@ -380,7 +388,8 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
         async with asyncio.timeout(60):
             await authorize()
             record,policy,grant,tool=await resolve(manager,owner,payload["connection_id"],payload["policy"]["tool"],
-                **({"automatic_chat":True} if routine_request is not None and payload.get("routine_automatic_chat") else {}))
+                **({"automatic_chat":True} if routine_request is not None and payload.get("routine_automatic_chat") else {}),
+                **({"dynamic":True} if payload["policy"].get("dynamic_action") else {}))
             if routine_request is not None and not routine_request_matches(policy,payload["arguments"],routine_request[1]):
                 raise ConnectionDenied("Current routine action policy denied")
             if (policy!=payload["policy"] or record["label"]!=payload["account_label"]
