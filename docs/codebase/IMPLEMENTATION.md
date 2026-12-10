@@ -586,3 +586,7 @@ The existing workspace store owns MCP selections and the last verified reviewed 
 ## Native trigger task management (2026-12-10)
 
 Tasks now integrates the existing `/v2/personal/crons` and `/v2/personal/event-subscriptions` browser contracts through `NativeTriggers.jsx` and the shared same-origin transport. Status flags are readiness hints only. Readback shows up to 100 returned records, UTC expression and claimed-occurrence bounds, exact event filters and phase plan, one-run session authorization and event-file access. Explicit fresh owner-record review precedes cancellation or activation of an existing immutable event draft. The browser never creates trigger plans or calculates the next run, never repeats uncertain mutations, and separates local cancellation from remote cleanup. Returned goal IDs can open the existing workflow details. CI and live acceptance pending.
+
+## Canonical browser voice convergence (2026-12-10)
+
+Native browser voice uses canonical session admission, AudioWorklet capture, turn/status/speech/end and session-bound committed conversation readback. No retired native WebRTC/modular or Operly fallback for native sessions. Separate nonnative Operly compatibility retained until cutover. CI and live speech acceptance pending.
