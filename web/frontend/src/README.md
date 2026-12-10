@@ -167,3 +167,7 @@ WidgetState.jsx adds explicit Remember/Forget controls for receipt-bound checkli
 Version 5 adds the top-level action_review component, backed by shared McpActionReview.jsx in native Apps and inline chat. Explicit load displays real account-wide approval records; existing exact digest, CSRF, user confirmation and provider-question endpoints remain authoritative. No model-supplied execution fields or automatic retries. Ambiguous outcomes require authoritative refresh. Earlier versions remain compatible.
 
 Version 6 supports provisional read-only static widgets from complete streaming fences and exact execution_records panels bound to final current-response backend receipts and existing public lifecycle events. Preview resets and final reconciliation use existing SSE; interactive/live/action widgets wait for final text. Raw connector data and arbitrary tool queries are not exposed.
+
+## 2026-12-10 — Frontend contract fixes
+
+GenUI normalizes CRLF and accepts up to 131072 response characters; the controller uses the same bounded provisional limit. Per-widget limits and final-only execution controls remain unchanged. Workflow failure receipt IDs use the canonical `workflow-result:<uuid>:failure:<sequence>` shape and display as needs attention in their originating chat. CI pending.
