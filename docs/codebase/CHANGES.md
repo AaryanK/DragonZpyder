@@ -1,5 +1,19 @@
 # Codebase change records
 
+## 2026-12-10 — Live MCP discovery rather than static capability enumeration
+
+- `api/agent_platform/mcp_host.py`: enumerate live server-advertised tool names and bounded descriptions using the existing SDK; discovery never invokes tools; schema validation remains exact at describe/invoke.
+- `api/agent_platform/mcp_network_boundary.py`, `api/agent_platform/computer.py`, `apps/sandbox_runner/mcp_runner.mjs`: transport a catalog-only operation over the existing signed private namespace host; no new egress or executable command capability.
+- `api/agent_platform/mcp_connections.py`: resolve current owner-scoped OAuth authority for live catalog and exact newly advertised actions. Existing reviewed and scheduled grants stay unchanged.
+- `api/agent_platform/mcp_actions.py`: reuse the immutable action ledger and existing approval endpoint for newly advertised tools, with live schema/description and identity validation at execution. Unknown tools cannot auto-execute.
+- `api/agent_platform/mcp_managed_catalog.py`: query live metadata lazily for relevant connected providers, use owner/token-partitioned bounded TTL cache and pagination, route discovered names through existing action tools, distinguish live and configured-only inventory.
+- `api/agent_platform/first_party_chat.py`: share per-turn live discovery state across first-party foreground app search and action catalog.
+- `api/agent_platform/harness.py`: teach model to discover actual server inventory, page results, and accurately report metadata fallback.
+- `api/tests/test_mcp_connections.py`, `api/tests/test_mcp_actions.py`, `apps/sandbox_runner/mcp_runner.test.mjs`: regressions for live-discovered tools, authorization on cache hits, one-shot approval, and catalog operation transport.
+
+Requires updated private Computer/MCP execution-host image as well as API deployment. Live enumeration is bounded to 500 tools per provider and 20 results per query; dynamically discovered unknown tools require exact confirmation rather than trusting remote read-only hints. Reviewed direct reads and routine GitHub writes retain their current paths. Dynamic resource/prompt enumeration and universal direct routine-action classification remain outstanding; no scheduled/delegated scope expansion.
+
+
 ## 2026-12-10 — Routine action qualification fixture correction
 
 - `api/tests/test_mcp_actions.py`: include the required OAuth scope and GitHub App permission fields in the synthetic routine-action policy used by the PostgreSQL ledger test; retain all assertions and production policy checks.
