@@ -1,5 +1,31 @@
 # Codebase change records
 
+## 2026-12-10 — Subsystem boundary telemetry, voice correlation and browser experience
+
+- `api/agent_platform/run_telemetry.py`: Bounded fixed-code subsystem observations (128 maximum, omission count), durations and result counts; ancestry completeness also checks missing parent chains. No raw arguments, content, connector aliases, exception text or arbitrary labels.
+- `api/agent_platform/adaptive_routing.py`: Observe existing adaptive escalation and provider fallback attempts, returned or unconfirmed fallback results; no change to retry or execution authority.
+- `api/agent_platform/harness.py`: Observe existing bounded same-model provider retry and pass the same collector; no extra invocation.
+- `api/agent_platform/memory.py`: Observe native authorized exact-match memory retrieval elapsed time, result count, denial, failure or cancellation. This is not semantic relevance or proof of context use.
+- `api/agent_platform/mcp_managed_catalog.py`: Observe managed catalog construction, describe and invoke elapsed time including quota/concurrency/authority checks, denial and failures. Catalog counts denote bound tools, not successful remote invocation; connector aliases are not serialized.
+- `api/agent_platform/computer_run.py`: Measure warm claims, admission including capacity wait, allocation, authorized operations and cleanup. Retention and unconfirmed cleanup remain distinct from confirmed destruction. Never capture commands, file contents or sandbox identifiers in these observations.
+- `api/agent_platform/first_party_chat.py`: Initialize request collector before capability setup; bind memory, managed MCP, computer and adaptive recovery observations. Extend completed-request authenticated delivery acknowledgment with optional strict bounded browser-reported elapsed timing and visibility, keeping the original no-metrics request and first receipt semantics.
+- `api/agent_platform/native_workflows.py`: Bind the existing phase collector to routed model recovery, managed connector calls and admitted computer operations.
+- `api/agent_platform/runtime.py`: Construct the per-run collector before routing; pass it through model selection and harness construction. Internal reports and existing logs retain bounded observations.
+- `api/provider_gateway.py`: Accept a server-only voice-origin tuple for authorized voice calls, derive the existing owner-scoped correlation and attach it to metered provider records and spans; never trust client headers for this correlation.
+- `api/agent_platform/openrouter_voice.py`: Bind transcription and speech generation to the canonical authenticated voice-event request ID. No replay or additional paid invocation.
+- `api/agent_platform/migrations/20261125_first_party_request_ledger.sql`: Add nullable client_delivery_metrics metadata column; optional startup DDL, never part of request authority or billing.
+- `web/frontend/src/workspace-controller.js`: Observe first nonempty streamed delta and completed response application using a monotonic browser clock, plus visibility at application. Send only bounded metadata with existing receipt. Not provider TTFT, audio playback, or proof a human saw the content.
+- `api/admin_evidence.py`: Project allowlisted boundary events in normal and failure receipts, browser timing coverage and percentiles, completed-request receipt field coverage and voice-origin coverage. Missing observations remain unknown; bounded results and local collector flags are not proof of complete distributed tracing.
+- `api/tests/test_progress_guard.py`: Update offline runtime doubles for the new optional collector argument, fixing the prior two API CI regressions without relaxing checkpoint recovery assertions.
+- `api/tests/test_native_harness_extensions.py`: Verify observed fallback decisions and admission/allocation/operation/cleanup sequence in existing no-network tests.
+- `api/tests/test_mcp_connections.py`: Verify managed MCP boundary outcomes, denial and absence of account aliases and query data.
+- `api/tests/test_memory_database_reuse.py`: Verify denial before memory retrieval and its safe diagnostic event.
+- `api/tests/test_openrouter_voice.py`: Verify the canonical owner/request binding for both speech and transcription calls.
+- `api/tests/test_first_party_request_ledger.py`: Verify owner-scoped receipt compatibility, strict elapsed ordering and bounded metadata storage.
+- `api/tests/test_admin_evidence.py`: Exercise boundary projection/redaction/omission caps, receipt integrity, voice-origin coverage and browser timing with disposable PostgreSQL fixtures.
+
+Prior tracing revision failed the documentation path-record gate and two offline runtime doubles; both addressed here. Fresh CI required. No production deployment. Remaining gaps include remote runner and worker span propagation, per-connection longitudinal aggregates, semantic memory ranking/context-use evidence, non-OpenRouter voice and playback, mobile and frontend navigation/error instrumentation, and independent event/export reconciliation. Field presence alone is not proof of complete instrumentation.
+
 ## 2026-12-10 — Correlated callback ancestry and capability-selection evidence
 
 - `api/agent_platform/run_telemetry.py`: Retain bounded in-memory callback parent links (maximum 2,048) and project local observation sequence, nearest observed parent/delegation sequence and ancestry availability. Add model callback schema/proposed-call counts when supplied, fixed initial routing tier/reason and up to 128 selector decisions with omission count. Never serialize raw callback IDs, messages, aliases, prompts, tool schemas, arguments, outputs or arbitrary provider metadata. Memory search and fixed discovery tool families receive explicit safe labels.
