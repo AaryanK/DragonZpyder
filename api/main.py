@@ -689,7 +689,7 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
         if request.method != "GET":
             return denied(405, "Method not allowed")
         view = request.query_params.get("view", "coverage")
-        if view not in {"catalog", "recent", "request", "coverage", "tools", "workflows", "product", "incidents", "hatchet", "resources", "costs", "capabilities"}:
+        if view not in {"catalog", "recent", "request", "coverage", "tools", "workflows", "product", "incidents", "hatchet", "resources", "costs", "capabilities", "live", "delivery", "alerts", "invoices"}:
             return denied(400, "Invalid evidence view")
         origin_id = None
         if view == "request":
