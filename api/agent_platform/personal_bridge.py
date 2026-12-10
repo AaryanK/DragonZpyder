@@ -14,6 +14,7 @@ import json
 import os
 import re
 from typing import Literal
+from uuid import uuid4
 
 from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
@@ -62,7 +63,7 @@ def _authorized(
 
 
 # Compatibility exports for existing callers; policy belongs to execution_contract.
-from .execution_contract import execution_receipt_report, inference_failure_code
+from .execution_contract import execution_receipt_report, inference_failure_code, execute_once, read_current_turn
 
 
 def personal_thread(user_id: str, conversation_id: str) -> str:
@@ -326,18 +327,14 @@ async def operly_personal_run(
         },
         "recursion_limit": graph_superstep_limit(default=48),
     }
-    # Record the prior checkpoint BEFORE invoking paid inference. Recovery may
-    # only claim a paused current request if the durable state advances.
+    # Server-generated ID prevents older identical prompts from proving this run.
+    turn_id = str(uuid4())
     try:
-        previous_checkpoint = await agent.aget_state(config)
-    except Exception:
-        previous_checkpoint = None
-    try:
-        result = await asyncio.wait_for(
+        await execute_once(
             agent.ainvoke({
-                "messages": [{"role": "user", "content": instruction}],
+                "messages": [{"role": "user", "content": instruction, "id": turn_id}],
             }, config=config),
-            timeout=90,
+            timeout_seconds=90,
         )
     except Exception as error:
         reason = controlled_termination_reason(error)
@@ -348,24 +345,13 @@ async def operly_personal_run(
             # or replay authorized MCP actions. Report a paused run ONLY when
             # its new turn was actually recorded in PostgreSQL.
             try:
-                checkpoint = await agent.aget_state(config)
-                if checkpoint_advanced_for_prompt(
-                    previous_checkpoint, checkpoint, instruction
-                ):
-                    report = summarize_checkpoint_evidence(
-                        checkpoint.values, termination_reason=recovered_reason
-                    )
-                else:
-                    raise HTTPException(503, detail={
-                        "code": failure_code,
-                        "message": "Inference stopped; current turn not checkpointed.",
-                    })
-            except HTTPException:
-                raise
+                current = await read_current_turn(agent, config, turn_id=turn_id,
+                                                  prompt=instruction, require_answer=False)
+                report = summarize_checkpoint_evidence(current, termination_reason=recovered_reason)
             except Exception:
                 raise HTTPException(503, detail={
                     "code": failure_code,
-                    "message": "Inference stopped; checkpoint unavailable.",
+                    "message": "Inference stopped; current checkpoint unavailable.",
                 }) from error
         elif not reason:
             if failure_code:
@@ -376,23 +362,19 @@ async def operly_personal_run(
             raise HTTPException(503, "Personal agent execution failed") from error
         else:
             try:
-                checkpoint = await agent.aget_state(config)
-                state = checkpoint.values
+                current = await read_current_turn(agent, config, turn_id=turn_id,
+                                                  prompt=instruction, require_answer=False)
+                report = summarize_checkpoint_evidence(current, termination_reason=reason)
             except Exception:
-                state = None
-            report = summarize_checkpoint_evidence(state, termination_reason=reason)
+                raise HTTPException(503, "Personal current checkpoint unavailable") from error
     else:
-        report = summarize_agent_result(result)
-    # Verify actual persisted LangGraph checkpoint readback before claiming
-    # that a future Hatchet wake can resume this user's conversation.
-    try:
-        readback = await agent.aget_state(config)
-        saved_messages = readback.values.get("messages", [])
-        checkpointed = isinstance(saved_messages, list) and len(saved_messages) > 0
-    except Exception:
-        checkpointed = False
-    if not checkpointed:
-        raise HTTPException(503, "Personal agent checkpoint verification failed")
+        try:
+            current = await read_current_turn(agent, config, turn_id=turn_id,
+                                              prompt=instruction, require_answer=True)
+            report = summarize_agent_result(current)
+        except Exception:
+            raise HTTPException(503, "Personal agent checkpoint verification failed") from None
+    checkpointed = True
     if direct_receipt is not None and report["status"] == "completed":
         report["successful_tools"] = [
             direct_receipt,

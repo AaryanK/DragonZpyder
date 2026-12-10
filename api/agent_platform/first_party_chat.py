@@ -1263,27 +1263,17 @@ async def _invoke_cancellable(agent, inputs, config, db, user, request_id, emit)
         raise HTTPException(409, "Cancellation requested before execution")
     if emit is not None:
         emit({"type":"phase","message":"Agent running"})
-    work = asyncio.create_task(_stream_agent(agent,inputs,config,emit) if emit is not None
-                               else agent.ainvoke(inputs,config=config))
+    from .execution_contract import execute_once
     native = config.get("metadata",{}).get("native_computer") is True
     production = os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production"
-    deadline = asyncio.get_running_loop().time() + ((360 if native else 300) if production else (180 if native else 90))
-    try:
-        while True:
-            done, _ = await asyncio.wait({work}, timeout=1)
-            if done:
-                return work.result()
-            if asyncio.get_running_loop().time() >= deadline:
-                raise TimeoutError("Agent execution limit reached")
-            if await cancelled():
-                raise HTTPException(409, "Cancellation requested; prior external effects are not undone")
-    finally:
-        if not work.done():
-            work.cancel()
-            try:
-                await work
-            except (Exception, asyncio.CancelledError):
-                pass
+    timeout = (360 if native else 300) if production else (180 if native else 90)
+    async def check():
+        if await cancelled():
+            raise HTTPException(409, "Cancellation requested; prior external effects are not undone")
+    return await execute_once(
+        _stream_agent(agent,inputs,config,emit) if emit is not None else agent.ainvoke(inputs,config=config),
+        timeout_seconds=timeout, check_authority=check, poll_seconds=1,
+    )
 
 
 # Graph supersteps include middleware overhead, not just model calls.
@@ -1325,9 +1315,9 @@ async def _run_checkpointed_turn(agent, prompt, config, db, user, request_id, em
             raise HTTPException(503, "DragonZpyder agent execution unavailable; outcome unconfirmed") from None
 
     try:
-        readback = await asyncio.wait_for(agent.aget_state(config), timeout=10)
-        current = _exact_turn_state(readback.values, turn_id, prompt,
-                                    require_answer=reason is None)
+        from .execution_contract import read_current_turn
+        current = await read_current_turn(agent, config, turn_id=turn_id,
+                                          prompt=prompt, require_answer=reason is None)
         report = (summarize_checkpoint_evidence(current, termination_reason=reason)
                   if reason else summarize_agent_result(current))
     except Exception:

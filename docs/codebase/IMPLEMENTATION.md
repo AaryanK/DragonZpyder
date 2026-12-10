@@ -1,5 +1,8 @@
 # Implementation and execution flows
 
+GitHub App read pilot (2026-12-09): Existing Connected Apps routes and selected-account chat catalog use the optional pinned GitHub App registry entry; no separate harness or credential store. GitHub App tokens have no OAuth scopes; only reviewed reads are offered, and GitHub enforces repository access. Production activation requires dedicated credential DB migrations, verified egress and browser OAuth acceptance.
+
+
 ## Standalone Node inference API retirement (2026-12-09, review branch)
 
 The Python FastAPI entrypoint and authenticated compatibility aliases remain authoritative. The unused standalone Node API, its package manifest, test suite and CI job are removed; the former Operly JSON-completion success contract and stream rejection are exercised in the retained FastAPI gateway suite with a mocked provider and ledger. Existing web Node tooling, proxy compatibility, public routes, authorization and metering remain unchanged. Railway API and Web use Uvicorn; the agent worker uses the Python module entrypoint. No production cutover, paid provider calls or database changes; CI, downstream-client parity and rollback review remain required before merge.
@@ -611,3 +614,7 @@ Remove independent staging web and local health Hatchet registrations and cron c
 ## Canonical root tool registration (review branch)
 
 All root Deep Agents tools pass through the existing capability hub's run-local assembly function. It preserves exact bound objects and order, rejects ambiguous names before graph construction, and does not invoke tools or expand permissions. The model-facing family selector and gateway 128-schema ceiling remain separate from candidate capacity. Specialists, framework middleware, deterministic chains and provider-specific authority remain scoped. Existing approved remote provider hub contracts are unchanged. No production change; CI pending.
+
+## Canonical execution lifecycle (review branch)
+
+Interactive, signed Personal/Workspace, internal runtime and native workflow graph execution use the same single-dispatch primitive. Caller-specific timeouts, cancellation/revocation checks, streaming, parent budgets and sandbox cleanup remain separate. The Personal bridge now identifies each invocation by a server-generated message ID and requires exact persisted current-turn evidence, not a growing checkpoint or old identical prompt. No new retry or authority is introduced. Operly's production-configured main-branch adapters still use separate signed Personal and Workspace routes; retain these contracts. CI and live cutover validation pending.

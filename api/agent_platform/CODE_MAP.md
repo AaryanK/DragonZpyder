@@ -1,5 +1,8 @@
 # api/agent_platform — navigation
 
+GitHub App read pilot (2026-12-09): `mcp_connections.py` registers a pinned GitHub provider only under `DRAGONZPYDER_GITHUB_APP_MCP_ENABLED=1`, with environment-held client credentials and the existing owner-bound OAuth manager. Only `get_file_contents` and `issue_read` are reviewed; no write or scheduled grants. Real browser OAuth and egress qualification pending.
+
+
 Runtime-package cleanup (2026-12-05): Three test-only helpers now live in `api/tests/` with their existing acceptance tests. No runtime routes, tool policies, computer transport, workflow registration, or feature gates changed. Older workflow and Operly paths remain pending actual authority, configuration, persisted-work and external-consumer audit. CI pending.
 
 Conversation-bound MCP receipt increment (2026-12-05): The authenticated first-party chat binds newly prepared actions to its conversation in the encrypted approval payload. A selected interactive account/tool catalog exposes `get_mcp_action_status` to read only the exact original conversation's owner-scoped receipt state. This does not grant execution, expose remote payloads, or resume automatically; it supports a subsequent user turn. Existing unbound approvals remain in Connected Apps. The existing owner-checked history and workflow-results polling responses now also carry a separate minimal action status projection; the web transcript deduplicates by action ID and replaces status in the originating conversation. This delivers status without model inference or checkpoint mutation. Automatic agent resumption and workflow pause/resume remain pending; no additional database migration. CI pending.
@@ -207,3 +210,5 @@ The native text harness describes version-6 execution_records and static streami
 Shared typed inference failure classification and public execution receipt projection live in `execution_contract.py`; the Personal bridge retains compatibility exports only.
 
 The capability hub also assembles all trusted root tool families and rejects collisions before graph creation. Provider execution grants remain separate.
+
+`execution_contract.py` owns single-dispatch bounded graph execution, cancellation/authority polling and exact-turn checkpoint readback; callers retain their specific admission and resource cleanup.

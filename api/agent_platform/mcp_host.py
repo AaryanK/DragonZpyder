@@ -44,7 +44,7 @@ def sdk_auto_ready():
     installed=sdk_version()
     return (os.getenv("DRAGONZPYDER_MCP_SDK_AUTO_ENABLED")=="1"
             and os.getenv("DRAGONZPYDER_MCP_EGRESS_FIREWALL_ENFORCED")=="1"
-            and installed == MODERN_SDK_VERSION)
+            and (installed == MODERN_SDK_VERSION or __import__(__package__ + ".mcp_network_boundary", fromlist=["modern_available"]).modern_available()))
 
 
 def _wire(value):
@@ -127,7 +127,7 @@ async def open_sdk_client(grant,*,interactive_form=False):
     checks alone do not protect against DNS rebinding. Never forward credentials
     to another origin or advertise callbacks. The SDK may follow same-origin redirects.
     """
-    if not sdk_auto_ready():
+    if grant.isolated or not sdk_auto_ready() or sdk_version()!=MODERN_SDK_VERSION:
         raise McpHostUnavailable("Modern MCP SDK or egress qualification unavailable")
     from .mcp_broker import _connection
     _connection(grant)
@@ -145,6 +145,7 @@ async def open_sdk_client(grant,*,interactive_form=False):
     try:
         async with httpx.AsyncClient(headers=dict(grant.headers),follow_redirects=False,
                 trust_env=False,timeout=httpx.Timeout(20.0,connect=5.0),
+                **({"proxy":"http://127.0.0.1:18443"} if os.getenv("DRAGONZPYDER_MCP_ISOLATED_CHILD")=="1" else {}),
                 event_hooks={"request":[check_request]},
                 limits=httpx.Limits(max_connections=4,max_keepalive_connections=2)) as http:
             transport=streamable_http_client(grant.url,http_client=http,max_sse_event_size=MAX_RESULT_BYTES)
@@ -253,6 +254,9 @@ async def probe_grant(grant):
     """One explicit owner-authorized probe, not global background discovery."""
     from .mcp_broker import _connection
     config=_connection(grant)
+    from .mcp_network_boundary import probe
+    if grant.isolated:
+        return await probe(grant)
     if grant.sdk_mode==MODERN:
         async with asyncio.timeout(MAX_OPERATION_SECONDS):
             async with open_sdk_client(grant) as client:
@@ -278,6 +282,9 @@ async def read_granted_primitive(grant):
     """
     from .mcp_broker import _connection
     _connection(grant)
+    if grant.isolated:
+        from .mcp_network_boundary import primitive
+        return await primitive(grant)
     kind,identifier=grant.primitive_kind,grant.primitive_id
     if kind not in ("resource","prompt") or not valid_primitive_id(kind,identifier):
         raise McpHostUnavailable("Exact reviewed primitive grant required")

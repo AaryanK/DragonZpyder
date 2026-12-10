@@ -6,6 +6,7 @@ Never replay uncertain actions or infer objective success from a checkpoint.
 """
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 import os
 import re
@@ -43,6 +44,42 @@ def execution_limits(*, parent_job: bool = False) -> ExecutionLimits:
     if stress:
         return ExecutionLimits(STRESS_GRAPH_SUPERSTEPS, 110 if parent_job else 220)
     return ExecutionLimits(graph_superstep_limit(), 90)
+
+
+async def execute_once(operation, *, timeout_seconds, check_authority=None,
+                       poll_seconds=1, timeout_message="Agent execution limit reached"):
+    """Run one graph operation, with caller-owned authority and deadline.
+
+    Never retry or replay. Propagate failures, cancel unfinished work on
+    deadline, revocation or parent cancellation, and await its termination.
+    Surface adapters remain responsible for admission and cleanup of resources.
+    """
+    if check_authority is None:
+        return await asyncio.wait_for(operation, timeout=timeout_seconds)
+    work = asyncio.create_task(operation)
+    deadline = asyncio.get_running_loop().time() + timeout_seconds
+    try:
+        while True:
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining <= 0 and not work.done():
+                raise TimeoutError(timeout_message)
+            done, _ = await asyncio.wait({work}, timeout=max(0, min(poll_seconds, remaining)))
+            if done:
+                return work.result()
+            if asyncio.get_running_loop().time() >= deadline:
+                raise TimeoutError(timeout_message)
+            await check_authority()
+    finally:
+        if not work.done():
+            work.cancel()
+            await asyncio.gather(work, return_exceptions=True)
+
+
+async def read_current_turn(agent, config, *, turn_id, prompt, require_answer):
+    """Bound checkpoint readback to the exact persisted server-owned turn."""
+    snapshot = await asyncio.wait_for(agent.aget_state(config), timeout=RECOVERY_TIMEOUT_SECONDS)
+    return exact_turn_state(getattr(snapshot, "values", None), turn_id=turn_id,
+                            prompt=prompt, require_answer=require_answer)
 
 
 def exact_turn_state(values: Any, *, turn_id: str, prompt: str,
