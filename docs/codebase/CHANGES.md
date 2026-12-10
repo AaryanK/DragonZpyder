@@ -1,5 +1,18 @@
 # Codebase change records
 
+## 2026-12-10 — Delayed workflow trace links and independent runner span export
+
+- `api/observability.py`: Add optional W3C scheduling context link to operation spans without replacing the current authenticated worker parent. Ignore malformed contexts; no exception contents.
+- `api/agent_platform/native_workflows.py`: Persist trusted traceparent after durable workflow admission and before dispatch; read it best-effort after worker authentication and link every subsequent wake. No changes to plan hashing, workflow identity, scheduling, retries or authority. Older goals and database failures may lack links; cron/event triggered goals link their admission context when available, not necessarily the original cron/event registration.
+- `api/agent_platform/first_party_chat.py`, `api/agent_platform/migrations/20261126_native_workflows.sql`: Prepare optional nullable scheduling trace context.
+- `apps/sandbox_runner/trace_export.mjs`: Add optional OTLP/HTTP JSON child-span export with a 256-span queue, maximum 32-span batch, HTTPS-only configured endpoint, no redirects, five-second deadline and explicit partial-success counters. Fixed operation/outcome attributes only; no arguments, paths, scope or secrets in spans. Best-effort in-memory queue; no claim of lossless export.
+- `apps/sandbox_runner/server.mjs`: Enqueue only authenticated nonce-bound trace metadata, using the existing runner span ID and monotonic duration; expose exporter configuration readiness separately from service readiness. A runner operation span covers the request/backend boundary, not every internal syscall.
+- `apps/sandbox_runner/scope.test.mjs`: Test ancestry, sample flags, redaction, queue bounds, rejected spans and insecure endpoint refusal offline.
+- `api/tests/test_admin_evidence.py`: Verify with in-memory OpenTelemetry exporter that delayed wake keeps worker parent and links original schedule, and ignores malformed links.
+- `docs/codebase/FILE_INDEX.md`: Index runner exporter.
+
+Fresh CI and production readback required. Runner must receive existing Langfuse environment configuration before export; this commit does not provision credentials or establish backend acceptance. Real delayed wake ancestry and cross-service export remain unverified until deployment; spans are best effort. No production deployment.
+
 ## 2026-12-10 — Independent durable execution journal
 
 - `api/agent_platform/execution_journal.py`: Add optional bounded append-only application PostgreSQL journal. Persist a scope-start attempt before admitted execution, periodically flush reviewed callback start/finish observations and writer checkpoints, append a terminal scope observation on orderly exit. Fixed ordinals and idempotent conflict handling permit retry of telemetry writes without replay of execution. Per-attempt caps: 256 observed callbacks and 512 checkpoints. Writes fail open with a 1.5-second deadline. No prompt, tool arguments, raw callback identifiers, provider payload or credentials.
