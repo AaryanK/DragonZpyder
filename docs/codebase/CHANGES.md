@@ -1,5 +1,15 @@
 # Codebase change records
 
+## 2026-12-10 — Shared connected-app latency and composer improvements
+
+- `api/agent_platform/mcp_managed_catalog.py`: bounded 120-second, 128-entry process-local metadata cache for the existing isolated broker; every lookup requires fresh owner/account/credential authorization; no cached credentials or execution authority. Rebuild the restricted adapter from safe exact-schema metadata, avoiding a redundant remote discovery before invocation. The private host still rediscovers and validates exact schema and arguments; failures invalidate cached metadata, never retry automatically. Log fixed cache and invocation timing fields only.
+- `api/tests/test_mcp_connections.py`: exercise warm description and invocation, owner separation, failed-call eviction, token redaction and live reauthorization/revocation with synthetic grants.
+- `web/frontend/src/PersonalTemplate.jsx`: replace the detached account-count banner with a compact Apps control in the composer toolbar; show known account labels in the tooltip, preserve explicit selection and existing management surface.
+- `web/frontend/tests/native-routing.spec.js`: check composer placement, selected count persistence and identity reset.
+
+Production GitHub file read was demonstrated; a missing README returned an opaque child rejection. This increment does not change the pinned execution host or claim provider-error classification, cold-start acceleration, multi-provider live qualification or a measured latency SLA. Future providers must pass the same shared authorization, schema, timing, error and UX qualification; no GitHub-specific fast path.
+
+
 ## 2026-12-10 — Preserve selected MCP accounts across same-tab navigation
 
 - `web/frontend/src/runtime.jsx`: save only validated opaque MCP aliases and confirmed account identity in tab-local session storage; no bearer credentials or new authority. Clear on logout or account mismatch.
