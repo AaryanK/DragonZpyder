@@ -848,6 +848,60 @@ SELECT count(*) AS stored_responses,count(first_content_ms) AS with_first_conten
 FROM timings
 """
 
+# Independent cross-store correlation: use owner keys internally, never expose
+# them. One sampled completed request is a denominator, not one model call.
+ORIGIN_SAMPLE = """
+SELECT owner_id,request_id,
+       CASE WHEN response->'execution_telemetry'->>'model_started' ~ '^[0-9]{1,9}$'
+       THEN (response->'execution_telemetry'->>'model_started')::integer END AS model_started
+FROM dz_first_party_chat_requests
+WHERE status='completed' AND created_at>=now()-interval '30 days'
+ORDER BY created_at DESC,owner_id,request_id LIMIT 100
+"""
+ORIGIN_SAMPLE_USAGE = """
+SELECT origin_key,count(*) AS recorded_calls,
+       count(*) FILTER (WHERE operation='chat') AS chat_calls,
+       count(*) FILTER (WHERE nullif(trace_id,'') IS NOT NULL) AS trace_id_calls
+FROM model_usage_events WHERE origin_key=ANY($1::text[])
+GROUP BY origin_key
+"""
+ORIGIN_BY_OPERATION = """
+SELECT app_id,operation,count(*) AS recorded_calls,
+       count(origin_request_id) AS with_request_id,
+       count(origin_key) AS with_origin_key,
+       count(nullif(trace_id,'')) AS with_trace_id,
+       count(provider_cost_usd) AS with_cost
+FROM model_usage_events WHERE occurred_at>=now()-interval '30 days'
+GROUP BY app_id,operation ORDER BY recorded_calls DESC,app_id,operation LIMIT 101
+"""
+
+
+async def origin_integrity(application_db,usage_db):
+    from agent_platform.inference_telemetry import origin_key
+    unavailable={"state":"unavailable","rows":[],"truncated":False}
+    try:
+        async with asyncio.timeout(8):
+            async with application_db() as db:
+                async with db.transaction(readonly=True):
+                    sample=await db.fetch(ORIGIN_SAMPLE)
+            if not sample:
+                return _safe([{"sampled_completed_requests":0,
+                    "with_any_metered_call":0,"with_observed_model_start":0,
+                    "model_started_with_chat_meter":0,"model_started_without_chat_meter":0}],1)
+            keys={origin_key(r["owner_id"],r["request_id"]):r["model_started"] for r in sample}
+            async with usage_db() as db:
+                async with db.transaction(readonly=True):
+                    rows=await db.fetch(ORIGIN_SAMPLE_USAGE,list(keys))
+            matched={r["origin_key"]:r for r in rows}
+            started={key for key,count in keys.items() if count is not None and count>0}
+            return _safe([{"sampled_completed_requests":len(keys),
+                "with_any_metered_call":len(matched),
+                "with_observed_model_start":len(started),
+                "model_started_with_chat_meter":sum(key in matched and matched[key]["chat_calls"]>0 for key in started),
+                "model_started_without_chat_meter":sum(key not in matched or matched[key]["chat_calls"]==0 for key in started)}],1)
+    except Exception:
+        return unavailable
+
 
 def _safe(rows, limit):
     def value(v):
@@ -1085,15 +1139,20 @@ async def evidence(ledger, view, request_id=None):
                         "No input means unavailable; no invoice total or zero spending is inferred. "
                         "Railway infrastructure invoices and other non-inference expenses are not covered.")
     elif view == "coverage":
-        coverage, failures, receipts, voice = await asyncio.gather(_read(usage_db, COVERAGE, limit=1),
+        coverage, failures, receipts, voice, operations, origins = await asyncio.gather(_read(usage_db, COVERAGE, limit=1),
             _read(usage_db, FAILURES),_read(_conversation_db, RECEIPT_INTEGRITY,limit=1),
-            _read(usage_db, VOICE_CORRELATION,limit=1))
+            _read(usage_db, VOICE_CORRELATION,limit=1),_read(usage_db,ORIGIN_BY_OPERATION),
+            origin_integrity(_conversation_db,usage_db))
         result["sources"] = {"inference_coverage": coverage, "inference_failures": failures,
-                             "completed_request_receipt_integrity":receipts,"voice_origin_coverage":voice}
+                             "completed_request_receipt_integrity":receipts,"voice_origin_coverage":voice,
+                             "origin_coverage_by_operation":operations,"owner_correlated_request_sample":origins}
         result["note"] = ("30-day ledger field coverage only, not the percentage of real traffic captured. "
                           "A trace ID does not prove export or retention. Failure groups limited to 100. "
                           "Receipt-field coverage describes stored responses; flags reflect the collector’s local observations, "
-                          "not proof that all operations were captured. Voice counts cover ledgered provider calls only.")
+                          "not proof that all operations were captured. Voice counts cover ledgered provider calls only. "
+                          "Latest 100 completed request sample is independently matched to owner-derived usage origins. "
+                          "A model callback without a chat meter may be rejected before dispatch or unmetered; "
+                          "counts are not a billing discrepancy or proof of missing charges.")
     else:
         raise ValueError("Unsupported evidence view")
     return result
