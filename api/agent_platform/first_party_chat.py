@@ -1745,6 +1745,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             selected_model,routing,route_middleware=routed_model(payload.message,
                 model_factory=model_client,has_tools=bool(tools or computer_run or media_run or workflow_tools or artifact_tools),
                 has_attachments=bool(payload.attachment_ids),durable=payload.allow_durable)
+            run_telemetry.record_route(routing)
             memory_tools=[]
             if (authority is None and getattr(request.app.state,"personal_memory_ready",False)
                     and os.getenv("DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED", "1") == "1"):
@@ -1773,7 +1774,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             if computer_run is not None and (memory_tools or product_tools) and getattr(computer_run, 'warm_reuse_enabled', False):
                 computer_run.disable_warm_reuse()
             agent = build_agent(
-                selected_model, runtime._checkpointer,
+                selected_model, runtime._checkpointer, telemetry=run_telemetry,
                 **({"memory_tools":memory_tools} if memory_tools else {}),
                 **({"product_tools":product_tools} if product_tools else {}),
                 delegated_tools=tools if tools else None,
