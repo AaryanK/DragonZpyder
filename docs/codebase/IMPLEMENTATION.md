@@ -642,3 +642,7 @@ Native chat transport and React presentation now consume the same framework-inde
 ## Combined V4 release candidate
 
 Backend architecture retirement and frontend capability stack are integrated on a non-production candidate. Native task, memory and artifact JSON requests reuse the shared transport; binary/streaming endpoints retain purpose-specific adapters. Artifact revision errors with uncertain outcome block repeat saves within the open editor. Browser keyboard navigation focuses the active workspace, restores focus on Escape and respects reduced motion. Mounted route regression covers native chat, workflows, triggers, files, approvals, memory, projects, computer ledger and voice. This verifies route registration, not live identity, data or provider execution.
+
+### MCP fixed execution substrate
+
+API-owned reviewed grants and OAuth operations may dispatch via the existing private, nonce-signed namespace execution host (`ScopedComputerTransport.mcp_operation`). The host invokes only `mcp_network_boundary --runner` under separate uid 10002, which uses the same per-operation isolated relay and SDK as the local transport. No Computer lease, user shell, or model authority crosses this route. The explicit host/API flags default off; production preflight and account lifecycle qualification are required.
