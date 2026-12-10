@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -29,6 +30,7 @@ from .product_appearance import AppearanceInput, get_appearance, update_appearan
 from .user_context import UserContext, user_context_tools
 
 router = APIRouter(prefix="/v2/personal", tags=["first-party-personal"])
+log = logging.getLogger("uvicorn.error")
 
 
 class ChatInput(BaseModel):
@@ -367,12 +369,12 @@ async def session(request: Request):
     # Authentication is independent of the agent rollout. Do not make a valid
     # identity appear invalid just because the conversation schema is gated.
     _identity_enabled()
-    await resolve_browser_principal(
+    principal = await resolve_browser_principal(
         request, changing=False, db_factory=_identity_db,
         issuer_resolver=_issuer, session_resolver=resolve_browser_session,
     )
     capabilities = await status()
-    return {"authenticated": True, "runtime": "dragonzpyder",
+    return {"authenticated": True, "runtime": "dragonzpyder", "account_id": principal.subject,
             "native_chat_enabled": capabilities["native_chat_enabled"],
             "voice_enabled": capabilities["voice_enabled"] or capabilities["modular_voice_enabled"] or capabilities["openrouter_voice_enabled"]}
 
@@ -1419,6 +1421,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 raise HTTPException(503,"Computer admission not configured") from None
             computer_run = computer_artifacts = None
     chosen = payload.mcp_connection_ids
+    log.info("MCP chat selection_count=%d", len(chosen))
     if len(chosen) != len(set(chosen)):
         raise HTTPException(400, "Duplicate MCP account selection")
     tools = []
@@ -1435,7 +1438,11 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 **({"authorize":authority} if authority else {}),
             )
         except (ConnectionDenied, ValueError, RuntimeError):
+            log.warning("MCP chat catalog authorization failed")
             raise HTTPException(403, "MCP connection not authorized") from None
+        log.info("MCP chat catalog bound_tool_count=%d", len(tools))
+        if not tools:
+            raise HTTPException(503, "Selected MCP account has no available tools")
 
     async with _conversation_db() as db:
         if payload.conversation_id is not None:
@@ -1866,7 +1873,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         pass
     return {
         "artifacts": generated,
-        "capability_selection":{"automatic":automatic,"computer_bound":computer_run is not None,"media_bound":media_run is not None,"durable_bound":bool(workflow_tools)},
+        "capability_selection":{"automatic":automatic,"computer_bound":computer_run is not None,"media_bound":media_run is not None,"durable_bound":bool(workflow_tools),"mcp_selected_count":len(chosen),"mcp_bound_tool_count":len(tools)},
         "artifact_delivery": delivery,
         "artifact_quality":[{"id":f["id"],**quality_receipts[f["id"]]} for f in generated if f["id"] in quality_receipts],
         "provider_usage_evidence": usage_evidence,
