@@ -41,3 +41,32 @@ CREATE TABLE IF NOT EXISTS dz_client_daily_activity (
     event_count integer NOT NULL CHECK(event_count BETWEEN 1 AND 1000),
     PRIMARY KEY(owner_id,day,surface,event)
 );
+
+-- Observational execution journal, independent of authoritative request state.
+
+CREATE TABLE IF NOT EXISTS dz_execution_journal (
+    attempt_id uuid NOT NULL,
+    owner_id text NOT NULL,
+    request_id uuid NOT NULL,
+    goal_id uuid,
+    phase integer,
+    ordinal integer NOT NULL CHECK (ordinal BETWEEN 0 AND 1512),
+    event text NOT NULL CHECK (event IN ('scope_started','callback_started',
+        'callback_finished','writer_checkpoint','scope_ended')),
+    kind text CHECK (kind IN ('model','tool')),
+    family text,
+    offset_ms double precision,
+    duration_ms double precision,
+    outcome text CHECK (outcome IN ('returned','failed','unknown','approval_required',
+        'scope_returned','scope_raised','scope_cancelled','phase_committed','phase_stopped',
+        'scope_ended_unconfirmed')),
+    omitted integer,
+    recorded_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY(attempt_id,ordinal),
+    CHECK ((goal_id IS NULL AND phase IS NULL) OR
+           (goal_id IS NOT NULL AND phase BETWEEN 0 AND 5))
+);
+CREATE INDEX IF NOT EXISTS dz_execution_journal_request
+    ON dz_execution_journal(request_id,owner_id,recorded_at);
+CREATE INDEX IF NOT EXISTS dz_execution_journal_recorded
+    ON dz_execution_journal(recorded_at);
