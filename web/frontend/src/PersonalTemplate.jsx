@@ -471,19 +471,26 @@ export function addTranscriptRow(role,content,options={}){
   }};
 }
 function MarkdownBody({text,plain,streaming,error,files=[],sourceHashes,allowUI=false,onStage,origin,onNavigate,evidence}){
-  const ref=React.useRef(null);
+  const markdownNodes=React.useRef(new Map());
   const [links,setLinks]=React.useState([]);
-  const presentation=React.useMemo(()=>allowUI&&!plain&&!error?extractGenerativeUI(text,{preview:Boolean(streaming)}):{markdown:text,widgets:[]},[allowUI,plain,streaming,error,text]);
+  const presentation=React.useMemo(()=>allowUI&&!plain&&!error?extractGenerativeUI(text,{preview:Boolean(streaming)}):{widgets:[],parts:[{kind:"markdown",text}]},[allowUI,plain,streaming,error,text]);
   React.useEffect(()=>{
-    if(plain||streaming||!ref.current){setLinks([]);return;}
-    renderMarkdown(ref.current,resolveArtifactLinks(String(presentation.markdown||""),files).replace(/\r\n?/g,"\n").replace(/^\s*(?:\*\*Operly:\*\*|\*\*Operly\*\*:|Operly:)\s*/i,""));
-    let cancelled=false;
+    if(plain||streaming){setLinks([]);return;}
+    let cancelled=false,firstMarkdown=true;
     const unique=new Map();
-    for(const a of ref.current.querySelectorAll("a[href]")){
-      try{const u=new URL(a.getAttribute("href"),location.origin);
-        if(!/^https?:$/.test(u.protocol)||u.origin===location.origin||u.username||u.password)continue;
-        if(!unique.has(u.href)&&unique.size<20)unique.set(u.href,{url:u.href,raw:a.getAttribute("href"),host:u.hostname,title:(a.textContent||u.hostname).trim().slice(0,160)});
-      }catch{}
+    for(const [index,part] of presentation.parts.entries()){
+      if(part.kind!=="markdown")continue;
+      const node=markdownNodes.current.get(index);
+      if(!node)continue;
+      let content=resolveArtifactLinks(String(part.text||""),files).replace(/\r\n?/g,"\n");
+      if(firstMarkdown){content=content.replace(/^\s*(?:\*\*Operly:\*\*|\*\*Operly\*\*:|Operly:)\s*/i,"");firstMarkdown=false;}
+      renderMarkdown(node,content);
+      for(const a of node.querySelectorAll("a[href]")){
+        try{const u=new URL(a.getAttribute("href"),location.origin);
+          if(!/^https?:$/.test(u.protocol)||u.origin===location.origin||u.username||u.password)continue;
+          if(!unique.has(u.href)&&unique.size<20)unique.set(u.href,{url:u.href,raw:a.getAttribute("href"),host:u.hostname,title:(a.textContent||u.hostname).trim().slice(0,160)});
+        }catch{}
+      }
     }
     const list=[...unique.values()];setLinks(list);
     if(sourceHashes&&typeof sourceHashes==="object"&&crypto.subtle){
@@ -498,8 +505,15 @@ function MarkdownBody({text,plain,streaming,error,files=[],sourceHashes,allowUI=
       })).then(resolved=>{if(!cancelled)setLinks(resolved);}).catch(()=>{});
     }
     return()=>{cancelled=true;};
-  },[presentation.markdown,plain,streaming,files,sourceHashes]);
-  return <><div ref={ref} className={"message-content"+(error?" error":"")} style={plain||streaming?{whiteSpace:"pre-wrap"}:undefined}>{plain?text:streaming?presentation.markdown:null}</div>{streaming&&presentation.widgets.length>0&&<p className="v4-generated-caption" role="status">Provisional visual preview · may change before the final response.</p>}{presentation.widgets.map((data,i)=><GenerativeUI key={(streaming?"preview:":"final:")+i+":"+JSON.stringify(data)} data={data} onStage={streaming?undefined:onStage} origin={streaming?undefined:origin} onNavigate={streaming?undefined:onNavigate} path={String(i)} evidence={streaming?undefined:evidence}/>)}{links.length>0&&!streaming&&!plain&&<details className="dz-response-links"><summary><UiIcon name="globe" size={16}/> {links.some(link=>link.evidence)?"Sources and links":"Links in response"} <small>{links.length}</small></summary><p>Retrieval labels come from recorded search or page-read receipts. They do not independently verify claims.</p>{links.map(link=><a key={link.url} href={link.url} target="_blank" rel="noopener noreferrer nofollow"><span className="dz-source-mark" aria-hidden="true">{link.host.replace(/^www\./,"").slice(0,1).toUpperCase()}</span><span>{link.title}<small>{link.host} · {link.evidence==="direct_read"?"Page read":link.evidence==="search_result"?"Search result":"Retrieval unconfirmed"}</small></span></a>)}</details>}</>;
+  },[presentation,plain,streaming,files,sourceHashes]);
+  return <>
+    {streaming&&presentation.widgets.length>0&&<p className="v4-generated-caption" role="status">Provisional visual preview · may change before the final response.</p>}
+    {presentation.parts.map((part,i)=>part.kind==="markdown"?
+      <div key={"markdown:"+i} ref={node=>{if(node)markdownNodes.current.set(i,node);else markdownNodes.current.delete(i);}} className={"message-content"+(error?" error":"")} style={plain||streaming?{whiteSpace:"pre-wrap"}:undefined}>{plain||streaming?part.text:null}</div>:
+      part.kind==="pending"?<p key={"pending:"+i} className="v4-generated-caption" role="status">{part.text}</p>:
+      <GenerativeUI key={(streaming?"preview:":"final:")+part.index+":"+JSON.stringify(part.data)} data={part.data} onStage={streaming?undefined:onStage} origin={streaming?undefined:origin} onNavigate={streaming?undefined:onNavigate} path={String(part.index)} evidence={streaming?undefined:evidence}/>)}
+    {links.length>0&&!streaming&&!plain&&<details className="dz-response-links"><summary><UiIcon name="globe" size={16}/> {links.some(link=>link.evidence)?"Sources and links":"Links in response"} <small>{links.length}</small></summary><p>Retrieval labels come from recorded search or page-read receipts. They do not independently verify claims.</p>{links.map(link=><a key={link.url} href={link.url} target="_blank" rel="noopener noreferrer nofollow"><span className="dz-source-mark" aria-hidden="true">{link.host.replace(/^www\./,"").slice(0,1).toUpperCase()}</span><span>{link.title}<small>{link.host} · {link.evidence==="direct_read"?"Page read":link.evidence==="search_result"?"Search result":"Retrieval unconfirmed"}</small></span></a>)}</details>}
+  </>;
 }
 function MessageCopy({text}){
   const [label,setLabel]=React.useState("Copy response"),timer=React.useRef(null);
