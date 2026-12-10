@@ -767,6 +767,7 @@ async def prepare_execution_progress():
     # a missing scheduler table or modify its authority/dispatch state.
     for statement in (
         "ALTER TABLE IF EXISTS dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS client_received_at timestamptz, ADD COLUMN IF NOT EXISTS client_delivery_metrics jsonb",
+        "ALTER TABLE IF EXISTS dz_openrouter_voice_speech ADD COLUMN IF NOT EXISTS playback_ended_at timestamptz",
         "ALTER TABLE IF EXISTS dz_native_workflows ADD COLUMN IF NOT EXISTS scheduled_wake_at timestamptz",
         "ALTER TABLE IF EXISTS dz_native_workflows ADD COLUMN IF NOT EXISTS failure_report jsonb",
         "ALTER TABLE IF EXISTS dz_native_workflows ADD COLUMN IF NOT EXISTS failure_evidence jsonb",
