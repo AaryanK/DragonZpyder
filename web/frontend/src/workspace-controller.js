@@ -698,6 +698,11 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
     }
     if(blocker)meta+=(meta?" · ":"")+"Blocked: "+blocker;
     pending.update({content:text,pending:false,error:Boolean(blocker),widgetRequestId:result.dispatch==="dragonzpyder_first_party"&&state.nativeCapabilities.request_ledger_enabled===true&&!blocker?requestId:undefined,meta,receipts:trusted?result.execution_receipts:null,sourceHashes:result.dispatch==="dragonzpyder_first_party"?result.research_evidence?.answer_source_hashes:undefined,artifacts:trusted&&Array.isArray(result.artifacts)?result.artifacts:[],approval:result.approval_id?openApprovals:null});
+    // Best-effort receipt after applying a persisted native response to client state.
+    // Never delay completion, retry execution, or acknowledge a different session.
+    if(result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId&&state.session===requestSession){
+      void api("/dz/v2/personal/requests/"+encodeURIComponent(requestId)+"/delivery-receipt",{method:"POST",body:{}}).catch(()=>{});
+    }
     await Promise.all([loadConversations({ restoreLatest: !run }), refreshApprovals()]);
     // MCP tools may request Kernel approval inside the model run. The agent's
     // visible prose is not a trustworthy approval ID; use only backend rows.
