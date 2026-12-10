@@ -161,7 +161,8 @@ def test_real_postgres_operational_projections():
         PRODUCT_DAILY, PRODUCT_RETENTION, REQUEST_ATTENTION, WORKFLOWS,
         FAILED_CHAT, FAILED_CALLBACK_RECEIPTS, FAILED_CALLBACK_EVENTS, FAILURE_COVERAGE, FAILURE_GROUPS,
         FAILED_WORKFLOW_CALLBACK_RECEIPTS, FAILED_WORKFLOW_CALLBACK_EVENTS, WORKFLOW_FAILURE_COVERAGE,
-        SELECTION_EVENTS, FAILED_SELECTION_EVENTS, FAILED_WORKFLOW_SELECTION_EVENTS)
+        SELECTION_EVENTS, FAILED_SELECTION_EVENTS, FAILED_WORKFLOW_SELECTION_EVENTS,
+        BOUNDARY_EVENTS, FAILED_BOUNDARY_EVENTS, RECEIPT_INTEGRITY)
     dsn=os.getenv("DRAGONZPYDER_BUDGET_TEST_DSN")
     if not dsn:
         pytest.skip("Requires disposable CI PostgreSQL")
@@ -197,7 +198,10 @@ def test_real_postgres_operational_projections():
               "ancestry_observed":True,"exposed_tool_count":7,"proposed_tool_count":2}],
               "relationship_tracking_complete":True,"initial_route":{"tier":"reasoning","reason":"complex_or_recovery"},
               "selection_events":[{"sequence":1,"action":"exposure_selected","offset_ms":1.25,"available":9,
-              "requested":2,"exposed":4,"capacity":5,"private_alias":"secret"}], "selection_events_omitted":0}
+              "requested":2,"exposed":4,"capacity":5,"private_alias":"secret"}], "selection_events_omitted":0,
+              "boundary_events":[{"sequence":1,"stage":"memory_retrieval","outcome":"returned",
+              "duration_ms":12.0,"offset_ms":13.0,"result_count":2,"private":"secret"}],
+              "boundary_events_omitted":0}
             response=json.dumps({"status":"completed","execution_telemetry":telemetry,"message":"private"})
             await db.execute("""INSERT INTO dz_first_party_chat_requests
                 (owner_id,request_id,conversation_id,status,response,created_at)
@@ -226,6 +230,10 @@ def test_real_postgres_operational_projections():
             selections=await db.fetch(SELECTION_EVENTS,rid)
             assert len(selections)==2 and all(r["selector_exposed_count"]==4 for r in selections)
             assert "secret" not in str(selections)
+            boundaries=await db.fetch(BOUNDARY_EVENTS,rid)
+            assert len(boundaries)==2 and all(r["result_count"]==2 for r in boundaries)
+            assert "secret" not in str(boundaries)
+            assert (await db.fetchrow(RECEIPT_INTEGRITY))["with_boundary_field"]==1
             assert "private" not in str(observations) and "secret" not in str(observations)
             assert len(await db.fetch(WORKFLOWS,rid))==1
             state={r["state"]:r for r in await db.fetch(WORKFLOW_INVENTORY)}
@@ -250,6 +258,7 @@ def test_real_postgres_operational_projections():
             assert "private" not in str(diagnostic)
             assert len(await db.fetch(FAILED_CALLBACK_RECEIPTS,failed_id))==1
             assert len(await db.fetch(FAILED_SELECTION_EVENTS,failed_id))==1
+            assert len(await db.fetch(FAILED_BOUNDARY_EVENTS,failed_id))==1
             failed_events=await db.fetch(FAILED_CALLBACK_EVENTS,failed_id)
             assert len(failed_events)==1 and failed_events[0]["family"]=="other"
             assert "private" not in str(failed_events)
@@ -501,6 +510,7 @@ def test_real_postgres_delivery_activity_and_alert_projections():
     import pytest
     from admin_evidence import (DELIVERY_REQUEST, DELIVERY_COVERAGE, ACTIVITY_CHAT,
         ACTIVITY_WORKFLOW, ACTIVITY_INFERENCE, ACTIVITY_DELIVERY, ALERT_REQUESTS,
+        CLIENT_TIMINGS, CLIENT_TIMING_COVERAGE, VOICE_CORRELATION,
         ALERT_WORKFLOWS, ALERT_INFERENCE, ALERT_OUTBOX, INCIDENT_WORKFLOWS, INVOICE_USAGE)
     dsn=os.getenv("DRAGONZPYDER_BUDGET_TEST_DSN")
     if not dsn:
@@ -511,25 +521,29 @@ def test_real_postgres_delivery_activity_and_alert_projections():
         try:
             await db.execute("""CREATE TEMP TABLE dz_first_party_chat_requests
                 (request_id uuid,status text,created_at timestamptz,updated_at timestamptz,
-                 client_received_at timestamptz);
+                 client_received_at timestamptz,client_delivery_metrics jsonb);
               CREATE TEMP TABLE dz_native_workflows
                 (goal_id uuid,request_id uuid,state text,created_at timestamptz,updated_at timestamptz,
                  next_sequence int,failure_report jsonb,blocked_reason text);
               CREATE TEMP TABLE model_usage_events
                 (request_id uuid,origin_request_id uuid,status text,occurred_at timestamptz,
-                 provider text,provider_cost_usd numeric);
+                 provider text,provider_cost_usd numeric,app_id text,origin_key text,operation text);
               CREATE TEMP TABLE dz_event_outbox
                 (sent_at timestamptz,created_at timestamptz,attempts int);""")
-            await db.execute("""INSERT INTO dz_first_party_chat_requests VALUES
+            await db.execute("""INSERT INTO dz_first_party_chat_requests(request_id,status,created_at,updated_at,client_received_at) VALUES
               ($1,'completed',now()-interval '1 minute',now()-interval '30 seconds',now()),
               ($2,'accepted',now()-interval '25 minutes',now()-interval '25 minutes',NULL)""",rid,uuid4())
             await db.execute("""INSERT INTO dz_native_workflows VALUES
               ($1,$2,'inflight',now()-interval '25 minutes',now()-interval '25 minutes',0,NULL,NULL)""",uuid4(),rid)
-            await db.execute("INSERT INTO model_usage_events VALUES ($1,$2,'failed',now(),'openrouter',0.1)",uuid4(),rid)
+            await db.execute("INSERT INTO model_usage_events VALUES ($1,$2,'failed',now(),'openrouter',0.1,'agent-voice','test-key','speech')",uuid4(),rid)
             await db.execute("INSERT INTO dz_event_outbox VALUES (NULL,now()-interval '30 minutes',20)")
             ack=await db.fetchrow(DELIVERY_REQUEST,rid)
             assert 59000<=ack["admission_to_ack_ms"]<=61000
             assert (await db.fetchrow(DELIVERY_COVERAGE))["client_acknowledgments"]==1
+            await db.execute("""UPDATE dz_first_party_chat_requests SET client_delivery_metrics='{"first_delta_ms":100,"applied_ms":200,"visible_at_apply":true}' WHERE request_id=$1""",rid)
+            assert (await db.fetchrow(CLIENT_TIMINGS,rid))["first_content_ms"]==100
+            assert (await db.fetchrow(CLIENT_TIMING_COVERAGE))["p95_applied_ms"]==200
+            assert (await db.fetchrow(VOICE_CORRELATION))["with_owner_origin_key"]==1
             assert len(await db.fetch(ACTIVITY_CHAT))==2
             assert len(await db.fetch(ACTIVITY_WORKFLOW))==1
             assert len(await db.fetch(ACTIVITY_INFERENCE))==1
@@ -542,7 +556,7 @@ def test_real_postgres_delivery_activity_and_alert_projections():
             from datetime import timedelta
             now=datetime.now(timezone.utc)
             assert (await db.fetchrow(INVOICE_USAGE,"openrouter",now-timedelta(days=1),now+timedelta(days=1)))["calls_with_cost"]==1
-            await db.execute("INSERT INTO dz_first_party_chat_requests VALUES ($1,'completed',now(),now(),now())",rid)
+            await db.execute("INSERT INTO dz_first_party_chat_requests(request_id,status,created_at,updated_at,client_received_at) VALUES ($1,'completed',now(),now(),now())",rid)
             assert not await db.fetch(DELIVERY_REQUEST,rid)
         finally:
             await db.close()
@@ -577,3 +591,17 @@ def test_run_telemetry_callback_ancestry_and_schema_counts():
         t.record_selection("catalog",available=3)
     snap=t.snapshot(status="incomplete")
     assert len(snap["selection_events"])==128 and snap["selection_events_omitted"]==2
+
+
+def test_boundary_receipts_are_bounded_and_allowlisted():
+    from agent_platform.run_telemetry import RunTelemetry
+    t=RunTelemetry()
+    t.record_boundary("secret_customer_alias","returned")
+    t.record_boundary("memory_retrieval","private error")
+    for _ in range(130):
+        t.record_boundary("memory_retrieval","returned",duration_ms=5,result_count=0)
+    result=t.snapshot(status="completed")
+    assert len(result["boundary_events"])==128
+    assert result["boundary_events_omitted"]==2
+    assert result["boundary_events"][0]["result_count"]==0
+    assert "secret" not in str(result) and "private" not in str(result)
