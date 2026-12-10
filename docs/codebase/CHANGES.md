@@ -1,5 +1,10 @@
 # Codebase change records
 
+
+## 2026-12-10 — Canonical capability selection telemetry
+
+- `api/agent_platform/capability_hub.py`: Record bounded capability catalog, selection, rejection and exposure observations through the optional run telemetry collector in the canonical selector. Keep authorization, capacity checks and schema selection unchanged; no retired routing implementation is restored. Production trace verification remains pending.
+
 ## 2026-12-10 — Account Connected Apps session projection
 
 - `web/frontend/src/AccountTemplate.jsx`: project the server-confirmed account identity into the existing shared workspace session after successful identity read; clear it and selected MCP aliases on logout. Account settings previously signalled native mode without supplying a session, so Connected Apps silently skipped requests. Backend cookie and CSRF authorization unchanged.
