@@ -1463,6 +1463,14 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             computer_run.disable_warm_reuse()
     # Operational evidence only; never log account aliases, prompts or credentials.
     logging.getLogger("uvicorn.error").info("MCP chat selection accounts=%d automatic=%d catalog_tools=%d",len(chosen),len(automatic),len(tools))
+    if mcp_ready and (chosen or automatic):
+        from .mcp_actions import action_enabled
+        from .mcp_host import sdk_auto_ready
+        logging.getLogger("uvicorn.error").info(
+            "MCP capability readiness action_runtime=%s modern_sdk=%s action_binding=%s context_binding=%s",
+            action_enabled(), sdk_auto_ready(), any(t.name=="prepare_mcp_action" for t in tools),
+            any(t.name=="read_mcp_context" for t in tools))
+
 
     async with _conversation_db() as db:
         if payload.conversation_id is not None:
