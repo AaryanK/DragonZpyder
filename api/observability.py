@@ -7,16 +7,61 @@ from __future__ import annotations
 
 import base64
 import os
+from threading import Lock
+from uuid import uuid4
 from contextlib import contextmanager
 
 from opentelemetry import trace
 from opentelemetry.propagate import extract
 from opentelemetry.sdk.resources import Resource
-from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.sdk.trace import TracerProvider, SpanProcessor
+from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExportResult
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 
 _PROVIDER = None
+_EXPORT_LOCK=Lock()
+_EXPORT_EPOCH=uuid4().hex
+_EXPORT_COUNTS={"sampled_ended":0,"export_attempted":0,"export_accepted":0,"export_failed":0}
+
+
+class CountingSpanProcessor(SpanProcessor):
+    def on_start(self,span,parent_context=None):
+        pass
+
+    def on_end(self,span):
+        if span.context and span.context.trace_flags.sampled:
+            with _EXPORT_LOCK:
+                _EXPORT_COUNTS["sampled_ended"]+=1
+
+    def shutdown(self):
+        pass
+
+    def force_flush(self,timeout_millis=30000):
+        return True
+
+
+class CountingExporter(OTLPSpanExporter):
+    def export(self,spans):
+        n=len(spans)
+        with _EXPORT_LOCK:
+            _EXPORT_COUNTS["export_attempted"]+=n
+        result=SpanExportResult.FAILURE
+        try:
+            result=super().export(spans)
+            return result
+        finally:
+            with _EXPORT_LOCK:
+                key="export_accepted" if result==SpanExportResult.SUCCESS else "export_failed"
+                _EXPORT_COUNTS[key]+=n
+
+
+def export_health():
+    # Per-process counters; another replica, a hard crash or a restart may
+    # hide losses. Ended minus attempted includes queued and dropped spans.
+    with _EXPORT_LOCK:
+        counters=dict(_EXPORT_COUNTS)
+    return {"configured":_PROVIDER is not None,"process_epoch":_EXPORT_EPOCH,
+            **counters,"ended_not_yet_attempted":max(0,counters["sampled_ended"]-counters["export_attempted"])}
 
 
 def setup_telemetry(service_name="dragonzpyder-inference"):
@@ -36,8 +81,9 @@ def setup_telemetry(service_name="dragonzpyder-inference"):
         "service.name": service_name,
         "deployment.environment.name": os.getenv("RAILWAY_ENVIRONMENT_NAME", "production"),
     }))
+    provider.add_span_processor(CountingSpanProcessor())
     provider.add_span_processor(BatchSpanProcessor(
-        OTLPSpanExporter(
+        CountingExporter(
             endpoint=host + "/api/public/otel/v1/traces",
             headers={"Authorization": "Basic " + credentials},
             timeout=8,
