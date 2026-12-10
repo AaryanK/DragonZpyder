@@ -95,3 +95,29 @@ export function setWorkspaceConsent(key,value){
   if(!capability||s.nativeCapabilities[capability]!==true||!s.firstParty||!s.session||s.archiveSelected||s.sending)return;
   patchWorkspace({consent:{...s.consent,[key]:Boolean(value)}});
 }
+
+
+// Persist only explicitly selected opaque aliases, scoped to the confirmed
+// account in this browser tab. The server still validates each alias on use.
+const MCP_SELECTION_KEY="dz.mcp.selection.v1";
+function validMcpAliases(value){
+  return Array.isArray(value)?[...new Set(value.filter(x=>typeof x==="string"&&/^c[a-f0-9]{30}$/.test(x)))].slice(0,10):[];
+}
+export function readMcpSelection(accountId){
+  if(typeof accountId!=="string"||!accountId)return [];
+  try{const saved=JSON.parse(sessionStorage.getItem(MCP_SELECTION_KEY)||"null");
+    if(saved?.accountId===accountId)return validMcpAliases(saved.aliases);
+    sessionStorage.removeItem(MCP_SELECTION_KEY);
+  }catch{}
+  return [];
+}
+export function saveMcpSelection(accountId,aliases){
+  const valid=validMcpAliases(aliases);
+  if(typeof accountId==="string"&&accountId){
+    try{sessionStorage.setItem(MCP_SELECTION_KEY,JSON.stringify({accountId,aliases:valid}));}catch{}
+  }
+  return valid;
+}
+export function clearMcpSelection(){
+  try{sessionStorage.removeItem(MCP_SELECTION_KEY);}catch{}
+}
