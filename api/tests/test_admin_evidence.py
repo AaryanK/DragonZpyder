@@ -638,3 +638,59 @@ def test_independent_origin_integrity_uses_owner_scoped_keys():
         "with_observed_model_start":2,"model_started_with_chat_meter":1,
         "model_started_without_chat_meter":1}]
     assert a not in str(result) and b not in str(result) and "owner-a" not in str(result)
+
+
+def test_memory_context_exposure_and_backend_scores_do_not_capture_content():
+    from langchain_core.messages import ToolMessage
+    from agent_platform.run_telemetry import RunTelemetry
+    from agent_platform.memory import PersonalMemory
+    from types import SimpleNamespace
+    t=RunTelemetry()
+    m=PersonalMemory.__new__(PersonalMemory)
+    m._memory=SimpleNamespace(search=lambda *a,**kw:{"results":[{"score":0.6,"memory":"private"},
+        {"score":0.8,"memory":"private"},{"memory":"no score"}]})
+    assert len(m.search(user_id="synthetic",query="private query",telemetry=t)["results"])==3
+    t.on_chat_model_start({},[[ToolMessage(content="private",name="memory_search",tool_call_id="secret")]],run_id=uuid4())
+    events=t.snapshot(status="completed")["boundary_events"]
+    assert events[0]["result_count"]==3 and events[0]["score_count"]==2
+    assert events[0]["mean_backend_score"]==0.7
+    assert events[1]["stage"]=="memory_context_exposure" and events[1]["result_count"]==1
+    assert "private" not in str(events) and "secret" not in str(events)
+
+
+def test_trace_readback_compares_collector_and_ledger_without_exposing_identifiers(monkeypatch):
+    from contextlib import asynccontextmanager
+    from admin_evidence import trace_readback,TRACE_EXPORT_SAMPLE
+    import httpx
+    from types import SimpleNamespace
+    ids=["a"*32,"b"*32,"c"*32]
+    class DB:
+        @asynccontextmanager
+        async def transaction(self,readonly=False):
+            assert readonly
+            yield
+        async def fetch(self,sql,*args):
+            assert sql==TRACE_EXPORT_SAMPLE
+            return [{"trace_id":v} for v in ids]
+    @asynccontextmanager
+    async def db():
+        yield DB()
+    class HTTP:
+        def __init__(self,**kw):
+            assert kw["follow_redirects"] is False
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self,*args):
+            pass
+        async def get(self,url,params,auth):
+            assert url=="https://cloud.langfuse.com/api/public/v2/observations"
+            key=params["traceId"]
+            return SimpleNamespace(status_code=503 if key==ids[2] else 200,
+                json=lambda:{"data":[{"traceId":key}] if key==ids[0] else []})
+    monkeypatch.setenv("DRAGONZPYDER_LANGFUSE_HOST","https://cloud.langfuse.com")
+    monkeypatch.setenv("DRAGONZPYDER_LANGFUSE_PUBLIC_KEY","synthetic")
+    monkeypatch.setenv("DRAGONZPYDER_LANGFUSE_SECRET_KEY","synthetic")
+    monkeypatch.setattr(httpx,"AsyncClient",HTTP)
+    result=asyncio.run(trace_readback(db))
+    assert result["rows"]==[{"sampled_traces":3,"found":1,"not_found":1,"unknown":1}]
+    assert not any(v in str(result) for v in ids)
