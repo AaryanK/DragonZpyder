@@ -263,3 +263,11 @@ def test_staging_status_and_native_proxy_fail_closed_on_public_api(monkeypatch):
         assert client.get("/dz/status").json()["staging_release"]["private_api_route"] is True
         monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", "production")
         assert "staging_release" not in client.get("/dz/status").json()
+
+
+def test_retired_scheduler_and_voice_flags_not_advertised(monkeypatch):
+    from main import ADMIN_CONFIG_FLAGS
+    retired = ("DRAGONZPYDER_PERSONAL_MCP_SCHEDULED_ENABLED", "DRAGONZPYDER_PERSONAL_GOAL_CONTROLLER_ENABLED", "DRAGONZPYDER_NATIVE_VOICE_ENABLED", "DRAGONZPYDER_NATIVE_VOICE_AGENT_ENABLED")
+    for name in retired:
+        monkeypatch.setenv(name, "1")
+    assert not set(retired).intersection(ADMIN_CONFIG_FLAGS)

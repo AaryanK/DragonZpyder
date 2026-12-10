@@ -65,8 +65,7 @@ def _goal_db_dsn() -> str:
 
 
 def personal_goal_tools(*, user_id: str, session_id: str, conversation_id: str,
-                        mcp_connection_ids: list[str] | None = None,
-                        history_only: bool = False):
+                        mcp_connection_ids: list[str] | None = None):
     """Generate tools bound to a verified service payload, NEVER model input."""
     user_id, session_id, conversation_id = (
         _canonical(value) for value in (user_id, session_id, conversation_id)
