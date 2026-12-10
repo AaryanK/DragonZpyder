@@ -1618,3 +1618,19 @@ test("Unconfirmed revision does not resubmit and can be reconciled from library 
   await expect(outcome).toHaveCount(0);
   expect(posts).toBe(1);
 });
+
+
+test("Account settings loads MCP providers using the confirmed shared session",async({page})=>{
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"account-mcp-test",display_name:"Fixture account",email:"fixture@example.test"}}));
+  await page.route("**/dz/recovery/status",r=>r.fulfill({json:{enabled:false}}));
+  let providerReads=0;
+  await page.route("**/dz/internal/mcp/providers",r=>{providerReads++;return r.fulfill({json:{providers:[{provider_id:"github",description:"GitHub repositories",requested_scopes:[]}]}});});
+  await page.route("**/dz/internal/mcp/connections",r=>r.fulfill({json:{connections:[]}}));
+  await page.route("**/dz/internal/mcp/actions",r=>r.fulfill({json:{enabled:false,actions:[]}}));
+  await page.goto("/account");
+  await page.getByRole("button",{name:/Manage connections/}).click();
+  const panel=page.getByRole("dialog",{name:"DragonZpyder MCP connections"});
+  await expect(panel.getByText("github",{exact:true})).toBeVisible();
+  await expect(panel.getByRole("button",{name:"Connect",exact:true})).toBeEnabled();
+  await expect.poll(()=>providerReads).toBeGreaterThan(0);
+});
