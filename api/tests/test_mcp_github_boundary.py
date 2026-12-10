@@ -200,6 +200,8 @@ def test_real_authlib_through_reviewed_transport_all_token_phases(monkeypatch, m
     """Regression: exercise the production transport, not a native mock transport."""
     from authlib.integrations.httpx_client import AsyncOAuth2Client
     from urllib.parse import parse_qs
+    from secrets import token_urlsafe
+    credential = token_urlsafe(32)
 
     monkeypatch.setenv("DRAGONZPYDER_MCP_NAMESPACE_ENABLED", "1")
     calls = []
@@ -215,7 +217,7 @@ def test_real_authlib_through_reviewed_transport_all_token_phases(monkeypatch, m
 
     async def exercise():
         async with AsyncOAuth2Client(
-            client_id="test-client", client_secret="synthetic-secret",
+            client_id="test-client", client_secret=credential,
             token_endpoint_auth_method=method,
             redirect_uri="https://example.com/callback", trust_env=False,
             follow_redirects=False,
@@ -232,15 +234,16 @@ def test_real_authlib_through_reviewed_transport_all_token_phases(monkeypatch, m
                 token="synthetic-refresh-token", token_type_hint="refresh_token")
     asyncio.run(exercise())
     assert len(calls) == 3
-    for op in calls:
+    for index, op in enumerate(calls):
         assert op["op"] == "oauth" and op["method"] == "POST"
         assert op["policy"]["issuer"] == "https://github.com/login/oauth"
         assert op["url"].startswith("https://github.com/login/oauth/")
         fields = parse_qs(base64.b64decode(op["body"]).decode())
         headers = dict(op["headers"])
-        if method == "client_secret_post":
-            assert fields["client_secret"] == ["synthetic-secret"]
+        if method == "client_secret_post" and index < 2:
+            assert fields["client_secret"] == [credential]
         else:
+            # Authlib uses a separate revocation auth default (Basic).
             assert headers.get("authorization", "").startswith("Basic ")
             assert "client_secret" not in fields
     assert parse_qs(base64.b64decode(calls[0]["body"]).decode())["code"] == ["synthetic-code"]
