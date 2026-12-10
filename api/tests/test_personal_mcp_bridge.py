@@ -106,84 +106,39 @@ def test_inference_failure_classification_only_trusts_sdk_exception_types():
     assert inference_failure_code(wrapper) == "INFERENCE_LIMIT_REACHED"
 
 
-def test_scheduled_direct_mcp_read_requires_real_successful_invocation():
-    import asyncio
-    from pydantic import BaseModel
-    from agent_platform.personal_bridge import (
-        invoke_scheduled_read, scheduled_read_tool_alias,
-    )
-
-    class EmptyArgs(BaseModel):
-        pass
-
-    class VerifiedRead:
-        name = "operly_workflow_list"
-        calls = 0
-
-        def get_input_schema(self):
-            return EmptyArgs
-
-        async def ainvoke(self, args):
-            assert args == {}
-            self.calls += 1
-            return {"workflows": [], "count": 0}
-
-    tool = VerifiedRead()
-    name, result = asyncio.run(invoke_scheduled_read([tool], "workflow.list"))
-    assert name == "operly_workflow_list"
-    assert tool.calls == 1
-    assert "workflows" in result
-    assert scheduled_read_tool_alias("workflow.list") == name
-
-
-def test_scheduled_direct_mcp_read_refuses_wrong_scope_and_required_args():
-    import asyncio
-    import pytest
-    from pydantic import BaseModel
-    from agent_platform.personal_bridge import invoke_scheduled_read
-
-    class NeededArgs(BaseModel):
-        workspace_id: str
-
-    class NeedsWorkspace:
-        name = "operly_workflow_list"
-
-        def get_input_schema(self):
-            return NeededArgs
-
-        async def ainvoke(self, args):
-            raise AssertionError("Must not invent missing required arguments")
-
-    tool = NeedsWorkspace()
-    with pytest.raises(ValueError, match="permitted read"):
-        asyncio.run(invoke_scheduled_read([tool], "workflow.delete"))
-    with pytest.raises(ValueError, match="requires unavailable"):
-        asyncio.run(invoke_scheduled_read([tool], "workflow.list"))
-    with pytest.raises(ValueError, match="not discovered"):
-        asyncio.run(invoke_scheduled_read([], "workflow.list"))
-
-
-def test_scheduled_direct_mcp_read_rejects_tool_error_receipt():
-    import asyncio
-    from types import SimpleNamespace
-    import pytest
-    from pydantic import BaseModel
-    from agent_platform.personal_bridge import invoke_scheduled_read
-
-    class EmptyArgs(BaseModel):
-        pass
-
-    class FailingRead:
-        name = "operly_tasks_list"
-
-        def get_input_schema(self):
-            return EmptyArgs
-
-        async def ainvoke(self, args):
-            return SimpleNamespace(status="error")
-
-    with pytest.raises(RuntimeError, match="returned an error"):
-        asyncio.run(invoke_scheduled_read([FailingRead()], "tasks.list"))
+def test_retired_signed_wakes_reject_before_any_execution(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from unittest.mock import AsyncMock
+    from agent_platform.personal_bridge import router
+    for key, value in _env().items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setenv("DRAGONZPYDER_PERSONAL_MCP_SCHEDULED_ENABLED", "1")
+    app = FastAPI()
+    app.include_router(router)
+    client = TestClient(app)
+    body = {"scope_kind": "personal", "user_id": "11111111-1111-4111-8111-111111111111",
+            "session_id": "22222222-2222-4222-8222-222222222222",
+            "conversation_id": "33333333-3333-4333-8333-333333333333",
+            "prompt": "graph_status f061c8cf-94e9-4068-a7ba-29fed23be49f",
+            "mcp_access_token": "x" * 48, "approved_tool_names": ["workflow.list"]}
+    headers = {"Authorization": "Bearer " + "a" * 48,
+               "X-Operly-Agent-Service": "b" * 48}
+    path = "/internal/agents/operly/personal/run"
+    with patch("agent_platform.personal_bridge.direct_graph_status", new_callable=AsyncMock) as lookup:
+        for fields in ({"scheduled_wake": True},
+                       {"scheduled_wake": True, "scheduled_tool_name": "workflow.list"},
+                       {"scheduled_tool_name": "workflow.list"},
+                       {"scheduled_tool_name": "workflow.delete"}):
+            assert client.post(path, json={**body, **fields}).status_code == 401
+            response = client.post(path, json={**body, **fields}, headers=headers)
+            assert response.status_code == 410
+            assert response.json()["detail"]["code"] == "LEGACY_PERSONAL_WAKE_RETIRED"
+        lookup.assert_not_awaited()
+        lookup.return_value = None
+        assert client.post(path, json={**body, "scheduled_wake": False,
+                           "scheduled_tool_name": None}, headers=headers).status_code == 503
+        lookup.assert_awaited_once()
 
 
 def test_exact_graph_status_is_explicit_and_read_only():
