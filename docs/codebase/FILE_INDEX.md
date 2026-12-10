@@ -3,6 +3,7 @@
 | Added path | Responsibility | Evidence |
 | --- | --- | --- |
 | [`MCP_EGRESS_QUALIFICATION.md`](../../api/agent_platform/MCP_EGRESS_QUALIFICATION.md) | External MCP network boundary design and independent staging acceptance criteria. | Design only |
+| [`mcp_egress_authenticated_ci.py`](../../api/tests/mcp_egress_authenticated_ci.py) | Real GitHub metadata and catalog read using ephemeral CI token through restricted namespace. | CI pending; not user OAuth |
 | [`mcp_egress_ci_fixture.py`](../../api/tests/mcp_egress_ci_fixture.py) | Disposable CI canaries and pinned allowlisted HTTPS relay; not production proxy. | CI pending |
 | [`mcp_egress_linux_canary.sh`](../../api/tests/mcp_egress_linux_canary.sh) | Linux namespace direct IPv4/IPv6 deny counters and public GitHub TLS checks. | CI pending |
 | [`mcp_egress_probe.py`](../../api/agent_platform/mcp_egress_probe.py) | Operator-only controlled TCP canary probe; never certifies firewall enforcement. | Offline tests |
