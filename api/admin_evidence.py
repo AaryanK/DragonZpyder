@@ -923,6 +923,10 @@ WITH receipts AS (
     UNION ALL
     SELECT report->'execution_telemetry',created_at FROM dz_native_workflow_phases
     WHERE created_at>=now()-interval '30 days'
+    UNION ALL
+    SELECT failure_evidence->'execution_telemetry',updated_at FROM dz_native_workflows
+    WHERE updated_at>=now()-interval '30 days' AND state IN ('blocked','uncertain','cancelled')
+    AND failure_evidence->>'phase'=next_sequence::text
 ), events AS (
     SELECT at,e.event FROM receipts r CROSS JOIN LATERAL jsonb_array_elements(
         CASE WHEN jsonb_typeof(r.t->'boundary_events')='array' THEN r.t->'boundary_events'
