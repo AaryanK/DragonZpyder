@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-12-09 — Correct Web boundary CI target
+
+- `.github/workflows/web.yml`: Verify Operly origin in canonical security module and its import by FastAPI; retain the browser inference prohibition and deleted server assertion.
+
 ## 2026-12-09 — Restore Mesh image mock request assertion
 
 - `web/tests/test_mesh_image_generation.py`: Decode HTTPX request content with json.loads; Request has no json() method. Preserve the exact outbound payload assertion.
