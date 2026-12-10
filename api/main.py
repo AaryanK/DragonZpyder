@@ -132,7 +132,6 @@ async def lifespan(app: FastAPI):
                 # the real transport, not just process namespace creation.
                 from agent_platform.mcp_connections import reviewed_providers, discover_oauth
                 from agent_platform.mcp_network_boundary import ReviewedOAuthTransport
-                import httpx
                 provider = reviewed_providers().get('github')
                 if provider is not None:
                     async with asyncio.timeout(25):
