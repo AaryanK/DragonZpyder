@@ -766,6 +766,7 @@ async def prepare_execution_progress():
     # Scheduling metadata is independent of replay readiness. Never bootstrap
     # a missing scheduler table or modify its authority/dispatch state.
     for statement in (
+        "ALTER TABLE IF EXISTS dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS client_received_at timestamptz",
         "ALTER TABLE IF EXISTS dz_native_workflows ADD COLUMN IF NOT EXISTS scheduled_wake_at timestamptz",
         "ALTER TABLE IF EXISTS dz_native_workflows ADD COLUMN IF NOT EXISTS failure_report jsonb",
         "ALTER TABLE IF EXISTS dz_native_workflows ADD COLUMN IF NOT EXISTS failure_evidence jsonb",
@@ -932,6 +933,27 @@ async def request_telemetry(request_id: UUID, request: Request):
     if evidence is None:
         raise HTTPException(503,"Usage ledger unavailable")
     return evidence
+
+
+@router.post("/requests/{request_id}/delivery-receipt")
+async def acknowledge_delivery(request_id: UUID, request: Request):
+    # Authenticated, CSRF-protected, first receipt only. A client observation
+    # is not proof that a human read the answer or that its task succeeded.
+    user = await _owner(request, changing=True)
+    if os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") != "1":
+        raise HTTPException(503, "Request ledger is not enabled")
+    try:
+        async with asyncio.timeout(3):
+            async with _conversation_db() as db:
+                received = await db.fetchval("""UPDATE dz_first_party_chat_requests
+                    SET client_received_at=coalesce(client_received_at,now())
+                    WHERE owner_id=$1 AND request_id=$2 AND status='completed'
+                    RETURNING client_received_at""",user,request_id)
+    except Exception:
+        raise HTTPException(503,"Delivery receipt unavailable") from None
+    if received is None:
+        raise HTTPException(404,"Completed request not found")
+    return {"recorded":True}
 
 
 @router.post("/requests/{request_id}/cancel")
