@@ -902,6 +902,47 @@ async def origin_integrity(application_db,usage_db):
     except Exception:
         return unavailable
 
+# Monthly longitudinal evidence for pseudonymous selected connections. This
+# samples retained bounded receipts, including uncertainty and failure.
+MCP_CONNECTION_HISTORY = """
+WITH receipts AS (
+    SELECT response->'execution_telemetry' AS t,updated_at AS at
+    FROM dz_first_party_chat_requests WHERE status='completed'
+    AND updated_at>=now()-interval '30 days'
+    UNION ALL
+    SELECT failure_evidence->'execution_telemetry',updated_at
+    FROM dz_first_party_chat_requests WHERE status='uncertain'
+    AND updated_at>=now()-interval '30 days'
+    UNION ALL
+    SELECT report->'execution_telemetry',created_at FROM dz_native_workflow_phases
+    WHERE created_at>=now()-interval '30 days'
+), events AS (
+    SELECT at,e.event FROM receipts r CROSS JOIN LATERAL jsonb_array_elements(
+        CASE WHEN jsonb_typeof(r.t->'boundary_events')='array' THEN r.t->'boundary_events'
+             ELSE '[]'::jsonb END) AS e(event)
+    WHERE e.event->>'stage' IN ('mcp_describe','mcp_invoke')
+    AND e.event->>'connection_key' ~ '^[0-9a-f]{64}$'
+    AND e.event->>'outcome' IN ('returned','failed','denied','cancelled','unknown','unconfirmed')
+), timings AS (
+    SELECT at,event->>'connection_key' AS connection_key,event->>'stage' AS stage,
+           event->>'outcome' AS outcome,
+           CASE WHEN event->>'duration_ms' ~ '^[0-9]{1,10}([.][0-9]{1,3})?$'
+                THEN (event->>'duration_ms')::double precision END AS duration_ms
+    FROM events
+)
+SELECT left(connection_key,20) AS connection_reference,stage,
+       count(*) AS observed_operations,
+       count(*) FILTER (WHERE outcome='returned') AS returned,
+       count(*) FILTER (WHERE outcome='failed') AS failed,
+       count(*) FILTER (WHERE outcome='denied') AS denied,
+       count(*) FILTER (WHERE outcome NOT IN ('returned','failed','denied')) AS other_outcomes,
+       count(duration_ms) AS timed_operations,
+       round(percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms))::bigint AS p95_ms,
+       min(at) AS first_seen,max(at) AS last_seen
+FROM timings GROUP BY connection_key,stage
+ORDER BY observed_operations DESC,connection_reference,stage LIMIT 101
+"""
+
 
 def _safe(rows, limit):
     def value(v):
@@ -1025,6 +1066,8 @@ async def evidence(ledger, view, request_id=None):
         summary, coverage = await asyncio.gather(_read(_conversation_db, TOOL_SUMMARY),
                                                   _read(_conversation_db, TOOL_COVERAGE, limit=1))
         result["sources"] = {"tool_summary": summary, "snapshot_coverage": coverage}
+        result["sources"]["managed_mcp_connection_history"]=await _read(_conversation_db,MCP_CONNECTION_HISTORY)
+
         result["note"] = ("Sample: latest 1000 persisted chat requests in 30 days; bounded root streaming "
                           "snapshots only. Missing or evicted events are not zero. Returned is not "
                           "verified success. Durations are observed between stream events, not precise "
