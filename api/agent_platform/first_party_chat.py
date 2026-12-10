@@ -773,6 +773,14 @@ async def prepare_execution_progress():
         "ALTER TABLE IF EXISTS dz_native_workflows ADD COLUMN IF NOT EXISTS failure_evidence jsonb",
         "ALTER TABLE IF EXISTS dz_personal_mcp_goals ADD COLUMN IF NOT EXISTS scheduled_wakes_at jsonb",
         "ALTER TABLE IF EXISTS dz_agent_artifacts ADD COLUMN IF NOT EXISTS editor_source bytea, ADD COLUMN IF NOT EXISTS parent_artifact_id uuid",
+        """CREATE TABLE IF NOT EXISTS dz_client_daily_activity (
+    owner_id text NOT NULL,
+    day date NOT NULL,
+    surface text NOT NULL CHECK(surface IN ('browser','android')),
+    event text NOT NULL CHECK(event IN ('conversation_opened','client_error','request_unconfirmed','response_applied')),
+    event_count integer NOT NULL CHECK(event_count BETWEEN 1 AND 1000),
+    PRIMARY KEY(owner_id,day,surface,event)
+)""",
         """CREATE TABLE IF NOT EXISTS dz_browser_push_subscriptions (
             owner_id text NOT NULL, endpoint_hash text PRIMARY KEY, encrypted_subscription bytea NOT NULL,
             created_at timestamptz NOT NULL DEFAULT now(), last_seen_at timestamptz NOT NULL DEFAULT now())""",
@@ -934,6 +942,30 @@ async def request_telemetry(request_id: UUID, request: Request):
     if evidence is None:
         raise HTTPException(503,"Usage ledger unavailable")
     return evidence
+
+
+class ClientActivityInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    surface: Literal["browser","android"]
+    event: Literal["conversation_opened","client_error","request_unconfirmed","response_applied"]
+
+
+@router.post("/client-activity")
+async def client_activity(payload:ClientActivityInput,request:Request):
+    user=await _owner(request,changing=True)
+    # Fixed categories and per-owner daily cap; no URL, content, device
+    # fingerprint, error string, stack trace or conversation identity.
+    try:
+        async with asyncio.timeout(2):
+            async with _conversation_db() as db:
+                await db.execute("""INSERT INTO dz_client_daily_activity(owner_id,day,surface,event,event_count)
+                    VALUES($1,(now() AT TIME ZONE 'UTC')::date,$2,$3,1)
+                    ON CONFLICT(owner_id,day,surface,event) DO UPDATE
+                    SET event_count=dz_client_daily_activity.event_count+1
+                    WHERE dz_client_daily_activity.event_count<1000""",user,payload.surface,payload.event)
+    except Exception:
+        raise HTTPException(503,"Client activity unavailable") from None
+    return {"accepted":True}
 
 
 class DeliveryMetrics(BaseModel):
