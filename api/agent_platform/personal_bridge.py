@@ -74,27 +74,6 @@ def personal_thread(user_id: str, conversation_id: str) -> str:
     ).hexdigest()
 
 
-def checkpoint_advanced_for_prompt(before: object, after: object, prompt: str) -> bool:
-    """Only a NEW persisted user turn can be represented as a paused run.
-
-    An old successful conversation checkpoint is not evidence that a failed
-    request was saved. Fail closed on missing/compacted/ambiguous history.
-    """
-    old = getattr(before, "values", None)
-    new = getattr(after, "values", None)
-    old_messages = old.get("messages") if isinstance(old, dict) else None
-    new_messages = new.get("messages") if isinstance(new, dict) else None
-    if not isinstance(old_messages, list) or not isinstance(new_messages, list):
-        return False
-    if len(new_messages) <= len(old_messages):
-        return False
-    return any(
-        getattr(message, "type", None) == "human"
-        and getattr(message, "content", None) == prompt
-        for message in new_messages[len(old_messages):]
-    )
-
-
 SCHEDULED_READ_TOOLS = frozenset({
     "workflow.list", "tasks.list", "system.runtime.status",
 })
