@@ -966,8 +966,8 @@ def test_live_catalog_discovers_new_tools_and_routes_only_exact_discovered_actio
         monkeypatch.setattr(mcp_host,"advertised_tool_catalog",remote)
         monkeypatch.setattr(managed,"_ADVERTISED_CACHE",__import__("collections").OrderedDict())
         live=set()
-        directory=managed.app_directory_tools(manager=service,owner="owner-one",selected_account_ids=[],
-            authorize=authorize,live_actions=live)[0]
+        directory,inventory=managed.app_directory_tools(manager=service,owner="owner-one",selected_account_ids=[],
+            authorize=authorize,live_actions=live)
         bound=await managed.managed_catalog_tools(manager=service,owner="owner-one",selected_account_ids=[],
             automatic_account_ids=(alias,),authorize=authorize,live_actions=live)
         by_name={t.name:t for t in bound}
@@ -984,4 +984,17 @@ def test_live_catalog_discovers_new_tools_and_routes_only_exact_discovered_actio
         assert prepare.call_args.kwargs["dynamic"] is True
         await by_name["prepare_mcp_action"].ainvoke({"provider_id":alias,"tool_name":"unseen_tool","arguments":{}})
         assert prepare.await_count==1
+        # The complete inventory must not be truncated to the search page size.
+        managed._ADVERTISED_CACHE.clear()
+        names=["lookup"]+[f"new_tool_{i:02d}" for i in range(47)]
+        remote.return_value=[{"name":name,"description":"Synthetic"} for name in names]
+        result=await inventory.ainvoke({"service":"archive"})
+        assert result["complete"] is True and result["total"]==48
+        assert result["reviewed_reads"]==["lookup"]
+        assert result["requires_confirmation"]==sorted(names[1:])
+        assert len(live)==47 and remote.await_count==2
+        await service.set_automatic_chat("owner-one",alias,False)
+        result=await inventory.ainvoke({"service":"archive"})
+        assert result["status"]=="enable_chat_access" and result["complete"] is False
+        assert remote.await_count==2
     asyncio.run(run())

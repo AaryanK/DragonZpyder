@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-10 — Complete connected provider inventory in one tool call
+
+- `api/agent_platform/mcp_managed_catalog.py`: add a single foreground inventory tool using the existing authenticated, cached live catalog. Return exact tool names, total, explicit completion, risk routing, or explicit configured-only fallback; no agent-driven pagination for a named provider inventory.
+- `api/agent_platform/harness.py`: instruct the model to use the complete inventory once and stop, rather than loop over search pages.
+- `api/tests/test_mcp_connections.py`: validate 48 advertised tools (beyond the search limit), dynamic action routing, and current account consent.
+
+No execution host change or permissions expansion. Advertised inventory is not proof of successful invocation.
+
+
 ## 2026-12-10 — Private Python runner catalog dispatch correction
 
 - `api/agent_platform/mcp_network_boundary.py`: admit the metadata-only catalog operation in the actual Python runner entrypoint; the Node route and signed API transport already supported it. Production showed a child exit before namespace launch.
