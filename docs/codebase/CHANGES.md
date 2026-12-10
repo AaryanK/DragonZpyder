@@ -7,10 +7,16 @@
 - `docs/universal-harness-v4.md`: Record the residual compatibility and transport audit, distinguish active conditional paths from teardown/diagnostic helpers, and list cutover gates without claiming production qualification.
 
 
-- `api/agent_platform/persistent_graph.py`, `api/agent_platform/personal_goal_tools.py`, `api/agent_platform/personal_bridge.py`: Remove inert history-only mode switches and their callers; historical status/cancellation are the only available tools regardless of stale scheduler configuration. Preserve signed account validation, historical record ownership and existing gates.
-- `api/tests/test_persistent_graph.py`, `api/tests/test_personal_goal_tools.py`, `api/tests/test_personal_mcp_bridge.py`: Assert historical-only tool exports and signed scope without the unused factory mode; retain stale scheduler flag regression coverage.
-- `api/main.py`, `web/main.py`: Stop advertising retired Personal MCP scheduler, goal controller and native realtime voice flags as live configuration. Canonical voice, historical graph access and diagnostic monitor gates are unchanged. Existing Railway variable values are not modified.
-- `api/tests/test_usage_audit.py`, `web/tests/test_native_first_party_proxy.py`: Verify retired flags do not appear in reviewed configuration inventories, even if set in the environment.
+- `api/agent_platform/persistent_graph.py`: Remove inert history-only factory mode; retain scoped historical status, cancellation and existing authorization.
+- `api/agent_platform/personal_goal_tools.py`: Remove inert history-only mode; preserve historical goal status/cancellation and signed account validation.
+- `api/agent_platform/personal_bridge.py`: Remove obsolete history-only factory arguments from signed Personal callers; preserve account scoping and historical access.
+- `api/tests/test_persistent_graph.py`: Verify historical graph tools never expose scheduling even when stale scheduler flags are set.
+- `api/tests/test_personal_goal_tools.py`: Verify historical goal status and cancellation are the only exports.
+- `api/tests/test_personal_mcp_bridge.py`: Update signed Personal factory call assertions without weakening scoped authorization.
+- `api/main.py`: Remove retired Personal scheduler/controller and native realtime voice flags from reviewed runtime configuration; preserve live gates.
+- `web/main.py`: Remove retired scheduler/controller and native realtime voice flags from reviewed Web configuration; no Railway variable changes.
+- `api/tests/test_usage_audit.py`: Verify obsolete flags are not advertised even when present in the environment.
+- `web/tests/test_native_first_party_proxy.py`: Verify the Web configuration inventory excludes retired flags.
 - `api/agent_platform/monitor.py`: Correct outdated scheduler documentation to reflect retained deterministic operator diagnostics; remove unused timedelta import. No monitor behavior or stored records change.
 
 ## 2026-12-10 — Native execution presentation convergence
