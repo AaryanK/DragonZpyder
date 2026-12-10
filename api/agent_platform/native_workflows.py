@@ -1131,6 +1131,8 @@ async def execute_phase(goal_id,app_state):
         from .inference_telemetry import origin_context
         origin_token=None
         run_telemetry=None
+        journal=None
+        journal_outcome="scope_ended_unconfirmed"
         recovering=False
         try:
             row=await db.fetchrow("SELECT * FROM dz_native_workflows WHERE goal_id=$1",goal_id)
@@ -1148,6 +1150,7 @@ async def execute_phase(goal_id,app_state):
                         WHERE goal_id=$1 AND owner_id=$2 AND state IN ('active','inflight') AND NOT cancel_requested)""",goal_id,owner)
                 if not allowed:raise PermissionError("Workflow cancelled or blocked")
             async def stop(reason,state="blocked",*,step_id=None,tool_name=None):
+                nonlocal journal_outcome
                 from .hatchet_library_events import ready as event_ready,publish
                 if event_ready() and state in ("blocked","uncertain"):
                     async with db.transaction():
@@ -1159,6 +1162,7 @@ async def execute_phase(goal_id,app_state):
                     updated=await db.fetchval("""UPDATE dz_native_workflows SET state=$2,blocked_reason=$3,
                         updated_at=now() WHERE goal_id=$1 AND state IN ('active','inflight') RETURNING goal_id""",goal_id,state,reason)
                 if updated and state in ("blocked","uncertain","cancelled"):
+                    journal_outcome="phase_stopped"
                     await _save_phase_failure_evidence(db,goal_id=goal_id,owner=owner,
                         sequence=row["next_sequence"],state=state,
                         collector=run_telemetry,recovering=recovering)
@@ -1368,6 +1372,11 @@ async def execute_phase(goal_id,app_state):
                             WHERE goal_id=$1 AND state='active' AND next_sequence=$2 AND NOT cancel_requested
                             RETURNING goal_id""",goal_id,seq)
                         if claimed!=goal_id:return await stop("phase_claim_lost")
+                    from .execution_journal import begin as begin_journal
+                    journal=await begin_journal(_conversation_db,owner=owner,request_id=plan.request_id,
+                                                goal_id=goal_id,phase=seq)
+                    if journal is not None:
+                        journal.collector=run_telemetry
                     await authorize()
                     selected=list(dict.fromkeys(attachments))
                     if len(selected)>5:
@@ -1489,6 +1498,7 @@ async def execute_phase(goal_id,app_state):
                     if terminal=="completed":
                         from .hatchet_library_events import publish
                         await publish(db,owner=owner,event_type="workflow.completed",subject=goal_id,data={})
+                journal_outcome="phase_committed"
                 return {"goal_id":str(goal_id),"state":terminal,"completed_phases":seq+1,
                         "acceptance_verified":terminal=="completed" and acceptance_verified
                             and all(as_json(item["report"]).get("acceptance_verified") is True for item in prior),
@@ -1524,8 +1534,12 @@ async def execute_phase(goal_id,app_state):
                     return await stop("inference_provider_unavailable","uncertain")
                 return await stop("phase_outcome_unconfirmed","uncertain")
         finally:
-            if origin_token is not None:
-                origin_context.reset(origin_token)
+            try:
+                if journal is not None:
+                    await journal.close(journal_outcome)
+            finally:
+                if origin_token is not None:
+                    origin_context.reset(origin_token)
             if run:
                 await run.close()
             await db.execute("SELECT pg_advisory_unlock(hashtextextended($1,0))",key)
