@@ -1678,3 +1678,39 @@ test("routine appearance execution stays behind one receipt disclosure after the
   await expect(disclosure.getByText("appearance_update",{exact:true}).first()).toBeVisible();
   await expect(disclosure.getByText(/overall objective has not been independently verified/)).toBeVisible();
 });
+
+
+test("explicit Github selection survives account to chat navigation and stays owner-scoped", async ({page})=>{
+  const owner="00000000-0000-4000-8000-000000000091";
+  const alias="c"+"a".repeat(30), sent=[];
+  let currentOwner=owner;
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:currentOwner,display_name:"Test"}}));
+  await page.route("**/dz/recovery/status",r=>r.fulfill({json:{}}));
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,agent_stream_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,account_id:currentOwner,native_chat_enabled:true}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/internal/mcp/providers",r=>r.fulfill({json:{providers:[{provider_id:"github",description:"GitHub repositories",requested_scopes:[]}]}}));
+  await page.route("**/dz/internal/mcp/connections",r=>r.fulfill({json:{connections:currentOwner===owner?[{connection_id:alias,provider_id:"github",status:"active",label:"GitHub",scopes:[]}]:[]}}));
+  await page.route("**/dz/internal/mcp/actions",r=>r.fulfill({json:{enabled:false,actions:[]}}));
+  await page.route("**/dz/v2/personal/chat/stream",r=>{
+    sent.push(r.request().postDataJSON());
+    return r.fulfill({contentType:"text/event-stream",body:"data: "+JSON.stringify({type:"done",response:{dispatch:"dragonzpyder_first_party",conversation_id:"00000000-0000-4000-8000-000000000092",status:"completed",message:"Read result",execution_receipts:{status:"completed",tool_names:[],failed_tool_count:0}}})+"\n\n"});
+  });
+  await page.goto("/account");
+  await page.getByRole("button",{name:/Manage connections/}).click();
+  const panel=page.getByRole("dialog",{name:"DragonZpyder MCP connections"});
+  await panel.getByRole("checkbox").check();
+  await page.goto("/app");
+  await expect(page.getByRole("button",{name:/Apps enabled for chat:/})).toBeVisible();
+  await page.locator("#message-input").fill("Read the GitHub README");
+  await page.locator("#composer").evaluate(form=>form.requestSubmit());
+  await expect.poll(()=>sent.length).toBe(1);
+  expect(sent[0].mcp_connection_ids).toEqual([alias]);
+  await page.reload();
+  await expect(page.getByRole("button",{name:/Apps enabled for chat:/})).toBeVisible();
+  currentOwner="00000000-0000-4000-8000-000000000093";
+  await page.reload();
+  await expect(page.getByRole("button",{name:/Apps enabled for chat:/})).toHaveCount(0);
+});
