@@ -734,6 +734,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(answer.has("error_code")&&!answer.optString("error_code").isEmpty())setStatus(answer.optString("error_code"));
         },true);
     }
+    private void observeClient(String event,String requestId){
+        final String binding=api.pendingRequestBinding();
+        if(binding.isEmpty()||isDestroyed())return;
+        try{worker.execute(()->api.observeClient(binding,event,requestId));}
+        catch(java.util.concurrent.RejectedExecutionException ignored){}
+    }
     private void handleAgentOutcome(AgentRequestViewModel.Outcome outcome){
         if(outcome==null||activeRequestId.isEmpty()||!activeRequestId.equals(outcome.id)||isDestroyed())return;
         busy=outcome.running;if(chatUi!=null){chatUi.setBusy(busy);chatUi.setStreaming(outcome.running&&outcome.streaming&&!outcome.phase.isEmpty());chatUi.setPartialReply(outcome.running?outcome.partial:"");chatUi.setExecutionActivity(outcome.running?outcome.activity:"");}
@@ -743,6 +749,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(outcome.failure instanceof DragonApi.ApiError&&((DragonApi.ApiError)outcome.failure).status==401){api.clear();clearAccountView();loginScreen("Session expired. Sign in again.");return;}
             pendingPrompt="";if(restorePending)applyRestoredDraft();
             append("system","Request outcome is unconfirmed. Use Check request status before sending another agent action.");
+            observeClient("request_unconfirmed",null);
             setStatus("Request status unconfirmed");return;
         }
         JSONObject answer=outcome.response;
@@ -753,6 +760,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         String completedConversation=answer.optString("conversation_id");
         if(restorePending){interruptedRequest=false;open(completedConversation);return;}
         conversation=completedConversation;lastAnswer=answer.optString("message");append("assistant",lastAnswer);appendGeneratedFiles(answer);appendExecutionReceipt(answer);setStatus("Personal agent");
+        observeClient("response_applied",outcome.id);
     }
     private void appendExecutionReceipt(JSONObject answer){
         JSONObject receipt=answer.optJSONObject("execution_receipts");
@@ -856,6 +864,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void open(String id){
         if(busy||id.isEmpty())return;
+        observeClient("conversation_opened",null);
         submit("Loading chat…",()->api.call("/api/personal-agent/conversations/"+DragonApi.segment(id)+"/messages",null),r->{
             meshMode=false;model="";modelAcceptsImages=false;attachment=null;attachmentName="";conversation=id;transcript.clear();if(chatUi!=null){chatUi.clearMessages();chatUi.setModeLabel("Agent");chatUi.setAttachmentLabel("");chatUi.setDraft("");}JSONArray rows=r instanceof JSONObject?((JSONObject)r).getJSONArray("messages"):(JSONArray)r;
             for(int i=0;i<rows.length();i++){JSONObject item=rows.optJSONObject(i);if(item!=null&&Arrays.asList("user","assistant").contains(item.optString("role"))&&!item.optString("content").trim().isEmpty())append(item.optString("role"),item.optString("content"));}
