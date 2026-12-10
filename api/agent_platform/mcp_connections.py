@@ -191,9 +191,9 @@ class ReviewedProvider:
                    client_id, secret_env, auth_method, metadata_url, description, sdk_mode,*primitives,tuple(sorted(action_policy)),frozenset(interactive))
 
 
-def _oauth_transport_kwargs():
-    from .mcp_github_boundary import enabled, GitHubOAuthTransport
-    return {"transport": GitHubOAuthTransport()} if enabled() else {}
+def _oauth_transport_kwargs(provider):
+    from .mcp_network_boundary import enabled, ReviewedOAuthTransport
+    return {"transport": ReviewedOAuthTransport(provider)} if enabled() else {}
 
 
 def reviewed_providers() -> dict[str, ReviewedProvider]:
@@ -226,13 +226,6 @@ def reviewed_providers() -> dict[str, ReviewedProvider]:
             "description": "Read GitHub repository files and issues using your authorized GitHub App account",
         })
     providers = [ReviewedProvider.parse(row) for row in rows]
-    from .mcp_github_boundary import enabled, GITHUB_URL, READS
-    if enabled() and any(p.provider_id != "github" or p.mcp_url != GITHUB_URL
-                         or p.issuer != "https://github.com/login/oauth"
-                         or not p.readonly_tools <= READS or p.scheduled_tools
-                         or p.approval_tools or p.resource_uris or p.prompt_names
-                         or p.sdk_mode != "legacy_adapter" for p in providers):
-        raise ConnectionDenied("Only reviewed GitHub reads are supported by the namespace pilot")
     if len({p.provider_id for p in providers}) != len(providers):
         raise ConnectionDenied("Duplicate reviewed provider")
     return {p.provider_id: p for p in providers}
@@ -246,13 +239,13 @@ def require_gate() -> None:
             and os.getenv("DRAGONZPYDER_MCP_USER_CONNECTIONS_PRODUCTION_APPROVED") != "1"):
         raise ConnectionDenied("Third-party MCP production rollout is forbidden")
     if os.getenv("RAILWAY_ENVIRONMENT_NAME", "").lower() == "production":
-        from .mcp_github_boundary import enabled
+        from .mcp_network_boundary import enabled
         if not enabled():
-            raise ConnectionDenied("Production requires the qualified GitHub namespace boundary")
+            raise ConnectionDenied("Production requires the qualified MCP namespace boundary")
         if any(os.getenv(flag)=="1" for flag in (
             "DRAGONZPYDER_MCP_EXPERIMENTAL_ENABLED", "DRAGONZPYDER_MCP_PERSONAL_PUBLIC_CATALOG_ENABLED",
-            "DRAGONZPYDER_MCP_SDK_AUTO_ENABLED", "DRAGONZPYDER_MCP_APPROVED_ACTIONS_ENABLED",
-            "DRAGONZPYDER_OPERLY_USER_OAUTH_ENABLED")):
+            # Public/experimental catalogs are not yet migrated to the boundary.
+            "DRAGONZPYDER_MCP_PERSONAL_PUBLIC_CATALOG_ENABLED")):
             raise ConnectionDenied("Incompatible external MCP pilot flags")
 
 
@@ -378,8 +371,8 @@ class OAuthConnectionManager:
         self.cipher = cipher
         self.http = http  # injectable for offline tests
 
-    def _http(self):
-        return self.http or httpx.AsyncClient(timeout=10, trust_env=False, follow_redirects=False, **_oauth_transport_kwargs())
+    def _http(self, provider):
+        return self.http or httpx.AsyncClient(timeout=10, trust_env=False, follow_redirects=False, **_oauth_transport_kwargs(provider))
 
     async def _client_credentials(self, provider: ReviewedProvider, meta: dict, http, *, db=None) -> dict:
         if provider.registration == "pre_registered":
@@ -440,7 +433,7 @@ class OAuthConnectionManager:
         if not provider or not owner or len(session_secret) < 20 or len(label) > 80:
             raise ConnectionDenied("Invalid connection request")
         own = self.http is None
-        http = self._http()
+        http = self._http(provider)
         try:
             meta = await discover_oauth(provider, http)
             info = await self._client_credentials(provider, meta, http)
@@ -453,7 +446,7 @@ class OAuthConnectionManager:
                 redirect_uri=callback_url(), scope=" ".join(provider.requested_scopes),
                 code_challenge_method="S256", follow_redirects=False, trust_env=False,
                 timeout=10,
-                **_oauth_transport_kwargs(),
+                **_oauth_transport_kwargs(provider),
             ) as oauth:
                 url, _ = oauth.create_authorization_url(
                     meta["authorization_endpoint"], state=state, code_verifier=verifier,
@@ -571,7 +564,7 @@ class OAuthConnectionManager:
             token_endpoint_auth_method=info["token_endpoint_auth_method"],
             redirect_uri=callback_url(), follow_redirects=False, trust_env=False,
             timeout=10,
-            **_oauth_transport_kwargs(),
+            **_oauth_transport_kwargs(provider),
         ) as oauth:
             result = await oauth.fetch_token(
                 details["token_url"], code=code, code_verifier=details["verifier"],
@@ -648,7 +641,7 @@ class OAuthConnectionManager:
         # No future agent grant can use this connection even if AS is offline.
         provider = reviewed_providers().get(row["provider_id"])
         if provider:
-            http = self._http()
+            http = self._http(provider)
             own = self.http is None
             try:
                 from .mcp_github_boundary import enabled as github_namespace_enabled
@@ -678,7 +671,7 @@ class OAuthConnectionManager:
                         client_secret=info["client_secret"] or None,
                         token_endpoint_auth_method=info["token_endpoint_auth_method"],
                         follow_redirects=False, trust_env=False, timeout=10,
-                        **_oauth_transport_kwargs(),
+                        **_oauth_transport_kwargs(provider),
                     ) as oauth:
                         await oauth.revoke_token(
                             revocation, token=tokens.get("refresh_token") or tokens["access_token"],
@@ -701,7 +694,7 @@ class OAuthConnectionManager:
                 """UPDATE dz_mcp_connections SET status='expired', encrypted_tokens=NULL,
                    revision=revision+1 WHERE owner_id=$1 AND public_alias=$2""", owner, alias)
             return None
-        http = self._http()
+        http = self._http(provider)
         own = self.http is None
         try:
             meta = await discover_oauth(provider, http)
@@ -711,7 +704,7 @@ class OAuthConnectionManager:
                 client_id=info["client_id"], client_secret=info["client_secret"] or None,
                 token_endpoint_auth_method=info["token_endpoint_auth_method"],
                 follow_redirects=False, trust_env=False, timeout=10,
-                **_oauth_transport_kwargs(),
+                **_oauth_transport_kwargs(provider),
             ) as oauth:
                 updated = await oauth.refresh_token(
                     meta["token_endpoint"], refresh_token=refresh,
@@ -802,6 +795,7 @@ class OAuthConnectionManager:
             capability_ids=frozenset({capability}) if primitive_kind is None else frozenset(),
             sdk_mode=provider.sdk_mode,primitive_kind=primitive_kind,
             primitive_id=capability if primitive_kind is not None else None,
+            isolated=__import__(__package__ + ".mcp_network_boundary",fromlist=["enabled"]).enabled(),
         )
 
 
