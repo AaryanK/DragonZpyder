@@ -631,7 +631,7 @@ async function submitViaClientAdapter(message,requestId,{files=[],allowComputer=
   return await api("/api/personal-agent/chat",{method:"POST",body});
 }
 
-async function sendMessage(message, { companion = false, fromComposer = false, voiceTurn=null } = {}) {
+async function sendMessage(message, { companion = false, fromComposer = false } = {}) {
   if (state.archiveSelected) { showToast("Start a new chat to continue.", 4000); return; }
   const selectedFiles=state.firstParty&&fromComposer?[...state.agentFiles]:[];
   const automatic=state.nativeCapabilities.automatic_tools_enabled===true&&state.nativeCapabilities.request_ledger_enabled===true&&state.nativeCapabilities.agent_stream_enabled===true;
@@ -640,7 +640,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
   const allowDurable=Boolean(state.firstParty&&fromComposer&&state.consent.durable&&state.nativeCapabilities.durable_workflows_enabled===true&&(!automatic||state.nativeCapabilities.automatic_workflow_selection!==true));
   const clean = String(message || "").trim() || (selectedFiles.length?"Inspect the attached files.":"");
   if(!clean)return;
-  const allowNavigation=state.firstParty&&!companion&&!voiceTurn;
+  const allowNavigation=state.firstParty&&!companion;
   if(state.sending||state.runLimitReached||legacyBusy||(!allowNavigation&&liveRuns().length)||(!parallelAvailable()&&liveRuns().length)){
     if(companion)throw Error("Personal agent is busy");
     showToast("This conversation or the concurrent request limit is busy.");return;
@@ -684,7 +684,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
 
   try {
     let preview="";
-    const result = voiceTurn ? await api("/dz/v2/personal/voice/"+encodeURIComponent(voiceTurn.sessionId)+"/turn",{method:"POST",body:{event_id:voiceTurn.eventId,transcript:clean}}) : await submitViaClientAdapter(clean, requestId,{files:selectedFiles,allowComputer,allowMedia,allowDurable,session:requestSession,conversationId:requestConversation,onEvent:event=>{
+    const result = await submitViaClientAdapter(clean, requestId,{files:selectedFiles,allowComputer,allowMedia,allowDurable,session:requestSession,conversationId:requestConversation,onEvent:event=>{
       if(state.session!==requestSession)return;
       if(event.type==="request_identity"&&event.request_id===requestId){bindRunConversation(run,event.conversation_id);return;}
       progress.event(event);
@@ -758,29 +758,15 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
   }
 }
 window.dragonzpyderDelegatePersonalTask = (request) => sendMessage(request, { companion: true });
-window.dragonzpyderNativeVoiceStart=async(sessionId,sdp)=>{
-  if(!state.firstParty||!state.session||state.archiveSelected||state.sending||liveRuns().length||state.nativeCapabilities.voice_agent_enabled!==true)
-    throw Error("Native voice agent unavailable.");
-  return api("/dz/v2/personal/voice/start",{method:"POST",body:{
-    session_id:sessionId,sdp,agent_mode:true,
-    conversation_id:state.conversationId||null,mcp_connection_ids:[...state.selectedMcpConnections]
-  }});
-};
-window.dragonzpyderModularVoiceResult=async(data,initialId)=>{
+// Canonical voice commits its own conversation turn. Read back that turn only.
+window.dragonzpyderCanonicalVoiceResult=async(data,origin)=>{
+  if(!origin||!state.firstParty||!state.session||state.session!==origin.session||!validRequestId(data?.conversation_id))return;
   const session=state.session;
-  if(!state.firstParty||!session||!data.conversation_id)return;
+  if(origin.conversationId&&origin.conversationId!==data.conversation_id)return;
   await loadConversations();
-  if(state.session===session&&!state.sending&&!state.archiveSelected&&(state.conversationId===data.conversation_id||(!state.conversationId&&!initialId)))await openConversation(data.conversation_id);
-};
-window.dragonzpyderNativeVoiceTurn=(sessionId,eventId,transcript)=>
-  sendMessage(transcript,{companion:true,voiceTurn:{sessionId,eventId}});
-window.dragonzpyderNativeVoiceEnd=(sessionId)=>{
-  const csrf=sessionCsrf();
-  if(!csrf)return;
-  return fetch("/dz/v2/personal/voice/"+encodeURIComponent(sessionId)+"/end",{
-    method:"POST",credentials:"same-origin",keepalive:true,
-    headers:{"X-DZ-CSRF":csrf,"Content-Type":"application/json"},body:"{}"
-  }).catch(()=>{});
+  if(state.session===session&&!state.sending&&!state.archiveSelected&&(
+    state.conversationId===data.conversation_id||
+    (!origin.conversationId&&!state.conversationId&&state.selectionVersion===origin.selectionVersion)))await openConversation(data.conversation_id);
 };
 
 async function refreshApprovals() {
@@ -959,7 +945,7 @@ function syncComposerAction(){
 window.dragonzpyderComposerSync = syncComposerAction;
 // UI visibility is advisory; native API independently verifies owner, CSRF,
 // provider allowance and feature gate. Keyboard shortcuts use the same check.
-window.dragonzpyderVoiceContext = () => ({native:state.firstParty,openrouterVoice:state.nativeCapabilities.openrouter_voice_enabled===true,modularVoice:state.nativeCapabilities.modular_voice_enabled===true,agentMode:state.nativeCapabilities.voice_agent_enabled===true,conversationId:state.conversationId||null,mcpConnectionIds:[...state.selectedMcpConnections],available:Boolean(state.session)&&!state.archiveSelected&&(!state.firstParty||state.session.voiceEnabled===true)&&!state.sending&&!liveRuns().length&&!window.dragonzpyderMesh?.isBusy?.()});
+window.dragonzpyderVoiceContext = () => ({native:state.firstParty,openrouterVoice:state.nativeCapabilities.openrouter_voice_enabled===true,session:state.session,selectionVersion:state.selectionVersion,conversationId:state.conversationId||null,mcpConnectionIds:[...state.selectedMcpConnections],available:Boolean(state.session)&&!state.archiveSelected&&(!state.firstParty||(state.session.voiceEnabled===true&&state.nativeCapabilities.openrouter_voice_enabled===true&&state.session.nativeChatEnabled!==false))&&!state.sending&&!liveRuns().length&&!window.dragonzpyderMesh?.isBusy?.()});
 
 function autoSizeInput() {
   messageInput.style.height = "auto";
