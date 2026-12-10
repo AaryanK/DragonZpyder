@@ -1,5 +1,11 @@
 # Codebase change records
 
+## 2026-12-10 — Artifact workspace domain and linked revisions
+
+- `web/frontend/src/NativeFileLibrary.jsx`: Dedicated artifact library, readback and structured editing domain; show server-reported parent and direct revision relationships, navigate previewable linked files; retain immutable originals.
+- `web/frontend/src/NativeMcpCenter.jsx`, `web/frontend/src/PersonalTemplate.jsx`: Separate artifact UI ownership from connected apps; preserve existing preview exports for compatibility.
+- `web/frontend/tests/native-routing.spec.js`: Assert revision history appears after a verified structured copy; mocked browser acceptance, not live qualification.
+
 ## 2026-12-10 — Native approval inbox and contextual execution convergence
 
 - `web/frontend/src/transcript-store.js`: Extract framework-independent native transcript, retained views, stable receipts and public execution store from presentation, retaining existing bounds and conversation filters.
