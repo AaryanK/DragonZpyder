@@ -51,3 +51,5 @@ The shared action review fixture verifies explicit inline load, rejected model-i
 A controlled ReadableStream fixture verifies incomplete/complete presentation fences, provisional labels, suppression of action/receipt widgets while streaming, reset and final authoritative receipt rendering with no unsolicited approval request. No live model/provider inference is performed.
 
 Frontend contract regressions cover long CRLF GenUI messages and long provisional streams while retaining malformed widget rejection, plus origin-scoped workflow failure receipts and duplicate suppression. These are mocked browser fixtures; live acceptance and CI pending.
+
+GenUI composition fixtures assert that a widget appears between its surrounding prose, neutral placeholders replace unfinished/deferred UI JSON during streaming, the fourth valid block remains unmounted, and final-only action/evidence panels never execute during preview. CI pending; no live inference.
