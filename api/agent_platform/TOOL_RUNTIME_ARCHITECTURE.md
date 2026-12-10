@@ -79,7 +79,7 @@ connector becomes a thin provider adapter. No change to Hatchet or Operly.
 Persist a typed execution plan, including provider ID, exact capability ID,
 validated input arguments, risk class, approvals, cadence and budget. The
 scheduler reads goal ID and resumes the plan, with no hardcoded capability
-selection in personal_wake.py.
+selection in the retired Personal wake path (historical design; new durable work uses native_workflows.py).
 
 ### Phase 3 — not included in phase 1
 
