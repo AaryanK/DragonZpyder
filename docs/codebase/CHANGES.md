@@ -3,6 +3,7 @@
 ## 2026-12-10 — Reuse existing namespace execution host for MCP
 
 - `api/agent_platform/mcp_network_boundary.py`: add explicit remote execution transport through the existing private namespace host, preserving all reviewed OAuth and tool-grant validation, credential-free preflight, namespace readiness before credential handoff and no local/direct fallback. Fixed host entrypoint runs as dedicated uid/gid 10002 with cleared environment. Production API container rejected namespace creation; existing Computer VM passed namespace qualification. This is an execution substrate migration, not a new provider architecture or a new service.
+- `api/main.py`: after actual namespace readiness, verify credential-free GitHub OAuth discovery through the selected transport with a bounded deadline; log fixed success/failure only.
 - `api/agent_platform/computer.py`: add one internal signed fixed-operation dispatch, bound to private namespace host identity and nonce-verified response, without allocating a Computer session or exposing a model tool. No user workspace authority is conferred.
 - `apps/sandbox_runner/server.mjs`: expose exact signed MCP route only with namespace backend, durable nonce coordination and explicit execution-host flag; existing Computer authority and offline guest policy unchanged.
 - `apps/sandbox_runner/mcp_runner.mjs`: launch only the fixed Python module under separate uid/gid, bounded input/output/deadline, sanitized environment, cancellation and no raw output logging. One active MCP operation.
