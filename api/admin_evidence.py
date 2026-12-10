@@ -194,7 +194,11 @@ SELECT source,goal_id,phase,recorded_at,
        CASE WHEN jsonb_typeof(telemetry->'selection_events')='array'
             THEN jsonb_array_length(telemetry->'selection_events') END AS selection_events,
        CASE WHEN telemetry->>'selection_events_omitted' ~ '^[0-9]{1,9}$'
-            THEN (telemetry->>'selection_events_omitted')::integer END AS selection_events_omitted
+            THEN (telemetry->>'selection_events_omitted')::integer END AS selection_events_omitted,
+       CASE WHEN jsonb_typeof(telemetry->'boundary_events')='array'
+            THEN jsonb_array_length(telemetry->'boundary_events') END AS boundary_events,
+       CASE WHEN telemetry->>'boundary_events_omitted' ~ '^[0-9]{1,9}$'
+            THEN (telemetry->>'boundary_events_omitted')::integer END AS boundary_events_omitted
 FROM receipts ORDER BY recorded_at,source,goal_id,phase LIMIT 101
 """
 CALLBACK_EVENTS = RECEIPTS + """
@@ -253,6 +257,28 @@ FROM receipts r CROSS JOIN LATERAL jsonb_array_elements(
 WHERE e.event->>'action' IN ('catalog','selection_accepted','selection_unknown',
     'selection_over_capacity','selection_out_of_bounds','exposure_all','exposure_selected',
     'exposure_reset','core_over_limit')
+ORDER BY r.recorded_at,r.source,r.goal_id,r.phase,sequence LIMIT 257
+"""
+
+BOUNDARY_EVENTS = RECEIPTS + """
+SELECT r.source,r.goal_id,r.phase,r.recorded_at,
+       CASE WHEN e.event->>'sequence' ~ '^[0-9]{1,3}$'
+            THEN (e.event->>'sequence')::integer END AS sequence,
+       e.event->>'stage' AS stage,e.event->>'outcome' AS outcome,
+       CASE WHEN e.event->>'offset_ms' ~ '^[0-9]{1,10}([.][0-9]{1,3})?$'
+            THEN (e.event->>'offset_ms')::double precision END AS offset_ms,
+       CASE WHEN e.event->>'duration_ms' ~ '^[0-9]{1,10}([.][0-9]{1,3})?$'
+            THEN (e.event->>'duration_ms')::double precision END AS duration_ms,
+       CASE WHEN e.event->>'result_count' ~ '^[0-9]{1,6}$'
+            THEN (e.event->>'result_count')::integer END AS result_count
+FROM receipts r CROSS JOIN LATERAL jsonb_array_elements(
+    CASE WHEN jsonb_typeof(r.telemetry->'boundary_events')='array'
+         THEN r.telemetry->'boundary_events' ELSE '[]'::jsonb END) AS e(event)
+WHERE e.event->>'stage' IN ('model_escalation','model_provider_fallback','model_provider_retry',
+    'memory_retrieval','mcp_describe','mcp_invoke','mcp_discovery','computer_admission',
+    'computer_allocate','computer_execute','computer_cleanup','computer_warm_claim')
+AND e.event->>'outcome' IN ('attempted','returned','failed','cancelled','denied','unknown',
+    'retained','confirmed','unconfirmed')
 ORDER BY r.recorded_at,r.source,r.goal_id,r.phase,sequence LIMIT 257
 """
 
@@ -398,6 +424,7 @@ WITH receipts AS (
 FAILED_CALLBACK_RECEIPTS = FAILURE_RECEIPTS + CALLBACK_RECEIPTS.removeprefix(RECEIPTS)
 FAILED_CALLBACK_EVENTS = FAILURE_RECEIPTS + CALLBACK_EVENTS.removeprefix(RECEIPTS)
 FAILED_SELECTION_EVENTS = FAILURE_RECEIPTS + SELECTION_EVENTS.removeprefix(RECEIPTS)
+FAILED_BOUNDARY_EVENTS = FAILURE_RECEIPTS + BOUNDARY_EVENTS.removeprefix(RECEIPTS)
 FAILURE_COVERAGE = """
 SELECT count(*) AS uncertain_requests,
        count(*) FILTER (WHERE jsonb_typeof(failure_evidence)='object') AS with_failure_evidence,
@@ -434,6 +461,7 @@ WITH target AS (
 FAILED_WORKFLOW_CALLBACK_RECEIPTS = WORKFLOW_FAILURE_RECEIPTS + CALLBACK_RECEIPTS.removeprefix(RECEIPTS)
 FAILED_WORKFLOW_CALLBACK_EVENTS = WORKFLOW_FAILURE_RECEIPTS + CALLBACK_EVENTS.removeprefix(RECEIPTS)
 FAILED_WORKFLOW_SELECTION_EVENTS = WORKFLOW_FAILURE_RECEIPTS + SELECTION_EVENTS.removeprefix(RECEIPTS)
+FAILED_WORKFLOW_BOUNDARY_EVENTS = WORKFLOW_FAILURE_RECEIPTS + BOUNDARY_EVENTS.removeprefix(RECEIPTS)
 WORKFLOW_FAILURE_COVERAGE = """
 SELECT state,count(*) AS terminal_workflows,
        count(*) FILTER (WHERE jsonb_typeof(failure_evidence)='object') AS with_diagnostics,
@@ -754,6 +782,39 @@ async def invoice_report(connect):
         rows.extend(await asyncio.gather(*(one(*args) for args in inputs[i:i+3])))
     return _safe(rows,6)
 
+# A denominator of persisted completed responses, not all incoming requests.
+RECEIPT_INTEGRITY = """
+WITH recent AS (
+    SELECT response->'execution_telemetry' AS t
+    FROM dz_first_party_chat_requests
+    WHERE status='completed' AND created_at>=now()-interval '30 days'
+)
+SELECT count(*) AS stored_responses,
+       count(*) FILTER (WHERE jsonb_typeof(t)='object') AS callback_receipts,
+       count(*) FILTER (WHERE jsonb_typeof(t->'call_observations')='array') AS with_call_observations,
+       count(*) FILTER (WHERE t->>'callback_observation_complete'='true') AS callback_complete_flag,
+       count(*) FILTER (WHERE t->>'relationship_tracking_complete'='true') AS ancestry_complete_flag,
+       count(*) FILTER (WHERE jsonb_typeof(t->'selection_events')='array') AS with_selection_field,
+       count(*) FILTER (WHERE jsonb_typeof(t->'boundary_events')='array') AS with_boundary_field,
+       count(*) FILTER (WHERE t->>'call_observations_omitted' ~ '^[0-9]{1,9}$'
+                          AND t->>'call_observations_omitted' <> '0') AS with_omitted_calls,
+       count(*) FILTER (WHERE t->>'selection_events_omitted' ~ '^[0-9]{1,9}$'
+                          AND t->>'selection_events_omitted' <> '0') AS with_omitted_selections,
+       count(*) FILTER (WHERE t->>'boundary_events_omitted' ~ '^[0-9]{1,9}$'
+                          AND t->>'boundary_events_omitted' <> '0') AS with_omitted_boundaries
+FROM recent
+"""
+VOICE_CORRELATION = """
+SELECT count(*) AS recorded_audio_calls,
+       count(origin_request_id) AS with_origin_request,
+       count(origin_key) AS with_owner_origin_key,
+       count(*) FILTER (WHERE operation='transcription') AS transcription_calls,
+       count(*) FILTER (WHERE operation='speech') AS speech_calls,
+       count(*) FILTER (WHERE status<>'ok') AS non_ok
+FROM model_usage_events WHERE app_id='agent-voice'
+AND occurred_at>=now()-interval '30 days'
+"""
+
 
 def _safe(rows, limit):
     def value(v):
@@ -834,7 +895,8 @@ async def evidence(ledger, view, request_id=None):
             names = ("workflows", "tool_events", "callback_receipts", "callback_events",
                      "failure_diagnostic", "failed_callback_receipts", "failed_callback_events",
                      "failed_workflow_callback_receipts", "failed_workflow_callback_events", "browser_delivery",
-                     "tool_selection", "failed_chat_tool_selection", "failed_workflow_tool_selection")
+                     "tool_selection", "failed_chat_tool_selection", "failed_workflow_tool_selection",
+                     "subsystem_boundaries", "failed_chat_boundaries", "failed_workflow_boundaries")
             reports = await asyncio.gather(
                 _read(_conversation_db, WORKFLOWS, request_id),
                 _read(_conversation_db, TOOL_EVENTS, request_id, limit=512),
@@ -848,7 +910,10 @@ async def evidence(ledger, view, request_id=None):
                 _read(_conversation_db, DELIVERY_REQUEST, request_id, limit=20),
                 _read(_conversation_db, SELECTION_EVENTS, request_id, limit=256),
                 _read(_conversation_db, FAILED_SELECTION_EVENTS, request_id, limit=256),
-                _read(_conversation_db, FAILED_WORKFLOW_SELECTION_EVENTS, request_id, limit=256))
+                _read(_conversation_db, FAILED_WORKFLOW_SELECTION_EVENTS, request_id, limit=256),
+                _read(_conversation_db, BOUNDARY_EVENTS, request_id, limit=256),
+                _read(_conversation_db, FAILED_BOUNDARY_EVENTS, request_id, limit=256),
+                _read(_conversation_db, FAILED_WORKFLOW_BOUNDARY_EVENTS, request_id, limit=256))
             result["sources"].update(zip(names, reports))
             try:
                 key = await _origin_key(_conversation_db, request_id)
@@ -983,11 +1048,15 @@ async def evidence(ledger, view, request_id=None):
                         "No input means unavailable; no invoice total or zero spending is inferred. "
                         "Railway infrastructure invoices and other non-inference expenses are not covered.")
     elif view == "coverage":
-        coverage, failures = await asyncio.gather(_read(usage_db, COVERAGE, limit=1),
-                                                  _read(usage_db, FAILURES))
-        result["sources"] = {"inference_coverage": coverage, "inference_failures": failures}
+        coverage, failures, receipts, voice = await asyncio.gather(_read(usage_db, COVERAGE, limit=1),
+            _read(usage_db, FAILURES),_read(_conversation_db, RECEIPT_INTEGRITY,limit=1),
+            _read(usage_db, VOICE_CORRELATION,limit=1))
+        result["sources"] = {"inference_coverage": coverage, "inference_failures": failures,
+                             "completed_request_receipt_integrity":receipts,"voice_origin_coverage":voice}
         result["note"] = ("30-day ledger field coverage only, not the percentage of real traffic captured. "
-                          "A trace ID does not prove export or retention. Failure groups limited to 100.")
+                          "A trace ID does not prove export or retention. Failure groups limited to 100. "
+                          "Receipt-field coverage describes stored responses; flags reflect the collector’s local observations, "
+                          "not proof that all operations were captured. Voice counts cover ledgered provider calls only.")
     else:
         raise ValueError("Unsupported evidence view")
     return result
