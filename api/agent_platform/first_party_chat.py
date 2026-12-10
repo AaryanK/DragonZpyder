@@ -1423,22 +1423,46 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     if len(chosen) != len(set(chosen)):
         raise HTTPException(400, "Duplicate MCP account selection")
     tools = []
-    if chosen:
-        manager = getattr(request.app.state, "mcp_connections", None)
-        if manager is None or os.getenv("DRAGONZPYDER_MCP_USER_CONNECTIONS_ENABLED") != "1":
-            raise HTTPException(503, "User-scoped MCP connections unavailable")
-        from .mcp_managed_catalog import managed_catalog_tools
-        from .mcp_connections import ConnectionDenied
-        try:
-            tools = await managed_catalog_tools(
-                manager=manager, owner=user, selected_account_ids=chosen,
-                scheduled=False, objective=payload.message, conversation_id=conversation_id,
-                **({"authorize":authority} if authority else {}),
-            )
-        except (ConnectionDenied, ValueError, RuntimeError):
-            raise HTTPException(403, "MCP connection not authorized") from None
+    manager = getattr(request.app.state, "mcp_connections", None)
+    mcp_ready = manager is not None and os.getenv("DRAGONZPYDER_MCP_USER_CONNECTIONS_ENABLED") == "1"
+    if chosen and not mcp_ready:
+        raise HTTPException(503, "User-scoped MCP connections unavailable")
+    automatic = ()
+    if mcp_ready:
+        from .mcp_managed_catalog import managed_catalog_tools, automatic_chat_accounts, app_directory_tools
+        from .mcp_connections import ConnectionDenied, reviewed_providers, require_gate
+        # Ordinary signed-in foreground text only. No new worker, voice,
+        # scheduled or delegated authority. Explicit scopes retain old rules.
+        discover_apps = authority is None and payload.interaction_modality == "text"
+        async def authorize_apps():
+            if await _owner(request, changing=True) != user:
+                raise PermissionError("App session authority revoked")
+        if discover_apps:
+            try:
+                require_gate()
+                automatic = automatic_chat_accounts(await manager.list_connections(user), chosen, reviewed_providers())
+                tools.extend(app_directory_tools(manager=manager, owner=user,
+                    selected_account_ids=chosen, authorize=authorize_apps))
+            except Exception:
+                # Unavailable connector metadata must not break ordinary chat.
+                automatic = ()
+                logging.getLogger("uvicorn.error").info("MCP app directory unavailable")
+        if chosen or automatic:
+            try:
+                tools.extend(await managed_catalog_tools(
+                    manager=manager, owner=user, selected_account_ids=chosen,
+                    scheduled=False, objective=payload.message, conversation_id=conversation_id,
+                    automatic_account_ids=automatic,
+                    **({"authorize":authority or authorize_apps} if authority or discover_apps else {}),
+                ))
+            except (ConnectionDenied, ValueError, RuntimeError):
+                if chosen:
+                    raise HTTPException(403, "MCP connection not authorized") from None
+                logging.getLogger("uvicorn.error").info("MCP automatic catalog unavailable")
+        if automatic and computer_run is not None and getattr(computer_run, "warm_reuse_enabled", False):
+            computer_run.disable_warm_reuse()
     # Operational evidence only; never log account aliases, prompts or credentials.
-    logging.getLogger("uvicorn.error").info("MCP chat selection accounts=%d catalog_tools=%d",len(chosen),len(tools))
+    logging.getLogger("uvicorn.error").info("MCP chat selection accounts=%d automatic=%d catalog_tools=%d",len(chosen),len(automatic),len(tools))
 
     async with _conversation_db() as db:
         if payload.conversation_id is not None:
