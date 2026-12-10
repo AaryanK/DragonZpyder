@@ -11,7 +11,8 @@
 - `apps/sandbox_runner/Dockerfile.namespace`: build from repository root; package canonical MCP code directly and pinned SDK interpreters alongside the existing Computer image, with distinct unprivileged identity. Keep existing Computer binaries, guest helper and isolation.
 - `apps/sandbox_runner/package.json`: include the new transport contract tests.
 - `api/tests/test_mcp_github_boundary.py`: verify explicit remote routing and denial without local fallback.
-- `api/tests/mcp_egress_linux_canary.sh` and `api/tests/mcp_egress_authenticated_ci.py`: preserve all negative kernel/firewall checks and replace the flaky anonymous REST fixture (HTTP 403) with a real authenticated read using the existing ephemeral read-only CI token. No token on argv or in logs; actual legacy MCP invocation remains required.
+- `api/tests/mcp_egress_linux_canary.sh`: preserve all negative kernel/firewall checks and remove the flaky anonymous REST fixture (HTTP 403); require the authenticated positive check below.
+- `api/tests/mcp_egress_authenticated_ci.py`: verify a real authenticated REST read using the existing ephemeral read-only CI token. No token on argv or in logs; actual legacy MCP invocation remains required.
 
 Deployment order: verify runner image and actual signed credential-free readiness first; then activate DRAGONZPYDER_MCP_REMOTE_RUNNER_ENABLED on the API. The existing Computer service is currently pinned to an earlier commit; no production service mutation or write permission expansion by this PR alone. New route disabled by default. Current code and tests do not establish actual remote readiness, OAuth or GitHub repository access.
 
