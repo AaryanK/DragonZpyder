@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-10 — Native approval inbox and contextual execution convergence
+
+- `web/frontend/src/transcript-store.js`: Extract framework-independent native transcript, retained views, stable receipts and public execution store from presentation, retaining existing bounds and conversation filters.
+- `web/frontend/src/PersonalTemplate.jsx`: Consume shared store; native approvals workspace uses canonical exact-action reviewer; originating pending receipts expose targeted user-initiated review; contextual execution reads existing transcript evidence only.
+- `web/frontend/src/workspace-controller.js`, `web/mesh.js`: Import transcript store directly rather than React presentation. Reset native approval summary when session changes.
+- `web/frontend/src/McpActionReview.jsx`, `web/frontend/src/runtime.jsx`: Shared reviewer supports explicit inbox and trusted target action ID; summary is last read of bounded returned records, session-scoped and invalidated on mutation. No new action authority or automatic replay.
+- `web/frontend/src/LuminousShell.jsx`, `web/frontend/src/design-tokens.css`: Add contextual execution tab with compact evidence and accessible focus; expose only last-read approval count where known.
+- `web/frontend/tests/native-routing.spec.js`: Fixture verifies no inline auto-read, exact originating action selection, canonical account-wide inbox and no unsolicited mutation. CI/live acceptance pending.
+
 ## 2026-12-10 — Canonical native browser voice convergence
 
 - `web/companion.js`: Native browser uses canonical `/voice/sessions` start/end and bounded audio capture; remove retired modular and direct native WebRTC dispatch. Retain separate legacy Operly compatibility. Native readiness fails closed and native audio does not require WebRTC.
