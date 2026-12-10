@@ -336,13 +336,25 @@ export function PersonalTemplate() {
 // React owns the execution card. The existing authorized request adapter
 // supplies immutable public events; it never mutates the card DOM.
 const fileSize=n=>!Number.isSafeInteger(n)||n<0?"Size unavailable":n<1024?n+" B":n<1048576?(n/1024).toFixed(1)+" KB":(n/1048576).toFixed(1)+" MB";
-function ExecutionCard({store,compact=false}){
+function receiptToolNames(receipt){
+  return Array.isArray(receipt?.tool_names)?receipt.tool_names.filter(x=>typeof x==="string"&&/^[A-Za-z_][A-Za-z0-9_-]{0,79}$/.test(x)).slice(0,40):[];
+}
+function receiptFailureCount(receipt){
+  return Number.isInteger(receipt?.failed_tool_count)&&receipt.failed_tool_count>=0&&receipt.failed_tool_count<=100?receipt.failed_tool_count:0;
+}
+function ReceiptEvidence({receipt,inline=false}){
+  if(!receipt)return null;
+  const names=receiptToolNames(receipt),failures=receiptFailureCount(receipt);
+  const body=<>{!!names.length&&<ul>{names.map((name,i)=><li key={i}>{name}</li>)}</ul>}<p>Backend-reported tool activity only. The overall objective has not been independently verified.</p></>;
+  return inline?body:<details className="dz-execution-evidence"><summary>{failures?"Tool execution · "+failures+" failed":"Tool execution · View receipts"}</summary>{body}</details>;
+}
+function ExecutionCard({store,compact=false,collapseCompleted=false,receipt}){
   const snapshot=React.useSyncExternalStore(store.subscribe,store.snapshot);
   const [now,setNow]=React.useState(()=>performance.now());
   React.useEffect(()=>{if(snapshot.finished)return;const timer=setInterval(()=>setNow(performance.now()),1000);return()=>clearInterval(timer);},[snapshot.finished]);
   const elapsed=Math.max(0,Math.floor(((snapshot.endedAt??now)-snapshot.started)/1000));
   const items=snapshot.requested.map(([name,,extensions])=>({name,file:snapshot.files.find(f=>f.verified&&extensions.includes(f.info.filename.split(".").pop().toLowerCase()))||snapshot.files.find(f=>extensions.includes(f.info.filename.split(".").pop().toLowerCase()))}));
-  return <section className={"dz-live-execution"+(compact?" v4-context-execution":"")} aria-label={compact?"Selected response execution":"Execution progress"}>
+  const card=<section className={"dz-live-execution"+(compact?" v4-context-execution":"")} aria-label={compact?"Selected response execution":"Execution progress"}>
     <strong>{snapshot.finished?"Recorded execution":"Working on your request"}</strong><p className="dz-execution-status" role="status">{snapshot.phase} · {Math.floor(elapsed/60)}m {String(elapsed%60).padStart(2,"0")}s elapsed</p>
     {snapshot.model&&<small>Reported routing tier: {snapshot.model}</small>}
     {items.length>0&&<><small>Detected file formats from your request. File integrity is not content or objective verification.</small><progress aria-label="Detected requested file formats published" max={items.length} value={items.filter(x=>x.file).length}/><div>{items.map(({name,file})=><div className="dz-execution-row" key={name}><span>{name}</span><small>{file?(file.verified?"Integrity verified":"Published; integrity not confirmed"):snapshot.finished?"Not confirmed":"Awaiting evidence"}</small></div>)}</div></>}
@@ -350,6 +362,15 @@ function ExecutionCard({store,compact=false}){
     {!!snapshot.steps.length&&<ol className="dz-execution-tools" aria-label="Recorded tool activity">{snapshot.steps.map(item=><li key={item.id}><span>{item.name}</span><small>{{dispatched:"Dispatched",returned:"Returned",failed:"Failed",unconfirmed:"Unconfirmed"}[item.status]}{Number.isFinite(item.elapsed_ms)?" · "+(item.elapsed_ms/1000).toFixed(1)+"s":""}</small></li>)}</ol>}
     {snapshot.files.map(({info,verified})=>compact?<p key={info.id}><a href={"/dz/v2/personal/files/"+encodeURIComponent(info.id)} download={info.filename}>{info.filename}</a><small> · {verified?"Integrity verified":"Integrity unconfirmed"}</small></p>:<ArtifactCard key={info.id} info={info} verified={verified}/>)}
   </section>;
+  // Routine completed activity is evidence, not generated answer content.
+  // Retain live, incomplete, failed, planned and artifact-bearing execution
+  // in the full presentation; never hide an uncertain outcome.
+  const routine=collapseCompleted&&snapshot.finished&&snapshot.phase==="Execution returned"&&!snapshot.requested.length&&!snapshot.files.length&&!snapshot.plan.length&&snapshot.steps.every(step=>step.status==="returned")&&!receiptFailureCount(receipt)&&receipt?.status!=="incomplete";
+  if(routine){
+    if(!snapshot.steps.length&&!receipt)return null;
+    return <details className="dz-execution-evidence"><summary>Tool execution · View receipts</summary>{card}<ReceiptEvidence receipt={receipt} inline/></details>;
+  }
+  return <>{card}<ReceiptEvidence receipt={receipt}/></>;
 }
 // Display only evidence already associated with the selected transcript.
 function ConversationExecutionPanel(){
@@ -358,7 +379,7 @@ function ConversationExecutionPanel(){
   if(!s.firstParty||!s.session||s.archiveSelected||data.mesh||data.archived||!data.visible)return <p>Execution records are not available for this view.</p>;
   const row=[...data.rows].reverse().find(r=>r.role==="assistant"&&(r.progress||r.receipts));
   const receipt=row?.receipts;
-  const names=Array.isArray(receipt?.tool_names)?receipt.tool_names.filter(x=>typeof x==="string"&&/^[A-Za-z_][A-Za-z0-9_-]{0,79}$/.test(x)).slice(0,40):[];
+  const names=receiptToolNames(receipt);
   const failures=Number.isInteger(receipt?.failed_tool_count)&&receipt.failed_tool_count>=0&&receipt.failed_tool_count<=100?receipt.failed_tool_count:null;
   return <section className="v4-context-section" aria-label="Current conversation execution">
     <h3>Latest recorded execution</h3>
@@ -466,15 +487,13 @@ function resolveArtifactLinks(text,files){
 }
 function TranscriptRow({row,files,inlineFiles=[],v4=false,onStage,origin,onNavigate}){
   const isUser=row.role==="user",pending=row.pending===true;
-  const names=Array.isArray(row.receipts?.tool_names)?row.receipts.tool_names.filter(x=>typeof x==="string"&&/^[A-Za-z_][A-Za-z0-9_-]{0,79}$/.test(x)).slice(0,40):[];
-  const failures=Number.isInteger(row.receipts?.failed_tool_count)&&row.receipts.failed_tool_count>=0&&row.receipts.failed_tool_count<=100?row.receipts.failed_tool_count:0;
   return <article className={"message "+(isUser?"user":"assistant")+(pending?" dz-running":"")}><div className="message-avatar" aria-hidden={v4?true:undefined}>{isUser?(v4?<UiIcon name="user" size={17}/>:"You"):<img className="dz-assistant-mark" src="/brand-icon.png" alt=""/>}</div><div className="message-body"><div className="message-role">{isUser?"You":"DragonZpyder"}{v4&&pending&&<span className="v4-message-status">Working</span>}{v4&&row.workflowResultId&&<span className="v4-message-status">Background workflow</span>}</div>
-    {row.progress&&<ExecutionCard store={row.progress.store}/>}
+    {row.progress&&pending&&<ExecutionCard store={row.progress.store}/> }
     {pending&&!row.content?<div className="message-content"><span className="thinking"><i/><i/><i/></span></div>:<MarkdownBody text={row.content} plain={isUser||row.plain||row.error} streaming={pending} error={row.error} files={Array.isArray(row.artifacts)&&row.artifacts.length?row.artifacts:files} sourceHashes={row.sourceHashes} allowUI={v4&&!isUser} onStage={!isUser&&!pending&&!row.error?onStage:undefined} origin={!isUser&&!pending&&!row.error&&origin?{...origin,requestId:row.widgetRequestId}:undefined} onNavigate={onNavigate} evidence={!isUser&&!row.error?{store:row.progress?.store,receipt:row.receipts}:undefined}/>}
     {inlineFiles.length>0&&<section className="v4-message-artifacts" aria-label="Files from this response"><h3>Files from this response</h3><ArtifactLinks files={inlineFiles}/></section>}
     {!isUser&&!pending&&<MessageCopy text={row.content}/>}
     {row.meta&&<div className="message-meta">{row.meta}</div>}
-    {row.receipts&&<details className="dz-execution-evidence"><summary>{failures?"Tool execution · "+failures+" failed":"Tool execution · View receipts"}</summary>{!!names.length&&<ul>{names.map((name,i)=><li key={i}>{name}</li>)}</ul>}<p>Backend-reported tool activity only. The overall objective has not been independently verified.</p></details>}
+    {!pending&&row.progress?<ExecutionCard store={row.progress.store} collapseCompleted receipt={row.receipts}/>:<ReceiptEvidence receipt={row.receipts}/>}
     {row.approval&&<div className="approval-inline"><b>Approval required</b><p>Review the exact action before allowing execution.</p><button type="button" className="approve-btn" onClick={row.approval}>Review approval</button></div>}
     {v4&&origin&&row.mcpActionState==="pending"&&row.mcpActionId&&<McpActionReview key={row.mcpActionId} inline origin={origin} targetActionId={row.mcpActionId}/>}
     {row.recovery&&<RecoveryActions check={row.recovery}/>}

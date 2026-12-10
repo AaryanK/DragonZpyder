@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-10 — Pin browser acceptance runner
+
+- `.github/workflows/web.yml`: pin React browser usability checks to Ubuntu 24.04; ubuntu-latest selected 26.04 and Playwright dependency installation failed before tests ran. Keep all browser assertions and dependency installation enabled.
+
+## 2026-12-10 — Native execution presentation convergence
+
+- `web/frontend/src/PersonalTemplate.jsx`: keep pending progress before response text, move settled execution evidence after the answer and ordered GenUI, consolidate the ordinary completed receipt into one collapsed disclosure, and preserve expanded failure, uncertain, planned and artifact-bearing records. Reuse bounded backend receipt projection for context and transcript. No changes to transport, action authorization, tool execution, persistence or receipt semantics.
+- `web/frontend/tests/native-routing.spec.js`: add mocked streamed appearance_get/appearance_update regression, verify live progress and ordered final widget plus one collapsed receipt with evidence accessible on expansion. Existing complex artifact and incomplete-outcome regressions remain. CI and authenticated production verification pending.
+
 ## 2026-12-10 — Production MCP launcher failure
 
 - `api/agent_platform/mcp_network_boundary.py`: require a fixed readiness handshake after child namespace/interface/capability verification, before passing any operation data. Drain bounded stderr into fixed diagnostic categories without logging raw output. Add no-authority credential-free preflight operation; no direct fallback.

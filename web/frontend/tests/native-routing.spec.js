@@ -1634,3 +1634,47 @@ test("Account settings loads MCP providers using the confirmed shared session",a
   await expect(panel.getByRole("button",{name:"Connect",exact:true})).toBeEnabled();
   await expect.poll(()=>providerReads).toBeGreaterThan(0);
 });
+
+
+test("routine appearance execution stays behind one receipt disclosure after the generated answer",async({page})=>{
+  const id="00000000-0000-4000-8000-000000000192";
+  const fence=["```dz-ui",JSON.stringify({version:2,type:"metrics",title:"Appearance summary",items:[{label:"Theme",value:"Dark"}]}),"```"].join("\n");
+  await page.addInitScript(()=>{
+    const original=window.fetch.bind(window);
+    window.fetch=(input,init)=>{
+      if(input==="/dz/v2/personal/chat/stream"){
+        const encoder=new TextEncoder();
+        return Promise.resolve(new Response(new ReadableStream({start(controller){window.__appearanceStream=event=>controller.enqueue(encoder.encode("data: "+JSON.stringify(event)+"\n\n"));}}),{headers:{"Content-Type":"text/event-stream"}}));
+      }
+      return original(input,init);
+    };
+  });
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,agent_stream_enabled:true,automatic_tools_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Appearance fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id,title:"Appearance chat"}]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/conversations/"+id+"/messages",r=>r.fulfill({json:{messages:[]}}));
+  await page.goto("/app");
+  await page.getByRole("button",{name:"Appearance chat",exact:true}).click();
+  await page.locator("#message-input").fill("Change my UI to the best one that you can make please");
+  await page.locator("#composer").evaluate(form=>form.requestSubmit());
+  await expect.poll(()=>page.evaluate(()=>typeof window.__appearanceStream)).toBe("function");
+  const emit=event=>page.evaluate(e=>window.__appearanceStream(e),event);
+  await emit({type:"tool_status",sequence:1,id:"get",name:"appearance_get",status:"returned",elapsed_ms:100});
+  await emit({type:"tool_status",sequence:2,id:"update",name:"appearance_update",status:"returned",elapsed_ms:100});
+  await expect(page.getByRole("region",{name:"Execution progress"}).getByText("appearance_update",{exact:true})).toBeVisible();
+  await emit({type:"done",response:{dispatch:"dragonzpyder_first_party",conversation_id:id,status:"completed",model_route:"default",message:"Your appearance was updated.\n\n"+fence,execution_receipts:{status:"completed",objective_verified:false,tool_names:["appearance_get","appearance_update"],failed_tool_count:0}}});
+  const answer=page.locator("article.message.assistant").filter({hasText:"Your appearance was updated."});
+  await expect(answer.getByRole("region",{name:"Appearance summary",exact:true})).toBeVisible();
+  const disclosure=answer.locator("details.dz-execution-evidence");
+  await expect(disclosure).toHaveCount(1);
+  await expect(disclosure).not.toHaveAttribute("open","");
+  await expect(answer.getByText("Recorded execution",{exact:true})).toBeHidden();
+  expect(await disclosure.evaluate(el=>Boolean(el.closest("article").querySelector(".v4-generated-ui").compareDocumentPosition(el)&Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
+  await disclosure.locator("summary").click();
+  await expect(disclosure.getByText("appearance_update",{exact:true}).first()).toBeVisible();
+  await expect(disclosure.getByText(/overall objective has not been independently verified/)).toBeVisible();
+});
