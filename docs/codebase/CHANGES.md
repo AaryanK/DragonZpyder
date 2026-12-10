@@ -1,5 +1,10 @@
 # Codebase change records
 
+## 2026-12-09 — Restore Mesh image mock request assertion
+
+- `web/tests/test_mesh_image_generation.py`: Decode HTTPX request content with json.loads; Request has no json() method. Preserve the exact outbound payload assertion.
+
+
 ## 2026-12-09 — Retire independent monitor scheduling paths
 
 - `api/agent_platform/monitor_admin.py`: Remove legacy independent cron creation.
