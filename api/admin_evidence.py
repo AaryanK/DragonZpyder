@@ -183,7 +183,18 @@ SELECT source,goal_id,phase,recorded_at,
        CASE WHEN jsonb_typeof(telemetry->'call_observations')='array'
             THEN jsonb_array_length(telemetry->'call_observations') END AS retained_observations,
        CASE WHEN telemetry->>'call_observations_omitted' ~ '^[0-9]{1,9}$'
-            THEN (telemetry->>'call_observations_omitted')::integer END AS omitted_observations
+            THEN (telemetry->>'call_observations_omitted')::integer END AS omitted_observations,
+       CASE WHEN telemetry->>'relationship_tracking_complete' IN ('true','false')
+            THEN (telemetry->>'relationship_tracking_complete')::boolean END AS relationship_tracking_complete,
+       CASE WHEN telemetry->'initial_route'->>'tier' IN ('default','fast','reasoning','authoring')
+            THEN telemetry->'initial_route'->>'tier' END AS route_tier,
+       CASE WHEN telemetry->'initial_route'->>'reason' IN ('routing_disabled','explicit_artifact_requirements',
+           'complex_or_recovery','reasoning_unavailable','simple_conversation','conservative_default',
+           'reviewed_benchmark_profile','not_recorded') THEN telemetry->'initial_route'->>'reason' END AS route_reason,
+       CASE WHEN jsonb_typeof(telemetry->'selection_events')='array'
+            THEN jsonb_array_length(telemetry->'selection_events') END AS selection_events,
+       CASE WHEN telemetry->>'selection_events_omitted' ~ '^[0-9]{1,9}$'
+            THEN (telemetry->>'selection_events_omitted')::integer END AS selection_events_omitted
 FROM receipts ORDER BY recorded_at,source,goal_id,phase LIMIT 101
 """
 CALLBACK_EVENTS = RECEIPTS + """
@@ -195,19 +206,54 @@ SELECT r.source,r.goal_id,r.phase,r.recorded_at,
            'write_todos','task','eval','web_search','web_fetch','check_quadratic_gradient_step',
            'check_trilinear_interpolation','search_tools','describe_tool','invoke_tool',
            'operly_search','operly_execute','artifact_capability','computer_capability',
-           'mcp_capability','operly_capability','persistent_capability','other')
+           'mcp_capability','operly_capability','persistent_capability','select_capabilities','memory_search',
+           'discover_workflow_tools','discover_mcp_actions','describe_mcp_action','prepare_mcp_action','discover_events','other')
             THEN e.event->>'family' ELSE 'other' END AS family,
        e.event->>'outcome' AS outcome,
        CASE WHEN e.event->>'started_offset_ms' ~ '^[0-9]{1,10}([.][0-9]{1,3})?$'
             THEN (e.event->>'started_offset_ms')::double precision END AS started_offset_ms,
        CASE WHEN e.event->>'duration_ms' ~ '^[0-9]{1,10}([.][0-9]{1,3})?$'
-            THEN (e.event->>'duration_ms')::double precision END AS duration_ms
+            THEN (e.event->>'duration_ms')::double precision END AS duration_ms,
+       CASE WHEN e.event->>'parent_sequence' ~ '^[0-9]{1,3}$'
+            THEN (e.event->>'parent_sequence')::integer END AS parent_sequence,
+       CASE WHEN e.event->>'delegation_sequence' ~ '^[0-9]{1,3}$'
+            THEN (e.event->>'delegation_sequence')::integer END AS delegation_sequence,
+       CASE WHEN e.event->>'ancestry_observed' IN ('true','false')
+            THEN (e.event->>'ancestry_observed')::boolean END AS ancestry_observed,
+       CASE WHEN e.event->>'exposed_tool_count' ~ '^[0-9]{1,6}$'
+            THEN (e.event->>'exposed_tool_count')::integer END AS callback_exposed_tool_count,
+       CASE WHEN e.event->>'proposed_tool_count' ~ '^[0-9]{1,6}$'
+            THEN (e.event->>'proposed_tool_count')::integer END AS model_proposed_tool_count
 FROM receipts r CROSS JOIN LATERAL jsonb_array_elements(
     CASE WHEN jsonb_typeof(r.telemetry->'call_observations')='array'
          THEN r.telemetry->'call_observations' ELSE '[]'::jsonb END) AS e(event)
 WHERE e.event->>'kind' IN ('model','tool')
 AND e.event->>'outcome' IN ('returned','failed','unknown','approval_required','unfinished')
 ORDER BY r.recorded_at,r.source,r.goal_id,r.phase,sequence LIMIT 513
+"""
+
+SELECTION_EVENTS = RECEIPTS + """
+SELECT r.source,r.goal_id,r.phase,r.recorded_at,
+       CASE WHEN e.event->>'sequence' ~ '^[0-9]{1,3}$'
+            THEN (e.event->>'sequence')::integer END AS sequence,
+       e.event->>'action' AS action,
+       CASE WHEN e.event->>'offset_ms' ~ '^[0-9]{1,10}([.][0-9]{1,3})?$'
+            THEN (e.event->>'offset_ms')::double precision END AS offset_ms,
+       CASE WHEN e.event->>'available' ~ '^[0-9]{1,6}$'
+            THEN (e.event->>'available')::integer END AS optional_catalog_count,
+       CASE WHEN e.event->>'requested' ~ '^[0-9]{1,6}$'
+            THEN (e.event->>'requested')::integer END AS requested_count,
+       CASE WHEN e.event->>'exposed' ~ '^[0-9]{1,6}$'
+            THEN (e.event->>'exposed')::integer END AS selector_exposed_count,
+       CASE WHEN e.event->>'capacity' ~ '^[0-9]{1,6}$'
+            THEN (e.event->>'capacity')::integer END AS optional_capacity
+FROM receipts r CROSS JOIN LATERAL jsonb_array_elements(
+    CASE WHEN jsonb_typeof(r.telemetry->'selection_events')='array'
+         THEN r.telemetry->'selection_events' ELSE '[]'::jsonb END) AS e(event)
+WHERE e.event->>'action' IN ('catalog','selection_accepted','selection_unknown',
+    'selection_over_capacity','selection_out_of_bounds','exposure_all','exposure_selected',
+    'exposure_reset','core_over_limit')
+ORDER BY r.recorded_at,r.source,r.goal_id,r.phase,sequence LIMIT 257
 """
 
 # State is an application record, not a worker heartbeat or a Hatchet receipt.
@@ -351,6 +397,7 @@ WITH receipts AS (
 """
 FAILED_CALLBACK_RECEIPTS = FAILURE_RECEIPTS + CALLBACK_RECEIPTS.removeprefix(RECEIPTS)
 FAILED_CALLBACK_EVENTS = FAILURE_RECEIPTS + CALLBACK_EVENTS.removeprefix(RECEIPTS)
+FAILED_SELECTION_EVENTS = FAILURE_RECEIPTS + SELECTION_EVENTS.removeprefix(RECEIPTS)
 FAILURE_COVERAGE = """
 SELECT count(*) AS uncertain_requests,
        count(*) FILTER (WHERE jsonb_typeof(failure_evidence)='object') AS with_failure_evidence,
@@ -386,6 +433,7 @@ WITH target AS (
 """
 FAILED_WORKFLOW_CALLBACK_RECEIPTS = WORKFLOW_FAILURE_RECEIPTS + CALLBACK_RECEIPTS.removeprefix(RECEIPTS)
 FAILED_WORKFLOW_CALLBACK_EVENTS = WORKFLOW_FAILURE_RECEIPTS + CALLBACK_EVENTS.removeprefix(RECEIPTS)
+FAILED_WORKFLOW_SELECTION_EVENTS = WORKFLOW_FAILURE_RECEIPTS + SELECTION_EVENTS.removeprefix(RECEIPTS)
 WORKFLOW_FAILURE_COVERAGE = """
 SELECT state,count(*) AS terminal_workflows,
        count(*) FILTER (WHERE jsonb_typeof(failure_evidence)='object') AS with_diagnostics,
@@ -785,7 +833,8 @@ async def evidence(ledger, view, request_id=None):
         if requests["state"] == "available" and len(requests["rows"]) == 1:
             names = ("workflows", "tool_events", "callback_receipts", "callback_events",
                      "failure_diagnostic", "failed_callback_receipts", "failed_callback_events",
-                     "failed_workflow_callback_receipts", "failed_workflow_callback_events", "browser_delivery")
+                     "failed_workflow_callback_receipts", "failed_workflow_callback_events", "browser_delivery",
+                     "tool_selection", "failed_chat_tool_selection", "failed_workflow_tool_selection")
             reports = await asyncio.gather(
                 _read(_conversation_db, WORKFLOWS, request_id),
                 _read(_conversation_db, TOOL_EVENTS, request_id, limit=512),
@@ -796,7 +845,10 @@ async def evidence(ledger, view, request_id=None):
                 _read(_conversation_db, FAILED_CALLBACK_EVENTS, request_id, limit=512),
                 _read(_conversation_db, FAILED_WORKFLOW_CALLBACK_RECEIPTS, request_id),
                 _read(_conversation_db, FAILED_WORKFLOW_CALLBACK_EVENTS, request_id, limit=512),
-                _read(_conversation_db, DELIVERY_REQUEST, request_id, limit=20))
+                _read(_conversation_db, DELIVERY_REQUEST, request_id, limit=20),
+                _read(_conversation_db, SELECTION_EVENTS, request_id, limit=256),
+                _read(_conversation_db, FAILED_SELECTION_EVENTS, request_id, limit=256),
+                _read(_conversation_db, FAILED_WORKFLOW_SELECTION_EVENTS, request_id, limit=256))
             result["sources"].update(zip(names, reports))
             try:
                 key = await _origin_key(_conversation_db, request_id)
@@ -810,7 +862,9 @@ async def evidence(ledger, view, request_id=None):
                               "Callback receipts exist only when persisted; older receipts may lack per-call "
                               "observations. Offsets and durations are relative to each collector, "
                               "not wall-clock spans or proof of complete execution. "
-                              "Root stream tool events overlap callback observations; do not sum them.")
+                              "Root stream tool events overlap callback observations; do not sum them. "
+                              "Selection counts describe the harness boundary, not verified provider acceptance. "
+                              "Callback ancestry links only within each collector, not a complete distributed trace.")
         else:
             result["note"] = "Correlation withheld: exactly one matching persisted chat request is required."
         result["request_id"] = str(request_id)
