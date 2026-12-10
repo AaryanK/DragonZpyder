@@ -129,14 +129,13 @@ Shared harness, runtime, capabilities, MCP, bridges, scheduling, budgets, memory
 | [`ops_benchmark.py`](../../api/agent_platform/ops_benchmark.py) | Navigation hint: ops benchmark; source behavior not independently reviewed. | Indexed |
 | [`orchestration.py`](../../api/agent_platform/orchestration.py) | LangGraph StateGraph and Send fan-out for bounded independent investigation tracks and sanitized reports. | Reviewed |
 | [`paid_tool_smoke.py`](../../api/agent_platform/paid_tool_smoke.py) | Navigation hint: paid tool smoke; source behavior not independently reviewed. | Indexed |
-| [`persistent_graph.py`](../../api/agent_platform/persistent_graph.py) | Typed resumable read-only execution graph, wake authorization, deterministic composition and verification. | Reviewed |
+| [`persistent_graph.py`](../../api/agent_platform/persistent_graph.py) | Historical graph status, integrity verification and scoped cancellation only. | Reviewed |
 | [`persistent_tool_canary.py`](../../api/agent_platform/persistent_tool_canary.py) | Bounded three-wake model-selected local-tool canary; validates actual tool calls and persisted result digest. | Reviewed |
 | [`personal_bridge.py`](../../api/agent_platform/personal_bridge.py) | Private Operly signed-session Personal entry point, isolated thread key, scheduled reads and receipt reporting. Classifies typed provider timeout wrappers. Recover typed provider failure. Align production supersteps. | Reviewed |
-| [`personal_goal_tools.py`](../../api/agent_platform/personal_goal_tools.py) | Signed-user native persistent-goal tools with trusted owner/session scope; short read-only jobs. | Reviewed |
+| [`personal_goal_tools.py`](../../api/agent_platform/personal_goal_tools.py) | Historical Personal goal status and scoped cancellation only. | Reviewed |
 | [`personal_history_http.py`](../../api/agent_platform/personal_history_http.py) | Gated read-only archive conversation/message endpoints; archived content never replayed into agents. | Reviewed |
 | [`luna_benchmark.env.sh`](../../api/agent_platform/luna_benchmark.env.sh) | Explicit development-only shell profile for Luna native-harness benchmarking; no automatic activation. | Reviewed |
 | [`personal_history_import.py`](../../api/agent_platform/personal_history_import.py) | Operator-only transcript export/prepare/seal/open/import with expected counts and approved owners; archive not a checkpoint. | Reviewed |
-| [`personal_wake.py`](../../api/agent_platform/personal_wake.py) | Durable sequential Personal MCP wakes and goal controller; renews exact-capability authority per wake. | Reviewed |
 | [`progress_guard.py`](../../api/agent_platform/progress_guard.py) | Before-model middleware fingerprints current-turn tool actions and terminates repeated cycles as incomplete. Preserve complete first source receipt. Align production model ceilings. | Reviewed |
 | [`provider_pacing.py`](../../api/agent_platform/provider_pacing.py) | Gateway-local admission pacing and capped Retry-After parsing; not cross-replica accounting. | Reviewed |
 | [`router.py`](../../api/agent_platform/router.py) | Internal service-authenticated experimental /internal/agents/run route. | Reviewed |
@@ -368,8 +367,6 @@ Backend contracts, regressions, PostgreSQL integration, and explicitly gated liv
 | [`test_personal_goal_tools.py`](../../api/tests/test_personal_goal_tools.py) | Test target: personal goal tools; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_personal_mcp_bridge.py`](../../api/tests/test_personal_mcp_bridge.py) | Test target: personal mcp bridge; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_personal_mcp_checkpoint_postgres.py`](../../api/tests/test_personal_mcp_checkpoint_postgres.py) | Test target: personal mcp checkpoint postgres; inspect assertions and fixtures for the exact contract. | Indexed |
-| [`test_personal_mcp_wake.py`](../../api/tests/test_personal_mcp_wake.py) | Test target: personal mcp wake; inspect assertions and fixtures for the exact contract. | Indexed |
-| [`test_personal_mcp_wake_postgres.py`](../../api/tests/test_personal_mcp_wake_postgres.py) | Test target: personal mcp wake postgres; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_personal_quota_checkpoint.py`](../../api/tests/test_personal_quota_checkpoint.py) | Test target: personal quota checkpoint; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_progress_guard.py`](../../api/tests/test_progress_guard.py) | Test target: progress guard; inspect assertions and fixtures for the exact contract. Tests native Command callback receipts. Tests method and source evidence. Production graph overhead tests. | Indexed |
 | [`test_provider_gateway.py`](../../api/tests/test_provider_gateway.py) | Test target: provider gateway; inspect assertions and fixtures for the exact contract. | Indexed |

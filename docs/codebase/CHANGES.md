@@ -1,5 +1,35 @@
 # Codebase change records
 
+## 2026-12-09 — Repair historical PostgreSQL test collection
+
+- `api/tests/test_persistent_graph_postgres.py`: Restore repository API import path for root-invoked disposable PostgreSQL CI; no production behavior changes. Rerun required.
+
+## 2026-12-09 — Remove retired legacy workflow executors (draft)
+
+- `api/agent_platform/personal_wake.py`: Remove retired scheduled wake and controller implementation.
+- `api/agent_platform/persistent_graph.py`: Retain historical graph status, integrity and scoped cancellation; remove schedule and execution functions.
+- `api/agent_platform/personal_goal_tools.py`: Retain historical goal status and scoped cancellation; remove scheduling and keep signed account validation.
+- `api/tests/test_persistent_graph.py`: Verify historical scope and scheduler-independent gate.
+- `api/tests/test_personal_goal_tools.py`: Verify historical scope and no schedule tools.
+- `api/tests/test_persistent_graph_postgres.py`: Replace retired execution fixtures with stored historical graph/goal integrity and isolation fixtures.
+- `api/tests/test_mcp_schedule_selection.py`: Preserve signed account selection validation; remove retired dispatch fixture.
+- `api/tests/test_personal_mcp_wake.py`: Remove retired wake executor tests.
+- `api/tests/test_personal_mcp_wake_postgres.py`: Remove retired wake execution tests.
+- `.github/workflows/dragonzpyder-api.yml`: Remove deleted tests from explicit CI lists.
+- `.github/workflows/mcp-connections.yml`: Remove deleted source from compile and trigger lists; retain signed account validation.
+- `CODEBASE.md`: Point scheduling navigation to native workflows.
+- `README.md`: Update canonical scheduler and test navigation.
+- `api/agent_platform/CODE_MAP.md`: Remove retired executor inventory and update history roles.
+- `api/agent_platform/PERSONAL_GOALS.md`: Replace obsolete operating guide with historical compatibility guidance.
+- `api/agent_platform/GOAL_CONTROLLER.md`: Mark removed controller and preserve history guidance.
+- `api/agent_platform/TOOL_RUNTIME_ARCHITECTURE.md`: Mark old wake selection as historical.
+- `api/tests/README.md`: Remove deleted test entries.
+- `docs/codebase/FILE_INDEX.md`: Remove deleted paths and update history roles.
+- `docs/codebase/IMPLEMENTATION.md`: Document retirement boundaries and retained evidence.
+
+No production data mutation, scheduling, paid calls or deployment. CI and coordinated rollout review pending.
+
+
 ## 2026-12-09 — Retire legacy workflow worker registrations (draft)
 
 - `api/agent_platform/worker.py`: Remove Personal MCP wake, execution graph and goal controller registrations; stale flags cannot restore them. Preserve native workflow, cron/event, maintenance and retained operator tasks.

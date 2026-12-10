@@ -98,8 +98,6 @@ Read [repository instructions](../../AGENTS.md) and [codebase navigation](../../
 | [`test_personal_goal_tools.py`](test_personal_goal_tools.py) | Test target: personal goal tools; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_personal_mcp_bridge.py`](test_personal_mcp_bridge.py) | Test target: personal mcp bridge; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_personal_mcp_checkpoint_postgres.py`](test_personal_mcp_checkpoint_postgres.py) | Test target: personal mcp checkpoint postgres; inspect assertions and fixtures for the exact contract. | Indexed |
-| [`test_personal_mcp_wake.py`](test_personal_mcp_wake.py) | Test target: personal mcp wake; inspect assertions and fixtures for the exact contract. | Indexed |
-| [`test_personal_mcp_wake_postgres.py`](test_personal_mcp_wake_postgres.py) | Test target: personal mcp wake postgres; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_personal_quota_checkpoint.py`](test_personal_quota_checkpoint.py) | Test target: personal quota checkpoint; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_progress_guard.py`](test_progress_guard.py) | Test target: progress guard; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_provider_gateway.py`](test_provider_gateway.py) | Test target: provider gateway; inspect assertions and fixtures for the exact contract. | Indexed |
