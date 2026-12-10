@@ -23,19 +23,15 @@ Start at [CODEBASE.md](../CODEBASE.md), [file inventory](../docs/codebase/FILE_I
 | [`companion.js`](companion.js) | Navigation hint: companion; source behavior not independently reviewed. | Indexed |
 | [`dictation.js`](dictation.js) | Navigation hint: dictation; source behavior not independently reviewed. | Indexed |
 | [`image-progress.mjs`](image-progress.mjs) | Navigation hint: image progress; source behavior not independently reviewed. | Indexed |
-| [`internal-inference.mjs`](internal-inference.mjs) | Navigation hint: internal inference; source behavior not independently reviewed. | Indexed |
 | [`main.py`](main.py) | FastAPI compiled-page server, native API and compatibility proxy dispatch, admin protection and security headers. | Reviewed |
 | [`mesh-picker.js`](mesh-picker.js) | Navigation hint: mesh picker; source behavior not independently reviewed. | Indexed |
-| [`mesh-server.mjs`](mesh-server.mjs) | Navigation hint: mesh server; source behavior not independently reviewed. | Indexed |
 | [`mesh.css`](mesh.css) | Stylesheet: mesh; inspect selectors and importing page. | Indexed |
 | [`mesh.js`](mesh.js) | Navigation hint: mesh; source behavior not independently reviewed. | Indexed |
 | [`package.json`](package.json) | Data/configuration fixture: package; inspect schema and consumers. | Indexed |
 | [`privacy.html`](privacy.html) | Navigation hint: privacy; source behavior not independently reviewed. | Indexed |
-| [`realtime-server.mjs`](realtime-server.mjs) | Navigation hint: realtime server; source behavior not independently reviewed. | Indexed |
 | [`requirements.txt`](requirements.txt) | Navigation hint: requirements; source behavior not independently reviewed. | Indexed |
 | [`robots.txt`](robots.txt) | Navigation hint: robots; source behavior not independently reviewed. | Indexed |
 | [`script.js`](script.js) | Navigation hint: script; source behavior not independently reviewed. | Indexed |
-| [`server.mjs`](server.mjs) | Navigation hint: server; source behavior not independently reviewed. | Indexed |
 | [`sitemap.xml`](sitemap.xml) | Navigation hint: sitemap; source behavior not independently reviewed. | Indexed |
 | [`terms.html`](terms.html) | Navigation hint: terms; source behavior not independently reviewed. | Indexed |
 | [`ui-v1.css`](ui-v1.css) | Stylesheet: ui v1; inspect selectors and importing page. | Indexed |

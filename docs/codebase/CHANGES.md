@@ -1,5 +1,24 @@
 # Codebase change records
 
+## 2026-12-09 — Remove duplicate Web Node HTTP backend
+
+- `web/server.mjs`: Remove obsolete Node HTTP implementation or its backend-only tests; canonical FastAPI contract retained.
+- `web/mesh-server.mjs`: Remove obsolete Node HTTP implementation or its backend-only tests; canonical FastAPI contract retained.
+- `web/realtime-server.mjs`: Remove obsolete Node HTTP implementation or its backend-only tests; canonical FastAPI contract retained.
+- `web/internal-inference.mjs`: Remove obsolete Node HTTP implementation or its backend-only tests; canonical FastAPI contract retained.
+- `web/tests/mesh.test.mjs`: Remove obsolete Node HTTP implementation or its backend-only tests; canonical FastAPI contract retained.
+- `web/tests/internal-inference.test.mjs`: Remove obsolete Node HTTP implementation or its backend-only tests; canonical FastAPI contract retained.
+- `web/package.json`: Update canonical Web startup, CI coverage or navigation.
+- `.github/workflows/web.yml`: Update canonical Web startup, CI coverage or navigation.
+- `.github/workflows/ai-mesh.yml`: Update canonical Web startup, CI coverage or navigation.
+- `web/README.md`: Update canonical Web startup, CI coverage or navigation.
+- `web/CODE_MAP.md`: Update canonical Web startup, CI coverage or navigation.
+- `web/tests/README.md`: Update canonical Web startup, CI coverage or navigation.
+- `docs/codebase/FILE_INDEX.md`: Update canonical Web startup, CI coverage or navigation.
+- `docs/codebase/IMPLEMENTATION.md`: Update canonical Web startup, CI coverage or navigation.
+
+No production deployment or account cutover. Frontend build and browser utility tests retained. CI pending.
+
 ## 2026-12-09 — Adopt shared browser authentication across MCP and status
 
 - `api/auth/dependencies.py`: Share browser request validation or retain compatible regression/architecture documentation.
