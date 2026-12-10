@@ -466,6 +466,10 @@ def as_langchain_tool(tool):
         handle_tool_error=True)
 
 
+async def advertised_catalog(grant):
+    return await run_operation({"op":"catalog","grant":_grant_payload(grant)})
+
+
 async def probe(grant):
     return await run_operation({"op":"probe","grant":_grant_payload(grant)})
 
@@ -482,7 +486,7 @@ async def interactive(grant, payload, answers):
 async def _mcp(operation):
     from .mcp_broker import (McpGrant, discover_granted_mcp_tools, input_schema,
                              invoke_granted_mcp_tool, tool_alias)
-    from .mcp_host import probe_grant, read_granted_primitive
+    from .mcp_host import probe_grant, read_granted_primitive, advertised_tool_catalog
     raw=operation["grant"]
     grant=McpGrant(raw["provider_id"], raw["url"], frozenset({_public_host(raw["url"])}),
                    raw["headers"], frozenset(raw["capabilities"]), raw["sdk_mode"],
@@ -495,6 +499,8 @@ async def _mcp(operation):
         os.environ.update(DRAGONZPYDER_MCP_SDK_AUTO_ENABLED="1",
                           DRAGONZPYDER_MCP_EGRESS_FIREWALL_ENFORCED="1",
                           DRAGONZPYDER_MCP_ISOLATED_CHILD="1")
+    if operation["op"]=="catalog":
+        return await advertised_tool_catalog(grant)
     if operation["op"]=="probe":
         return await probe_grant(grant)
     if operation["op"]=="primitive":
