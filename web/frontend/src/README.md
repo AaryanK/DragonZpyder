@@ -177,3 +177,5 @@ GenUI composition preserves the original prose/widget order for independently re
 Connected Apps now uses the existing shared JSON/CSRF client and workspace-owned session catalog rather than global selection events. Recorded inactive account states and scope strings are visible; failed reads preserve last verified selections as stale until a full read succeeds, with backend authorization still authoritative. Background receipt polling explicitly marks stale selected-chat data and permits read-only retry. CI pending.
 
 `NativeTriggers.jsx`: Tasks uses canonical recurring/event list/read endpoints and explicit review of existing records before confirm/cancel. No client scheduler, new trigger plan creation, fabricated next-run times or automatic mutation replay. See the implementation guide for readiness and authorization boundaries. CI pending.
+
+Native browser voice uses the canonical session contract exclusively; ordinary text chat no longer contains retired voice dispatch. Canonical readiness gates the launch control. CI and live acceptance pending.
