@@ -253,6 +253,9 @@ async def probe_grant(grant):
     """One explicit owner-authorized probe, not global background discovery."""
     from .mcp_broker import _connection
     config=_connection(grant)
+    from .mcp_github_boundary import enabled, GITHUB_URL, probe
+    if enabled() and grant.url == GITHUB_URL:
+        return await probe(grant)
     if grant.sdk_mode==MODERN:
         async with asyncio.timeout(MAX_OPERATION_SECONDS):
             async with open_sdk_client(grant) as client:
