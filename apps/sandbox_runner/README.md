@@ -1,5 +1,9 @@
 # DragonZpyder isolated computer execution plane
 
+## Shared namespace execution host for MCP (2026-12-10)
+
+The existing private Computer service can additionally host the fixed MCP protocol executor. Build `apps/sandbox_runner/Dockerfile.namespace` from the repository root so the API's canonical MCP code is packaged directly. The exact signed `/v2/computer/mcp-operation` route requires durable nonce coordination and `DRAGONZPYDER_MCP_EXECUTION_HOST_ENABLED=1`; it is not a user Computer tool or session. UID/GID 10002 is separate from all Computer guests (10001); credentials are transient stdin and only enter the isolated SDK child after namespace attestation. The API keeps identity, grants, approvals and encrypted durable credentials. No direct-connect fallback. The existing Computer guest stays offline. The API must explicitly set `DRAGONZPYDER_MCP_REMOTE_RUNNER_ENABLED=1` only after the host is deployed; actual signed preflight, OAuth and Computer regression acceptance remain necessary.
+
 ## 2026-12-04 — Railway-native Computer service (qualification pending)
 
 The dedicated Railway Computer service uses Bubblewrap and Linux namespaces, not a host Docker socket, nested Docker daemon or per-task Railway Sandbox VM. The image build recipe is packaging only. It uses a single live session per service, an unprivileged PID-1 supervisor, private bounded tmpfs workspace, sanitized environment, read-only curated image paths, inherited offline syscall filter and independent watchdog/parent-death handling. Only bounded workspace snapshots cross the process boundary; no guest content is extracted on the controller filesystem. Railway's service CPU and memory limits bound aggregate resources; per-task cgroup delegation was not available in the live probe, so do not claim per-task cgroups or VM-equivalent isolation.
