@@ -1020,6 +1020,54 @@ WHERE day>=((now() AT TIME ZONE 'UTC')::date-29)
 GROUP BY day,surface,event ORDER BY day DESC,surface,event LIMIT 241
 """
 
+# Append-only callback journal is independent of completion receipts.
+JOURNAL_EVENTS = """
+SELECT j.attempt_id,j.goal_id,j.phase,j.ordinal,j.event,j.kind,j.family,
+       j.offset_ms,j.duration_ms,j.outcome,j.omitted,j.recorded_at
+FROM dz_execution_journal j
+JOIN dz_first_party_chat_requests r ON r.owner_id=j.owner_id AND r.request_id=j.request_id
+WHERE j.request_id=$1
+AND (SELECT count(*) FROM dz_first_party_chat_requests WHERE request_id=$1)=1
+ORDER BY j.recorded_at,j.attempt_id,j.ordinal LIMIT 1025
+"""
+JOURNAL_ATTENTION = """
+WITH attempts AS (
+    SELECT attempt_id,request_id,goal_id,phase,min(recorded_at) AS first_record,
+           max(recorded_at) AS latest_record,
+           bool_or(event='scope_started') AS has_start,
+           bool_or(event='scope_ended') AS has_end,
+           count(*) FILTER (WHERE event='callback_started') AS callback_starts,
+           count(*) FILTER (WHERE event='callback_finished') AS callback_finishes
+    FROM dz_execution_journal
+    WHERE recorded_at>=now()-interval '30 days'
+    GROUP BY attempt_id,request_id,goal_id,phase
+)
+SELECT * FROM attempts WHERE NOT has_end AND latest_record<now()-interval '2 minutes'
+ORDER BY latest_record DESC,attempt_id LIMIT 101
+"""
+JOURNAL_COVERAGE = """
+WITH attempts AS (
+    SELECT attempt_id,bool_or(event='scope_started') AS has_start,
+           bool_or(event='scope_ended') AS has_end,
+           max(recorded_at) AS latest_record,
+           count(*) FILTER (WHERE event='writer_checkpoint') AS checkpoints,
+           max(ordinal-1000) FILTER (WHERE event='writer_checkpoint') AS highest_checkpoint,
+           max(omitted) AS max_reported_omissions,
+           count(*) FILTER (WHERE event='callback_started') AS callback_starts,
+           count(*) FILTER (WHERE event='callback_finished') AS callback_finishes
+    FROM dz_execution_journal WHERE recorded_at>=now()-interval '30 days'
+    GROUP BY attempt_id
+)
+SELECT count(*) AS observed_attempts,count(*) FILTER (WHERE has_start) AS with_start,
+       count(*) FILTER (WHERE has_end) AS with_end,
+       count(*) FILTER (WHERE NOT has_end AND latest_record<now()-interval '2 minutes') AS stale_without_end,
+       count(*) FILTER (WHERE checkpoints<highest_checkpoint) AS with_checkpoint_gaps,
+       count(*) FILTER (WHERE max_reported_omissions>0) AS with_reported_omissions,
+       sum(callback_starts)::bigint AS callback_starts,
+       sum(callback_finishes)::bigint AS callback_finishes
+FROM attempts
+"""
+
 
 def _safe(rows, limit):
     def value(v):
@@ -1101,7 +1149,7 @@ async def evidence(ledger, view, request_id=None):
                      "failure_diagnostic", "failed_callback_receipts", "failed_callback_events",
                      "failed_workflow_callback_receipts", "failed_workflow_callback_events", "browser_delivery",
                      "tool_selection", "failed_chat_tool_selection", "failed_workflow_tool_selection",
-                     "subsystem_boundaries", "failed_chat_boundaries", "failed_workflow_boundaries", "browser_client_timings")
+                     "subsystem_boundaries", "failed_chat_boundaries", "failed_workflow_boundaries", "browser_client_timings", "durable_execution_journal")
             reports = await asyncio.gather(
                 _read(_conversation_db, WORKFLOWS, request_id),
                 _read(_conversation_db, TOOL_EVENTS, request_id, limit=512),
@@ -1119,7 +1167,8 @@ async def evidence(ledger, view, request_id=None):
                 _read(_conversation_db, BOUNDARY_EVENTS, request_id, limit=256),
                 _read(_conversation_db, FAILED_BOUNDARY_EVENTS, request_id, limit=256),
                 _read(_conversation_db, FAILED_WORKFLOW_BOUNDARY_EVENTS, request_id, limit=256),
-                _read(_conversation_db, CLIENT_TIMINGS,request_id,limit=20))
+                _read(_conversation_db, CLIENT_TIMINGS,request_id,limit=20),
+                _read(_conversation_db, JOURNAL_EVENTS,request_id,limit=1024))
             result["sources"].update(zip(names, reports))
             try:
                 key = await _origin_key(_conversation_db, request_id)
@@ -1135,7 +1184,9 @@ async def evidence(ledger, view, request_id=None):
                               "not wall-clock spans or proof of complete execution. "
                               "Root stream tool events overlap callback observations; do not sum them. "
                               "Selection counts describe the harness boundary, not verified provider acceptance. "
-                              "Callback ancestry links only within each collector, not a complete distributed trace.")
+                              "Callback ancestry links only within each collector, not a complete distributed trace. "
+                              "Journal records are best-effort writer commits, not dispatch or external-effect receipts; "
+                              "the most recent batch can be lost on a crash.")
         else:
             result["note"] = "Correlation withheld: exactly one matching persisted chat request is required."
         result["request_id"] = str(request_id)
@@ -1178,7 +1229,9 @@ async def evidence(ledger, view, request_id=None):
         result["sources"] = {"requests_needing_attention": attention, "inference_failure_groups": failures,
                              "uncertain_request_diagnostic_coverage": failure_coverage,
                              "uncertain_request_failure_groups": failure_groups, "workflow_attention": workflow_attention}
-        result["note"] = ("Recorded request uncertainty, reported incomplete/failed/cancelled tasks and accepted "
+        result["sources"]["stale_journal_attempts"] = await _read(_conversation_db, JOURNAL_ATTENTION)
+        result["note"] = ("Journal attempts without a recent checkpoint or end marker require investigation, not automatic replay. "
+                          "Recorded request uncertainty, reported incomplete/failed/cancelled tasks and accepted "
                           "requests last updated over 20 minutes ago. The latter can be legitimate long-running tasks. "
                           "Failure categories are best-effort observations, not evidence of absent external effects. Not exhaustive incidents or proof of user-visible failure.")
     elif view == "resources":
@@ -1270,6 +1323,7 @@ async def evidence(ledger, view, request_id=None):
                              "completed_request_receipt_integrity":receipts,"voice_origin_coverage":voice,
                              "origin_coverage_by_operation":operations,"owner_correlated_request_sample":origins,
                              "langfuse_trace_readback_sample":traces}
+        result["sources"]["durable_journal_coverage"] = await _read(_conversation_db,JOURNAL_COVERAGE,limit=1)
         from observability import export_health
         result["sources"]["local_export_counters"]=_safe([export_health()],1)
         result["note"] = ("30-day ledger field coverage only, not the percentage of real traffic captured. "
