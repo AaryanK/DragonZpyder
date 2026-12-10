@@ -8,6 +8,10 @@ authorization, approvals and workspace-specific capabilities.**
 
 The original integration slice below was staging-only. Later first-party chat, voice, identity, MCP and goal paths exist in source; verify current deployment and gates rather than inferring rollout from these historical notes.
 
+## GitHub namespace read pilot
+
+[mcp_github_boundary.py](mcp_github_boundary.py) is the opt-in production read-pilot transport. It starts one bounded unprivileged network namespace per operation, uses a private Unix socket relay with reviewed HTTPS authorities, and delegates protocol handling to the existing MCP broker and SDK. OAuth, encrypted credential persistence and user authorization remain API-owned. Other external providers, writes and scheduled actions are not enabled by this pilot. Deployment and live OAuth acceptance remain pending.
+
 ## External MCP network qualification
 
 See [MCP_EGRESS_QUALIFICATION.md](MCP_EGRESS_QUALIFICATION.md) for the proposed independently enforced execution boundary and staging acceptance requirements. [mcp_egress_probe.py](mcp_egress_probe.py) is an operator-only controlled-canary diagnostic; it cannot attest to network enforcement. Neither file enables any runtime path or production flag.
