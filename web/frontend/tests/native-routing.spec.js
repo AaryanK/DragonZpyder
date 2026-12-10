@@ -1389,3 +1389,61 @@ test("Workflow failure receipts appear once in their originating conversation",a
   await expect(page.getByText("Foreign receipt",{exact:true})).toHaveCount(0);
   await expect(page.getByText("Malformed receipt",{exact:true})).toHaveCount(0);
 });
+
+
+test("Connected apps preserve selections on failed refresh and expose inactive lifecycle states",async({page})=>{
+  const alias="c"+"a".repeat(30),expired="c"+"b".repeat(30);
+  let unavailable=false;
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Apps fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/internal/mcp/providers",r=>r.fulfill({json:{providers:[{provider_id:"fixture",description:"Fixture provider",requested_scopes:["read:repo"]}]}}));
+  await page.route("**/dz/internal/mcp/connections",r=>unavailable?r.fulfill({status:503,json:{detail:"Unavailable"}}):r.fulfill({json:{connections:[{connection_id:alias,status:"active",provider_id:"fixture",label:"Active fixture",scopes:["read:repo"]},{connection_id:expired,status:"expired",provider_id:"fixture",label:"Expired fixture",scopes:[]}]}}));
+  await page.goto("/app");
+  await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Apps",exact:true}).click();
+  const apps=page.getByRole("region",{name:"DragonZpyder MCP connections"});
+  const active=apps.getByRole("checkbox",{name:"Active fixture",exact:true});
+  const inactive=apps.getByRole("checkbox",{name:"Expired fixture",exact:true});
+  await expect(active).toBeEnabled();
+  await expect(inactive).toBeDisabled();
+  await expect(apps.getByRole("button",{name:"Reconnect (new authorization)"})).toBeVisible();
+  await active.check();
+  unavailable=true;
+  await apps.getByRole("button",{name:"Refresh",exact:true}).click();
+  await expect(apps.getByText(/Last verified accounts are shown/)).toBeVisible();
+  await expect(active).toBeChecked();
+  await expect(active).toBeDisabled();
+  unavailable=false;
+  await apps.getByRole("button",{name:"Refresh",exact:true}).click();
+  await expect(active).toBeEnabled();
+  await expect(active).toBeChecked();
+});
+
+test("Failed background result read is visible and retry reconciles without resending",async({page})=>{
+  const cid="00000000-0000-4000-8000-000000000121";
+  const goal="00000000-0000-4000-8000-000000000122";
+  let unavailable=true,chatCalls=0;
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,agent_stream_enabled:true,durable_workflows_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Polling fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Polling chat",updated_at:"2026-12-09T00:00:00Z"}]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"user",content:"Schedule work"}],workflow_results:[]}}));
+  const result={id:"workflow-result:"+goal+":1",conversation_id:cid,content:"Recovered background result."};
+  await page.route("**/dz/v2/personal/conversations/"+cid+"/workflow-results",r=>unavailable?r.fulfill({status:503,json:{detail:"Unavailable"}}):r.fulfill({json:{workflow_results:[result,result],mcp_action_updates:[]}}));
+  await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[]}}));
+  await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
+  await page.route("**/dz/v2/personal/chat*",r=>{chatCalls++;return r.fulfill({status:500,json:{}});});
+  await page.goto("/app");
+  await expect(page.getByText("Schedule work",{exact:true})).toBeVisible();
+  const retry=page.getByRole("button",{name:"Retry background updates"});
+  await expect(retry).toBeVisible({timeout:20000});
+  unavailable=false;
+  await retry.click();
+  await expect(page.getByText("Recovered background result.",{exact:true})).toHaveCount(1);
+  await expect(retry).toHaveCount(0);
+  expect(chatCalls).toBe(0);
+});
