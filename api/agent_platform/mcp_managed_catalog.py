@@ -653,5 +653,54 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
         except Exception:
             raise ToolException("App directory temporarily unavailable") from None
 
+    @tool("list_app_tools")
+    async def list_app_tools(service: str) -> dict:
+        """Return the complete live tool-name inventory of ONE connected service in one call.
+        Use for questions such as "what are all my GitHub tools?" instead of paging search_apps.
+        This is metadata only; a listed tool is not proof that its operation is authorized.
+        Report the returned inventory once. Never repeat this call to get more pages.
+        """
+        if not isinstance(service,str) or not re.fullmatch(r"[a-z][a-z0-9_-]{1,30}",service.lower()):
+            raise ToolException("Provide the exact service ID, such as github")
+        try:
+            await authorize()
+            pid=service.lower()
+            reviewed=reviewed_providers()
+            p=reviewed.get(pid)
+            if p is None:
+                return {"service":pid,"status":"unknown_service","complete":False}
+            rows=await manager.list_connections(owner)
+            active=[r for r in rows if r["status"]=="active" and r["provider_id"]==pid]
+            selected=set(selected_account_ids)
+            automatic=set(automatic_chat_accounts(rows,selected,reviewed))
+            eligible=[r for r in active if r["connection_id"] in selected|automatic]
+            if len(eligible)!=1:
+                return {"service":pid,"status":"choose_account" if len(eligible)>1 or len(active)>1 else
+                    "enable_chat_access" if active else "connection_required","complete":False,
+                    "manage_url":"https://dragonzpyder.xyz/app?panel=connections&provider="+pid}
+            alias=eligible[0]["connection_id"]
+            try:
+                live=await _advertised_metadata(manager,owner,alias,alias in automatic)
+            except Exception:
+                return {"service":pid,"status":"live_discovery_unavailable","complete":False,
+                        "configured_tools":sorted(p.readonly_tools|frozenset(dict(p.approval_tools)))}
+            names={x["name"] for x in live}
+            if live_actions is not None:
+                live_actions.difference_update({pair for pair in live_actions if pair[0]==alias})
+                if p.sdk_mode=="sdk_auto" and pid!="operly":
+                    live_actions.update((alias,name) for name in names-p.readonly_tools-set(dict(p.approval_tools)))
+            from .mcp_actions import action_enabled
+            reads=names&p.readonly_tools
+            routine=names&p.routine_action_tools if action_enabled() else set()
+            confirmation=names-reads-routine if action_enabled() and p.sdk_mode=="sdk_auto" and pid!="operly" else set()
+            return {"service":pid,"status":"live","complete":True,"total":len(names),
+                    "provider_id":alias,"reviewed_reads":sorted(reads),
+                    "routine_if_explicit":sorted(routine),"requires_confirmation":sorted(confirmation),
+                    "runtime_unavailable":sorted(names-reads-routine-confirmation),
+                    "note":"Complete advertised tool-name inventory; no further pages. Provider permissions are enforced on invocation."}
+        except Exception:
+            raise ToolException("App inventory temporarily unavailable") from None
+
     search_apps.handle_tool_error = True
-    return [search_apps]
+    list_app_tools.handle_tool_error = True
+    return [search_apps,list_app_tools] if live_actions is not None else [search_apps]
