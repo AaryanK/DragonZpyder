@@ -72,7 +72,7 @@ Evaluate matched models/fixtures/budgets and report repetitions, failures and pa
 - `runtime.py`: checkpointed agent execution and bounded parallel experiments; production availability and end-to-end budgets require evidence.
 - `computer.py`: signed workspace-scoped transport, not registered as an agent tool; Personal contract and isolation unverified.
 - `first_party_chat.py`: native text chat, authenticated owner and MCP account IDs; no attachment IDs in ChatInput.
-- `first_party_voice.py`: audio-only WebRTC session with empty tools; not core tool execution.
+- `openrouter_voice.py`: canonical transport-neutral native voice sessions via the shared chat harness. `first_party_voice.py` retains historical teardown only in the cleanup branch.
 - `provider_gateway.py`: media routes exist; core multimodal workflow and artifact publication not established.
 - Managed MCP/OAuth, identity migration, Hatchet goals, streaming and receipt paths exist in source with gates. Do not infer rollout from code.
 

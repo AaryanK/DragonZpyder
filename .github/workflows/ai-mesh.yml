@@ -1,21 +1,23 @@
 name: DragonZpyder AI Mesh tests
 on:
-  push:
-    branches: [codex/consolidate-dragonzpyder-web]
-    paths: [web/mesh-server.mjs, web/mesh.js, web/server.mjs, web/frontend/src/workspace-controller.js, web/frontend/src/runtime.jsx, web/package.json, "web/tests/**", ".github/workflows/ai-mesh.yml"]
   pull_request:
-    paths: [web/mesh-server.mjs, web/mesh.js, web/server.mjs, web/frontend/src/workspace-controller.js, web/frontend/src/runtime.jsx, web/package.json, "web/tests/**"]
+    paths: ["web/backend/**", "web/main.py", "web/mesh.js", "web/mesh-picker.js", "web/image-progress.mjs", "web/package.json", "web/tests/**", ".github/workflows/ai-mesh.yml"]
+  push:
+    branches: [develop, codex/consolidate-dragonzpyder-web]
+    paths: ["web/backend/**", "web/main.py", "web/mesh.js", "web/mesh-picker.js", "web/image-progress.mjs", "web/package.json", "web/tests/**", ".github/workflows/ai-mesh.yml"]
 jobs:
-  node-tests:
+  canonical-mesh:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    defaults:
-      run:
-        working-directory: web
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r web/requirements.txt pytest
+      - run: pytest -q web/tests/test_fastapi_web.py web/tests/test_mesh_attachments.py web/tests/test_mesh_model_catalogue.py web/tests/test_mesh_image_generation.py web/tests/test_native_first_party_proxy.py
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: npm test
+      - run: npm test --prefix web

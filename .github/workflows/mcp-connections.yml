@@ -6,7 +6,6 @@ on:
       - "api/agent_platform/mcp_*"
       - "api/agent_platform/personal_bridge.py"
       - "api/agent_platform/personal_goal_tools.py"
-      - "api/agent_platform/personal_wake.py"
       - "api/agent_platform/migrations/20261122_mcp_connections.sql"
       - "api/agent_platform/migrations/20261122_personal_mcp_goal_selections.sql"
       - "api/tests/test_mcp_host*.py"
@@ -45,14 +44,13 @@ jobs:
             "cryptography>=44,<50" "httpx>=0.27,<1" "fastapi>=0.115,<1" \
             "asyncpg>=0.30,<1" "langchain-mcp-adapters>=0.3,<0.4" \
             "jsonschema>=4.22,<5"
-      - name: Compile connection and scheduling code
+      - name: Compile connection and historical goal code
         run: |
           python -m compileall -q api/agent_platform/mcp_connections.py \
             api/agent_platform/mcp_host.py \
             api/agent_platform/mcp_connection_http.py \
             api/agent_platform/mcp_managed_catalog.py \
             api/agent_platform/personal_bridge.py \
-            api/agent_platform/personal_wake.py \
             api/agent_platform/personal_goal_tools.py
       - name: Offline protocol, crypto and isolation tests
         run: |

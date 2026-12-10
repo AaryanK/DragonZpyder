@@ -3,6 +3,14 @@
 GitHub App read pilot (2026-12-09): Existing Connected Apps routes and selected-account chat catalog use the optional pinned GitHub App registry entry; no separate harness or credential store. GitHub App tokens have no OAuth scopes; only reviewed reads are offered, and GitHub enforces repository access. Production activation requires dedicated credential DB migrations, verified egress and browser OAuth acceptance.
 
 
+## Standalone Node inference API retirement (2026-12-09, review branch)
+
+The Python FastAPI entrypoint and authenticated compatibility aliases remain authoritative. The unused standalone Node API, its package manifest, test suite and CI job are removed; the former Operly JSON-completion success contract and stream rejection are exercised in the retained FastAPI gateway suite with a mocked provider and ledger. Existing web Node tooling, proxy compatibility, public routes, authorization and metering remain unchanged. Railway API and Web use Uvicorn; the agent worker uses the Python module entrypoint. No production cutover, paid provider calls or database changes; CI, downstream-client parity and rollback review remain required before merge.
+
+## Standalone Personal Core retirement (2026-12-09, review branch)
+
+Native first-party chat remains the canonical user-facing Personal runtime. The earlier disabled-by-default standalone Personal Core staging application is removed from this proposed source tree, along with its dedicated image, dependencies and obsolete standalone tests. The private `/internal/personal/v1/chat/completions` gateway, identity, usage accounting and persisted data are unchanged; its existing fail-closed regression is preserved in the main gateway suite. No service or database is removed. Railway inventory shows no standalone Personal Core service in the inspected DragonZpyder projects, but external consumers and deployment flags must be checked before merge. CI and production parity are pending.
+
 Conversation-bound MCP receipt increment (2026-12-05): The authenticated first-party chat binds newly prepared actions to its conversation in the encrypted approval payload. A selected interactive account/tool catalog exposes `get_mcp_action_status` to read only the exact original conversation's owner-scoped receipt state. This does not grant execution, expose remote payloads, or resume automatically; it supports a subsequent user turn. Existing unbound approvals remain in Connected Apps. The existing owner-checked history and workflow-results polling responses now also carry a separate minimal action status projection; the web transcript deduplicates by action ID and replaces status in the originating conversation. This delivers status without model inference or checkpoint mutation. Automatic agent resumption and workflow pause/resume remain pending; no additional database migration. CI pending.
 
 Interactive MCP forms increment (2026-12-05): `mcp_interactive.py` implements manual modern SDK multi-round-trip tool calls through the existing exact user-approved action ledger. Independently reviewed `interactive_action_tools` must be a subset of `approval_tools`; the separate interactive feature gate and all original approval/OAuth/egress gates apply. Each round is claimed before dispatch. Supported input-required responses are a single bounded form request with opaque nonempty server state and enum-string, boolean or bounded-integer fields. Encrypt the original arguments, exact provider/account/schema/description, question and opaque state; rotate the approval digest atomically and retain the original expiry. Only the question is exposed to the user approval UI, never the state. Send exact user-entered selections via the underlying SDK session with same tool and original arguments. No automatic SDK retry, model-generated answers, or permission widening. Max three questions within 15 minutes. URL/free-text/credential forms, direct legacy callbacks, sampling/roots and task extensions are not supported. Cancellation is local and does not undo earlier remote effects. No additional DB migration beyond the existing approval ledger; production activation, real-provider acceptance, native Android and chat/workflow continuation remain pending.
@@ -128,7 +136,7 @@ Current investigation: [latest engineering findings (2026-12-03)](LATEST_FINDING
 
 ## 2026-11-29 — Acceptance lab V2
 
-Acceptance lab V2: 30 families × 200 = 6,000 cases. First batch defaults to one per category. Adds independent randomized text/CSV/PDF/DOCX/XLSX/ZIP uploads, exact secret readback with inspect_attachment, automatic Python and text artifact fixtures, native PDF/DOCX/PPTX and four-format artifact pack checks (authenticated download SHA-256 plus native structural receipts), reasoning/authoring route tier and actual gateway model receipts, and Jev shadow candidate plus metered decision receipt checks. No applied Jev claim, cross-document semantic or visual quality claim, or live qualification. Uploaded fixtures are retained and count against storage; use a dedicated account. Ledger recovery verifies completed responses without resubmission.
+Historical acceptance lab V2 (before shadow retirement): 30 families × 200 = 6,000 cases. First batch defaults to one per category. Adds independent randomized text/CSV/PDF/DOCX/XLSX/ZIP uploads, exact secret readback with inspect_attachment, automatic Python and text artifact fixtures, native PDF/DOCX/PPTX and four-format artifact pack checks (authenticated download SHA-256 plus native structural receipts), reasoning/authoring route tier and actual gateway model receipts, and Jev shadow candidate plus metered decision receipt checks. The retired shadow benchmark is no longer offered; former routing fixtures verify the configured route and actual model receipts. No cross-document semantic or visual quality claim, or live qualification. Uploaded fixtures are retained and count against storage; use a dedicated account. Ledger recovery verifies completed responses without resubmission.
 
 
 Operator production acceptance uses `scripts/production_acceptance_probe.ts` on the existing private Railway Function. An operator-only expiring principal is provisioned by `api/identity/schema_operator_test_manual.sql`; normal password login, session cookies, CSRF and the canonical chat/request ledger execute each test. Identity RLS expiry and protected provisioning fields keep these principals bounded. This path adds no public auth endpoint, provider bypass, workspace grant or alternate agent runtime. Live evidence is reported separately from CI.
@@ -139,7 +147,7 @@ Source baseline: [d38aa819af86](https://github.com/AaryanK/DragonZpyder/tree/d38
 
 - [web/Dockerfile](../../web/Dockerfile) builds and tests React/Vite with Node 22, then serves it through Python FastAPI. [web/main.py](../../web/main.py) owns dispatch, security headers, native API forwarding, compatibility Operly forwarding and admin access. [web/frontend/src/main.jsx](../../web/frontend/src/main.jsx) hydrates or mounts the React app; [pages.jsx](../../web/frontend/src/pages.jsx) selects page and compatibility controllers. [workspace-controller.js](../../web/frontend/src/workspace-controller.js) owns transport orchestration, while React and the shared workspace store own presentation state.
 - [api/Dockerfile](../../api/Dockerfile) starts the non-root Uvicorn service. [api/main.py](../../api/main.py) registers identity, first-party chat/history/voice, MCP and Operly bridge routers. Its lifespan owns service state, including gated runtime and MCP manager initialization. [provider_gateway.py](../../api/provider_gateway.py) handles provider transport; the gateway is not a client-side agent.
-- [worker.py](../../api/agent_platform/worker.py) is a separate Hatchet process. It checks enablement and worker approval, registers ping and bounded job tasks, plus conditional monitor, Personal wake, execution graph, native canary, goal controller and Operly dispatch tasks. Import/registration does not create a user schedule.
+- [worker.py](../../api/agent_platform/worker.py) is a separate Hatchet process. It checks enablement and worker approval, registers ping and bounded job tasks, plus conditional monitor, native canary, native workflow and Operly dispatch tasks. Legacy Personal wake, execution graph and goal controller registrations are removed in this review branch. Registration does not create a user schedule.
 - [src/dragonzpyder](../../src/dragonzpyder/) is a thin packaged CLI/client, not the FastAPI harness. The root pyproject registers its CLI. No Android source tree appears in this baseline; do not assume its implementation is here.
 
 ## 2. Personal chat, from request to result
@@ -216,23 +224,13 @@ claim visual appearance, factual accuracy or comprehensive semantic success.
 A model profile with missing cost or latency is excluded, not ranked using
 a selected subset of successful calls.
 
-## P2 performance-informed selection
+## P2 performance-informed selection (retired runtime routing)
 
-The adaptive router can use operator-reviewed independent benchmark profiles
-with an explicit minimum sample and quality floor. Provider cost per success
-and p95 latency rank only approved candidates; attachment and durable paths
-retain conservative routing. Local decision inference is an offline classifier
-prototype with typed abstention, not a trained production neural model.
-No benchmark results or active model assignments are invented.
+Reviewed independent benchmark aggregates and validated profile-driven startup preflight are retained. The experimental keyword and benchmark-based runtime routing policy is removed; explicit configured supervisor and specialist overrides are the only model selection paths. Existing gateway recovery retries one transient model invocation on the same configured model. No model selection grants tools or widens budgets.
 
-## P2 decision transport
+## P2 decision transport (retired)
 
-The private Decisions adapter accepts a fixed routing descriptor rather than
-user text, reuses OPENROUTER_API_KEY under the existing production key ceiling
-and staging restrictions, and records an origin-correlated usage event and trace.
-Shadow decisions remain advisory and are excluded from parent-budget work.
-Enable DRAGONZPYDER_DECISION_SHADOW_ENABLED=1 after validation; the key must
-have an approved non-resetting limit. Live compatibility and calibration are outstanding.
+The shadow classifier, separate metered decision transport and benchmark are retired in this review branch. The authenticated legacy endpoint rejects with HTTP 410; existing receipt field is null for client compatibility. Historical usage records are retained. Reviewed authoring procedures moved unchanged to file_skills.py. No provider call or authority change.
 
 ## P2 structured native authoring
 
@@ -249,11 +247,8 @@ A ledger-backed first-party automatic-tools request can bind available lazy
 computer and media tools without composer checkboxes. Each action retains the
 existing session, scope, budget and admission checks; durable scheduling and
 voice retain distinct grants. Existing clients may still opt in explicitly.
-An approved builder candidate can be selected for explicit artifact requests.
-The existing System One module supports typed shadow decisions with an injected
-metered transport and labeled calibration. No live decision endpoint or
-self-training is implied. Reviewed skill instructions are read-only procedural
-knowledge, not authority.
+Explicit approved builder specialist overrides remain available.
+Reviewed skill instructions are read-only procedural knowledge, not authority.
 
 ## Live multi-artifact execution
 
@@ -278,9 +273,7 @@ uncertain phase fence and are not automatically replayed.
 
 ## Cross-capability recovery
 
-Adaptive routing can retry a transient model failure once using an existing
-approved alternate client within the original graph and deadline. The standard
-same-model retry is not stacked with adaptive recovery. A computer reservation
+Bounded inference recovery retries a transient model failure once on the same configured gateway model. A computer reservation
 whose response is lost before remote dispatch can be released by owner and run;
 uncertain dispatched allocations retain their hold. First-party usage evidence
 reports the observed gateway subtotal and missing costs, not a settled total.
@@ -317,7 +310,7 @@ Authenticated browser/native connection UI
 
 ## 5. Persistent objectives
 
-[worker.py](../../api/agent_platform/worker.py) registers Hatchet task factories in [jobs.py](../../api/agent_platform/jobs.py), [personal_wake.py](../../api/agent_platform/personal_wake.py) and [persistent_graph.py](../../api/agent_platform/persistent_graph.py), among others. [personal_goal_tools.py](../../api/agent_platform/personal_goal_tools.py) binds trusted owner/session/conversation to short read-only native goal tools. In personal_wake, start with `perform_personal_wake`, `execute_personal_goal_plan`, `make_personal_goal_controller_task`; wake authority is renewed for the original session and capability. In persistent_graph, start with `GraphStep`, `validate_plan`, `execute_graph_wake`, `_renew`, `_compose`, `_verify`. This is a typed resumable read-only path, not generalized arbitrary mutation or sandbox execution. Compare [goal receipts schema](../../api/agent_platform/migrations/20261121_personal_goal_receipts.sql), [graph tests](../../api/tests/test_persistent_graph.py), [Postgres graph tests](../../api/tests/test_persistent_graph_postgres.py), [wake tests](../../api/tests/test_personal_mcp_wake.py). For Operly dispatch inspect [operly_workflow_dispatch.py](../../api/agent_platform/operly_workflow_dispatch.py) separately; business authority remains Operly's.
+The canonical worker registers native durable workflows, cron/event adapters, and retained operator tasks. Historical graph and Personal goal tools preserve owner-scoped status, receipt integrity and eligible cancellation, without creating schedules or executing legacy wakes. See [native workflows](../../api/agent_platform/native_workflows.py) and [historical PostgreSQL tests](../../api/tests/test_persistent_graph_postgres.py).
 
 ## 6. Identity and Operly separation
 
@@ -346,7 +339,7 @@ The checkout-specific generated directory contains an index, a page for every tr
 
 ## Integrated V4 candidate paths
 
-Native chat uses the shared adaptive router and the canonical Deep Agents graph. Selected MCP reads may be bound directly or through bounded QuickJS. Selected artifacts pass through owner-bound encrypted storage and the signed scoped VM runner. Reviewed media operations pass through the capped provider gateway. Native voice transcripts enter the chat ledger; spoken playback remains separate. Native durable objectives are finite dependent phases dispatched by Hatchet with checkpoint/receipt fencing, original authority and shared model budget. All rollout gates remain off unless separately authorized. Tests use scripted providers; production validation remains outstanding.
+Native chat uses the configured supervisor and the canonical Deep Agents graph. Selected MCP reads may be bound directly or through bounded QuickJS. Selected artifacts pass through owner-bound encrypted storage and the signed scoped VM runner. Reviewed media operations pass through the capped provider gateway. Native voice transcripts enter the chat ledger; spoken playback remains separate. Native durable objectives are finite dependent phases dispatched by Hatchet with checkpoint/receipt fencing, original authority and shared model budget. All rollout gates remain off unless separately authorized. Tests use scripted providers; production validation remains outstanding.
 
 ### Browser sign-in correction
 
@@ -354,7 +347,7 @@ Once `/dz/status` establishes routing, signed-out `/app` goes directly to `/logi
 
 ## Modular streaming voice
 
-The optional modular route uses LiveKit WebRTC, Deepgram Flux STT and Aura streaming TTS, with no separate reasoning model. The canonical chat ledger and owner-scoped harness execute completed transcripts; original session authority is checked repeatedly. The browser prefers modular when the operator flag is enabled. Existing realtime transport remains independently gated. The worker uses a dedicated internal service credential and room nonce, not user cookies. Configure LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET and DRAGONZPYDER_VOICE_WORKER_TOKEN; worker additionally needs DEEPGRAM_API_KEY and DRAGONZPYDER_VOICE_API_ORIGIN. Apply the modular voice session migration after the native voice migration before enabling DRAGONZPYDER_MODULAR_VOICE_ENABLED. The duration/session quotas are admission bounds, not a verified provider-dollar ceiling. No live call, production migration or deployment has been performed. Full confirmed answer playback is streamed by TTS, but agent generation is not yet streamed into TTS; interruption does not replay an accepted task. Android modular transport and latency benchmarks remain pending.
+Historical modular LiveKit/Deepgram voice is retired in this review branch. Existing provider-room teardown and expiry reconciliation remain; no new modular admission or transcript dispatch. OpenRouter is the only native session path.
 
 ## OpenRouter-only voice (preferred gated transport)
 
@@ -577,3 +570,51 @@ The top-level generated object {version:5,type:"action_review",title} only reque
 
 ## Version-6 current-response receipts and provisional streaming UI (2026-12-05)
 The existing native SSE text stream may contain complete validated dz-ui fences. Preview mode extracts only static metrics, bars, tables, lines, donuts, timelines, cards and layouts containing only preview-safe children; incomplete/invalid/interactive objects remain plain streaming text. A visible provisional label distinguishes previews from the final answer. Existing reset events clear previews, and the canonical done response replaces them; preview and final React identities are separate. No origin, action callback, source read, execution evidence or saved-state authority is passed to provisional components. Version-6 execution_records has exactly version/type/title and binds the final native response's privacy-minimal receipt and current-run public progress store. Restored history receives only bounded tool names, failure count/status and false objective verification from a unique exact completed owner/conversation ledger match. Raw MCP results, arguments, provider payloads, private reasoning and arbitrary queries are never included. Existing execution telemetry remains authoritative, and no new tool dispatch or network route is introduced. This is not arbitrary live MCP-result data binding, continuous subscriptions or independent objective verification.
+
+## Legacy workflow drain preparation (2026-12-09, review branch)
+
+Stop exposing new legacy Personal MCP and execution graph scheduling in the signed Operly Personal bridge while preserving owner-scoped status/cancellation. Native workflow, cron and event authority are unchanged; the old bridge does not automatically translate or replay requests into native workflows. Legacy Hatchet task registrations and scheduling internals remain temporarily for existing jobs and offline verification. Admin activity adds all-time aggregate legacy graph and goal state counts with latest update; no identifiers or payloads. Missing tables remain unavailable rather than zero. Operator-supplied database evidence: one completed graph; two completed goals, one cancelled, one blocked and one inflight, with unresolved goals last updated 2026-11-21 and zero completed wakes. This is not a Hatchet inventory or proof that an external action did not occur. Reconcile scheduler and existing authority before disabling registrations or retiring execution code. No database migration or production change in this branch.
+
+## Legacy worker registration retirement (2026-12-09, review branch)
+
+Operator-supplied Hatchet inspection reports 19 successful and 6 failed legacy runs across the three selected workflows, with zero running or queued, and no scheduled/cron executions. Database history contains one completed graph and five Personal goals, including an unresolved inflight record and a blocked record last updated November 21. No successful user objective or absence of external effects is inferred from scheduler termination. Remove the three legacy worker registrations regardless of stale environment flags. Existing history-only API tools, database records, original task implementations for offline tests/rollback review and other worker registrations remain. Direct graph status uses history-only binding. No state rewrite or live scheduler cancellation. Recheck all legacy schedules and queues immediately before rollout and coordinate API admission drain before worker replacement; no production rollout in this change. Legacy web monitor remains independent pending review of its run inventory.
+
+## Physical legacy executor retirement (2026-12-09, review branch)
+
+Remove the Personal wake/controller module and legacy schedule/execute functions from graph and goal modules. Preserve schema definitions for isolated fixture setup and existing records; status/cancellation no longer execute schema DDL or depend on retired scheduling flags. Both legacy binding modes expose only historical tools. Historical graph integrity, signed account validation and cross-owner isolation retain regression coverage. Native workflow authority and existing historical record states are unchanged. No deployment or live migration; recheck scheduler immediately before coordinated rollout.
+
+## Canonical request authentication extraction (ported from #300)
+
+Browser request authentication now shares auth.dependencies.resolve_browser_principal and immutable UserPrincipal. Existing _owner retains surface gates, response codes, trusted adapter seams and existing resource authorization. New browser endpoints may use CurrentUser with method-aware mutation protection; safe methods must not mutate. Service bearer, OIDC, delegated grants and the authoritative identity session store remain separate. No schema, cookie or endpoint change. Other independent identity HTTP routes are not migrated by this increment. The existing identity-contracts CI glob already includes the new regression. CI and rollout review pending.
+
+## Shared capability schema exposure (reconcile #246)
+
+The existing capability hub owns the model-facing family inventory and selector in addition to provider binding. The canonical harness calls the same selector implementation; existing first-party scope, tool family selection, guarded request intersection and 128-schema ceiling remain unchanged. This intentionally does not import #246's competing 40-tool limiter, enable public MCP for new surfaces, combine remote account grants, or widen durable authority. Provider adapters still construct and enforce their own authorized bindings. Existing selection/revocation tests now target the canonical module. Further provider registry unification and cross-surface exposure policy require independent compatibility verification.
+
+## Native voice consolidation (review branch)
+
+OpenRouter owns native session admission, transcription, canonical chat and speech. Realtime and modular APIs retain only scoped end and expiry cleanup for historical reservations. The standalone LiveKit worker, image and dependency manifest are removed. Historical migrations, rows, cleanup dependencies, old-client status fields and legacy Operly Web fallback remain; no production provider or data changes. Existing frontend compatibility routes are still present until the Web cutover. Reconcile old provider sessions before removing teardown paths. CI and production qualification pending.
+
+## Shared execution evidence and recovery classification (review branch)
+
+The canonical execution contract now owns typed inference failure classification, its recovery reason mapping and bounded public receipt projection. Internal runtime, browser chat, Workspace bridge, durable workflow, harness and progress guard import it directly; Personal bridge retains compatibility exports. Workspace retains its stricter request-rejection recovery policy, and each surface keeps its existing authority, deadline, checkpoint and cancellation semantics. No new retries or inference dispatch are introduced. This is not a full orchestration merger.
+
+## Shared browser authentication adoption
+
+MCP browser connection endpoints and the independent identity-status route delegate to the shared request resolver, with existing gates and error messages retained. Missing mutation Origin configuration fails closed. Identity consent, logout, and account mutations retain existing transaction-scoped session validation to preserve lock/recheck semantics. Service and delegated authentication remain distinct.
+
+## Web HTTP backend retirement (review branch)
+
+FastAPI `web/main.py` is the only Web server. Remove the obsolete Node server, its three server-only handlers and two obsolete Node backend test suites. Keep React/Vite, browser image-progress tests, Python Mesh and voice compatibility until account cutover, and canonical API gateway tests. AI Mesh CI exercises actual FastAPI routes plus the independent browser timing utility. No Railway configuration, user records or production routes changed. Native account cutover is separate.
+
+## Legacy monitor scheduler retirement (review branch)
+
+Remove independent staging web and local health Hatchet registrations and cron creation helpers. Keep monitoring algorithms, local diagnostic CLI and database receipts. Native workflow and cron registration remain unchanged; no production schedules, records or infrastructure changed. Before rollout, reconcile existing monitor jobs and crons against live Hatchet inventory.
+
+## Canonical root tool registration (review branch)
+
+All root Deep Agents tools pass through the existing capability hub's run-local assembly function. It preserves exact bound objects and order, rejects ambiguous names before graph construction, and does not invoke tools or expand permissions. The model-facing family selector and gateway 128-schema ceiling remain separate from candidate capacity. Specialists, framework middleware, deterministic chains and provider-specific authority remain scoped. Existing approved remote provider hub contracts are unchanged. No production change; CI pending.
+
+## Canonical execution lifecycle (review branch)
+
+Interactive, signed Personal/Workspace, internal runtime and native workflow graph execution use the same single-dispatch primitive. Caller-specific timeouts, cancellation/revocation checks, streaming, parent budgets and sandbox cleanup remain separate. The Personal bridge now identifies each invocation by a server-generated message ID and requires exact persisted current-turn evidence, not a growing checkpoint or old identical prompt. No new retry or authority is introduced. Operly's production-configured main-branch adapters still use separate signed Personal and Workspace routes; retain these contracts. CI and live cutover validation pending.

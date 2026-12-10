@@ -235,7 +235,7 @@ def test_authenticated_graph_status_bypasses_model_and_mcp(monkeypatch):
         assert data["successful_tools"] == []
         assert data["execution_receipts"]["tool_names"] == ["graph_status"]
         bound.assert_called_once_with(user_id=owner, session_id=session,
-                                     conversation_id=conversation)
+                                     conversation_id=conversation, history_only=True)
         lookup.assert_awaited_once_with({"goal_id": goal})
         # A normal prompt and a scheduled wake cannot enter the command shortcut.
         body["prompt"] = "Please call graph_status " + goal
@@ -268,3 +268,7 @@ def test_direct_graph_status_does_not_invent_receipts_for_missing_graph(monkeypa
         payload.scheduled_wake = True
         assert asyncio.run(direct_graph_status(payload)) is None
         assert lookup.await_count == 1
+
+def test_execution_receipt_compatibility_export_is_canonical():
+    from agent_platform import personal_bridge, execution_contract
+    assert personal_bridge.execution_receipt_report is execution_contract.execution_receipt_report

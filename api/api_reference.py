@@ -214,9 +214,8 @@ def gateway_operations():
          ("X-Dragonzpyder-Parent-Job-Id","X-DZ-Interaction-Modality","X-DZ-Origin-Key","X-DZ-Origin-Request","X-DZ-Agent-Role","X-DZ-Workflow-Phase")])
     add("/internal/personal/v1/chat/completions","post","Personal backend inference","Inference","PersonalBackendBearer",
         AUTH+"; distinct personal backend scope, feature gate and metering.",object_body({"model":{"type":"string"},"messages":{"type":"array","items":{"type":"object"}}},["model","messages"]))
-    add("/internal/agent/v1/decisions","post","Agent decision gateway","Agent gateway","AgentBearer",
-        AUTH+"; decision-shadow feature gate; no parent job header; Content-Length <=512.",object_body(),
-        [field("Content-Length","header",True,"Decimal request length, <=512 bytes.",{"type":"integer","maximum":512})])
+    add("/internal/agent/v1/decisions","post","Retired decision gateway","Agent gateway","AgentBearer",
+        AUTH+"; retired compatibility endpoint returns 410 for authenticated agent callers; no provider dispatch.")
     add("/internal/agent/v1/key-budget","get","Verify staging key budget","Agent gateway","AgentBearer",AUTH+"; staging budget guard must be enabled.")
     add("/internal/agent/v1/parallel-budget","post","Create parent budget","Agent gateway","AgentBearer",
         AUTH+"; max 512 bytes; atomic budget and verified provider allowance required.",

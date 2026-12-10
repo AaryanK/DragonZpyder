@@ -7,6 +7,7 @@ extract archives automatically or parse untrusted binary documents in the API.
 from __future__ import annotations
 
 import json
+from typing import Literal
 
 # Extension is a routing hint, not proof of format. Parsers must validate bytes.
 PROFILES = {
@@ -271,3 +272,28 @@ def file_skill_tool():
         return {"processing":profile,"operation":operation,"procedure":_FORMAT_PROCEDURES[profile["skill"]][operation]}
     load_file_skill.handle_tool_error=True
     return load_file_skill
+
+
+# Reviewed procedural knowledge; selection never adds execution authority.
+_AUTHORING_SKILLS = {
+    "document": "Plan audience, purpose, sections and evidence. Use native headings and real tables via sections with heading, paragraphs, and rectangular table rows, not Markdown pipes embedded in paragraphs. Avoid duplicated titles, invented sources or dates. For complex layout, use installed python-docx/ReportLab or another available authoring library inside the authorized VM; inspect generated pages and revise if needed. Match requested depth and preserve uncertainty.",
+    "spreadsheet": "Use one canonical dataset, actual numeric cells, local formulas, explicit number formats, readable columns and a clear header. Pass expected_values for each important formula against independently computed numeric targets and number_formats for column units. Check totals and formula dependencies. Recalculate in an available isolated spreadsheet engine when possible. Do not confuse stored formula syntax with correct results.",
+    "presentation": "Use widescreen unless requested otherwise. Give each slide a distinct purpose, concise evidence, visual hierarchy and charts where useful. Use native slide objects and optional chart with categories and named numeric series; maintain typography, margins and consistency. Render every slide in the authorized isolated computer if a renderer is available; inspect for overflow, clipping and unreadable type.",
+    "visualization": "Select the chart based on the question and actual data. Use the authorized computer for real Python plotting when requested. Verify axis units, scales, legend, labels and the actual output image; publish it separately. Never substitute QuickJS or a textual description for required Python execution.",
+    "verification": "Check required files, integrity, native structure, numerical claims, cross-file consistency and rendered appearance separately. Use deterministic assertions for numerical correctness. Report unverified quality dimensions and missing outputs. Repair bounded defects without replaying uncertain external actions.",
+    "software": "Implement runnable, maintainable code, clear usage instructions, inputs and validation. Use actual authorized execution and tests where requested. Report exact execution evidence rather than inferring success from generated source.",
+}
+
+
+def authoring_skill_tool():
+    """Progressive disclosure of fixed reviewed procedures, without tool grants."""
+    from langchain_core.tools import tool, ToolException
+    @tool
+    def load_authoring_skill(skill: Literal["document","spreadsheet","presentation","visualization","verification","software"]) -> str:
+        """Load concise reviewed instructions for one authoring or verification skill."""
+        if skill not in _AUTHORING_SKILLS:
+            raise ToolException("Unknown authoring skill")
+        return _AUTHORING_SKILLS[skill]
+    load_authoring_skill.handle_tool_error=True
+    return load_authoring_skill
+
