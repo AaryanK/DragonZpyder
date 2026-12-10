@@ -677,7 +677,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
       if(event.type==="request_identity"&&event.request_id===requestId){bindRunConversation(run,event.conversation_id);return;}
       progress.event(event);
       if(event.type==="reset"){preview="";pending.update({content:""});}
-      if(event.type==="delta"&&typeof event.text==="string"){preview=(preview+event.text).slice(0,16000);pending.update({content:preview});}
+      if(event.type==="delta"&&typeof event.text==="string"){preview=(preview+event.text).slice(0,131072);pending.update({content:preview});}
       if(event.type==="phase"&&!preview&&typeof event.message==="string")pending.update({content:event.message.slice(0,300)});
     }});
     if(state.session!==requestSession)return;
