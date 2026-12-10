@@ -28,7 +28,6 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel,ConfigDict,Field
 from .first_party_chat import _owner,_conversation_db,_require_conversation,_chat_owned,ChatInput
 from .native_workflows import session_reference,verify_authority
-from .modular_voice import Offer
 
 router=APIRouter(tags=["openrouter-voice"])
 STT="openai/whisper-large-v3-turbo"
@@ -151,7 +150,11 @@ async def admit_production_speech():
     return bool(ledger.available)
 
 
-class SessionOffer(Offer):
+class SessionOffer(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    session_id:UUID
+    conversation_id:UUID|None=None
+    mcp_connection_ids:list[str]=Field(default_factory=list,max_length=10)
     source:Literal["browser","android","ios","discord","telephony","external"]="browser"
     delegate:bool=Field(default=False,strict=True)
 

@@ -24,49 +24,6 @@ def test_reviewed_media_policy_rejects_remote_urls_and_wrong_modalities(monkeypa
     with pytest.raises(ValueError):validate_media_payload("/images",{"model":"test/image","prompt":"draw","n":2})
 
 
-def test_native_voice_turn_is_bound_to_session_and_exact_event(monkeypatch):
-    from agent_platform import first_party_voice as voice
-    from agent_platform.first_party_chat import _fingerprint
-    sid,cid=uuid4(),uuid4()
-    calls=[]
-    class DB:
-        saved=None
-        active=True
-        async def fetchval(self,*a):return True
-        async def fetchrow(self,sql,*args):
-            if "FROM dz_native_voice_sessions" in sql:
-                return {"conversation_id":cid,"mcp_connection_ids":[]} if self.active and args==("owner",sid) else None
-            return self.saved
-        async def execute(self,*a):pass
-    db=DB()
-    @asynccontextmanager
-    async def connection():yield db
-    async def owner(request,changing):return "owner"
-    async def chat(payload,request,user):
-        calls.append(payload)
-        result={"conversation_id":str(cid),"message":"Actual core response","status":"completed"}
-        db.saved={"conversation_id":cid,"status":"completed","response":result,"fingerprint":_fingerprint(payload)}
-        return result
-    monkeypatch.setattr(voice,"_owner",owner)
-    monkeypatch.setattr(voice,"_conversation_db",connection)
-    monkeypatch.setattr(voice,"_chat_owned",chat)
-    monkeypatch.setattr(voice,"voice_agent_enabled",lambda:True)
-    async def run():
-        data=voice.VoiceTurn(event_id="item_123",transcript="Read the selected record")
-        one=await voice.turn(sid,data,None)
-        assert one["message"]=="Actual core response"
-        assert calls[0].request_id==uuid5(sid,"item_123")
-        assert await voice.turn(sid,data,None)==one and len(calls)==1
-        with pytest.raises(HTTPException) as exc:
-            await voice.turn(sid,voice.VoiceTurn(event_id="item_123",transcript="Changed"),None)
-        assert exc.value.status_code==409
-        db.active=False
-        with pytest.raises(HTTPException) as exc:
-            await voice.turn(sid,data,None)
-        assert exc.value.status_code==404 and len(calls)==1
-    asyncio.run(run())
-
-
 def test_generic_workflow_plan_forward_dependencies_and_no_extra_authority():
     from agent_platform.native_workflows import WorkflowPlan,WorkflowPhase,validate_plan
     from pydantic import ValidationError
