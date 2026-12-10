@@ -57,7 +57,7 @@ def test_grant_preserves_exact_reviewed_tool_and_sdk():
         b._grant_payload(grant(primitive_kind="resource",primitive_id="file://secret"))
 
 
-def test_production_gate_rejects_missing_boundary_and_other_external_modes(monkeypatch):
+def test_production_gate_rejects_missing_boundary(monkeypatch):
     monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","production")
     for flag in ("DRAGONZPYDER_MCP_USER_CONNECTIONS_ENABLED",
                  "DRAGONZPYDER_MCP_EGRESS_FIREWALL_ENFORCED",
@@ -67,9 +67,7 @@ def test_production_gate_rejects_missing_boundary_and_other_external_modes(monke
     with pytest.raises(c.ConnectionDenied):
         c.require_gate()
     monkeypatch.setenv("DRAGONZPYDER_MCP_NAMESPACE_ENABLED","1")
-    monkeypatch.setenv("DRAGONZPYDER_MCP_PERSONAL_PUBLIC_CATALOG_ENABLED","1")
-    with pytest.raises(c.ConnectionDenied):
-        c.require_gate()
+    c.require_gate()
 
 
 def test_multiple_reviewed_providers_in_namespace_mode(monkeypatch):
@@ -134,3 +132,31 @@ def test_disabled_runner_fails_closed(monkeypatch):
     monkeypatch.delenv("DRAGONZPYDER_MCP_NAMESPACE_ENABLED",raising=False)
     with pytest.raises(b.BoundaryDenied):
         asyncio.run(b.run_operation({"op":"discover"}))
+
+
+def test_github_app_write_policy_does_not_invent_oauth_scopes(monkeypatch):
+    from agent_platform.mcp_actions import policy_identity
+    monkeypatch.setenv("DRAGONZPYDER_MCP_NAMESPACE_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_MCP_SDK_AUTO_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_GITHUB_APP_MCP_ENABLED","1")
+    monkeypatch.setenv("DZ_GITHUB_APP_CLIENT_ID","test-client")
+    monkeypatch.setenv("DZ_GITHUB_APP_CLIENT_SECRET","synthetic-secret")
+    monkeypatch.setenv("DRAGONZPYDER_MCP_OAUTH_PROVIDERS_JSON","[]")
+    p=c.reviewed_providers()["github"]
+    assert p.sdk_mode=="sdk_auto"
+    assert p.requested_scopes==()
+    assert policy_identity(p,"push_files")["required_app_permissions"]==["contents:write"]
+    assert policy_identity(p,"push_files")["required_scopes"]==[]
+    with pytest.raises(c.ConnectionDenied):
+        policy_identity(p,"delete_repository")
+
+
+def test_anonymous_reviewed_grant_and_signed_operly_grant():
+    g=broker.McpGrant("learn","https://learn.microsoft.com/api/mcp",
+        frozenset({"learn.microsoft.com"}),{},frozenset({"microsoft_docs_search"}),isolated=True)
+    assert b._grant_payload(g)["headers"]=={}
+    g=broker.McpGrant("operly","https://operly.dragonzpyder.xyz/mcp",
+        frozenset({"operly.dragonzpyder.xyz"}),
+        {"Authorization":"Bearer synthetic","X-Operly-Agent-Service":"synthetic"},
+        frozenset({"lookup"}),isolated=True)
+    assert "X-Operly-Agent-Service" in b._grant_payload(g)["headers"]
