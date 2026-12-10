@@ -16,6 +16,7 @@ import httpx
 
 from agent_platform.mcp_broker import CatalogGrant, McpGrant, McpRunCatalog
 from agent_platform.mcp_connections import ReviewedProvider, discover_oauth
+from agent_platform.mcp_host import McpHostUnavailable, probe_grant, sdk_version, MODERN_SDK_VERSION
 
 PROXY = "http://10.231.72.1:18443"
 
@@ -74,8 +75,20 @@ async def main(token):
                      frozenset({"api.githubcopilot.com"}),
                      {"Authorization": "Bearer " + token}, allowed,
                      "sdk_auto" if modern else "legacy_adapter")
+    # Separate SDK negotiation, schema discovery, and invocation. Only fixed
+    # checkpoints and the host's bounded protocol/capability projection may be
+    # logged; never provider exception text or response bodies.
+    if modern:
+        assert sdk_version() == MODERN_SDK_VERSION, "Unexpected modern SDK version"
+        print("BEGIN modern SDK negotiation", flush=True)
+        negotiated = await probe_grant(grant)
+        assert negotiated["advertised"]["tools"], "MCP tools not advertised"
+        print("PASS modern SDK negotiation and tools capability", flush=True)
     catalog = McpRunCatalog([CatalogGrant(grant, allowed, "GitHub read qualification")])
+    print("BEGIN "+grant.sdk_mode+" exact schema discovery", flush=True)
     schema = await catalog.describe("github", name)
+    print("PASS "+grant.sdk_mode+" exact schema discovery", flush=True)
+    print("BEGIN "+grant.sdk_mode+" exact read invocation", flush=True)
     result = await catalog.invoke("github", name, {
         "owner": "AaryanK", "repo": "DragonZpyder", "path": "AGENTS.md",
     }, schema["schema_sha256"])
@@ -93,5 +106,23 @@ if __name__ == "__main__":
         asyncio.run(asyncio.wait_for(main(token), timeout=90))
     except Exception as exc:
         # Do not print exception messages, headers, raw bodies or tokens.
-        print("BLOCKED:", type(exc).__name__, flush=True)
+        # All values below are authored constants, not provider text. Exact
+        # allowlisting prevents unknown or future error messages leaking data.
+        reasons = {
+            "Modern MCP SDK or egress qualification unavailable": "sdk_or_egress_gate",
+            "Modern MCP SDK unavailable": "sdk_import",
+            "Unqualified MCP protocol revision": "protocol_revision",
+            "Cross-origin MCP request blocked": "origin_policy",
+            "Modern MCP connection or operation unsuccessful": "sdk_transport_or_operation",
+            "MCP server did not advertise tools": "tools_not_advertised",
+            "MCP discovery item limit exceeded": "discovery_item_limit",
+            "MCP discovery page limit exceeded": "discovery_page_limit",
+            "MCP tool schema exceeds bound": "schema_bound",
+            "MCP provider reported tool failure": "provider_tool_failure",
+            "MCP content requires unsupported host handler": "unsupported_content",
+            "MCP response requires unsupported continuation": "unsupported_continuation",
+            "MCP schema changed before invocation": "schema_changed",
+        }
+        reason = reasons.get(str(exc), "unclassified_host_failure") if isinstance(exc, McpHostUnavailable) else "unclassified"
+        print("BLOCKED:", type(exc).__name__, reason, flush=True)
         raise SystemExit(1) from None
