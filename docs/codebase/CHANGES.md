@@ -48,6 +48,33 @@ Verified source defect: the account page used in-memory state, while the chat co
 - `docs/universal-harness-v4.md`: Record verified Operly caller versions and remaining live inventory gate. CI and deployment pending.
 
 
+## 2026-12-10 — Accept inline MCP text resources without dereferencing
+
+- `api/agent_platform/mcp_host.py`: normalize already-returned textual embedded resources (the GitHub file-read result shape) into inert text blocks. Preserve order and the existing raw response byte ceiling, strip URI/metadata, reject binary resources, links, UI resources and unsupported MIME types. No network retrieval, rendering, permission expansion, fallback or retry.
+- `api/tests/test_mcp_host.py`: cover ordered inline text extraction, metadata removal, and rejection of binary/link/UI shapes. Prior live GitHub qualification reached invocation and failed with unsupported_content; upstream GitHub server source confirms text files are embedded resources. Actual live qualification remains pending.
+
+## 2026-12-10 — Preserve sanitized MCP failure through SDK task-group teardown
+
+- `api/agent_platform/mcp_host.py`: preserve a single internally classified host failure when the pinned SDK wraps it in nested ExceptionGroups during context-manager teardown; ambiguous or mixed errors still fail closed with the generic message. Never unwrap cancellation or print raw provider errors. No retry, fallback, permission or output-validation changes.
+- `api/tests/test_mcp_host.py`: check nested single host error and mixed/unknown group rejection. Live qualification remains pending.
+- Reconcile the dual-SDK qualification probe with the production private namespace host change; retain authenticated TLS/legacy read checks and the additional modern read gate.
+
+## 2026-12-10 — Modern MCP exact single dispatch
+
+- `api/agent_platform/mcp_host.py`: use the official pinned SDK session's direct tool call after live schema verification, rather than the high-level helper that can automatically relist/resend on header mismatch. Preserve SDK result validation and all grant, namespace, size, timeout and normalization checks. Return fixed sanitized invocation failure reasons, without exposing provider data or adding fallback/retry.
+- `api/tests/test_mcp_host.py`: exercise direct session invocation, prohibit the high-level helper, verify exact single call and sanitized output-schema rejection. Existing actual SDK conformance remains unchanged.
+- `api/tests/mcp_egress_authenticated_ci.py`: allowlist the additional fixed failure reasons in the live qualification log. Prior live run passed negotiation and exact schema discovery, then failed on invocation; root cause and actual fix remain unverified pending fresh CI.
+
+## 2026-12-10 — Modern MCP live failure localization
+
+- `api/tests/mcp_egress_authenticated_ci.py`: separately qualify pinned SDK negotiation, advertised tools, exact schema discovery and read invocation inside the same restricted namespace. Log only fixed stage markers and allowlisted host reason codes; never raw provider messages, headers or payloads. Preserve exact grant, schema digest and read-only token; no production flag or policy changes. Previous run passed legacy reads and failed modern with `McpHostUnavailable`; rerun pending, no successful modern invocation claim.
+
+## 2026-12-10 — GitHub live qualification follow-up
+
+- `api/tests/mcp_egress_authenticated_ci.py`: use an ephemeral read-only Actions token for positive REST connectivity, then verify OAuth discovery and actual repository reads through both legacy and pinned modern SDKs. No user credentials or mutations.
+- `api/tests/mcp_egress_linux_canary.sh`: eliminate dependence on unauthenticated GitHub REST rate limits (previous run returned 403 after network denial checks passed); test the modern SDK loopback proxy with the same isolated outer relay. No new reachable external socket.
+- `.github/workflows/mcp-connections.yml`: use Python 3.12 and install both pinned SDK environments for actual authenticated qualification. Production remains unactivated pending results and real user consent.
+
 ## 2026-12-10 — OAuth HTTP client compatibility
 
 - `api/agent_platform/mcp_connections.py`: select the actual Authlib client's HTTPX transport and response types for authorization, token exchange, refresh and revocation while retaining the canonical reviewed namespace wire transport. Live browser authorization initiation returned 200 but callback crashed because Authlib's httpx2 client received an incompatible httpx response stream. No direct-connect fallback or credential/authority changes.

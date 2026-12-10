@@ -119,6 +119,17 @@ def _approved_origin(url):
     return p.scheme,p.hostname.lower(),p.port or 443
 
 
+def _single_host_failure(error):
+    """Recover only one classified host error from SDK task-group wrapping."""
+    depth = 0
+    while isinstance(error, ExceptionGroup):
+        if len(error.exceptions) != 1 or depth >= 8:
+            return None
+        error = error.exceptions[0]
+        depth += 1
+    return error if type(error) is McpHostUnavailable else None
+
+
 @asynccontextmanager
 async def open_sdk_client(grant,*,interactive_form=False):
     """Use SDK negotiation on an already reviewed, authorized HTTPS endpoint.
@@ -158,6 +169,11 @@ async def open_sdk_client(grant,*,interactive_form=False):
                 yield client
     except McpHostUnavailable:
         raise
+    except ExceptionGroup as exc:
+        classified = _single_host_failure(exc)
+        if classified is not None:
+            raise classified from None
+        raise McpHostUnavailable("Modern MCP connection or operation unsuccessful") from None
     except Exception:
         raise McpHostUnavailable("Modern MCP connection or operation unsuccessful") from None
 
@@ -208,17 +224,70 @@ def normalize_result(result):
     content=raw.get("content")
     if not isinstance(content,list):
         raise McpHostUnavailable("Invalid MCP content")
-    # Binary/UI resources need their own authorized renderer/artifact boundary.
-    # Preserve text and structured JSON only in this increment.
-    if any(not isinstance(block,dict) or block.get("type")!="text" or not isinstance(block.get("text"),str) for block in content):
+    # Some providers (including GitHub file reads) embed text directly in
+    # ResourceContents. Treat it exactly as untrusted tool-returned text,
+    # never dereference the URI or forward metadata to an active renderer.
+    blocks=[]
+    for block in content:
+        if not isinstance(block,dict):
+            raise McpHostUnavailable("MCP content requires unsupported host handler")
+        if block.get("type")=="text" and isinstance(block.get("text"),str):
+            blocks.append({"type":"text","text":block["text"]})
+            continue
+        resource=block.get("resource")
+        if block.get("type")=="resource" and isinstance(resource,dict):
+            uri=resource.get("uri")
+            mime=resource.get("mimeType",resource.get("mime_type","text/plain"))
+            media=mime.split(";",1)[0].strip().lower() if isinstance(mime,str) else ""
+            allowed=(media.startswith("text/") and media not in {"text/html","text/javascript","text/css","text/xml-external-parsed-entity"}
+                     or media in {"application/json","application/xml"} or media.endswith(("+json","+xml")))
+            if (isinstance(uri,str) and 0<len(uri)<=4096 and not uri.lower().startswith("ui:")
+                    and allowed and isinstance(resource.get("text"),str)
+                    and "blob" not in resource):
+                blocks.append({"type":"text","text":resource["text"]})
+                continue
         raise McpHostUnavailable("MCP content requires unsupported host handler")
-    out={"content":[{"type":"text","text":b["text"]} for b in content]}
+    out={"content":blocks}
     structured=raw.get("structuredContent",raw.get("structured_content"))
     if structured is not None:
         if not isinstance(structured,dict):
             raise McpHostUnavailable("Invalid MCP structured content")
         out["structuredContent"]=structured
     return out
+
+
+async def _call_tool_once(client, name, arguments):
+    """Use the SDK session directly: no automatic relist/resend or continuation.
+
+    Classify failures without exposing server exception text, validation inputs,
+    HTTP payloads, or credentials. Output validation remains in the SDK.
+    """
+    from pydantic import ValidationError
+    try:
+        return await client.session.call_tool(name, arguments)
+    except McpHostUnavailable:
+        raise
+    except ValidationError:
+        raise McpHostUnavailable("Modern MCP wire result validation failed") from None
+    except TimeoutError:
+        raise McpHostUnavailable("Modern MCP tool call timed out") from None
+    except Exception as exc:
+        # The pinned SDK exposes output-schema errors as RuntimeError, not a
+        # dedicated type. Only classify its fixed prefixes; never return them.
+        if type(exc) is RuntimeError and str(exc).startswith((
+                "Invalid structured content returned by tool ",
+                "Invalid schema for tool ",
+        )):
+            reason = "Modern MCP output schema validation failed"
+        elif type(exc) is RuntimeError and str(exc).startswith("Tool ") and str(exc).endswith(
+                " has an output schema but did not return structured content"):
+            reason = "Modern MCP structured content missing"
+        elif any(cls.__name__ == "MCPError" and cls.__module__ == "mcp.shared.exceptions"
+                 for cls in type(exc).__mro__):
+            reason = "Modern MCP protocol rejected tool call"
+        else:
+            reason = "Modern MCP tool call unsuccessful"
+        raise McpHostUnavailable(reason) from None
 
 
 class ModernTool:
@@ -238,7 +307,7 @@ class ModernTool:
                 live=await list_approved(client,frozenset({self._remote_name}))
                 if self._remote_name not in live or schema_digest(live[self._remote_name][0])!=schema_digest(self.args_schema):
                     raise McpHostUnavailable("MCP schema changed before invocation")
-                return normalize_result(await client.call_tool(self._remote_name,arguments))
+                return normalize_result(await _call_tool_once(client,self._remote_name,arguments))
 
 
 async def modern_discover(grant):
