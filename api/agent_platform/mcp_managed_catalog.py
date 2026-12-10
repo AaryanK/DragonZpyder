@@ -58,7 +58,7 @@ class ManagedMcpRunCatalog(McpRunCatalog):
         self._parallel = asyncio.Semaphore(2)
 
     @asynccontextmanager
-    async def _operation(self, kind, provider_id):
+    async def _operation(self, kind, provider_id=None):
         started=monotonic()
         outcome="unknown"
         # Connection aliases are random, owner-scoped identifiers. Never hash
@@ -252,7 +252,7 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
         if (provider_id,tool_name) not in entries and not dynamic_pair(provider_id,tool_name):
             raise ToolException("Action outside the selected account policy")
         try:
-            async with catalog._operation("describe"):
+            async with catalog._operation("describe",provider_id):
                 if catalog._authorize is not None:
                     await catalog._authorize()
                 _,policy,grant,remote=await mcp_actions.resolve(catalog.manager,catalog.owner,provider_id,tool_name,
@@ -278,7 +278,7 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
         dispatch_attempted=False
         action_id=None
         try:
-            async with catalog._operation("invoke"):
+            async with catalog._operation("invoke",provider_id):
                 if catalog._authorize is not None:
                     await catalog._authorize()
                 routine=getattr(catalog,"_routine_request",None)
@@ -358,7 +358,7 @@ def primitive_catalog_tools(catalog, entries):
         if (provider_id,kind,identifier) not in entries:
             raise ToolException("MCP context is outside the selected read grant")
         try:
-            async with catalog._operation("invoke"):
+            async with catalog._operation("invoke",provider_id):
                 if catalog._authorize is not None:
                     await catalog._authorize()
                 grant=await catalog.manager.grant_primitive(owner=catalog.owner,alias=provider_id,

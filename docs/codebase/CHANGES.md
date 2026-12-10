@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-12-10 — Preserve MCP action and context quota operations with telemetry
+
+- `api/agent_platform/mcp_managed_catalog.py`: retain the existing metered operation contract for exact receipt reads without a known provider, and pass the already-authorized alias for action descriptions, action preparation and context reads. Fixes the integration failure when the new action path used the older quota-call signature; no authorization or dispatch changes.
+
 ## 2026-12-10 — Reconcile automatic MCP consent with observability wrapper
 
 - `api/agent_platform/mcp_managed_catalog.py`: forward the explicitly consented automatic account IDs through the existing telemetry wrapper to the private catalog builder; preserve foreground-only validation, per-use authority, and discovery outcome recording. Resolves the integration regression identified by existing offline tests.
