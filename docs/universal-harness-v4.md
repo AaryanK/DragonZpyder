@@ -78,6 +78,23 @@ Evaluate matched models/fixtures/budgets and report repetitions, failures and pa
 
 Update this baseline when source/CI/production acceptance changes. Preserve historical proofs as dated evidence; do not relabel them as current.
 
+## Residual architecture convergence audit (2026-12-10)
+
+Source baseline: `develop` at `de78c9836eca355b8233b7776199697e0810ca04`, following combined release #328. This is a source audit, not an assertion of current configuration or live acceptance.
+
+| Surface | Current disposition | Required retirement evidence |
+| --- | --- | --- |
+| Personal checkpoint matching | Remove unused prompt-only helper; shared exact-turn ID readback is authoritative. | Regression CI for missing, repeated and superseded turns. |
+| Native Web vs Operly compatibility | `web/main.py` still conditionally proxies /api, /mesh and /companion/realtime for nonnative sessions; native sessions fail closed. | Verify actual cutover flag, migrated accounts, callers and authenticated native acceptance before deleting proxy routes. |
+| Voice | `web/companion.js` retains conditional nonnative WebRTC; `first_party_voice.py` is teardown-only. | Verify nonnative callers and historical provider teardown before removal; keep native OpenRouter contract. |
+| MCP | `mcp_broker.py` selects isolated, modern non-isolated and legacy adapter paths; `mcp_connections.py` retains SDK modes. | Qualify each reviewed provider and signed delegate on canonical transport, including revoked/denied cases; coordinate with #329/#332. Do not widen grants. |
+| Execution | Native chat, internal runtime, durable workflows and signed Personal/Workspace bridges share execution_contract but have surface-specific orchestration. | Audit graph construction, budgets, cancellation and receipt semantics before extracting remaining genuinely shared logic. Keep tenant boundaries. |
+| Scheduled reads | Signed Personal route still accepts scheduled_wake and invokes an approved read; old Hatchet registrations are gone. | Inspect downstream Operly callers and live scheduler inventory; preserve explicit contract or migrate them before removal. |
+| Monitoring | Old local monitor is reachable through explicit staging CLI and tests, not worker registration. | Confirm operator dependencies and historical records; do not delete diagnostic/test code solely because it is unscheduled. |
+| Infrastructure | Database and temporary probe dependencies are outside source-only evidence. | Inventory live connections, backup/restore and service consumers before deletion. |
+
+No production flag, permission, database, or scheduler change is authorized by this record. Keep the already merged release and in-flight MCP/admin/frontend PRs intact; no blanket deletion of compatibility handlers or security boundaries.
+
 ## Upstream references
 
 - [Deep Agents documentation](https://docs.langchain.com/oss/python/deepagents/overview) and [source](https://github.com/langchain-ai/deepagents)
