@@ -85,3 +85,7 @@ firewall, prove DNS pinning, verify the proxy, or certify production. Its
 negative result is only a candidate denial; compare with reachable baseline
 and independently observed enforcing-policy logs. A successful connection in
 restricted mode is an explicit policy failure.
+
+## Disposable Linux CI increment
+
+The separate security workflow job creates a temporary Linux network namespace, verifies baseline controlled IPv4/IPv6 reachability, applies kernel OUTPUT default-deny rules permitting only a dedicated relay socket, verifies drop counters, and uses the relay for TLS-verified public GitHub requests. Its public-like canary uses a documentation-only address local to the runner. No production credentials, database routes or user OAuth are involved. The relay is test-only. Passing this job is evidence of the tested namespace and rules, not a deployed staging boundary, all SDK/OAuth transports, DNS rebinding, or production approval. The latest CI run must be checked before citing results.
