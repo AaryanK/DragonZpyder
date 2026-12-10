@@ -3,7 +3,7 @@
 The API retains credentials and authorization. A fixed, bounded operation runs
 in an unprivileged Bubblewrap network namespace. The only outbound path is a
 per-operation Unix socket relay with exact TLS authority and DNS/IP pinning.
-No application DB, environment secrets, arbitrary shell, or other mounts are
+No application DB, environment secrets, arbitrary shell, or additional writable mounts are
 made available to the child. This is not a general-purpose network sandbox.
 """
 from __future__ import annotations
@@ -270,8 +270,11 @@ async def run_operation(operation):
 
 
 def _public_host(url):
-    from .mcp_connections import _safe_https
-    _safe_https(url)
+    from .mcp_connections import _safe_https, ConnectionDenied
+    try:
+        _safe_https(url)
+    except (ConnectionDenied, ValueError):
+        raise BoundaryDenied("Unreviewed HTTPS endpoint") from None
     return urlsplit(url).hostname
 
 
@@ -292,7 +295,10 @@ def _oauth_target(method, url, policy):
     if method == "POST":
         # The connection manager validates the exact token/registration/
         # revocation endpoint against pinned discovery before using it.
-        _same_origin(url, issuer)
+        try:
+            _same_origin(url, issuer)
+        except (PermissionError, ValueError):
+            raise BoundaryDenied("OAuth endpoint escaped pinned issuer") from None
         return
     if (method == "DELETE" and policy["provider_id"] == "github"
             and issuer == "https://github.com/login/oauth" and resource == GITHUB_URL
@@ -427,7 +433,7 @@ async def _mcp(operation):
         from .mcp_interactive import invoke_round
         if len(tools)!=1:
             raise BoundaryDenied("Exact interactive tool unavailable")
-        os.environ["DRAGONZPYDER_MCP_INTERACTIVE_FORMS_ENABLED"]="1"
+        os.environ["DRAGONZPYDER_MCP_INTERACTIVE_ACTIONS_ENABLED"]="1"
         return await invoke_round(grant, tools[0], operation["payload"], operation["answers"])
     if operation["op"]=="invoke":
         outcome=await invoke_granted_mcp_tool(tools=tools,provider_id=grant.provider_id,
