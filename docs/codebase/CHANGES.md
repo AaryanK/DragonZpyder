@@ -1,5 +1,16 @@
 # Codebase change records
 
+## 2026-12-10 — Evidence module repair and historical capability verification
+
+- `api/admin_evidence.py`: Repair a corrupted namespace-family SQL expression and remove a duplicated module tail; retain the existing workflow, resource, cost and Hatchet projections. Add historical two-wake native canary receipt-contract checks, persistent graph state/receipt summaries and scheduled MCP goal/receipt summaries using bounded read-only queries. No goal payloads, raw tool names, account identifiers or result data are returned. These historical records do not constitute live canary tests or general capability success rates.
+- `api/main.py`: Add capability evidence to the fixed administrator-only view allowlist.
+- `api/api_reference.py`: Document the capability evidence view parameter.
+- `web/main.py`: Permit the same fixed read-only view behind native administrator authorization.
+- `web/frontend/src/admin.jsx`: Add the capability evidence selector and clickable valid request UUIDs in evidence tables, linking to the existing owner-correlated request inspector. No new execution or mutation controls.
+- `api/tests/test_admin_evidence.py`: Add isolated PostgreSQL coverage for two-wake receipt completeness versus a completed state, graph and scheduled MCP aggregates and private-value exclusion.
+
+The prior malformed revision failed Python compilation. The repaired module has been read back as a single definition; fresh API and PostgreSQL CI must pass before merge. No production deployment or synthetic job dispatch. Live capability verification, end-to-end delivery instrumentation and actual invoice reconciliation remain incomplete.
+
 ## 2026-12-09 — Terminal workflow diagnostics, scheduler-native health and resource accounting
 
 - `api/agent_platform/native_workflows.py`: After the existing committed terminal state, best-effort retain one private bounded terminal phase diagnostic using the exact goal, owner, cursor and terminal state; no rewrite of failure explanations or timestamp, no replay, no authority change. Recovered checkpoints do not imply original callback completeness.
