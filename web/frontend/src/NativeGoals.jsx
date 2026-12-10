@@ -1,5 +1,6 @@
 import React,{useCallback,useEffect,useRef,useState} from "react";
 import {UiIcon} from "./UiIcon.jsx";
+import {NativeTriggers} from "./NativeTriggers.jsx";
 
 // Owner-scoped readback and explicit cancellation. No guessed progress,
 // client scheduling, legacy tool execution, or caller-selected user ID.
@@ -91,7 +92,7 @@ function ConnectorGrantPanel({detail,onChange}){
         <div className="dz-center-row-actions"><button type="button" disabled={busy} onClick={()=>void approve()}>Approve exact workflow access</button><button type="button" disabled={busy} onClick={()=>setReview(null)}>Cancel review</button></div></>}</>}
   </section>;
 }
-function NativeWorkflowActivity({dashboard=false,filter="All",query=""}={}){
+function NativeWorkflowActivity({dashboard=false,filter="All",query="",requestedWorkflow=null}={}){
   const [items,setItems]=useState([]),[error,setError]=useState(""),[loading,setLoading]=useState(true),[detail,setDetail]=useState(null),[selected,setSelected]=useState(null),[stopTarget,setStopTarget]=useState(null),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
   const list=useRef(null),lookup=useRef(null),mounted=useRef(true),detailPanel=useRef(null),stopPanel=useRef(null);
   useEffect(()=>{if(selected)detailPanel.current?.scrollIntoView({block:"nearest"});},[selected]);
@@ -109,6 +110,7 @@ function NativeWorkflowActivity({dashboard=false,filter="All",query=""}={}){
     try{const r=await requestWorkflow(id,c.signal);if(r.goal_id!==id)throw Error("Workflow response mismatch.");if(!c.signal.aborted)setDetail(r);}
     catch(e){if(!c.signal.aborted)setError(e.message);}
   }
+  useEffect(()=>{if(validId(requestedWorkflow?.id))void inspect(requestedWorkflow.id);},[requestedWorkflow]);
   useEffect(()=>{
     if(!selected)return;
     const timer=setInterval(()=>{if(document.visibilityState==="visible"&&!lookup.current?.signal.aborted){const c=new AbortController();lookup.current?.abort();lookup.current=c;requestWorkflow(selected,c.signal).then(r=>{if(!c.signal.aborted&&r.goal_id===selected)setDetail(r);}).catch(()=>{});}},15000);
@@ -147,7 +149,7 @@ function NativeWorkflowActivity({dashboard=false,filter="All",query=""}={}){
   </section>;
 }
 export function NativeGoals({dashboard=false,activityOnly=false,onNewTask}={}){
-  const [filter,setFilter]=useState("All"),[query,setQuery]=useState("");
+  const [filter,setFilter]=useState("All"),[query,setQuery]=useState(""),[requestedWorkflow,setRequestedWorkflow]=useState(null);
   const [goals,setGoals]=useState([]),[detail,setDetail]=useState(null),[selected,setSelected]=useState(null),[loading,setLoading]=useState(true),[error,setError]=useState(""),[cancelTarget,setCancelTarget]=useState(null),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
   const list=useRef(null),lookup=useRef(null),mounted=useRef(true);
   const refresh=useCallback(async()=>{
@@ -175,7 +177,8 @@ export function NativeGoals({dashboard=false,activityOnly=false,onNewTask}={}){
   return <div className="dz-center-stack">
     <div className="dz-center-intro v4-task-heading"><div><h2>{dashboard&&!activityOnly?"Tasks":"Activity"}</h2><p>{dashboard&&!activityOnly?"Schedule work in chat and manage recorded task executions.":"Track recorded workflow phases and scheduled goal executions."}</p></div>{dashboard&&!activityOnly&&onNewTask&&<button type="button" className="v4-new-task" onClick={onNewTask}><UiIcon name="plus" size={16}/> New task in chat</button>}</div>
     {dashboard&&<div className="v4-filter-row"><div role="group" aria-label="Task status">{["All","Active","Completed","Needs attention"].map(v=><button key={v} type="button" aria-pressed={filter===v} onClick={()=>setFilter(v)}>{v}</button>)}</div><input type="search" aria-label="Find tasks" placeholder="Find a task" value={query} onChange={e=>setQuery(e.target.value)}/></div>}
-    <NativeWorkflowActivity dashboard={dashboard} filter={filter} query={query}/>
+    <NativeWorkflowActivity dashboard={dashboard} filter={filter} query={query} requestedWorkflow={requestedWorkflow}/>
+    {!activityOnly&&<NativeTriggers dashboard={dashboard} filter={filter} query={query} onOpenWorkflow={id=>{if(validId(id))setRequestedWorkflow({id});}}/>}
     <div className="dz-center-section-header"><h3>Scheduled goals</h3><button type="button" disabled={loading||busy} onClick={()=>void refresh()}>Refresh</button></div>
     {loading&&<p role="status">Loading goals…</p>}{error&&<div className="dz-center-error" role="alert">{error}</div>}{notice&&<p className="dz-center-info" role="status">{notice}</p>}
     {!loading&&!error&&!goals.length&&<div className="dz-center-empty"><strong>No goals found</strong><p>No persistent goals were returned for your Personal account.</p></div>}
