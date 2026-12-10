@@ -99,12 +99,15 @@ class PersonalMemory:
         from time import monotonic
         started=monotonic()
         count=None
+        scores=[]
         outcome="unknown"
         try:
             result=self._memory.search(query, filters={"user_id": self._principal(user_id)})
             rows=result.get("results") if isinstance(result,dict) else result
             if isinstance(rows,list):
                 count=len(rows)
+                import math
+                scores=[row["score"] for row in rows if isinstance(row,dict) and type(row.get("score")) in (float,int) and math.isfinite(row["score"]) and -1e6<=row["score"]<=1e6]
             outcome="returned"
             return result
         except Exception:
@@ -113,7 +116,9 @@ class PersonalMemory:
         finally:
             if telemetry is not None:
                 telemetry.record_boundary("semantic_memory_retrieval",outcome,
-                    duration_ms=(monotonic()-started)*1000,result_count=count)
+                    duration_ms=(monotonic()-started)*1000,result_count=count,
+                    score_count=len(scores) if count is not None else None,
+                    mean_score=sum(scores)/len(scores) if scores else None)
 
     def delete_user(self, *, user_id: str):
         return self._memory.delete_all(user_id=self._principal(user_id))
