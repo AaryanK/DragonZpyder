@@ -104,8 +104,9 @@ public final class DragonApi {
             throw new IOException("Unexpected API destination");
         HttpURLConnection connection = (HttpURLConnection) uri.toURL().openConnection();
         connection.setInstanceFollowRedirects(false);
-        connection.setConnectTimeout(15000);
-        connection.setReadTimeout(150000);
+        boolean telemetry=path.equals("/dz/v2/personal/client-activity")||path.endsWith("/delivery-receipt");
+        connection.setConnectTimeout(telemetry?2000:15000);
+        connection.setReadTimeout(telemetry?3000:150000);
         connection.setRequestProperty("Accept", "application/json");
         connection.setRequestProperty("Cache-Control", "no-store");
         connection.setRequestMethod(method);
