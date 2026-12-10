@@ -6,7 +6,9 @@
 - `api/agent_platform/modular_voice.py`: Remove room creation, token issuance, worker authorization and transcript execution; preserve restricted historical teardown.
 - `api/agent_platform/openrouter_voice.py`: Own the session offer schema directly; preserve wire fields and canonical voice execution.
 - `api/agent_platform/first_party_chat.py`: Advertise retired native voice transports as false regardless of stale flags.
-- `api/Dockerfile.voice`, `api/requirements-voice.txt`, `api/voice_worker.py`: Remove unused standalone transport worker artifacts.
+- `api/Dockerfile.voice`: Remove retired standalone voice worker image.
+- `api/requirements-voice.txt`: Remove retired standalone voice worker dependency manifest.
+- `api/voice_worker.py`: Remove retired standalone LiveKit/Deepgram transport worker.
 - `api/tests/test_first_party_voice.py`: Verify teardown-only routes and fixed provider hangup.
 - `api/tests/test_modular_voice.py`: Verify teardown-only routes, secure cleanup credentials and room validation.
 - `api/tests/test_native_harness_extensions.py`: Remove obsolete direct realtime turn test; canonical voice replay/owner tests remain.
