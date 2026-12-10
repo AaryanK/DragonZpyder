@@ -1282,10 +1282,13 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
     try:
         # Preserve the ledger fingerprint of the exact submitted request.
         # Model discovery is independent of dispatch consent.
-        if authority is not None:
-            result = await _execute_chat(payload, request, user, conversation_id, emit, authority=authority)
-        else:
-            result = await (_execute_chat(payload, request, user, conversation_id, emit) if emit is not None else _execute_chat(payload, request, user, conversation_id))
+        from observability import operation_span
+        with operation_span("personal.request.execute",parent_headers={}) as span:
+            span.set_attribute("dragonzpyder.origin_request_id",str(request_id))
+            if authority is not None:
+                result = await _execute_chat(payload, request, user, conversation_id, emit, authority=authority)
+            else:
+                result = await (_execute_chat(payload, request, user, conversation_id, emit) if emit is not None else _execute_chat(payload, request, user, conversation_id))
         capture["stage"] = "persistence"
         result["request_id"] = str(request_id)
         if isinstance(progress, ExecutionProgress):
