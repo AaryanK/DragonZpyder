@@ -434,12 +434,13 @@ export function appendWorkflowResults(receipts,conversationId){
   const seen=new Set(transcript.rows.map(row=>row.workflowResultId).filter(Boolean));
   let count=0;
   for(const item of receipts){
-    if(item?.conversation_id!==conversationId||typeof item.id!=="string"||!/^workflow-result:[0-9a-f-]{36}:\d+$/i.test(item.id)||seen.has(item.id)||typeof item.content!=="string"||!item.content.trim())continue;
+    if(item?.conversation_id!==conversationId||typeof item.id!=="string"||!/^workflow-result:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:(?:failure:)?\d+$/i.test(item.id)||seen.has(item.id)||typeof item.content!=="string"||!item.content.trim())continue;
     seen.add(item.id);
     const time=typeof item.created_at==="string"?new Date(item.created_at):null;
     const stamp=time&&Number.isFinite(time.getTime())?time.toLocaleString():"";
     addTranscriptRow("assistant",item.content,{workflowResultId:item.id,
-      meta:"Background workflow"+(item.objective?" · "+String(item.objective).slice(0,100):"")+(stamp?" · "+stamp:""),
+      error:/^workflow-result:[0-9a-f-]{36}:failure:/i.test(item.id),
+      meta:(/^workflow-result:[0-9a-f-]{36}:failure:/i.test(item.id)?"Background workflow · needs attention":"Background workflow")+(item.objective?" · "+String(item.objective).slice(0,100):"")+(stamp?" · "+stamp:""),
       artifacts:Array.isArray(item.artifacts)?item.artifacts.filter(validArtifact):[],restoring:true});
     count++;
   }
