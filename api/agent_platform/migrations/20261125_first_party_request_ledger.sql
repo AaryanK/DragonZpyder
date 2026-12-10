@@ -25,3 +25,6 @@ ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS progress_event
 
 -- Optional operator-only diagnostic metadata for uncertain requests; never used for replay.
 ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS failure_evidence jsonb;
+
+-- First authenticated client receipt; separate from authoritative ledger timestamps.
+ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS client_received_at timestamptz;
