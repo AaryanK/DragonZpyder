@@ -422,6 +422,7 @@ class AgentRuntime:
         delegation_trace = DelegationTrace()
         from .run_telemetry import RunTelemetry
         run_telemetry = RunTelemetry()
+        run_telemetry.record_route(route)
 
         def emit_execution(status, reason=None):
             evidence = run_telemetry.snapshot(status=status, termination_reason=reason)
@@ -433,7 +434,7 @@ class AgentRuntime:
 
         try:
             agent = (
-                build_agent(model,self._checkpointer,
+                build_agent(model,self._checkpointer,telemetry=run_telemetry,
                     **({"parent_job_id":parent_job_id} if parent_job_id is not None else {}),
                     **({"routing_middleware":route_middleware} if route_middleware else {}))
             )
