@@ -4,6 +4,17 @@
 
 - `.github/workflows/web.yml`: Verify Operly origin in canonical security module and its import by FastAPI; retain the browser inference prohibition and deleted server assertion.
 
+## 2026-12-09 — Route root capability registration through shared hub
+
+- `api/agent_platform/capability_hub.py`: Consolidate root tool registration, preserve existing authority and add tests or documentation.
+- `api/agent_platform/harness.py`: Consolidate root tool registration, preserve existing authority and add tests or documentation.
+- `api/tests/test_capability_hub.py`: Consolidate root tool registration, preserve existing authority and add tests or documentation.
+- `api/tests/test_harness_product_surface.py`: Consolidate root tool registration, preserve existing authority and add tests or documentation.
+- `api/agent_platform/CODE_MAP.md`: Consolidate root tool registration, preserve existing authority and add tests or documentation.
+- `docs/codebase/IMPLEMENTATION.md`: Consolidate root tool registration, preserve existing authority and add tests or documentation.
+
+No production changes; CI pending.
+
 ## 2026-12-09 — Restore Mesh image mock request assertion
 
 - `web/tests/test_mesh_image_generation.py`: Decode HTTPX request content with json.loads; Request has no json() method. Preserve the exact outbound payload assertion.

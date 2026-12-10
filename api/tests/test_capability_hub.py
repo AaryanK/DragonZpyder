@@ -55,3 +55,14 @@ def test_catalog_capacity_is_not_the_provider_schema_ceiling():
     assert len(catalog["external_apps"]) == MAX_AGENT_TOOLS + 20
     assert "memory" not in catalog
     assert MAX_AGENT_TOOLS == 128
+
+def test_root_registry_preserves_exact_bound_objects_and_rejects_collisions():
+    from agent_platform.capability_hub import collect_authorized_tools
+    a, b = fake("native_read"), fake("remote_read")
+    bound = collect_authorized_tools({"native": [a], "external_apps": [b]})
+    assert bound[0] is a and bound[1] is b
+    with pytest.raises(CapabilityHubError, match="Duplicate"):
+        collect_authorized_tools({"native": [a], "external_apps": [fake(a.name)]})
+    with pytest.raises(CapabilityHubError, match="Invalid"):
+        collect_authorized_tools({"native": [fake("../escape")]})
+    assert len(collect_authorized_tools({"external_apps": [fake(f"candidate_{i}") for i in range(150)]})) == 150
