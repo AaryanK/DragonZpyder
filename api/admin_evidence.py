@@ -270,7 +270,13 @@ SELECT r.source,r.goal_id,r.phase,r.recorded_at,
        CASE WHEN e.event->>'duration_ms' ~ '^[0-9]{1,10}([.][0-9]{1,3})?$'
             THEN (e.event->>'duration_ms')::double precision END AS duration_ms,
        CASE WHEN e.event->>'result_count' ~ '^[0-9]{1,6}$'
-            THEN (e.event->>'result_count')::integer END AS result_count
+            THEN (e.event->>'result_count')::integer END AS result_count,
+       CASE WHEN e.event->>'score_count' ~ '^[0-9]{1,6}$'
+            THEN (e.event->>'score_count')::integer END AS score_count,
+       CASE WHEN e.event->>'mean_backend_score' ~ '^-?[0-9]{1,7}([.][0-9]{1,6})?$'
+            THEN (e.event->>'mean_backend_score')::double precision END AS mean_backend_score,
+       CASE WHEN e.event->>'connection_key' ~ '^[0-9a-f]{64}$'
+            THEN left(e.event->>'connection_key',20) END AS connection_reference
 FROM receipts r CROSS JOIN LATERAL jsonb_array_elements(
     CASE WHEN jsonb_typeof(r.telemetry->'boundary_events')='array'
          THEN r.telemetry->'boundary_events' ELSE '[]'::jsonb END) AS e(event)
