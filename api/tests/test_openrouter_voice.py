@@ -124,7 +124,9 @@ def test_postgres_voice_turn_and_speech_replay_fences(monkeypatch):
         return current_owner
     async def verify(user,ref):
         assert user==owner and ref=="test-session-ref"
-    async def gateway(request,path,payload):
+    async def gateway(request,path,payload,*,voice_origin=None):
+        from uuid import uuid5
+        assert voice_origin==(owner,uuid5(sid,str(event)))
         calls.append(path)
         if path.endswith("/transcriptions"):return JSONResponse({"text":"Hello agent"})
         return Response(b"ID3"+b"x"*30,media_type="audio/mpeg")
