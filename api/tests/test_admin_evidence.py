@@ -160,7 +160,8 @@ def test_real_postgres_operational_projections():
         WORKFLOW_RECENT, CRON_INVENTORY, CRON_RECENT, EVENT_OUTBOX, PRODUCT_ACTIVITY,
         PRODUCT_DAILY, PRODUCT_RETENTION, REQUEST_ATTENTION, WORKFLOWS,
         FAILED_CHAT, FAILED_CALLBACK_RECEIPTS, FAILED_CALLBACK_EVENTS, FAILURE_COVERAGE, FAILURE_GROUPS,
-        FAILED_WORKFLOW_CALLBACK_RECEIPTS, FAILED_WORKFLOW_CALLBACK_EVENTS, WORKFLOW_FAILURE_COVERAGE)
+        FAILED_WORKFLOW_CALLBACK_RECEIPTS, FAILED_WORKFLOW_CALLBACK_EVENTS, WORKFLOW_FAILURE_COVERAGE,
+        SELECTION_EVENTS, FAILED_SELECTION_EVENTS, FAILED_WORKFLOW_SELECTION_EVENTS)
     dsn=os.getenv("DRAGONZPYDER_BUDGET_TEST_DSN")
     if not dsn:
         pytest.skip("Requires disposable CI PostgreSQL")
@@ -192,7 +193,11 @@ def test_real_postgres_operational_projections():
               "tool_failed":0,"unfinished_callbacks":0,"callback_observation_complete":True,
               "call_observations_omitted":0,"call_observations":[{"sequence":1,"kind":"tool",
               "family":"secret_dynamic_account","outcome":"returned","started_offset_ms":1.2,
-              "duration_ms":3.4,"arguments":"private"}]}
+              "duration_ms":3.4,"arguments":"private","parent_sequence":1,"delegation_sequence":1,
+              "ancestry_observed":True,"exposed_tool_count":7,"proposed_tool_count":2}],
+              "relationship_tracking_complete":True,"initial_route":{"tier":"reasoning","reason":"complex_or_recovery"},
+              "selection_events":[{"sequence":1,"action":"exposure_selected","offset_ms":1.25,"available":9,
+              "requested":2,"exposed":4,"capacity":5,"private_alias":"secret"}], "selection_events_omitted":0}
             response=json.dumps({"status":"completed","execution_telemetry":telemetry,"message":"private"})
             await db.execute("""INSERT INTO dz_first_party_chat_requests
                 (owner_id,request_id,conversation_id,status,response,created_at)
@@ -215,6 +220,12 @@ def test_real_postgres_operational_projections():
             assert len(receipts)==2 and all(r["elapsed_ms"]==12.5 for r in receipts)
             observations=await db.fetch(CALLBACK_EVENTS,rid)
             assert len(observations)==2 and all(r["family"]=="other" for r in observations)
+            assert all(r["delegation_sequence"]==1 and r["ancestry_observed"] is True for r in observations)
+            assert all(r["callback_exposed_tool_count"]==7 and r["model_proposed_tool_count"]==2 for r in observations)
+            assert all(r["route_tier"]=="reasoning" and r["selection_events"]==1 for r in receipts)
+            selections=await db.fetch(SELECTION_EVENTS,rid)
+            assert len(selections)==2 and all(r["selector_exposed_count"]==4 for r in selections)
+            assert "secret" not in str(selections)
             assert "private" not in str(observations) and "secret" not in str(observations)
             assert len(await db.fetch(WORKFLOWS,rid))==1
             state={r["state"]:r for r in await db.fetch(WORKFLOW_INVENTORY)}
@@ -238,6 +249,7 @@ def test_real_postgres_operational_projections():
             assert diagnostic["failure_category"]=="timeout" and diagnostic["failure_stage"]=="execution"
             assert "private" not in str(diagnostic)
             assert len(await db.fetch(FAILED_CALLBACK_RECEIPTS,failed_id))==1
+            assert len(await db.fetch(FAILED_SELECTION_EVENTS,failed_id))==1
             failed_events=await db.fetch(FAILED_CALLBACK_EVENTS,failed_id)
             assert len(failed_events)==1 and failed_events[0]["family"]=="other"
             assert "private" not in str(failed_events)
@@ -535,3 +547,33 @@ def test_real_postgres_delivery_activity_and_alert_projections():
         finally:
             await db.close()
     asyncio.run(scenario())
+
+
+def test_run_telemetry_callback_ancestry_and_schema_counts():
+    from types import SimpleNamespace
+    from langchain_core.messages import AIMessage
+    from agent_platform.run_telemetry import RunTelemetry
+    t=RunTelemetry()
+    t.on_chain_start({},{"private":"secret"},run_id="root")
+    t.on_tool_start({"name":"task"},"secret",run_id="task",parent_run_id="root")
+    t.on_chain_start({},{"private":"secret"},run_id="child",parent_run_id="task")
+    t.on_chat_model_start({},[],run_id="model",parent_run_id="child",
+        invocation_params={"tools":[{"function":{"name":"private_connector"}}]})
+    t.on_llm_end(SimpleNamespace(generations=[[SimpleNamespace(message=AIMessage(
+        content="",tool_calls=[{"name":"private_connector","args":{},"id":"private_id"}]))]]),run_id="model")
+    t.on_tool_error(RuntimeError("private"),run_id="task")
+    t.on_tool_start({"name":"memory_search"},"private",run_id="orphan",parent_run_id="missing")
+    t.record_route(SimpleNamespace(tier="reasoning",reason="complex_or_recovery",model="private"))
+    snap=t.snapshot(status="incomplete")
+    task,model,orphan=snap["call_observations"]
+    assert task["ancestry_observed"] is True
+    assert model["parent_sequence"]==1 and model["delegation_sequence"]==1
+    assert model["exposed_tool_count"]==1 and model["proposed_tool_count"]==1
+    assert orphan["family"]=="memory_search" and orphan["ancestry_observed"] is False
+    assert orphan["parent_sequence"] is None and orphan["exposed_tool_count"] is None
+    assert snap["initial_route"]=={"tier":"reasoning","reason":"complex_or_recovery"}
+    assert "private" not in str(snap) and "secret" not in str(snap)
+    for _ in range(130):
+        t.record_selection("catalog",available=3)
+    snap=t.snapshot(status="incomplete")
+    assert len(snap["selection_events"])==128 and snap["selection_events_omitted"]==2
