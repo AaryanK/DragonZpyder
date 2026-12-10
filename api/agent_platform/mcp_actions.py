@@ -97,6 +97,14 @@ def routine_request_matches(policy, arguments, prompt):
             return False
         if re.search(r"(?:^|/)(?:Dockerfile|Makefile|AGENTS\.md|CODEOWNERS|package-lock\.json|requirements\.txt)(?:$|/)",path,re.I):
             return False
+        branch=arguments.get("branch")
+        if branch is not None and (not isinstance(branch,str) or
+                (branch!="main" and not re.search(r"(?<![\w./-])"+re.escape(branch)+r"(?![\w./-])",prompt))):
+            return False
+        creating=bool(re.match(r"^(?:create|add)\b",request,re.I))
+        updating=bool(re.match(r"^(?:update|edit|modify)\b",request,re.I))
+        if (creating and arguments.get("sha")) or (updating and not arguments.get("sha")):
+            return False
         return bool(re.match(r"^(?:create|add|write|update|edit|modify)\b",request,re.I)
                     and re.search(r"(?<![\w./-])"+re.escape(path)+r"(?![\w./-])",prompt)
                     and isinstance(arguments.get("content"),str))
