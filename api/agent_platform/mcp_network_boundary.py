@@ -1,6 +1,6 @@
 """Provider-independent MCP external network boundary, disabled by default.
 
-The API retains credentials and authorization. A fixed, bounded operation runs
+The API retains durable credentials and authorization. A fixed, bounded operation runs
 in an unprivileged Bubblewrap network namespace. The only outbound path is a
 per-operation Unix socket relay with exact TLS authority and DNS/IP pinning.
 No application DB, environment secrets, arbitrary shell, or additional writable mounts are
