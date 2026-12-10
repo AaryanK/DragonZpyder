@@ -44,11 +44,16 @@ def digest(value):
 
 def policy_identity(provider,capability):
     scopes=dict(provider.approval_tools).get(capability)
-    if not scopes:
+    app_permissions=dict(provider.app_permissions).get(capability)
+    if scopes is None or (not scopes and not app_permissions):
         raise ConnectionDenied("Action not reviewed")
     policy={"provider":provider.provider_id,"endpoint":provider.mcp_url,"issuer":provider.issuer,
             "registration":provider.registration,"client":provider.client_id or provider.client_id_metadata_url,
             "mode":provider.sdk_mode,"tool":capability,"required_scopes":list(scopes)}
+    if app_permissions:
+        # These are declared GitHub App permissions, not OAuth scopes. The
+        # upstream API enforces the current user/installation intersection.
+        policy["required_app_permissions"]=list(app_permissions)
     if capability in provider.interactive_action_tools:
         policy["interactive_form"]=True
     return policy
@@ -81,6 +86,7 @@ def approval_view(manager,owner,row):
             "account_label":payload["account_label"],"provider_id":payload["policy"]["provider"],
             "tool_name":payload["policy"]["tool"],"arguments":payload["arguments"],
             "schema_sha256":payload["schema_sha256"],"required_scopes":payload["policy"]["required_scopes"],
+            "required_app_permissions":payload["policy"].get("required_app_permissions",[]),
             "receipt":json.loads(row["receipt"]) if isinstance(row["receipt"],str) else row["receipt"],
             "effect_verified":False,
             "interactive_form":payload["policy"].get("interactive_form") is True,

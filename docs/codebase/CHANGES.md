@@ -1,5 +1,63 @@
 # Codebase change records
 
+## 2026-12-10 — Universal MCP boundary convergence
+
+- `api/agent_platform/mcp_network_boundary.py`: Replace the GitHub-only namespace with one provider-independent boundary for independently reviewed OAuth providers, public reads and exact signed Operly delegation; per-operation DNS-pinned HTTPS relay, fixed SDK selection, bounded data and no direct fallback. Use a separate pinned SDK v2 virtual environment, preserving the legacy adapter in the existing API.
+- `api/agent_platform/mcp_github_boundary.py`: Retired, replaced by the common boundary.
+- `api/agent_platform/mcp_connections.py`: Bind OAuth transport to reviewed issuer/resource and mark live owner-authorized grants isolated. GitHub App approval tools declare explicit app permission requirements rather than fictitious OAuth scopes; remote GitHub enforces user/installation intersection. No new provider grants without registry review.
+- `api/agent_platform/mcp_broker.py`: Preserve isolated grant selection across catalog narrowing and route discovery/invocation through the common boundary.
+- `api/agent_platform/mcp_host.py`: Negotiate modern SDK inside isolated interpreter, route probe and exact primitive operations through the same boundary.
+- `api/agent_platform/mcp_interactive.py`: Use the same namespace for each explicitly approved interactive round.
+- `api/agent_platform/mcp_actions.py`: Bind reviewed GitHub App permissions into the approval digest and response, preserving exact action claims.
+- `api/agent_platform/operly_mcp_client.py`: Route signed HTTPS Operly delegation through the same boundary when enabled, preserving upstream workspace authority and LangChain tool contract; private staging path unchanged.
+- `api/agent_platform/mcp_adapter.py`: Route reviewed public grants through the same boundary; production public MCP rejects missing namespace gate.
+- `api/Dockerfile`: Install isolated pinned modern SDK alongside existing dependencies.
+- `api/requirements.txt`: Explicitly declare JSON Schema validation in the API dependency set; the one-shot minimal image previously lacked it in the parent interpreter. The shared boundary reached Microsoft Learn discovery but invocation stopped before dispatch due to this missing dependency.
+- `api/tests/Dockerfile.mcp-egress-probe`: Explicitly install the parent JSON Schema dependency. The temporary Railway qualification service was removed at operator request after recording its results.
+- `api/tests/test_mcp_github_boundary.py`: Expand tests to multiple reviewed providers, app permission grants, anonymous and signed Operly authority.
+- `api/tests/mcp_github_boundary_live.py`: Extend one-shot live smoke to a second real provider using the actual isolated SDK v2 path.
+- `api/tests/Dockerfile.mcp-egress-probe`: Package the common module and pinned SDK v2 for live qualification.
+
+The prior GitHub-only Railway probe passed; this successor revision is not yet qualified. Production flags remain disabled. Optional callbacks, remote tasks, arbitrary resource templates and unsupported credential/transport methods remain separate implementation requirements. Existing action ledger and user consent are mandatory.
+
+## 2026-12-10 — GitHub namespace read-pilot implementation (superseded)
+
+- `api/agent_platform/mcp_github_boundary.py`: Implement bounded per-operation Bubblewrap execution with read-only code mount, cleared environment, verified network namespace and zero capabilities, per-operation Unix relay, exact DNS-pinned HTTPS authorities and bounded credential transport. Only GitHub file/issue reads, OAuth discovery/exchange/refresh and documented app-token revocation. No arbitrary tool, shell, direct-connect fallback or user-provider registry.
+- `api/agent_platform/mcp_connections.py`: Route OAuth transport through the namespace when enabled; production requires the additional boundary flag, rejects incompatible external flags and restricts provider registry to GitHub reviewed reads. Local revocation remains authoritative; remote GitHub token deletion is best effort and must be independently verified.
+- `api/agent_platform/mcp_broker.py`: Route exact GitHub endpoint discovery and tool invocation through the restricted binding; existing schema and receipt checks retained. Operly delegated paths unchanged.
+- `api/agent_platform/mcp_host.py`: Route GitHub connection probe through the same boundary; other SDK paths unchanged.
+- `api/Dockerfile`: Install non-setuid Bubblewrap and CA certificates; API remains unprivileged. No activation by image alone.
+- `api/tests/test_mcp_github_boundary.py`: Offline rejection, DNS and exact routing tests, no network/credentials.
+- `api/tests/mcp_github_boundary_live.py`: Actual namespace transport credential-free GitHub OAuth metadata smoke.
+- `api/tests/Dockerfile.mcp-egress-probe`: Reuse one-shot staging service to execute actual unprivileged transport after independent feasibility checks.
+- `.github/workflows/mcp-connections.yml`: Include boundary regression tests and watch changed image/test paths.
+
+All changes disabled by default. No activation until exact production image, real user OAuth/refresh/revocation, scope and chat acceptance. CI and live smoke pending for this revision.
+
+## 2026-12-10 — MCP egress qualification prerequisites
+
+- `api/agent_platform/MCP_EGRESS_QUALIFICATION.md`: Document independent network boundary, all external MCP/OAuth transports, and acceptance sequence; no production approval.
+- `api/agent_platform/mcp_egress_probe.py`: Controlled-canary-only TCP diagnostic; reachable forbidden target fails, negative results remain inconclusive without baseline and enforcing-policy evidence.
+- `api/tests/test_mcp_egress_probe.py`: Offline endpoint classification, required operator acknowledgement and probe result/exit-code contracts; no actual network requests.
+
+- `api/tests/mcp_egress_railway_probe.py`: Test host baseline, independent unprivileged network namespace, private/public direct-connect denial, Unix socket relay and allowed GitHub TLS. Qualification only, no credentials or API listener. Pending actual Railway test.
+- `api/tests/Dockerfile.mcp-egress-probe`: Minimal packaging of the fixed one-shot probe and relay; no application or production data, no recurring restart. Pending build.
+- `api/tests/mcp_egress_authenticated_ci.py`: Execute actual OAuth metadata discovery and broker repository read through the kernel-restricted namespace, using only read-scoped ephemeral CI token; no user OAuth or production authorization.
+- `api/tests/mcp_egress_ci_fixture.py`: Disposable credential-free CI canary listeners and exact-host CONNECT relay, numeric DNS address pinning; not a deployable production proxy.
+- `api/tests/mcp_egress_linux_canary.sh`: Stage a read-only copy of tracked Python source outside the inaccessible CI runner home, preserving the unprivileged UID and network rules; remove the temporary fixture on exit. Previous network checks passed but authenticated execution failed before Python startup with EACCES; rerun required.
+- `api/tests/mcp_egress_linux_canary.sh`: Disposable Linux namespace with unprivileged client, direct IPv4/IPv6 firewall denial and policy counters, public GitHub HTTPS verification and anonymous MCP endpoint check; no production credentials or routes.
+- `.github/workflows/mcp-connections.yml`: Include offline probe contracts and a separate actual Linux network qualification job; CI pending for the latest revision.
+
+The production database privilege migration and superuser rotation are recorded in PR #307. No network enforcement has been deployed and production MCP gates remain off.
+
+## 2026-12-09 — GitHub App read-only MCP pilot
+
+- `api/agent_platform/mcp_connections.py`: Add opt-in pinned GitHub App provider, using existing user OAuth, owner-bound credentials and exact read allowlist; empty OAuth scopes are intentional for GitHub App tokens. No write or scheduled grants. Flag remains off by default.
+- `api/tests/test_mcp_connections.py`: Verify disabled registry, missing secret failure, empty-scope encrypted credential handling, owner separation and write denial. CI and real user OAuth exchange pending.
+
+No production activation, schema changes or new services. GitHub App write permissions require separately reviewed permission-aware authorization, not synthetic OAuth scopes.
+
+
 ## 2026-12-06 — Live administrator-scoped API reference
 
 - `api/api_reference.py`: Generate a read-only reference from the registered FastAPI operations, including hidden routes, with an explicit gateway inventory, scoped authentication notes and a self-contained browser viewer.

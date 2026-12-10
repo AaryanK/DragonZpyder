@@ -77,6 +77,14 @@ Read [repository instructions](../../AGENTS.md) and [codebase navigation](../../
 | [`test_local_monitor_postgres.py`](test_local_monitor_postgres.py) | Test target: local monitor postgres; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_local_monitor_receipt_integrity.py`](test_local_monitor_receipt_integrity.py) | Test target: local monitor receipt integrity; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_long_horizon_monitoring_acceptance.py`](test_long_horizon_monitoring_acceptance.py) | Test target: long horizon monitoring acceptance; inspect assertions and fixtures for the exact contract. | Indexed |
+| [`test_mcp_github_boundary.py`](test_mcp_github_boundary.py) | Offline production namespace routing and policy regression tests. | CI pending |
+| [`mcp_github_boundary_live.py`](mcp_github_boundary_live.py) | Actual unprivileged namespace transport OAuth metadata smoke. | Live test pending |
+| [`mcp_egress_railway_probe.py`](mcp_egress_railway_probe.py) | One-shot staging network namespace feasibility, no credentials. | Pending live test |
+| [`Dockerfile.mcp-egress-probe`](Dockerfile.mcp-egress-probe) | One-shot staging probe image. | Pending build |
+| [`mcp_egress_authenticated_ci.py`](mcp_egress_authenticated_ci.py) | Real GitHub OAuth metadata and catalog read from restricted CI; ephemeral token only. | CI pending |
+| [`mcp_egress_ci_fixture.py`](mcp_egress_ci_fixture.py) | Credential-free relay/canaries for disposable CI only. | CI pending |
+| [`mcp_egress_linux_canary.sh`](mcp_egress_linux_canary.sh) | Actual namespace firewall and public GitHub TLS checks; no staging attestation. | CI pending |
+| [`test_mcp_egress_probe.py`](test_mcp_egress_probe.py) | Offline canary validation and inconclusive-denial contracts; no actual network enforcement test. | CI pending |
 | [`test_mcp_adapter.py`](test_mcp_adapter.py) | Test target: mcp adapter; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_mcp_broker.py`](test_mcp_broker.py) | Test target: mcp broker; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_mcp_connections.py`](test_mcp_connections.py) | Test target: mcp connections; inspect assertions and fixtures for the exact contract. | Indexed |

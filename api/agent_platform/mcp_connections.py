@@ -102,13 +102,14 @@ class ReviewedProvider:
     prompt_names: frozenset[str] = frozenset()
     approval_tools: tuple[tuple[str,tuple[str,...]],...] = ()
     interactive_action_tools: frozenset[str] = frozenset()
+    app_permissions: tuple[tuple[str,tuple[str,...]],...] = ()
 
     @classmethod
     def parse(cls, row: dict) -> "ReviewedProvider":
         if not isinstance(row, dict) or set(row) - {
             "provider_id", "mcp_url", "issuer", "readonly_tools", "scheduled_tools", "requested_scopes",
             "registration", "client_id", "client_secret_env", "token_endpoint_auth_method", "client_id_metadata_url",
-            "description", "sdk_mode", "resource_uris", "prompt_names", "approval_tools", "interactive_action_tools",
+            "description", "sdk_mode", "resource_uris", "prompt_names", "approval_tools", "interactive_action_tools", "app_permissions",
         }:
             raise ConnectionDenied("Invalid reviewed provider manifest")
         provider_id = row["provider_id"]
@@ -174,12 +175,26 @@ class ReviewedProvider:
         actions=row.get("approval_tools",{})
         if not isinstance(actions,dict) or len(actions)>40 or (actions and (sdk_mode!=MODERN or provider_id=="operly")):
             raise ConnectionDenied("Invalid reviewed action policy")
+        app_permissions=row.get("app_permissions",{})
+        if not isinstance(app_permissions,dict) or (app_permissions and (
+                provider_id!="github" or url!="https://api.githubcopilot.com/mcp"
+                or issuer!="https://github.com/login/oauth" or mode!="pre_registered"
+                or auth_method!="client_secret_post" or not secret_env
+                or not set(app_permissions)<=set(actions))):
+            raise ConnectionDenied("Invalid provider application permissions")
+        app_policy=[]
         action_policy=[]
         for name,scopes in actions.items():
             if not isinstance(name,str) or not _TOOL.fullmatch(name) or name in tools or not isinstance(scopes,list):
                 raise ConnectionDenied("Action and read permissions must be disjoint")
             required=_scopes(scopes)
-            if not required or not set(required)<=set(_scopes(row.get("requested_scopes", []))):
+            app=app_permissions.get(name)
+            if app is not None:
+                if (required or not isinstance(app,list) or not app or len(app)>4
+                        or any(p not in {"contents:write","issues:write","pull_requests:write"} for p in app)):
+                    raise ConnectionDenied("Invalid GitHub App action permissions")
+                app_policy.append((name,tuple(sorted(set(app)))))
+            if (not required and app is None) or not set(required)<=set(_scopes(row.get("requested_scopes", []))):
                 raise ConnectionDenied("Action requires reviewed OAuth scopes")
             action_policy.append((name,tuple(sorted(required))))
         interactive=row.get("interactive_action_tools",[])
@@ -188,7 +203,12 @@ class ReviewedProvider:
             raise ConnectionDenied("Interactive actions require separate exact reviewed action policy")
         return cls(provider_id, url, issuer, frozenset(tools), frozenset(scheduled),
                    _scopes(row.get("requested_scopes", [])), mode,
-                   client_id, secret_env, auth_method, metadata_url, description, sdk_mode,*primitives,tuple(sorted(action_policy)),frozenset(interactive))
+                   client_id, secret_env, auth_method, metadata_url, description, sdk_mode,*primitives,tuple(sorted(action_policy)),frozenset(interactive),tuple(sorted(app_policy)))
+
+
+def _oauth_transport_kwargs(provider):
+    from .mcp_network_boundary import enabled, ReviewedOAuthTransport
+    return {"transport": ReviewedOAuthTransport(provider)} if enabled() else {}
 
 
 def reviewed_providers() -> dict[str, ReviewedProvider]:
@@ -199,6 +219,34 @@ def reviewed_providers() -> dict[str, ReviewedProvider]:
     rows = json.loads(raw)
     if not isinstance(rows, list) or len(rows) > 100:
         raise ConnectionDenied("Invalid operator registry")
+    # GitHub App user tokens carry installation/repository permissions, not
+    # OAuth scopes. Initially expose only independently reviewed read tools.
+    # Do not infer write grants from an empty scope or the app's registration.
+    if os.getenv("DRAGONZPYDER_GITHUB_APP_MCP_ENABLED") == "1":
+        client_id = os.getenv("DZ_GITHUB_APP_CLIENT_ID", "")
+        if not client_id or not os.getenv("DZ_GITHUB_APP_CLIENT_SECRET", ""):
+            raise ConnectionDenied("GitHub App credentials unavailable")
+        from .mcp_network_boundary import enabled as namespace_enabled
+        modern = namespace_enabled() and os.getenv("DRAGONZPYDER_MCP_SDK_AUTO_ENABLED")=="1"
+        github_actions = {"create_or_update_file":["contents:write"],
+                          "push_files":["contents:write"], "create_branch":["contents:write"],
+                          "create_pull_request":["pull_requests:write"], "issue_write":["issues:write"]}
+        rows.append({
+            "provider_id": "github",
+            "mcp_url": "https://api.githubcopilot.com/mcp",
+            "issuer": "https://github.com/login/oauth",
+            "readonly_tools": ["get_file_contents", "issue_read"],
+            "scheduled_tools": [],
+            "requested_scopes": [],
+            "registration": "pre_registered",
+            "client_id": client_id,
+            "client_secret_env": "DZ_GITHUB_APP_CLIENT_SECRET",
+            "token_endpoint_auth_method": "client_secret_post",
+            "sdk_mode": "sdk_auto" if modern else "legacy_adapter",
+            "approval_tools": {name:[] for name in github_actions} if modern else {},
+            "app_permissions": github_actions if modern else {},
+            "description": "Use authorized GitHub repositories and issues; reviewed modifications require approval",
+        })
     providers = [ReviewedProvider.parse(row) for row in rows]
     if len({p.provider_id for p in providers}) != len(providers):
         raise ConnectionDenied("Duplicate reviewed provider")
@@ -212,6 +260,12 @@ def require_gate() -> None:
     if (os.getenv("RAILWAY_ENVIRONMENT_NAME", "").lower() == "production"
             and os.getenv("DRAGONZPYDER_MCP_USER_CONNECTIONS_PRODUCTION_APPROVED") != "1"):
         raise ConnectionDenied("Third-party MCP production rollout is forbidden")
+    if os.getenv("RAILWAY_ENVIRONMENT_NAME", "").lower() == "production":
+        from .mcp_network_boundary import enabled
+        if not enabled():
+            raise ConnectionDenied("Production requires the qualified MCP namespace boundary")
+        # Managed, anonymous reviewed, and signed Operly grants route through
+        # the same namespace when configured; individual policies still apply.
 
 
 
@@ -336,8 +390,8 @@ class OAuthConnectionManager:
         self.cipher = cipher
         self.http = http  # injectable for offline tests
 
-    def _http(self):
-        return self.http or httpx.AsyncClient(timeout=10, trust_env=False, follow_redirects=False)
+    def _http(self, provider):
+        return self.http or httpx.AsyncClient(timeout=10, trust_env=False, follow_redirects=False, **_oauth_transport_kwargs(provider))
 
     async def _client_credentials(self, provider: ReviewedProvider, meta: dict, http, *, db=None) -> dict:
         if provider.registration == "pre_registered":
@@ -398,7 +452,7 @@ class OAuthConnectionManager:
         if not provider or not owner or len(session_secret) < 20 or len(label) > 80:
             raise ConnectionDenied("Invalid connection request")
         own = self.http is None
-        http = self._http()
+        http = self._http(provider)
         try:
             meta = await discover_oauth(provider, http)
             info = await self._client_credentials(provider, meta, http)
@@ -411,6 +465,7 @@ class OAuthConnectionManager:
                 redirect_uri=callback_url(), scope=" ".join(provider.requested_scopes),
                 code_challenge_method="S256", follow_redirects=False, trust_env=False,
                 timeout=10,
+                **_oauth_transport_kwargs(provider),
             ) as oauth:
                 url, _ = oauth.create_authorization_url(
                     meta["authorization_endpoint"], state=state, code_verifier=verifier,
@@ -528,6 +583,7 @@ class OAuthConnectionManager:
             token_endpoint_auth_method=info["token_endpoint_auth_method"],
             redirect_uri=callback_url(), follow_redirects=False, trust_env=False,
             timeout=10,
+            **_oauth_transport_kwargs(provider),
         ) as oauth:
             result = await oauth.fetch_token(
                 details["token_url"], code=code, code_verifier=details["verifier"],
@@ -604,9 +660,26 @@ class OAuthConnectionManager:
         # No future agent grant can use this connection even if AS is offline.
         provider = reviewed_providers().get(row["provider_id"])
         if provider:
-            http = self._http()
+            http = self._http(provider)
             own = self.http is None
             try:
+                from .mcp_network_boundary import enabled as github_namespace_enabled
+                if provider.provider_id == "github" and github_namespace_enabled():
+                    # GitHub App user token revocation uses its documented REST
+                    # endpoint, not necessarily RFC 7009 metadata. Local authority
+                    # was already revoked, even if this remote request fails.
+                    secret = os.getenv(provider.client_secret_env, "")
+                    if not secret or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", provider.client_id):
+                        raise ConnectionDenied("GitHub App revocation credentials unavailable")
+                    response = await http.request("DELETE",
+                        f"https://api.github.com/applications/{provider.client_id}/token",
+                        auth=(provider.client_id, secret),
+                        headers={"Accept":"application/vnd.github+json",
+                                 "X-GitHub-Api-Version":"2026-03-10"},
+                        json={"access_token":tokens["access_token"]})
+                    if response.status_code != 204:
+                        raise ConnectionDenied("GitHub remote revocation not confirmed")
+                    return True
                 meta = await discover_oauth(provider, http)
                 revocation = meta.get("revocation_endpoint")
                 if revocation:
@@ -617,6 +690,7 @@ class OAuthConnectionManager:
                         client_secret=info["client_secret"] or None,
                         token_endpoint_auth_method=info["token_endpoint_auth_method"],
                         follow_redirects=False, trust_env=False, timeout=10,
+                        **_oauth_transport_kwargs(provider),
                     ) as oauth:
                         await oauth.revoke_token(
                             revocation, token=tokens.get("refresh_token") or tokens["access_token"],
@@ -639,7 +713,7 @@ class OAuthConnectionManager:
                 """UPDATE dz_mcp_connections SET status='expired', encrypted_tokens=NULL,
                    revision=revision+1 WHERE owner_id=$1 AND public_alias=$2""", owner, alias)
             return None
-        http = self._http()
+        http = self._http(provider)
         own = self.http is None
         try:
             meta = await discover_oauth(provider, http)
@@ -649,6 +723,7 @@ class OAuthConnectionManager:
                 client_id=info["client_id"], client_secret=info["client_secret"] or None,
                 token_endpoint_auth_method=info["token_endpoint_auth_method"],
                 follow_redirects=False, trust_env=False, timeout=10,
+                **_oauth_transport_kwargs(provider),
             ) as oauth:
                 updated = await oauth.refresh_token(
                     meta["token_endpoint"], refresh_token=refresh,
@@ -720,7 +795,8 @@ class OAuthConnectionManager:
                 if capability not in approved or ((primitive_kind or action) and provider.sdk_mode!="sdk_auto"):
                     raise ConnectionDenied("MCP capability no longer approved")
                 required=set(dict(provider.approval_tools).get(capability,())) if action else set()
-                if action and (not required or not required<=set(row["granted_scopes"])):
+                app_required=dict(provider.app_permissions).get(capability) if action else None
+                if action and ((not required and not app_required) or not required<=set(row["granted_scopes"])):
                     raise ConnectionDenied("Required action scopes unavailable")
                 tokens = self.cipher.open(owner, alias, row["encrypted_tokens"])
                 expires = row["access_expires_at"]
@@ -732,6 +808,7 @@ class OAuthConnectionManager:
             raise ConnectionDenied("Action scope revoked or reduced")
         # Import only here: no OAuth secret is serialized to a LangGraph state.
         from .mcp_broker import McpGrant
+        from .mcp_network_boundary import enabled as namespace_enabled
         return McpGrant(
             provider_id=alias, url=provider.mcp_url,
             allowed_hosts=frozenset({urlsplit(provider.mcp_url).hostname}),
@@ -739,6 +816,7 @@ class OAuthConnectionManager:
             capability_ids=frozenset({capability}) if primitive_kind is None else frozenset(),
             sdk_mode=provider.sdk_mode,primitive_kind=primitive_kind,
             primitive_id=capability if primitive_kind is not None else None,
+            isolated=namespace_enabled(),
         )
 
 
