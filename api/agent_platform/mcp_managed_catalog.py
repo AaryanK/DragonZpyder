@@ -25,9 +25,10 @@ from .mcp_connections import ConnectionDenied, OAuthConnectionManager, reviewed_
 
 class ManagedMcpRunCatalog(McpRunCatalog):
     def __init__(self, entries, *, owner: str, manager: OAuthConnectionManager,
-                 scheduled: bool, authorize=None,durable_grant=None,conversation_id=None):
+                 scheduled: bool, authorize=None,durable_grant=None,conversation_id=None,telemetry=None):
         super().__init__(entries)
         self.owner = owner
+        self.telemetry = telemetry
         self.manager = manager
         self.scheduled = scheduled
         self.conversation_id = conversation_id
@@ -42,15 +43,30 @@ class ManagedMcpRunCatalog(McpRunCatalog):
 
     @asynccontextmanager
     async def _operation(self, kind):
-        async with self._quota_lock:
-            if monotonic() >= self._deadline or self._remaining[kind] <= 0:
-                raise ConnectionDenied("MCP run operation allowance exhausted")
-            self._remaining[kind] -= 1
-        # Includes time waiting for a concurrency slot and all provider I/O.
-        # QuickJS CPU timeout alone does not constrain host calls.
-        async with asyncio.timeout(max(0.001, self._deadline-monotonic())):
-            async with self._parallel:
-                yield
+        started=monotonic()
+        outcome="unknown"
+        try:
+            async with self._quota_lock:
+                if monotonic() >= self._deadline or self._remaining[kind] <= 0:
+                    raise ConnectionDenied("MCP run operation allowance exhausted")
+                self._remaining[kind] -= 1
+            # Includes concurrency wait and all provider I/O.
+            async with asyncio.timeout(max(0.001, self._deadline-monotonic())):
+                async with self._parallel:
+                    yield
+            outcome="returned"
+        except asyncio.CancelledError:
+            outcome="cancelled"
+            raise
+        except (ConnectionDenied,PermissionError):
+            outcome="denied"
+            raise
+        except Exception:
+            outcome="failed"
+            raise
+        finally:
+            if self.telemetry is not None:
+                self.telemetry.record_boundary("mcp_"+kind,outcome,duration_ms=(monotonic()-started)*1000)
 
 
     async def _resolve(self, provider_id: str, tool_name: str):
@@ -333,7 +349,7 @@ async def direct_read_tools(catalog, objective: str) -> list:
 async def managed_catalog_tools(
     *, manager: OAuthConnectionManager, owner: str,
     selected_account_ids: list[str], scheduled: bool = False,
-    objective: str | None = None, authorize=None,durable_grant=None,conversation_id=None,
+    objective: str | None = None, authorize=None,durable_grant=None,conversation_id=None,telemetry=None,
 ) -> list:
     """Only a trusted, authenticated caller may choose account IDs.
 
@@ -382,7 +398,7 @@ async def managed_catalog_tools(
         ))
     catalog = ManagedMcpRunCatalog(
         entries, owner=owner, manager=manager, scheduled=scheduled, authorize=authorize,durable_grant=durable_grant,
-        conversation_id=None if scheduled else conversation_id,
+        conversation_id=None if scheduled else conversation_id,telemetry=telemetry,
     )
     bound = catalog_tools(catalog)
     bound.extend(primitive_catalog_tools(catalog,primitives))
