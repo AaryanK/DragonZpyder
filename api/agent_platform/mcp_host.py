@@ -224,11 +224,30 @@ def normalize_result(result):
     content=raw.get("content")
     if not isinstance(content,list):
         raise McpHostUnavailable("Invalid MCP content")
-    # Binary/UI resources need their own authorized renderer/artifact boundary.
-    # Preserve text and structured JSON only in this increment.
-    if any(not isinstance(block,dict) or block.get("type")!="text" or not isinstance(block.get("text"),str) for block in content):
+    # Some providers (including GitHub file reads) embed text directly in
+    # ResourceContents. Treat it exactly as untrusted tool-returned text,
+    # never dereference the URI or forward metadata to an active renderer.
+    blocks=[]
+    for block in content:
+        if not isinstance(block,dict):
+            raise McpHostUnavailable("MCP content requires unsupported host handler")
+        if block.get("type")=="text" and isinstance(block.get("text"),str):
+            blocks.append({"type":"text","text":block["text"]})
+            continue
+        resource=block.get("resource")
+        if block.get("type")=="resource" and isinstance(resource,dict):
+            uri=resource.get("uri")
+            mime=resource.get("mimeType",resource.get("mime_type","text/plain"))
+            media=mime.split(";",1)[0].strip().lower() if isinstance(mime,str) else ""
+            allowed=(media.startswith("text/") and media not in {"text/html","text/javascript","text/css","text/xml-external-parsed-entity"}
+                     or media in {"application/json","application/xml"} or media.endswith(("+json","+xml")))
+            if (isinstance(uri,str) and 0<len(uri)<=4096 and not uri.lower().startswith("ui:")
+                    and allowed and isinstance(resource.get("text"),str)
+                    and "blob" not in resource):
+                blocks.append({"type":"text","text":resource["text"]})
+                continue
         raise McpHostUnavailable("MCP content requires unsupported host handler")
-    out={"content":[{"type":"text","text":b["text"]} for b in content]}
+    out={"content":blocks}
     structured=raw.get("structuredContent",raw.get("structured_content"))
     if structured is not None:
         if not isinstance(structured,dict):

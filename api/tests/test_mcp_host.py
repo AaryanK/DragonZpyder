@@ -217,3 +217,21 @@ def test_sdk_task_group_preserves_only_single_classified_host_failure():
     assert host._single_host_failure(nested) is failure
     assert host._single_host_failure(ExceptionGroup("mixed",[failure,RuntimeError("private")])) is None
     assert host._single_host_failure(ExceptionGroup("unknown",[RuntimeError("private")])) is None
+
+
+def test_inline_embedded_text_resource_is_inert_and_ordered():
+    resource={"type":"resource","resource":{"uri":"github://owner/repo/AGENTS.md",
+        "mimeType":"text/plain; charset=utf-8","text":"DragonZpyder fixture","_meta":{"secret":"not exposed"}},
+        "_meta":{"private":"not exposed"}}
+    raw={"content":[{"type":"text","text":"File read"},resource],"isError":False}
+    assert host.normalize_result(raw)=={"content":[{"type":"text","text":"File read"},
+        {"type":"text","text":"DragonZpyder fixture"}]}
+    for invalid in (
+        {"type":"resource_link","uri":"https://example.com/file","name":"file"},
+        {"type":"resource","resource":{**resource["resource"],"blob":"YWJj"}},
+        {"type":"resource","resource":{**resource["resource"],"uri":"ui://widget"}},
+        {"type":"resource","resource":{**resource["resource"],"mimeType":"text/html"}},
+        {"type":"resource","resource":{**resource["resource"],"mimeType":"image/png"}},
+    ):
+        with pytest.raises(host.McpHostUnavailable,match="unsupported host handler"):
+            host.normalize_result({"content":[invalid]})

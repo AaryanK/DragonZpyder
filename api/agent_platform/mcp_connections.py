@@ -206,9 +206,55 @@ class ReviewedProvider:
                    client_id, secret_env, auth_method, metadata_url, description, sdk_mode,*primitives,tuple(sorted(action_policy)),frozenset(interactive),tuple(sorted(app_policy)))
 
 
-def _oauth_transport_kwargs(provider):
+def _oauth_transport_kwargs(provider, oauth_client_class=None):
     from .mcp_network_boundary import enabled, ReviewedOAuthTransport
-    return {"transport": ReviewedOAuthTransport(provider)} if enabled() else {}
+    if not enabled():
+        return {}
+    boundary = ReviewedOAuthTransport(provider)
+    if oauth_client_class is None:
+        return {"transport": boundary}
+    # Authlib can inherit httpx2.AsyncClient rather than httpx.AsyncClient.
+    # Their response/stream classes are NOT interchangeable. Keep one
+    # reviewed wire implementation, adapt only the client-facing types.
+    import importlib
+    module_name = next(
+        (cls.__module__.split(".")[0] for cls in oauth_client_class.__mro__
+         if cls.__module__.startswith(("httpx.", "httpx2."))), "httpx"
+    )
+    if module_name == "httpx":
+        return {"transport": boundary}
+    client_http = importlib.import_module(module_name)
+
+    class AsyncBody(client_http.AsyncByteStream):
+        def __init__(self, content):
+            self.content = content
+
+        async def __aiter__(self):
+            yield self.content
+
+    class CompatibleTransport(client_http.AsyncBaseTransport):
+        async def handle_async_request(self, request):
+            # Reconstruct a normal HTTPX request so the boundary continues to
+            # enforce exactly the same method, origin, headers and body limits.
+            raw = await request.aread()
+            translated = httpx.Request(request.method, str(request.url),
+                                       headers=list(request.headers.multi_items()),
+                                       content=raw)
+            response = await boundary.handle_async_request(translated)
+            try:
+                body = await response.aread()
+                return client_http.Response(
+                    response.status_code,
+                    headers=list(response.headers.multi_items()),
+                    stream=AsyncBody(body),
+                )
+            finally:
+                await response.aclose()
+
+        async def aclose(self):
+            await boundary.aclose()
+
+    return {"transport": CompatibleTransport()}
 
 
 def reviewed_providers() -> dict[str, ReviewedProvider]:
@@ -465,7 +511,7 @@ class OAuthConnectionManager:
                 redirect_uri=callback_url(), scope=" ".join(provider.requested_scopes),
                 code_challenge_method="S256", follow_redirects=False, trust_env=False,
                 timeout=10,
-                **_oauth_transport_kwargs(provider),
+                **_oauth_transport_kwargs(provider, AsyncOAuth2Client),
             ) as oauth:
                 url, _ = oauth.create_authorization_url(
                     meta["authorization_endpoint"], state=state, code_verifier=verifier,
@@ -583,7 +629,7 @@ class OAuthConnectionManager:
             token_endpoint_auth_method=info["token_endpoint_auth_method"],
             redirect_uri=callback_url(), follow_redirects=False, trust_env=False,
             timeout=10,
-            **_oauth_transport_kwargs(provider),
+            **_oauth_transport_kwargs(provider, AsyncOAuth2Client),
         ) as oauth:
             result = await oauth.fetch_token(
                 details["token_url"], code=code, code_verifier=details["verifier"],
@@ -690,7 +736,7 @@ class OAuthConnectionManager:
                         client_secret=info["client_secret"] or None,
                         token_endpoint_auth_method=info["token_endpoint_auth_method"],
                         follow_redirects=False, trust_env=False, timeout=10,
-                        **_oauth_transport_kwargs(provider),
+                        **_oauth_transport_kwargs(provider, AsyncOAuth2Client),
                     ) as oauth:
                         await oauth.revoke_token(
                             revocation, token=tokens.get("refresh_token") or tokens["access_token"],
@@ -723,7 +769,7 @@ class OAuthConnectionManager:
                 client_id=info["client_id"], client_secret=info["client_secret"] or None,
                 token_endpoint_auth_method=info["token_endpoint_auth_method"],
                 follow_redirects=False, trust_env=False, timeout=10,
-                **_oauth_transport_kwargs(provider),
+                **_oauth_transport_kwargs(provider, AsyncOAuth2Client),
             ) as oauth:
                 updated = await oauth.refresh_token(
                     meta["token_endpoint"], refresh_token=refresh,

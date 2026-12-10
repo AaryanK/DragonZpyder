@@ -1,5 +1,10 @@
 # Codebase change records
 
+## 2026-12-10 — Accept inline MCP text resources without dereferencing
+
+- `api/agent_platform/mcp_host.py`: normalize already-returned textual embedded resources (the GitHub file-read result shape) into inert text blocks. Preserve order and the existing raw response byte ceiling, strip URI/metadata, reject binary resources, links, UI resources and unsupported MIME types. No network retrieval, rendering, permission expansion, fallback or retry.
+- `api/tests/test_mcp_host.py`: cover ordered inline text extraction, metadata removal, and rejection of binary/link/UI shapes. Prior live GitHub qualification reached invocation and failed with unsupported_content; upstream GitHub server source confirms text files are embedded resources. Actual live qualification remains pending.
+
 ## 2026-12-10 — Preserve sanitized MCP failure through SDK task-group teardown
 
 - `api/agent_platform/mcp_host.py`: preserve a single internally classified host failure when the pinned SDK wraps it in nested ExceptionGroups during context-manager teardown; ambiguous or mixed errors still fail closed with the generic message. Never unwrap cancellation or print raw provider errors. No retry, fallback, permission or output-validation changes.
@@ -21,6 +26,12 @@
 - `api/tests/mcp_egress_authenticated_ci.py`: use an ephemeral read-only Actions token for positive REST connectivity, then verify OAuth discovery and actual repository reads through both legacy and pinned modern SDKs. No user credentials or mutations.
 - `api/tests/mcp_egress_linux_canary.sh`: eliminate dependence on unauthenticated GitHub REST rate limits (previous run returned 403 after network denial checks passed); test the modern SDK loopback proxy with the same isolated outer relay. No new reachable external socket.
 - `.github/workflows/mcp-connections.yml`: use Python 3.12 and install both pinned SDK environments for actual authenticated qualification. Production remains unactivated pending results and real user consent.
+
+## 2026-12-10 — OAuth HTTP client compatibility
+
+- `api/agent_platform/mcp_connections.py`: select the actual Authlib client's HTTPX transport and response types for authorization, token exchange, refresh and revocation while retaining the canonical reviewed namespace wire transport. Live browser authorization initiation returned 200 but callback crashed because Authlib's httpx2 client received an incompatible httpx response stream. No direct-connect fallback or credential/authority changes.
+- `api/tests/test_mcp_github_boundary.py`: exercise real Authlib token exchange, refresh and revocation through the actual restricted transport, for registered body and Basic authentication. Synthetic credentials only. No production provider token exchange is simulated as a live success.
+
 
 ## 2026-12-10 — Reuse existing namespace execution host for MCP
 
