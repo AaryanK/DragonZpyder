@@ -88,6 +88,8 @@ class FakeConn:
                 record.update(status="expired", encrypted_tokens=None)
             elif "status='revoked'" in query:
                 record.update(status="revoked", encrypted_tokens=None)
+            elif len(args)==3:
+                record.update(encrypted_tokens=args[2])
             else:
                 record.update(encrypted_tokens=args[2], access_expires_at=args[3],
                               granted_scopes=args[4])
@@ -839,4 +841,64 @@ def test_isolated_schema_cache_reauthorizes_and_avoids_duplicate_discovery(monke
         with pytest.raises(m.ConnectionDenied):
             await catalog().invoke(alias, "lookup", {"q": "ok"}, desc["schema_sha256"])
         assert calls.count("invoke") == 2
+    asyncio.run(run())
+
+
+def test_automatic_chat_consent_is_explicit_owner_scoped_and_survives_refresh(manager):
+    service, db = manager
+    async def run():
+        _, alias = await connect(service)
+        assert (await service.list_connections("owner-one"))[0]["automatic_chat"] is False
+        with pytest.raises(m.ConnectionDenied):
+            await service.grant(owner="owner-one", alias=alias, capability="lookup",
+                                authorized=True, automatic_chat=True)
+        with pytest.raises(m.ConnectionDenied):
+            await service.set_automatic_chat("other-owner", alias, True)
+        assert await service.set_automatic_chat("owner-one", alias, True) is True
+        assert (await service.list_connections("owner-one"))[0]["automatic_chat"] is True
+        db.connections[alias]["access_expires_at"] = m._NOW() - timedelta(seconds=10)
+        assert await service.grant(owner="owner-one", alias=alias, capability="lookup",
+                                   authorized=True, automatic_chat=True)
+        assert (await service.list_connections("owner-one"))[0]["automatic_chat"] is True
+        assert await service.set_automatic_chat("owner-one", alias, False) is False
+        with pytest.raises(m.ConnectionDenied):
+            await service.grant(owner="owner-one", alias=alias, capability="lookup",
+                                authorized=True, automatic_chat=True)
+        # Explicit manual access remains valid.
+        assert await service.grant(owner="owner-one", alias=alias, capability="lookup", authorized=True)
+        assert await service.disconnect("owner-one", alias)
+        assert (await service.list_connections("owner-one"))[0]["automatic_chat"] is False
+    asyncio.run(run())
+
+
+def test_directory_discovers_unconnected_services_and_resolves_unique_consented_account(manager):
+    from agent_platform.mcp_managed_catalog import app_directory_tools, automatic_chat_accounts
+    service, _ = manager
+    async def authorize():
+        return None
+    async def run():
+        directory = app_directory_tools(manager=service, owner="owner-one",
+                                        selected_account_ids=[], authorize=authorize)[0]
+        found = await directory.ainvoke({"query": "archive lookup"})
+        assert any(x["service"] == "archive" and x["access"] == "connection_required" for x in found)
+        _, alias = await connect(service, provider="archive")
+        assert any(x["service"] == "archive" and x["access"] == "enable_chat_access"
+                   for x in await directory.ainvoke({"query": "archive lookup"}))
+        await service.set_automatic_chat("owner-one", alias, True)
+        rows = await service.list_connections("owner-one")
+        assert automatic_chat_accounts(rows, [], m.reviewed_providers()) == (alias,)
+        bound = await managed_catalog_tools(manager=service, owner="owner-one", selected_account_ids=[],
+                                            automatic_account_ids=(alias,), authorize=authorize)
+        assert [t.name for t in bound] == ["search_tools", "describe_tool", "invoke_tool"]
+        assert any(x.get("provider_id") == alias and x["access"] == "available"
+                   for x in await directory.ainvoke({"query": "archive lookup"}))
+        _, second = await connect(service, provider="archive")
+        await service.set_automatic_chat("owner-one", second, True)
+        rows = await service.list_connections("owner-one")
+        assert automatic_chat_accounts(rows, [], m.reviewed_providers()) == ()
+        assert any(x["service"] == "archive" and x["access"] == "choose_account"
+                   for x in await directory.ainvoke({"query": "archive lookup"}))
+        with pytest.raises(m.ConnectionDenied):
+            await managed_catalog_tools(manager=service, owner="owner-one", selected_account_ids=[],
+                                        automatic_account_ids=(alias,), authorize=authorize, scheduled=True)
     asyncio.run(run())
