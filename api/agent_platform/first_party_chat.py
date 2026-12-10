@@ -1500,6 +1500,11 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     from .personal_bridge import personal_thread, execution_receipt_report
     from .runtime import model_client
     from .runtime import build_agent
+    from .run_telemetry import RunTelemetry
+    run_telemetry=RunTelemetry()
+    capture=_failure_capture.get()
+    if capture is not None:
+        capture["collector"]=run_telemetry
 
     from . import artifacts
     artifact_run = payload.request_id or uuid4()
@@ -1570,6 +1575,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 transport=ScopedComputerTransport.from_environment(),authorize=authorize_computer,
                 **({"warm_pool":warm_pool} if warm_pool is not None else {}),
                 deadline_seconds=360 if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else 180)
+            computer_run.telemetry=run_telemetry
             computer_artifacts=ComputerArtifacts(run=computer_run,db_factory=_conversation_db,
                 owner=user,run_id=artifact_run,allowed_ids=payload.attachment_ids)
         except (KeyError,ValueError,RuntimeError):
@@ -1589,7 +1595,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         try:
             tools = await managed_catalog_tools(
                 manager=manager, owner=user, selected_account_ids=chosen,
-                scheduled=False, objective=payload.message, conversation_id=conversation_id,
+                scheduled=False, objective=payload.message, conversation_id=conversation_id, telemetry=run_telemetry,
                 **({"authorize":authority} if authority else {}),
             )
         except (ConnectionDenied, ValueError, RuntimeError):
@@ -1634,11 +1640,6 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         keep_warm = False
         try:
             from .adaptive_routing import routed_model
-            from .run_telemetry import RunTelemetry
-            run_telemetry=RunTelemetry()
-            capture = _failure_capture.get()
-            if capture is not None:
-                capture["collector"] = run_telemetry
             workflow_tools=[]
             from . import native_workflows as native
             from .execution_contract import explicit_cron_intent, explicit_cron_grant, explicit_library_event_intent
@@ -1744,7 +1745,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     durable=payload.allow_durable,has_attachments=bool(payload.attachment_ids))
             selected_model,routing,route_middleware=routed_model(payload.message,
                 model_factory=model_client,has_tools=bool(tools or computer_run or media_run or workflow_tools or artifact_tools),
-                has_attachments=bool(payload.attachment_ids),durable=payload.allow_durable)
+                has_attachments=bool(payload.attachment_ids),durable=payload.allow_durable,telemetry=run_telemetry)
             run_telemetry.record_route(routing)
             memory_tools=[]
             if (authority is None and getattr(request.app.state,"personal_memory_ready",False)
@@ -1754,7 +1755,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     async def authorize_memory():
                         if await _owner(request,changing=True)!=user:
                             raise PermissionError("Memory authority revoked")
-                    memory_tools=native_memory_tools(owner=user,db_factory=_conversation_db,authorize=authorize_memory)
+                    memory_tools=native_memory_tools(owner=user,db_factory=_conversation_db,authorize=authorize_memory,telemetry=run_telemetry)
             product_tools=[]
             if authority is None:
                 async def authorize_product_context():
