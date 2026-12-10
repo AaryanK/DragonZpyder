@@ -8,9 +8,9 @@ authorization, approvals and workspace-specific capabilities.**
 
 The original integration slice below was staging-only. Later first-party chat, voice, identity, MCP and goal paths exist in source; verify current deployment and gates rather than inferring rollout from these historical notes.
 
-## GitHub namespace read pilot
+## Universal MCP execution boundary
 
-[mcp_github_boundary.py](mcp_github_boundary.py) is the opt-in production read-pilot transport. It starts one bounded unprivileged network namespace per operation, uses a private Unix socket relay with reviewed HTTPS authorities, and delegates protocol handling to the existing MCP broker and SDK. OAuth, encrypted credential persistence and user authorization remain API-owned. Other external providers, writes and scheduled actions are not enabled by this pilot. Deployment and live OAuth acceptance remain pending.
+[mcp_network_boundary.py](mcp_network_boundary.py) is the shared opt-in namespace transport for reviewed managed OAuth grants, public reads and signed HTTPS Operly delegates. It uses the same broker and separate pinned SDK v2 interpreter without replacing the legacy adapter. The API retains identity, credential persistence and exact approval authority. GitHub App write policy is explicit; no unattended writes. Current revision requires CI and live qualification.
 
 ## External MCP network qualification
 
