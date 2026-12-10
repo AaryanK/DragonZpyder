@@ -650,7 +650,7 @@ def invoice_inputs(raw):
     if not raw or len(raw)>24000:
         return None
     rows=json.loads(raw)
-    if not isinstance(rows,list) or not 1<=len(rows)<=12:
+    if not isinstance(rows,list) or not 1<=len(rows)<=6:
         raise ValueError("Invalid invoice summaries")
     out=[]
     for row in rows:
@@ -700,11 +700,11 @@ async def invoice_report(connect):
                 "difference_usd":str(amount-Decimal(cost)) if cost is not None else None,
                 "invoice_source":"operator_supplied_not_provider_verified",
                 "usage_state":usage["state"]}
-    # Bound connection fan-out even if all 12 invoice periods are configured.
+    # Bound connection fan-out and total read duration (at most six invoice periods).
     rows=[]
     for i in range(0,len(inputs),3):
         rows.extend(await asyncio.gather(*(one(*args) for args in inputs[i:i+3])))
-    return _safe(rows,12)
+    return _safe(rows,6)
 
 
 def _safe(rows, limit):
@@ -899,6 +899,8 @@ async def evidence(ledger, view, request_id=None):
                         key=lambda row:row["observed_at"],reverse=True)
         result["sources"]["combined_recent_activity"]=_safe(combined,100)
         result["sources"]["combined_recent_activity"]["truncated"] |= any(r["truncated"] for r in reports)
+        if not any(r["state"]=="available" for r in reports):
+            result["sources"]["combined_recent_activity"]["state"]="unavailable"
         if not all(r["state"]=="available" for r in reports):
             result["sources"]["combined_recent_activity"]["partial_sources"]=True
         result["note"]=("24-hour polling view from persisted state and inference rows, not a lossless event bus. "
