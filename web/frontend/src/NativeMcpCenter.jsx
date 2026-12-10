@@ -6,7 +6,7 @@ import {McpActionReview} from "./McpActionReview.jsx";
 import { createPortal } from "react-dom";
 import { NativeFileLibrary } from "./NativeFileLibrary.jsx";
 export { ReadOnlyArtifactPreview, supportsArtifactPreview } from "./NativeFileLibrary.jsx";
-import { useWorkspaceState,workspaceState,patchWorkspace,requestJson } from "./runtime.jsx";
+import { useWorkspaceState,workspaceState,patchWorkspace,requestJson,saveMcpSelection } from "./runtime.jsx";
 
 /** Browser UI for DragonZpyder's own OAuth MCP store. No bearer credentials
  * enter React. Agent tools use only the explicitly selected opaque aliases.
@@ -70,7 +70,7 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false 
       const records=cleanCatalog(p,c);
       if(!current())return;
       const active=new Set(records.connections.filter(x=>x.status==="active").map(x=>x.connection_id));
-      patchWorkspace({mcpCatalog:{session,...records,status:"ready",lastVerifiedAt:new Date().toISOString(),error:""},selectedMcpConnections:workspaceState.selectedMcpConnections.filter(id=>active.has(id))});
+      patchWorkspace({mcpCatalog:{session,...records,status:"ready",lastVerifiedAt:new Date().toISOString(),error:""},selectedMcpConnections:saveMcpSelection(session.accountId,workspaceState.selectedMcpConnections.filter(id=>active.has(id)))});
     }catch(e){
       if(current())patchWorkspace({mcpCatalog:{...prior,status:prior.lastVerifiedAt?"stale":"unavailable",error:e.message||"Could not read DragonZpyder connections."}});
     }finally{
@@ -107,7 +107,7 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false 
       if(!live())return;
       // A confirmed local revocation is authoritative even if refresh fails.
       const prior=catalogFor(session);
-      patchWorkspace({selectedMcpConnections:workspaceState.selectedMcpConnections.filter(id=>id!==connection.connection_id),mcpCatalog:{...prior,connections:prior.connections.map(x=>x.connection_id===connection.connection_id?{...x,status:"revoked"}:x)}});
+      patchWorkspace({selectedMcpConnections:saveMcpSelection(session.accountId,workspaceState.selectedMcpConnections.filter(id=>id!==connection.connection_id)),mcpCatalog:{...prior,connections:prior.connections.map(x=>x.connection_id===connection.connection_id?{...x,status:"revoked"}:x)}});
       if(mounted.current){setSuccess("Disconnected locally; future tool calls are no longer authorized.");await refresh();}
     }catch(e){if(live()&&mounted.current)setError(e.message);}
     finally{if(mounted.current)setBusy(false);}
@@ -116,7 +116,7 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false 
     if(!live()||!ready||busy||!connections.some(x=>x.connection_id===id&&x.status==="active"))return;
     const selected=workspaceState.selectedMcpConnections;
     if(checked&&selected.length>=10&&!selected.includes(id))return;
-    patchWorkspace({selectedMcpConnections:checked?[...new Set([...selected,id])]:selected.filter(x=>x!==id)});
+    patchWorkspace({selectedMcpConnections:saveMcpSelection(session.accountId,checked?[...new Set([...selected,id])]:selected.filter(x=>x!==id))});
   };
   const content=<section ref={dialogRef} className={"dz-center-shell"+(embedded?" v4-embedded-center":"")} role={embedded?"region":"dialog"} aria-modal={embedded?undefined:true}
       aria-label={activePage==="library"?"DragonZpyder file library":["tasks","activity"].includes(activePage)?"DragonZpyder Personal goals":"DragonZpyder MCP connections"}>
@@ -129,7 +129,7 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false 
       <div className="dz-center-content">
         <header className="dz-center-top"><strong>{activePage==="library"?"Files":activePage==="tasks"?(embedded?"Tasks":"Activity"):activePage==="activity"?"Activity":embedded?"Apps":"Connections & tools"}</strong><button type="button" onClick={onClose} aria-label="Close capability center"><UiIcon name="close"/> {embedded?"Back to chat":"Close"}</button></header>
         <div className="dz-center-body">
-          {activePage==="library"?<NativeFileLibrary onClose={onClose} dashboard={embedded}/>:["tasks","activity"].includes(activePage)?<NativeGoals dashboard={embedded} activityOnly={activePage==="activity"} onNewTask={embedded?onClose:undefined}/>:<div className={"dz-center-stack"+(embedded?" v4-apps-page":"")}><div className="dz-center-intro"><h2>Connected apps</h2><p>Connect an app, then choose up to ten accounts for upcoming requests in this signed-in tab. The server checks authorization for every execution.</p></div>
+          {activePage==="library"?<NativeFileLibrary onClose={onClose} dashboard={embedded}/>:["tasks","activity"].includes(activePage)?<NativeGoals dashboard={embedded} activityOnly={activePage==="activity"} onNewTask={embedded?onClose:undefined}/>:<div className={"dz-center-stack"+(embedded?" v4-apps-page":"")}><div className="dz-center-intro"><h2>Connected apps</h2><p>Connect an app, then choose up to ten accounts for upcoming requests in this signed-in tab, including after navigation or refresh. The server checks authorization for every execution.</p></div>
           {embedded&&<><div className="dz-center-search"><UiIcon name="search"/><input type="search" aria-label="Search apps" placeholder="Search connected accounts or providers" value={appQuery} onChange={e=>setAppQuery(e.target.value)}/></div>{(ready||stale)&&<div className="v4-stat-grid"><article><small>Connected accounts</small><strong>{connections.filter(x=>x.status==="active").length}</strong></article><article><small>Selected for chat</small><strong>{selection.length}</strong></article><article><small>Reviewed providers</small><strong>{providers.length}</strong></article></div>}</>}
           {!session&&<p role="status">A confirmed signed-in DragonZpyder session is required to load connected apps.</p>}
           {session&&!workspace.firstParty&&<p role="alert">Connected apps require a first-party DragonZpyder session.</p>}
