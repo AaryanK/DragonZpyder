@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-12-10 — Modern MCP live failure localization
+
+- `api/tests/mcp_egress_authenticated_ci.py`: separately qualify pinned SDK negotiation, advertised tools, exact schema discovery and read invocation inside the same restricted namespace. Log only fixed stage markers and allowlisted host reason codes; never raw provider messages, headers or payloads. Preserve exact grant, schema digest and read-only token; no production flag or policy changes. Previous run passed legacy reads and failed modern with `McpHostUnavailable`; rerun pending, no successful modern invocation claim.
+
 ## 2026-12-10 — GitHub live qualification follow-up
 
 - `api/tests/mcp_egress_authenticated_ci.py`: use an ephemeral read-only Actions token for positive REST connectivity, then verify OAuth discovery and actual repository reads through both legacy and pinned modern SDKs. No user credentials or mutations.
