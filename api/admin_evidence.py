@@ -276,7 +276,8 @@ FROM receipts r CROSS JOIN LATERAL jsonb_array_elements(
          THEN r.telemetry->'boundary_events' ELSE '[]'::jsonb END) AS e(event)
 WHERE e.event->>'stage' IN ('model_escalation','model_provider_fallback','model_provider_retry',
     'memory_retrieval','mcp_describe','mcp_invoke','mcp_discovery','computer_admission',
-    'computer_allocate','computer_execute','computer_cleanup','computer_warm_claim')
+    'computer_allocate','computer_execute','computer_cleanup','computer_warm_claim',
+    'memory_context_exposure','semantic_memory_retrieval')
 AND e.event->>'outcome' IN ('attempted','returned','failed','cancelled','denied','unknown',
     'retained','confirmed','unconfirmed')
 ORDER BY r.recorded_at,r.source,r.goal_id,r.phase,sequence LIMIT 257
@@ -943,6 +944,63 @@ FROM timings GROUP BY connection_key,stage
 ORDER BY observed_operations DESC,connection_reference,stage LIMIT 101
 """
 
+TRACE_EXPORT_SAMPLE = """
+SELECT trace_id,max(occurred_at) AS latest_event
+FROM model_usage_events WHERE occurred_at>=now()-interval '24 hours'
+AND occurred_at<now()-interval '15 minutes'
+AND trace_id ~ '^[0-9a-f]{32}$'
+AND trace_id<>replace(request_id::text,'-','')
+GROUP BY trace_id ORDER BY latest_event DESC,trace_id LIMIT 5
+"""
+
+
+async def trace_readback(usage_db):
+    import os
+    import httpx
+    unavailable={"state":"unavailable","rows":[],"truncated":False}
+    host=os.getenv("DRAGONZPYDER_LANGFUSE_HOST","").rstrip("/")
+    public=os.getenv("DRAGONZPYDER_LANGFUSE_PUBLIC_KEY","")
+    secret=os.getenv("DRAGONZPYDER_LANGFUSE_SECRET_KEY","")
+    # Fixed allowlist; never send exporter credentials to an arbitrary host.
+    if host not in {"https://cloud.langfuse.com","https://us.cloud.langfuse.com",
+                    "https://jp.cloud.langfuse.com","https://hipaa.cloud.langfuse.com"} or not public or not secret:
+        return unavailable
+    sample=await _read(usage_db,TRACE_EXPORT_SAMPLE,limit=5)
+    if sample["state"]!="available":
+        return unavailable
+    try:
+        async with asyncio.timeout(6):
+            async with httpx.AsyncClient(timeout=4,follow_redirects=False,trust_env=False) as http:
+                async def check(row):
+                    try:
+                        r=await http.get(host+"/api/public/v2/observations",
+                            params={"traceId":row["trace_id"],"fields":"core","limit":1},
+                            auth=(public,secret))
+                        if r.status_code!=200:
+                            return "unknown"
+                        data=r.json().get("data")
+                        if not isinstance(data,list):
+                            return "unknown"
+                        if not data:
+                            return "not_found"
+                        if any(isinstance(x,dict) and x.get("traceId")==row["trace_id"] for x in data):
+                            return "found"
+                        return "unknown"
+                    except Exception:
+                        return "unknown"
+                states=await asyncio.gather(*(check(row) for row in sample["rows"]))
+        return _safe([{"sampled_traces":len(states),"found":states.count("found"),
+                       "not_found":states.count("not_found"),"unknown":states.count("unknown")}],1)
+    except Exception:
+        return unavailable
+
+
+VOICE_PLAYBACK_COVERAGE = """
+SELECT count(*) AS attempted_segments,count(playback_ended_at) AS client_reported_ended,
+       count(*) FILTER (WHERE playback_ended_at IS NULL) AS without_playback_receipt
+FROM dz_openrouter_voice_speech WHERE created_at>=now()-interval '24 hours'
+"""
+
 
 def _safe(rows, limit):
     def value(v):
@@ -1156,9 +1214,11 @@ async def evidence(ledger, view, request_id=None):
         result["note"]=("24-hour polling view from persisted state and inference rows, not a lossless event bus. "
                         "Repeated state transitions can be overwritten. Per-source errors and truncation remain visible.")
     elif view == "delivery":
-        a,b=await asyncio.gather(_read(_conversation_db,DELIVERY_COVERAGE,limit=1),
-            _read(_conversation_db,CLIENT_TIMING_COVERAGE,limit=1))
-        result["sources"]={"browser_acknowledgments_24h":a,"browser_reported_timings_24h":b}
+        a,b,voice=await asyncio.gather(_read(_conversation_db,DELIVERY_COVERAGE,limit=1),
+            _read(_conversation_db,CLIENT_TIMING_COVERAGE,limit=1),
+            _read(_conversation_db,VOICE_PLAYBACK_COVERAGE,limit=1))
+        result["sources"]={"browser_acknowledgments_24h":a,"browser_reported_timings_24h":b,
+                           "voice_playback_receipts_24h":voice}
         result["note"]=("First authenticated browser acknowledgment after applying a completed native response. "
                         "Older, mobile, voice, disconnected or uninstrumented clients may not acknowledge. "
                          "Client timings are unverified elapsed measurements from the browser, not server spans. "
@@ -1182,20 +1242,26 @@ async def evidence(ledger, view, request_id=None):
                         "No input means unavailable; no invoice total or zero spending is inferred. "
                         "Railway infrastructure invoices and other non-inference expenses are not covered.")
     elif view == "coverage":
-        coverage, failures, receipts, voice, operations, origins = await asyncio.gather(_read(usage_db, COVERAGE, limit=1),
+        coverage, failures, receipts, voice, operations, origins, traces = await asyncio.gather(_read(usage_db, COVERAGE, limit=1),
             _read(usage_db, FAILURES),_read(_conversation_db, RECEIPT_INTEGRITY,limit=1),
             _read(usage_db, VOICE_CORRELATION,limit=1),_read(usage_db,ORIGIN_BY_OPERATION),
-            origin_integrity(_conversation_db,usage_db))
+            origin_integrity(_conversation_db,usage_db),trace_readback(usage_db))
         result["sources"] = {"inference_coverage": coverage, "inference_failures": failures,
                              "completed_request_receipt_integrity":receipts,"voice_origin_coverage":voice,
-                             "origin_coverage_by_operation":operations,"owner_correlated_request_sample":origins}
+                             "origin_coverage_by_operation":operations,"owner_correlated_request_sample":origins,
+                             "langfuse_trace_readback_sample":traces}
+        from observability import export_health
+        result["sources"]["local_export_counters"]=_safe([export_health()],1)
         result["note"] = ("30-day ledger field coverage only, not the percentage of real traffic captured. "
                           "A trace ID does not prove export or retention. Failure groups limited to 100. "
                           "Receipt-field coverage describes stored responses; flags reflect the collector’s local observations, "
                           "not proof that all operations were captured. Voice counts cover ledgered provider calls only. "
                           "Latest 100 completed request sample is independently matched to owner-derived usage origins. "
                           "A model callback without a chat meter may be rejected before dispatch or unmetered; "
-                          "counts are not a billing discrepancy or proof of missing charges.")
+                          "counts are not a billing discrepancy or proof of missing charges. "
+                          "Langfuse readback samples up to five ledger traces aged at least 15 minutes; not found is "
+                          "an investigation signal, not proof of loss, and found does not prove every span arrived. "
+                          "Exporter counters are process-local; ended minus attempted includes queue backlog and loss.")
     else:
         raise ValueError("Unsupported evidence view")
     return result
