@@ -1447,3 +1447,56 @@ test("Failed background result read is visible and retry reconciles without rese
   await expect(retry).toHaveCount(0);
   expect(chatCalls).toBe(0);
 });
+
+
+test("Recurring and event trigger management uses reviewed owner records and explicit mutations",async({page})=>{
+  const cronId="00000000-0000-4000-8000-000000000131",eventId="00000000-0000-4000-8000-000000000132";
+  const cron={cron_id:cronId,state:"active",expression_utc:"0 8 * * 1",max_runs:3,claimed_runs:1,expires_at:"2027-01-01T00:00:00Z",last_goal_id:null};
+  const event={subscription_id:eventId,state:"draft",event_type:"library.file.uploaded",objective:"Review the uploaded report",filters:{extension:"pdf"},phases:[{id:"review",objective:"Read and summarize the exact report."}],include_event_file:true,expires_at:"2027-01-01T00:00:00Z",goal_id:null,authorization:"one_run_original_session"};
+  const mutations=[];
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"trigger-fixture",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{native_cron_enabled:true,native_events_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Trigger fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[]}}));
+  await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
+  await page.route("**/dz/v2/personal/crons",r=>r.fulfill({json:{crons:[cron]}}));
+  await page.route("**/dz/v2/personal/crons/"+cronId,r=>r.fulfill({json:cron}));
+  await page.route("**/dz/v2/personal/crons/"+cronId+"/cancel",r=>{
+    expect(r.request().method()).toBe("POST");expect(r.request().headers()["x-dz-csrf"]).toBe("trigger-fixture");mutations.push("cancel");
+    cron.state="cancelled";return r.fulfill({json:{...cron,hatchet_delete_confirmed:false,inflight_work_may_continue:true}});
+  });
+  await page.route("**/dz/v2/personal/event-subscriptions",r=>r.fulfill({json:{subscriptions:[event]}}));
+  await page.route("**/dz/v2/personal/event-subscriptions/"+eventId,r=>r.fulfill({json:event}));
+  await page.route("**/dz/v2/personal/event-subscriptions/"+eventId+"/confirm",r=>{
+    expect(r.request().method()).toBe("POST");expect(r.request().headers()["x-dz-csrf"]).toBe("trigger-fixture");mutations.push("confirm");
+    event.state="active";return r.fulfill({json:event});
+  });
+  await page.goto("/app");
+  await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Tasks",exact:true}).click();
+  const crons=page.getByRole("region",{name:"Recurring schedules",exact:true});
+  const events=page.getByRole("region",{name:"Event subscriptions",exact:true});
+  await expect(crons.getByText("0 8 * * 1",{exact:true})).toBeVisible();
+  await expect(crons.getByText(/1 of 3 permitted occurrences claimed/)).toBeVisible();
+  await expect(events.getByText("Review the uploaded report",{exact:true})).toBeVisible();
+  expect(mutations).toEqual([]);
+  await events.getByRole("button",{name:"Review event activation"}).click();
+  const eventReview=events.getByRole("region",{name:"Exact trigger review"});
+  await expect(eventReview.getByText(/Read and summarize the exact report/)).toBeVisible();
+  await expect(eventReview.getByText(/single matching event file/)).toBeVisible();
+  expect(mutations).toEqual([]);
+  await eventReview.getByRole("button",{name:"Confirm event activation"}).click();
+  await expect(events.getByText(/Event activation recorded/)).toBeVisible();
+  expect(mutations).toEqual(["confirm"]);
+  await crons.getByRole("button",{name:"Review cancellation"}).click();
+  const cronReview=crons.getByRole("region",{name:"Exact trigger review"});
+  await expect(cronReview.getByText(cronId,{exact:false})).toBeVisible();
+  expect(mutations).toEqual(["confirm"]);
+  await cronReview.getByRole("button",{name:"Confirm cancellation"}).click();
+  await expect(crons.getByText(/Scheduler deletion not confirmed/)).toBeVisible();
+  await expect(crons.getByText("Cancelled",{exact:true})).toBeVisible();
+  expect(mutations).toEqual(["confirm","cancel"]);
+});
