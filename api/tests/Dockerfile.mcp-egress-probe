@@ -6,6 +6,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends bubblewrap ca-c
     && groupadd -g 10001 mcpprobe \
     && useradd -u 10001 -g 10001 -M -s /usr/sbin/nologin mcpprobe
 RUN pip install --no-cache-dir "httpx>=0.27,<1" "cryptography>=44,<50"
+RUN python -m venv --copies /opt/dz-mcp-sdk2 \
+    && /opt/dz-mcp-sdk2/bin/pip install --no-cache-dir "mcp==2.3.0" "jsonschema>=4.22,<5" "httpx>=0.27,<1" "cryptography>=44,<50" \
+    && chmod -R a+rX,go-w /opt/dz-mcp-sdk2
 WORKDIR /opt/dz-mcp-probe
 RUN mkdir -p /opt/dz-mcp-probe/agent_platform && chmod 0755 /opt/dz-mcp-probe /opt/dz-mcp-probe/agent_platform
 COPY --chown=0:0 --chmod=0444 api/tests/mcp_egress_ci_fixture.py api/tests/mcp_egress_railway_probe.py ./
