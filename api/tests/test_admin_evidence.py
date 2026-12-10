@@ -452,3 +452,86 @@ def test_real_postgres_capability_receipts_distinguish_completion_from_evidence(
         finally:
             await db.close()
     asyncio.run(scenario())
+
+
+def test_alerts_distinguish_unknown_insufficient_and_warning():
+    from admin_evidence import alert_rules
+    def source(**values):
+        return {"state":"available","rows":[values]}
+    result=alert_rules({"requests":source(stale_accepted=2,recent_uncertain=0),
+        "inference":source(calls=10,non_ok=5)})
+    rules={r["rule"]:r for r in result["rows"]}
+    assert rules["stale_chat"]["status"]=="warning"
+    assert rules["uncertain_chat"]["status"]=="clear"
+    assert rules["old_outbox"]["status"]=="unknown"
+    assert rules["inference_non_ok_percent"]["status"]=="insufficient_sample"
+    result=alert_rules({"inference":source(calls=20,non_ok=2)})
+    assert result["rows"][-1]["status"]=="warning"
+
+
+def test_invoice_input_requires_scope_finalized_period_and_nonoverlap():
+    import json
+    import pytest
+    from admin_evidence import invoice_inputs
+    row={"provider":"openrouter","period_start":"2020-01-01","period_end":"2020-02-01",
+         "amount_usd":"10.50","scope_confirmed":True}
+    assert str(invoice_inputs(json.dumps([row]))[0][3])=="10.50"
+    assert invoice_inputs("") is None
+    for bad in ([dict(row,scope_confirmed=False)],[dict(row,amount_usd=10.5)],
+                [dict(row,period_end="2999-01-01")],[row,row]):
+        with pytest.raises(ValueError):
+            invoice_inputs(json.dumps(bad))
+
+
+def test_real_postgres_delivery_activity_and_alert_projections():
+    import os
+    import asyncpg
+    import pytest
+    from admin_evidence import (DELIVERY_REQUEST, DELIVERY_COVERAGE, ACTIVITY_CHAT,
+        ACTIVITY_WORKFLOW, ACTIVITY_INFERENCE, ACTIVITY_DELIVERY, ALERT_REQUESTS,
+        ALERT_WORKFLOWS, ALERT_INFERENCE, ALERT_OUTBOX, INCIDENT_WORKFLOWS, INVOICE_USAGE)
+    dsn=os.getenv("DRAGONZPYDER_BUDGET_TEST_DSN")
+    if not dsn:
+        pytest.skip("Requires disposable CI PostgreSQL")
+    async def scenario():
+        db=await asyncpg.connect(dsn)
+        rid=uuid4()
+        try:
+            await db.execute("""CREATE TEMP TABLE dz_first_party_chat_requests
+                (request_id uuid,status text,created_at timestamptz,updated_at timestamptz,
+                 client_received_at timestamptz);
+              CREATE TEMP TABLE dz_native_workflows
+                (goal_id uuid,request_id uuid,state text,created_at timestamptz,updated_at timestamptz,
+                 next_sequence int,failure_report jsonb,blocked_reason text);
+              CREATE TEMP TABLE model_usage_events
+                (request_id uuid,origin_request_id uuid,status text,occurred_at timestamptz,
+                 provider text,provider_cost_usd numeric);
+              CREATE TEMP TABLE dz_event_outbox
+                (sent_at timestamptz,created_at timestamptz,attempts int);""")
+            await db.execute("""INSERT INTO dz_first_party_chat_requests VALUES
+              ($1,'completed',now()-interval '1 minute',now()-interval '30 seconds',now()),
+              ($2,'accepted',now()-interval '25 minutes',now()-interval '25 minutes',NULL)""",rid,uuid4())
+            await db.execute("""INSERT INTO dz_native_workflows VALUES
+              ($1,$2,'inflight',now()-interval '25 minutes',now()-interval '25 minutes',0,NULL,NULL)""",uuid4(),rid)
+            await db.execute("INSERT INTO model_usage_events VALUES ($1,$2,'failed',now(),'openrouter',0.1)",uuid4(),rid)
+            await db.execute("INSERT INTO dz_event_outbox VALUES (NULL,now()-interval '30 minutes',20)")
+            ack=await db.fetchrow(DELIVERY_REQUEST,rid)
+            assert 59000<=ack["admission_to_ack_ms"]<=61000
+            assert (await db.fetchrow(DELIVERY_COVERAGE))["client_acknowledgments"]==1
+            assert len(await db.fetch(ACTIVITY_CHAT))==2
+            assert len(await db.fetch(ACTIVITY_WORKFLOW))==1
+            assert len(await db.fetch(ACTIVITY_INFERENCE))==1
+            assert len(await db.fetch(ACTIVITY_DELIVERY))==1
+            assert (await db.fetchrow(ALERT_REQUESTS))["stale_accepted"]==1
+            assert (await db.fetchrow(ALERT_WORKFLOWS))["stale_inflight"]==1
+            assert (await db.fetchrow(ALERT_INFERENCE))["non_ok"]==1
+            assert (await db.fetchrow(ALERT_OUTBOX))["retry_exhausted"]==1
+            assert len(await db.fetch(INCIDENT_WORKFLOWS))==1
+            from datetime import timedelta
+            now=datetime.now(timezone.utc)
+            assert (await db.fetchrow(INVOICE_USAGE,"openrouter",now-timedelta(days=1),now+timedelta(days=1)))["calls_with_cost"]==1
+            await db.execute("INSERT INTO dz_first_party_chat_requests VALUES ($1,'completed',now(),now(),now())",rid)
+            assert not await db.fetch(DELIVERY_REQUEST,rid)
+        finally:
+            await db.close()
+    asyncio.run(scenario())
