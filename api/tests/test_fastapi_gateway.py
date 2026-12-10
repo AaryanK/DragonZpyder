@@ -284,9 +284,16 @@ def test_retired_decision_endpoint_cannot_dispatch_even_with_old_flag(monkeypatc
 
 def test_native_browser_endpoint_contract_is_mounted():
     """Check actual mounted method/path pairs, including schema-hidden MCP routes."""
-    from fastapi.routing import APIRoute
-    mounted = {(method, route.path) for route in app.routes
-               if isinstance(route, APIRoute) for method in route.methods}
+    # FastAPI >=0.137 retains included routers as a route tree. Use its
+    # public resolved-route iterator, including routes omitted from OpenAPI.
+    try:
+        from fastapi.routing import iter_route_contexts
+    except ImportError:
+        routes = app.routes
+    else:
+        routes = iter_route_contexts(app.routes)
+    mounted = {(method, route.path) for route in routes
+               if getattr(route, "path", None) for method in (getattr(route, "methods", None) or ())}
     groups = {
         "/v2/personal": [
             ("GET", "/session"), ("GET", "/status"), ("GET", "/conversations"),
