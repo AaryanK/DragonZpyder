@@ -96,7 +96,6 @@ class ExecutionJournal:
         rows = [(0,"scope_started",None,None,None,None,None,None)]
         omitted = None
         if self.collector is not None:
-            from .run_telemetry import tool_family
             observations, omitted = self.collector.journal_observations()
             for item in observations[:_MAX_CALLS]:
                 seq = item["sequence"]
@@ -126,7 +125,11 @@ class ExecutionJournal:
         while True:
             await asyncio.sleep(_INTERVAL)
             tick+=1
-            await self.flush(checkpoint=tick%5==0)
+            try:
+                await self.flush(checkpoint=tick%5==0)
+            except Exception:
+                # Observation formatting must not kill the writer.
+                pass
 
     async def start(self):
         await self.flush()
@@ -137,12 +140,18 @@ class ExecutionJournal:
             self.task.cancel()
             await asyncio.gather(self.task,return_exceptions=True)
             self.task=None
-        await self.flush(terminal=outcome)
+        try:
+            await self.flush(terminal=outcome)
+        except Exception:
+            pass
 
 
 async def begin(connect, *, owner, request_id, goal_id=None, phase=None):
     if not _ready:
         return None
     journal=ExecutionJournal(connect,owner=owner,request_id=request_id,goal_id=goal_id,phase=phase)
-    await journal.start()
-    return journal
+    try:
+        await journal.start()
+        return journal
+    except Exception:
+        return None
