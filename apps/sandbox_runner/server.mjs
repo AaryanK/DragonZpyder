@@ -538,6 +538,30 @@ const server = http.createServer(async (req, res) => {
     const raw = await readBody(req);
     await authenticate(req, pathname, raw);
     res.dzNonce = String(req.headers["x-operly-nonce"]).trim();
+    // Optional trace metadata is authenticated separately; it can never
+    // authorize a request or alter the signed body/replay protocol.
+    const traceparent=String(req.headers.traceparent||"");
+    const traceSignature=String(req.headers["x-dz-trace-signature"]||"");
+    if(/^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$/.test(traceparent)
+       && !/^00-0{32}-/.test(traceparent) && !/-0{16}-[0-9a-f]{2}$/.test(traceparent)
+       && /^[0-9a-f]{64}$/.test(traceSignature)
+       && safeEqual(traceSignature,hmac(Buffer.from("dz-trace-v1\n"+res.dzNonce+"\n"+traceparent)))){
+      const [,traceId,parentSpanId,flags]=traceparent.split("-");
+      const spanId=crypto.randomBytes(8).toString("hex");
+      const started=process.hrtime.bigint();
+      const kind=pathname==="/v2/computer/sessions"?"allocation":
+        pathname.endsWith("/destroy")?"cleanup":pathname.endsWith("/status")?"status":
+        pathname.includes("/tools/")?"operation":"reconciliation";
+      let emitted=false;
+      const observe=outcome=>{
+        if(emitted)return;emitted=true;
+        console.info("DZ_RUNNER_TRACE "+JSON.stringify({trace_id:traceId,parent_span_id:parentSpanId,
+          span_id:spanId,trace_flags:flags,operation:kind,outcome,status:res.statusCode,
+          duration_ms:Number(process.hrtime.bigint()-started)/1e6}));
+      };
+      res.once("finish",()=>observe("response_finished"));
+      res.once("close",()=>observe("connection_closed"));
+    }
     const payload = parseJson(raw);
     if (pathname === "/v2/computer/sessions" && req.method === "POST") {
       if(namespaceRuntime)return sendJson(res,201,await namespaceRuntime.create(payload));
