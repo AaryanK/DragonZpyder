@@ -6,6 +6,8 @@
 - `api/agent_platform/mcp_egress_probe.py`: Controlled-canary-only TCP diagnostic; reachable forbidden target fails, negative results remain inconclusive without baseline and enforcing-policy evidence.
 - `api/tests/test_mcp_egress_probe.py`: Offline endpoint classification, required operator acknowledgement and probe result/exit-code contracts; no actual network requests.
 
+- `.github/workflows/mcp-connections.yml`: Include the offline probe tests in security CI and trigger that workflow for changes to the tests.
+
 The production database privilege migration and superuser rotation are recorded in PR #307. No network enforcement has been deployed and production MCP gates remain off.
 
 ## 2026-12-09 — GitHub App read-only MCP pilot
