@@ -451,6 +451,28 @@ async def speech(session_id:UUID,event_id:UUID,index:int,request:Request):
     await authority(owner,session_id)
     return response
 
+@router.post("/v2/personal/voice/sessions/{session_id}/playback/{event_id}/{index}")
+async def playback_receipt(session_id:UUID,event_id:UUID,index:int,request:Request):
+    # Browser-only authenticated observation. No audio, transcript or new speech
+    # generation. A natural end of an audio node is not proof of human hearing.
+    owner=await voice_owner(request,session_id)
+    await authority(owner,session_id)
+    if not 0<=index<MAX_SEGMENTS:
+        raise HTTPException(404,"Speech segment unavailable")
+    try:
+        async with asyncio.timeout(3):
+            async with _conversation_db() as db:
+                received=await db.fetchval("""UPDATE dz_openrouter_voice_speech
+                    SET playback_ended_at=coalesce(playback_ended_at,now())
+                    WHERE owner_id=$1 AND session_id=$2 AND event_id=$3 AND segment=$4
+                    RETURNING playback_ended_at""",owner,session_id,event_id,index)
+    except Exception:
+        raise HTTPException(503,"Playback receipt unavailable") from None
+    if received is None:
+        raise HTTPException(404,"Speech attempt unavailable")
+    return {"recorded":True}
+
+
 @router.post("/v2/personal/voice/sessions/{session_id}/end")
 @router.post("/v2/personal/voice/openrouter/{session_id}/end",include_in_schema=False)
 async def end(session_id:UUID,request:Request):
