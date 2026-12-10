@@ -32,6 +32,7 @@ CI and service-specific GitHub Actions workflows; inspect individual triggers be
 | [`ai-mesh.yml`](../../.github/workflows/ai-mesh.yml) | Workflow/configuration: ai mesh; inspect triggers, jobs and gates. | Indexed |
 | [`ci.yml`](../../.github/workflows/ci.yml) | Workflow/configuration: ci; inspect triggers, jobs and gates. | Indexed |
 | [`dragonzpyder-api.yml`](../../.github/workflows/dragonzpyder-api.yml) | Workflow/configuration: dragonzpyder api; inspect triggers, jobs and gates. | Indexed |
+| [`operations-health-probes.yml`](../../.github/workflows/operations-health-probes.yml) | Scheduled no-cost public readiness and optional private/authenticated probes; deduplicated operator issue on failure, explicit opt-in for one paid manual chat check. | Reviewed; activation pending |
 | [`mcp-connections.yml`](../../.github/workflows/mcp-connections.yml) | Workflow/configuration: mcp connections; inspect triggers, jobs and gates. | Indexed |
 | [`web.yml`](../../.github/workflows/web.yml) | Workflow/configuration: web; inspect triggers, jobs and gates. | Indexed |
 
