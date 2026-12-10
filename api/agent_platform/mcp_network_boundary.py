@@ -50,8 +50,12 @@ def enabled():
     return os.getenv("DRAGONZPYDER_MCP_NAMESPACE_ENABLED") == "1"
 
 
+def remote_runner_enabled():
+    return os.getenv("DRAGONZPYDER_MCP_REMOTE_RUNNER_ENABLED") == "1"
+
+
 def modern_available():
-    return enabled() and Path(MODERN_PYTHON).is_file()
+    return enabled() and (remote_runner_enabled() or Path(MODERN_PYTHON).is_file())
 
 
 def _json(value):
@@ -260,6 +264,23 @@ async def run_operation(operation):
     payload = _json(operation)
     if len(payload) > MAX_INPUT:
         raise BoundaryDenied("Operation exceeds input bound")
+    if remote_runner_enabled():
+        # The same fixed namespace implementation runs on the existing private
+        # execution host. No direct network or local fallback on failure.
+        from .computer import ScopedComputerTransport
+        try:
+            transport = ScopedComputerTransport.from_backend(
+                "namespace:" + os.environ["DRAGONZPYDER_NAMESPACE_HOST_ID"])
+            async with _slots:
+                receipt = await transport.mcp_operation(operation)
+            if receipt.get("ok") is not True or "value" not in receipt:
+                raise BoundaryDenied("Remote namespace operation rejected")
+            if len(_json(receipt["value"])) > MAX_OUTPUT:
+                raise BoundaryDenied("Remote namespace response exceeds bound")
+            return receipt["value"]
+        except Exception:
+            log.warning("MCP signed execution host operation failed")
+            raise BoundaryDenied("Restricted provider operation failed") from None
     async with asyncio.timeout(48):
         async with _slots:
             with tempfile.TemporaryDirectory(prefix="dz-mcp-") as relay_dir:
@@ -533,7 +554,35 @@ async def _child(host_ns):
         server.server_close()
 
 
+async def _runner_entry():
+    """Fixed private executor entrypoint; never run inside a user Computer session."""
+    if (os.getuid() != 10002 or os.getgid() != 10002
+            or os.geteuid() != 10002 or os.getegid() != 10002
+            or any(gid != 10002 for gid in os.getgroups()) or remote_runner_enabled()):
+        raise BoundaryDenied("Invalid execution host identity")
+    raw = sys.stdin.buffer.read(MAX_INPUT + 1)
+    if len(raw) > MAX_INPUT:
+        raise BoundaryDenied("Operation exceeds input bound")
+    operation = json.loads(raw)
+    if not isinstance(operation, dict) or operation.get("op") not in {
+        "check", "oauth", "discover", "invoke", "probe", "primitive", "interactive"
+    }:
+        raise BoundaryDenied("Invalid execution host operation")
+    value = await run_operation(operation)
+    result = _json({"ok": True, "value": value})
+    if len(result) > MAX_OUTPUT:
+        raise BoundaryDenied("Operation exceeds output bound")
+    sys.stdout.buffer.write(result)
+    sys.stdout.buffer.flush()
+
+
 if __name__=="__main__":
+    if sys.argv[1:] == ["--runner"]:
+        try:
+            asyncio.run(_runner_entry())
+        except BaseException:
+            raise SystemExit(1) from None
+        raise SystemExit(0)
     if len(sys.argv)!=3 or sys.argv[1]!="--child":
         raise SystemExit(2)
     try:

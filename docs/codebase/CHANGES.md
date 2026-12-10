@@ -1,5 +1,11 @@
 # Codebase change records
 
+## 2026-12-10 — Preserve sanitized MCP failure through SDK task-group teardown
+
+- `api/agent_platform/mcp_host.py`: preserve a single internally classified host failure when the pinned SDK wraps it in nested ExceptionGroups during context-manager teardown; ambiguous or mixed errors still fail closed with the generic message. Never unwrap cancellation or print raw provider errors. No retry, fallback, permission or output-validation changes.
+- `api/tests/test_mcp_host.py`: check nested single host error and mixed/unknown group rejection. Live qualification remains pending.
+- Reconcile the dual-SDK qualification probe with the production private namespace host change; retain authenticated TLS/legacy read checks and the additional modern read gate.
+
 ## 2026-12-10 — Modern MCP exact single dispatch
 
 - `api/agent_platform/mcp_host.py`: use the official pinned SDK session's direct tool call after live schema verification, rather than the high-level helper that can automatically relist/resend on header mismatch. Preserve SDK result validation and all grant, namespace, size, timeout and normalization checks. Return fixed sanitized invocation failure reasons, without exposing provider data or adding fallback/retry.
@@ -15,6 +21,23 @@
 - `api/tests/mcp_egress_authenticated_ci.py`: use an ephemeral read-only Actions token for positive REST connectivity, then verify OAuth discovery and actual repository reads through both legacy and pinned modern SDKs. No user credentials or mutations.
 - `api/tests/mcp_egress_linux_canary.sh`: eliminate dependence on unauthenticated GitHub REST rate limits (previous run returned 403 after network denial checks passed); test the modern SDK loopback proxy with the same isolated outer relay. No new reachable external socket.
 - `.github/workflows/mcp-connections.yml`: use Python 3.12 and install both pinned SDK environments for actual authenticated qualification. Production remains unactivated pending results and real user consent.
+
+## 2026-12-10 — Reuse existing namespace execution host for MCP
+
+- `api/agent_platform/mcp_network_boundary.py`: add explicit remote execution transport through the existing private namespace host, preserving all reviewed OAuth and tool-grant validation, credential-free preflight, namespace readiness before credential handoff and no local/direct fallback. Fixed host entrypoint runs as dedicated uid/gid 10002 with cleared environment. Production API container rejected namespace creation; existing Computer VM passed namespace qualification. This is an execution substrate migration, not a new provider architecture or a new service.
+- `api/main.py`: after actual namespace readiness, verify credential-free GitHub OAuth discovery through the selected transport with a bounded deadline; log fixed success/failure only.
+- `api/agent_platform/computer.py`: add one internal signed fixed-operation dispatch, bound to private namespace host identity and nonce-verified response, without allocating a Computer session or exposing a model tool. No user workspace authority is conferred.
+- `apps/sandbox_runner/server.mjs`: expose exact signed MCP route only with namespace backend, durable nonce coordination and explicit execution-host flag; existing Computer authority and offline guest policy unchanged.
+- `apps/sandbox_runner/mcp_runner.mjs`: launch only the fixed Python module under separate uid/gid, bounded input/output/deadline, sanitized environment, cancellation and no raw output logging. One active MCP operation.
+- `apps/sandbox_runner/mcp_runner.test.mjs`: reject arbitrary command operations, oversized input and unverified receipts.
+- `apps/sandbox_runner/Dockerfile.namespace`: build from repository root; package canonical MCP code directly and pinned SDK interpreters alongside the existing Computer image, with distinct unprivileged identity. Keep existing Computer binaries, guest helper and isolation.
+- `apps/sandbox_runner/package.json`: include the new transport contract tests.
+- `api/tests/test_mcp_github_boundary.py`: verify explicit remote routing and denial without local fallback.
+- `api/tests/mcp_egress_linux_canary.sh`: preserve all negative kernel/firewall checks and remove the flaky anonymous REST fixture (HTTP 403); require the authenticated positive check below.
+- `api/tests/mcp_egress_authenticated_ci.py`: verify a real authenticated REST read using the existing ephemeral read-only CI token. No token on argv or in logs; actual legacy MCP invocation remains required.
+
+Deployment order: verify runner image and actual signed credential-free readiness first; then activate DRAGONZPYDER_MCP_REMOTE_RUNNER_ENABLED on the API. The existing Computer service is currently pinned to an earlier commit; no production service mutation or write permission expansion by this PR alone. New route disabled by default. Current code and tests do not establish actual remote readiness, OAuth or GitHub repository access.
+
 
 ## 2026-12-10 — Residual execution architecture cleanup
 

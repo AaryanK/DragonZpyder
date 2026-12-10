@@ -209,3 +209,11 @@ def test_modern_tool_call_fails_closed_without_replay_or_provider_text():
         assert client.session.call_tool.await_count==1
         assert client.call_tool.await_count==0
     asyncio.run(scenario())
+
+
+def test_sdk_task_group_preserves_only_single_classified_host_failure():
+    failure=host.McpHostUnavailable("Modern MCP output schema validation failed")
+    nested=ExceptionGroup("outer",[ExceptionGroup("inner",[failure])])
+    assert host._single_host_failure(nested) is failure
+    assert host._single_host_failure(ExceptionGroup("mixed",[failure,RuntimeError("private")])) is None
+    assert host._single_host_failure(ExceptionGroup("unknown",[RuntimeError("private")])) is None

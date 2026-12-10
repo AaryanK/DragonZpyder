@@ -119,6 +119,17 @@ def _approved_origin(url):
     return p.scheme,p.hostname.lower(),p.port or 443
 
 
+def _single_host_failure(error):
+    """Recover only one classified host error from SDK task-group wrapping."""
+    depth = 0
+    while isinstance(error, ExceptionGroup):
+        if len(error.exceptions) != 1 or depth >= 8:
+            return None
+        error = error.exceptions[0]
+        depth += 1
+    return error if type(error) is McpHostUnavailable else None
+
+
 @asynccontextmanager
 async def open_sdk_client(grant,*,interactive_form=False):
     """Use SDK negotiation on an already reviewed, authorized HTTPS endpoint.
@@ -158,6 +169,11 @@ async def open_sdk_client(grant,*,interactive_form=False):
                 yield client
     except McpHostUnavailable:
         raise
+    except ExceptionGroup as exc:
+        classified = _single_host_failure(exc)
+        if classified is not None:
+            raise classified from None
+        raise McpHostUnavailable("Modern MCP connection or operation unsuccessful") from None
     except Exception:
         raise McpHostUnavailable("Modern MCP connection or operation unsuccessful") from None
 
