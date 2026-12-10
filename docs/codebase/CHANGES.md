@@ -1,5 +1,10 @@
 # Codebase change records
 
+## 2026-12-10 — Native execution presentation convergence
+
+- `web/frontend/src/PersonalTemplate.jsx`: keep pending progress before response text, move settled execution evidence after the answer and ordered GenUI, consolidate the ordinary completed receipt into one collapsed disclosure, and preserve expanded failure, uncertain, planned and artifact-bearing records. Reuse bounded backend receipt projection for context and transcript. No changes to transport, action authorization, tool execution, persistence or receipt semantics.
+- `web/frontend/tests/native-routing.spec.js`: add mocked streamed appearance_get/appearance_update regression, verify live progress and ordered final widget plus one collapsed receipt with evidence accessible on expansion. Existing complex artifact and incomplete-outcome regressions remain. CI and authenticated production verification pending.
+
 ## 2026-12-10 — Account Connected Apps session projection
 
 - `web/frontend/src/AccountTemplate.jsx`: project the server-confirmed account identity into the existing shared workspace session after successful identity read; clear it and selected MCP aliases on logout. Account settings previously signalled native mode without supplying a session, so Connected Apps silently skipped requests. Backend cookie and CSRF authorization unchanged.
