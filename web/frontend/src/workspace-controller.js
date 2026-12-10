@@ -1,6 +1,6 @@
 import {ApiError,getCookie,errorDetail,requestJson,workspaceState as state,patchWorkspace,setWorkspaceDraft,clearWorkspaceConsent} from "./runtime.jsx";
 import {clearRememberedWidgets} from "./WidgetState.jsx";
-import { createExecutionProgress, clearTranscript, setTranscriptVisibility, setTranscriptFiles, setTranscriptNotice, addTranscriptRow, appendWorkflowResults, applyMcpActionUpdates, retainTranscript, restoreTranscript, releaseTranscript } from "./PersonalTemplate.jsx";
+import { createExecutionProgress, clearTranscript, setTranscriptVisibility, setTranscriptFiles, setTranscriptNotice, addTranscriptRow, appendWorkflowResults, applyMcpActionUpdates, retainTranscript, restoreTranscript, releaseTranscript } from "./transcript-store.js";
 
 // Browser transport orchestration. React owns the workspace presentation.
 // Initialize only after the workspace has mounted, never during prerender.
@@ -97,7 +97,7 @@ function hideAuth(){patchWorkspace({authError:""});}
 function setSession(session){
   const changed=state.session!==session;
   if(changed)clearRememberedWidgets();
-  patchWorkspace({session,profile:session?{displayName:session.displayName||"",avatarAvailable:session.avatarAvailable===true}:null,...(changed?{selectedMcpConnections:[],mcpCatalog:null,workflowSync:null}:{})});
+  patchWorkspace({session,profile:session?{displayName:session.displayName||"",avatarAvailable:session.avatarAvailable===true}:null,...(changed?{selectedMcpConnections:[],mcpCatalog:null,workflowSync:null,nativeApprovalSummary:null}:{})});
   if(!session){discardAllRuns();patchWorkspace({agentFiles:[],lastRequestId:null,selectedMcpConnections:[],approvals:[],sending:false});clearCapabilityConsent();clearTrackedExecution();}
   setArchiveMode(state.archiveSelected);
 }
