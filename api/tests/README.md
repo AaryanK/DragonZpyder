@@ -77,6 +77,7 @@ Read [repository instructions](../../AGENTS.md) and [codebase navigation](../../
 | [`test_local_monitor_postgres.py`](test_local_monitor_postgres.py) | Test target: local monitor postgres; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_local_monitor_receipt_integrity.py`](test_local_monitor_receipt_integrity.py) | Test target: local monitor receipt integrity; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_long_horizon_monitoring_acceptance.py`](test_long_horizon_monitoring_acceptance.py) | Test target: long horizon monitoring acceptance; inspect assertions and fixtures for the exact contract. | Indexed |
+| [`test_mcp_egress_probe.py`](test_mcp_egress_probe.py) | Offline canary validation and inconclusive-denial contracts; no actual network enforcement test. | CI pending |
 | [`test_mcp_adapter.py`](test_mcp_adapter.py) | Test target: mcp adapter; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_mcp_broker.py`](test_mcp_broker.py) | Test target: mcp broker; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_mcp_connections.py`](test_mcp_connections.py) | Test target: mcp connections; inspect assertions and fixtures for the exact contract. | Indexed |
