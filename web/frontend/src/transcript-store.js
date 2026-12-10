@@ -1,0 +1,100 @@
+// Framework-independent native transcript and public execution evidence store.
+// Controller and React consume the same store; transport does not import presentation.
+const outputFormats=[
+  ["PDF report",/\bpdf\b/i,["pdf"]],["Word document",/\b(docx|word document)\b/i,["docx"]],
+  ["Excel workbook",/\b(xlsx|excel|spreadsheet)\b/i,["xlsx"]],["PowerPoint presentation",/\b(pptx|powerpoint)\b/i,["pptx"]],
+  ["CSV dataset",/\bcsv\b/i,["csv"]],["JSON dataset",/\bjson\b/i,["json"]],
+  ["Visualization",/\b(visualization|visualisation|png|chart image)\b/i,["png","jpg","jpeg","webp"]],
+  ["Python script",/\b(python script|\.py file)\b/i,["py"]]
+];
+export const validArtifact=f=>f&&typeof f.id==="string"&&/^[a-f0-9-]{36}$/i.test(f.id)&&typeof f.filename==="string";
+
+export function createExecutionProgress(prompt){
+  const listeners=new Set(),files=new Map(),steps=new Map();
+  let state={started:performance.now(),phase:"Waiting for execution",finished:false,requested:outputFormats.filter(([,pattern])=>pattern.test(prompt)),files:[],steps:[],plan:[],model:""},sequence=0;
+  const store={snapshot:()=>state,subscribe:fn=>{listeners.add(fn);return()=>listeners.delete(fn);}};
+  const publish=patch=>{state={...state,...patch,files:[...files.values()],steps:[...steps.values()]};listeners.forEach(fn=>fn());};
+  const file=(info,verified=false)=>{if(validArtifact(info))files.set(info.id,{info,verified:verified||files.get(info.id)?.verified===true});};
+  return {store,
+    event(event){
+      if(state.finished||!event)return;
+      if(Number.isInteger(event.sequence)){if(event.sequence<=sequence)return;sequence=event.sequence;}
+      if(event.type==="phase"&&typeof event.message==="string")publish({phase:event.message.slice(0,180)});
+      else if(event.type==="plan_status"&&Array.isArray(event.items))publish({plan:event.items.filter(x=>x&&typeof x.title==="string"&&["pending","in_progress","completed"].includes(x.status)).slice(0,40)});
+      else if(event.type==="tool_status"&&typeof event.id==="string"&&typeof event.name==="string"&&["dispatched","returned","failed"].includes(event.status)&&(steps.has(event.id)||steps.size<200)){steps.set(event.id,event);publish({});}
+      else if(event.type==="artifact_status"&&event.status==="integrity_verified"){file(event.artifact,true);publish({});}
+      else if(event.type==="artifact_status"&&event.status==="readback_unconfirmed")publish({phase:"File readback not confirmed"});
+    },
+    finish(result,error){
+      if(state.finished)return;
+      for(const info of Array.isArray(result?.artifacts)?result.artifacts:[])file(info,info.integrity_verified===true);
+      for(const [id,step] of steps)if(step.status==="dispatched")steps.set(id,{...step,status:"unconfirmed"});
+      publish({finished:true,endedAt:performance.now(),model:typeof result?.model_route==="string"?result.model_route.slice(0,100):"",phase:error?"Execution outcome not confirmed":result?.status==="completed"?"Execution returned":result?.status==="incomplete"?"Execution incomplete":"Execution ended"});
+    }
+  };
+}
+
+
+
+export const initialTranscript={rows:[],visible:false,mesh:false,archived:false,files:[],notice:""};
+let transcript=initialTranscript,transcriptSequence=0;
+const transcriptListeners=new Set(),retainedTranscripts=new Set();
+export function retainTranscript(){const handle={snapshot:transcript};retainedTranscripts.add(handle);return handle;}
+export function restoreTranscript(handle){if(retainedTranscripts.has(handle))publishTranscript(handle.snapshot);}
+export function releaseTranscript(handle){retainedTranscripts.delete(handle);}
+export const subscribeTranscript=fn=>{transcriptListeners.add(fn);return()=>transcriptListeners.delete(fn);};
+function publishTranscript(patch){
+  transcript={...transcript,...patch};
+  transcriptListeners.forEach(fn=>fn());
+}
+export function clearTranscript({visible=false,archived=false}={}){
+  publishTranscript({rows:[],visible,archived,files:[],notice:""});
+}
+export function setTranscriptVisibility(visible){publishTranscript({visible});}
+export function setTranscriptMesh(mesh){publishTranscript({mesh});}
+export function setTranscriptFiles(files){publishTranscript({files:Array.isArray(files)?files.filter(validArtifact).slice(0,100):[]});}
+export function setTranscriptNotice(notice){publishTranscript({notice:String(notice||"")});}
+export function appendWorkflowResults(receipts,conversationId){
+  if(!Array.isArray(receipts))return 0;
+  const seen=new Set(transcript.rows.map(row=>row.workflowResultId).filter(Boolean));
+  let count=0;
+  for(const item of receipts){
+    if(item?.conversation_id!==conversationId||typeof item.id!=="string"||!/^workflow-result:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:(?:failure:)?\d+$/i.test(item.id)||seen.has(item.id)||typeof item.content!=="string"||!item.content.trim())continue;
+    seen.add(item.id);
+    const time=typeof item.created_at==="string"?new Date(item.created_at):null;
+    const stamp=time&&Number.isFinite(time.getTime())?time.toLocaleString():"";
+    addTranscriptRow("assistant",item.content,{workflowResultId:item.id,
+      error:/^workflow-result:[0-9a-f-]{36}:failure:/i.test(item.id),
+      meta:(/^workflow-result:[0-9a-f-]{36}:failure:/i.test(item.id)?"Background workflow · needs attention":"Background workflow")+(item.objective?" · "+String(item.objective).slice(0,100):"")+(stamp?" · "+stamp:""),
+      artifacts:Array.isArray(item.artifacts)?item.artifacts.filter(validArtifact):[],restoring:true});
+    count++;
+  }
+  return count;
+}
+export function applyMcpActionUpdates(updates,conversationId){
+  if(!Array.isArray(updates))return 0;
+  const labels={pending:"Awaiting your approval in Connected Apps.",executing:"Approved action is executing.",completed:"The MCP provider returned a response. The external effect has not been independently verified.",cancelled:"Action cancelled.",expired:"Action approval expired.",rejected:"Action rejected.",uncertain:"Action outcome is uncertain. Do not retry automatically."};
+  let count=0;
+  for(const item of updates.slice(0,175)){
+    if(item?.conversation_id!==conversationId||typeof item.action_id!=="string"||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(item.action_id)||!Object.hasOwn(labels,item.state))continue;
+    const old=transcript.rows.find(row=>row.mcpActionId===item.action_id);
+    const content=labels[item.state];
+    if(old?.mcpActionState===item.state)continue;
+    if(old)publishTranscript({rows:transcript.rows.map(row=>row.id===old.id?{...row,content,mcpActionState:item.state}:row)});
+    else addTranscriptRow("assistant",content,{mcpActionId:item.action_id,mcpActionState:item.state,meta:"MCP action · "+item.action_id.slice(0,8),restoring:true});
+    count++;
+  }
+  return count;
+}
+export function addTranscriptRow(role,content,options={}){
+  const id=++transcriptSequence;
+  publishTranscript({visible:true,rows:[...transcript.rows,{id,role,content:String(content||""),...options}]});
+  return {id,update(patch){
+    const updateRows=rows=>rows.map(row=>row.id===id?{...row,...patch}:row);
+    for(const handle of retainedTranscripts)if(handle.snapshot.rows.some(row=>row.id===id))handle.snapshot={...handle.snapshot,rows:updateRows(handle.snapshot.rows)};
+    if(transcript.rows.some(row=>row.id===id))publishTranscript({rows:updateRows(transcript.rows)});
+  }};
+}
+
+export const getTranscriptSnapshot=()=>transcript;
+export const getInitialTranscriptSnapshot=()=>initialTranscript;
