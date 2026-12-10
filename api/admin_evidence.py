@@ -523,6 +523,114 @@ FROM dz_personal_mcp_receipts WHERE created_at>=now()-interval '30 days'
 GROUP BY 1 ORDER BY 1 LIMIT 101
 """
 
+DELIVERY_REQUEST = """
+SELECT request_id,created_at,updated_at AS ledger_finalized_at,client_received_at,
+       extract(epoch FROM (client_received_at-created_at))::double precision*1000
+           AS admission_to_ack_ms,
+       extract(epoch FROM (client_received_at-updated_at))::double precision*1000
+           AS last_ledger_update_to_ack_ms
+FROM dz_first_party_chat_requests WHERE request_id=$1 AND status='completed'
+AND (SELECT count(*) FROM dz_first_party_chat_requests WHERE request_id=$1)=1
+LIMIT 21
+"""
+DELIVERY_COVERAGE = """
+SELECT count(*) AS stored_responses,
+       count(client_received_at) AS client_acknowledgments,
+       count(*) FILTER (WHERE client_received_at IS NULL) AS without_acknowledgment,
+       round(percentile_cont(0.95) WITHIN GROUP
+           (ORDER BY extract(epoch FROM (client_received_at-created_at))*1000))::bigint
+           AS p95_admission_to_ack_ms
+FROM dz_first_party_chat_requests
+WHERE status='completed' AND created_at>=now()-interval '24 hours'
+"""
+# Each source retains only its latest durable state, not every state transition.
+ACTIVITY_CHAT = """
+SELECT updated_at AS observed_at,'chat_request' AS family,request_id,status AS state,
+       created_at,NULL::uuid AS goal_id
+FROM dz_first_party_chat_requests WHERE updated_at>=now()-interval '24 hours'
+ORDER BY updated_at DESC,request_id LIMIT 101
+"""
+ACTIVITY_WORKFLOW = """
+SELECT updated_at AS observed_at,'workflow' AS family,request_id,state,created_at,goal_id
+FROM dz_native_workflows WHERE updated_at>=now()-interval '24 hours'
+ORDER BY updated_at DESC,goal_id LIMIT 101
+"""
+ACTIVITY_INFERENCE = """
+SELECT occurred_at AS observed_at,'inference' AS family,origin_request_id AS request_id,
+       status AS state,occurred_at AS created_at,NULL::uuid AS goal_id
+FROM model_usage_events WHERE occurred_at>=now()-interval '24 hours'
+ORDER BY occurred_at DESC,request_id LIMIT 101
+"""
+ACTIVITY_DELIVERY = """
+SELECT client_received_at AS observed_at,'browser_ack' AS family,request_id,
+       'acknowledged' AS state,created_at,NULL::uuid AS goal_id
+FROM dz_first_party_chat_requests WHERE client_received_at>=now()-interval '24 hours'
+ORDER BY client_received_at DESC,request_id LIMIT 101
+"""
+INCIDENT_WORKFLOWS = """
+SELECT goal_id,request_id,state,next_sequence,created_at,updated_at,
+       failure_report IS NOT NULL AS has_failure_report,
+       blocked_reason IS NOT NULL AS has_blocked_reason
+FROM dz_native_workflows
+WHERE (state IN ('blocked','cancelled','uncertain') AND updated_at>=now()-interval '30 days')
+OR (state='inflight' AND updated_at<now()-interval '20 minutes')
+ORDER BY updated_at DESC,goal_id LIMIT 101
+"""
+# Fixed default warning thresholds, not a statistical anomaly detector.
+# Full aggregate denominators; never infer counts from the truncated feed.
+ALERT_REQUESTS = """
+SELECT count(*) FILTER (WHERE status='accepted' AND updated_at<now()-interval '20 minutes')
+           AS stale_accepted,
+       count(*) FILTER (WHERE status='uncertain' AND updated_at>=now()-interval '1 hour')
+           AS recent_uncertain
+FROM dz_first_party_chat_requests
+"""
+ALERT_INFERENCE = """
+SELECT count(*) AS calls,count(*) FILTER (WHERE status<>'ok') AS non_ok,
+       count(*) FILTER (WHERE provider_cost_usd IS NULL) AS missing_cost
+FROM model_usage_events WHERE occurred_at>=now()-interval '1 hour'
+"""
+ALERT_OUTBOX = """
+SELECT count(*) FILTER (WHERE sent_at IS NULL AND created_at<now()-interval '20 minutes')
+           AS old_pending,
+       count(*) FILTER (WHERE sent_at IS NULL AND attempts>=20) AS retry_exhausted
+FROM dz_event_outbox
+"""
+ALERT_WORKFLOWS = """
+SELECT count(*) FILTER (WHERE state='inflight' AND updated_at<now()-interval '20 minutes')
+           AS stale_inflight,
+       count(*) FILTER (WHERE state='uncertain' AND updated_at>=now()-interval '1 hour')
+           AS recent_uncertain
+FROM dz_native_workflows
+"""
+
+
+def alert_rules(sources):
+    def count(source, key):
+        report = sources.get(source, {})
+        rows = report.get("rows", [])
+        value = rows[0].get(key) if report.get("state")=="available" and rows else None
+        return value if type(value) is int and value>=0 else None
+    rules = (
+        ("stale_chat", "requests", "stale_accepted", 1),
+        ("uncertain_chat", "requests", "recent_uncertain", 1),
+        ("stale_workflow", "workflows", "stale_inflight", 1),
+        ("uncertain_workflow", "workflows", "recent_uncertain", 1),
+        ("old_outbox", "outbox", "old_pending", 1),
+        ("outbox_retry_exhausted", "outbox", "retry_exhausted", 1),
+    )
+    rows = []
+    for rule,source,key,threshold in rules:
+        value=count(source,key)
+        rows.append({"rule":rule,"value":value,"threshold":threshold,
+                     "status":"unknown" if value is None else "warning" if value>=threshold else "clear"})
+    calls,failures=count("inference","calls"),count("inference","non_ok")
+    rate=round(failures/calls*100,2) if calls and failures is not None else None
+    status="unknown" if calls is None or failures is None else (
+        "insufficient_sample" if calls<20 else "warning" if rate>=10 else "clear")
+    rows.append({"rule":"inference_non_ok_percent","value":rate,"threshold":10,"status":status})
+    return _safe(rows,100)
+
 
 def _safe(rows, limit):
     def value(v):
@@ -602,7 +710,7 @@ async def evidence(ledger, view, request_id=None):
         if requests["state"] == "available" and len(requests["rows"]) == 1:
             names = ("workflows", "tool_events", "callback_receipts", "callback_events",
                      "failure_diagnostic", "failed_callback_receipts", "failed_callback_events",
-                     "failed_workflow_callback_receipts", "failed_workflow_callback_events")
+                     "failed_workflow_callback_receipts", "failed_workflow_callback_events", "browser_delivery")
             reports = await asyncio.gather(
                 _read(_conversation_db, WORKFLOWS, request_id),
                 _read(_conversation_db, TOOL_EVENTS, request_id, limit=512),
@@ -612,7 +720,8 @@ async def evidence(ledger, view, request_id=None):
                 _read(_conversation_db, FAILED_CALLBACK_RECEIPTS, request_id),
                 _read(_conversation_db, FAILED_CALLBACK_EVENTS, request_id, limit=512),
                 _read(_conversation_db, FAILED_WORKFLOW_CALLBACK_RECEIPTS, request_id),
-                _read(_conversation_db, FAILED_WORKFLOW_CALLBACK_EVENTS, request_id, limit=512))
+                _read(_conversation_db, FAILED_WORKFLOW_CALLBACK_EVENTS, request_id, limit=512),
+                _read(_conversation_db, DELIVERY_REQUEST, request_id, limit=20))
             result["sources"].update(zip(names, reports))
             try:
                 key = await _origin_key(_conversation_db, request_id)
@@ -659,12 +768,13 @@ async def evidence(ledger, view, request_id=None):
                           "D1/D7/D30 measure requests on the exact return day, only fully elapsed eligible days. "
                           "Reported task completion is not objective verification; absent dates are not inferred as zero.")
     elif view == "incidents":
-        attention, failures, failure_coverage, failure_groups = await asyncio.gather(
+        attention, failures, failure_coverage, failure_groups, workflow_attention = await asyncio.gather(
             _read(_conversation_db, REQUEST_ATTENTION), _read(usage_db, FAILURES),
-            _read(_conversation_db, FAILURE_COVERAGE, limit=1), _read(_conversation_db, FAILURE_GROUPS))
+            _read(_conversation_db, FAILURE_COVERAGE, limit=1), _read(_conversation_db, FAILURE_GROUPS),
+            _read(_conversation_db, INCIDENT_WORKFLOWS))
         result["sources"] = {"requests_needing_attention": attention, "inference_failure_groups": failures,
                              "uncertain_request_diagnostic_coverage": failure_coverage,
-                             "uncertain_request_failure_groups": failure_groups}
+                             "uncertain_request_failure_groups": failure_groups, "workflow_attention": workflow_attention}
         result["note"] = ("Recorded request uncertainty, reported incomplete/failed/cancelled tasks and accepted "
                           "requests last updated over 20 minutes ago. The latter can be legitimate long-running tasks. "
                           "Failure categories are best-effort observations, not evidence of absent external effects. Not exhaustive incidents or proof of user-visible failure.")
@@ -704,6 +814,36 @@ async def evidence(ledger, view, request_id=None):
                           "stored arithmetic wake receipts and completion state, not live service availability or "
                           "receipt payload integrity. No canary is dispatched here. Graph/MCP receipt counts "
                           "are not general success rates. Empty history means no matching records, not a failed or passed test.")
+    elif view == "live":
+        names=("chat_activity","workflow_activity","inference_activity","browser_receipts")
+        reports=await asyncio.gather(_read(_conversation_db, ACTIVITY_CHAT),
+            _read(_conversation_db, ACTIVITY_WORKFLOW), _read(usage_db, ACTIVITY_INFERENCE),
+            _read(_conversation_db, ACTIVITY_DELIVERY))
+        result["sources"].update(zip(names,reports))
+        combined=sorted((row for report in reports for row in report["rows"]),
+                        key=lambda row:row["observed_at"],reverse=True)
+        result["sources"]["combined_recent_activity"]=_safe(combined,100)
+        result["sources"]["combined_recent_activity"]["truncated"] |= any(r["truncated"] for r in reports)
+        if not all(r["state"]=="available" for r in reports):
+            result["sources"]["combined_recent_activity"]["partial_sources"]=True
+        result["note"]=("24-hour polling view from persisted state and inference rows, not a lossless event bus. "
+                        "Repeated state transitions can be overwritten. Per-source errors and truncation remain visible.")
+    elif view == "delivery":
+        result["sources"]["browser_acknowledgments_24h"]=await _read(_conversation_db,DELIVERY_COVERAGE,limit=1)
+        result["note"]=("First authenticated browser acknowledgment after applying a completed native response. "
+                        "Older, mobile, voice, disconnected or uninstrumented clients may not acknowledge. "
+                        "Admission-to-ack includes execution and transport; it is not time to first token or proof of human reading. "
+                        "Missing acknowledgment is not proof of failed delivery.")
+    elif view == "alerts":
+        names=("requests","workflows","inference","outbox")
+        reports=await asyncio.gather(_read(_conversation_db,ALERT_REQUESTS,limit=1),
+            _read(_conversation_db,ALERT_WORKFLOWS,limit=1),_read(usage_db,ALERT_INFERENCE,limit=1),
+            _read(_conversation_db,ALERT_OUTBOX,limit=1))
+        result["sources"].update(zip(names,reports))
+        result["sources"]["evaluated_rules"]=alert_rules(result["sources"])
+        result["note"]=("Fixed initial attention thresholds: 20-minute stale records, uncertain records in the last hour, "
+                        "outbox retries and at least 20 inference calls with 10% non-ok. "
+                        "Warnings need investigation; they are not confirmed incidents. Unknown sources never clear a rule.")
     elif view == "coverage":
         coverage, failures = await asyncio.gather(_read(usage_db, COVERAGE, limit=1),
                                                   _read(usage_db, FAILURES))
