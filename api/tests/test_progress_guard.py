@@ -152,7 +152,7 @@ def test_runtime_recovers_checkpointed_evidence_on_real_graph_recursion_error(mo
             })
 
     monkeypatch.setattr(runtime, "model_client", lambda: object())
-    monkeypatch.setattr(runtime, "build_agent", lambda model, cp: FakeAgent())
+    monkeypatch.setattr(runtime, "build_agent", lambda model, cp, **kwargs: FakeAgent())
     monkeypatch.delenv("DRAGONZPYDER_STAGING_LANGFUSE_ENABLED", raising=False)
     runner = runtime.AgentRuntime()
     runner._checkpointer = object()  # No database or network
@@ -344,7 +344,7 @@ def test_runtime_rejects_stale_partial_checkpoint_even_for_identical_prompt(monk
 
     agent = FakeAgent()
     monkeypatch.setattr(runtime, "model_client", lambda: object())
-    monkeypatch.setattr(runtime, "build_agent", lambda model, cp: agent)
+    monkeypatch.setattr(runtime, "build_agent", lambda model, cp, **kwargs: agent)
     runner = runtime.AgentRuntime()
     runner._checkpointer = object()
     report = asyncio.run(runner.run_report(service_id="offline-test", thread_id="same",
