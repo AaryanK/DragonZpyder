@@ -1,5 +1,8 @@
 # Implementation and execution flows
 
+GitHub App read pilot (2026-12-09): Existing Connected Apps routes and selected-account chat catalog use the optional pinned GitHub App registry entry; no separate harness or credential store. GitHub App tokens have no OAuth scopes; only reviewed reads are offered, and GitHub enforces repository access. Production activation requires dedicated credential DB migrations, verified egress and browser OAuth acceptance.
+
+
 ## Standalone Node inference API retirement (2026-12-09, review branch)
 
 The Python FastAPI entrypoint and authenticated compatibility aliases remain authoritative. The unused standalone Node API, its package manifest, test suite and CI job are removed; the former Operly JSON-completion success contract and stream rejection are exercised in the retained FastAPI gateway suite with a mocked provider and ledger. Existing web Node tooling, proxy compatibility, public routes, authorization and metering remain unchanged. Railway API and Web use Uvicorn; the agent worker uses the Python module entrypoint. No production cutover, paid provider calls or database changes; CI, downstream-client parity and rollback review remain required before merge.

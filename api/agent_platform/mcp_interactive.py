@@ -146,6 +146,9 @@ async def invoke_round(grant,tool,payload,answers=None):
     name=payload["policy"]["tool"]
     if grant.sdk_mode!=host.MODERN or grant.capability_ids!=frozenset({name}):
         fail()
+    if grant.isolated:
+        from .mcp_network_boundary import interactive
+        return await interactive(grant,payload,answers)
     previous=payload.get("continuation")
     if previous is None:
         if answers is not None:fail()

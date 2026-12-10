@@ -8,6 +8,14 @@ authorization, approvals and workspace-specific capabilities.**
 
 The original integration slice below was staging-only. Later first-party chat, voice, identity, MCP and goal paths exist in source; verify current deployment and gates rather than inferring rollout from these historical notes.
 
+## Universal MCP execution boundary
+
+[mcp_network_boundary.py](mcp_network_boundary.py) is the shared opt-in namespace transport for reviewed managed OAuth grants, public reads and signed HTTPS Operly delegates. It uses the same broker and separate pinned SDK v2 interpreter without replacing the legacy adapter. The API retains identity, credential persistence and exact approval authority. GitHub App write policy is explicit; no unattended writes. Current revision requires CI and live qualification.
+
+## External MCP network qualification
+
+See [MCP_EGRESS_QUALIFICATION.md](MCP_EGRESS_QUALIFICATION.md) for the proposed independently enforced execution boundary and staging acceptance requirements. [mcp_egress_probe.py](mcp_egress_probe.py) is an operator-only controlled-canary diagnostic; it cannot attest to network enforcement. Neither file enables any runtime path or production flag.
+
 ## Luna native-harness development benchmark
 
 From the repository root, source `api/agent_platform/luna_benchmark.env.sh` in an isolated test shell before starting the API and worker or the existing acceptance runners. The supervisor and four specialist roles use `openai/gpt-6-luna`; GPT-OSS remains allowlisted for explicit control runs. The retired adaptive and Jev shadow experiments are no longer invoked. No prompts, tools, limits, authorization, or gateway paths change. For a control run, explicitly set the supervisor and every specialist override to the control model in a fresh shell. Restart test processes after changing model settings. Supply existing approved test credentials and metered gateway separately; this profile neither authorizes paid tests nor provisions services. It is never loaded automatically and refuses to load when the Railway environment is named production. Compare actual inference receipts, verified outcomes, latency and billed costs. Full integration and provider-gateway validation are pending.

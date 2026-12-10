@@ -16,6 +16,7 @@ langchain-openai>=0.3,<2
 langgraph-checkpoint-postgres>=2,<5
 psycopg[binary]>=3,<4
 langchain-mcp-adapters>=0.3,<0.4
+jsonschema>=4.22,<5
 # Opt-in harness modules may import these at runtime.
 langfuse>=3,<5
 langchain-quickjs>=0.2,<1
