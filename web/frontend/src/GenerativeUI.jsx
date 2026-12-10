@@ -57,21 +57,51 @@ export function validGenerativeUI(x,nested=false){
 const previewTypes=new Set(["metrics","bar","table","line","donut","timeline","cards"]);
 const previewSafe=d=>previewTypes.has(d.type)||d.type==="layout"&&d.children.every(previewSafe);
 export function extractGenerativeUI(input,{preview=false}={}){
-  // Bound whole-response parsing separately from the existing per-widget limits.
+  // Preserve the top-level token order; use only reviewed, bounded JSON.
   const original=String(input||"");
-  if(original.length>131072)return {markdown:original,widgets:[]};
+  const fallback=source=>({markdown:source,widgets:[],parts:[{kind:"markdown",text:source}]});
+  if(original.length>131072)return fallback(original);
   const source=original.replace(/\r\n?/g,"\n");
   let tokens;
-  try{tokens=marked.lexer(source);}catch{return {markdown:source,widgets:[]};}
-  if(!tokens||tokens.map(t=>t.raw||"").join("")!==source)return {markdown:source,widgets:[]};
-  const widgets=[];
-  const parts=tokens.map(t=>{
-    if(t.type!=="code"||t.lang!=="dz-ui"||widgets.length>=3||typeof t.text!=="string"||t.text.length>8192)return t.raw;
-    // Marked can recognize an unterminated fence as code. Keep it literal.
-    if(!/^ {0,3}\x60{3}dz-ui[ \t]*\n/.test(t.raw)||!/\n {0,3}\x60{3}[ \t]*(?:\n[ \t]*)*$/.test(t.raw))return t.raw;
-    try{const data=JSON.parse(t.text);if(!validGenerativeUI(data)||preview&&!previewSafe(data))return t.raw;widgets.push(data);return "\n\n";}catch{return t.raw;}
-  });
-  return {markdown:parts.join(""),widgets};
+  try{tokens=marked.lexer(source);}catch{return fallback(source);}
+  if(!tokens||tokens.map(t=>t.raw||"").join("")!==source)return fallback(source);
+  const widgets=[],parts=[];
+  let pendingMarkdown="",accepted=0;
+  const flush=()=>{
+    if(pendingMarkdown.trim())parts.push({kind:"markdown",text:pendingMarkdown});
+    pendingMarkdown="";
+  };
+  for(const t of tokens){
+    if(t.type!=="code"||t.lang!=="dz-ui"||accepted>=3||typeof t.text!=="string"||t.text.length>8192||!/^ {0,3}\x60{3}dz-ui[ \t]*\n/.test(t.raw)){
+      pendingMarkdown+=t.raw;continue;
+    }
+    // Never mount an incomplete fence. During streaming, show a neutral
+    // placeholder rather than displaying the model's unfinished JSON payload.
+    if(!/\n {0,3}\x60{3}[ \t]*(?:\n[ \t]*)*$/.test(t.raw)){
+      if(preview){flush();parts.push({kind:"pending",text:"Preparing visual preview…"});}
+      else pendingMarkdown+=t.raw;
+      continue;
+    }
+    let data;
+    try{data=JSON.parse(t.text);}catch{pendingMarkdown+=t.raw;continue;}
+    if(!validGenerativeUI(data)){pendingMarkdown+=t.raw;continue;}
+    const index=accepted++;
+    flush();
+    if(preview&&!previewSafe(data)){
+      parts.push({kind:"pending",text:"Interactive or recorded panel will appear with the final response."});
+      continue;
+    }
+    widgets.push(data);parts.push({kind:"widget",data,index});
+  }
+  flush();
+  const markdown=parts.filter(p=>p.kind==="markdown").map(p=>p.text).join("\n\n");
+  // Reference-style definitions are document-scoped. Preserve the original
+  // combined Markdown rendering when a lexer reports such definitions rather
+  // than breaking links across independently rendered prose sections.
+  if(Object.keys(tokens.links||{}).length&&parts.some(p=>p.kind!=="markdown")){
+    return {markdown,widgets,parts:[...(markdown.trim()?[{kind:"markdown",text:markdown}]:[]),...parts.filter(p=>p.kind!=="markdown")]};
+  }
+  return {markdown,widgets,parts};
 }
 const format=v=>Number.isFinite(v)?new Intl.NumberFormat(undefined,{maximumSignificantDigits:9}).format(v):"Unavailable";
 
