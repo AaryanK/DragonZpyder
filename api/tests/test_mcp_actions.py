@@ -288,3 +288,19 @@ def test_routine_action_uses_one_shot_ledger_and_exact_current_turn(monkeypatch)
         finally:
             await pool.close()
     asyncio.run(exercise())
+
+
+def test_action_receipt_outcomes_are_not_confused_with_execution_success():
+    import json
+    from langchain_core.messages import ToolMessage
+    from agent_platform.tool_outcomes import tool_outcome, unresolved_external_control
+    for state,status,outcome,blocker in [
+        ("pending_user_approval","approval_required","approval_required","external_approval_required"),
+        ("uncertain","unknown","unknown","external_outcome_unconfirmed"),
+        ("rejected","failed","failed",None),
+        ("completed","completed","returned",None),
+    ]:
+        msg=ToolMessage(name="prepare_mcp_action",tool_call_id="test",
+                        content=json.dumps({"state":state,"status":status}))
+        assert tool_outcome(msg)==outcome
+        assert unresolved_external_control([msg])==blocker
