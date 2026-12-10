@@ -33,6 +33,11 @@ async def main(token):
     })
     async with httpx.AsyncClient(proxy=PROXY, timeout=15,
                                  follow_redirects=False, trust_env=False) as http:
+        fixture = await http.get('https://api.github.com/repos/AaryanK/DragonZpyder',
+            headers={'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json'})
+        assert fixture.status_code == 200, 'Authenticated REST fixture unavailable'
+        assert fixture.json()['full_name'] == 'AaryanK/DragonZpyder'
+        print('PASS authenticated TLS fixture through restricted relay',flush=True)
         metadata = await discover_oauth(provider, http)
     assert metadata["issuer"] == provider.issuer
     print("PASS actual GitHub OAuth metadata through restricted relay", flush=True)
