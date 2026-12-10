@@ -784,3 +784,30 @@ def test_journal_hard_process_loss_evidence_in_disposable_postgres():
         finally:
             await db.close()
     asyncio.run(exercise())
+
+
+def test_delayed_workflow_span_links_original_schedule_without_reparenting(monkeypatch):
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+    import observability
+    provider=TracerProvider()
+    exporter=InMemorySpanExporter()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    monkeypatch.setattr(observability.trace,"get_tracer",lambda *a,**k:provider.get_tracer("test"))
+    worker="00-"+"a"*32+"-"+"b"*16+"-01"
+    schedule="00-"+"c"*32+"-"+"d"*16+"-01"
+    with observability.operation_span("api.workflow.wake",
+            parent_headers={"traceparent":worker},linked_traceparent=schedule):
+        pass
+    span=exporter.get_finished_spans()[0]
+    assert span.context.trace_id==int("a"*32,16)
+    assert span.parent.span_id==int("b"*16,16)
+    assert len(span.links)==1
+    assert span.links[0].context.trace_id==int("c"*32,16)
+    assert span.links[0].context.span_id==int("d"*16,16)
+    with observability.operation_span("api.workflow.wake",
+            parent_headers={"traceparent":worker},linked_traceparent="malformed"):
+        pass
+    assert not exporter.get_finished_spans()[-1].links
+    provider.shutdown()
