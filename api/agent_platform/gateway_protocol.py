@@ -18,6 +18,9 @@ TOOL_COUNT_CODE = "agent_tool_count_rejected"
 # Permit the full native/authorized catalog on ordinary runs. Retain a finite
 # protocol ceiling; larger catalogs use model-led schema selection.
 MAX_AGENT_TOOLS = 128
+MAX_MESSAGE_TEXT = 30_000
+MAX_INSTRUCTION_TEXT = 64_000
+MAX_CONVERSATION_TEXT = 125_000
 
 
 class AgentProtocolError(ValueError):
@@ -36,7 +39,7 @@ def _reject(message: str, status: int = 400):
     raise AgentProtocolError(status, message)
 
 
-def _bounded_text(value: Any, *, limit: int = 30000, nullable: bool = False):
+def _bounded_text(value: Any, *, limit: int = MAX_MESSAGE_TEXT, nullable: bool = False):
     if nullable and value is None:
         return None
     # LangChain's OpenAI client can send text-only content as structured blocks.
@@ -123,7 +126,12 @@ def validate_agent_body(value: Any, allowed_models: list[str]) -> dict:
         role = item.get("role")
         if role not in {"system", "developer", "user", "assistant", "tool"}:
             _reject("Invalid message role")
-        content = _bounded_text(item.get("content"), nullable=role == "assistant")
+        # The assembled harness is a trusted instruction message, not a user/tool
+        # payload. Its independent bound must accommodate enabled capabilities.
+        # All roles still count towards the same aggregate input budget.
+        content = _bounded_text(item.get("content"),
+            limit=MAX_INSTRUCTION_TEXT if role in {"system", "developer"} else MAX_MESSAGE_TEXT,
+            nullable=role == "assistant")
         total += len(content or "")
         clean = {"role": role, "content": content}
         if role == "tool":
@@ -160,7 +168,7 @@ def validate_agent_body(value: Any, allowed_models: list[str]) -> dict:
             pending.remove(call_id)
     if pending:
         _reject("Missing tool results")
-    if total > 125000:
+    if total > MAX_CONVERSATION_TEXT:
         _reject("Agent conversation exceeds input budget", 413)
     tokens = value.get("max_tokens", value.get("max_completion_tokens", 1200))
     if type(tokens) is not int or not 1 <= tokens <= 4096:
