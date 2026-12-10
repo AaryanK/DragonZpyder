@@ -41,6 +41,7 @@ class McpGrant:
     sdk_mode: str = "legacy_adapter"
     primitive_kind: str | None = None
     primitive_id: str | None = None
+    isolated: bool = False
 
 
 @dataclass(frozen=True)
@@ -138,8 +139,8 @@ async def discover_granted_mcp_tools(
             raise ValueError("Duplicate MCP provider in same grant")
         providers.add(grant.provider_id)
         config=_connection(grant)
-        from .mcp_github_boundary import enabled, GITHUB_URL, discover
-        if enabled() and grant.url == GITHUB_URL:
+        from .mcp_network_boundary import discover
+        if grant.isolated:
             discovered=await discover(grant)
         elif grant.sdk_mode==MODERN:
             discovered=await modern_discover(grant)
@@ -372,7 +373,7 @@ class McpRunCatalog:
             raise PermissionError("MCP tool is not authorized for this catalog")
         grant = entry.grant
         return McpGrant(grant.provider_id, grant.url, grant.allowed_hosts,
-                        grant.headers, frozenset({tool_name}), grant.sdk_mode)
+                        grant.headers, frozenset({tool_name}), grant.sdk_mode, isolated=grant.isolated)
 
     async def _resolve(self, provider_id: str, tool_name: str) -> tuple[McpGrant, Any]:
         grant = self._one(provider_id, tool_name)
