@@ -1,5 +1,19 @@
 # Codebase change records
 
+## 2026-12-10 — GitHub namespace read-pilot implementation
+
+- `api/agent_platform/mcp_github_boundary.py`: Implement bounded per-operation Bubblewrap execution with read-only code mount, cleared environment, verified network namespace and zero capabilities, per-operation Unix relay, exact DNS-pinned HTTPS authorities and bounded credential transport. Only GitHub file/issue reads, OAuth discovery/exchange/refresh and documented app-token revocation. No arbitrary tool, shell, direct-connect fallback or user-provider registry.
+- `api/agent_platform/mcp_connections.py`: Route OAuth transport through the namespace when enabled; production requires the additional boundary flag, rejects incompatible external flags and restricts provider registry to GitHub reviewed reads. Local revocation remains authoritative; remote GitHub token deletion is best effort and must be independently verified.
+- `api/agent_platform/mcp_broker.py`: Route exact GitHub endpoint discovery and tool invocation through the restricted binding; existing schema and receipt checks retained. Operly delegated paths unchanged.
+- `api/agent_platform/mcp_host.py`: Route GitHub connection probe through the same boundary; other SDK paths unchanged.
+- `api/Dockerfile`: Install non-setuid Bubblewrap and CA certificates; API remains unprivileged. No activation by image alone.
+- `api/tests/test_mcp_github_boundary.py`: Offline rejection, DNS and exact routing tests, no network/credentials.
+- `api/tests/mcp_github_boundary_live.py`: Actual namespace transport credential-free GitHub OAuth metadata smoke.
+- `api/tests/Dockerfile.mcp-egress-probe`: Reuse one-shot staging service to execute actual unprivileged transport after independent feasibility checks.
+- `.github/workflows/mcp-connections.yml`: Include boundary regression tests and watch changed image/test paths.
+
+All changes disabled by default. No activation until exact production image, real user OAuth/refresh/revocation, scope and chat acceptance. CI and live smoke pending for this revision.
+
 ## 2026-12-10 — MCP egress qualification prerequisites
 
 - `api/agent_platform/MCP_EGRESS_QUALIFICATION.md`: Document independent network boundary, all external MCP/OAuth transports, and acceptance sequence; no production approval.
