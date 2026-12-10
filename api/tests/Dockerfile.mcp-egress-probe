@@ -9,10 +9,10 @@ RUN pip install --no-cache-dir "httpx>=0.27,<1" "cryptography>=44,<50"
 WORKDIR /opt/dz-mcp-probe
 RUN mkdir -p /opt/dz-mcp-probe/agent_platform && chmod 0755 /opt/dz-mcp-probe /opt/dz-mcp-probe/agent_platform
 COPY --chown=0:0 --chmod=0444 api/tests/mcp_egress_ci_fixture.py api/tests/mcp_egress_railway_probe.py ./
-COPY --chown=0:0 --chmod=0444 api/agent_platform/__init__.py api/agent_platform/mcp_github_boundary.py api/agent_platform/mcp_connections.py api/agent_platform/mcp_host.py api/agent_platform/mcp_broker.py ./agent_platform/
+COPY --chown=0:0 --chmod=0444 api/agent_platform/__init__.py api/agent_platform/mcp_network_boundary.py api/agent_platform/mcp_connections.py api/agent_platform/mcp_host.py api/agent_platform/mcp_broker.py ./agent_platform/
 COPY --chown=0:0 --chmod=0444 api/tests/mcp_github_boundary_live.py ./
 RUN chmod 0755 /opt/dz-mcp-probe /opt/dz-mcp-probe/agent_platform \
-    && runuser -u mcpprobe -- python3 -c 'import agent_platform.mcp_github_boundary'
+    && runuser -u mcpprobe -- python3 -c 'import agent_platform.mcp_network_boundary'
 ENV PYTHONDONTWRITEBYTECODE=1
 USER 0:0
 CMD ["sh","-c","python3 -u /opt/dz-mcp-probe/mcp_egress_railway_probe.py && runuser -u mcpprobe -- python3 -u /opt/dz-mcp-probe/mcp_github_boundary_live.py"]
