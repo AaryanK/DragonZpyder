@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-12-10 — Routine action qualification fixture correction
+
+- `api/tests/test_mcp_actions.py`: include the required OAuth scope and GitHub App permission fields in the synthetic routine-action policy used by the PostgreSQL ledger test; retain all assertions and production policy checks.
+
 ## 2026-12-10 — Risk-routed foreground MCP actions
 
 - `api/agent_platform/mcp_connections.py`: declare separately reviewed routine action candidates in provider manifests; only GitHub's supported file, branch, PR and issue-create argument contracts initially qualify.
