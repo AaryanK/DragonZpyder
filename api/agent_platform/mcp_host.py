@@ -197,6 +197,10 @@ async def list_approved(client,allowed):
             if name in seen:
                 raise McpHostUnavailable("Duplicate approved MCP tool name")
             seen.add(name)
+            if allowed is None:
+                # Metadata discovery does not depend on every schema being invocable.
+                selected[name]=({},str(item.description or "")[:4000])
+                continue
             schema=item.input_schema
             if not isinstance(schema,dict) or _size(schema)>MAX_SCHEMA_BYTES:
                 raise McpHostUnavailable("MCP tool schema exceeds bound")
