@@ -35,6 +35,7 @@ const coordinationDsn = String(process.env.DRAGONZPYDER_RUNNER_COORDINATION_DSN 
 const coordination = coordinationDsn ? openCoordination(coordinationDsn) : null;
 const runnerMode=process.env.DRAGONZPYDER_RUNNER_BACKEND||"railway_vm";
 if(!["railway_vm","namespace"].includes(runnerMode))throw new Error("Invalid runner backend");
+let mcpExecutionReady=false;
 const namespaceRuntime=runnerMode==="namespace"?new NamespaceComputerBackend({
   host:process.env.DRAGONZPYDER_NAMESPACE_HOST_ID,coordination}):null;
 
@@ -523,6 +524,7 @@ const server = http.createServer(async (req, res) => {
       service: "dragonzpyder-sandbox-runner",
       protocol: "scoped-v2",
       computer_runtime: true,
+      mcp_execution_ready: mcpExecutionReady,
       legacy_vm_create_enabled: !namespaceRuntime && process.env.DRAGONZPYDER_RUNNER_VM_CREATE_ENABLED === "1",
       isolation: namespaceRuntime?"railway-linux-namespace":"railway-sandbox",
       ...(namespaceRuntime?{namespace_host_id:namespaceRuntime.host,max_active_sessions:1}:{}),
@@ -543,7 +545,7 @@ const server = http.createServer(async (req, res) => {
     const payload = parseJson(raw);
     if (mcpRoute) {
       // Same authenticated private control plane, independent of user sessions.
-      if (req.method !== "POST" || !namespaceRuntime || !coordination || process.env.DRAGONZPYDER_MCP_EXECUTION_HOST_ENABLED !== "1")
+      if (req.method !== "POST" || !namespaceRuntime || !coordination || !mcpExecutionReady || process.env.DRAGONZPYDER_MCP_EXECUTION_HOST_ENABLED !== "1")
         return sendJson(res,503,{detail:"Restricted MCP execution host disabled"});
       return sendJson(res,200,await runMcpOperation(payload,res));
     }
@@ -600,6 +602,14 @@ if (coordination) {
 if(namespaceRuntime){
   try{await coordination.initNamespace();await namespaceRuntime.init();}
   catch{console.error("DZ_NAMESPACE_QUALIFICATION_FAILED");process.exit(1);}
+  if(process.env.DRAGONZPYDER_MCP_EXECUTION_HOST_ENABLED==="1"){
+    try{
+      const receipt=await runMcpOperation({op:"check"});
+      if(receipt.value?.ready!==true)throw new Error("MCP readiness not confirmed");
+      mcpExecutionReady=true;
+      console.info("DZ_MCP_EXECUTION_HOST_READY");
+    }catch{console.warn("DZ_MCP_EXECUTION_HOST_PREFLIGHT_FAILED");}
+  }
   setInterval(()=>void namespaceRuntime.reap().catch(()=>console.warn("DZ_NAMESPACE_REAPER_UNAVAILABLE")),15000).unref();
 }
 server.listen(PORT, "0.0.0.0", () => {
