@@ -1,5 +1,12 @@
 # Codebase change records
 
+## 2026-12-10 — Residual execution architecture cleanup
+
+- `api/agent_platform/personal_bridge.py`: Remove the unused prompt-only checkpoint matcher, superseded by the exact server-generated turn ID in the shared execution contract. Current signed Personal dispatch, authorization, scheduled-read compatibility, and historical status are unchanged.
+- `api/tests/test_personal_quota_checkpoint.py`: Migrate the historical prompt-only tests to the canonical exact-turn contract, including repeated/superseded turns and missing checkpoints; retain receipt isolation coverage. CI pending.
+- `docs/universal-harness-v4.md`: Record the residual compatibility and transport audit, distinguish active conditional paths from teardown/diagnostic helpers, and list cutover gates without claiming production qualification.
+
+
 ## 2026-12-10 — Production MCP launcher failure
 
 - `api/agent_platform/mcp_network_boundary.py`: require a fixed readiness handshake after child namespace/interface/capability verification, before passing any operation data. Drain bounded stderr into fixed diagnostic categories without logging raw output. Add no-authority credential-free preflight operation; no direct fallback.
