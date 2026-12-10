@@ -902,3 +902,40 @@ def test_directory_discovers_unconnected_services_and_resolves_unique_consented_
             await managed_catalog_tools(manager=service, owner="owner-one", selected_account_ids=[],
                                         automatic_account_ids=(alias,), authorize=authorize, scheduled=True)
     asyncio.run(run())
+
+
+def test_automatic_chat_discovers_all_reviewed_categories_without_execution(manager, monkeypatch):
+    import json
+    from agent_platform import mcp_actions, mcp_host
+    from agent_platform.mcp_managed_catalog import app_directory_tools
+    service, _ = manager
+    rows = json.loads(os.environ["DRAGONZPYDER_MCP_OAUTH_PROVIDERS_JSON"])
+    rows[0].update(sdk_mode="sdk_auto", approval_tools={"update_document":["documents.read"]},
+                   resource_uris=["archive://documents/index"], prompt_names=["summarize_document"])
+    monkeypatch.setenv("DRAGONZPYDER_MCP_OAUTH_PROVIDERS_JSON", json.dumps(rows))
+    monkeypatch.setattr(mcp_actions,"action_enabled",lambda:True)
+    monkeypatch.setattr(mcp_host,"sdk_auto_ready",lambda:True)
+    async def authorize():
+        return None
+    async def run():
+        _, alias = await connect(service)
+        await service.set_automatic_chat("owner-one", alias, True)
+        bound = await managed_catalog_tools(manager=service, owner="owner-one", selected_account_ids=[],
+                                            automatic_account_ids=(alias,), authorize=authorize)
+        by_name={t.name:t for t in bound}
+        assert {"search_tools","describe_tool","invoke_tool","discover_mcp_actions",
+                "describe_mcp_action","prepare_mcp_action","discover_mcp_context","read_mcp_context"} <= set(by_name)
+        assert not any(n in by_name for n in ("approve_mcp_action","execute_mcp_action"))
+        assert any(x["tool_name"]=="update_document" for x in by_name["discover_mcp_actions"].invoke({}))
+        directory=app_directory_tools(manager=service, owner="owner-one", selected_account_ids=[], authorize=authorize)[0]
+        found=await directory.ainvoke({"query":"archive document update summarize index","limit":20})
+        assert {x["mode"] for x in found if x["service"]=="archive" and x["access"]=="available"} >= {"read","exact_approval_required","resource","prompt"}
+        monkeypatch.setattr(mcp_actions,"action_enabled",lambda:False)
+        found=await directory.ainvoke({"query":"archive update document"})
+        assert any(x["mode"]=="exact_approval_required" and x["access"]=="runtime_unavailable" for x in found)
+        await service.set_automatic_chat("owner-one", alias, False)
+        with pytest.raises(m.ConnectionDenied):
+            await service.grant_reviewed_action(owner="owner-one",alias=alias,capability="update_document",authorized=True,automatic_chat=True)
+        with pytest.raises(m.ConnectionDenied):
+            await service.grant_primitive(owner="owner-one",alias=alias,kind="prompt",identifier="summarize_document",authorized=True,automatic_chat=True)
+    asyncio.run(run())

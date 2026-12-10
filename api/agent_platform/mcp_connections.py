@@ -103,13 +103,14 @@ class ReviewedProvider:
     approval_tools: tuple[tuple[str,tuple[str,...]],...] = ()
     interactive_action_tools: frozenset[str] = frozenset()
     app_permissions: tuple[tuple[str,tuple[str,...]],...] = ()
+    routine_action_tools: frozenset[str] = frozenset()
 
     @classmethod
     def parse(cls, row: dict) -> "ReviewedProvider":
         if not isinstance(row, dict) or set(row) - {
             "provider_id", "mcp_url", "issuer", "readonly_tools", "scheduled_tools", "requested_scopes",
             "registration", "client_id", "client_secret_env", "token_endpoint_auth_method", "client_id_metadata_url",
-            "description", "sdk_mode", "resource_uris", "prompt_names", "approval_tools", "interactive_action_tools", "app_permissions",
+            "description", "sdk_mode", "resource_uris", "prompt_names", "approval_tools", "interactive_action_tools", "app_permissions", "routine_action_tools",
         }:
             raise ConnectionDenied("Invalid reviewed provider manifest")
         provider_id = row["provider_id"]
@@ -201,9 +202,14 @@ class ReviewedProvider:
         if (not isinstance(interactive,list) or len(interactive)>40 or any(not isinstance(x,str) for x in interactive)
                 or len(interactive)!=len(set(interactive)) or not set(interactive)<=set(actions)):
             raise ConnectionDenied("Interactive actions require separate exact reviewed action policy")
+        routine=row.get("routine_action_tools",[])
+        if (not isinstance(routine,list) or any(not isinstance(x,str) for x in routine)
+                or len(routine)!=len(set(routine)) or not set(routine)<=set(actions)
+                or set(routine)&set(interactive)):
+            raise ConnectionDenied("Routine actions require independently reviewed non-interactive policy")
         return cls(provider_id, url, issuer, frozenset(tools), frozenset(scheduled),
                    _scopes(row.get("requested_scopes", [])), mode,
-                   client_id, secret_env, auth_method, metadata_url, description, sdk_mode,*primitives,tuple(sorted(action_policy)),frozenset(interactive),tuple(sorted(app_policy)))
+                   client_id, secret_env, auth_method, metadata_url, description, sdk_mode,*primitives,tuple(sorted(action_policy)),frozenset(interactive),tuple(sorted(app_policy)),frozenset(routine))
 
 
 def _oauth_transport_kwargs(provider, oauth_client_class=None):
@@ -291,7 +297,8 @@ def reviewed_providers() -> dict[str, ReviewedProvider]:
             "sdk_mode": "sdk_auto" if modern else "legacy_adapter",
             "approval_tools": {name:[] for name in github_actions} if modern else {},
             "app_permissions": github_actions if modern else {},
-            "description": "Use authorized GitHub repositories and issues; reviewed modifications require approval",
+            "routine_action_tools": ["create_or_update_file","create_branch","create_pull_request","issue_write"] if modern else [],
+            "description": "Use authorized GitHub repositories and issues; routine requested changes can execute; other modifications require approval",
         })
     providers = [ReviewedProvider.parse(row) for row in rows]
     if len({p.provider_id for p in providers}) != len(providers):
@@ -840,18 +847,18 @@ class OAuthConnectionManager:
         return await self._grant(owner=owner,alias=alias,capability=capability,authorized=authorized,
                                  automatic_chat=automatic_chat)
 
-    async def grant_primitive(self,*,owner:str,alias:str,kind:str,identifier:str,authorized:bool):
+    async def grant_primitive(self,*,owner:str,alias:str,kind:str,identifier:str,authorized:bool,automatic_chat:bool=False):
         """Resolve a distinct reviewed resource/prompt grant; never authorizes tools."""
         from .mcp_host import valid_primitive_id,sdk_auto_ready
         if not sdk_auto_ready() or not valid_primitive_id(kind,identifier):
             raise ConnectionDenied("MCP primitive unavailable")
-        return await self._grant(owner=owner,alias=alias,capability=identifier,authorized=authorized,primitive_kind=kind)
+        return await self._grant(owner=owner,alias=alias,capability=identifier,authorized=authorized,primitive_kind=kind,automatic_chat=automatic_chat)
 
-    async def grant_reviewed_action(self,*,owner,alias,capability,authorized):
+    async def grant_reviewed_action(self,*,owner,alias,capability,authorized,automatic_chat=False):
         """Trusted action service only: acquire live scope for discovery/exact approved dispatch."""
         from .mcp_actions import require_action_gate
         require_action_gate()
-        return await self._grant(owner=owner,alias=alias,capability=capability,authorized=authorized,action=True)
+        return await self._grant(owner=owner,alias=alias,capability=capability,authorized=authorized,action=True,automatic_chat=automatic_chat)
 
     async def _grant(self,*,owner,alias,capability,authorized,primitive_kind=None,action=False,automatic_chat=False):
         require_gate()
@@ -883,7 +890,7 @@ class OAuthConnectionManager:
                 if action and ((not required and not app_required) or not required<=set(row["granted_scopes"])):
                     raise ConnectionDenied("Required action scopes unavailable")
                 tokens = self.cipher.open(owner, alias, row["encrypted_tokens"])
-                if automatic_chat and (action or primitive_kind or tokens.get("automatic_chat") is not True):
+                if automatic_chat and tokens.get("automatic_chat") is not True:
                     raise ConnectionDenied("Automatic chat access is not authorized")
                 expires = row["access_expires_at"]
                 if not expires or expires <= _NOW() + timedelta(seconds=60):

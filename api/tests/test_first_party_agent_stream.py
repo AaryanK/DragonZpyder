@@ -275,3 +275,11 @@ def test_explicit_artifact_contract_requires_verified_current_run_outputs():
     assert explicit_artifact_requirements("Explain what a PDF is") == []
     assert explicit_artifact_requirements("Do not create a PDF") == []
     assert explicit_artifact_requirements("Create a report about PDF compression") == []
+
+
+def test_remote_repository_file_is_not_a_download_obligation():
+    from agent_platform.execution_contract import explicit_artifact_requirements
+    assert explicit_artifact_requirements("Create a file called mcp-test.txt in my the repository containing hello.") == []
+    assert explicit_artifact_requirements("Create a file called mcp-test.txt in my AaryanK/zpydy-mcp-test repository containing hello.") == []
+    assert explicit_artifact_requirements("Create a downloadable file called mcp-test.txt from my repository.") == [{"filename":"mcp-test.txt"}]
+    assert explicit_artifact_requirements("Create a file called report.txt.") == [{"filename":"report.txt"}]

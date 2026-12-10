@@ -11,9 +11,10 @@ import hashlib
 import hmac
 import json
 import os
+import re
 from dataclasses import asdict
 from datetime import datetime,timedelta,timezone
-from uuid import UUID,uuid4
+from uuid import UUID,uuid4,uuid5,NAMESPACE_URL
 
 from .mcp_connections import ConnectionDenied, require_gate, reviewed_providers
 from .mcp_host import sdk_auto_ready
@@ -54,12 +55,81 @@ def policy_identity(provider,capability):
         # These are declared GitHub App permissions, not OAuth scopes. The
         # upstream API enforces the current user/installation intersection.
         policy["required_app_permissions"]=list(app_permissions)
+    if capability in provider.routine_action_tools:
+        policy["routine_eligible"]=True
     if capability in provider.interactive_action_tools:
         policy["interactive_form"]=True
     return policy
 
 
-async def resolve(manager,owner,alias,capability):
+def routine_request_matches(policy, arguments, prompt):
+    """Conservative independent foreground intent/target check.
+
+    Provider metadata declares eligibility; only supported argument contracts
+    can execute directly. Unknown or bulk operations use the existing approval.
+    Never derive the objective from model/tool output.
+    """
+    if not policy.get("routine_eligible") or policy.get("interactive_form") or type(arguments) is not dict:
+        return False
+    if not isinstance(prompt,str) or not 1<=len(prompt)<=16000:
+        return False
+    if policy.get("provider") != "github":
+        return False  # Additional providers require reviewed argument contracts.
+    tool=policy.get("tool")
+    owner,repo=arguments.get("owner"),arguments.get("repo")
+    if not all(isinstance(x,str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,100}",x) for x in (owner,repo)):
+        return False
+    # Require the exact repository in the actual user turn. No inferred target.
+    if not re.search(r"(?<![\w./-])"+re.escape(owner+"/"+repo)+r"(?![\w.-])",prompt,re.I):
+        return False
+    # Leading explicit request, not a question about a hypothetical or quoted instruction.
+    request=re.sub(r"^\s*(?:please\s+|(?:can|could|would) you\s+|i (?:want|need) you to\s+)*","",prompt,flags=re.I)
+    if re.search(r"\b(?:do not|don't|never|without changing|hypothetically|pretend|dry run)\b",request,re.I):
+        return False
+    if tool=="create_or_update_file":
+        path=arguments.get("path")
+        if not isinstance(path,str) or len(path)>300 or not path or "\\" in path:
+            return False
+        parts=path.split("/")
+        if any(not p or p.startswith(".") for p in parts):
+            return False
+        if any(re.search(r"(?:secret|credential|password|token|private.?key)",p,re.I) for p in parts):
+            return False
+        if re.search(r"(?:^|/)(?:Dockerfile|Makefile|AGENTS\.md|CODEOWNERS|package-lock\.json|requirements\.txt)(?:$|/)",path,re.I):
+            return False
+        branch=arguments.get("branch")
+        if branch is not None and (not isinstance(branch,str) or
+                (branch!="main" and not re.search(r"(?<![\w./-])"+re.escape(branch)+r"(?![\w./-])",prompt))):
+            return False
+        creating=bool(re.match(r"^(?:create|add)\b",request,re.I))
+        updating=bool(re.match(r"^(?:update|edit|modify)\b",request,re.I))
+        if (creating and arguments.get("sha")) or (updating and not arguments.get("sha")):
+            return False
+        return bool(re.match(r"^(?:create|add|write|update|edit|modify)\b",request,re.I)
+                    and re.search(r"(?<![\w./-])"+re.escape(path)+r"(?![\w./-])",prompt)
+                    and isinstance(arguments.get("content"),str))
+    if tool=="create_branch":
+        branch=arguments.get("branch")
+        return bool(re.match(r"^(?:create|add|make)\b",request,re.I)
+                    and re.search(r"\bbranch\b",request,re.I)
+                    and isinstance(branch,str) and len(branch)<=200
+                    and re.search(r"(?<![\w./-])"+re.escape(branch)+r"(?![\w./-])",prompt))
+    if tool=="create_pull_request":
+        return bool(re.match(r"^(?:create|open|submit)\b",request,re.I)
+                    and re.search(r"\b(?:pull request|PR)\b",request,re.I)
+                    and all(isinstance(arguments.get(k),str) and arguments[k] and
+                            re.search(r"(?<![\w./-])"+re.escape(arguments[k])+r"(?![\w./-])",prompt)
+                            for k in ("head","base")))
+    if tool=="issue_write":
+        return bool(arguments.get("method")=="create"
+                    and re.match(r"^(?:create|open|file|add)\b",request,re.I)
+                    and re.search(r"\bissue\b",request,re.I)
+                    and isinstance(arguments.get("title"),str) and arguments["title"]
+                    and arguments["title"] in prompt)
+    return False
+
+
+async def resolve(manager,owner,alias,capability,*,automatic_chat=False):
     require_action_gate()
     records=await manager.list_connections(owner)
     record=next((r for r in records if r["connection_id"]==alias and r["status"]=="active"),None)
@@ -67,7 +137,8 @@ async def resolve(manager,owner,alias,capability):
     if not provider:
         raise ConnectionDenied("Action account unavailable")
     policy=policy_identity(provider,capability)
-    grant=await manager.grant_reviewed_action(owner=owner,alias=alias,capability=capability,authorized=True)
+    grant=await manager.grant_reviewed_action(owner=owner,alias=alias,capability=capability,authorized=True,
+        **({"automatic_chat":True} if automatic_chat else {}))
     if grant.url!=policy["endpoint"] or grant.sdk_mode!=policy["mode"]:
         raise ConnectionDenied("Action provider changed")
     tools=await asyncio.wait_for(discover_granted_mcp_tools([grant],max_tools=1),timeout=25)
@@ -90,14 +161,16 @@ def approval_view(manager,owner,row):
             "receipt":json.loads(row["receipt"]) if isinstance(row["receipt"],str) else row["receipt"],
             "effect_verified":False,
             "interactive_form":payload["policy"].get("interactive_form") is True,
+            **({"routine_request_id":payload["routine_request_id"]} if "routine_request_id" in payload else {}),
             "question":payload["continuation"]["question"] if state=="pending" and payload.get("continuation") else None}
 
 
-async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=None):
+async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=None,automatic_chat=False,routine_request=None):
     require_action_gate()
     if type(arguments) is not dict or len(canonical(arguments))>16000:
         raise ConnectionDenied("Action arguments exceed bound")
-    record,policy,grant,tool=await resolve(manager,owner,alias,capability)
+    record,policy,grant,tool=await resolve(manager,owner,alias,capability,
+        **({"automatic_chat":True} if automatic_chat else {}))
     if policy.get("interactive_form"):
         from .mcp_interactive import enabled
         if not enabled():raise ConnectionDenied("Interactive MCP actions unavailable")
@@ -115,11 +188,21 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
     if conversation_id is not None:
         # Bound by the authenticated first-party chat caller, not model arguments.
         payload["conversation_id"]=str(UUID(str(conversation_id)))
+    if routine_request is not None and routine_request_matches(policy,arguments,routine_request[1]):
+        # Trusted request identity is never a model argument. Same exact action
+        # in the same turn reuses its existing one-shot receipt.
+        payload["routine_request_id"]=str(UUID(str(routine_request[0])))
+        payload["routine_automatic_chat"]=bool(automatic_chat)
+        aid=uuid5(NAMESPACE_URL,digest({"owner":owner,"payload":payload}))
     fingerprint=digest(payload)
     sealed=manager.cipher.seal(owner,"action:"+str(aid),payload)
     async with manager.pool.acquire() as db:
         async with db.transaction():
             await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1,0))","dz-mcp-action:"+owner)
+            if "routine_request_id" in payload:
+                existing=await db.fetchrow("SELECT * FROM dz_mcp_action_approvals WHERE owner_id=$1 AND id=$2",owner,aid)
+                if existing is not None:
+                    return approval_view(manager,owner,existing)
             count=await db.fetchval("""SELECT count(*) FROM dz_mcp_action_approvals WHERE owner_id=$1
                 AND (created_at>now()-interval '1 day')""",owner)
             pending=await db.fetchval("""SELECT count(*) FROM dz_mcp_action_approvals WHERE owner_id=$1
@@ -260,8 +343,8 @@ async def cancel(manager,owner,aid):
     return approval_view(manager,owner,row)
 
 
-async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None):
-    """Only called by a CSRF-checked interactive user endpoint, never a tool.
+async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,routine_request=None):
+    """Called by the user endpoint or trusted current-turn routine policy.
 
     Claim before dispatch; no automatic retry even on timeout or process loss.
     A completed receipt confirms an observed provider response, not a verified
@@ -277,6 +360,11 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None):
                 raise ConnectionDenied("Action approval missing, expired or already consumed")
             view=approval_view(manager,owner,row)
             payload=manager.cipher.open(owner,"action:"+str(aid),row["encrypted_payload"])
+            if routine_request is not None:
+                if (payload.get("routine_request_id")!=str(UUID(str(routine_request[0])))
+                        or not routine_request_matches(payload["policy"],payload["arguments"],routine_request[1])
+                        or answers is not None or payload.get("continuation")):
+                    raise ConnectionDenied("Routine action requires explicit user approval")
             if payload.get("continuation"):
                 from .mcp_interactive import validate_answers,enabled
                 if not enabled():raise ConnectionDenied("Interactive MCP actions unavailable")
@@ -291,7 +379,10 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None):
     try:
         async with asyncio.timeout(60):
             await authorize()
-            record,policy,grant,tool=await resolve(manager,owner,payload["connection_id"],payload["policy"]["tool"])
+            record,policy,grant,tool=await resolve(manager,owner,payload["connection_id"],payload["policy"]["tool"],
+                **({"automatic_chat":True} if routine_request is not None and payload.get("routine_automatic_chat") else {}))
+            if routine_request is not None and not routine_request_matches(policy,payload["arguments"],routine_request[1]):
+                raise ConnectionDenied("Current routine action policy denied")
             if (policy!=payload["policy"] or record["label"]!=payload["account_label"]
                     or schema_digest(input_schema(tool))!=payload["schema_sha256"]
                     or digest(str(getattr(tool,"description","")))!=payload["description_sha256"]):
