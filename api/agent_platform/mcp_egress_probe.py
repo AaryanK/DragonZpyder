@@ -89,7 +89,8 @@ def main():
         "firewall_certified": False,
         "requires_independent_policy_evidence": True,
     }, indent=2))
-    return 0 if status in ("baseline_reachable", "candidate_denials_only") else 1
+    # Candidate denials are deliberately not a successful qualification exit.
+    return 0 if status == "baseline_reachable" else 2 if status == "candidate_denials_only" else 1
 
 
 if __name__ == "__main__":
