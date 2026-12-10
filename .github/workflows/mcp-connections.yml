@@ -10,6 +10,7 @@ on:
       - "api/agent_platform/migrations/20261122_mcp_connections.sql"
       - "api/agent_platform/migrations/20261122_personal_mcp_goal_selections.sql"
       - "api/tests/test_mcp_host*.py"
+      - "api/tests/test_mcp_egress_probe.py"
       - "api/tests/test_mcp_actions.py"
       - "api/tests/test_mcp_interactive.py"
       - "api/agent_platform/migrations/20261205_mcp_action_approvals.sql"
@@ -50,7 +51,7 @@ jobs:
       - name: Offline protocol, crypto and isolation tests
         run: |
           python -m pytest -q api/tests/test_mcp_connections.py \
-            api/tests/test_mcp_schedule_selection.py \
+            api/tests/test_mcp_schedule_selection.py api/tests/test_mcp_egress_probe.py \
             api/tests/test_mcp_broker.py api/tests/test_universal_mcp_catalog.py \
             api/tests/test_mcp_host.py api/tests/test_mcp_actions.py api/tests/test_mcp_interactive.py
 
