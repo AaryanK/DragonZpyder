@@ -1,5 +1,12 @@
 # Codebase change records
 
+## 2026-12-10 — Frontend contract and GenUI correctness
+
+- `web/frontend/src/GenerativeUI.jsx`: Normalize CRLF before token validation and raise the bounded whole-response parse limit to 128 Ki characters; retain three top-level widgets, 8192-character per-widget payload, exact schemas, and static-only preview rules. Oversized responses fall back to ordinary markdown. No authority change.
+- `web/frontend/src/PersonalTemplate.jsx`: Accept canonical UUID-scoped workflow failure receipt IDs, distinguish failure display from success, retain origin conversation checks and stable deduplication.
+- `web/frontend/src/workspace-controller.js`: Align bounded stream accumulation with the 128 Ki character GenUI parser; final ledger response remains authoritative. No dispatch or permission change.
+- `web/frontend/tests/native-routing.spec.js`: Add mocked browser regressions for long CRLF responses, invalid widget rejection, long streaming preview and origin-scoped failure receipt deduplication. CI pending; no live execution or deployment.
+
 ## 2026-12-06 — Live administrator-scoped API reference
 
 - `api/api_reference.py`: Generate a read-only reference from the registered FastAPI operations, including hidden routes, with an explicit gateway inventory, scoped authentication notes and a self-contained browser viewer.
