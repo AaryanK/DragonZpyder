@@ -171,3 +171,25 @@ def test_anonymous_reviewed_grant_and_signed_operly_grant():
 ])
 def test_launcher_error_classification_never_returns_raw_output(stderr,expected):
     assert b.launcher_failure(stderr)==expected
+
+
+def test_remote_execution_uses_signed_host_and_never_falls_back(monkeypatch):
+    from agent_platform.computer import ScopedComputerTransport
+    monkeypatch.setenv("DRAGONZPYDER_MCP_NAMESPACE_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_MCP_REMOTE_RUNNER_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_NAMESPACE_HOST_ID","a"*32)
+    class Host:
+        async def mcp_operation(self, op):
+            assert op=={"op":"check"}
+            return {"ok":True,"value":{"ready":True}}
+    monkeypatch.setattr(ScopedComputerTransport,"from_backend",lambda backend:Host())
+    def fail_local(*args,**kwargs):
+        raise AssertionError("No local fallback")
+    monkeypatch.setattr(b,"_namespace_args",fail_local)
+    assert asyncio.run(b.run_operation({"op":"check"}))=={"ready":True}
+    class FailedHost:
+        async def mcp_operation(self, op):
+            raise RuntimeError("synthetic remote failure")
+    monkeypatch.setattr(ScopedComputerTransport,"from_backend",lambda backend:FailedHost())
+    with pytest.raises(b.BoundaryDenied):
+        asyncio.run(b.run_operation({"op":"check"}))
