@@ -372,7 +372,9 @@ def test_adaptive_provider_fallback_is_one_model_only_retry():
             if len(calls)==1:
                 raise OpenAITimeoutError("timeout")
             return "recovered"
-        middleware=recovery_middleware(initial_model=first,reasoning_model=alternate)
+        from agent_platform.run_telemetry import RunTelemetry
+        telemetry=RunTelemetry()
+        middleware=recovery_middleware(initial_model=first,reasoning_model=alternate,telemetry=telemetry)
         assert await middleware.awrap_model_call(Request(first),handler)=="recovered"
         assert calls==[first,alternate]
         async def fail(request):
@@ -381,6 +383,7 @@ def test_adaptive_provider_fallback_is_one_model_only_retry():
         with pytest.raises(OpenAITimeoutError):
             await middleware.awrap_model_call(Request(first),fail)
         assert calls==[first,alternate,alternate]
+        assert [(e["stage"],e["outcome"]) for e in telemetry.snapshot(status="completed")["boundary_events"]]==[("model_provider_fallback","attempted"),("model_provider_fallback","returned")]
     asyncio.run(run())
 
 
@@ -444,10 +447,15 @@ def test_computer_capacity_waits_then_allocates_once(monkeypatch):
         transport = Transport()
         run = module.ComputerRun(transport, module.ComputerRunGrant(
             ComputerScope("personal", "owner", "session-123")), admission=admission)
+        from agent_platform.run_telemetry import RunTelemetry
+        run.telemetry=RunTelemetry()
         assert await run.execute("python.exec", {}) == {"ok": True}
         assert transport.creates == 1
         assert admission.reconciliations == 1
         assert await run.close()
+        events=run.telemetry.snapshot(status="completed")["boundary_events"]
+        assert [(e["stage"],e["outcome"]) for e in events]==[("computer_admission","returned"),("computer_allocate","returned"),("computer_execute","returned"),("computer_cleanup","confirmed")]
+        assert "sandbox-test" not in str(events)
     asyncio.run(scenario())
 
 
