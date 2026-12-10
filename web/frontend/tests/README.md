@@ -49,3 +49,5 @@ Widget memory regression covers exact receipt and conversation isolation, explic
 The shared action review fixture verifies explicit inline load, rejected model-injected authority fields, dismiss/confirm, exact backend digests and rotated question answers, CSRF, unconfirmed response handling, isolation on conversation navigation and Apps cancellation. Uses synthetic approval responses, not a live external provider.
 
 A controlled ReadableStream fixture verifies incomplete/complete presentation fences, provisional labels, suppression of action/receipt widgets while streaming, reset and final authoritative receipt rendering with no unsolicited approval request. No live model/provider inference is performed.
+
+Frontend contract regressions cover long CRLF GenUI messages and long provisional streams while retaining malformed widget rejection, plus origin-scoped workflow failure receipts and duplicate suppression. These are mocked browser fixtures; live acceptance and CI pending.
