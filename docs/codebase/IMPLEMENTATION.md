@@ -611,3 +611,7 @@ Remove independent staging web and local health Hatchet registrations and cron c
 ## Canonical root tool registration (review branch)
 
 All root Deep Agents tools pass through the existing capability hub's run-local assembly function. It preserves exact bound objects and order, rejects ambiguous names before graph construction, and does not invoke tools or expand permissions. The model-facing family selector and gateway 128-schema ceiling remain separate from candidate capacity. Specialists, framework middleware, deterministic chains and provider-specific authority remain scoped. Existing approved remote provider hub contracts are unchanged. No production change; CI pending.
+
+## Canonical execution lifecycle (review branch)
+
+Interactive, signed Personal/Workspace, internal runtime and native workflow graph execution use the same single-dispatch primitive. Caller-specific timeouts, cancellation/revocation checks, streaming, parent budgets and sandbox cleanup remain separate. The Personal bridge now identifies each invocation by a server-generated message ID and requires exact persisted current-turn evidence, not a growing checkpoint or old identical prompt. No new retry or authority is introduced. Operly's production-configured main-branch adapters still use separate signed Personal and Workspace routes; retain these contracts. CI and live cutover validation pending.

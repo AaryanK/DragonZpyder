@@ -55,3 +55,15 @@ def test_paused_checkpoint_with_no_new_tool_calls_is_not_prior_success():
     result = summarize_checkpoint_evidence(state, termination_reason="inference_limit_reached")
     assert result["successful_tools"] == []
     assert result["status"] == "incomplete"
+
+def test_shared_readback_requires_exact_new_turn_even_with_repeated_prompt():
+    import asyncio
+    import pytest
+    from agent_platform.execution_contract import read_current_turn
+    class Agent:
+        async def aget_state(self, config):
+            return snap(SimpleNamespace(type="human", content="same", id="old"),
+                        message("ai", "previous answer"))
+    with pytest.raises(ValueError, match="uniquely"):
+        asyncio.run(read_current_turn(Agent(), {}, turn_id="new", prompt="same",
+                                      require_answer=False))

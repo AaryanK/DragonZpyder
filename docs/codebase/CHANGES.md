@@ -1,5 +1,20 @@
 # Codebase change records
 
+## 2026-12-09 — Share single-dispatch execution lifecycle
+
+- `api/agent_platform/execution_contract.py`: Adopt or verify shared bounded execution and exact-turn recovery while retaining caller-specific authorization and cleanup.
+- `api/agent_platform/runtime.py`: Adopt or verify shared bounded execution and exact-turn recovery while retaining caller-specific authorization and cleanup.
+- `api/agent_platform/first_party_chat.py`: Adopt or verify shared bounded execution and exact-turn recovery while retaining caller-specific authorization and cleanup.
+- `api/agent_platform/native_workflows.py`: Adopt or verify shared bounded execution and exact-turn recovery while retaining caller-specific authorization and cleanup.
+- `api/agent_platform/workspace_bridge.py`: Adopt or verify shared bounded execution and exact-turn recovery while retaining caller-specific authorization and cleanup.
+- `api/agent_platform/personal_bridge.py`: Adopt or verify shared bounded execution and exact-turn recovery while retaining caller-specific authorization and cleanup.
+- `api/tests/test_personal_quota_checkpoint.py`: Adopt or verify shared bounded execution and exact-turn recovery while retaining caller-specific authorization and cleanup.
+- `api/tests/test_agent_gateway_protocol.py`: Adopt or verify shared bounded execution and exact-turn recovery while retaining caller-specific authorization and cleanup.
+- `api/agent_platform/CODE_MAP.md`: Adopt or verify shared bounded execution and exact-turn recovery while retaining caller-specific authorization and cleanup.
+- `docs/codebase/IMPLEMENTATION.md`: Adopt or verify shared bounded execution and exact-turn recovery while retaining caller-specific authorization and cleanup.
+
+No production changes; integrated CI pending.
+
 ## 2026-12-09 — Correct Web boundary CI target
 
 - `.github/workflows/web.yml`: Verify Operly origin in canonical security module and its import by FastAPI; retain the browser inference prohibition and deleted server assertion.

@@ -435,7 +435,7 @@ class AgentRuntime:
         except Exception as exc:
             raise AgentPipelineError("construction") from exc
         from .execution_contract import (execution_limits, exact_turn_state,
-                                         RECOVERY_TIMEOUT_SECONDS)
+                                         execute_once, read_current_turn)
         limits = execution_limits(parent_job=parent_job_id is not None)
         turn_id = str(uuid4())
         langfuse_handlers = telemetry_callbacks(service_id)
@@ -451,10 +451,10 @@ class AgentRuntime:
             },
         }
         try:
-            result = await asyncio.wait_for(agent.ainvoke(
+            result = await execute_once(agent.ainvoke(
                 {"messages": [{"role": "user", "content": prompt, "id": turn_id}]},
                 config=config,
-            ), timeout=limits.deadline_seconds)
+            ), timeout_seconds=limits.deadline_seconds)
             current = exact_turn_state(result, turn_id=turn_id, prompt=prompt,
                                        require_answer=True)
         except asyncio.CancelledError:
@@ -474,11 +474,8 @@ class AgentRuntime:
             # limit. A read failure degrades evidence; it does NOT certify
             # failure as success or trigger another paid model request.
             try:
-                snapshot = await asyncio.wait_for(agent.aget_state(config),
-                                                  timeout=RECOVERY_TIMEOUT_SECONDS)
-                state = exact_turn_state(getattr(snapshot, "values", None),
-                                         turn_id=turn_id, prompt=prompt,
-                                         require_answer=False)
+                state = await read_current_turn(agent, config, turn_id=turn_id,
+                                                prompt=prompt, require_answer=False)
             except Exception:
                 state = None
             report = summarize_checkpoint_evidence(

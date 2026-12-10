@@ -1094,7 +1094,7 @@ async def execute_phase(goal_id,app_state):
     from . import artifacts
     from .runtime import model_client,summarize_agent_result
     from .runtime import build_agent
-    from .execution_contract import exact_turn_state, graph_superstep_limit
+    from .execution_contract import exact_turn_state, graph_superstep_limit, execute_once, read_current_turn
     from .personal_bridge import personal_thread
     async with _conversation_db() as db:
         key="dz-native-workflow:"+str(goal_id)
@@ -1277,8 +1277,7 @@ async def execute_phase(goal_id,app_state):
                     # Never dispatch a paid model or external tool after an
                     # uncertain in-flight step. Exact persisted answer only.
                     agent=build_agent(model,runtime._checkpointer,parent_job_id=str(goal_id))
-                    snapshot=await asyncio.wait_for(agent.aget_state(config),timeout=10)
-                    current=exact_turn_state(snapshot.values,turn_id=str(run_id),prompt=prompt,require_answer=True)
+                    current=await read_current_turn(agent,config,turn_id=str(run_id),prompt=prompt,require_answer=True)
                     if plan.allow_computer:
                         allocation=await db.fetchrow("SELECT state FROM dz_computer_allocations WHERE run_id=$1",run_id)
                         if allocation and allocation["state"]!="destroyed":
@@ -1380,19 +1379,12 @@ async def execute_phase(goal_id,app_state):
                         graph_input={"messages":[{"role":"user","content":prompt,"id":str(run_id)}]}
                         if workspace:
                             graph_input["files"]=workspace
-                        task=asyncio.create_task(agent.ainvoke(graph_input,config=config))
                         try:
-                            deadline=asyncio.get_running_loop().time()+(180 if run else 90)
-                            while not task.done():
-                                if asyncio.get_running_loop().time()>=deadline:
-                                    raise TimeoutError("Workflow phase deadline")
-                                await asyncio.wait({task},timeout=.5)
-                                if not task.done():await authorize()
-                            current=exact_turn_state(task.result(),turn_id=str(run_id),prompt=prompt,require_answer=True)
+                            result=await execute_once(agent.ainvoke(graph_input,config=config),
+                                timeout_seconds=180 if run else 90,check_authority=authorize,
+                                poll_seconds=.5,timeout_message="Workflow phase deadline")
+                            current=exact_turn_state(result,turn_id=str(run_id),prompt=prompt,require_answer=True)
                         finally:
-                            if not task.done():
-                                task.cancel()
-                                await asyncio.gather(task,return_exceptions=True)
                             if run and not await run.close():
                                 raise RuntimeError("Computer cleanup unconfirmed")
                 await authorize()

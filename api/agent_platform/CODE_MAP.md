@@ -207,3 +207,5 @@ The native text harness describes version-6 execution_records and static streami
 Shared typed inference failure classification and public execution receipt projection live in `execution_contract.py`; the Personal bridge retains compatibility exports only.
 
 The capability hub also assembles all trusted root tool families and rejects collisions before graph creation. Provider execution grants remain separate.
+
+`execution_contract.py` owns single-dispatch bounded graph execution, cancellation/authority polling and exact-turn checkpoint readback; callers retain their specific admission and resource cleanup.
