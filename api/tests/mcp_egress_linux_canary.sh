@@ -61,6 +61,7 @@ for name, host in (("private IPv4", "10.231.72.1"), ("synthetic public-like", "1
 ' "$1"
 }
 canaries baseline
+sudo ip netns exec "$ns" iptables -w -A OUTPUT -o lo -j ACCEPT
 sudo ip netns exec "$ns" iptables -w -A OUTPUT -p tcp -d 10.231.72.1 --dport 18443 -j ACCEPT
 sudo ip netns exec "$ns" iptables -w -A OUTPUT -j DROP
 sudo ip netns exec "$ns" iptables -w -P OUTPUT DROP
@@ -74,8 +75,8 @@ for command in iptables ip6tables; do
   sudo ip netns exec "$ns" "$command" -w -nvxL OUTPUT |
     awk '$3=="DROP" && $1>0 {seen=1} END {exit !seen}'
 done
-# Positive GitHub TLS/REST readback uses the ephemeral authenticated fixture below.
-# An anonymous REST 403 is not evidence of firewall failure.
+# The authenticated TLS fixture is verified below using the ephemeral
+# read-only CI token; anonymous GitHub REST rate limits are not a firewall test.
 proxy=http://10.231.72.1:18443
 # A rejected CONNECT is evidence of proxy policy, not a provider HTTP denial.
 set +e
@@ -104,3 +105,4 @@ find "$fixture_dir" -type d -exec chmod 0555 {} +
 # Token only via stdin, never a command-line argument or relay environment.
 [[ -n "${PROBE_TOKEN:-}" ]]
 printf "%s\n" "$PROBE_TOKEN" | guest env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$fixture_dir/api" /tmp/dz-mcp-ci-venv/bin/python "$fixture_dir/api/tests/mcp_egress_authenticated_ci.py"
+printf "%s\n" "$PROBE_TOKEN" | guest env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$fixture_dir/api" /tmp/dz-mcp-ci-sdk2/bin/python "$fixture_dir/api/tests/mcp_egress_authenticated_ci.py" modern
