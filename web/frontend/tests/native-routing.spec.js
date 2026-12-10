@@ -1298,11 +1298,15 @@ test("Streaming GenUI previews only complete presentation blocks and reconciles 
   const metric=page.getByRole("region",{name:"Provisional metrics",exact:true});
   await emit({type:"delta",text:"Context sentence. ".repeat(1100)+"\n\n"+preview.slice(0,-3)});
   await expect(metric).toHaveCount(0);
-  await emit({type:"delta",text:preview.slice(-3)+"\n\n"+action+"\n\n"+receipt});
+  await expect(page.getByText("Preparing visual preview…",{exact:true})).toBeVisible();
+  const excess=fence({version:2,type:"metrics",title:"Fourth preview must stay literal",items:[{label:"Count",value:"8"}]});
+  await emit({type:"delta",text:preview.slice(-3)+"\n\n"+action+"\n\n"+receipt+"\n\n"+excess});
   await expect(metric.getByText("7",{exact:true})).toBeVisible();
   await expect(page.getByText(/Provisional visual preview/)).toBeVisible();
   await expect(page.getByRole("region",{name:"Deferred approval",exact:true})).toHaveCount(0);
   await expect(page.getByRole("region",{name:"Recorded execution",exact:true})).toHaveCount(0);
+  await expect(page.getByRole("region",{name:"Fourth preview must stay literal",exact:true})).toHaveCount(0);
+  await expect(page.getByText("Interactive or recorded panel will appear with the final response.",{exact:true})).toHaveCount(2);
   expect(approvalReads).toBe(0);
   await emit({type:"reset"});
   await expect(metric).toHaveCount(0);
@@ -1358,6 +1362,9 @@ test("GenUI accepts bounded long CRLF responses without weakening fence validati
   await expect(page.getByRole("region",{name:"Long response metrics",exact:true}).getByText("42",{exact:true})).toBeVisible();
   await expect(page.getByRole("region",{name:"Unsafe generated URL",exact:true})).toHaveCount(0);
   await expect(page.getByText("End of long answer.",{exact:true})).toBeVisible();
+  const response=page.locator(".message.assistant").filter({has:page.getByRole("region",{name:"Long response metrics",exact:true})});
+  const order=await response.evaluate(el=>Array.from(el.querySelectorAll(".message-content,.v4-generated-ui")).map(node=>node.classList.contains("v4-generated-ui")?node.getAttribute("aria-label"):node.textContent.includes("Long response introduction.")?"before":node.textContent.includes("End of long answer.")?"after":"unexpected"));
+  expect(order).toEqual(["before","Long response metrics","after"]);
 });
 
 test("Workflow failure receipts appear once in their originating conversation",async({page})=>{
