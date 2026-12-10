@@ -78,12 +78,19 @@ class ComputerTransport:
             ),
             "Content-Type": "application/json",
         }
-        async with httpx.AsyncClient(
-            timeout=timeout, follow_redirects=False, trust_env=False
-        ) as http:
-            response = await http.request(
-                method, self.origin + path, headers=headers, content=raw
-            )
+        from observability import operation_span,outbound_trace_headers
+        with operation_span("computer.runner.call") as span:
+            parent=outbound_trace_headers().get("traceparent")
+            if parent:
+                headers["traceparent"]=parent
+                headers["X-DZ-Trace-Signature"]=self._signature(("dz-trace-v1\n"+nonce+"\n"+parent).encode())
+            async with httpx.AsyncClient(
+                timeout=timeout, follow_redirects=False, trust_env=False
+            ) as http:
+                response = await http.request(
+                    method, self.origin + path, headers=headers, content=raw
+                )
+            span.set_attribute("http.response.status_code",response.status_code)
         signed_body = (f"{nonce}\n{response.status_code}\n".encode() + response.content
                        if path.startswith("/v2/computer/") else response.content)
         expected = self._signature(signed_body)
