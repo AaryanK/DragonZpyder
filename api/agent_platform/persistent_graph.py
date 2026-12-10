@@ -79,8 +79,7 @@ async def _pool():
     )
 
 
-def graph_tools(*, user_id: str, session_id: str, conversation_id: str,
-                history_only: bool = False):
+def graph_tools(*, user_id: str, session_id: str, conversation_id: str):
     """User/session ownership comes ONLY from the signed internal route."""
     user_id,session_id,conversation_id = [
         _uuid(x) for x in (user_id,session_id,conversation_id)
