@@ -93,3 +93,7 @@ The separate security workflow job creates a temporary Linux network namespace, 
 ## Railway staging feasibility probe
 
 The separate existing DRAGONZPYDER AGENT STAGING project has an empty staging environment. A one-shot test image at api/tests/Dockerfile.mcp-egress-probe uses the unprivileged Bubblewrap namespace mechanism, read-only mounts and an explicitly bound Unix socket relay. It checks independent namespace identity, zero effective capabilities, controlled host loopback canaries, a public GitHub baseline and TLS through the allowed relay. No user tokens, database, production secret, public endpoint or agent API. Never restart automatically. This is a feasibility probe for the platform, not the production execution boundary; all OAuth/SDK paths and application grant integration remain separate acceptance requirements. Do not deploy without operator approval.
+
+## Shared boundary successor
+
+The earlier GitHub-only implementation is superseded by mcp_network_boundary.py, with per-operation authority derived from server-reviewed manifests or signed grants, separate official SDK v2 runtime, and common OAuth, tool, probe, primitive and approved interactive execution. The one-shot probe now tests Microsoft Learn in addition to GitHub metadata. Passing the older namespace test does not certify the new image, all SDK features or live account OAuth. Production activation remains separately gated.
