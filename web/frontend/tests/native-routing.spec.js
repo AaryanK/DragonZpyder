@@ -523,6 +523,9 @@ test("structured document edits create an immutable linked revision",async({page
   await dialog.getByRole("button",{name:"Save edited document"}).click();
   await expect(dialog.getByText(/Saved a separate copy/)).toBeVisible();
   await expect(dialog.getByText("Revision of report.docx",{exact:true})).toBeVisible();
+  const lineage=dialog.getByRole("region",{name:"Revision history"});
+  await expect(lineage.getByText("Direct revision",{exact:true})).toBeVisible();
+  await expect(lineage.getByRole("button",{name:/Open revision report-edited/})).toBeVisible();
   await expect(dialog.getByRole("link",{name:"Download report.docx",exact:true})).toHaveCount(1);
   expect(edits).toBe(1);
 });
