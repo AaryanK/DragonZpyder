@@ -102,13 +102,14 @@ class ReviewedProvider:
     prompt_names: frozenset[str] = frozenset()
     approval_tools: tuple[tuple[str,tuple[str,...]],...] = ()
     interactive_action_tools: frozenset[str] = frozenset()
+    app_permissions: tuple[tuple[str,tuple[str,...]],...] = ()
 
     @classmethod
     def parse(cls, row: dict) -> "ReviewedProvider":
         if not isinstance(row, dict) or set(row) - {
             "provider_id", "mcp_url", "issuer", "readonly_tools", "scheduled_tools", "requested_scopes",
             "registration", "client_id", "client_secret_env", "token_endpoint_auth_method", "client_id_metadata_url",
-            "description", "sdk_mode", "resource_uris", "prompt_names", "approval_tools", "interactive_action_tools",
+            "description", "sdk_mode", "resource_uris", "prompt_names", "approval_tools", "interactive_action_tools", "app_permissions",
         }:
             raise ConnectionDenied("Invalid reviewed provider manifest")
         provider_id = row["provider_id"]
@@ -174,12 +175,26 @@ class ReviewedProvider:
         actions=row.get("approval_tools",{})
         if not isinstance(actions,dict) or len(actions)>40 or (actions and (sdk_mode!=MODERN or provider_id=="operly")):
             raise ConnectionDenied("Invalid reviewed action policy")
+        app_permissions=row.get("app_permissions",{})
+        if not isinstance(app_permissions,dict) or (app_permissions and (
+                provider_id!="github" or url!="https://api.githubcopilot.com/mcp"
+                or issuer!="https://github.com/login/oauth" or mode!="pre_registered"
+                or auth_method!="client_secret_post" or not secret_env
+                or not set(app_permissions)<=set(actions))):
+            raise ConnectionDenied("Invalid provider application permissions")
+        app_policy=[]
         action_policy=[]
         for name,scopes in actions.items():
             if not isinstance(name,str) or not _TOOL.fullmatch(name) or name in tools or not isinstance(scopes,list):
                 raise ConnectionDenied("Action and read permissions must be disjoint")
             required=_scopes(scopes)
-            if not required or not set(required)<=set(_scopes(row.get("requested_scopes", []))):
+            app=app_permissions.get(name)
+            if app is not None:
+                if (required or not isinstance(app,list) or not app or len(app)>4
+                        or any(p not in {"contents:write","issues:write","pull_requests:write"} for p in app)):
+                    raise ConnectionDenied("Invalid GitHub App action permissions")
+                app_policy.append((name,tuple(sorted(set(app)))))
+            if (not required and app is None) or not set(required)<=set(_scopes(row.get("requested_scopes", []))):
                 raise ConnectionDenied("Action requires reviewed OAuth scopes")
             action_policy.append((name,tuple(sorted(required))))
         interactive=row.get("interactive_action_tools",[])
@@ -188,7 +203,7 @@ class ReviewedProvider:
             raise ConnectionDenied("Interactive actions require separate exact reviewed action policy")
         return cls(provider_id, url, issuer, frozenset(tools), frozenset(scheduled),
                    _scopes(row.get("requested_scopes", [])), mode,
-                   client_id, secret_env, auth_method, metadata_url, description, sdk_mode,*primitives,tuple(sorted(action_policy)),frozenset(interactive))
+                   client_id, secret_env, auth_method, metadata_url, description, sdk_mode,*primitives,tuple(sorted(action_policy)),frozenset(interactive),tuple(sorted(app_policy)))
 
 
 def _oauth_transport_kwargs(provider):
@@ -211,6 +226,11 @@ def reviewed_providers() -> dict[str, ReviewedProvider]:
         client_id = os.getenv("DZ_GITHUB_APP_CLIENT_ID", "")
         if not client_id or not os.getenv("DZ_GITHUB_APP_CLIENT_SECRET", ""):
             raise ConnectionDenied("GitHub App credentials unavailable")
+        from .mcp_network_boundary import enabled as namespace_enabled
+        modern = namespace_enabled() and os.getenv("DRAGONZPYDER_MCP_SDK_AUTO_ENABLED")=="1"
+        github_actions = {"create_or_update_file":["contents:write"],
+                          "push_files":["contents:write"], "create_branch":["contents:write"],
+                          "create_pull_request":["pull_requests:write"], "issue_write":["issues:write"]}
         rows.append({
             "provider_id": "github",
             "mcp_url": "https://api.githubcopilot.com/mcp",
@@ -222,8 +242,10 @@ def reviewed_providers() -> dict[str, ReviewedProvider]:
             "client_id": client_id,
             "client_secret_env": "DZ_GITHUB_APP_CLIENT_SECRET",
             "token_endpoint_auth_method": "client_secret_post",
-            "sdk_mode": "legacy_adapter",
-            "description": "Read GitHub repository files and issues using your authorized GitHub App account",
+            "sdk_mode": "sdk_auto" if modern else "legacy_adapter",
+            "approval_tools": {name:[] for name in github_actions} if modern else {},
+            "app_permissions": github_actions if modern else {},
+            "description": "Use authorized GitHub repositories and issues; reviewed modifications require approval",
         })
     providers = [ReviewedProvider.parse(row) for row in rows]
     if len({p.provider_id for p in providers}) != len(providers):
@@ -243,9 +265,7 @@ def require_gate() -> None:
         if not enabled():
             raise ConnectionDenied("Production requires the qualified MCP namespace boundary")
         if any(os.getenv(flag)=="1" for flag in (
-            "DRAGONZPYDER_MCP_EXPERIMENTAL_ENABLED", "DRAGONZPYDER_MCP_PERSONAL_PUBLIC_CATALOG_ENABLED",
-            # Public/experimental catalogs are not yet migrated to the boundary.
-            "DRAGONZPYDER_MCP_PERSONAL_PUBLIC_CATALOG_ENABLED")):
+            "DRAGONZPYDER_MCP_EXPERIMENTAL_ENABLED", "DRAGONZPYDER_MCP_PERSONAL_PUBLIC_CATALOG_ENABLED")):
             raise ConnectionDenied("Incompatible external MCP pilot flags")
 
 
@@ -644,7 +664,7 @@ class OAuthConnectionManager:
             http = self._http(provider)
             own = self.http is None
             try:
-                from .mcp_github_boundary import enabled as github_namespace_enabled
+                from .mcp_network_boundary import enabled as github_namespace_enabled
                 if provider.provider_id == "github" and github_namespace_enabled():
                     # GitHub App user token revocation uses its documented REST
                     # endpoint, not necessarily RFC 7009 metadata. Local authority
@@ -776,7 +796,8 @@ class OAuthConnectionManager:
                 if capability not in approved or ((primitive_kind or action) and provider.sdk_mode!="sdk_auto"):
                     raise ConnectionDenied("MCP capability no longer approved")
                 required=set(dict(provider.approval_tools).get(capability,())) if action else set()
-                if action and (not required or not required<=set(row["granted_scopes"])):
+                app_required=dict(provider.app_permissions).get(capability) if action else None
+                if action and ((not required and not app_required) or not required<=set(row["granted_scopes"])):
                     raise ConnectionDenied("Required action scopes unavailable")
                 tokens = self.cipher.open(owner, alias, row["encrypted_tokens"])
                 expires = row["access_expires_at"]
@@ -788,6 +809,7 @@ class OAuthConnectionManager:
             raise ConnectionDenied("Action scope revoked or reduced")
         # Import only here: no OAuth secret is serialized to a LangGraph state.
         from .mcp_broker import McpGrant
+        from .mcp_network_boundary import enabled as namespace_enabled
         return McpGrant(
             provider_id=alias, url=provider.mcp_url,
             allowed_hosts=frozenset({urlsplit(provider.mcp_url).hostname}),
@@ -795,7 +817,7 @@ class OAuthConnectionManager:
             capability_ids=frozenset({capability}) if primitive_kind is None else frozenset(),
             sdk_mode=provider.sdk_mode,primitive_kind=primitive_kind,
             primitive_id=capability if primitive_kind is not None else None,
-            isolated=__import__(__package__ + ".mcp_network_boundary",fromlist=["enabled"]).enabled(),
+            isolated=namespace_enabled(),
         )
 
 
