@@ -8,10 +8,14 @@ ns=dz-mcp-qualification
 hostif=dzmcp-host
 guestif=dzmcp-guest
 relay_pid=""
+# Stage only tracked Python source, never checkout credentials or local files.
+fixture_dir=$(mktemp -d /tmp/dz-mcp-read.XXXXXXXX)
 cleanup() {
   if [[ -n "$relay_pid" ]]; then kill "$relay_pid" 2>/dev/null || true; fi
   sudo ip netns del "$ns" 2>/dev/null || true
   sudo ip link del "$hostif" 2>/dev/null || true
+  chmod -R u+w "$fixture_dir" 2>/dev/null || true
+  rm -rf -- "$fixture_dir"
 }
 trap cleanup EXIT
 sudo ip netns add "$ns"
@@ -92,6 +96,15 @@ code=$(guest curl --silent --show-error --proxy "$proxy" --noproxy '' \
 echo "GitHub MCP anonymous HTTP status: $code"
 [[ "$code" == 401 || "$code" == 403 || "$code" == 405 ]]
 echo "ISOLATED CI NETWORK POLICY PASS; NOT STAGING OR PRODUCTION CERTIFICATION"
+# Copy only committed runtime Python sources plus the exact CI script.
+# Nobody can traverse the runner home; do not widen its permissions.
+mkdir -p "$fixture_dir/api/agent_platform" "$fixture_dir/api/tests"
+git ls-files -z -- api/agent_platform | while IFS= read -r -d '' source; do
+  case "$source" in *.py) install -D -m 0444 -- "$source" "$fixture_dir/$source";; esac
+done
+install -m 0444 api/tests/mcp_egress_authenticated_ci.py "$fixture_dir/api/tests/"
+find "$fixture_dir" -type d -exec chmod 0555 {} +
+# The copied source is read-only to the unprivileged isolated client.
 # Token only via stdin, never a command-line argument or relay environment.
 [[ -n "${PROBE_TOKEN:-}" ]]
-printf "%s\n" "$PROBE_TOKEN" | guest env PYTHONPATH="$PWD/api" /tmp/dz-mcp-ci-venv/bin/python "$PWD/api/tests/mcp_egress_authenticated_ci.py"
+printf "%s\n" "$PROBE_TOKEN" | guest env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$fixture_dir/api" /tmp/dz-mcp-ci-venv/bin/python "$fixture_dir/api/tests/mcp_egress_authenticated_ci.py"
