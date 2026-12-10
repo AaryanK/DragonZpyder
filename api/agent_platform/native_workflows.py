@@ -1298,6 +1298,8 @@ async def execute_phase(goal_id,app_state):
                     model,route,route_middleware=routed_model(phase.objective,model_factory=model_client,
                         has_tools=bool(plan.mcp_connection_ids),has_attachments=bool(attachments),
                         durable=True,parent_job_id=str(goal_id))
+                    if not recovering:
+                        run_telemetry.record_route(route)
                 elif recovering:
                     return await stop("chain_outcome_unconfirmed","uncertain")
                 if recovering:
@@ -1404,7 +1406,7 @@ async def execute_phase(goal_id,app_state):
                         agent=build_agent(model,runtime._checkpointer,parent_job_id=str(goal_id),
                             delegated_tools=delegated or None,artifact_tools=native_artifacts,
                             computer_run=run,computer_artifacts=computer_binding,
-                            routing_middleware=route_middleware)
+                            routing_middleware=route_middleware,telemetry=run_telemetry)
                         graph_input={"messages":[{"role":"user","content":prompt,"id":str(run_id)}]}
                         if workspace:
                             graph_input["files"]=workspace
