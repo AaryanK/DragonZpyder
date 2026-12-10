@@ -22,7 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from typing import Literal
 
 from identity.http_bridge import _identity_db, _issuer, _enabled as _identity_enabled
-from identity.sessions import SessionDenied, resolve_browser_session
+from identity.sessions import resolve_browser_session
 from auth.dependencies import resolve_browser_principal
 from .execution_contract import graph_superstep_limit
 from .product_appearance import AppearanceInput, get_appearance, update_appearance, appearance_tools
@@ -364,11 +364,10 @@ async def session(request: Request):
     # Authentication is independent of the agent rollout. Do not make a valid
     # identity appear invalid just because the conversation schema is gated.
     _identity_enabled()
-    try:
-        async with _identity_db() as conn:
-            await resolve_browser_session(conn, secret=request.cookies.get("__Host-dz_identity", ""))
-    except SessionDenied:
-        raise HTTPException(401, "Active DragonZpyder session required") from None
+    await resolve_browser_principal(
+        request, changing=False, db_factory=_identity_db,
+        issuer_resolver=_issuer, session_resolver=resolve_browser_session,
+    )
     capabilities = await status()
     return {"authenticated": True, "runtime": "dragonzpyder",
             "native_chat_enabled": capabilities["native_chat_enabled"],

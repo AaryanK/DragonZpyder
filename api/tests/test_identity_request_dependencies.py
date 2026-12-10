@@ -131,3 +131,11 @@ def test_service_bearer_cannot_replace_browser_cookie(session):
             request(cookie=""), changing=False, session_resolver=resolve_browser_session,
         ))
     assert denied.value.status_code == 401
+
+def test_mutation_fails_closed_without_configured_origin(session):
+    with pytest.raises(HTTPException) as denied:
+        asyncio.run(resolve_browser_principal(
+            request(origin=""), changing=True, issuer_resolver=lambda: "",
+        ))
+    assert denied.value.status_code == 403
+    assert session.calls == []

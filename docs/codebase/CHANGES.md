@@ -1,5 +1,17 @@
 # Codebase change records
 
+## 2026-12-09 — Adopt shared browser authentication across MCP and status
+
+- `api/auth/dependencies.py`: Share browser request validation or retain compatible regression/architecture documentation.
+- `api/agent_platform/mcp_connection_http.py`: Share browser request validation or retain compatible regression/architecture documentation.
+- `api/agent_platform/first_party_chat.py`: Share browser request validation or retain compatible regression/architecture documentation.
+- `api/tests/test_identity_request_dependencies.py`: Share browser request validation or retain compatible regression/architecture documentation.
+- `api/tests/test_mcp_connections.py`: Share browser request validation or retain compatible regression/architecture documentation.
+- `api/auth/README.md`: Share browser request validation or retain compatible regression/architecture documentation.
+- `docs/codebase/IMPLEMENTATION.md`: Share browser request validation or retain compatible regression/architecture documentation.
+
+No production changes; CI pending.
+
 ## 2026-12-09 — Unify shared execution evidence and recovery classification
 
 - `api/agent_platform/execution_contract.py`: Move or consume the shared execution evidence/failure policy, update regression tests or navigation; preserve surface-specific authority and recovery boundaries.
