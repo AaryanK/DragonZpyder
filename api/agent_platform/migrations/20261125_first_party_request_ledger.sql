@@ -31,3 +31,13 @@ ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS client_receive
 
 -- Optional client-reported elapsed durations only; never used for authority.
 ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS client_delivery_metrics jsonb;
+
+-- Fixed-category daily client counts, no raw analytics events.
+CREATE TABLE IF NOT EXISTS dz_client_daily_activity (
+    owner_id text NOT NULL,
+    day date NOT NULL,
+    surface text NOT NULL CHECK(surface IN ('browser','android')),
+    event text NOT NULL CHECK(event IN ('conversation_opened','client_error','request_unconfirmed','response_applied')),
+    event_count integer NOT NULL CHECK(event_count BETWEEN 1 AND 1000),
+    PRIMARY KEY(owner_id,day,surface,event)
+);
