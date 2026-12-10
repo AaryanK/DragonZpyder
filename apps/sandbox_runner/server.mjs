@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Sandbox, SandboxNotFoundError } from "railway";
 import { NamespaceComputerBackend } from "./namespace_backend.mjs";
+import { runMcpOperation } from "./mcp_runner.mjs";
 import { openCoordination, coordinationScopeHash } from "./coordination.mjs";
 import { SCOPED_TOOLS, parseCreate, parseScope, verifyScope, parseToolArguments, bootstrapFailure, confirmProviderAbsence } from "./scope.mjs";
 
@@ -535,10 +536,17 @@ const server = http.createServer(async (req, res) => {
   }
   if (!pathname.startsWith("/v2/computer/")) return sendJson(res, 404, { detail: "Not found" }, { signed: false });
   try {
-    const raw = await readBody(req);
+    const mcpRoute = pathname === "/v2/computer/mcp-operation";
+    const raw = await readBody(req, mcpRoute ? 128000 : MAX_REQUEST_BYTES);
     await authenticate(req, pathname, raw);
     res.dzNonce = String(req.headers["x-operly-nonce"]).trim();
     const payload = parseJson(raw);
+    if (mcpRoute) {
+      // Same authenticated private control plane, independent of user sessions.
+      if (req.method !== "POST" || !namespaceRuntime || !coordination || process.env.DRAGONZPYDER_MCP_EXECUTION_HOST_ENABLED !== "1")
+        return sendJson(res,503,{detail:"Restricted MCP execution host disabled"});
+      return sendJson(res,200,await runMcpOperation(payload,res));
+    }
     if (pathname === "/v2/computer/sessions" && req.method === "POST") {
       if(namespaceRuntime)return sendJson(res,201,await namespaceRuntime.create(payload));
       // Legacy VM retirement: new allocations explicitly disabled by default.
