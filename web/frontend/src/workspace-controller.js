@@ -1,6 +1,6 @@
 import {ApiError,getCookie,errorDetail,requestJson,workspaceState as state,patchWorkspace,setWorkspaceDraft,clearWorkspaceConsent} from "./runtime.jsx";
 import {clearRememberedWidgets} from "./WidgetState.jsx";
-import { createExecutionProgress, clearTranscript, setTranscriptVisibility, setTranscriptFiles, setTranscriptNotice, addTranscriptRow, appendWorkflowResults, applyMcpActionUpdates, retainTranscript, restoreTranscript, releaseTranscript } from "./PersonalTemplate.jsx";
+import { createExecutionProgress, clearTranscript, setTranscriptVisibility, setTranscriptFiles, setTranscriptNotice, addTranscriptRow, appendWorkflowResults, applyMcpActionUpdates, retainTranscript, restoreTranscript, releaseTranscript } from "./transcript-store.js";
 
 // Browser transport orchestration. React owns the workspace presentation.
 // Initialize only after the workspace has mounted, never during prerender.
@@ -110,8 +110,9 @@ function showAuth(error=""){
 }
 function hideAuth(){patchWorkspace({authError:""});}
 function setSession(session){
-  if(state.session!==session)clearRememberedWidgets();
-  patchWorkspace({session,profile:session?{displayName:session.displayName||"",avatarAvailable:session.avatarAvailable===true}:null});
+  const changed=state.session!==session;
+  if(changed)clearRememberedWidgets();
+  patchWorkspace({session,profile:session?{displayName:session.displayName||"",avatarAvailable:session.avatarAvailable===true}:null,...(changed?{selectedMcpConnections:[],mcpCatalog:null,workflowSync:null,nativeApprovalSummary:null}:{})});
   if(!session){discardAllRuns();patchWorkspace({agentFiles:[],lastRequestId:null,selectedMcpConnections:[],approvals:[],sending:false});clearCapabilityConsent();clearTrackedExecution();}
   setArchiveMode(state.archiveSelected);
 }
@@ -501,17 +502,28 @@ async function checkRequestRecovery(id){
     return error.status===404?"Request not found; no outcome confirmed.":"Status unavailable. Do not automatically resend.";
   }
 }
-let workflowWatchTimer=null;
+let workflowWatchTimer=null,workflowRefreshGeneration=0;
 async function refreshConversationWorkflowResults(session){
   const id=state.conversationId,version=state.selectionVersion;
-  if(!id||!state.firstParty||state.archiveSelected||state.sending||historyLoadingVersion===version||window.dragonzpyderMesh?.isActive())return;
+  if(!session||state.session!==session||!id||!state.firstParty||state.archiveSelected||state.sending||historyLoadingVersion===version||window.dragonzpyderMesh?.isActive())return false;
+  const generation=++workflowRefreshGeneration;
+  const current=()=>generation===workflowRefreshGeneration&&state.session===session&&state.conversationId===id&&state.selectionVersion===version&&!state.archiveSelected&&!state.sending&&historyLoadingVersion!==version&&!window.dragonzpyderMesh?.isActive();
   try{
     const saved=await api("/dz/v2/personal/conversations/"+encodeURIComponent(id)+"/workflow-results",{csrf:false});
-    if(state.session!==session||state.conversationId!==id||state.selectionVersion!==version||state.archiveSelected||state.sending||historyLoadingVersion===version||window.dragonzpyderMesh?.isActive())return;
+    if(!current())return false;
+    if(!Array.isArray(saved.workflow_results)||(saved.mcp_action_updates!==undefined&&!Array.isArray(saved.mcp_action_updates)))throw Error("Invalid workflow result response.");
     const workflowChanges=appendWorkflowResults(saved.workflow_results,id);
     const actionChanges=applyMcpActionUpdates(saved.mcp_action_updates,id);
+    patchWorkspace({workflowSync:{conversationId:id,selectionVersion:version,state:"current",checkedAt:new Date().toISOString()}});
     if(workflowChanges||actionChanges)scrollToBottom();
-  }catch{}
+    return true;
+  }catch{
+    if(current()){
+      const previous=state.workflowSync;
+      patchWorkspace({workflowSync:{conversationId:id,selectionVersion:version,state:"stale",checkedAt:previous?.conversationId===id?previous.checkedAt:null}});
+    }
+    return false;
+  }
 }
 function startWorkflowWatch(){
   if(workflowWatchTimer)clearInterval(workflowWatchTimer);
@@ -635,7 +647,7 @@ async function submitViaClientAdapter(message,requestId,{files=[],allowComputer=
   return await api("/api/personal-agent/chat",{method:"POST",body});
 }
 
-async function sendMessage(message, { companion = false, fromComposer = false, voiceTurn=null } = {}) {
+async function sendMessage(message, { companion = false, fromComposer = false } = {}) {
   if (state.archiveSelected) { showToast("Start a new chat to continue.", 4000); return; }
   const selectedFiles=state.firstParty&&fromComposer?[...state.agentFiles]:[];
   const automatic=state.nativeCapabilities.automatic_tools_enabled===true&&state.nativeCapabilities.request_ledger_enabled===true&&state.nativeCapabilities.agent_stream_enabled===true;
@@ -644,7 +656,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
   const allowDurable=Boolean(state.firstParty&&fromComposer&&state.consent.durable&&state.nativeCapabilities.durable_workflows_enabled===true&&(!automatic||state.nativeCapabilities.automatic_workflow_selection!==true));
   const clean = String(message || "").trim() || (selectedFiles.length?"Inspect the attached files.":"");
   if(!clean)return;
-  const allowNavigation=state.firstParty&&!companion&&!voiceTurn;
+  const allowNavigation=state.firstParty&&!companion;
   if(state.sending||state.runLimitReached||legacyBusy||(!allowNavigation&&liveRuns().length)||(!parallelAvailable()&&liveRuns().length)){
     if(companion)throw Error("Personal agent is busy");
     showToast("This conversation or the concurrent request limit is busy.");return;
@@ -690,12 +702,12 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
     const deliveryStart=performance.now();
     let firstDeltaMs=null;
     let preview="";
-    const result = voiceTurn ? await api("/dz/v2/personal/voice/"+encodeURIComponent(voiceTurn.sessionId)+"/turn",{method:"POST",body:{event_id:voiceTurn.eventId,transcript:clean}}) : await submitViaClientAdapter(clean, requestId,{files:selectedFiles,allowComputer,allowMedia,allowDurable,session:requestSession,conversationId:requestConversation,onEvent:event=>{
+    const result = await submitViaClientAdapter(clean, requestId,{files:selectedFiles,allowComputer,allowMedia,allowDurable,session:requestSession,conversationId:requestConversation,onEvent:event=>{
       if(state.session!==requestSession)return;
       if(event.type==="request_identity"&&event.request_id===requestId){bindRunConversation(run,event.conversation_id);return;}
       progress.event(event);
       if(event.type==="reset"){preview="";pending.update({content:""});}
-      if(event.type==="delta"&&typeof event.text==="string"){if(firstDeltaMs===null&&event.text.length)firstDeltaMs=Math.round(performance.now()-deliveryStart);preview=(preview+event.text).slice(0,16000);pending.update({content:preview});}
+      if(event.type==="delta"&&typeof event.text==="string"){if(firstDeltaMs===null&&event.text.length)firstDeltaMs=Math.round(performance.now()-deliveryStart);preview=(preview+event.text).slice(0,131072);pending.update({content:preview});}
       if(event.type==="phase"&&!preview&&typeof event.message==="string")pending.update({content:event.message.slice(0,300)});
     }});
     if(state.session!==requestSession)return;
@@ -773,29 +785,15 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
   }
 }
 window.dragonzpyderDelegatePersonalTask = (request) => sendMessage(request, { companion: true });
-window.dragonzpyderNativeVoiceStart=async(sessionId,sdp)=>{
-  if(!state.firstParty||!state.session||state.archiveSelected||state.sending||liveRuns().length||state.nativeCapabilities.voice_agent_enabled!==true)
-    throw Error("Native voice agent unavailable.");
-  return api("/dz/v2/personal/voice/start",{method:"POST",body:{
-    session_id:sessionId,sdp,agent_mode:true,
-    conversation_id:state.conversationId||null,mcp_connection_ids:[...state.selectedMcpConnections]
-  }});
-};
-window.dragonzpyderModularVoiceResult=async(data,initialId)=>{
+// Canonical voice commits its own conversation turn. Read back that turn only.
+window.dragonzpyderCanonicalVoiceResult=async(data,origin)=>{
+  if(!origin||!state.firstParty||!state.session||state.session!==origin.session||!validRequestId(data?.conversation_id))return;
   const session=state.session;
-  if(!state.firstParty||!session||!data.conversation_id)return;
+  if(origin.conversationId&&origin.conversationId!==data.conversation_id)return;
   await loadConversations();
-  if(state.session===session&&!state.sending&&!state.archiveSelected&&(state.conversationId===data.conversation_id||(!state.conversationId&&!initialId)))await openConversation(data.conversation_id);
-};
-window.dragonzpyderNativeVoiceTurn=(sessionId,eventId,transcript)=>
-  sendMessage(transcript,{companion:true,voiceTurn:{sessionId,eventId}});
-window.dragonzpyderNativeVoiceEnd=(sessionId)=>{
-  const csrf=sessionCsrf();
-  if(!csrf)return;
-  return fetch("/dz/v2/personal/voice/"+encodeURIComponent(sessionId)+"/end",{
-    method:"POST",credentials:"same-origin",keepalive:true,
-    headers:{"X-DZ-CSRF":csrf,"Content-Type":"application/json"},body:"{}"
-  }).catch(()=>{});
+  if(state.session===session&&!state.sending&&!state.archiveSelected&&(
+    state.conversationId===data.conversation_id||
+    (!origin.conversationId&&!state.conversationId&&state.selectionVersion===origin.selectionVersion)))await openConversation(data.conversation_id);
 };
 
 async function refreshApprovals() {
@@ -974,11 +972,7 @@ function syncComposerAction(){
 window.dragonzpyderComposerSync = syncComposerAction;
 // UI visibility is advisory; native API independently verifies owner, CSRF,
 // provider allowance and feature gate. Keyboard shortcuts use the same check.
-window.dragonzpyderVoiceContext = () => ({native:state.firstParty,openrouterVoice:state.nativeCapabilities.openrouter_voice_enabled===true,modularVoice:state.nativeCapabilities.modular_voice_enabled===true,agentMode:state.nativeCapabilities.voice_agent_enabled===true,conversationId:state.conversationId||null,mcpConnectionIds:[...state.selectedMcpConnections],available:Boolean(state.session)&&!state.archiveSelected&&(!state.firstParty||state.session.voiceEnabled===true)&&!state.sending&&!liveRuns().length&&!window.dragonzpyderMesh?.isBusy?.()});
-listen(window,"dragonzpyder:mcp-selection", (event) => {
-  const ids = event.detail?.ids;
-  patchWorkspace({selectedMcpConnections:Array.isArray(ids)?[...new Set(ids.filter(id=>typeof id==="string"&&/^c[a-f0-9]{30}$/.test(id)))].slice(0,10):[]});
-});
+window.dragonzpyderVoiceContext = () => ({native:state.firstParty,openrouterVoice:state.nativeCapabilities.openrouter_voice_enabled===true,session:state.session,selectionVersion:state.selectionVersion,conversationId:state.conversationId||null,mcpConnectionIds:[...state.selectedMcpConnections],available:Boolean(state.session)&&!state.archiveSelected&&(!state.firstParty||(state.session.voiceEnabled===true&&state.nativeCapabilities.openrouter_voice_enabled===true&&state.session.nativeChatEnabled!==false))&&!state.sending&&!liveRuns().length&&!window.dragonzpyderMesh?.isBusy?.()});
 
 function autoSizeInput() {
   messageInput.style.height = "auto";
@@ -1013,7 +1007,7 @@ listen(window,"online", () => {
 });
 listen(window,"offline", () => setRuntimeStatus("error", "Offline"));
 
-patchWorkspace({jumpLatest:()=>scrollToBottom(true),openConversation,removeAttachment,newChat:clearConversationSelection,returnToRunning,openRecoveredRequest,openApprovals,refreshApprovals,approve:approveAction,reject:rejectAction,logout,submitDraft,stageWidgetReply,prompt:usePrompt,stopRequest:()=>{if(state.sending)void inspectHarnessRequest(true);}});
+patchWorkspace({retryWorkflowSync:()=>void refreshConversationWorkflowResults(state.session),jumpLatest:()=>scrollToBottom(true),openConversation,removeAttachment,newChat:clearConversationSelection,returnToRunning,openRecoveredRequest,openApprovals,refreshApprovals,approve:approveAction,reject:rejectAction,logout,submitDraft,stageWidgetReply,prompt:usePrompt,stopRequest:()=>{if(state.sending)void inspectHarnessRequest(true);}});
 autoSizeInput();
 void bootstrapAuth();
 

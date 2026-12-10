@@ -1,8 +1,0 @@
-FROM python:3.12-slim
-WORKDIR /app
-COPY requirements-voice.txt .
-RUN pip install --no-cache-dir -r requirements-voice.txt
-COPY voice_worker.py .
-COPY agent_platform/voice_presentation.py agent_platform/voice_presentation.py
-RUN python voice_worker.py download-files
-CMD ["python", "voice_worker.py", "start"]

@@ -1141,9 +1141,8 @@ async def execute_phase(goal_id,app_state):
     from . import artifacts
     from .runtime import model_client,summarize_agent_result
     from .runtime import build_agent
-    from .execution_contract import exact_turn_state, graph_superstep_limit
+    from .execution_contract import exact_turn_state, graph_superstep_limit, execute_once, read_current_turn
     from .personal_bridge import personal_thread
-    from .adaptive_routing import routed_model
     async with _conversation_db() as db:
         key="dz-native-workflow:"+str(goal_id)
         if not await db.fetchval("SELECT pg_try_advisory_lock(hashtextextended($1,0))",key):
@@ -1329,19 +1328,14 @@ async def execute_phase(goal_id,app_state):
                 step.tool.startswith("computer_") for step in phase.tool_chain.steps))
             try:
                 if phase.tool_chain is None:
-                    model,route,route_middleware=routed_model(phase.objective,model_factory=model_client,
-                        has_tools=bool(plan.mcp_connection_ids),has_attachments=bool(attachments),
-                        durable=True,parent_job_id=str(goal_id),telemetry=run_telemetry)
-                    if not recovering:
-                        run_telemetry.record_route(route)
+                    model=model_client(parent_job_id=str(goal_id))
                 elif recovering:
                     return await stop("chain_outcome_unconfirmed","uncertain")
                 if recovering:
                     # Never dispatch a paid model or external tool after an
                     # uncertain in-flight step. Exact persisted answer only.
                     agent=build_agent(model,runtime._checkpointer,parent_job_id=str(goal_id))
-                    snapshot=await asyncio.wait_for(agent.aget_state(config),timeout=10)
-                    current=exact_turn_state(snapshot.values,turn_id=str(run_id),prompt=prompt,require_answer=True)
+                    current=await read_current_turn(agent,config,turn_id=str(run_id),prompt=prompt,require_answer=True)
                     if plan.allow_computer:
                         allocation=await db.fetchrow("SELECT state FROM dz_computer_allocations WHERE run_id=$1",run_id)
                         if allocation and allocation["state"]!="destroyed":
@@ -1445,24 +1439,16 @@ async def execute_phase(goal_id,app_state):
                     else:
                         agent=build_agent(model,runtime._checkpointer,parent_job_id=str(goal_id),
                             delegated_tools=delegated or None,artifact_tools=native_artifacts,
-                            computer_run=run,computer_artifacts=computer_binding,
-                            routing_middleware=route_middleware,telemetry=run_telemetry)
+                            computer_run=run,computer_artifacts=computer_binding,telemetry=run_telemetry)
                         graph_input={"messages":[{"role":"user","content":prompt,"id":str(run_id)}]}
                         if workspace:
                             graph_input["files"]=workspace
-                        task=asyncio.create_task(agent.ainvoke(graph_input,config=config))
                         try:
-                            deadline=asyncio.get_running_loop().time()+(180 if run else 90)
-                            while not task.done():
-                                if asyncio.get_running_loop().time()>=deadline:
-                                    raise TimeoutError("Workflow phase deadline")
-                                await asyncio.wait({task},timeout=.5)
-                                if not task.done():await authorize()
-                            current=exact_turn_state(task.result(),turn_id=str(run_id),prompt=prompt,require_answer=True)
+                            result=await execute_once(agent.ainvoke(graph_input,config=config),
+                                timeout_seconds=180 if run else 90,check_authority=authorize,
+                                poll_seconds=.5,timeout_message="Workflow phase deadline")
+                            current=exact_turn_state(result,turn_id=str(run_id),prompt=prompt,require_answer=True)
                         finally:
-                            if not task.done():
-                                task.cancel()
-                                await asyncio.gather(task,return_exceptions=True)
                             if run and not await run.close():
                                 raise RuntimeError("Computer cleanup unconfirmed")
                 await authorize()
@@ -1549,7 +1535,7 @@ async def execute_phase(goal_id,app_state):
                     return await stop(code,step_id=getattr(exc,"step_id",None),tool_name=getattr(exc,"tool_name",None))
                 # An explicit gateway rejection is not an ambiguous external
                 # effect. Preserve the existing checkpoint, never replay it.
-                from .personal_bridge import inference_failure_code
+                from .execution_contract import inference_failure_code
                 failure_code=inference_failure_code(exc)
                 if failure_code=="INFERENCE_LIMIT_REACHED":
                     return await stop("inference_limit_reached")

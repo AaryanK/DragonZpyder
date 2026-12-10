@@ -6,10 +6,16 @@ on:
       - "api/agent_platform/mcp_*"
       - "api/agent_platform/personal_bridge.py"
       - "api/agent_platform/personal_goal_tools.py"
-      - "api/agent_platform/personal_wake.py"
       - "api/agent_platform/migrations/20261122_mcp_connections.sql"
       - "api/agent_platform/migrations/20261122_personal_mcp_goal_selections.sql"
       - "api/tests/test_mcp_host*.py"
+      - "api/tests/test_mcp_egress_probe.py"
+      - "api/tests/test_mcp_github_boundary.py"
+      - "api/tests/mcp_github_boundary_live.py"
+      - "api/Dockerfile"
+      - "api/tests/mcp_egress_ci_fixture.py"
+      - "api/tests/mcp_egress_authenticated_ci.py"
+      - "api/tests/mcp_egress_linux_canary.sh"
       - "api/tests/test_mcp_actions.py"
       - "api/tests/test_mcp_interactive.py"
       - "api/agent_platform/migrations/20261205_mcp_action_approvals.sql"
@@ -38,19 +44,18 @@ jobs:
             "cryptography>=44,<50" "httpx>=0.27,<1" "fastapi>=0.115,<1" \
             "asyncpg>=0.30,<1" "langchain-mcp-adapters>=0.3,<0.4" \
             "jsonschema>=4.22,<5"
-      - name: Compile connection and scheduling code
+      - name: Compile connection and historical goal code
         run: |
           python -m compileall -q api/agent_platform/mcp_connections.py \
             api/agent_platform/mcp_host.py \
             api/agent_platform/mcp_connection_http.py \
             api/agent_platform/mcp_managed_catalog.py \
             api/agent_platform/personal_bridge.py \
-            api/agent_platform/personal_wake.py \
             api/agent_platform/personal_goal_tools.py
       - name: Offline protocol, crypto and isolation tests
         run: |
           python -m pytest -q api/tests/test_mcp_connections.py \
-            api/tests/test_mcp_schedule_selection.py \
+            api/tests/test_mcp_schedule_selection.py api/tests/test_mcp_egress_probe.py api/tests/test_mcp_github_boundary.py \
             api/tests/test_mcp_broker.py api/tests/test_universal_mcp_catalog.py \
             api/tests/test_mcp_host.py api/tests/test_mcp_actions.py api/tests/test_mcp_interactive.py
 
@@ -99,3 +104,21 @@ jobs:
             "jsonschema>=4.22,<5"
       - name: Real PostgreSQL OAuth connection and two-provider integration
         run: python -m pytest -q api/tests/test_mcp_connections_postgres.py api/tests/test_mcp_actions.py
+
+  isolated-linux-egress:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install pinned read-pilot dependencies without credentials
+        run: |
+          python3 -m venv /tmp/dz-mcp-ci-venv
+          /tmp/dz-mcp-ci-venv/bin/pip install "langchain-mcp-adapters==0.3.2" "mcp==1.30.0" "jsonschema>=4.22,<5" "authlib>=1.6,<2" "cryptography>=44,<50" "asyncpg>=0.30,<1" "httpx>=0.27,<1"
+      - name: Real network namespace, firewall counters and authenticated GitHub read
+        env:
+          PROBE_TOKEN: ${{ github.token }}
+        run: bash api/tests/mcp_egress_linux_canary.sh

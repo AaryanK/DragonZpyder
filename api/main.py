@@ -376,7 +376,6 @@ ADMIN_CONFIG_FLAGS = (
     "DRAGONZPYDER_MCP_USER_CONNECTIONS_PRODUCTION_APPROVED",
     "DRAGONZPYDER_MCP_PROGRAMMATIC_READS_ENABLED",
     "DRAGONZPYDER_AGENT_QUICKJS_ENABLED",
-    "DRAGONZPYDER_ADAPTIVE_ROUTING_ENABLED",
     "DRAGONZPYDER_AGENT_MEDIA_ENABLED",
     "DRAGONZPYDER_NATIVE_VOICE_ENABLED",
     "DRAGONZPYDER_NATIVE_VOICE_AGENT_ENABLED",
@@ -515,7 +514,7 @@ async def admin_platform_activity(request: Request, days: int):
         return {"model":model,**{k:report[k] for k in ("approved","reason","limit_usd","remaining_usd") if k in report}}
 
     # SQL is static and parameters are bounded by the caller. UTC bucketing.
-    requests, daily, conversations, workflows, goals, memory, identity_activity, owners, sandbox_allocations,image_admission = await asyncio.gather(
+    requests, daily, conversations, workflows, goals, legacy_graphs, memory, identity_activity, owners, sandbox_allocations,image_admission = await asyncio.gather(
         query_rows("""SELECT status, COUNT(*)::int AS count,
             COUNT(*) FILTER (WHERE cancel_requested)::int AS cancellation_requested
             FROM dz_first_party_chat_requests
@@ -536,9 +535,14 @@ async def admin_platform_activity(request: Request, days: int):
             WHERE updated_at >= now() - ($1::int * interval '1 day') OR state IN
             ('preparing','active','inflight','uncertain')
             GROUP BY state ORDER BY state""", days),
-        query_rows("""SELECT state, COUNT(*)::int AS count FROM dz_personal_mcp_goals
-            WHERE updated_at >= now() - ($1::int * interval '1 day') OR state='active'
-            GROUP BY state ORDER BY state""", days),
+        # Legacy retirement inventory is intentionally all-time, including
+        # old blocked/inflight rows. Never expose goal IDs or payloads.
+        query_rows("""SELECT state, COUNT(*)::int AS count,
+            MAX(updated_at)::text AS last_update
+            FROM dz_personal_mcp_goals GROUP BY state ORDER BY state"""),
+        query_rows("""SELECT state, COUNT(*)::int AS count,
+            MAX(updated_at)::text AS last_update
+            FROM dz_execution_graphs GROUP BY state ORDER BY state"""),
         query_rows("""SELECT COUNT(*)::int AS saved_entries,
             COUNT(DISTINCT owner_id)::int AS memory_owners,
             COUNT(*) FILTER (WHERE recall_in_chat)::int AS recall_enabled_entries
@@ -561,6 +565,7 @@ async def admin_platform_activity(request: Request, days: int):
         capabilities = None
     return {"days": days, "requests": requests, "daily": daily,
             "conversations": conversations, "workflows": workflows, "goals": goals,
+            "legacy_graphs": legacy_graphs,
             "memory": memory, "identity": identity_activity, "request_owners": owners, "capabilities": capabilities,
             "sandbox_allocations":sandbox_allocations,"image_admission":image_admission,
             "sandbox_reservation_policy":sandbox_policy_status(),
@@ -607,8 +612,7 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
     if path == "/internal/agent/v1/decisions":
         if caller_identity(request)!="agent-runtime":
             return denied(403,"Agent runtime authentication required")
-        from agent_platform.decision_routing import decision_gateway
-        return await decision_gateway(request,ledger=ledger,runtime=runtime,pacer=agent_pacer)
+        return denied(410,"Experimental decision gateway retired")
     if path.startswith("/internal/agent/v1/media/"):
         if (caller_identity(request)!="agent-runtime" or
                 os.getenv("DRAGONZPYDER_AGENT_MEDIA_ENABLED")!="1"):

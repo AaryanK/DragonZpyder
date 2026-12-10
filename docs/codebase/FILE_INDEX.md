@@ -2,6 +2,17 @@
 
 | Added path | Responsibility | Evidence |
 | --- | --- | --- |
+| [`MCP_EGRESS_QUALIFICATION.md`](../../api/agent_platform/MCP_EGRESS_QUALIFICATION.md) | External MCP network boundary design and independent staging acceptance criteria. | Design only |
+| [`mcp_network_boundary.py`](../../api/agent_platform/mcp_network_boundary.py) | Single opt-in provider-independent namespace boundary; exact OAuth and signed grants, both SDK generations. | CI/live qualification pending |
+| [`test_mcp_github_boundary.py`](../../api/tests/test_mcp_github_boundary.py) | Offline DNS, grant, transport and gate regressions. | CI pending |
+| [`mcp_github_boundary_live.py`](../../api/tests/mcp_github_boundary_live.py) | Credential-free live OAuth discovery through actual production transport. | Railway smoke pending |
+| [`mcp_egress_railway_probe.py`](../../api/tests/mcp_egress_railway_probe.py) | One-shot Railway staging namespace and Unix socket relay feasibility probe; no credentials. | Pending live test |
+| [`Dockerfile.mcp-egress-probe`](../../api/tests/Dockerfile.mcp-egress-probe) | Minimal image for disposable staging probe, not an application service. | Pending build |
+| [`mcp_egress_authenticated_ci.py`](../../api/tests/mcp_egress_authenticated_ci.py) | Real GitHub metadata and catalog read using ephemeral CI token through restricted namespace. | CI pending; not user OAuth |
+| [`mcp_egress_ci_fixture.py`](../../api/tests/mcp_egress_ci_fixture.py) | Disposable CI canaries and pinned allowlisted HTTPS relay; not production proxy. | CI pending |
+| [`mcp_egress_linux_canary.sh`](../../api/tests/mcp_egress_linux_canary.sh) | Linux namespace direct IPv4/IPv6 deny counters and public GitHub TLS checks. | CI pending |
+| [`mcp_egress_probe.py`](../../api/agent_platform/mcp_egress_probe.py) | Operator-only controlled TCP canary probe; never certifies firewall enforcement. | Offline tests |
+| [`test_mcp_egress_probe.py`](../../api/tests/test_mcp_egress_probe.py) | No-network tests for canary validation and inconclusive denial semantics. | CI pending |
 | [`docs/codebase/LATEST_FINDINGS.md`](../../docs/codebase/LATEST_FINDINGS.md) | Dated engineering findings, observed failures and next capability-layer acceptance priorities. | Assessment; not runtime verification |
 | [`schema_operator_test_manual.sql`](../../api/identity/schema_operator_test_manual.sql) | Explicit operator-only expiring Personal test identities, bounded provisioning, reserved identifiers and restrictive runtime RLS. | Reviewed |
 | [`test_identity_operator_test_postgres.py`](../../api/tests/test_identity_operator_test_postgres.py) | Disposable real PostgreSQL login/CSRF/expiry/least-privilege tests preserving imported-user activation fences. | Reviewed |
@@ -46,20 +57,15 @@ FastAPI inference/API composition, provider transport, ledgers, service images, 
 | --- | --- | --- |
 | [`Dockerfile`](../../api/Dockerfile) | Non-root Python 3.12 FastAPI service image and Uvicorn entrypoint. Install DejaVu fonts. | Reviewed |
 | [`Dockerfile.business-canary`](../../api/Dockerfile.business-canary) | Navigation hint: Dockerfile; source behavior not independently reviewed. | Indexed |
-| [`Dockerfile.personal`](../../api/Dockerfile.personal) | Navigation hint: Dockerfile; source behavior not independently reviewed. | Indexed |
 | [`Dockerfile.staging`](../../api/Dockerfile.staging) | Navigation hint: Dockerfile; source behavior not independently reviewed. Install DejaVu fonts. | Indexed |
-| [`inference.mjs`](../../api/inference.mjs) | Legacy Node private inference handler with backend bearer, model allowlist, bounded parsing and per-hour admission. | Reviewed |
 | [`admin_hatchet.py`](../../api/admin_hatchet.py) | Bounded read-only configured-tenant Hatchet worker, slot, heartbeat, queue and task metrics with safe projections and per-source cache. | Reviewed; CI pending |
 | [`admin_evidence.py`](../../api/admin_evidence.py) | Bounded read-only operational catalog, request correlation and inference/tool observation projections; no customer content. | Reviewed; CI pending |
 | [`api_reference.py`](../../api/api_reference.py) | Live administrator-scoped OpenAPI route inventory and self-contained documentation viewer. | Reviewed |
-| [`main.py`](../../api/main.py) | FastAPI gateway composition root, lifespan, caller auth, inference dispatch and bounded admin native activity aggregates. Private decision protocol with shared provider pacing. | Reviewed |
+| [`main.py`](../../api/main.py) | FastAPI gateway composition root, lifespan, caller auth, inference dispatch and bounded admin native activity aggregates. Retired decision endpoint rejects authenticated calls. | Reviewed |
 | [`observability.py`](../../api/observability.py) | Configures OpenTelemetry/Langfuse OTLP export and redacted inference spans; full encrypted payload storage is separate. | Reviewed |
-| [`package.json`](../../api/package.json) | Data/configuration fixture: package; inspect schema and consumers. | Indexed |
 | [`provider_gateway.py`](../../api/provider_gateway.py) | Scoped OpenRouter transport, operation classification, provider-key selection, metering and tracing. | Reviewed |
 | [`requirements-agent.txt`](../../api/requirements-agent.txt) | Navigation hint: requirements agent; source behavior not independently reviewed. | Indexed |
-| [`requirements-personal.txt`](../../api/requirements-personal.txt) | Navigation hint: requirements personal; source behavior not independently reviewed. | Indexed |
 | [`requirements.txt`](../../api/requirements.txt) | Navigation hint: requirements; source behavior not independently reviewed. | Indexed |
-| [`server.mjs`](../../api/server.mjs) | Legacy standalone Node HTTP API server; wraps internal inference with concurrency limits and headers. | Reviewed |
 | [`staging.css`](../../api/staging.css) | Stylesheet: staging; inspect selectors and importing page. | Indexed |
 | [`staging.js`](../../api/staging.js) | Navigation hint: staging; source behavior not independently reviewed. | Indexed |
 | [`staging_app.py`](../../api/staging_app.py) | Password-gated staging smoke lab for agent, search, memory and Hatchet diagnostics; no workspace/computer grants. | Reviewed |
@@ -93,13 +99,13 @@ Shared harness, runtime, capabilities, MCP, bridges, scheduling, budgets, memory
 | [`budget_reservations.py`](../../api/agent_platform/budget_reservations.py) | PostgreSQL AtomicBudgetStore and Decimal validation; transactional budget holds and unknown-cost reservations. | Reviewed |
 | [`business_canary.py`](../../api/agent_platform/business_canary.py) | Navigation hint: business canary; source behavior not independently reviewed. | Indexed |
 | [`business_canary_cli.py`](../../api/agent_platform/business_canary_cli.py) | Navigation hint: business canary cli; source behavior not independently reviewed. | Indexed |
-| [`capability_hub.py`](../../api/agent_platform/capability_hub.py) | Per-run tool discovery and binding; capability authority must not be cached across runs. | Reviewed |
+| [`capability_hub.py`](../../api/agent_platform/capability_hub.py) | Run-scoped provider binding and model-led schema exposure; shared gateway ceiling. | Reviewed |
 | [`computer.py`](../../api/agent_platform/computer.py) | Signed transport for existing Operly sandbox runner; not itself a bound agent tool. | Reviewed |
 | [`delegation_trace.py`](../../api/agent_platform/delegation_trace.py) | Privacy-minimal LangChain callback measuring task invocation and overlap without prompts or outputs. | Reviewed |
 | [`eval_runner.py`](../../api/agent_platform/eval_runner.py) | Navigation hint: eval runner; source behavior not independently reviewed. | Indexed |
 | [`evaluation.py`](../../api/agent_platform/evaluation.py) | Navigation hint: evaluation; source behavior not independently reviewed. Independent benchmark profile aggregation. Exclude incomplete benchmark cost evidence. | Indexed |
-| [`first_party_chat.py`](../../api/agent_platform/first_party_chat.py) | First-party Personal HTTP session, conversations, chat, streaming, request ledger, goal lookup and cancellation; resolves owner before execution and binds managed MCP tools. Recovers incomplete exact-turn evidence after classified provider failure. Verify explicit requested artifacts through owner-scoped readback. Artifact-aware routing and observed provider costs. Research evidence reconciliation. Align production supersteps. Automatic ordinary tool binding. Advisory shadow decision. Explicit tool-intent routing. Current-run quality receipt response. | Reviewed |
-| [`first_party_voice.py`](../../api/agent_platform/first_party_voice.py) | Opt-in audio-only WebRTC start/end and expired-session cleanup; durable reservations, no embedded provider key or agent tools. | Reviewed |
+| [`first_party_chat.py`](../../api/agent_platform/first_party_chat.py) | First-party Personal HTTP session, conversations, chat, streaming, request ledger, goal lookup and cancellation; resolves owner before execution and binds managed MCP tools. Recovers incomplete exact-turn evidence after classified provider failure. Verify explicit requested artifacts through owner-scoped readback. Configured model and observed provider costs. Research evidence reconciliation. Align production supersteps. Automatic ordinary tool binding. Explicit tool-intent routing. Current-run quality receipt response. | Reviewed |
+| [`first_party_voice.py`](../../api/agent_platform/first_party_voice.py) | Historical realtime end and expiry cleanup only. | Reviewed |
 | [`frontier_batch.py`](../../api/agent_platform/frontier_batch.py) | Navigation hint: frontier batch; source behavior not independently reviewed. | Indexed |
 | [`frontier_stress.py`](../../api/agent_platform/frontier_stress.py) | Navigation hint: frontier stress; source behavior not independently reviewed. | Indexed |
 | [`gateway_parent_budget.py`](../../api/agent_platform/gateway_parent_budget.py) | ParentBudgetGateway reserves a conservative ceiling before dispatch; ambiguous costs retain their hold. | Reviewed |
@@ -127,7 +133,6 @@ Shared harness, runtime, capabilities, MCP, bridges, scheduling, budgets, memory
 | [`memory.py`](../../api/agent_platform/memory.py) | PersonalMemory and Mem0 configuration for separately provisioned or explicitly approved shared pgvector; caller owns consent. | Reviewed |
 | [`model_capabilities.py`](../../api/agent_platform/model_capabilities.py) | Fixed OpenRouter catalog preflight for advertised tool support and context size; live smoke still required. | Reviewed |
 | [`monitor.py`](../../api/agent_platform/monitor.py) | Deterministic staging web monitor: normalize snapshots, compare sources, fingerprint and persist state across wakes. | Reviewed |
-| [`monitor_admin.py`](../../api/agent_platform/monitor_admin.py) | Navigation hint: monitor admin; source behavior not independently reviewed. | Indexed |
 | [`native_canary.py`](../../api/agent_platform/native_canary.py) | Finite native-only scheduled LangChain tool canary with signed Personal scope and persisted receipts. | Reviewed |
 | [`openrouter_spend_guard.py`](../../api/agent_platform/openrouter_spend_guard.py) | Strict provider cap preflight, rejecting missing, reset or excessive limits before model dispatch. | Reviewed |
 | [`operly_broker.py`](../../api/agent_platform/operly_broker.py) | Verifies Operly wrapper context and uses short-lived opaque leases for remote read-only tools. | Reviewed |
@@ -137,14 +142,13 @@ Shared harness, runtime, capabilities, MCP, bridges, scheduling, budgets, memory
 | [`ops_benchmark.py`](../../api/agent_platform/ops_benchmark.py) | Navigation hint: ops benchmark; source behavior not independently reviewed. | Indexed |
 | [`orchestration.py`](../../api/agent_platform/orchestration.py) | LangGraph StateGraph and Send fan-out for bounded independent investigation tracks and sanitized reports. | Reviewed |
 | [`paid_tool_smoke.py`](../../api/agent_platform/paid_tool_smoke.py) | Navigation hint: paid tool smoke; source behavior not independently reviewed. | Indexed |
-| [`persistent_graph.py`](../../api/agent_platform/persistent_graph.py) | Typed resumable read-only execution graph, wake authorization, deterministic composition and verification. | Reviewed |
+| [`persistent_graph.py`](../../api/agent_platform/persistent_graph.py) | Historical graph status, integrity verification and scoped cancellation only. | Reviewed |
 | [`persistent_tool_canary.py`](../../api/agent_platform/persistent_tool_canary.py) | Bounded three-wake model-selected local-tool canary; validates actual tool calls and persisted result digest. | Reviewed |
 | [`personal_bridge.py`](../../api/agent_platform/personal_bridge.py) | Private Operly signed-session Personal entry point, isolated thread key, scheduled reads and receipt reporting. Classifies typed provider timeout wrappers. Recover typed provider failure. Align production supersteps. | Reviewed |
-| [`personal_goal_tools.py`](../../api/agent_platform/personal_goal_tools.py) | Signed-user native persistent-goal tools with trusted owner/session scope; short read-only jobs. | Reviewed |
+| [`personal_goal_tools.py`](../../api/agent_platform/personal_goal_tools.py) | Historical Personal goal status and scoped cancellation only. | Reviewed |
 | [`personal_history_http.py`](../../api/agent_platform/personal_history_http.py) | Gated read-only archive conversation/message endpoints; archived content never replayed into agents. | Reviewed |
 | [`luna_benchmark.env.sh`](../../api/agent_platform/luna_benchmark.env.sh) | Explicit development-only shell profile for Luna native-harness benchmarking; no automatic activation. | Reviewed |
 | [`personal_history_import.py`](../../api/agent_platform/personal_history_import.py) | Operator-only transcript export/prepare/seal/open/import with expected counts and approved owners; archive not a checkpoint. | Reviewed |
-| [`personal_wake.py`](../../api/agent_platform/personal_wake.py) | Durable sequential Personal MCP wakes and goal controller; renews exact-capability authority per wake. | Reviewed |
 | [`progress_guard.py`](../../api/agent_platform/progress_guard.py) | Before-model middleware fingerprints current-turn tool actions and terminates repeated cycles as incomplete. Preserve complete first source receipt. Align production model ceilings. | Reviewed |
 | [`provider_pacing.py`](../../api/agent_platform/provider_pacing.py) | Gateway-local admission pacing and capped Retry-After parsing; not cross-replica accounting. | Reviewed |
 | [`router.py`](../../api/agent_platform/router.py) | Internal service-authenticated experimental /internal/agents/run route. | Reviewed |
@@ -153,7 +157,7 @@ Shared harness, runtime, capabilities, MCP, bridges, scheduling, budgets, memory
 | [`staging_smokes.py`](../../api/agent_platform/staging_smokes.py) | Navigation hint: staging smokes; source behavior not independently reviewed. | Indexed |
 | [`synthetic_business_cron.py`](../../api/agent_platform/synthetic_business_cron.py) | Navigation hint: synthetic business cron; source behavior not independently reviewed. | Indexed |
 | [`web_research.py`](../../api/agent_platform/web_research.py) | Bounded provider-specific search, query/excerpt normalization and source URL safety; external text untrusted. | Reviewed |
-| [`worker.py`](../../api/agent_platform/worker.py) | Hatchet worker startup and conditional workflow registration; registration alone does not schedule work. | Reviewed |
+| [`worker.py`](../../api/agent_platform/worker.py) | Hatchet worker startup and conditional native workflow registration; legacy Personal wake, graph and controller registrations retired in review branch. | Reviewed |
 | [`workspace_bridge.py`](../../api/agent_platform/workspace_bridge.py) | Signed Operly workspace delegation bridge; scoped MCP bearer excluded from model context. Recover exact-turn partial evidence on provider timeout. Align production supersteps. | Reviewed |
 
 ## api/agent_platform/benchmarks
@@ -272,19 +276,6 @@ First-party identity HTTP handlers, auth/session/token primitives, account migra
 | [`source_recovery_inventory_manual.sql`](../../api/identity/source_recovery_inventory_manual.sql) | SQL named for source recovery inventory manual; inspect statements, transaction requirements and target database before use. | Indexed |
 | [`tokens.py`](../../api/identity/tokens.py) | RS256 SigningIdentity, PKCE helpers and issuer/token signing primitives; private signing keys never reach agent context. | Reviewed |
 
-## api/personal_core
-
-Earlier feature-gated Personal API foundation; separate from first-party agent chat.
-
-| File | Purpose / navigation | Evidence |
-| --- | --- | --- |
-| [`CAPABILITIES.md`](../../api/personal_core/CAPABILITIES.md) | Documentation: CAPABILITIES; check date and canonical status. | Indexed |
-| [`README.md`](../../api/personal_core/README.md) | Documentation: README; check date and canonical status. | Indexed |
-| [`__init__.py`](../../api/personal_core/__init__.py) | Navigation hint:   init  ; source behavior not independently reviewed. | Indexed |
-| [`app.py`](../../api/personal_core/app.py) | Navigation hint: app; source behavior not independently reviewed. | Indexed |
-| [`budget.py`](../../api/personal_core/budget.py) | Navigation hint: budget; source behavior not independently reviewed. | Indexed |
-| [`identity.py`](../../api/personal_core/identity.py) | Navigation hint: identity; source behavior not independently reviewed. | Indexed |
-| [`models.py`](../../api/personal_core/models.py) | Navigation hint: models; source behavior not independently reviewed. | Indexed |
 
 ## api/tests
 
@@ -292,7 +283,6 @@ Backend contracts, regressions, PostgreSQL integration, and explicitly gated liv
 
 | File | Purpose / navigation | Evidence |
 | --- | --- | --- |
-| [`gateway.test.mjs`](../../api/tests/gateway.test.mjs) | Test target: gateway.test; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`acceptance_computer.py`](../../api/tests/acceptance_computer.py) | Independent isolated-computer verification fixture; preserves actual export, publication readback and cleanup checks. | Test support; CI pending |
 | [`acceptance_synthetic_business.py`](../../api/tests/acceptance_synthetic_business.py) | Synthetic business tools for offline graph acceptance; never bound in production. | Test support; CI pending |
 | [`acceptance_subjective_monitoring.py`](../../api/tests/acceptance_subjective_monitoring.py) | Evidence-bound subjective recommendation contract exercised by offline tests; not a product execution path. | Test support; CI pending |
@@ -307,14 +297,14 @@ Backend contracts, regressions, PostgreSQL integration, and explicitly gated liv
 | [`test_artifact_evidence.py`](../../api/tests/test_artifact_evidence.py) | Test target: artifact evidence; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_budget_postgres_integration.py`](../../api/tests/test_budget_postgres_integration.py) | Test target: budget postgres integration; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_budget_reservations.py`](../../api/tests/test_budget_reservations.py) | Test target: budget reservations; inspect assertions and fixtures for the exact contract. | Indexed |
-| [`test_capability_hub.py`](../../api/tests/test_capability_hub.py) | Test target: capability hub; inspect assertions and fixtures for the exact contract. | Indexed |
+| [`test_capability_hub.py`](../../api/tests/test_capability_hub.py) | Run-scoped provider binding and model-led schema exposure; shared gateway ceiling. | Reviewed |
 | [`test_fastapi_gateway.py`](../../api/tests/test_fastapi_gateway.py) | Test target: fastapi gateway; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_first_party_agent_stream.py`](../../api/tests/test_first_party_agent_stream.py) | Test target: first party agent stream; inspect assertions and fixtures for the exact contract. Covers bounded model retries and provider-timeout checkpoint recovery. Tests explicit artifact obligations. | Indexed |
 | [`test_first_party_chat.py`](../../api/tests/test_first_party_chat.py) | Test target: first party chat; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_first_party_goal_management.py`](../../api/tests/test_first_party_goal_management.py) | Test target: first party goal management; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_first_party_request_ledger.py`](../../api/tests/test_first_party_request_ledger.py) | Test target: first party request ledger; inspect assertions and fixtures for the exact contract. Automatic capability fingerprint tests. | Indexed |
 | [`test_first_party_request_ledger_postgres.py`](../../api/tests/test_first_party_request_ledger_postgres.py) | Test target: first party request ledger postgres; inspect assertions and fixtures for the exact contract. | Indexed |
-| [`test_first_party_voice.py`](../../api/tests/test_first_party_voice.py) | Test target: first party voice; inspect assertions and fixtures for the exact contract. | Indexed |
+| [`test_first_party_voice.py`](../../api/tests/test_first_party_voice.py) | Historical realtime end and expiry cleanup only. | Reviewed |
 | [`test_frontier_batch.py`](../../api/tests/test_frontier_batch.py) | Test target: frontier batch; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_frontier_live_trust_boundary.py`](../../api/tests/test_frontier_live_trust_boundary.py) | Test target: frontier live trust boundary; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_frontier_stress.py`](../../api/tests/test_frontier_stress.py) | Test target: frontier stress; inspect assertions and fixtures for the exact contract. | Indexed |
@@ -388,12 +378,9 @@ Backend contracts, regressions, PostgreSQL integration, and explicitly gated liv
 | [`test_persistent_graph_postgres.py`](../../api/tests/test_persistent_graph_postgres.py) | Test target: persistent graph postgres; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_persistent_tool_canary.py`](../../api/tests/test_persistent_tool_canary.py) | Test target: persistent tool canary; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_persistent_tool_canary_postgres.py`](../../api/tests/test_persistent_tool_canary_postgres.py) | Test target: persistent tool canary postgres; inspect assertions and fixtures for the exact contract. | Indexed |
-| [`test_personal_core.py`](../../api/tests/test_personal_core.py) | Test target: personal core; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_personal_goal_tools.py`](../../api/tests/test_personal_goal_tools.py) | Test target: personal goal tools; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_personal_mcp_bridge.py`](../../api/tests/test_personal_mcp_bridge.py) | Test target: personal mcp bridge; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_personal_mcp_checkpoint_postgres.py`](../../api/tests/test_personal_mcp_checkpoint_postgres.py) | Test target: personal mcp checkpoint postgres; inspect assertions and fixtures for the exact contract. | Indexed |
-| [`test_personal_mcp_wake.py`](../../api/tests/test_personal_mcp_wake.py) | Test target: personal mcp wake; inspect assertions and fixtures for the exact contract. | Indexed |
-| [`test_personal_mcp_wake_postgres.py`](../../api/tests/test_personal_mcp_wake_postgres.py) | Test target: personal mcp wake postgres; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_personal_quota_checkpoint.py`](../../api/tests/test_personal_quota_checkpoint.py) | Test target: personal quota checkpoint; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_progress_guard.py`](../../api/tests/test_progress_guard.py) | Test target: progress guard; inspect assertions and fixtures for the exact contract. Tests native Command callback receipts. Tests method and source evidence. Production graph overhead tests. | Indexed |
 | [`test_provider_gateway.py`](../../api/tests/test_provider_gateway.py) | Test target: provider gateway; inspect assertions and fixtures for the exact contract. | Indexed |
@@ -540,19 +527,15 @@ FastAPI web gateway, styles and compatibility JavaScript; React source in fronte
 | [`companion.js`](../../web/companion.js) | Navigation hint: companion; source behavior not independently reviewed. | Indexed |
 | [`dictation.js`](../../web/dictation.js) | Navigation hint: dictation; source behavior not independently reviewed. | Indexed |
 | [`image-progress.mjs`](../../web/image-progress.mjs) | Navigation hint: image progress; source behavior not independently reviewed. | Indexed |
-| [`internal-inference.mjs`](../../web/internal-inference.mjs) | Navigation hint: internal inference; source behavior not independently reviewed. | Indexed |
 | [`main.py`](../../web/main.py) | FastAPI compiled-page server, native API and compatibility proxy dispatch, admin protection, bounded read-only operations provider adapters and security headers. | Reviewed |
 | [`mesh-picker.js`](../../web/mesh-picker.js) | Navigation hint: mesh picker; source behavior not independently reviewed. | Indexed |
-| [`mesh-server.mjs`](../../web/mesh-server.mjs) | Navigation hint: mesh server; source behavior not independently reviewed. | Indexed |
 | [`mesh.css`](../../web/mesh.css) | Stylesheet: mesh; inspect selectors and importing page. | Indexed |
 | [`mesh.js`](../../web/mesh.js) | Navigation hint: mesh; source behavior not independently reviewed. | Indexed |
 | [`package.json`](../../web/package.json) | Data/configuration fixture: package; inspect schema and consumers. | Indexed |
 | [`privacy.html`](../../web/privacy.html) | Navigation hint: privacy; source behavior not independently reviewed. | Indexed |
-| [`realtime-server.mjs`](../../web/realtime-server.mjs) | Navigation hint: realtime server; source behavior not independently reviewed. | Indexed |
 | [`requirements.txt`](../../web/requirements.txt) | Navigation hint: requirements; source behavior not independently reviewed. | Indexed |
 | [`robots.txt`](../../web/robots.txt) | Navigation hint: robots; source behavior not independently reviewed. | Indexed |
 | [`script.js`](../../web/script.js) | Navigation hint: script; source behavior not independently reviewed. | Indexed |
-| [`server.mjs`](../../web/server.mjs) | Navigation hint: server; source behavior not independently reviewed. | Indexed |
 | [`sitemap.xml`](../../web/sitemap.xml) | Navigation hint: sitemap; source behavior not independently reviewed. | Indexed |
 | [`terms.html`](../../web/terms.html) | Navigation hint: terms; source behavior not independently reviewed. | Indexed |
 | [`ui-v1.css`](../../web/ui-v1.css) | Stylesheet: ui v1; inspect selectors and importing page. | Indexed |
@@ -618,6 +601,9 @@ React source, UI components, runtime context, markdown and voice renderer.
 | [`AccountTemplate.jsx`](../../web/frontend/src/AccountTemplate.jsx) | Navigation hint: AccountTemplate; source behavior not independently reviewed. | Indexed |
 | [`HomeTemplate.jsx`](../../web/frontend/src/HomeTemplate.jsx) | Navigation hint: HomeTemplate; source behavior not independently reviewed. | Indexed |
 | [`NativeMcpCenter.jsx`](../../web/frontend/src/NativeMcpCenter.jsx) | React first-party OAuth MCP connection UI; CSRF-protected requests and opaque selected aliases, never bearer credentials. | Reviewed |
+| [`NativeFileLibrary.jsx`](../../web/frontend/src/NativeFileLibrary.jsx) | Owner-scoped artifact previews, structured editing, immutable revision publication and linked revision navigation. | CI pending |
+| [`transcript-store.js`](../../web/frontend/src/transcript-store.js) | Framework-independent transcript, retained views, receipt validation and public execution evidence shared by controller and React. | CI pending |
+| [`NativeTriggers.jsx`](../../web/frontend/src/NativeTriggers.jsx) | Owner-scoped recurring/event records, explicit draft activation/cancellation and workflow detail links using canonical API. | CI pending |
 | [`BinaryArtifactPreview.jsx`](../../web/frontend/src/BinaryArtifactPreview.jsx) | Bounded browser-local binary artifact readback and read-only Office, PDF and ZIP views. | Reviewed source; pending integrated validation |
 | [`PersonalTemplate.jsx`](../../web/frontend/src/PersonalTemplate.jsx) | React Personal workspace and composer; hides ordinary manual tool prerequisites only on advertised automatic-tool support. | Reviewed source; pending integrated validation |
 | [`LuminousShell.jsx`](../../web/frontend/src/LuminousShell.jsx) | Independent V4 layout and welcome presentation; delegates navigation and chat actions to existing controller; no new transport or grants. | Source reviewed; browser validation pending |
@@ -661,8 +647,6 @@ Web proxy, security, mesh and compatibility backend tests.
 | File | Purpose / navigation | Evidence |
 | --- | --- | --- |
 | [`image-progress.test.mjs`](../../web/tests/image-progress.test.mjs) | Test target: image progress.test; inspect assertions and fixtures for the exact contract. | Indexed |
-| [`internal-inference.test.mjs`](../../web/tests/internal-inference.test.mjs) | Test target: internal inference.test; inspect assertions and fixtures for the exact contract. | Indexed |
-| [`mesh.test.mjs`](../../web/tests/mesh.test.mjs) | Test target: mesh.test; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_admin_protection.py`](../../web/tests/test_admin_protection.py) | Test target: admin protection; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_chat_demo.py`](../../web/tests/test_chat_demo.py) | Test target: chat demo; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_fastapi_web.py`](../../web/tests/test_fastapi_web.py) | Test target: fastapi web; inspect assertions and fixtures for the exact contract. | Indexed |
@@ -686,7 +670,6 @@ These paths are additional to the original 427 tracked files; the generated inde
 - [`api/agent_platform/migrations/README.md`](../../api/agent_platform/migrations/README.md) — Local directory guide.
 - [`api/agent_platform/reports/README.md`](../../api/agent_platform/reports/README.md) — Local directory guide.
 - [`api/identity/README.md`](../../api/identity/README.md) — Local directory guide.
-- [`api/personal_core/CODE_MAP.md`](../../api/personal_core/CODE_MAP.md) — Local directory guide.
 - [`api/tests/README.md`](../../api/tests/README.md) — Local directory guide.
 - [`docs/README.md`](../../docs/README.md) — Local directory guide.
 - [`docs/codebase/CHANGES.md`](../../docs/codebase/CHANGES.md) — Codebase navigation documentation.
@@ -835,7 +818,6 @@ These entries reconcile paths added after the documented baseline; Indexed descr
 | File | Purpose / navigation | Evidence |
 | --- | --- | --- |
 | [`.github/workflows/scoped-sandbox-runner.yml`](../../.github/workflows/scoped-sandbox-runner.yml) | Check Node runner syntax, scoped protocol and PostgreSQL coordination tests without allocating live VMs. | Reviewed source; pending integrated validation |
-| [`api/agent_platform/adaptive_routing.py`](../../api/agent_platform/adaptive_routing.py) | Conservative fast/default/reasoning selection and sticky escalation after observed failures, through the approved model gateway. One authorized transient model fallback. Sticky fallback. Approved authoring model selection. Reviewed benchmark-based candidate ranking. Conservative explicit tool use. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/artifact_formats.py`](../../api/agent_platform/artifact_formats.py) | Render bounded PDF, DOCX, XLSX and PPTX outputs from validated structured data. Embedded Unicode font, bounded local formulas and cycle checking. Excel precision and blank-cell readback. Structured reports, charts and formula-value verification. Native structural quality inspection. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/artifact_http.py`](../../api/agent_platform/artifact_http.py) | Authenticated owner-scoped upload, list, download and deletion; only committed artifacts visible. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/artifact_object_store.py`](../../api/agent_platform/artifact_object_store.py) | Private encrypted S3-compatible bytes, conditional immutable writes and bounded reads. | Reviewed source; pending integrated validation |
@@ -844,7 +826,6 @@ These entries reconcile paths added after the documented baseline; Indexed descr
 | [`api/agent_platform/computer_artifacts.py`](../../api/agent_platform/computer_artifacts.py) | Import selected authorized files and publish verified VM exports to immutable storage. Same-run rendered-image review. Format-aware file processing. Verified import reuse and source-bound page vision. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/computer_capabilities.py`](../../api/agent_platform/computer_capabilities.py) | Model-facing computer tool descriptions and declared offline template inventory; operator A/B switch; no new authority. | Source reviewed; CI/live model experiment pending |
 | [`api/agent_platform/computer_run.py`](../../api/agent_platform/computer_run.py) | Lazy scoped VM allocation, per-call authority, deadlines, serialization and cleanup receipts. Separate undispatched reservations from remote allocation; bounded pre-dispatch capacity backpressure. Select global or owner-specific stale VM reconciliation. Trusted pre-reservation and durable dispatch fence. Optional warm browser-conversation reuse preserves original lifetime and hold. | Reviewed source; pending integrated validation |
-| [`api/agent_platform/decision_routing.py`](../../api/agent_platform/decision_routing.py) | Offline calibrated decision-provider request and validation foundation; live integration absent. Shadow transport interface, labeled calibration and skill discovery. Current authoring procedure guidance. Private metered descriptor-only shadow transport using shared OpenRouter credential. Offline local decision prototype. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/execution_contract.py`](../../api/agent_platform/execution_contract.py) | Shared bounded execution and exact current-turn checkpoint identification. Explicit artifact requirements and delivery evidence. Explicit method and source evidence. Production graph overhead budget. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/media_policy.py`](../../api/agent_platform/media_policy.py) | Validate selected inline image/audio bytes and approved model/modality payloads without arbitrary remote URLs. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/media_tools.py`](../../api/agent_platform/media_tools.py) | Bind scoped media tools to capped metered provider gateway, durable attempts and verified artifact publication. | Reviewed source; pending integrated validation |
@@ -862,7 +843,7 @@ These entries reconcile paths added after the documented baseline; Indexed descr
 | [`api/agent_platform/run_telemetry.py`](../../api/agent_platform/run_telemetry.py) | Privacy-minimal bounded callback for observed model/tool counts, latency and token usage; cost remains gateway-owned. Provider/artifact termination codes and Command receipts. Count deduplicated observed sources. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/tool_outcomes.py`](../../api/agent_platform/tool_outcomes.py) | Classify observed native and external tool messages, distinguish unknown effects from successful results. Recognize failed web envelopes. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/tool_relevance.py`](../../api/agent_platform/tool_relevance.py) | Rank authorized metadata conservatively and abstain on ambiguous matching. | Reviewed source; pending integrated validation |
-| [`api/tests/test_decision_routing.py`](../../api/tests/test_decision_routing.py) | Test offline decision route validation and conservative fallback. Shadow and skill tests. Descriptor minimization, shared credential, cap and usage normalization tests. Local classifier tests. | Reviewed source; pending integrated validation |
+| [`api/tests/test_authoring_skills.py`](../../api/tests/test_authoring_skills.py) | Reviewed authoring skill and native artifact requirement regressions retained from retired routing tests. | Reviewed source; CI pending |
 | [`api/tests/test_native_harness_extensions.py`](../../api/tests/test_native_harness_extensions.py) | Exercise voice event idempotency, model escalation, media schema and generic workflow plan checks. Covers fallback, reservation cleanup, capacity waits and authority revocation. Tests global reconciliation routing. Approved builder route tests. Visual review scope tests. Benchmark approval and evidence tests. Missing cost benchmark test. Tests pre-reservation dispatch order. | Reviewed source; pending integrated validation |
 | [`api/tests/test_native_workflows_postgres.py`](../../api/tests/test_native_workflows_postgres.py) | Test workflow phase recovery and media artifact readback using real PostgreSQL and scripted providers. Tests exclusive retry leases. | Reviewed source; pending integrated validation |
 | [`api/tests/test_hatchet_cron.py`](../../api/tests/test_hatchet_cron.py) | Offline Hatchet SDK mocks, explicit cron grants, occurrence fencing and cancellation tests. | Reviewed source; pending integrated validation |
@@ -891,13 +872,10 @@ These entries reconcile paths added after the documented baseline; Indexed descr
 
 | File | Purpose | Evidence |
 | --- | --- | --- |
-| [`api/agent_platform/modular_voice.py`](../../api/agent_platform/modular_voice.py) | Room-scoped voice admission, expiry, participant token and authenticated worker turn dispatch. | Reviewed |
+| [`api/agent_platform/modular_voice.py`](../../api/agent_platform/modular_voice.py) | Historical LiveKit room end and expiry cleanup only. | Reviewed |
 | [`api/agent_platform/migrations/20261126_modular_voice.sql`](../../api/agent_platform/migrations/20261126_modular_voice.sql) | Extend native voice session ledger for modular transport, hashed room nonce and original session authority. | Reviewed |
-| [`api/requirements-voice.txt`](../../api/requirements-voice.txt) | Separate streaming speech worker dependencies, no reasoning provider. | Reviewed |
-| [`api/voice_worker.py`](../../api/voice_worker.py) | LiveKit worker with Deepgram Flux STT, Aura TTS and local VAD; confirmed turns delegated to canonical harness; no local LLM. | Reviewed |
-| [`api/Dockerfile.voice`](../../api/Dockerfile.voice) | Separate streaming audio worker image with predownloaded VAD model. | Reviewed |
 | [`web/frontend/src/modular-voice.js`](../../web/frontend/src/modular-voice.js) | Connect and publish microphone, attach remote audio, receive room-scoped result events. | Reviewed |
-| [`api/tests/test_modular_voice.py`](../../api/tests/test_modular_voice.py) | Offline config, token restriction and authorization regression tests. | Reviewed |
+| [`api/tests/test_modular_voice.py`](../../api/tests/test_modular_voice.py) | Historical LiveKit room end and expiry cleanup only. | Reviewed |
 
 ## OpenRouter-only voice additions
 
@@ -909,6 +887,7 @@ These entries reconcile paths added after the documented baseline; Indexed descr
 | [`api/tests/test_openrouter_voice.py`](../../api/tests/test_openrouter_voice.py) | Offline WAV, modality, session authority, capped key and redacted metering contracts. | Reviewed |
 | [`test-workflow-fixtures.mjs`](../../web/frontend/scripts/test-workflow-fixtures.mjs) | Unit checks for workflow fixture generation, receipt order, recovery and incomplete traces. | Reviewed |
 | [`web/frontend/scripts/test-openrouter-voice.mjs`](../../web/frontend/scripts/test-openrouter-voice.mjs) | Offline WAV encoding, silence/pause and short-noise detector checks. | Reviewed |
+| [`live-acceptance.mjs`](../../web/frontend/scripts/live-acceptance.mjs) | Explicit staging-only real Chromium login, owner isolation, computer artifact and voice provider qualification runner; requires operator test accounts and exact release attestation. | Live run pending |
 
 
 ### Admin account analytics
@@ -948,3 +927,13 @@ Expand historic and recent HTTP analytics to selected public services in both Dr
 ### Unified Personal context increment
 - [`api/agent_platform/user_context.py`](../../api/agent_platform/user_context.py) — lazy scoped facade and model-safe projections.
 - [`api/tests/test_user_context.py`](../../api/tests/test_user_context.py) — mock contract fixtures.
+
+## api/auth — browser request authentication
+
+| File | Purpose | Status |
+| --- | --- | --- |
+| [`api/auth/README.md`](../../api/auth/README.md) | Request authentication guide | CI pending |
+| [`api/auth/__init__.py`](../../api/auth/__init__.py) | Principal package export | CI pending |
+| [`api/auth/dependencies.py`](../../api/auth/dependencies.py) | Canonical cookie, Origin and CSRF resolution | CI pending |
+| [`api/auth/principal.py`](../../api/auth/principal.py) | Immutable authenticated subject | CI pending |
+| [`api/tests/test_identity_request_dependencies.py`](../../api/tests/test_identity_request_dependencies.py) | Browser principal regression tests | CI pending |

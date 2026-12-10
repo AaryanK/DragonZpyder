@@ -6,9 +6,9 @@
 - **Backend:** Python 3.12 + FastAPI + Uvicorn on Railway. `web/main.py` serves compiled pages/assets, securely proxies the existing Operly API, and handles AI Mesh and voice endpoints. `api/main.py` runs the separate inference gateway.
 - **Compatibility:** Existing account/chat/voice modules are loaded after React hydration as temporary adapters; move them incrementally to React hooks/components. Their permission and CSRF boundaries must remain server-enforced.
 - **Build:** `web/Dockerfile` builds frontend assets using Node in a multi-stage Docker build and runs the Python server in production. See `frontend/README.md`.
-- **Rollback:** Legacy Node server files are retained for operational rollback, not the active production stack.
+- **Rollback:** The legacy Node HTTP server and backend handlers are removed in this review branch. Rollback uses a known-good Git revision, not a competing server in the active source tree.
 
-> Historical implementation notes below document the original Node service and the incremental migration. Where they contradict this section, the React/FastAPI stack described here is current.
+> Historical product notes below do not override the current React/FastAPI stack.
 
 
 This directory is the source for `dragonzpyder.xyz`.
@@ -40,19 +40,8 @@ Public page: `index.html` (self-contained styles). Authenticated experience: `ap
 
 ## Deployment
 
-DragonZpyder Web is designed to run as a small Railway Node service from the `AaryanK/DragonZpyder` repository with **Root Directory** set to `web`.
+Railway runs the canonical FastAPI Web server with root directory `web` and start command `uvicorn main:app --host 0.0.0.0 --port ${PORT:-8080}`. Node is used only for frontend assets and browser-module tests. The Web server serves compiled pages, /healthz, allowlisted first-party API routes, and explicitly gated compatibility routes. Native sessions never silently fall back to Operly. Existing legacy browser accounts remain behind the current cutover gate until native account compatibility is verified. Private inference is routed to the canonical API, not implemented by Web.
 
-Railway runs `npm start`, which starts `server.mjs`. The server:
-
-- serves the public landing page and Personal AI frontend;
-- exposes `/healthz` for Railway health checks;
-- proxies same-origin `/api/*` requests to `https://operly.dragonzpyder.xyz`;
-- preserves the browser session/CSRF boundary while normalizing upstream Origin/Referer headers for Operly;
-- never ships provider/model/admin credentials or a Workspace selector to the browser.
-
-`OPERLY_ORIGIN` is an optional server-side override. The default is the existing Railway-hosted Operly service at `https://operly.dragonzpyder.xyz`.
-
-Browser → `dragonzpyder.xyz/api/*` → DragonZpyder Web on Railway → Operly Personal Runtime / Kernel on Railway.
 
 ## Migrated assets
 

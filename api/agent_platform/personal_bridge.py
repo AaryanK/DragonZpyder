@@ -14,6 +14,7 @@ import json
 import os
 import re
 from typing import Literal
+from uuid import uuid4
 
 from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
@@ -61,73 +62,8 @@ def _authorized(
             and hmac.compare_digest(proof, mcp_secret))
 
 
-def execution_receipt_report(report: dict) -> dict:
-    """Current-turn tool outcomes only; never disclose calls, arguments or data."""
-    names = [
-        name for name in report.get("successful_tools", [])
-        if isinstance(name, str) and 1 <= len(name) <= 80
-        and name.replace("_", "").replace("-", "").isalnum()
-    ][:40]
-    failures = report.get("failed_tool_count", 0)
-    if type(failures) is not int or failures < 0:
-        failures = 0
-    readbacks = report.get("artifact_readback_paths", [])
-    return {
-        "tool_names": names,
-        "failed_tool_count": min(100, failures),
-        **({"failed_tool_names": [n for n in report["failed_tool_names"] if isinstance(n,str) and 1 <= len(n) <= 80 and n.replace("_","").replace("-","").isalnum()][:40]} if report.get("failed_tool_names") else {}),
-        "artifact_readback_count": (
-            min(30, len(readbacks))
-            if isinstance(readbacks, list)
-            and "write_file" in names and "read_file" in names else 0
-        ),
-        "status": "incomplete" if report.get("status") == "incomplete" else "completed",
-        "objective_verified": False,
-    }
-
-
-def inference_failure_code(error: Exception) -> str | None:
-    """Classify only known OpenAI-compatible SDK failures; never expose text.
-
-    Do not classify MCP/tool errors as inference failures based on their HTTP
-    status alone. A nested provider APIStatusError may be wrapped by LangGraph.
-    """
-    seen: set[int] = set()
-    current: BaseException | None = error
-    for _ in range(5):
-        if current is None or id(current) in seen:
-            break
-        seen.add(id(current))
-        error_type = type(current)
-        # Recognize SDK wrappers without classifying tool errors by prose.
-        if error_type.__module__.startswith(("openai", "langchain_openai")):
-            if error_type.__name__ in ("APIConnectionError", "APITimeoutError", "OpenAITimeoutError"):
-                return "INFERENCE_PROVIDER_UNAVAILABLE"
-            status = getattr(current, "status_code", None)
-            if status == 429:
-                return "INFERENCE_LIMIT_REACHED"
-            if status in (400, 403, 413):
-                from .gateway_protocol import REQUEST_SHAPE_CODE, TOOL_COUNT_CODE
-                body = getattr(current, "body", None)
-                detail = body.get("error", body) if isinstance(body, dict) else None
-                if (isinstance(detail, dict) and detail.get("type") == "dragonzpyder_inference_error"
-                        and detail.get("code") in (REQUEST_SHAPE_CODE, TOOL_COUNT_CODE)):
-                    return "INFERENCE_REQUEST_REJECTED"
-            if status == 502:
-                # Require the typed internal gateway envelope, never prose.
-                from .gateway_protocol import OUTPUT_LIMIT_CODE, TOOL_SELECTION_CODE
-                body = getattr(current, "body", None)
-                if isinstance(body, dict):
-                    detail = body.get("error", body)
-                    if isinstance(detail, dict) and detail.get("type") == "dragonzpyder_inference_error":
-                        if detail.get("code") == OUTPUT_LIMIT_CODE:
-                            return "INFERENCE_OUTPUT_LIMIT_REACHED"
-                        if detail.get("code") == TOOL_SELECTION_CODE:
-                            return "INFERENCE_TOOL_SELECTION_REJECTED"
-            if status in (502, 503, 504):
-                return "INFERENCE_PROVIDER_UNAVAILABLE"
-        current = current.__cause__ or current.__context__
-    return None
+# Compatibility exports for existing callers; policy belongs to execution_contract.
+from .execution_contract import execution_receipt_report, inference_failure_code, execute_once, read_current_turn
 
 
 def personal_thread(user_id: str, conversation_id: str) -> str:
@@ -231,7 +167,8 @@ async def direct_graph_status(payload: OperlyPersonalRun) -> dict | None:
     try:
         available = graph_tools(user_id=payload.user_id,
                                 session_id=payload.session_id,
-                                conversation_id=payload.conversation_id)
+                                conversation_id=payload.conversation_id,
+                                history_only=True)
         status_tool = next(t for t in available if t.name == "graph_status")
         result = await asyncio.wait_for(
             status_tool.ainvoke({"goal_id": goal_id}), timeout=25,
@@ -311,9 +248,9 @@ async def operly_personal_run(
             approved_tool_names=approved,
             max_tools=20,
         ), timeout=20)
-        # Internal goal tools are native DragonZpyder capabilities, not
-        # Operly MCP permissions. The signed service payload fixes identity.
-        # Never allow model arguments to choose another user/session.
+        # Legacy workflows are in drain-only mode. New scheduling belongs to
+        # native durable workflows under their own authority and consent model.
+        # Preserve owner-scoped historical status and cancellation here.
         if (not payload.scheduled_wake and
                 os.getenv("DRAGONZPYDER_PERSONAL_GOAL_TOOLS_ENABLED") == "1"):
             from .personal_goal_tools import personal_goal_tools
@@ -322,6 +259,7 @@ async def operly_personal_run(
                 session_id=payload.session_id,
                 conversation_id=payload.conversation_id,
                 mcp_connection_ids=payload.mcp_connection_ids,
+                history_only=True,
             )]
         if (not payload.scheduled_wake and
                 os.getenv("DRAGONZPYDER_NATIVE_CANARY_ENABLED") == "1"):
@@ -337,6 +275,7 @@ async def operly_personal_run(
                 user_id=payload.user_id,
                 session_id=payload.session_id,
                 conversation_id=payload.conversation_id,
+                history_only=True,
             )]
         if payload.mcp_connection_ids:
             if os.getenv('DRAGONZPYDER_MCP_PERSONAL_PUBLIC_CATALOG_ENABLED') == '1':
@@ -373,12 +312,10 @@ async def operly_personal_run(
                 "conversation and summarize observed results only. "
                 "Tool output (truncated):\\n" + tool_data
             )[:12000]
-        from .adaptive_routing import routed_model
-        model,route,route_middleware=routed_model(payload.prompt,model_factory=model_client,has_tools=bool(tools))
+        model=model_client()
         agent = build_agent(
             model, checkpointer, delegated_tools=tools,
             product_surface="operly",
-            **({"routing_middleware":route_middleware} if route_middleware else {}),
         )
     except (ValueError, RuntimeError, asyncio.TimeoutError) as error:
         # No model query or credentials are included in HTTP error payload.
@@ -390,18 +327,14 @@ async def operly_personal_run(
         },
         "recursion_limit": graph_superstep_limit(default=48),
     }
-    # Record the prior checkpoint BEFORE invoking paid inference. Recovery may
-    # only claim a paused current request if the durable state advances.
+    # Server-generated ID prevents older identical prompts from proving this run.
+    turn_id = str(uuid4())
     try:
-        previous_checkpoint = await agent.aget_state(config)
-    except Exception:
-        previous_checkpoint = None
-    try:
-        result = await asyncio.wait_for(
+        await execute_once(
             agent.ainvoke({
-                "messages": [{"role": "user", "content": instruction}],
+                "messages": [{"role": "user", "content": instruction, "id": turn_id}],
             }, config=config),
-            timeout=90,
+            timeout_seconds=90,
         )
     except Exception as error:
         reason = controlled_termination_reason(error)
@@ -412,24 +345,13 @@ async def operly_personal_run(
             # or replay authorized MCP actions. Report a paused run ONLY when
             # its new turn was actually recorded in PostgreSQL.
             try:
-                checkpoint = await agent.aget_state(config)
-                if checkpoint_advanced_for_prompt(
-                    previous_checkpoint, checkpoint, instruction
-                ):
-                    report = summarize_checkpoint_evidence(
-                        checkpoint.values, termination_reason=recovered_reason
-                    )
-                else:
-                    raise HTTPException(503, detail={
-                        "code": failure_code,
-                        "message": "Inference stopped; current turn not checkpointed.",
-                    })
-            except HTTPException:
-                raise
+                current = await read_current_turn(agent, config, turn_id=turn_id,
+                                                  prompt=instruction, require_answer=False)
+                report = summarize_checkpoint_evidence(current, termination_reason=recovered_reason)
             except Exception:
                 raise HTTPException(503, detail={
                     "code": failure_code,
-                    "message": "Inference stopped; checkpoint unavailable.",
+                    "message": "Inference stopped; current checkpoint unavailable.",
                 }) from error
         elif not reason:
             if failure_code:
@@ -440,23 +362,19 @@ async def operly_personal_run(
             raise HTTPException(503, "Personal agent execution failed") from error
         else:
             try:
-                checkpoint = await agent.aget_state(config)
-                state = checkpoint.values
+                current = await read_current_turn(agent, config, turn_id=turn_id,
+                                                  prompt=instruction, require_answer=False)
+                report = summarize_checkpoint_evidence(current, termination_reason=reason)
             except Exception:
-                state = None
-            report = summarize_checkpoint_evidence(state, termination_reason=reason)
+                raise HTTPException(503, "Personal current checkpoint unavailable") from error
     else:
-        report = summarize_agent_result(result)
-    # Verify actual persisted LangGraph checkpoint readback before claiming
-    # that a future Hatchet wake can resume this user's conversation.
-    try:
-        readback = await agent.aget_state(config)
-        saved_messages = readback.values.get("messages", [])
-        checkpointed = isinstance(saved_messages, list) and len(saved_messages) > 0
-    except Exception:
-        checkpointed = False
-    if not checkpointed:
-        raise HTTPException(503, "Personal agent checkpoint verification failed")
+        try:
+            current = await read_current_turn(agent, config, turn_id=turn_id,
+                                              prompt=instruction, require_answer=True)
+            report = summarize_agent_result(current)
+        except Exception:
+            raise HTTPException(503, "Personal agent checkpoint verification failed") from None
+    checkpointed = True
     if direct_receipt is not None and report["status"] == "completed":
         report["successful_tools"] = [
             direct_receipt,

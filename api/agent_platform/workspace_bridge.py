@@ -17,7 +17,8 @@ from typing import Literal
 from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from .personal_bridge import _authorized, execution_receipt_report
+from .personal_bridge import _authorized
+from .execution_contract import execution_receipt_report, execute_once, exact_turn_state
 from .execution_contract import graph_superstep_limit
 
 router = APIRouter()
@@ -30,24 +31,12 @@ WORKSPACE_RECURSION_LIMIT = 128
 def workspace_turn_persisted(checkpoint, *, turn_id: str, prompt: str,
                              require_answer: bool = True) -> bool:
     """Prove this exact invocation, even on an empty or compacted thread."""
-    values = getattr(checkpoint, "values", None)
-    messages = values.get("messages") if isinstance(values, dict) else None
-    if not isinstance(messages, list):
+    try:
+        exact_turn_state(getattr(checkpoint, "values", None), turn_id=turn_id,
+                         prompt=prompt, require_answer=require_answer)
+        return True
+    except ValueError:
         return False
-    matches = [i for i, message in enumerate(messages)
-               if getattr(message, "id", None) == turn_id
-               and getattr(message, "type", None) == "human"
-               and getattr(message, "content", None) == prompt]
-    if len(matches) != 1:
-        return False
-    tail = messages[matches[0] + 1:]
-    if any(getattr(message, "type", None) == "human" for message in tail):
-        return False
-    return not require_answer or bool(
-        tail and getattr(tail[-1], "type", None) == "ai"
-        and not getattr(tail[-1], "tool_calls", None)
-        and getattr(tail[-1], "content", None)
-    )
 
 
 def workspace_trace_evidence(checkpoint, *, turn_id: str, allowed_names: set[str]) -> dict:
@@ -134,11 +123,9 @@ async def run_workspace(
             raise ValueError("Authorized Workspace capability set is empty")
         # Never mix Personal goals, Personal token tools or unscoped tools
         # into a delegated Operly business Workspace.
-        from .adaptive_routing import routed_model
-        model,route,route_middleware=routed_model(payload.prompt,model_factory=model_client,has_tools=True)
+        model=model_client()
         agent = build_agent(model, checkpointer, delegated_tools=tools,
-                                     product_surface="operly",
-                                     **({"routing_middleware":route_middleware} if route_middleware else {}))
+                                     product_surface="operly")
     except (ValueError, RuntimeError, asyncio.TimeoutError) as error:
         logger.warning("workspace_bridge_failed stage=discovery type=%s", type(error).__name__)
         raise HTTPException(503, "Workspace MCP capability discovery unavailable") from error
@@ -156,32 +143,29 @@ async def run_workspace(
                      and re.fullmatch(r"operly_[A-Za-z0-9_-]{1,79}", t.name)}
     logger.info("workspace_bridge_catalog turn=%s tools=%s", turn_id, sorted(allowed_names))
     try:
-        result = await asyncio.wait_for(agent.ainvoke({
+        result = await execute_once(agent.ainvoke({
             "messages": [{"role": "user", "content": payload.prompt, "id": turn_id}],
-        }, config=config), timeout=90)
+        }, config=config), timeout_seconds=90)
         report = summarize_agent_result(result)
     except Exception as error:
         # No automatic retries or alternate agents after an ambiguous effect.
         reason = controlled_termination_reason(error)
         if reason is None:
-            from .personal_bridge import inference_failure_code
-            reason = {"INFERENCE_PROVIDER_UNAVAILABLE":"inference_provider_unavailable",
-                      "INFERENCE_LIMIT_REACHED":"inference_limit_reached",
-                      "INFERENCE_OUTPUT_LIMIT_REACHED":"inference_output_limit_reached",
-                      "INFERENCE_TOOL_SELECTION_REJECTED":"inference_tool_selection_rejected"}.get(inference_failure_code(error))
+            from .execution_contract import inference_recovery_reason
+            reason = inference_recovery_reason(error, include_request_rejection=False)
         if isinstance(error, TimeoutError):
             reason = "execution_deadline"
         if reason is None:
             logger.warning("workspace_bridge_failed stage=execution type=%s", type(error).__name__)
             try:
-                failed_checkpoint = await agent.aget_state(config)
+                failed_checkpoint = await asyncio.wait_for(agent.aget_state(config), timeout=10)
                 logger.info("workspace_bridge_trace turn=%s evidence=%s", turn_id,
                             workspace_trace_evidence(failed_checkpoint, turn_id=turn_id, allowed_names=allowed_names))
             except Exception:
                 pass
             raise HTTPException(503, "Workspace agent failed; reconcile before retry") from error
         try:
-            checkpoint = await agent.aget_state(config)
+            checkpoint = await asyncio.wait_for(agent.aget_state(config), timeout=10)
             if not workspace_turn_persisted(checkpoint, turn_id=turn_id,
                                             prompt=payload.prompt, require_answer=False):
                 raise RuntimeError("Current workspace turn not persisted")
@@ -191,7 +175,7 @@ async def run_workspace(
             raise HTTPException(503, "Workspace stopped; current checkpoint unavailable") from error
         logger.warning("workspace_bridge_incomplete reason=%s", reason)
     try:
-        checkpoint = await agent.aget_state(config)
+        checkpoint = await asyncio.wait_for(agent.aget_state(config), timeout=10)
         checkpointed = workspace_turn_persisted(
             checkpoint, turn_id=turn_id, prompt=payload.prompt,
             require_answer=report["status"] == "completed",

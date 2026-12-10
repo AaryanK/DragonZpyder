@@ -63,3 +63,154 @@ class CapabilityHub:
     def catalog(self) -> list[dict[str, str]]:
         return [{"name": binding.name, "provider": binding.provider,
                  "risk": binding.risk} for binding in self._bindings.values()]
+
+
+# Optional first-party capabilities are registered only by the trusted caller.
+# The model may select which of those schemas it wants in its own next turn.
+_CAPABILITY_DESCRIPTIONS = {
+    "workflows": "Delayed, staged, recurring, resumable work; workflow inspection and control.",
+    "computer": "Real isolated shell, Python, files, attachment inspection and publication.",
+    "artifacts": "Native document, spreadsheet, presentation, text and file skills.",
+    "media": "Image, speech, transcription and vision operations when authorized.",
+    "external_apps": "Selected authenticated MCP/API app tools, subject to their own permissions.",
+    "memory": "Consent-scoped saved memory reads.",
+    "account": "Current personal context, conversation lookup and supported appearance settings.",
+}
+
+
+def _capability_name(item):
+    if isinstance(item,dict):
+        return (item.get("function") or {}).get("name") or item.get("name")
+    return getattr(item,"name",None)
+
+
+def collect_authorized_tools(groups):
+    """Assemble one run-local root registry from trusted provider bindings.
+
+    No provider discovery, permission decision, invocation or schema cap occurs
+    here. Preserve the exact authorized tool objects and their order. Reject
+    collisions before building a graph rather than letting one provider replace
+    another tool under the same name. The gateway ceiling applies to exposed
+    schemas, not to this candidate registry.
+    """
+    bound = {}
+    for family, items in groups.items():
+        for item in items:
+            name = _capability_name(item)
+            if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]{0,79}", name):
+                raise CapabilityHubError("Invalid root capability name")
+            if name in bound:
+                raise CapabilityHubError("Duplicate or conflicting root capability names")
+            bound[name] = item
+    return list(bound.values())
+
+
+def capability_family_catalog(groups):
+    """Project trusted, already-bound tools into their model-facing families.
+
+    This is a schema inventory, not an authorization decision. Keep the
+    provider-specific bound tools and their invocation guards unchanged.
+    """
+    return {family: sorted({_capability_name(t) for t in items if _capability_name(t)})
+            for family, items in groups.items() if items}
+
+
+def model_capability_selector(groups, *, telemetry=None):
+    """Per-run schema exposure, not a new authorization or execution layer.
+
+    The tool can select only families already constructed by the trusted API.
+    The middleware intersects the selection with the current ModelRequest,
+    so failure/revocation guards cannot be bypassed by requesting a family.
+    Core tools remain directly available. Selection is reset for each run.
+    """
+    from langchain_core.tools import tool
+    from langchain.agents.middleware import wrap_model_call
+
+    registry=capability_family_catalog(groups)
+    all_optional={name for names in registry.values() for name in names}
+    selected=set()
+    selected_names=set()
+    selection_made=False
+    from .gateway_protocol import MAX_AGENT_TOOLS, AgentProtocolError, TOOL_COUNT_CODE
+    import logging
+    logger = logging.getLogger(__name__)
+    capacity = 0  # Established by the actual model request before selection.
+
+    def observe(action, **counts):
+        if telemetry is not None:
+            telemetry.record_selection(action, available=len(all_optional), capacity=capacity, **counts)
+
+    @tool
+    async def select_capabilities(families:list[str]|None=None,tool_names:list[str]|None=None,replace:bool=False)->dict:
+        """Discover and choose optional tool schemas to expose for this run.
+        Request one or more catalog family names, exact candidate tool names,
+        or both. Omit both to list the catalog. Selection is additive unless
+        replace=true. No new permissions, connector grants, scheduling consent,
+        or spending are created. Never select a tool absent from the catalog.
+        """
+        nonlocal selection_made
+        families=families or []
+        tool_names=tool_names or []
+        if not families and not tool_names and not replace:
+            observe("catalog")
+            return {"status":"catalog","candidate_tools":registry,"optional_slots":capacity,
+                    "tool_limit":MAX_AGENT_TOOLS,"all_available":len(all_optional)<=capacity,
+                    "note":"All authorized candidates are discoverable. Selection does not grant permissions."}
+        if len(families)>len(_CAPABILITY_DESCRIPTIONS) or len(tool_names)>len(all_optional):
+            observe("selection_out_of_bounds")
+            return {"status":"failed","message":"Selection exceeds catalog bounds"}
+        missing=sorted((set(families)-set(registry)) | (set(tool_names)-all_optional))
+        if missing:
+            observe("selection_unknown")
+            return {"status":"failed","unavailable":missing,"available_families":sorted(registry)}
+        next_families = (set() if replace else selected) | set(families)
+        next_names = (set() if replace else selected_names) | set(tool_names)
+        requested = next_names | {n for f in next_families for n in registry[f]}
+        if len(requested) > capacity:
+            observe("selection_over_capacity", requested=len(requested))
+            return {"status":"failed","message":"Selection exceeds available schema slots; use replace=true and select exact tool names.",
+                    "requested_count":len(requested),"optional_slots":capacity,
+                    "tool_limit":MAX_AGENT_TOOLS,"candidate_tools":registry}
+        observe("selection_accepted", requested=len(requested))
+        selection_made=True
+        selected.clear()
+        selected.update(next_families)
+        selected_names.clear()
+        selected_names.update(next_names)
+        return {"selected_families":sorted(selected),
+                "optional_slots":capacity,"tool_limit":MAX_AGENT_TOOLS,
+                "selected_tools":sorted(requested),
+                "candidate_tools":registry,
+                "available_families":sorted(registry),
+                "note":"Only already authorized candidate tools can be exposed; live execution guards still apply."}
+
+    @wrap_model_call
+    async def expose_selected_capabilities(request,handler):
+        nonlocal capacity
+        core=[item for item in request.tools if _capability_name(item) not in all_optional]
+        if len(core) > MAX_AGENT_TOOLS:
+            observe("core_over_limit", requested=len(core))
+            logger.warning("Tool exposure rejected category=core_tool_count tool_count=%d tool_limit=%d",len(core),MAX_AGENT_TOOLS)
+            raise AgentProtocolError(400, "Core tool count exceeds gateway limit", code=TOOL_COUNT_CODE)
+        capacity = MAX_AGENT_TOOLS - len(core)
+        # Expose every authorized tool by default when the actual provider request fits.
+        # For a large catalog, retain semantic selection rather than truncating it.
+        active=(all_optional if not selection_made and len(all_optional)<=capacity else
+                selected_names | {name for family in selected for name in registry[family]})
+        tools=[item for item in request.tools
+               if _capability_name(item) not in all_optional or _capability_name(item) in active]
+        if len(tools) > MAX_AGENT_TOOLS:
+            # A later middleware/guard changed capacity. Return to discovery,
+            # never silently choose an arbitrary subset.
+            logger.warning("Tool selection reset category=tool_count tool_count=%d tool_limit=%d",len(tools),MAX_AGENT_TOOLS)
+            selected.clear()
+            selected_names.clear()
+            tools=core
+            observe("exposure_reset", requested=len(active), exposed=len(tools))
+        else:
+            observe("exposure_all" if not selection_made and len(all_optional)<=capacity else "exposure_selected",
+                    requested=len(active), exposed=len(tools))
+        return await handler(request.override(tools=tools))
+
+    catalog="; ".join(f"{family}: {_CAPABILITY_DESCRIPTIONS[family]} (tools: {', '.join(registry[family])})" for family in sorted(registry))
+    return select_capabilities,expose_selected_capabilities,catalog

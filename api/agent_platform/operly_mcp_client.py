@@ -62,7 +62,9 @@ async def load_authorized_operly_mcp_tools(*, url: str, access_token: str,
     # transport, schema adaptation, namespacing, and tool discovery.
     from .mcp_broker import McpGrant, discover_granted_mcp_tools
 
-    return await discover_granted_mcp_tools(
+    from .mcp_network_boundary import enabled as namespace_enabled, as_langchain_tool
+    isolated=namespace_enabled() and urlsplit(endpoint).scheme=="https"
+    tools = await discover_granted_mcp_tools(
         [
             McpGrant(
                 provider_id="operly",
@@ -79,6 +81,8 @@ async def load_authorized_operly_mcp_tools(*, url: str, access_token: str,
                        if service_proof is not None else {}),
                 },
                 capability_ids=approved_tool_names,
+                isolated=isolated,
             )
         ], max_tools=max_tools,
     )
+    return [as_langchain_tool(tool) for tool in tools] if isolated else tools

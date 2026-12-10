@@ -16,7 +16,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from .mcp_connections import (ConnectionDenied, NativeCallbackPending, native_mcp_enabled,
                               require_gate, reviewed_providers, callback_url)
 from identity.http_bridge import _identity_db
-from identity.sessions import SessionDenied, resolve_browser_session
+from identity.sessions import resolve_browser_session
+from auth.dependencies import resolve_browser_principal
 
 router = APIRouter(prefix="/internal/mcp", include_in_schema=False)
 
@@ -56,22 +57,14 @@ def _manager(request: Request):
 
 
 async def _session(request: Request, *, changing: bool) -> tuple[str, str]:
-    # Enforce current live identity status instead of trusting browser claims.
-    secret = request.cookies.get("__Host-dz_identity", "")
-    csrf = request.headers.get("x-dz-csrf", "")
-    if changing:
-        issuer = os.getenv("DRAGONZPYDER_IDENTITY_ISSUER", "").rstrip("/")
-        if not issuer or request.headers.get("origin") != issuer:
-            raise HTTPException(403, "Origin rejected")
-    try:
-        async with _identity_db() as db:
-            owner = await resolve_browser_session(
-                db, secret=secret, csrf=csrf if changing else None,
-                require_csrf=changing,
-            )
-        return owner, secret
-    except SessionDenied:
-        raise HTTPException(401, "Active first-party browser session required") from None
+    """Retain MCP's own gate and opaque session reference, share browser authentication."""
+    principal = await resolve_browser_principal(
+        request, changing=changing, db_factory=_identity_db,
+        issuer_resolver=lambda: os.getenv("DRAGONZPYDER_IDENTITY_ISSUER", "").rstrip("/"),
+        session_resolver=resolve_browser_session,
+        denial_detail="Active first-party browser session required",
+    )
+    return principal.subject, request.cookies.get("__Host-dz_identity", "")
 
 
 @router.get("/providers")

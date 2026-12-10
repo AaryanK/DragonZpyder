@@ -79,7 +79,7 @@ Historical operational results from November 21 and earlier remain available in 
 | [`api/agent_platform/harness.py`](api/agent_platform/harness.py) | Deep Agents supervisor, specialists, bounded tools and virtual filesystem |
 | [`api/agent_platform/operly_mcp_client.py`](api/agent_platform/operly_mcp_client.py) | Native, allowlisted outbound MCP tool loading |
 | [`api/agent_platform/personal_bridge.py`](api/agent_platform/personal_bridge.py) | Private Operly Personal delegation receiver and isolated LangGraph thread |
-| [`api/agent_platform/personal_wake.py`](api/agent_platform/personal_wake.py) | Opt-in session-renewed Hatchet wakes, durable progress and receipts |
+| [`api/agent_platform/native_workflows.py`](api/agent_platform/native_workflows.py) | Canonical native durable workflows; legacy Personal wake executor retired in review branch |
 | [`api/agent_platform/worker.py`](api/agent_platform/worker.py) | Dedicated Hatchet worker registration |
 | [`api/agent_platform/memory.py`](api/agent_platform/memory.py) | Experimental Mem0 memory integration |
 | [`identity/`](identity/) | Independent identity/OIDC migration contracts and first-party identity implementation; verify rollout |
@@ -133,7 +133,6 @@ cd api
 
 pytest -q \
   tests/test_personal_mcp_bridge.py \
-  tests/test_personal_mcp_wake.py \
   tests/test_operly_mcp_client.py \
   tests/test_harness_v2.py
 ```

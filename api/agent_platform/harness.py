@@ -120,125 +120,8 @@ def workflow_engine_guide(bound_tools):
 
 
 
-# Optional first-party capabilities are registered only by the trusted caller.
-# The model may select which of those schemas it wants in its own next turn.
-_CAPABILITY_DESCRIPTIONS = {
-    "workflows": "Delayed, staged, recurring, resumable work; workflow inspection and control.",
-    "computer": "Real isolated shell, Python, files, attachment inspection and publication.",
-    "artifacts": "Native document, spreadsheet, presentation, text and file skills.",
-    "media": "Image, speech, transcription and vision operations when authorized.",
-    "external_apps": "Selected authenticated MCP/API app tools, subject to their own permissions.",
-    "memory": "Consent-scoped saved memory reads.",
-    "account": "Current personal context, conversation lookup and supported appearance settings.",
-}
-
-
-def _capability_name(item):
-    if isinstance(item,dict):
-        return (item.get("function") or {}).get("name") or item.get("name")
-    return getattr(item,"name",None)
-
-
-def model_capability_selector(groups, *, telemetry=None):
-    """Per-run schema exposure, not a new authorization or execution layer.
-
-    The tool can select only families already constructed by the trusted API.
-    The middleware intersects the selection with the current ModelRequest,
-    so failure/revocation guards cannot be bypassed by requesting a family.
-    Core tools remain directly available. Selection is reset for each run.
-    """
-    from langchain_core.tools import tool
-    from langchain.agents.middleware import wrap_model_call
-
-    registry={family:sorted({_capability_name(t) for t in items if _capability_name(t)})
-              for family,items in groups.items() if items}
-    all_optional={name for names in registry.values() for name in names}
-    selected=set()
-    selected_names=set()
-    selection_made=False
-    from .gateway_protocol import MAX_AGENT_TOOLS, AgentProtocolError, TOOL_COUNT_CODE
-    import logging
-    logger = logging.getLogger(__name__)
-    capacity = 0  # Established by the actual model request before selection.
-
-    def observe(action, **counts):
-        if telemetry is not None:
-            telemetry.record_selection(action, available=len(all_optional), capacity=capacity, **counts)
-
-    @tool
-    async def select_capabilities(families:list[str]|None=None,tool_names:list[str]|None=None,replace:bool=False)->dict:
-        """Discover and choose optional tool schemas to expose for this run.
-        Request one or more catalog family names, exact candidate tool names,
-        or both. Omit both to list the catalog. Selection is additive unless
-        replace=true. No new permissions, connector grants, scheduling consent,
-        or spending are created. Never select a tool absent from the catalog.
-        """
-        nonlocal selection_made
-        families=families or []
-        tool_names=tool_names or []
-        if not families and not tool_names and not replace:
-            observe("catalog")
-            return {"status":"catalog","candidate_tools":registry,"optional_slots":capacity,
-                    "tool_limit":MAX_AGENT_TOOLS,"all_available":len(all_optional)<=capacity,
-                    "note":"All authorized candidates are discoverable. Selection does not grant permissions."}
-        if len(families)>len(_CAPABILITY_DESCRIPTIONS) or len(tool_names)>len(all_optional):
-            observe("selection_out_of_bounds")
-            return {"status":"failed","message":"Selection exceeds catalog bounds"}
-        missing=sorted((set(families)-set(registry)) | (set(tool_names)-all_optional))
-        if missing:
-            observe("selection_unknown")
-            return {"status":"failed","unavailable":missing,"available_families":sorted(registry)}
-        next_families = (set() if replace else selected) | set(families)
-        next_names = (set() if replace else selected_names) | set(tool_names)
-        requested = next_names | {n for f in next_families for n in registry[f]}
-        if len(requested) > capacity:
-            observe("selection_over_capacity", requested=len(requested))
-            return {"status":"failed","message":"Selection exceeds available schema slots; use replace=true and select exact tool names.",
-                    "requested_count":len(requested),"optional_slots":capacity,
-                    "tool_limit":MAX_AGENT_TOOLS,"candidate_tools":registry}
-        observe("selection_accepted", requested=len(requested))
-        selection_made=True
-        selected.clear()
-        selected.update(next_families)
-        selected_names.clear()
-        selected_names.update(next_names)
-        return {"selected_families":sorted(selected),
-                "optional_slots":capacity,"tool_limit":MAX_AGENT_TOOLS,
-                "selected_tools":sorted(requested),
-                "candidate_tools":registry,
-                "available_families":sorted(registry),
-                "note":"Only already authorized candidate tools can be exposed; live execution guards still apply."}
-
-    @wrap_model_call
-    async def expose_selected_capabilities(request,handler):
-        nonlocal capacity
-        core=[item for item in request.tools if _capability_name(item) not in all_optional]
-        if len(core) > MAX_AGENT_TOOLS:
-            observe("core_over_limit", requested=len(core))
-            logger.warning("Tool exposure rejected category=core_tool_count tool_count=%d tool_limit=%d",len(core),MAX_AGENT_TOOLS)
-            raise AgentProtocolError(400, "Core tool count exceeds gateway limit", code=TOOL_COUNT_CODE)
-        capacity = MAX_AGENT_TOOLS - len(core)
-        # Expose every authorized tool by default when the actual provider request fits.
-        # For a large catalog, retain semantic selection rather than truncating it.
-        active=(all_optional if not selection_made and len(all_optional)<=capacity else
-                selected_names | {name for family in selected for name in registry[family]})
-        tools=[item for item in request.tools
-               if _capability_name(item) not in all_optional or _capability_name(item) in active]
-        if len(tools) > MAX_AGENT_TOOLS:
-            # A later middleware/guard changed capacity. Return to discovery,
-            # never silently choose an arbitrary subset.
-            logger.warning("Tool selection reset category=tool_count tool_count=%d tool_limit=%d",len(tools),MAX_AGENT_TOOLS)
-            selected.clear()
-            selected_names.clear()
-            tools=core
-            observe("exposure_reset", requested=len(active), exposed=len(tools))
-        else:
-            observe("exposure_all" if not selection_made and len(all_optional)<=capacity else "exposure_selected",
-                    requested=len(active), exposed=len(tools))
-        return await handler(request.override(tools=tools))
-
-    catalog="; ".join(f"{family}: {_CAPABILITY_DESCRIPTIONS[family]} (tools: {', '.join(registry[family])})" for family in sorted(registry))
-    return select_capabilities,expose_selected_capabilities,catalog
+# Compatibility import: existing callers and tests use this name.
+from .capability_hub import model_capability_selector, collect_authorized_tools
 
 
 def current_research_context() -> str:
@@ -400,7 +283,7 @@ def bounded_inference_recovery(telemetry=None):
     Rate limits, budget denials, cancellations and unrelated errors are not retried.
     """
     from langchain.agents.middleware import wrap_model_call
-    from .personal_bridge import inference_failure_code
+    from .execution_contract import inference_failure_code
 
     retried = False
 
@@ -428,7 +311,7 @@ def bounded_inference_recovery(telemetry=None):
     return retry_provider_failure
 
 
-def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthetic_tools=None, delegated_tools=None, computer_run=None, computer_artifacts=None, artifact_tools=None, media_run=None, workflow_tools=None, memory_tools=None, product_tools=None, routing_middleware=None, product_surface="dragonzpyder", interaction_modality="text", telemetry=None):
+def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthetic_tools=None, delegated_tools=None, computer_run=None, computer_artifacts=None, artifact_tools=None, media_run=None, workflow_tools=None, memory_tools=None, product_tools=None, product_surface="dragonzpyder", interaction_modality="text", telemetry=None):
     """Compose real LangChain primitives without making a provider request."""
     virtual_state = StateBackend()
     # Explicit staging/test injection only. Never enable synthetic business tools
@@ -615,7 +498,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         prompt += "\nUse computer_inspect_attachment for bounded format-aware reading of selected PDFs, Office documents, images, ZIP inventories and Parquet schemas. Follow source locations and pagination; distinguish extraction from visual review and do not infer unread pages or cells. When specialized extraction is needed, use computer_import_attachment and the reviewed format guidance to process the actual input in the isolated VM. Use computer_publish_file for completed downloadable outputs. Inspect and verify output content before publishing."
     artifact_tools = list(artifact_tools or [])
     if artifact_tools:
-        from .decision_routing import authoring_skill_tool
+        from .file_skills import authoring_skill_tool
         artifact_tools.append(authoring_skill_tool())
         from .file_skills import file_skill_tool
         artifact_tools.append(file_skill_tool())
@@ -905,9 +788,24 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
                    "Do not call select_capabilities for a simple response or a direct tool already visible. "
                    "The current candidate catalog is: "+(catalog or "none")+
                    ". Selection reveals schemas, not permission. Never interpret a draft as an active workflow.")
+    # One root registry owns assembly and duplicate-name checks. Provider
+    # adapters still own their own grants and scoped execution.
+    root_tools = collect_authorized_tools({
+        "research": search_tools,
+        "synthetic": synthetic_tools,
+        "external_apps": delegated_tools,
+        "computer": native_computer_tools,
+        "artifacts": artifact_tools,
+        "media": native_media_tools,
+        "workflows": workflow_tools,
+        "workflow_docs": workflow_docs_tools,
+        "memory": memory_tools,
+        "account": product_tools,
+        "verification": [check_quadratic_gradient_step, check_trilinear_interpolation],
+    })
     return create_deep_agent(
         model=model,
-        tools=[*search_tools, *synthetic_tools, *delegated_tools, *native_computer_tools, *artifact_tools, *native_media_tools, *workflow_tools, *workflow_docs_tools, *memory_tools, *product_tools, check_quadratic_gradient_step, check_trilinear_interpolation],
+        tools=root_tools,
         backend=virtual_state,
         checkpointer=checkpointer,
         # First match wins; default is otherwise permissive. These rules
@@ -935,9 +833,8 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             stop_repeating_agent,
             *([reject_unsupported_research] if allow_search else []),
             compact_duplicate_research(),
-            *([bounded_inference_recovery(telemetry)] if routing_middleware is None and os.getenv("DRAGONZPYDER_AGENT_USE_GATEWAY") == "1" else []),
+            *([bounded_inference_recovery(telemetry)] if os.getenv("DRAGONZPYDER_AGENT_USE_GATEWAY") == "1" else []),
             *computer_failure_guard,
-            *([routing_middleware] if routing_middleware is not None else []),
             *interpreter,
             *capability_middleware,
             # This is *per agent*; global/account cost ceilings remain a

@@ -58,7 +58,7 @@ export function LuminousWelcome({disabled,onPrompt}) {
 
 /** Prototype-inspired right pane. Only live controller facts and existing
  * navigation callbacks enter this component; no demo memory or task records. */
-export function LuminousContextPanel({runtime,computerAvailable,authenticated,chatTitle,draftFiles,activeRuns,approvalCount,onNavigate,onClose,onFocusChat}) {
+export function LuminousContextPanel({runtime,computerAvailable,authenticated,chatTitle,draftFiles,activeRuns,approvalCount,execution,onNavigate,onClose,onFocusChat}) {
   const [tab,setTab]=React.useState("assistant");
   function link(page,icon,label,detail){
     return <button key={page} type="button" className="v4-context-link" onClick={()=>onNavigate(page)}>
@@ -70,6 +70,7 @@ export function LuminousContextPanel({runtime,computerAvailable,authenticated,ch
       <div className="v4-context-tabs" role="group" aria-label="Panel view">
         <button type="button" aria-pressed={tab==="assistant"} onClick={()=>setTab("assistant")}>Assistant</button>
         <button type="button" aria-pressed={tab==="context"} onClick={()=>setTab("context")}>Context</button>
+        <button type="button" aria-pressed={tab==="execution"} onClick={()=>setTab("execution")}>Execution</button>
       </div>
       <button type="button" aria-label="Close assistant panel" onClick={onClose}><UiIcon name="close" size={17}/></button>
     </div>
@@ -82,14 +83,14 @@ export function LuminousContextPanel({runtime,computerAvailable,authenticated,ch
         {link("connections","tools","Use apps")}
         {link("tasks","tasks","View tasks and activity")}
       </section>
-    </>:<section className="v4-context-section">
+    </>:tab==="execution"?execution:<section className="v4-context-section">
       <h3>Current conversation</h3><p className="v4-context-title">{chatTitle}</p>
       <div className="v4-context-fact"><span>Files attached to draft</span><strong>{draftFiles}</strong></div>
       <button type="button" className="v4-context-link" onClick={onFocusChat}><UiIcon name="chat" size={17}/><span>Return to chat</span><span aria-hidden="true">›</span></button>
     </section>}
     {authenticated&&<section className="v4-context-section"><h3>Memory and approvals</h3>
       {link("memory","idea","Personal memory")}
-      {link("approvals","shield","Pending approvals",String(approvalCount))}
+      {link("approvals","shield","Review approvals",approvalCount==null?null:String(approvalCount)+" last read")}
     </section>}
     <section className="v4-context-section"><h3>Recent activity</h3>
       <div className="v4-context-fact"><span>Active requests</span><strong>{activeRuns}</strong></div>

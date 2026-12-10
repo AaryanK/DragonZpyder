@@ -23,19 +23,15 @@ Start at [CODEBASE.md](../CODEBASE.md), [file inventory](../docs/codebase/FILE_I
 | [`companion.js`](companion.js) | Navigation hint: companion; source behavior not independently reviewed. | Indexed |
 | [`dictation.js`](dictation.js) | Navigation hint: dictation; source behavior not independently reviewed. | Indexed |
 | [`image-progress.mjs`](image-progress.mjs) | Navigation hint: image progress; source behavior not independently reviewed. | Indexed |
-| [`internal-inference.mjs`](internal-inference.mjs) | Navigation hint: internal inference; source behavior not independently reviewed. | Indexed |
 | [`main.py`](main.py) | FastAPI compiled-page server, native API and compatibility proxy dispatch, admin protection and security headers. | Reviewed |
 | [`mesh-picker.js`](mesh-picker.js) | Navigation hint: mesh picker; source behavior not independently reviewed. | Indexed |
-| [`mesh-server.mjs`](mesh-server.mjs) | Navigation hint: mesh server; source behavior not independently reviewed. | Indexed |
 | [`mesh.css`](mesh.css) | Stylesheet: mesh; inspect selectors and importing page. | Indexed |
 | [`mesh.js`](mesh.js) | Navigation hint: mesh; source behavior not independently reviewed. | Indexed |
 | [`package.json`](package.json) | Data/configuration fixture: package; inspect schema and consumers. | Indexed |
 | [`privacy.html`](privacy.html) | Navigation hint: privacy; source behavior not independently reviewed. | Indexed |
-| [`realtime-server.mjs`](realtime-server.mjs) | Navigation hint: realtime server; source behavior not independently reviewed. | Indexed |
 | [`requirements.txt`](requirements.txt) | Navigation hint: requirements; source behavior not independently reviewed. | Indexed |
 | [`robots.txt`](robots.txt) | Navigation hint: robots; source behavior not independently reviewed. | Indexed |
 | [`script.js`](script.js) | Navigation hint: script; source behavior not independently reviewed. | Indexed |
-| [`server.mjs`](server.mjs) | Navigation hint: server; source behavior not independently reviewed. | Indexed |
 | [`sitemap.xml`](sitemap.xml) | Navigation hint: sitemap; source behavior not independently reviewed. | Indexed |
 | [`terms.html`](terms.html) | Navigation hint: terms; source behavior not independently reviewed. | Indexed |
 | [`ui-v1.css`](ui-v1.css) | Stylesheet: ui v1; inspect selectors and importing page. | Indexed |
@@ -50,3 +46,5 @@ Reviewed entries are source-inspected summaries; indexed entries are navigation 
 - [main.py](main.py): Register authenticated artifact and durable-workflow routes and scoped metered media dispatch; web proxy preserves native login and limits upload bodies.
 - [mesh.css](mesh.css): Honor hidden capability controls despite switch styling.
 - [mesh.js](mesh.js): Route native attachment drafts to the canonical chat adapter instead of legacy Mesh.
+Browser native voice (`companion.js`) uses only canonical `/dz/v2/personal/voice/sessions` transport; separate nonnative Operly compatibility remains pending cutover. No production changes.
+
