@@ -840,18 +840,18 @@ class OAuthConnectionManager:
         return await self._grant(owner=owner,alias=alias,capability=capability,authorized=authorized,
                                  automatic_chat=automatic_chat)
 
-    async def grant_primitive(self,*,owner:str,alias:str,kind:str,identifier:str,authorized:bool):
+    async def grant_primitive(self,*,owner:str,alias:str,kind:str,identifier:str,authorized:bool,automatic_chat:bool=False):
         """Resolve a distinct reviewed resource/prompt grant; never authorizes tools."""
         from .mcp_host import valid_primitive_id,sdk_auto_ready
         if not sdk_auto_ready() or not valid_primitive_id(kind,identifier):
             raise ConnectionDenied("MCP primitive unavailable")
-        return await self._grant(owner=owner,alias=alias,capability=identifier,authorized=authorized,primitive_kind=kind)
+        return await self._grant(owner=owner,alias=alias,capability=identifier,authorized=authorized,primitive_kind=kind,automatic_chat=automatic_chat)
 
-    async def grant_reviewed_action(self,*,owner,alias,capability,authorized):
+    async def grant_reviewed_action(self,*,owner,alias,capability,authorized,automatic_chat=False):
         """Trusted action service only: acquire live scope for discovery/exact approved dispatch."""
         from .mcp_actions import require_action_gate
         require_action_gate()
-        return await self._grant(owner=owner,alias=alias,capability=capability,authorized=authorized,action=True)
+        return await self._grant(owner=owner,alias=alias,capability=capability,authorized=authorized,action=True,automatic_chat=automatic_chat)
 
     async def _grant(self,*,owner,alias,capability,authorized,primitive_kind=None,action=False,automatic_chat=False):
         require_gate()
@@ -883,7 +883,7 @@ class OAuthConnectionManager:
                 if action and ((not required and not app_required) or not required<=set(row["granted_scopes"])):
                     raise ConnectionDenied("Required action scopes unavailable")
                 tokens = self.cipher.open(owner, alias, row["encrypted_tokens"])
-                if automatic_chat and (action or primitive_kind or tokens.get("automatic_chat") is not True):
+                if automatic_chat and tokens.get("automatic_chat") is not True:
                     raise ConnectionDenied("Automatic chat access is not authorized")
                 expires = row["access_expires_at"]
                 if not expires or expires <= _NOW() + timedelta(seconds=60):
