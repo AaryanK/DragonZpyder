@@ -335,6 +335,14 @@ class RunTelemetry(BaseCallbackHandler):
     def on_tool_error(self,error,*,run_id,**kwargs):
         self._finish(run_id,"failed")
 
+    def journal_observations(self):
+        # Only fixed callback fields, no ancestry IDs or content. The writer
+        # snapshots under the same lock as callbacks, then releases it before I/O.
+        with self._lock:
+            fields=("sequence","kind","family","started_offset_ms","duration_ms","outcome")
+            return ([{key:entry[key] for key in fields} for entry in self._observations],
+                    self._omitted_observations)
+
     def snapshot(self,*,status,termination_reason=None):
         with self._lock:
             incomplete=bool(self._active) or self._overflow
