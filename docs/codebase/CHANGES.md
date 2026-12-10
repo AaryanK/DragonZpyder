@@ -10,6 +10,30 @@
 - `api/tests/mcp_egress_linux_canary.sh`: eliminate dependence on unauthenticated GitHub REST rate limits (previous run returned 403 after network denial checks passed); test the modern SDK loopback proxy with the same isolated outer relay. No new reachable external socket.
 - `.github/workflows/mcp-connections.yml`: use Python 3.12 and install both pinned SDK environments for actual authenticated qualification. Production remains unactivated pending results and real user consent.
 
+## 2026-12-10 — Residual execution architecture cleanup
+
+- `api/agent_platform/personal_bridge.py`: Remove the unused prompt-only checkpoint matcher, superseded by the exact server-generated turn ID in the shared execution contract. Current signed Personal dispatch, authorization, scheduled-read compatibility, and historical status are unchanged.
+- `api/tests/test_personal_quota_checkpoint.py`: Migrate the historical prompt-only tests to the canonical exact-turn contract, including repeated/superseded turns and missing checkpoints; retain receipt isolation coverage. CI pending.
+- `docs/universal-harness-v4.md`: Record the residual compatibility and transport audit, distinguish active conditional paths from teardown/diagnostic helpers, and list cutover gates without claiming production qualification.
+
+
+- `api/agent_platform/persistent_graph.py`: Remove inert history-only factory mode; retain scoped historical status, cancellation and existing authorization.
+- `api/agent_platform/personal_goal_tools.py`: Remove inert history-only mode; preserve historical goal status/cancellation and signed account validation.
+- `api/agent_platform/personal_bridge.py`: Remove obsolete history-only factory arguments from signed Personal callers; preserve account scoping and historical access.
+- `api/tests/test_persistent_graph.py`: Verify historical graph tools never expose scheduling even when stale scheduler flags are set.
+- `api/tests/test_personal_goal_tools.py`: Verify historical goal status and cancellation are the only exports.
+- `api/tests/test_personal_mcp_bridge.py`: Update signed Personal factory call assertions without weakening scoped authorization.
+- `api/main.py`: Remove retired Personal scheduler/controller and native realtime voice flags from reviewed runtime configuration; preserve live gates.
+- `web/main.py`: Remove retired scheduler/controller and native realtime voice flags from reviewed Web configuration; no Railway variable changes.
+- `api/tests/test_usage_audit.py`: Verify obsolete flags are not advertised even when present in the environment.
+- `web/tests/test_native_first_party_proxy.py`: Verify the Web configuration inventory excludes retired flags.
+- `api/agent_platform/monitor.py`: Correct outdated scheduler documentation to reflect retained deterministic operator diagnostics; remove unused timedelta import. No monitor behavior or stored records change.
+
+## 2026-12-10 — Native execution presentation convergence
+
+- `web/frontend/src/PersonalTemplate.jsx`: keep pending progress before response text, move settled execution evidence after the answer and ordered GenUI, consolidate the ordinary completed receipt into one collapsed disclosure, and preserve expanded failure, uncertain, planned and artifact-bearing records. Reuse bounded backend receipt projection for context and transcript. No changes to transport, action authorization, tool execution, persistence or receipt semantics.
+- `web/frontend/tests/native-routing.spec.js`: add mocked streamed appearance_get/appearance_update regression, verify live progress and ordered final widget plus one collapsed receipt with evidence accessible on expansion. Existing complex artifact and incomplete-outcome regressions remain. CI and authenticated production verification pending.
+
 ## 2026-12-10 — Production MCP launcher failure
 
 - `api/agent_platform/mcp_network_boundary.py`: require a fixed readiness handshake after child namespace/interface/capability verification, before passing any operation data. Drain bounded stderr into fixed diagnostic categories without logging raw output. Add no-authority credential-free preflight operation; no direct fallback.

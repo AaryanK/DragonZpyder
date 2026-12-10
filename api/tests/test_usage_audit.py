@@ -176,12 +176,16 @@ def test_runtime_configuration_only_reports_boolean_gates(monkeypatch):
     monkeypatch.setenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED","1")
     monkeypatch.setenv("DRAGONZPYDER_SEARXNG_ORIGIN","private-url")
     monkeypatch.delenv("DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED",raising=False)
+    retired = ("DRAGONZPYDER_PERSONAL_MCP_SCHEDULED_ENABLED", "DRAGONZPYDER_PERSONAL_GOAL_CONTROLLER_ENABLED", "DRAGONZPYDER_NATIVE_VOICE_ENABLED", "DRAGONZPYDER_NATIVE_VOICE_AGENT_ENABLED")
+    for name in retired:
+        monkeypatch.setenv(name, "1")
     with TestClient(app) as client:
         assert client.get("/internal/admin/config").status_code==401
         result=client.get("/internal/admin/config",headers={"authorization":"Bearer "+ADMIN})
         assert result.status_code==200
         assert result.json()["flags"]["DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED"]=="on"
         assert result.json()["flags"]["DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED"]=="default_on"
+        assert not set(retired).intersection(result.json()["flags"])
         assert "private-url" not in result.text and ADMIN not in result.text
 
 

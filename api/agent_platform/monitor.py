@@ -1,16 +1,14 @@
 """Staging-only, deterministic web-change monitoring.
 
-No LLM is invoked for routine checks. Hatchet supplies the cron; PostgreSQL
-holds the previous source snapshot so worker restarts do not lose state.
-Only trusted operator-owned monitor IDs may be scheduled, never user-supplied
-cron expressions or delegated account authority.
+Retained operator-only comparison and persistence diagnostics. The former
+independent Hatchet cron registration is retired; this module does not create
+or register schedules. PostgreSQL retains historical source snapshots.
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import os
-from datetime import timedelta
 from typing import Literal
 
 import asyncpg

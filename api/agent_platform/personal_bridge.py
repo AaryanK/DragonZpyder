@@ -74,27 +74,6 @@ def personal_thread(user_id: str, conversation_id: str) -> str:
     ).hexdigest()
 
 
-def checkpoint_advanced_for_prompt(before: object, after: object, prompt: str) -> bool:
-    """Only a NEW persisted user turn can be represented as a paused run.
-
-    An old successful conversation checkpoint is not evidence that a failed
-    request was saved. Fail closed on missing/compacted/ambiguous history.
-    """
-    old = getattr(before, "values", None)
-    new = getattr(after, "values", None)
-    old_messages = old.get("messages") if isinstance(old, dict) else None
-    new_messages = new.get("messages") if isinstance(new, dict) else None
-    if not isinstance(old_messages, list) or not isinstance(new_messages, list):
-        return False
-    if len(new_messages) <= len(old_messages):
-        return False
-    return any(
-        getattr(message, "type", None) == "human"
-        and getattr(message, "content", None) == prompt
-        for message in new_messages[len(old_messages):]
-    )
-
-
 SCHEDULED_READ_TOOLS = frozenset({
     "workflow.list", "tasks.list", "system.runtime.status",
 })
@@ -167,8 +146,7 @@ async def direct_graph_status(payload: OperlyPersonalRun) -> dict | None:
     try:
         available = graph_tools(user_id=payload.user_id,
                                 session_id=payload.session_id,
-                                conversation_id=payload.conversation_id,
-                                history_only=True)
+                                conversation_id=payload.conversation_id)
         status_tool = next(t for t in available if t.name == "graph_status")
         result = await asyncio.wait_for(
             status_tool.ainvoke({"goal_id": goal_id}), timeout=25,
@@ -259,7 +237,6 @@ async def operly_personal_run(
                 session_id=payload.session_id,
                 conversation_id=payload.conversation_id,
                 mcp_connection_ids=payload.mcp_connection_ids,
-                history_only=True,
             )]
         if (not payload.scheduled_wake and
                 os.getenv("DRAGONZPYDER_NATIVE_CANARY_ENABLED") == "1"):
@@ -275,7 +252,6 @@ async def operly_personal_run(
                 user_id=payload.user_id,
                 session_id=payload.session_id,
                 conversation_id=payload.conversation_id,
-                history_only=True,
             )]
         if payload.mcp_connection_ids:
             if os.getenv('DRAGONZPYDER_MCP_PERSONAL_PUBLIC_CATALOG_ENABLED') == '1':

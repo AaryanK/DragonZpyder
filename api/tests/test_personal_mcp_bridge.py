@@ -235,7 +235,7 @@ def test_authenticated_graph_status_bypasses_model_and_mcp(monkeypatch):
         assert data["successful_tools"] == []
         assert data["execution_receipts"]["tool_names"] == ["graph_status"]
         bound.assert_called_once_with(user_id=owner, session_id=session,
-                                     conversation_id=conversation, history_only=True)
+                                     conversation_id=conversation)
         lookup.assert_awaited_once_with({"goal_id": goal})
         # A normal prompt and a scheduled wake cannot enter the command shortcut.
         body["prompt"] = "Please call graph_status " + goal
