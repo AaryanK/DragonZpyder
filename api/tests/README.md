@@ -1,5 +1,7 @@
 # api/tests
 
+- [test_identity_request_dependencies.py](test_identity_request_dependencies.py): Browser principal, Origin/CSRF, session denial and readiness regressions.
+
 Backend contracts, regressions, PostgreSQL integration, and explicitly gated live tests.
 
 Read [repository instructions](../../AGENTS.md) and [codebase navigation](../../CODEBASE.md). See the [implementation guide](../../docs/codebase/IMPLEMENTATION.md) and [complete baseline file inventory](../../docs/codebase/FILE_INDEX.md). This is a navigation note, not proof that a feature is enabled or deployed.

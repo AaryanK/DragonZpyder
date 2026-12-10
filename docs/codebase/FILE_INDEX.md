@@ -916,3 +916,13 @@ Expand historic and recent HTTP analytics to selected public services in both Dr
 ### Unified Personal context increment
 - [`api/agent_platform/user_context.py`](../../api/agent_platform/user_context.py) — lazy scoped facade and model-safe projections.
 - [`api/tests/test_user_context.py`](../../api/tests/test_user_context.py) — mock contract fixtures.
+
+## api/auth — browser request authentication
+
+| File | Purpose | Status |
+| --- | --- | --- |
+| [`api/auth/README.md`](../../api/auth/README.md) | Request authentication guide | CI pending |
+| [`api/auth/__init__.py`](../../api/auth/__init__.py) | Principal package export | CI pending |
+| [`api/auth/dependencies.py`](../../api/auth/dependencies.py) | Canonical cookie, Origin and CSRF resolution | CI pending |
+| [`api/auth/principal.py`](../../api/auth/principal.py) | Immutable authenticated subject | CI pending |
+| [`api/tests/test_identity_request_dependencies.py`](../../api/tests/test_identity_request_dependencies.py) | Browser principal regression tests | CI pending |

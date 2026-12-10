@@ -1,5 +1,9 @@
 # DragonZpyder — codebase navigation
 
+## Canonical browser request authentication
+
+Start with [api/auth/README.md](api/auth/README.md). The shared browser principal resolver preserves the existing chat compatibility adapter. Service, OIDC and delegated authority remain distinct.
+
 **Read this alongside, not instead of, [README.md](README.md) and [AGENTS.md](AGENTS.md).** The product goal and [canonical V4 architecture](docs/universal-harness-v4.md) remain authoritative and unchanged. This is an implementation/navigation companion, not a new specification or deployment claim.
 
 Baseline: [develop at d38aa819af86](https://github.com/AaryanK/DragonZpyder/tree/d38aa819af869c3b4f5d979939441b711324d3e5).
