@@ -5,6 +5,9 @@ import os
 from uuid import uuid4
 from unittest.mock import patch
 import asyncpg
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from agent_platform.persistent_graph import SCHEMA, _sha, graph_tools
 from agent_platform.personal_goal_tools import SCHEMA as GOAL_SCHEMA, personal_goal_tools
 

@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-12-09 — Repair historical PostgreSQL test collection
+
+- `api/tests/test_persistent_graph_postgres.py`: Restore repository API import path for root-invoked disposable PostgreSQL CI; no production behavior changes. Rerun required.
+
 ## 2026-12-09 — Remove retired legacy workflow executors (draft)
 
 - `api/agent_platform/personal_wake.py`: Remove retired scheduled wake and controller implementation.
