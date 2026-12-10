@@ -4,13 +4,13 @@ import os
 
 import httpx
 
-from agent_platform.mcp_github_boundary import GitHubOAuthTransport, BoundaryDenied
+from agent_platform.mcp_network_boundary import ReviewedOAuthTransport, BoundaryDenied
 from agent_platform.mcp_connections import ReviewedProvider, discover_oauth
 
 
 async def main():
     assert os.getuid() != 0
-    os.environ["DRAGONZPYDER_MCP_GITHUB_NAMESPACE_ENABLED"]="1"
+    os.environ["DRAGONZPYDER_MCP_NAMESPACE_ENABLED"]="1"
     provider=ReviewedProvider.parse({
         "provider_id":"github",
         "mcp_url":"https://api.githubcopilot.com/mcp",
@@ -22,7 +22,7 @@ async def main():
         "token_endpoint_auth_method":"client_secret_post",
         "client_secret_env":"DZ_GITHUB_APP_CLIENT_SECRET",
     })
-    async with httpx.AsyncClient(transport=GitHubOAuthTransport(),trust_env=False,
+    async with httpx.AsyncClient(transport=ReviewedOAuthTransport(provider),trust_env=False,
                                  follow_redirects=False) as client:
         metadata=await discover_oauth(provider,client)
         assert metadata["issuer"]==provider.issuer
