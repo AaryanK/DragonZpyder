@@ -651,6 +651,23 @@ class OAuthConnectionManager:
             http = self._http()
             own = self.http is None
             try:
+                from .mcp_github_boundary import enabled as github_namespace_enabled
+                if provider.provider_id == "github" and github_namespace_enabled():
+                    # GitHub App user token revocation uses its documented REST
+                    # endpoint, not necessarily RFC 7009 metadata. Local authority
+                    # was already revoked, even if this remote request fails.
+                    secret = os.getenv(provider.client_secret_env, "")
+                    if not secret or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", provider.client_id):
+                        raise ConnectionDenied("GitHub App revocation credentials unavailable")
+                    response = await http.request("DELETE",
+                        f"https://api.github.com/applications/{provider.client_id}/token",
+                        auth=(provider.client_id, secret),
+                        headers={"Accept":"application/vnd.github+json",
+                                 "X-GitHub-Api-Version":"2026-03-10"},
+                        json={"access_token":tokens["access_token"]})
+                    if response.status_code != 204:
+                        raise ConnectionDenied("GitHub remote revocation not confirmed")
+                    return True
                 meta = await discover_oauth(provider, http)
                 revocation = meta.get("revocation_endpoint")
                 if revocation:
