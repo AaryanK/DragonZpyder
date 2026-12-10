@@ -3,6 +3,8 @@
 | Added path | Responsibility | Evidence |
 | --- | --- | --- |
 | [`MCP_EGRESS_QUALIFICATION.md`](../../api/agent_platform/MCP_EGRESS_QUALIFICATION.md) | External MCP network boundary design and independent staging acceptance criteria. | Design only |
+| [`mcp_egress_railway_probe.py`](../../api/tests/mcp_egress_railway_probe.py) | One-shot Railway staging namespace and Unix socket relay feasibility probe; no credentials. | Pending live test |
+| [`Dockerfile.mcp-egress-probe`](../../api/tests/Dockerfile.mcp-egress-probe) | Minimal image for disposable staging probe, not an application service. | Pending build |
 | [`mcp_egress_authenticated_ci.py`](../../api/tests/mcp_egress_authenticated_ci.py) | Real GitHub metadata and catalog read using ephemeral CI token through restricted namespace. | CI pending; not user OAuth |
 | [`mcp_egress_ci_fixture.py`](../../api/tests/mcp_egress_ci_fixture.py) | Disposable CI canaries and pinned allowlisted HTTPS relay; not production proxy. | CI pending |
 | [`mcp_egress_linux_canary.sh`](../../api/tests/mcp_egress_linux_canary.sh) | Linux namespace direct IPv4/IPv6 deny counters and public GitHub TLS checks. | CI pending |
