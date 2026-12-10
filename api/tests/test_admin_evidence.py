@@ -605,3 +605,36 @@ def test_boundary_receipts_are_bounded_and_allowlisted():
     assert result["boundary_events_omitted"]==2
     assert result["boundary_events"][0]["result_count"]==0
     assert "secret" not in str(result) and "private" not in str(result)
+
+
+def test_independent_origin_integrity_uses_owner_scoped_keys():
+    from contextlib import asynccontextmanager
+    from admin_evidence import origin_integrity, ORIGIN_SAMPLE, ORIGIN_SAMPLE_USAGE
+    from agent_platform.inference_telemetry import origin_key
+    rid=uuid4()
+    a,b=origin_key("owner-a",rid),origin_key("owner-b",rid)
+    class App:
+        async def fetch(self,sql,*args):
+            assert sql==ORIGIN_SAMPLE
+            return [{"owner_id":"owner-a","request_id":rid,"model_started":1},
+                    {"owner_id":"owner-b","request_id":rid,"model_started":1}]
+        @asynccontextmanager
+        async def transaction(self,readonly=False):
+            assert readonly
+            yield
+    class Usage(App):
+        async def fetch(self,sql,*args):
+            assert sql==ORIGIN_SAMPLE_USAGE and set(args[0])=={a,b}
+            return [{"origin_key":a,"recorded_calls":1,"chat_calls":1,"trace_id_calls":1}]
+    @asynccontextmanager
+    async def app():
+        yield App()
+    @asynccontextmanager
+    async def usage():
+        yield Usage()
+    result=asyncio.run(origin_integrity(app,usage))
+    assert result["state"]=="available"
+    assert result["rows"]==[{"sampled_completed_requests":2,"with_any_metered_call":1,
+        "with_observed_model_start":2,"model_started_with_chat_meter":1,
+        "model_started_without_chat_meter":1}]
+    assert a not in str(result) and b not in str(result) and "owner-a" not in str(result)
