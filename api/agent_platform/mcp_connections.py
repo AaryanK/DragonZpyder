@@ -264,9 +264,8 @@ def require_gate() -> None:
         from .mcp_network_boundary import enabled
         if not enabled():
             raise ConnectionDenied("Production requires the qualified MCP namespace boundary")
-        if any(os.getenv(flag)=="1" for flag in (
-            "DRAGONZPYDER_MCP_EXPERIMENTAL_ENABLED", "DRAGONZPYDER_MCP_PERSONAL_PUBLIC_CATALOG_ENABLED")):
-            raise ConnectionDenied("Incompatible external MCP pilot flags")
+        # Managed, anonymous reviewed, and signed Operly grants route through
+        # the same namespace when configured; individual policies still apply.
 
 
 
