@@ -138,7 +138,10 @@ async def discover_granted_mcp_tools(
             raise ValueError("Duplicate MCP provider in same grant")
         providers.add(grant.provider_id)
         config=_connection(grant)
-        if grant.sdk_mode==MODERN:
+        from .mcp_github_boundary import enabled, GITHUB_URL, discover
+        if enabled() and grant.url == GITHUB_URL:
+            discovered=await discover(grant)
+        elif grant.sdk_mode==MODERN:
             discovered=await modern_discover(grant)
         else:
             from langchain_mcp_adapters.client import MultiServerMCPClient
