@@ -120,7 +120,7 @@ class RunTelemetry(BaseCallbackHandler):
                 "available":number(available),"requested":number(requested),
                 "exposed":number(exposed),"capacity":number(capacity)})
 
-    def record_boundary(self,stage,outcome,*,duration_ms=None,result_count=None):
+    def record_boundary(self,stage,outcome,*,duration_ms=None,result_count=None,connection_key=None):
         # Fixed operational codes only. No raw errors, content, account IDs,
         # connector aliases, computer commands, or model-generated labels.
         if stage not in {"model_escalation","model_provider_fallback","model_provider_retry",
@@ -133,13 +133,15 @@ class RunTelemetry(BaseCallbackHandler):
         import math
         duration=duration_ms if type(duration_ms) in (int,float) and math.isfinite(duration_ms) and 0<=duration_ms<=1e9 else None
         count=result_count if type(result_count) is int and 0<=result_count<=100000 else None
+        import re
+        key=connection_key if stage in {"mcp_describe","mcp_invoke"} and isinstance(connection_key,str) and re.fullmatch(r"[0-9a-f]{64}",connection_key) else None
         with self._lock:
             if len(self._boundaries)>=128:
                 self._boundary_omitted+=1
                 return
             self._boundaries.append({"sequence":len(self._boundaries)+1,"stage":stage,"outcome":outcome,
                 "offset_ms":round(max(0,self._clock()-self._origin)/1_000_000,3),
-                "duration_ms":round(duration,3) if duration is not None else None,"result_count":count})
+                "duration_ms":round(duration,3) if duration is not None else None,"result_count":count,"connection_key":key})
 
     def record_route(self,route):
         tier=getattr(route,"tier",None)
