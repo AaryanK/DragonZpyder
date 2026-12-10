@@ -35,13 +35,17 @@ _log = logging.getLogger(__name__)
 
 class ManagedMcpRunCatalog(McpRunCatalog):
     def __init__(self, entries, *, owner: str, manager: OAuthConnectionManager,
-                 scheduled: bool, authorize=None,durable_grant=None,conversation_id=None):
+                 scheduled: bool, authorize=None,durable_grant=None,conversation_id=None,
+                 automatic_account_ids=()):
         super().__init__(entries)
         self.owner = owner
         self.manager = manager
         self.scheduled = scheduled
         self.conversation_id = conversation_id
         self._authorize = authorize
+        self._automatic_accounts = frozenset(automatic_account_ids)
+        if scheduled and self._automatic_accounts:
+            raise ConnectionDenied("Automatic chat consent is not durable authority")
         self._durable_accounts={x["connection_id"]:x for x in durable_grant["accounts"]} if durable_grant else {}
         # One quota shared by ordinary tools and QuickJS host calls. A
         # cancelled or uncertain attempt consumes its slot; no refund/replay.
@@ -88,6 +92,7 @@ class ManagedMcpRunCatalog(McpRunCatalog):
         grant = await self.manager.grant(
             owner=self.owner, alias=provider_id, capability=tool_name,
             authorized=True,
+            **({"automatic_chat": True} if provider_id in self._automatic_accounts else {}),
         )
         if self._durable_accounts:
             # Scope reduction during refresh is checked before any discovery.
@@ -398,6 +403,7 @@ async def managed_catalog_tools(
     *, manager: OAuthConnectionManager, owner: str,
     selected_account_ids: list[str], scheduled: bool = False,
     objective: str | None = None, authorize=None,durable_grant=None,conversation_id=None,
+    automatic_account_ids=(),
 ) -> list:
     """Only a trusted, authenticated caller may choose account IDs.
 
@@ -405,10 +411,14 @@ async def managed_catalog_tools(
     Operly aliases, and supports only separately reviewed third-party reads.
     Mutating tools and unapproved human-approval transitions are NOT exposed.
     """
-    if not selected_account_ids:
-        return []
     if len(selected_account_ids) > 10 or len(set(selected_account_ids)) != len(selected_account_ids):
         raise ConnectionDenied("Ambiguous or excessive account selections")
+    automatic = frozenset(automatic_account_ids)
+    if (automatic and (scheduled or durable_grant is not None or not authorize)
+            or len(automatic) > 100 or automatic.intersection(selected_account_ids)):
+        raise ConnectionDenied("Invalid automatic foreground scope")
+    if not selected_account_ids and not automatic:
+        return []
     active = {
         x["connection_id"]: x
         for x in await manager.list_connections(owner) if x["status"] == "active"
@@ -420,14 +430,20 @@ async def managed_catalog_tools(
     entries = []
     primitives=[]
     actions=[]
-    for alias in selected_account_ids:
+    for alias in [*selected_account_ids, *sorted(automatic)]:
         record = active.get(alias)
-        if not record:
+        if not record or (alias in automatic and record.get("automatic_chat") is not True):
+            if alias in automatic:
+                continue
             raise ConnectionDenied("Selected account is not available to user")
         provider = reviewed.get(record["provider_id"])
         if not provider:
+            if alias in automatic:
+                continue
             raise ConnectionDenied("Account provider is no longer reviewed")
-        if not scheduled:
+        # Automatic consent authorizes reviewed foreground reads only. Exact
+        # action drafts, resources and durable grants remain separately scoped.
+        if not scheduled and alias not in automatic:
             actions.extend((alias,name) for name,_ in provider.approval_tools)
             primitives.extend((alias,"resource",uri) for uri in sorted(provider.resource_uris))
             primitives.extend((alias,"prompt",name) for name in sorted(provider.prompt_names))
@@ -437,21 +453,26 @@ async def managed_catalog_tools(
             await verify_connector(manager,owner,scoped[alias])
             names=frozenset(scoped[alias]["tool_names"])
         if not names:
+            if alias in automatic:
+                continue
             raise ConnectionDenied("No separately approved unattended capabilities")
         entries.append(CatalogGrant(
             McpGrant(alias, provider.mcp_url,
                      frozenset({urlsplit(provider.mcp_url).hostname}),
                      {}, frozenset(names), provider.sdk_mode),
-            frozenset(names), provider.description,
+            frozenset(names), provider.provider_id + " " + provider.description,
         ))
+    if not entries:
+        return []
     catalog = ManagedMcpRunCatalog(
         entries, owner=owner, manager=manager, scheduled=scheduled, authorize=authorize,durable_grant=durable_grant,
         conversation_id=None if scheduled else conversation_id,
+        automatic_account_ids=automatic,
     )
     bound = catalog_tools(catalog)
     bound.extend(primitive_catalog_tools(catalog,primitives))
     bound.extend(action_catalog_tools(catalog,actions))
-    if (not scheduled and objective and
+    if (not scheduled and not automatic and objective and
             os.getenv("DRAGONZPYDER_MCP_DIRECT_READS_ENABLED") == "1"):
         bound.extend(await direct_read_tools(catalog, objective))
     return bound
