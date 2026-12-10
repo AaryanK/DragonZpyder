@@ -3,7 +3,7 @@
 | Added path | Responsibility | Evidence |
 | --- | --- | --- |
 | [`MCP_EGRESS_QUALIFICATION.md`](../../api/agent_platform/MCP_EGRESS_QUALIFICATION.md) | External MCP network boundary design and independent staging acceptance criteria. | Design only |
-| [`mcp_github_boundary.py`](../../api/agent_platform/mcp_github_boundary.py) | Disabled-by-default GitHub read pilot; per-operation namespace, bounded relay, exact OAuth and SDK grants. | CI/live smoke pending |
+| [`mcp_network_boundary.py`](../../api/agent_platform/mcp_network_boundary.py) | Single opt-in provider-independent namespace boundary; exact OAuth and signed grants, both SDK generations. | CI/live qualification pending |
 | [`test_mcp_github_boundary.py`](../../api/tests/test_mcp_github_boundary.py) | Offline DNS, grant, transport and gate regressions. | CI pending |
 | [`mcp_github_boundary_live.py`](../../api/tests/mcp_github_boundary_live.py) | Credential-free live OAuth discovery through actual production transport. | Railway smoke pending |
 | [`mcp_egress_railway_probe.py`](../../api/tests/mcp_egress_railway_probe.py) | One-shot Railway staging namespace and Unix socket relay feasibility probe; no credentials. | Pending live test |
