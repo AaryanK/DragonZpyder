@@ -1,5 +1,12 @@
 # Codebase change records
 
+## 2026-12-10 — Canonical native browser voice convergence
+
+- `web/companion.js`: Native browser uses canonical `/voice/sessions` start/end and bounded audio capture; remove retired modular and direct native WebRTC dispatch. Retain separate legacy Operly compatibility. Native readiness fails closed and native audio does not require WebRTC.
+- `web/frontend/src/workspace-controller.js`: Remove obsolete transcript/start/end bridge and native voice branch in ordinary chat submission. Bind committed voice readback to originating session and conversation; never resubmit the agent turn.
+- `web/frontend/src/PersonalTemplate.jsx`: Align native voice visibility with canonical readiness and session.
+- `web/frontend/tests/native-routing.spec.js`: Canonical session/audio fixture without WebRTC; verify absence of fallback on unavailable canonical readiness. CI and live acceptance pending; no deployment.
+
 ## 2026-12-10 — Composer notice pointer interaction
 
 - `web/frontend/src/design-tokens.css`: Explicitly enable pointer hit testing and visible keyboard focus for actionable background/app notices inside the floating composer; preserve transparent overlay behavior elsewhere.
