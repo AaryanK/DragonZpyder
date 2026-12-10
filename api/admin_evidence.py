@@ -815,6 +815,39 @@ FROM model_usage_events WHERE app_id='agent-voice'
 AND occurred_at>=now()-interval '30 days'
 """
 
+CLIENT_TIMINGS = """
+SELECT request_id,client_received_at,
+       CASE WHEN client_delivery_metrics->>'first_delta_ms' ~ '^[0-9]{1,7}$'
+            THEN (client_delivery_metrics->>'first_delta_ms')::integer END AS first_content_ms,
+       CASE WHEN client_delivery_metrics->>'applied_ms' ~ '^[0-9]{1,7}$'
+            THEN (client_delivery_metrics->>'applied_ms')::integer END AS applied_ms,
+       CASE WHEN client_delivery_metrics->>'visible_at_apply' IN ('true','false')
+            THEN (client_delivery_metrics->>'visible_at_apply')::boolean END AS visible_at_apply
+FROM dz_first_party_chat_requests WHERE request_id=$1 AND status='completed'
+AND (SELECT count(*) FROM dz_first_party_chat_requests WHERE request_id=$1)=1
+LIMIT 21
+"""
+CLIENT_TIMING_COVERAGE = """
+WITH recent AS (
+    SELECT client_delivery_metrics AS m
+    FROM dz_first_party_chat_requests WHERE status='completed'
+      AND created_at>=now()-interval '24 hours'
+), timings AS (
+    SELECT CASE WHEN m->>'first_delta_ms' ~ '^[0-9]{1,7}$'
+                THEN (m->>'first_delta_ms')::integer END AS first_content_ms,
+           CASE WHEN m->>'applied_ms' ~ '^[0-9]{1,7}$'
+                THEN (m->>'applied_ms')::integer END AS applied_ms,
+           m->>'visible_at_apply'='true' AS visible
+    FROM recent
+)
+SELECT count(*) AS stored_responses,count(first_content_ms) AS with_first_content,
+       count(applied_ms) AS with_apply_timing,
+       count(*) FILTER (WHERE applied_ms IS NOT NULL AND visible) AS visible_at_apply,
+       round(percentile_cont(0.95) WITHIN GROUP (ORDER BY first_content_ms))::bigint AS p95_first_content_ms,
+       round(percentile_cont(0.95) WITHIN GROUP (ORDER BY applied_ms))::bigint AS p95_applied_ms
+FROM timings
+"""
+
 
 def _safe(rows, limit):
     def value(v):
@@ -896,7 +929,7 @@ async def evidence(ledger, view, request_id=None):
                      "failure_diagnostic", "failed_callback_receipts", "failed_callback_events",
                      "failed_workflow_callback_receipts", "failed_workflow_callback_events", "browser_delivery",
                      "tool_selection", "failed_chat_tool_selection", "failed_workflow_tool_selection",
-                     "subsystem_boundaries", "failed_chat_boundaries", "failed_workflow_boundaries")
+                     "subsystem_boundaries", "failed_chat_boundaries", "failed_workflow_boundaries", "browser_client_timings")
             reports = await asyncio.gather(
                 _read(_conversation_db, WORKFLOWS, request_id),
                 _read(_conversation_db, TOOL_EVENTS, request_id, limit=512),
@@ -913,7 +946,8 @@ async def evidence(ledger, view, request_id=None):
                 _read(_conversation_db, FAILED_WORKFLOW_SELECTION_EVENTS, request_id, limit=256),
                 _read(_conversation_db, BOUNDARY_EVENTS, request_id, limit=256),
                 _read(_conversation_db, FAILED_BOUNDARY_EVENTS, request_id, limit=256),
-                _read(_conversation_db, FAILED_WORKFLOW_BOUNDARY_EVENTS, request_id, limit=256))
+                _read(_conversation_db, FAILED_WORKFLOW_BOUNDARY_EVENTS, request_id, limit=256),
+                _read(_conversation_db, CLIENT_TIMINGS,request_id,limit=20))
             result["sources"].update(zip(names, reports))
             try:
                 key = await _origin_key(_conversation_db, request_id)
@@ -1025,10 +1059,13 @@ async def evidence(ledger, view, request_id=None):
         result["note"]=("24-hour polling view from persisted state and inference rows, not a lossless event bus. "
                         "Repeated state transitions can be overwritten. Per-source errors and truncation remain visible.")
     elif view == "delivery":
-        result["sources"]["browser_acknowledgments_24h"]=await _read(_conversation_db,DELIVERY_COVERAGE,limit=1)
+        a,b=await asyncio.gather(_read(_conversation_db,DELIVERY_COVERAGE,limit=1),
+            _read(_conversation_db,CLIENT_TIMING_COVERAGE,limit=1))
+        result["sources"]={"browser_acknowledgments_24h":a,"browser_reported_timings_24h":b}
         result["note"]=("First authenticated browser acknowledgment after applying a completed native response. "
                         "Older, mobile, voice, disconnected or uninstrumented clients may not acknowledge. "
-                        "Admission-to-ack includes execution and transport; it is not time to first token or proof of human reading. "
+                         "Client timings are unverified elapsed measurements from the browser, not server spans. "
+                        "Admission-to-ack includes execution and transport; first content is not provider TTFT or proof of human reading. "
                         "Missing acknowledgment is not proof of failed delivery.")
     elif view == "alerts":
         names=("requests","workflows","inference","outbox")
