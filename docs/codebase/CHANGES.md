@@ -1,5 +1,59 @@
 # Codebase change records
 
+## 2026-12-10 — Artifact workspace domain and linked revisions
+
+- `web/frontend/src/NativeFileLibrary.jsx`: Dedicated artifact library, readback and structured editing domain; show server-reported parent and direct revision relationships, navigate previewable linked files; retain immutable originals.
+- `web/frontend/src/NativeMcpCenter.jsx`, `web/frontend/src/PersonalTemplate.jsx`: Separate artifact UI ownership from connected apps; preserve existing preview exports for compatibility.
+- `web/frontend/tests/native-routing.spec.js`: Assert revision history appears after a verified structured copy; mocked browser acceptance, not live qualification.
+
+## 2026-12-10 — Native approval inbox and contextual execution convergence
+
+- `web/frontend/src/transcript-store.js`: Extract framework-independent native transcript, retained views, stable receipts and public execution store from presentation, retaining existing bounds and conversation filters.
+- `web/frontend/src/PersonalTemplate.jsx`: Consume shared store; native approvals workspace uses canonical exact-action reviewer; originating pending receipts expose targeted user-initiated review; contextual execution reads existing transcript evidence only.
+- `web/frontend/src/workspace-controller.js`, `web/mesh.js`: Import transcript store directly rather than React presentation. Reset native approval summary when session changes.
+- `web/frontend/src/McpActionReview.jsx`, `web/frontend/src/runtime.jsx`: Shared reviewer supports explicit inbox and trusted target action ID; summary is last read of bounded returned records, session-scoped and invalidated on mutation. No new action authority or automatic replay.
+- `web/frontend/src/LuminousShell.jsx`, `web/frontend/src/design-tokens.css`: Add contextual execution tab with compact evidence and accessible focus; expose only last-read approval count where known.
+- `web/frontend/tests/native-routing.spec.js`: Fixture verifies no inline auto-read, exact originating action selection, canonical account-wide inbox and no unsolicited mutation. CI/live acceptance pending.
+
+## 2026-12-10 — Canonical native browser voice convergence
+
+- `web/companion.js`: Native browser uses canonical `/voice/sessions` start/end and bounded audio capture; remove retired modular and direct native WebRTC dispatch. Retain separate legacy Operly compatibility. Native readiness fails closed and native audio does not require WebRTC.
+- `web/frontend/src/workspace-controller.js`: Remove obsolete transcript/start/end bridge and native voice branch in ordinary chat submission. Bind committed voice readback to originating session and conversation; never resubmit the agent turn.
+- `web/frontend/src/PersonalTemplate.jsx`: Align native voice visibility with canonical readiness and session.
+- `web/frontend/tests/native-routing.spec.js`: Canonical session/audio fixture without WebRTC; verify absence of fallback on unavailable canonical readiness. CI and live acceptance pending; no deployment.
+
+## 2026-12-10 — Composer notice pointer interaction
+
+- `web/frontend/src/design-tokens.css`: Explicitly enable pointer hit testing and visible keyboard focus for actionable background/app notices inside the floating composer; preserve transparent overlay behavior elsewhere.
+- `web/frontend/tests/native-routing.spec.js`: Preserve actual browser click, assert hit testing with a trial click, and coordinate fixture recovery with the pointer event rather than racing periodic polling. CI rerun pending.
+
+## 2026-12-10 — Native recurring and event trigger management
+
+- `web/frontend/src/NativeTriggers.jsx`: Add first-party owner-scoped cron and event list/read management via the shared JSON/CSRF client. Present authoritative UTC expression, occurrence claim bounds, expiry, trigger filters/phase plan and one-run event-file authority. Fresh exact record review precedes explicit confirm/cancel; validate returned identity/state and distinguish local cancellation from scheduler cleanup. Fence session/view reads; do not create schedules, infer next-run times, retry mutations or claim verified execution.
+- `web/frontend/src/NativeGoals.jsx`: Integrate trigger records in Tasks with existing filters and workflow-detail selection from an authoritative goal ID; retain finite and historical goal surfaces.
+- `web/frontend/tests/native-routing.spec.js`: Mock cron/event list and detail, verify no mutation until explicit review and confirmation, correct CSRF and exact route, and distinguish unconfirmed provider cleanup from local cancellation. CI/live acceptance pending.
+
+## 2026-12-10 — Refresh reliability and connected account lifecycle
+
+- `web/frontend/src/runtime.jsx`: Add account-session-owned MCP catalog and conversation-scoped workflow refresh state to the existing workspace store; no persistent browser credentials.
+- `web/frontend/src/workspace-controller.js`: Reset account state on session identity change; remove the redundant global MCP selection event; distinguish current/stale workflow receipt reads, fence overlapping or wrong-view responses, allow explicit read-only retry without inference or replay.
+- `web/frontend/src/NativeMcpCenter.jsx`: Reuse shared same-origin/CSRF transport, retain last verified account metadata and selections on read failure, expose recorded active/expired/revoked status and scope strings, validate local disconnect confirmation and remove confirmed revoked aliases, allow fresh authorization only for reviewed providers. Guard session transitions and abort superseded reads; backend still owns authorization.
+- `web/frontend/src/PersonalTemplate.jsx`: Show stale background/app state and direct read-only recovery controls; no automatic repeat of an action.
+- `web/frontend/tests/native-routing.spec.js`: Mock provider lifecycle and read failure, verify selection preservation and inactive state, confirm explicit read-only receipt retry/deduplication without sending another chat. CI and authenticated production acceptance pending.
+
+## 2026-12-10 — Ordered GenUI composition and provisional fence states
+
+- `web/frontend/src/GenerativeUI.jsx`: Emit ordered prose, widget and neutral provisional parts using the existing lossless top-level token and exact-schema checks. Incomplete recognized UI fences and valid final-only panels show neutral status during streaming; invalid/excess blocks remain ordinary text, and the same three-block limit applies to preview and final. Reference-style links retain combined prose rendering to preserve document-scoped definitions. No new network/approval authority.
+- `web/frontend/src/PersonalTemplate.jsx`: Render sanitized prose parts in source order with trusted React widgets; aggregate and deduplicate existing response links across the prose parts, preserving existing receipt scope and final-only authority.
+- `web/frontend/tests/native-routing.spec.js`: Extend mocked browser regressions to assert prose-widget-prose ordering, incomplete and deferred placeholders, and the shared preview/final widget limit. CI pending; no live provider or production change.
+
+## 2026-12-10 — Frontend contract and GenUI correctness
+
+- `web/frontend/src/GenerativeUI.jsx`: Normalize CRLF before token validation and raise the bounded whole-response parse limit to 128 Ki characters; retain three top-level widgets, 8192-character per-widget payload, exact schemas, and static-only preview rules. Oversized responses fall back to ordinary markdown. No authority change.
+- `web/frontend/src/PersonalTemplate.jsx`: Accept canonical UUID-scoped workflow failure receipt IDs, distinguish failure display from success, retain origin conversation checks and stable deduplication.
+- `web/frontend/src/workspace-controller.js`: Align bounded stream accumulation with the 128 Ki character GenUI parser; final ledger response remains authoritative. No dispatch or permission change.
+- `web/frontend/tests/native-routing.spec.js`: Add mocked browser regressions for long CRLF responses, invalid widget rejection, long streaming preview and origin-scoped failure receipt deduplication. CI pending; no live execution or deployment.
+
 ## 2026-12-09 — Share single-dispatch execution lifecycle
 
 - `api/agent_platform/execution_contract.py`: Adopt or verify shared bounded execution and exact-turn recovery while retaining caller-specific authorization and cleanup.

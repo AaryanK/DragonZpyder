@@ -615,3 +615,23 @@ All root Deep Agents tools pass through the existing capability hub's run-local 
 ## Canonical execution lifecycle (review branch)
 
 Interactive, signed Personal/Workspace, internal runtime and native workflow graph execution use the same single-dispatch primitive. Caller-specific timeouts, cancellation/revocation checks, streaming, parent budgets and sandbox cleanup remain separate. The Personal bridge now identifies each invocation by a server-generated message ID and requires exact persisted current-turn evidence, not a growing checkpoint or old identical prompt. No new retry or authority is introduced. Operly's production-configured main-branch adapters still use separate signed Personal and Workspace routes; retain these contracts. CI and live cutover validation pending.
+## Ordered response presentation (2026-12-10)
+
+The bounded GenUI extractor now emits ordered markdown, widget and provisional status parts. The React transcript renders each prose part through the existing sanitizer and aggregates link evidence across them; the original response remains unchanged for history/copy. Documents with reference-style links retain combined prose to avoid breaking document-scoped definitions. Recognized incomplete fences and valid final-only panels are neutral placeholders while streaming, and valid deferred panels consume the same three-widget admission budget as completed responses. Malformed or excess fences still fall back to ordinary rendering. No new execution authority or transport; CI pending.
+
+## Account and background read reliability (2026-12-10)
+
+The existing workspace store owns MCP selections and the last verified reviewed catalog, scoped to the exact current session object and cleared on session change. Connected Apps uses the shared same-origin JSON/CSRF client; failed catalog reads retain previous metadata/selection as stale, successful full readbacks prune non-active aliases, and confirmed local disconnect removes that alias before refresh. Inactive records are shown without granting selection authority; new OAuth authorization uses an existing reviewed provider. The server still checks all execution grants. Current-conversation workflow result polling fences overlapping/wrong-view responses, projects stale status, and offers explicit read-only retry without resending inference or actions. CI pending.
+
+## Native trigger task management (2026-12-10)
+
+Tasks now integrates the existing `/v2/personal/crons` and `/v2/personal/event-subscriptions` browser contracts through `NativeTriggers.jsx` and the shared same-origin transport. Status flags are readiness hints only. Readback shows up to 100 returned records, UTC expression and claimed-occurrence bounds, exact event filters and phase plan, one-run session authorization and event-file access. Explicit fresh owner-record review precedes cancellation or activation of an existing immutable event draft. The browser never creates trigger plans or calculates the next run, never repeats uncertain mutations, and separates local cancellation from remote cleanup. Returned goal IDs can open the existing workflow details. CI and live acceptance pending.
+
+## Canonical browser voice convergence (2026-12-10)
+
+Native browser voice uses canonical session admission, AudioWorklet capture, turn/status/speech/end and session-bound committed conversation readback. No retired native WebRTC/modular or Operly fallback for native sessions. Separate nonnative Operly compatibility retained until cutover. CI and live speech acceptance pending.
+
+## Native approval inbox and transcript store convergence (2026-12-10)
+
+Native chat transport and React presentation now consume the same framework-independent `transcript-store.js` rather than importing presentation from the controller. The existing receipt validation, retained-view and public progress bounds remain authoritative. The native Approvals page and inline receipt review use the same MCP exact-action component; trusted receipt IDs filter the inline view, but owner authentication and digest validation remain server-side. No provider read until explicit inline load, no automatic action or retry. The contextual execution tab consumes only selected transcript evidence; no new inference or speculative progress. CI/live acceptance pending.
+

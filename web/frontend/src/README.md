@@ -167,3 +167,17 @@ WidgetState.jsx adds explicit Remember/Forget controls for receipt-bound checkli
 Version 5 adds the top-level action_review component, backed by shared McpActionReview.jsx in native Apps and inline chat. Explicit load displays real account-wide approval records; existing exact digest, CSRF, user confirmation and provider-question endpoints remain authoritative. No model-supplied execution fields or automatic retries. Ambiguous outcomes require authoritative refresh. Earlier versions remain compatible.
 
 Version 6 supports provisional read-only static widgets from complete streaming fences and exact execution_records panels bound to final current-response backend receipts and existing public lifecycle events. Preview resets and final reconciliation use existing SSE; interactive/live/action widgets wait for final text. Raw connector data and arbitrary tool queries are not exposed.
+## 2026-12-10 — Frontend contract fixes
+
+GenUI normalizes CRLF and accepts up to 131072 response characters; the controller uses the same bounded provisional limit. Per-widget limits and final-only execution controls remain unchanged. Workflow failure receipt IDs use the canonical `workflow-result:<uuid>:failure:<sequence>` shape and display as needs attention in their originating chat. CI pending.
+
+GenUI composition preserves the original prose/widget order for independently renderable prose sections. Reference-style definitions retain combined prose. Recognized incomplete and final-only valid panels show neutral streaming placeholders, while malformed and excess blocks remain literal. The three accepted-block budget is shared by provisional and final rendering. CI pending.
+
+Connected Apps now uses the existing shared JSON/CSRF client and workspace-owned session catalog rather than global selection events. Recorded inactive account states and scope strings are visible; failed reads preserve last verified selections as stale until a full read succeeds, with backend authorization still authoritative. Background receipt polling explicitly marks stale selected-chat data and permits read-only retry. CI pending.
+
+`NativeTriggers.jsx`: Tasks uses canonical recurring/event list/read endpoints and explicit review of existing records before confirm/cancel. No client scheduler, new trigger plan creation, fabricated next-run times or automatic mutation replay. See the implementation guide for readiness and authorization boundaries. CI pending.
+
+Native browser voice uses the canonical session contract exclusively; ordinary text chat no longer contains retired voice dispatch. Canonical readiness gates the launch control. CI and live acceptance pending.
+
+`transcript-store.js` owns native transcript and execution evidence independent of React. Native Approvals and trusted inline receipt review reuse the exact-action reviewer with explicit load and digest-backed decisions. Context Execution displays existing selected-transcript evidence; no speculative state. CI/live acceptance pending.
+

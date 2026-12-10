@@ -46,3 +46,5 @@ Reviewed entries are source-inspected summaries; indexed entries are navigation 
 - [main.py](main.py): Register authenticated artifact and durable-workflow routes and scoped metered media dispatch; web proxy preserves native login and limits upload bodies.
 - [mesh.css](mesh.css): Honor hidden capability controls despite switch styling.
 - [mesh.js](mesh.js): Route native attachment drafts to the canonical chat adapter instead of legacy Mesh.
+Browser native voice (`companion.js`) uses only canonical `/dz/v2/personal/voice/sessions` transport; separate nonnative Operly compatibility remains pending cutover. No production changes.
+

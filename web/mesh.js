@@ -1,5 +1,5 @@
 import {workspaceState,setWorkspaceDraft,patchWorkspace} from "./frontend/src/runtime.jsx";
-import {setTranscriptMesh} from "./frontend/src/PersonalTemplate.jsx";
+import {setTranscriptMesh} from "./frontend/src/transcript-store.js";
 import { renderMarkdown } from "./frontend/src/markdown.js";
 import { formatImageWait, formatImageDuration } from "./image-progress.mjs";
 // AI Mesh is deliberately separate from the existing permissioned Operly Agent.
