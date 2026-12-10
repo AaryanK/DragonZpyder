@@ -128,6 +128,18 @@ async def lifespan(app: FastAPI):
                     if check != {'ready':True}:
                         raise RuntimeError('Invalid namespace attestation')
                 log.info('MCP production namespace startup preflight passed')
+                # Public metadata only; no client secret/token is used. Verify
+                # the real transport, not just process namespace creation.
+                from agent_platform.mcp_connections import reviewed_providers, discover_oauth
+                from agent_platform.mcp_network_boundary import ReviewedOAuthTransport
+                provider = reviewed_providers().get('github')
+                if provider is not None:
+                    async with asyncio.timeout(25):
+                        async with httpx.AsyncClient(transport=ReviewedOAuthTransport(provider), trust_env=False, follow_redirects=False) as client:
+                            metadata = await discover_oauth(provider, client)
+                    if metadata.get('issuer') != provider.issuer:
+                        raise RuntimeError('Invalid OAuth discovery attestation')
+                    log.info('MCP production GitHub OAuth discovery preflight passed')
             except Exception as exc:
                 log.warning('MCP production namespace startup preflight failed type=%s', type(exc).__name__)
         if os.getenv("DRAGONZPYDER_AGENTS_ENABLED") == "1":

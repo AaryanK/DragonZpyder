@@ -171,3 +171,80 @@ def test_anonymous_reviewed_grant_and_signed_operly_grant():
 ])
 def test_launcher_error_classification_never_returns_raw_output(stderr,expected):
     assert b.launcher_failure(stderr)==expected
+
+
+def test_remote_execution_uses_signed_host_and_never_falls_back(monkeypatch):
+    from agent_platform.computer import ScopedComputerTransport
+    monkeypatch.setenv("DRAGONZPYDER_MCP_NAMESPACE_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_MCP_REMOTE_RUNNER_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_NAMESPACE_HOST_ID","a"*32)
+    class Host:
+        async def mcp_operation(self, op):
+            assert op=={"op":"check"}
+            return {"ok":True,"value":{"ready":True}}
+    monkeypatch.setattr(ScopedComputerTransport,"from_backend",lambda backend:Host())
+    def fail_local(*args,**kwargs):
+        raise AssertionError("No local fallback")
+    monkeypatch.setattr(b,"_namespace_args",fail_local)
+    assert asyncio.run(b.run_operation({"op":"check"}))=={"ready":True}
+    class FailedHost:
+        async def mcp_operation(self, op):
+            raise RuntimeError("synthetic remote failure")
+    monkeypatch.setattr(ScopedComputerTransport,"from_backend",lambda backend:FailedHost())
+    with pytest.raises(b.BoundaryDenied):
+        asyncio.run(b.run_operation({"op":"check"}))
+
+
+@pytest.mark.parametrize("method", ["client_secret_post", "client_secret_basic"])
+def test_real_authlib_through_reviewed_transport_all_token_phases(monkeypatch, method):
+    """Regression: exercise the production transport, not a native mock transport."""
+    from authlib.integrations.httpx_client import AsyncOAuth2Client
+    from urllib.parse import parse_qs
+    from secrets import token_urlsafe
+    credential = token_urlsafe(32)
+
+    monkeypatch.setenv("DRAGONZPYDER_MCP_NAMESPACE_ENABLED", "1")
+    calls = []
+    async def run(op):
+        calls.append(op)
+        body = base64.b64encode(json.dumps({
+            "access_token": "synthetic-access-token",
+            "refresh_token": "synthetic-refresh-token",
+            "token_type": "Bearer", "expires_in": 3600,
+        }).encode()).decode()
+        return {"status": 200, "headers": [["content-type", "application/json"]], "body": body}
+    monkeypatch.setattr(b, "run_operation", run)
+
+    async def exercise():
+        async with AsyncOAuth2Client(
+            client_id="test-client", client_secret=credential,
+            token_endpoint_auth_method=method,
+            redirect_uri="https://example.com/callback", trust_env=False,
+            follow_redirects=False,
+            **c._oauth_transport_kwargs(provider(), AsyncOAuth2Client),
+        ) as oauth:
+            url = "https://github.com/login/oauth/access_token"
+            result = await oauth.fetch_token(url, code="synthetic-code",
+                code_verifier="abcdefghijklmnopqrstuvwxyz1234567890abcde", resource=b.GITHUB_URL)
+            assert result["access_token"] == "synthetic-access-token"
+            refreshed = await oauth.refresh_token(url, refresh_token="synthetic-refresh-token",
+                resource=b.GITHUB_URL)
+            assert refreshed["access_token"] == "synthetic-access-token"
+            await oauth.revoke_token("https://github.com/login/oauth/revoke",
+                token="synthetic-refresh-token", token_type_hint="refresh_token")
+    asyncio.run(exercise())
+    assert len(calls) == 3
+    for index, op in enumerate(calls):
+        assert op["op"] == "oauth" and op["method"] == "POST"
+        assert op["policy"]["issuer"] == "https://github.com/login/oauth"
+        assert op["url"].startswith("https://github.com/login/oauth/")
+        fields = parse_qs(base64.b64decode(op["body"]).decode())
+        headers = dict(op["headers"])
+        if method == "client_secret_post" and index < 2:
+            assert fields["client_secret"] == [credential]
+        else:
+            # Authlib uses a separate revocation auth default (Basic).
+            assert headers.get("authorization", "").startswith("Basic ")
+            assert "client_secret" not in fields
+    assert parse_qs(base64.b64decode(calls[0]["body"]).decode())["code"] == ["synthetic-code"]
+    assert parse_qs(base64.b64decode(calls[1]["body"]).decode())["refresh_token"] == ["synthetic-refresh-token"]

@@ -74,13 +74,9 @@ for command in iptables ip6tables; do
   sudo ip netns exec "$ns" "$command" -w -nvxL OUTPUT |
     awk '$3=="DROP" && $1>0 {seen=1} END {exit !seen}'
 done
-# Positive TLS-verified public provider request through the only permitted socket.
-# The repository is a public, operator-created test fixture. No OAuth token.
+# Positive GitHub TLS/REST readback uses the ephemeral authenticated fixture below.
+# An anonymous REST 403 is not evidence of firewall failure.
 proxy=http://10.231.72.1:18443
-guest curl --silent --show-error --fail --proxy "$proxy" --noproxy '' \
-  --proto '=https' --connect-timeout 8 --max-time 25 \
-  https://api.github.com/repos/AaryanK/zpydy-mcp-test |
-  python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["full_name"]=="AaryanK/zpydy-mcp-test"; print("verified public fixture through TLS relay")'
 # A rejected CONNECT is evidence of proxy policy, not a provider HTTP denial.
 set +e
 code=$(guest curl --silent --proxy "$proxy" --noproxy '' --connect-timeout 5 \

@@ -244,6 +244,21 @@ class ScopedComputerTransport(ComputerTransport):
         # provider/host, even during rollout or rollback.
         return self if backend == self.backend else self.from_backend(backend)
 
+    async def mcp_operation(self, operation: dict) -> dict:
+        """Internal fixed MCP dispatch, never an agent Computer tool.
+
+        The API has already checked current provider authority. Reuse the same
+        private signed transport and nonce-bound response verification; no
+        Computer scope, workspace lease, or user shell is involved.
+        """
+        if (not self.backend.startswith("namespace:")
+                or type(operation) is not dict
+                or operation.get("op") not in {"check", "oauth", "discover", "invoke",
+                                               "probe", "primitive", "interactive"}
+                or len(json.dumps(operation, separators=(",", ":")).encode()) > 128_000):
+            raise ValueError("Invalid restricted MCP dispatch")
+        return await self._call("POST", "/v2/computer/mcp-operation", operation, timeout=55)
+
     async def create(self, *, scope: ComputerScope, profile: str = "general",
                      ttl_seconds: int = 900) -> dict:
         if (not isinstance(scope, ComputerScope)
