@@ -481,3 +481,27 @@ def test_failure_evidence_write_error_does_not_mask_original(ledger,monkeypatch)
         assert ledger.rows["owner-a",rid]["status"]=="uncertain"
         assert native._failure_capture.get() is None
     asyncio.run(scenario())
+
+
+def test_browser_ack_is_owner_scoped_completed_and_idempotent(ledger,monkeypatch):
+    from datetime import datetime, timezone
+    received=datetime.now(timezone.utc)
+    async def scenario():
+        rid=uuid4()
+        calls=[]
+        async def update(sql,owner,request_id):
+            assert "owner_id=$1 AND request_id=$2 AND status='completed'" in sql
+            assert "coalesce(client_received_at,now())" in sql
+            assert "updated_at" not in sql
+            calls.append((owner,request_id))
+            return received if owner=="owner-a" and request_id==rid else None
+        monkeypatch.setattr(ledger,"fetchval",update)
+        assert await native.acknowledge_delivery(rid,object())=={"recorded":True}
+        assert await native.acknowledge_delivery(rid,object())=={"recorded":True}
+        assert len(calls)==2
+        assert native._owner.await_args.kwargs["changing"] is True
+        monkeypatch.setattr(native,"_owner",AsyncMock(return_value="owner-b"))
+        with pytest.raises(HTTPException) as wrong_owner:
+            await native.acknowledge_delivery(rid,object())
+        assert wrong_owner.value.status_code==404
+    asyncio.run(scenario())
