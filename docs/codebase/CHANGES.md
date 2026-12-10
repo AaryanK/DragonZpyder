@@ -6,6 +6,8 @@
 - `api/agent_platform/mcp_egress_probe.py`: Controlled-canary-only TCP diagnostic; reachable forbidden target fails, negative results remain inconclusive without baseline and enforcing-policy evidence.
 - `api/tests/test_mcp_egress_probe.py`: Offline endpoint classification, required operator acknowledgement and probe result/exit-code contracts; no actual network requests.
 
+- `api/tests/mcp_egress_railway_probe.py`: Test host baseline, independent unprivileged network namespace, private/public direct-connect denial, Unix socket relay and allowed GitHub TLS. Qualification only, no credentials or API listener. Pending actual Railway test.
+- `api/tests/Dockerfile.mcp-egress-probe`: Minimal packaging of the fixed one-shot probe and relay; no application or production data, no recurring restart. Pending build.
 - `api/tests/mcp_egress_authenticated_ci.py`: Execute actual OAuth metadata discovery and broker repository read through the kernel-restricted namespace, using only read-scoped ephemeral CI token; no user OAuth or production authorization.
 - `api/tests/mcp_egress_ci_fixture.py`: Disposable credential-free CI canary listeners and exact-host CONNECT relay, numeric DNS address pinning; not a deployable production proxy.
 - `api/tests/mcp_egress_linux_canary.sh`: Stage a read-only copy of tracked Python source outside the inaccessible CI runner home, preserving the unprivileged UID and network rules; remove the temporary fixture on exit. Previous network checks passed but authenticated execution failed before Python startup with EACCES; rerun required.
