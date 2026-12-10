@@ -1,6 +1,24 @@
 # Codebase change records
 
-## 2026-12-10 — GitHub namespace read-pilot implementation
+## 2026-12-10 — Universal MCP boundary convergence
+
+- `api/agent_platform/mcp_network_boundary.py`: Replace the GitHub-only namespace with one provider-independent boundary for independently reviewed OAuth providers, public reads and exact signed Operly delegation; per-operation DNS-pinned HTTPS relay, fixed SDK selection, bounded data and no direct fallback. Use a separate pinned SDK v2 virtual environment, preserving the legacy adapter in the existing API.
+- `api/agent_platform/mcp_github_boundary.py`: Retired, replaced by the common boundary.
+- `api/agent_platform/mcp_connections.py`: Bind OAuth transport to reviewed issuer/resource and mark live owner-authorized grants isolated. GitHub App approval tools declare explicit app permission requirements rather than fictitious OAuth scopes; remote GitHub enforces user/installation intersection. No new provider grants without registry review.
+- `api/agent_platform/mcp_broker.py`: Preserve isolated grant selection across catalog narrowing and route discovery/invocation through the common boundary.
+- `api/agent_platform/mcp_host.py`: Negotiate modern SDK inside isolated interpreter, route probe and exact primitive operations through the same boundary.
+- `api/agent_platform/mcp_interactive.py`: Use the same namespace for each explicitly approved interactive round.
+- `api/agent_platform/mcp_actions.py`: Bind reviewed GitHub App permissions into the approval digest and response, preserving exact action claims.
+- `api/agent_platform/operly_mcp_client.py`: Route signed HTTPS Operly delegation through the same boundary when enabled, preserving upstream workspace authority and LangChain tool contract; private staging path unchanged.
+- `api/agent_platform/mcp_adapter.py`: Route reviewed public grants through the same boundary; production public MCP rejects missing namespace gate.
+- `api/Dockerfile`: Install isolated pinned modern SDK alongside existing dependencies.
+- `api/tests/test_mcp_github_boundary.py`: Expand tests to multiple reviewed providers, app permission grants, anonymous and signed Operly authority.
+- `api/tests/mcp_github_boundary_live.py`: Extend one-shot live smoke to a second real provider using the actual isolated SDK v2 path.
+- `api/tests/Dockerfile.mcp-egress-probe`: Package the common module and pinned SDK v2 for live qualification.
+
+The prior GitHub-only Railway probe passed; this successor revision is not yet qualified. Production flags remain disabled. Optional callbacks, remote tasks, arbitrary resource templates and unsupported credential/transport methods remain separate implementation requirements. Existing action ledger and user consent are mandatory.
+
+## 2026-12-10 — GitHub namespace read-pilot implementation (superseded)
 
 - `api/agent_platform/mcp_github_boundary.py`: Implement bounded per-operation Bubblewrap execution with read-only code mount, cleared environment, verified network namespace and zero capabilities, per-operation Unix relay, exact DNS-pinned HTTPS authorities and bounded credential transport. Only GitHub file/issue reads, OAuth discovery/exchange/refresh and documented app-token revocation. No arbitrary tool, shell, direct-connect fallback or user-provider registry.
 - `api/agent_platform/mcp_connections.py`: Route OAuth transport through the namespace when enabled; production requires the additional boundary flag, rejects incompatible external flags and restricts provider registry to GitHub reviewed reads. Local revocation remains authoritative; remote GitHub token deletion is best effort and must be independently verified.
