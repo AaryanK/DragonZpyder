@@ -1,5 +1,23 @@
 # Codebase change records
 
+## 2026-12-09 — Port canonical browser auth extraction from #300
+
+- `api/auth/README.md`: Canonical request authentication guide and boundary.
+- `api/auth/__init__.py`: Export immutable principal.
+- `api/auth/dependencies.py`: Shared request resolver and method-aware dependency; no authority expansion.
+- `api/auth/principal.py`: Subject-only immutable browser principal.
+- `api/agent_platform/first_party_chat.py`: Preserve existing _owner gates and adapter seams while delegating resolution.
+- `api/tests/test_identity_request_dependencies.py`: Retain reviewed offline authentication regression tests from #300; covered by existing identity-contracts CI glob.
+- `CODEBASE.md`: Add auth navigation.
+- `api/README.md`: Document request resolver ownership.
+- `api/identity/README.md`: Link shared facade.
+- `api/tests/README.md`: Add test navigation.
+- `docs/codebase/FILE_INDEX.md`: Add new tracked paths.
+- `docs/codebase/IMPLEMENTATION.md`: Document migrated scope and remaining identity route work.
+
+No production change, provider call or data migration. Existing #299/#300 remain historical review branches; this port avoids overwriting intervening cleanup changes. CI pending.
+
+
 ## 2026-12-09 — Repair historical PostgreSQL test collection
 
 - `api/tests/test_persistent_graph_postgres.py`: Restore repository API import path for root-invoked disposable PostgreSQL CI; no production behavior changes. Rerun required.

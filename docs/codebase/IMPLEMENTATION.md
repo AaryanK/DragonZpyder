@@ -579,3 +579,7 @@ Operator-supplied Hatchet inspection reports 19 successful and 6 failed legacy r
 ## Physical legacy executor retirement (2026-12-09, review branch)
 
 Remove the Personal wake/controller module and legacy schedule/execute functions from graph and goal modules. Preserve schema definitions for isolated fixture setup and existing records; status/cancellation no longer execute schema DDL or depend on retired scheduling flags. Both legacy binding modes expose only historical tools. Historical graph integrity, signed account validation and cross-owner isolation retain regression coverage. Native workflow authority and existing historical record states are unchanged. No deployment or live migration; recheck scheduler immediately before coordinated rollout.
+
+## Canonical request authentication extraction (ported from #300)
+
+Browser request authentication now shares auth.dependencies.resolve_browser_principal and immutable UserPrincipal. Existing _owner retains surface gates, response codes, trusted adapter seams and existing resource authorization. New browser endpoints may use CurrentUser with method-aware mutation protection; safe methods must not mutate. Service bearer, OIDC, delegated grants and the authoritative identity session store remain separate. No schema, cookie or endpoint change. Other independent identity HTTP routes are not migrated by this increment. The existing identity-contracts CI glob already includes the new regression. CI and rollout review pending.
