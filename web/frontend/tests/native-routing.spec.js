@@ -56,7 +56,7 @@ test("native Agent mode never calls the Operly proxy and scopes MCP aliases", as
   await apps.getByRole("searchbox",{name:"Search apps"}).fill("missing");
   await expect(apps.getByText("No matching accounts or providers.")).toBeVisible();
   await apps.getByRole("searchbox",{name:"Search apps"}).fill("operly");
-  await apps.getByRole("checkbox").check();
+  await apps.getByRole("checkbox",{name:"Test workspace",exact:true}).check();
   await page.getByRole("button", { name: /Close/ }).last().click();
   await page.locator("#message-input").fill("Research this for me");
   await page.locator("#composer").evaluate(element => element.requestSubmit());
@@ -1677,4 +1677,40 @@ test("routine appearance execution stays behind one receipt disclosure after the
   await disclosure.locator("summary").click();
   await expect(disclosure.getByText("appearance_update",{exact:true}).first()).toBeVisible();
   await expect(disclosure.getByText(/overall objective has not been independently verified/)).toBeVisible();
+});
+
+
+test("MCP selection survives Account to Chat navigation and refresh, but not identity changes",async({page})=>{
+  const alias="c"+"a".repeat(30), cid="00000000-0000-4000-8000-000000000193";
+  let accountId="mcp-fixture-account",calls=[];
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"mcp-fixture-csrf",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:accountId,display_name:"Fixture account",email:"fixture@example.test"}}));
+  await page.route("**/dz/recovery/status",r=>r.fulfill({json:{enabled:false}}));
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/internal/mcp/providers",r=>r.fulfill({json:{providers:[{provider_id:"github",description:"GitHub",requested_scopes:[]}]}}));
+  await page.route("**/dz/internal/mcp/connections",r=>r.fulfill({json:{connections:[{connection_id:alias,status:"active",label:"GitHub fixture",provider_id:"github",scopes:[]}]}}));
+  await page.route("**/dz/internal/mcp/actions",r=>r.fulfill({json:{enabled:false,actions:[]}}));
+  await page.route("**/dz/v2/personal/chat",r=>{
+    calls.push(r.request().postDataJSON());
+    return r.fulfill({json:{conversation_id:cid,message:"Fixture reply",dispatch:"dragonzpyder_first_party",execution_receipts:{status:"completed",tool_names:[],failed_tool_count:0}}});
+  });
+  await page.goto("/account");
+  await page.getByRole("button",{name:/Manage connections/}).click();
+  await page.getByRole("dialog",{name:"DragonZpyder MCP connections"}).getByRole("checkbox",{name:"GitHub fixture",exact:true}).check();
+  await page.goto("/app");
+  const indicator=page.locator("#composer").getByRole("button",{name:"Manage apps selected for chat"});
+  await expect(indicator).toContainText("Apps · 1");
+  await page.reload();
+  await expect(indicator).toContainText("Apps · 1");
+  await page.locator("#message-input").fill("Read my repository");
+  await page.locator("#composer").evaluate(form=>form.requestSubmit());
+  await expect.poll(()=>calls.length).toBe(1);
+  expect(calls[0].mcp_connection_ids).toEqual([alias]);
+  accountId="different-fixture-account";
+  await page.reload();
+  await expect(indicator).toHaveText("Apps");
 });

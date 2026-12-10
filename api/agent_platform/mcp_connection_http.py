@@ -26,6 +26,7 @@ router = APIRouter(prefix="/internal/mcp", include_in_schema=False)
 class BeginConnection(BaseModel):
     model_config = ConfigDict(extra="forbid")
     label: str = Field(default="", max_length=80)
+    automatic_chat: bool = False
 
 
 class BeginNativeConnection(BeginConnection):
@@ -87,7 +88,7 @@ async def start(provider_id: str, payload: BeginConnection, request: Request):
     try:
         url = await _manager(request).begin(
             owner=owner, session_secret=session, provider_id=provider_id,
-            label=payload.label,
+            label=payload.label, automatic_chat=payload.automatic_chat,
         )
         return {"authorization_url": url}
     except (BoundaryDenied, TimeoutError):
@@ -104,7 +105,7 @@ async def native_start(provider_id: str, payload: BeginNativeConnection, request
     try:
         url = await _manager(request).begin(owner=owner, session_secret=session,
                                            provider_id=provider_id, label=payload.label,
-                                           native_challenge=payload.code_challenge)
+                                           native_challenge=payload.code_challenge, automatic_chat=payload.automatic_chat)
         states = parse_qs(urlsplit(url).query).get("state", [])
         if len(states)!=1 or not re.fullmatch(r"[A-Za-z0-9_-]{43,128}",states[0]):
             raise ConnectionDenied("Authorization state unavailable")
@@ -175,7 +176,7 @@ async def callback(request: Request, state: str = "", code: str = "",
 async def connected(request: Request):
     _enabled()
     await _session(request, changing=False)
-    return HTMLResponse("<h1>Connection saved</h1><p>You may close this tab.</p>",
+    return HTMLResponse("<h1>Connection saved</h1><p><a href=\"/app\">Return to DragonZpyder chat</a> to continue your request. You may close this tab if you opened it separately.</p>",
                         headers={"Cache-Control": "no-store",
                                  "Referrer-Policy": "no-referrer"})
 
@@ -185,6 +186,22 @@ async def list_connections(request: Request):
     _enabled()
     owner, _ = await _session(request, changing=False)
     return {"connections": await _manager(request).list_connections(owner)}
+
+
+class AutomaticChatConsent(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool
+
+
+@router.post("/connections/{alias}/automatic-chat")
+async def automatic_chat(alias: str, payload: AutomaticChatConsent, request: Request):
+    _enabled()
+    owner, _ = await _session(request, changing=True)
+    try:
+        enabled = await _manager(request).set_automatic_chat(owner, alias, payload.enabled)
+        return {"automatic_chat": enabled}
+    except ConnectionDenied:
+        raise HTTPException(403, "Automatic chat consent not authorized") from None
 
 
 class ProbeConnection(BaseModel):
