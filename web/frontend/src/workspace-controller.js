@@ -82,6 +82,21 @@ function api(path,options={}){
   return requestJson(path,{...options,firstParty:state.firstParty});
 }
 
+// Best effort, authenticated and rate-limited locally; never send error
+// strings, paths, user content or session identifiers.
+let lastClientActivity=Object.create(null);
+let clientActivitySession=null;
+function clientActivity(event){
+  if(!state.firstParty||!state.session)return;
+  if(clientActivitySession!==state.session){clientActivitySession=state.session;lastClientActivity=Object.create(null);}
+  const now=performance.now();
+  if(lastClientActivity[event]!==undefined&&now-lastClientActivity[event]<1000)return;
+  lastClientActivity[event]=now;
+  void api("/dz/v2/personal/client-activity",{method:"POST",body:{surface:"browser",event}}).catch(()=>{});
+}
+listen(window,"error",()=>clientActivity("client_error"));
+listen(window,"unhandledrejection",()=>clientActivity("client_error"));
+
 function setRuntimeStatus(mode,text){patchWorkspace({runtime:{mode,text}});}
 function showToast(message,timeout=4200){
   patchWorkspace({toast:String(message||"")});
@@ -296,6 +311,7 @@ async function loadConversations({ restoreLatest = false } = {}) {
 
 async function openConversation(id, { archived = false } = {}) {
   if (!id || legacyBusy || (archived && !state.firstParty)) return;
+  clientActivity("conversation_opened");
   const run=!archived&&[...runs.values()].find(item=>item.session===state.session&&item.conversationId===id);
   if(run){returnToRunning(run.id);return;}
   switchDraftScope((archived?"archive:":"native:")+id);recoveryView=null;
@@ -703,6 +719,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
     // Best-effort receipt after applying a persisted native response to client state.
     // Never delay completion, retry execution, or acknowledge a different session.
     if(result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId&&state.session===requestSession){
+      clientActivity("response_applied");
       const appliedMs=Math.round(performance.now()-deliveryStart);
       const metrics=appliedMs<=3600000?{first_delta_ms:firstDeltaMs,applied_ms:appliedMs,visible_at_apply:document.visibilityState==="visible"&&ownsView()}:{};
       void api("/dz/v2/personal/requests/"+encodeURIComponent(requestId)+"/delivery-receipt",{method:"POST",body:metrics}).catch(()=>{});
@@ -718,6 +735,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, v
   } catch (error) {
     if(state.session!==requestSession)return;
     progress.finish(null,error);
+    clientActivity("request_unconfirmed");
     pending.update({pending:false,error:true});
     // The draft is recoverable on an ordinary failure, but never restore an
     // uncertain-delivery request where pressing Send could duplicate an action.
