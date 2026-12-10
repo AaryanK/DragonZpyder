@@ -121,7 +121,7 @@ def workflow_engine_guide(bound_tools):
 
 
 # Compatibility import: existing callers and tests use this name.
-from .capability_hub import model_capability_selector
+from .capability_hub import model_capability_selector, collect_authorized_tools
 
 
 def current_research_context() -> str:
@@ -778,9 +778,24 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
                    "Do not call select_capabilities for a simple response or a direct tool already visible. "
                    "The current candidate catalog is: "+(catalog or "none")+
                    ". Selection reveals schemas, not permission. Never interpret a draft as an active workflow.")
+    # One root registry owns assembly and duplicate-name checks. Provider
+    # adapters still own their own grants and scoped execution.
+    root_tools = collect_authorized_tools({
+        "research": search_tools,
+        "synthetic": synthetic_tools,
+        "external_apps": delegated_tools,
+        "computer": native_computer_tools,
+        "artifacts": artifact_tools,
+        "media": native_media_tools,
+        "workflows": workflow_tools,
+        "workflow_docs": workflow_docs_tools,
+        "memory": memory_tools,
+        "account": product_tools,
+        "verification": [check_quadratic_gradient_step, check_trilinear_interpolation],
+    })
     return create_deep_agent(
         model=model,
-        tools=[*search_tools, *synthetic_tools, *delegated_tools, *native_computer_tools, *artifact_tools, *native_media_tools, *workflow_tools, *workflow_docs_tools, *memory_tools, *product_tools, check_quadratic_gradient_step, check_trilinear_interpolation],
+        tools=root_tools,
         backend=virtual_state,
         checkpointer=checkpointer,
         # First match wins; default is otherwise permissive. These rules

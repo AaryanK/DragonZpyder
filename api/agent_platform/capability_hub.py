@@ -84,6 +84,27 @@ def _capability_name(item):
     return getattr(item,"name",None)
 
 
+def collect_authorized_tools(groups):
+    """Assemble one run-local root registry from trusted provider bindings.
+
+    No provider discovery, permission decision, invocation or schema cap occurs
+    here. Preserve the exact authorized tool objects and their order. Reject
+    collisions before building a graph rather than letting one provider replace
+    another tool under the same name. The gateway ceiling applies to exposed
+    schemas, not to this candidate registry.
+    """
+    bound = {}
+    for family, items in groups.items():
+        for item in items:
+            name = _capability_name(item)
+            if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]{0,79}", name):
+                raise CapabilityHubError("Invalid root capability name")
+            if name in bound:
+                raise CapabilityHubError("Duplicate or conflicting root capability names")
+            bound[name] = item
+    return list(bound.values())
+
+
 def capability_family_catalog(groups):
     """Project trusted, already-bound tools into their model-facing families.
 

@@ -607,3 +607,7 @@ FastAPI `web/main.py` is the only Web server. Remove the obsolete Node server, i
 ## Legacy monitor scheduler retirement (review branch)
 
 Remove independent staging web and local health Hatchet registrations and cron creation helpers. Keep monitoring algorithms, local diagnostic CLI and database receipts. Native workflow and cron registration remain unchanged; no production schedules, records or infrastructure changed. Before rollout, reconcile existing monitor jobs and crons against live Hatchet inventory.
+
+## Canonical root tool registration (review branch)
+
+All root Deep Agents tools pass through the existing capability hub's run-local assembly function. It preserves exact bound objects and order, rejects ambiguous names before graph construction, and does not invoke tools or expand permissions. The model-facing family selector and gateway 128-schema ceiling remain separate from candidate capacity. Specialists, framework middleware, deterministic chains and provider-specific authority remain scoped. Existing approved remote provider hub contracts are unchanged. No production change; CI pending.
