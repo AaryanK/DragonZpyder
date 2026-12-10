@@ -296,13 +296,12 @@ async def status():
     enabled = (os.getenv("DRAGONZPYDER_FIRST_PARTY_CHAT_ENABLED") == "1"
                and os.getenv("DRAGONZPYDER_IDENTITY_HTTP_ENABLED") == "1"
                and os.getenv("DRAGONZPYDER_AGENTS_ENABLED") == "1")
-    from .modular_voice import enabled as modular_voice_enabled
     from .openrouter_voice import enabled as openrouter_voice_enabled
     from .media_tools import enabled as media_ready
     from .media_policy import configured_operations
     return {"native_chat_enabled": enabled,
             "web_search_enabled": enabled and os.getenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED") == "1",
-            "modular_voice_enabled": enabled and modular_voice_enabled(),
+            "modular_voice_enabled": False,  # Retired transport; compatibility field.
             "openrouter_voice_enabled": enabled and openrouter_voice_enabled(),
             "artifacts_enabled": enabled and os.getenv("DRAGONZPYDER_AGENT_ARTIFACTS_ENABLED") == "1" and bool(os.getenv("DRAGONZPYDER_ARTIFACT_KEY_B64")),
             "computer_enabled": enabled and all(os.getenv(flag) == "1" for flag in (
@@ -312,11 +311,11 @@ async def status():
                 "DRAGONZPYDER_COMPUTER_OWNER_DAILY_USD","DRAGONZPYDER_COMPUTER_GLOBAL_DAILY_USD",
                 "DRAGONZPYDER_COMPUTER_RUNNER_URL","DRAGONZPYDER_COMPUTER_RUNNER_TOKEN",
                 "DRAGONZPYDER_COMPUTER_RUNNER_SIGNING_KEY","DRAGONZPYDER_ARTIFACT_KEY_B64")),
-            "voice_enabled": enabled and os.getenv("DRAGONZPYDER_NATIVE_VOICE_ENABLED") == "1" and bool(os.getenv("DRAGONZPYDER_NATIVE_VOICE_API_KEY")),
+            "voice_enabled": False,  # Retired realtime transport.
             "durable_workflows_enabled": enabled and all(os.getenv(x)=="1" for x in ("DRAGONZPYDER_NATIVE_DURABLE_WORKFLOWS_ENABLED","DRAGONZPYDER_AGENT_USE_GATEWAY","DRAGONZPYDER_AGENT_PARALLEL_GATEWAY_ENABLED","DRAGONZPYDER_AGENT_ARTIFACTS_ENABLED","DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED")) and bool(os.getenv("DRAGONZPYDER_NATIVE_DURABLE_MAX_USD")),
             "media_enabled": enabled and media_ready() and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED")=="1",
             "media_operations": sorted(configured_operations()) if enabled and media_ready() else [],
-            "voice_agent_enabled": enabled and os.getenv("DRAGONZPYDER_NATIVE_VOICE_AGENT_ENABLED")=="1" and os.getenv("DRAGONZPYDER_NATIVE_VOICE_ENABLED")=="1" and bool(os.getenv("DRAGONZPYDER_NATIVE_VOICE_API_KEY")) and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED")=="1",
+            "voice_agent_enabled": False,  # No separate voice agent.
             "request_ledger_enabled": enabled and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") == "1",
             "agent_stream_enabled": enabled and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") == "1" and os.getenv("DRAGONZPYDER_FIRST_PARTY_STREAM_ENABLED") == "1",
             "automatic_tools_enabled": enabled and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") == "1",

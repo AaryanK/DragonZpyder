@@ -331,3 +331,22 @@ def test_gateway_reports_safe_voice_failure_phase(monkeypatch,path,status,outcom
     with pytest.raises(HTTPException) as failure:
         asyncio.run(voice.gateway(request,path,body))
     assert failure.value.detail=={"code":code,"outcome":outcome}
+
+def test_native_voice_capability_only_advertises_canonical_transport(monkeypatch):
+    from agent_platform.first_party_chat import status
+    configured(monkeypatch)
+    monkeypatch.setenv("DRAGONZPYDER_NATIVE_VOICE_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_NATIVE_VOICE_AGENT_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_NATIVE_VOICE_API_KEY","unused-old-key")
+    monkeypatch.setenv("DRAGONZPYDER_MODULAR_VOICE_ENABLED","1")
+    result=asyncio.run(status())
+    assert result["openrouter_voice_enabled"] is True
+    assert result["voice_enabled"] is False
+    assert result["voice_agent_enabled"] is False
+    assert result["modular_voice_enabled"] is False
+
+def test_canonical_session_offer_keeps_transport_neutral_fields():
+    session=uuid4()
+    offer=voice.SessionOffer(session_id=session)
+    assert offer.session_id==session and offer.conversation_id is None
+    assert offer.mcp_connection_ids==[] and offer.source=="browser"

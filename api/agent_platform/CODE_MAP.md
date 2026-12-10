@@ -79,7 +79,7 @@ Source reading (opt-in): `web_research.py` creates a fresh search/fetch grant fo
 | [`eval_runner.py`](eval_runner.py) | Navigation hint: eval runner; source behavior not independently reviewed. | Indexed |
 | [`evaluation.py`](evaluation.py) | Navigation hint: evaluation; source behavior not independently reviewed. | Indexed |
 | [`first_party_chat.py`](first_party_chat.py) | First-party Personal HTTP session, conversations, chat, streaming, request ledger, goal lookup and cancellation; resolves owner before execution and binds managed MCP tools. | Reviewed |
-| [`first_party_voice.py`](first_party_voice.py) | Opt-in audio-only WebRTC start/end and expired-session cleanup; durable reservations, no embedded provider key or agent tools. | Reviewed |
+| [`first_party_voice.py`](first_party_voice.py) | Historical realtime end and expiry cleanup only. | Reviewed |
 | [`frontier_batch.py`](frontier_batch.py) | Navigation hint: frontier batch; source behavior not independently reviewed. | Indexed |
 | [`frontier_stress.py`](frontier_stress.py) | Navigation hint: frontier stress; source behavior not independently reviewed. | Indexed |
 | [`gateway_parent_budget.py`](gateway_parent_budget.py) | ParentBudgetGateway reserves a conservative ceiling before dispatch; ambiguous costs retain their hold. | Reviewed |
@@ -146,7 +146,7 @@ Reviewed entries are source-inspected summaries; indexed entries are navigation 
 - Reviewed authoring procedures now live in [file_skills.py](file_skills.py); the experimental shadow classifier and provider transport are retired.
 - [execution_contract.py](execution_contract.py): Shared bounded execution and exact current-turn checkpoint identification.
 - [first_party_chat.py](first_party_chat.py): Bind native chat request ledger to selected MCP, artifact, computer, media and workflow capabilities, configured model and exact recovery while preserving login independence.
-- [first_party_voice.py](first_party_voice.py): Opt-in realtime WebRTC voice transport and authenticated transcript handoff into canonical chat with exact event identity.
+- [first_party_voice.py](first_party_voice.py): Historical realtime teardown only; native sessions use openrouter_voice.py.
 - [harness.py](harness.py): Bind reviewed native, delegated and programmatic tools and bounded inference recovery in one Deep Agents graph.
 - [mcp_broker.py](mcp_broker.py): Normalize relevance of authorized capability metadata while retaining schema and invocation grants.
 - [mcp_managed_catalog.py](mcp_managed_catalog.py): Bound direct reviewed reads and QuickJS bridge, recheck account authority, enforce shared quotas and scheduled policy.

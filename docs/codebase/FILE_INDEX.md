@@ -91,7 +91,7 @@ Shared harness, runtime, capabilities, MCP, bridges, scheduling, budgets, memory
 | [`eval_runner.py`](../../api/agent_platform/eval_runner.py) | Navigation hint: eval runner; source behavior not independently reviewed. | Indexed |
 | [`evaluation.py`](../../api/agent_platform/evaluation.py) | Navigation hint: evaluation; source behavior not independently reviewed. Independent benchmark profile aggregation. Exclude incomplete benchmark cost evidence. | Indexed |
 | [`first_party_chat.py`](../../api/agent_platform/first_party_chat.py) | First-party Personal HTTP session, conversations, chat, streaming, request ledger, goal lookup and cancellation; resolves owner before execution and binds managed MCP tools. Recovers incomplete exact-turn evidence after classified provider failure. Verify explicit requested artifacts through owner-scoped readback. Configured model and observed provider costs. Research evidence reconciliation. Align production supersteps. Automatic ordinary tool binding. Explicit tool-intent routing. Current-run quality receipt response. | Reviewed |
-| [`first_party_voice.py`](../../api/agent_platform/first_party_voice.py) | Opt-in audio-only WebRTC start/end and expired-session cleanup; durable reservations, no embedded provider key or agent tools. | Reviewed |
+| [`first_party_voice.py`](../../api/agent_platform/first_party_voice.py) | Historical realtime end and expiry cleanup only. | Reviewed |
 | [`frontier_batch.py`](../../api/agent_platform/frontier_batch.py) | Navigation hint: frontier batch; source behavior not independently reviewed. | Indexed |
 | [`frontier_stress.py`](../../api/agent_platform/frontier_stress.py) | Navigation hint: frontier stress; source behavior not independently reviewed. | Indexed |
 | [`gateway_parent_budget.py`](../../api/agent_platform/gateway_parent_budget.py) | ParentBudgetGateway reserves a conservative ceiling before dispatch; ambiguous costs retain their hold. | Reviewed |
@@ -290,7 +290,7 @@ Backend contracts, regressions, PostgreSQL integration, and explicitly gated liv
 | [`test_first_party_goal_management.py`](../../api/tests/test_first_party_goal_management.py) | Test target: first party goal management; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_first_party_request_ledger.py`](../../api/tests/test_first_party_request_ledger.py) | Test target: first party request ledger; inspect assertions and fixtures for the exact contract. Automatic capability fingerprint tests. | Indexed |
 | [`test_first_party_request_ledger_postgres.py`](../../api/tests/test_first_party_request_ledger_postgres.py) | Test target: first party request ledger postgres; inspect assertions and fixtures for the exact contract. | Indexed |
-| [`test_first_party_voice.py`](../../api/tests/test_first_party_voice.py) | Test target: first party voice; inspect assertions and fixtures for the exact contract. | Indexed |
+| [`test_first_party_voice.py`](../../api/tests/test_first_party_voice.py) | Historical realtime end and expiry cleanup only. | Reviewed |
 | [`test_frontier_batch.py`](../../api/tests/test_frontier_batch.py) | Test target: frontier batch; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_frontier_live_trust_boundary.py`](../../api/tests/test_frontier_live_trust_boundary.py) | Test target: frontier live trust boundary; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_frontier_stress.py`](../../api/tests/test_frontier_stress.py) | Test target: frontier stress; inspect assertions and fixtures for the exact contract. | Indexed |
@@ -859,13 +859,10 @@ These entries reconcile paths added after the documented baseline; Indexed descr
 
 | File | Purpose | Evidence |
 | --- | --- | --- |
-| [`api/agent_platform/modular_voice.py`](../../api/agent_platform/modular_voice.py) | Room-scoped voice admission, expiry, participant token and authenticated worker turn dispatch. | Reviewed |
+| [`api/agent_platform/modular_voice.py`](../../api/agent_platform/modular_voice.py) | Historical LiveKit room end and expiry cleanup only. | Reviewed |
 | [`api/agent_platform/migrations/20261126_modular_voice.sql`](../../api/agent_platform/migrations/20261126_modular_voice.sql) | Extend native voice session ledger for modular transport, hashed room nonce and original session authority. | Reviewed |
-| [`api/requirements-voice.txt`](../../api/requirements-voice.txt) | Separate streaming speech worker dependencies, no reasoning provider. | Reviewed |
-| [`api/voice_worker.py`](../../api/voice_worker.py) | LiveKit worker with Deepgram Flux STT, Aura TTS and local VAD; confirmed turns delegated to canonical harness; no local LLM. | Reviewed |
-| [`api/Dockerfile.voice`](../../api/Dockerfile.voice) | Separate streaming audio worker image with predownloaded VAD model. | Reviewed |
 | [`web/frontend/src/modular-voice.js`](../../web/frontend/src/modular-voice.js) | Connect and publish microphone, attach remote audio, receive room-scoped result events. | Reviewed |
-| [`api/tests/test_modular_voice.py`](../../api/tests/test_modular_voice.py) | Offline config, token restriction and authorization regression tests. | Reviewed |
+| [`api/tests/test_modular_voice.py`](../../api/tests/test_modular_voice.py) | Historical LiveKit room end and expiry cleanup only. | Reviewed |
 
 ## OpenRouter-only voice additions
 

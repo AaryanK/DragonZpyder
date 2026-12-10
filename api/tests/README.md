@@ -28,7 +28,7 @@ Read [repository instructions](../../AGENTS.md) and [codebase navigation](../../
 | [`test_first_party_goal_management.py`](test_first_party_goal_management.py) | Test target: first party goal management; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_first_party_request_ledger.py`](test_first_party_request_ledger.py) | Test target: first party request ledger; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_first_party_request_ledger_postgres.py`](test_first_party_request_ledger_postgres.py) | Test target: first party request ledger postgres; inspect assertions and fixtures for the exact contract. | Indexed |
-| [`test_first_party_voice.py`](test_first_party_voice.py) | Test target: first party voice; inspect assertions and fixtures for the exact contract. | Indexed |
+| [`test_first_party_voice.py`](test_first_party_voice.py) | Historical realtime hangup and teardown-only route tests. | Indexed |
 | [`test_frontier_batch.py`](test_frontier_batch.py) | Test target: frontier batch; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_frontier_live_trust_boundary.py`](test_frontier_live_trust_boundary.py) | Test target: frontier live trust boundary; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_frontier_stress.py`](test_frontier_stress.py) | Test target: frontier stress; inspect assertions and fixtures for the exact contract. | Indexed |

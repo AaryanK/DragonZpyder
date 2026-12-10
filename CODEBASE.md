@@ -35,7 +35,7 @@ See [2026-12-03 findings and capability-layer roadmap](docs/codebase/LATEST_FIND
 | Identity and login | [api/identity/](api/identity/README.md) | [password](api/tests/test_identity_password_login.py), [mobile](api/tests/test_identity_mobile_provider.py), [sessions](api/tests/test_identity_browser_sessions.py) |
 | Frontend and browser routing | [web/main.py](web/main.py), [React source](web/frontend/src/README.md), [workspace controller](web/frontend/src/workspace-controller.js) | [native routing](web/frontend/tests/native-routing.spec.js), [native proxy](web/tests/test_native_first_party_proxy.py) |
 | Model gateway and budgets | [api/main.py](api/main.py), [provider_gateway.py](api/provider_gateway.py) | [gateway](api/tests/test_fastapi_gateway.py), [budget](api/tests/test_budget_reservations.py) |
-| Voice | [first_party_voice.py](api/agent_platform/first_party_voice.py), [VoiceOrb.jsx](web/frontend/src/VoiceOrb.jsx) | [API voice](api/tests/test_first_party_voice.py), [browser voice](web/frontend/tests/voice-orb.spec.js) |
+| Voice | [openrouter_voice.py](api/agent_platform/openrouter_voice.py), [VoiceOrb.jsx](web/frontend/src/VoiceOrb.jsx) | [API voice](api/tests/test_openrouter_voice.py), [browser voice](web/frontend/tests/voice-orb.spec.js) |
 | Operly delegation | [workspace_bridge.py](api/agent_platform/workspace_bridge.py), [personal_bridge.py](api/agent_platform/personal_bridge.py) | [workspace](api/tests/test_workspace_bridge.py), [Personal MCP](api/tests/test_personal_mcp_bridge.py) |
 
 ## Keeping this useful

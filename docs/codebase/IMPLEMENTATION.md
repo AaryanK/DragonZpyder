@@ -344,7 +344,7 @@ Once `/dz/status` establishes routing, signed-out `/app` goes directly to `/logi
 
 ## Modular streaming voice
 
-The optional modular route uses LiveKit WebRTC, Deepgram Flux STT and Aura streaming TTS, with no separate reasoning model. The canonical chat ledger and owner-scoped harness execute completed transcripts; original session authority is checked repeatedly. The browser prefers modular when the operator flag is enabled. Existing realtime transport remains independently gated. The worker uses a dedicated internal service credential and room nonce, not user cookies. Configure LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET and DRAGONZPYDER_VOICE_WORKER_TOKEN; worker additionally needs DEEPGRAM_API_KEY and DRAGONZPYDER_VOICE_API_ORIGIN. Apply the modular voice session migration after the native voice migration before enabling DRAGONZPYDER_MODULAR_VOICE_ENABLED. The duration/session quotas are admission bounds, not a verified provider-dollar ceiling. No live call, production migration or deployment has been performed. Full confirmed answer playback is streamed by TTS, but agent generation is not yet streamed into TTS; interruption does not replay an accepted task. Android modular transport and latency benchmarks remain pending.
+Historical modular LiveKit/Deepgram voice is retired in this review branch. Existing provider-room teardown and expiry reconciliation remain; no new modular admission or transcript dispatch. OpenRouter is the only native session path.
 
 ## OpenRouter-only voice (preferred gated transport)
 
@@ -587,3 +587,7 @@ Browser request authentication now shares auth.dependencies.resolve_browser_prin
 ## Shared capability schema exposure (reconcile #246)
 
 The existing capability hub owns the model-facing family inventory and selector in addition to provider binding. The canonical harness calls the same selector implementation; existing first-party scope, tool family selection, guarded request intersection and 128-schema ceiling remain unchanged. This intentionally does not import #246's competing 40-tool limiter, enable public MCP for new surfaces, combine remote account grants, or widen durable authority. Provider adapters still construct and enforce their own authorized bindings. Existing selection/revocation tests now target the canonical module. Further provider registry unification and cross-surface exposure policy require independent compatibility verification.
+
+## Native voice consolidation (review branch)
+
+OpenRouter owns native session admission, transcription, canonical chat and speech. Realtime and modular APIs retain only scoped end and expiry cleanup for historical reservations. The standalone LiveKit worker, image and dependency manifest are removed. Historical migrations, rows, cleanup dependencies, old-client status fields and legacy Operly Web fallback remain; no production provider or data changes. Existing frontend compatibility routes are still present until the Web cutover. Reconcile old provider sessions before removing teardown paths. CI and production qualification pending.

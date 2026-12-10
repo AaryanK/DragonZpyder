@@ -1,5 +1,24 @@
 # Codebase change records
 
+## 2026-12-09 — Retire redundant native voice admission
+
+- `api/agent_platform/first_party_voice.py`: Remove realtime start/turn, keep scoped historical end and expiry cleanup.
+- `api/agent_platform/modular_voice.py`: Remove room creation, token issuance, worker authorization and transcript execution; preserve restricted historical teardown.
+- `api/agent_platform/openrouter_voice.py`: Own the session offer schema directly; preserve wire fields and canonical voice execution.
+- `api/agent_platform/first_party_chat.py`: Advertise retired native voice transports as false regardless of stale flags.
+- `api/Dockerfile.voice`: Remove retired standalone voice worker image.
+- `api/requirements-voice.txt`: Remove retired standalone voice worker dependency manifest.
+- `api/voice_worker.py`: Remove retired standalone LiveKit/Deepgram transport worker.
+- `api/tests/test_first_party_voice.py`: Verify teardown-only routes and fixed provider hangup.
+- `api/tests/test_modular_voice.py`: Verify teardown-only routes, secure cleanup credentials and room validation.
+- `api/tests/test_native_harness_extensions.py`: Remove obsolete direct realtime turn test; canonical voice replay/owner tests remain.
+- `api/tests/test_openrouter_voice.py`: Verify old flags cannot enable retired paths and canonical offer fields remain.
+- `.github/workflows/dragonzpyder-api.yml`: Remove standalone worker import job.
+- `api/README.md`, `api/agent_platform/README.md`, `api/agent_platform/CODE_MAP.md`, `docs/codebase/FILE_INDEX.md`, `docs/codebase/IMPLEMENTATION.md`, `docs/universal-harness-v4.md`, `CODEBASE.md`, `api/tests/README.md`: Update architecture and test navigation; retain historical schema guidance.
+
+Operator dashboard reported OpenRouter enabled and both older native transports disabled; no standalone voice worker service observed. Historical session/provider state not independently inventoried, so teardown and schema migrations stay. No production data, provider session, environment or deployment change. CI pending.
+
+
 ## 2026-12-09 — Consolidate capability schema policy into the existing hub
 
 - `api/agent_platform/capability_hub.py`: Own canonical model-led family catalog and schema exposure; retain existing provider binding and gateway ceiling.
