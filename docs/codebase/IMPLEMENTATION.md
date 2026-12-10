@@ -590,3 +590,7 @@ Tasks now integrates the existing `/v2/personal/crons` and `/v2/personal/event-s
 ## Canonical browser voice convergence (2026-12-10)
 
 Native browser voice uses canonical session admission, AudioWorklet capture, turn/status/speech/end and session-bound committed conversation readback. No retired native WebRTC/modular or Operly fallback for native sessions. Separate nonnative Operly compatibility retained until cutover. CI and live speech acceptance pending.
+
+## Native approval inbox and transcript store convergence (2026-12-10)
+
+Native chat transport and React presentation now consume the same framework-independent `transcript-store.js` rather than importing presentation from the controller. The existing receipt validation, retained-view and public progress bounds remain authoritative. The native Approvals page and inline receipt review use the same MCP exact-action component; trusted receipt IDs filter the inline view, but owner authentication and digest validation remain server-side. No provider read until explicit inline load, no automatic action or retry. The contextual execution tab consumes only selected transcript evidence; no new inference or speculative progress. CI/live acceptance pending.
