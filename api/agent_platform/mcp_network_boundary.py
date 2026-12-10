@@ -556,7 +556,9 @@ async def _child(host_ns):
 
 async def _runner_entry():
     """Fixed private executor entrypoint; never run inside a user Computer session."""
-    if os.getuid() != 10002 or os.getgid() != 10002 or remote_runner_enabled():
+    if (os.getuid() != 10002 or os.getgid() != 10002
+            or os.geteuid() != 10002 or os.getegid() != 10002
+            or any(gid != 10002 for gid in os.getgroups()) or remote_runner_enabled()):
         raise BoundaryDenied("Invalid execution host identity")
     raw = sys.stdin.buffer.read(MAX_INPUT + 1)
     if len(raw) > MAX_INPUT:
