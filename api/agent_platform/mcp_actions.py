@@ -59,7 +59,7 @@ def policy_identity(provider,capability):
     return policy
 
 
-async def resolve(manager,owner,alias,capability):
+async def resolve(manager,owner,alias,capability,*,automatic_chat=False):
     require_action_gate()
     records=await manager.list_connections(owner)
     record=next((r for r in records if r["connection_id"]==alias and r["status"]=="active"),None)
@@ -67,7 +67,8 @@ async def resolve(manager,owner,alias,capability):
     if not provider:
         raise ConnectionDenied("Action account unavailable")
     policy=policy_identity(provider,capability)
-    grant=await manager.grant_reviewed_action(owner=owner,alias=alias,capability=capability,authorized=True)
+    grant=await manager.grant_reviewed_action(owner=owner,alias=alias,capability=capability,authorized=True,
+        **({"automatic_chat":True} if automatic_chat else {}))
     if grant.url!=policy["endpoint"] or grant.sdk_mode!=policy["mode"]:
         raise ConnectionDenied("Action provider changed")
     tools=await asyncio.wait_for(discover_granted_mcp_tools([grant],max_tools=1),timeout=25)
@@ -93,11 +94,12 @@ def approval_view(manager,owner,row):
             "question":payload["continuation"]["question"] if state=="pending" and payload.get("continuation") else None}
 
 
-async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=None):
+async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=None,automatic_chat=False):
     require_action_gate()
     if type(arguments) is not dict or len(canonical(arguments))>16000:
         raise ConnectionDenied("Action arguments exceed bound")
-    record,policy,grant,tool=await resolve(manager,owner,alias,capability)
+    record,policy,grant,tool=await resolve(manager,owner,alias,capability,
+        **({"automatic_chat":True} if automatic_chat else {}))
     if policy.get("interactive_form"):
         from .mcp_interactive import enabled
         if not enabled():raise ConnectionDenied("Interactive MCP actions unavailable")
