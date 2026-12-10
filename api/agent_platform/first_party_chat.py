@@ -1453,6 +1453,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     manager=manager, owner=user, selected_account_ids=chosen,
                     scheduled=False, objective=payload.message, conversation_id=conversation_id,
                     automatic_account_ids=automatic,
+                    routine_request=(payload.request_id,payload.message) if discover_apps and payload.request_id else None,
                     **({"authorize":authority or authorize_apps} if authority or discover_apps else {}),
                 ))
             except (ConnectionDenied, ValueError, RuntimeError):
