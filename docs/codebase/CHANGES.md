@@ -1,5 +1,16 @@
 # Codebase change records
 
+## 2026-12-10 — Correlated callback ancestry and capability-selection evidence
+
+- `api/agent_platform/run_telemetry.py`: Retain bounded in-memory callback parent links (maximum 2,048) and project local observation sequence, nearest observed parent/delegation sequence and ancestry availability. Add model callback schema/proposed-call counts when supplied, fixed initial routing tier/reason and up to 128 selector decisions with omission count. Never serialize raw callback IDs, messages, aliases, prompts, tool schemas, arguments, outputs or arbitrary provider metadata. Memory search and fixed discovery tool families receive explicit safe labels.
+- `api/agent_platform/harness.py`: Observe catalog, accepted/rejected selection, capacity overflow/reset and schema exposure through the existing optional selector. No change to tool authorization, selection or invocation semantics. Counts describe selector inputs/outputs before subsequent guards, not wire-level provider acceptance.
+- `api/agent_platform/first_party_chat.py`, `api/agent_platform/native_workflows.py`, `api/agent_platform/runtime.py`: Pass the existing per-execution collector into the harness and record initial routing policy evidence for actual agent executions. Internal runtime continues its existing evidence logging; workflow recovery does not create a new model execution.
+- `api/admin_evidence.py`: Project whitelisted routing decisions, ancestry indices, exposure/proposal counts and bounded selection events in existing completed and failure receipt sources. Unknown or absent fields stay null. Relationships are scoped to one callback collector, not end-to-end distributed span IDs; overlapping callback/stream records are not additive.
+- `api/tests/test_harness_v2.py`: Assert selection and exposure observation without altering gateway ceilings or revealing candidate aliases.
+- `api/tests/test_admin_evidence.py`: Assert callback ancestry, absent-parent handling, redacted schema/proposal counts, selection retention bounds and PostgreSQL receipt projections.
+
+No production deployment or storage migration. Full cross-service span propagation, routing fallback events, memory retrieval result metrics, per-connector outcomes and independent telemetry delivery verification remain incomplete. Fresh CI required.
+
 ## 2026-12-10 — Live activity, browser receipts, invoice comparison and automated operations probes
 
 - `api/admin_evidence.py`: Add bounded 24-hour latest-state activity across request, workflow, inference and browser receipts with per-source errors and truncation. Expand incident candidates with workflow attention, evaluate fixed operational warning thresholds with unknown and insufficient-sample states, expose admission-to-ack measurements, and compare exact-period inference ledger costs against up to six explicitly scope-confirmed operator-supplied finalized USD invoice totals. No billing API access or invoice verification is implied. No new telemetry database.
