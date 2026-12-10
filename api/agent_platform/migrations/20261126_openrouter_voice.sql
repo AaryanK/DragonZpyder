@@ -15,3 +15,6 @@ CREATE TABLE IF NOT EXISTS dz_openrouter_voice_speech (
 ALTER TABLE dz_native_voice_sessions ADD COLUMN IF NOT EXISTS source_channel text NOT NULL DEFAULT 'browser';
 ALTER TABLE dz_native_voice_sessions ADD COLUMN IF NOT EXISTS bridge_token_sha256 text;
 CREATE UNIQUE INDEX IF NOT EXISTS dz_voice_bridge_grant ON dz_native_voice_sessions(bridge_token_sha256) WHERE bridge_token_sha256 IS NOT NULL;
+
+-- Optional client-reported natural playback completion; not an audio recording.
+ALTER TABLE dz_openrouter_voice_speech ADD COLUMN IF NOT EXISTS playback_ended_at timestamptz;
