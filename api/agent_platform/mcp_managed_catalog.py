@@ -48,7 +48,7 @@ class ManagedMcpRunCatalog(McpRunCatalog):
         # Connection aliases are random, owner-scoped identifiers. Never hash
         # arbitrary model-supplied strings or unselected accounts.
         key=None
-        if provider_id in self._entries and isinstance(provider_id,str) and re.fullmatch(r"c[a-f0-9]{30}",provider_id):
+        if isinstance(provider_id,str) and provider_id in self._entries and re.fullmatch(r"c[a-f0-9]{30}",provider_id):
             key=hashlib.sha256(("dz-mcp-ops-v1\0"+self.owner+"\0"+provider_id).encode()).hexdigest()
         try:
             async with self._quota_lock:
