@@ -1,5 +1,15 @@
 # Codebase change records
 
+## 2026-12-10 — Preserve selected MCP accounts through Account and Chat navigation
+
+- `web/frontend/src/runtime.jsx`: persist up to ten valid opaque selected aliases in tab session storage keyed to confirmed identity; clear on mismatch/logout; no credential storage or automatic selection.
+- `web/frontend/src/AccountTemplate.jsx`: restore confirmed account selection and clear on logout.
+- `web/frontend/src/workspace-controller.js`: restore same-identity tab selection on chat bootstrap and clear on session loss; the server still validates all submitted aliases and grants.
+- `web/frontend/src/NativeMcpCenter.jsx`: use one selection setter for checkboxes, refreshed active-account filtering, and confirmed disconnect.
+- `web/frontend/src/PersonalTemplate.jsx`: visibly show the selected count and Manage apps in chat composer.
+- `web/frontend/tests/native-routing.spec.js`: verify Account to Chat navigation, reload, actual streaming request alias handoff, and identity change isolation. This is not cross-device persistence or live provider invocation qualification.
+
+
 ## 2026-12-10 — OAuth HTTP client compatibility
 
 - `api/agent_platform/mcp_connections.py`: select the actual Authlib client's HTTPX transport and response types for authorization, token exchange, refresh and revocation while retaining the canonical reviewed namespace wire transport. Live browser authorization initiation returned 200 but callback crashed because Authlib's httpx2 client received an incompatible httpx response stream. No direct-connect fallback or credential/authority changes.
