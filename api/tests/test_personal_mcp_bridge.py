@@ -268,3 +268,7 @@ def test_direct_graph_status_does_not_invent_receipts_for_missing_graph(monkeypa
         payload.scheduled_wake = True
         assert asyncio.run(direct_graph_status(payload)) is None
         assert lookup.await_count == 1
+
+def test_execution_receipt_compatibility_export_is_canonical():
+    from agent_platform import personal_bridge, execution_contract
+    assert personal_bridge.execution_receipt_report is execution_contract.execution_receipt_report

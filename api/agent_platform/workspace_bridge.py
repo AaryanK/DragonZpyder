@@ -17,7 +17,8 @@ from typing import Literal
 from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from .personal_bridge import _authorized, execution_receipt_report
+from .personal_bridge import _authorized
+from .execution_contract import execution_receipt_report
 from .execution_contract import graph_superstep_limit
 
 router = APIRouter()
@@ -162,11 +163,8 @@ async def run_workspace(
         # No automatic retries or alternate agents after an ambiguous effect.
         reason = controlled_termination_reason(error)
         if reason is None:
-            from .personal_bridge import inference_failure_code
-            reason = {"INFERENCE_PROVIDER_UNAVAILABLE":"inference_provider_unavailable",
-                      "INFERENCE_LIMIT_REACHED":"inference_limit_reached",
-                      "INFERENCE_OUTPUT_LIMIT_REACHED":"inference_output_limit_reached",
-                      "INFERENCE_TOOL_SELECTION_REJECTED":"inference_tool_selection_rejected"}.get(inference_failure_code(error))
+            from .execution_contract import inference_recovery_reason
+            reason = inference_recovery_reason(error, include_request_rejection=False)
         if isinstance(error, TimeoutError):
             reason = "execution_deadline"
         if reason is None:

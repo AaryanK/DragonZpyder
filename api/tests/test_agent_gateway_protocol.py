@@ -269,3 +269,14 @@ def test_only_typed_gateway_shape_rejections_are_classified():
     generic = BadRequestError("Invalid tool count",response=response,body={"error":{"message":"Invalid tool count"}})
     assert inference_failure_code(typed) == "INFERENCE_REQUEST_REJECTED"
     assert inference_failure_code(generic) is None
+
+def test_shared_inference_recovery_mapping_preserves_surface_policy(monkeypatch):
+    from agent_platform import execution_contract as contract, personal_bridge
+    assert personal_bridge.inference_failure_code is contract.inference_failure_code
+    assert personal_bridge.execution_receipt_report is contract.execution_receipt_report
+    monkeypatch.setattr(contract, "inference_failure_code", lambda _: "INFERENCE_REQUEST_REJECTED")
+    assert contract.inference_recovery_reason(RuntimeError()) == "inference_request_rejected"
+    assert contract.inference_recovery_reason(RuntimeError(), include_request_rejection=False) is None
+    monkeypatch.setattr(contract, "inference_failure_code", lambda _: "INFERENCE_PROVIDER_UNAVAILABLE")
+    assert contract.inference_recovery_reason(RuntimeError()) == "inference_provider_unavailable"
+    assert contract.inference_recovery_reason(RuntimeError(), include_request_rejection=False) == "inference_provider_unavailable"

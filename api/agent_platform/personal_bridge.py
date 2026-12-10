@@ -61,73 +61,8 @@ def _authorized(
             and hmac.compare_digest(proof, mcp_secret))
 
 
-def execution_receipt_report(report: dict) -> dict:
-    """Current-turn tool outcomes only; never disclose calls, arguments or data."""
-    names = [
-        name for name in report.get("successful_tools", [])
-        if isinstance(name, str) and 1 <= len(name) <= 80
-        and name.replace("_", "").replace("-", "").isalnum()
-    ][:40]
-    failures = report.get("failed_tool_count", 0)
-    if type(failures) is not int or failures < 0:
-        failures = 0
-    readbacks = report.get("artifact_readback_paths", [])
-    return {
-        "tool_names": names,
-        "failed_tool_count": min(100, failures),
-        **({"failed_tool_names": [n for n in report["failed_tool_names"] if isinstance(n,str) and 1 <= len(n) <= 80 and n.replace("_","").replace("-","").isalnum()][:40]} if report.get("failed_tool_names") else {}),
-        "artifact_readback_count": (
-            min(30, len(readbacks))
-            if isinstance(readbacks, list)
-            and "write_file" in names and "read_file" in names else 0
-        ),
-        "status": "incomplete" if report.get("status") == "incomplete" else "completed",
-        "objective_verified": False,
-    }
-
-
-def inference_failure_code(error: Exception) -> str | None:
-    """Classify only known OpenAI-compatible SDK failures; never expose text.
-
-    Do not classify MCP/tool errors as inference failures based on their HTTP
-    status alone. A nested provider APIStatusError may be wrapped by LangGraph.
-    """
-    seen: set[int] = set()
-    current: BaseException | None = error
-    for _ in range(5):
-        if current is None or id(current) in seen:
-            break
-        seen.add(id(current))
-        error_type = type(current)
-        # Recognize SDK wrappers without classifying tool errors by prose.
-        if error_type.__module__.startswith(("openai", "langchain_openai")):
-            if error_type.__name__ in ("APIConnectionError", "APITimeoutError", "OpenAITimeoutError"):
-                return "INFERENCE_PROVIDER_UNAVAILABLE"
-            status = getattr(current, "status_code", None)
-            if status == 429:
-                return "INFERENCE_LIMIT_REACHED"
-            if status in (400, 403, 413):
-                from .gateway_protocol import REQUEST_SHAPE_CODE, TOOL_COUNT_CODE
-                body = getattr(current, "body", None)
-                detail = body.get("error", body) if isinstance(body, dict) else None
-                if (isinstance(detail, dict) and detail.get("type") == "dragonzpyder_inference_error"
-                        and detail.get("code") in (REQUEST_SHAPE_CODE, TOOL_COUNT_CODE)):
-                    return "INFERENCE_REQUEST_REJECTED"
-            if status == 502:
-                # Require the typed internal gateway envelope, never prose.
-                from .gateway_protocol import OUTPUT_LIMIT_CODE, TOOL_SELECTION_CODE
-                body = getattr(current, "body", None)
-                if isinstance(body, dict):
-                    detail = body.get("error", body)
-                    if isinstance(detail, dict) and detail.get("type") == "dragonzpyder_inference_error":
-                        if detail.get("code") == OUTPUT_LIMIT_CODE:
-                            return "INFERENCE_OUTPUT_LIMIT_REACHED"
-                        if detail.get("code") == TOOL_SELECTION_CODE:
-                            return "INFERENCE_TOOL_SELECTION_REJECTED"
-            if status in (502, 503, 504):
-                return "INFERENCE_PROVIDER_UNAVAILABLE"
-        current = current.__cause__ or current.__context__
-    return None
+# Compatibility exports for existing callers; policy belongs to execution_contract.
+from .execution_contract import execution_receipt_report, inference_failure_code
 
 
 def personal_thread(user_id: str, conversation_id: str) -> str:
