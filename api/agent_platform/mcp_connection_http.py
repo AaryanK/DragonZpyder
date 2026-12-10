@@ -18,6 +18,7 @@ from .mcp_connections import (ConnectionDenied, NativeCallbackPending, native_mc
 from identity.http_bridge import _identity_db
 from identity.sessions import resolve_browser_session
 from auth.dependencies import resolve_browser_principal
+from .mcp_network_boundary import BoundaryDenied
 
 router = APIRouter(prefix="/internal/mcp", include_in_schema=False)
 
@@ -89,6 +90,8 @@ async def start(provider_id: str, payload: BeginConnection, request: Request):
             label=payload.label,
         )
         return {"authorization_url": url}
+    except (BoundaryDenied, TimeoutError):
+        raise HTTPException(503, "Restricted MCP connection runtime unavailable") from None
     except ConnectionDenied:
         raise HTTPException(403, "Connection request denied") from None
 
@@ -106,6 +109,8 @@ async def native_start(provider_id: str, payload: BeginNativeConnection, request
         if len(states)!=1 or not re.fullmatch(r"[A-Za-z0-9_-]{43,128}",states[0]):
             raise ConnectionDenied("Authorization state unavailable")
         return {"authorization_url":url,"state":states[0],"expires_in":600}
+    except (BoundaryDenied, TimeoutError):
+        raise HTTPException(503, "Restricted MCP connection runtime unavailable") from None
     except ConnectionDenied:
         raise HTTPException(403,"Native connection request denied") from None
 

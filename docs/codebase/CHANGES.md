@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-12-10 — Production MCP launcher failure
+
+- `api/agent_platform/mcp_network_boundary.py`: require a fixed readiness handshake after child namespace/interface/capability verification, before passing any operation data. Drain bounded stderr into fixed diagnostic categories without logging raw output. Add no-authority credential-free preflight operation; no direct fallback.
+- `api/Dockerfile`: align Debian release with the previously qualified Bookworm probe image; this is a candidate correction, not a verified root cause.
+- `api/main.py`: run bounded credential-free startup preflight in actual API container, log fixed success/failure; unrelated chat remains available and provider operations still fail closed.
+- `api/agent_platform/mcp_connection_http.py`: map launch failure/timeouts during OAuth initiation to controlled HTTP 503 instead of raw 500.
+- `api/tests/test_mcp_github_boundary.py`: assert diagnostic categories never return raw provider output. Production logs confirmed provider and connection list HTTP 200, then GitHub start HTTP 500 caused by child stdin connection reset. Exact launcher cause remains unverified until production startup evidence. No flag, secret or service changes.
+
 
 ## 2026-12-10 — Canonical capability selection telemetry
 

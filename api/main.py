@@ -119,6 +119,17 @@ async def lifespan(app: FastAPI):
             mcp_pool = await asyncpg.create_pool(dsn, min_size=1, max_size=5,
                                                   command_timeout=20)
             app.state.mcp_connections = OAuthConnectionManager(mcp_pool, CredentialCipher())
+            # Test the real production launcher without OAuth data or credentials.
+            # Failure does not take down unrelated chat; requests still fail closed.
+            from agent_platform.mcp_network_boundary import run_operation
+            try:
+                async with asyncio.timeout(12):
+                    check = await run_operation({'op':'check'})
+                    if check != {'ready':True}:
+                        raise RuntimeError('Invalid namespace attestation')
+                log.info('MCP production namespace startup preflight passed')
+            except Exception as exc:
+                log.warning('MCP production namespace startup preflight failed type=%s', type(exc).__name__)
         if os.getenv("DRAGONZPYDER_AGENTS_ENABLED") == "1":
             from agent_platform.runtime import AgentRuntime
             agent_runtime = AgentRuntime()
