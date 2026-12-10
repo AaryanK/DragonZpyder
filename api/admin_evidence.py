@@ -639,7 +639,7 @@ FROM model_usage_events WHERE occurred_at>=now()-interval '24 hours'
 ORDER BY occurred_at DESC,request_id LIMIT 101
 """
 ACTIVITY_DELIVERY = """
-SELECT client_received_at AS observed_at,'browser_ack' AS family,request_id,
+SELECT client_received_at AS observed_at,'client_ack' AS family,request_id,
        'acknowledged' AS state,created_at,NULL::uuid AS goal_id
 FROM dz_first_party_chat_requests WHERE client_received_at>=now()-interval '24 hours'
 ORDER BY client_received_at DESC,request_id LIMIT 101
@@ -1001,6 +1001,15 @@ SELECT count(*) AS attempted_segments,count(playback_ended_at) AS client_reporte
 FROM dz_openrouter_voice_speech WHERE created_at>=now()-interval '24 hours'
 """
 
+CLIENT_ACTIVITY_DAILY = """
+SELECT day::text AS day,surface,event,sum(event_count)::bigint AS reported_events,
+       count(DISTINCT owner_id) AS reporting_owners,
+       count(*) FILTER (WHERE event_count=1000) AS capped_owner_days
+FROM dz_client_daily_activity
+WHERE day>=((now() AT TIME ZONE 'UTC')::date-29)
+GROUP BY day,surface,event ORDER BY day DESC,surface,event LIMIT 241
+"""
+
 
 def _safe(rows, limit):
     def value(v):
@@ -1146,7 +1155,8 @@ async def evidence(ledger, view, request_id=None):
         queries = ((PRODUCT_ACTIVITY, 1), (PRODUCT_DAILY, 30), (PRODUCT_RETENTION, 60))
         reports = await asyncio.gather(*(_read(_conversation_db, sql, limit=limit) for sql, limit in queries))
         result["sources"].update(zip(names, reports))
-        result["note"] = ("UTC calendar days; distinct persisted request owners, including possible test or imported "
+        result["sources"]["client_daily_activity"]=await _read(_conversation_db,CLIENT_ACTIVITY_DAILY,limit=240)
+        result["note"] = ("Client activity is authenticated, capped and best-effort; navigation counts are requests to open a conversation, not confirmed visits. Client error reports have no payload. UTC calendar days; distinct persisted request owners, including possible test or imported "
                           "identities. First observed means first in retained request history, not registration. "
                           "D1/D7/D30 measure requests on the exact return day, only fully elapsed eligible days. "
                           "Reported task completion is not objective verification; absent dates are not inferred as zero.")
@@ -1198,7 +1208,7 @@ async def evidence(ledger, view, request_id=None):
                           "receipt payload integrity. No canary is dispatched here. Graph/MCP receipt counts "
                           "are not general success rates. Empty history means no matching records, not a failed or passed test.")
     elif view == "live":
-        names=("chat_activity","workflow_activity","inference_activity","browser_receipts")
+        names=("chat_activity","workflow_activity","inference_activity","client_receipts")
         reports=await asyncio.gather(_read(_conversation_db, ACTIVITY_CHAT),
             _read(_conversation_db, ACTIVITY_WORKFLOW), _read(usage_db, ACTIVITY_INFERENCE),
             _read(_conversation_db, ACTIVITY_DELIVERY))
@@ -1217,10 +1227,10 @@ async def evidence(ledger, view, request_id=None):
         a,b,voice=await asyncio.gather(_read(_conversation_db,DELIVERY_COVERAGE,limit=1),
             _read(_conversation_db,CLIENT_TIMING_COVERAGE,limit=1),
             _read(_conversation_db,VOICE_PLAYBACK_COVERAGE,limit=1))
-        result["sources"]={"browser_acknowledgments_24h":a,"browser_reported_timings_24h":b,
+        result["sources"]={"client_acknowledgments_24h":a,"browser_reported_timings_24h":b,
                            "voice_playback_receipts_24h":voice}
-        result["note"]=("First authenticated browser acknowledgment after applying a completed native response. "
-                        "Older, mobile, voice, disconnected or uninstrumented clients may not acknowledge. "
+        result["note"]=( "First authenticated browser or Android acknowledgment after applying a completed native response. "
+                        "Older, disconnected, voice-only or uninstrumented clients may not acknowledge. "
                          "Client timings are unverified elapsed measurements from the browser, not server spans. "
                         "Admission-to-ack includes execution and transport; first content is not provider TTFT or proof of human reading. "
                         "Missing acknowledgment is not proof of failed delivery.")
