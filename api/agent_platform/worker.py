@@ -63,7 +63,12 @@ def main() -> None:
         if enabled_flag():
             workflows.append(make_event_task(hatchet))
     worker = hatchet.worker("dragonzpyder-agent-worker", slots=2, workflows=workflows)
-    worker.start()
+    from observability import setup_telemetry,shutdown_telemetry
+    setup_telemetry(service_name="dragonzpyder-worker")
+    try:
+        worker.start()
+    finally:
+        shutdown_telemetry()
 
 
 if __name__ == "__main__":
