@@ -353,9 +353,12 @@ def _grant_payload(grant):
     from .mcp_broker import _connection
     _connection(grant)
     host = _public_host(grant.url)
-    if (grant.allowed_hosts != frozenset({host})
-            or set(grant.headers) != {"Authorization"}
-            or not grant.headers["Authorization"].startswith("Bearer ")):
+    headers=set(grant.headers)
+    delegated=grant.provider_id=="operly" and host=="operly.dragonzpyder.xyz"
+    if (host not in grant.allowed_hosts
+            or headers not in (set(), {"Authorization"}, {"Authorization","X-Operly-Agent-Service"})
+            or ("X-Operly-Agent-Service" in headers and not delegated)
+            or ("Authorization" in headers and not grant.headers["Authorization"].startswith("Bearer "))):
         raise BoundaryDenied("External MCP grant denied")
     return {"provider_id":grant.provider_id,"url":grant.url,
             "headers":dict(grant.headers),"capabilities":sorted(grant.capability_ids),
@@ -382,6 +385,19 @@ class RestrictedTool:
 async def discover(grant):
     data=await run_operation({"op":"discover","grant":_grant_payload(grant)})
     return [RestrictedTool(grant,x) for x in data]
+
+
+def as_langchain_tool(tool):
+    """Expose existing signed delegation as a normal async LangChain tool."""
+    from langchain_core.tools import StructuredTool, ToolException
+    async def execute(**arguments):
+        try:
+            return await tool.ainvoke(arguments)
+        except Exception:
+            raise ToolException("Authorized MCP operation failed; no confirmed result") from None
+    return StructuredTool.from_function(coroutine=execute,name=tool.name,
+        args_schema=tool.args_schema,infer_schema=False,description=tool.description or tool.name,
+        handle_tool_error=True)
 
 
 async def probe(grant):
