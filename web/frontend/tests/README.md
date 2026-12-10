@@ -57,3 +57,5 @@ GenUI composition fixtures assert that a widget appears between its surrounding 
 Mocked browser fixtures cover stale MCP refresh retaining selection, expired account recovery controls, and visible background result read failure followed by explicit read-only retry without inference or duplicate receipt. No live OAuth, paid dispatch, or deployment in these fixtures. CI pending.
 
 Recurring/event task browser fixture covers authenticated owner-record rendering, exact readback before explicit activation/cancellation, CSRF, and distinction between confirmed local cancellation and unconfirmed scheduler deletion. Synthetic responses only; no live Hatchet dispatch. CI pending.
+
+Canonical native voice browser fixture tests session start/end and AudioWorklet setup without WebRTC plus fail-closed readiness. Synthetic API/audio fixtures, not real speech acceptance.
