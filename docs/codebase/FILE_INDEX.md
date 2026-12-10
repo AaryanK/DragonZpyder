@@ -883,6 +883,7 @@ These entries reconcile paths added after the documented baseline; Indexed descr
 | [`apps/sandbox_runner/scope.test.mjs`](../../apps/sandbox_runner/scope.test.mjs) | Offline scope/protocol and disposable PostgreSQL multi-client coordination fixtures. | Reviewed source; pending integrated validation |
 | [`apps/sandbox_runner/coordination.mjs`](../../apps/sandbox_runner/coordination.mjs) | Dedicated PostgreSQL replay ledger, persistent scoped operation claims and token-fenced completion. | Reviewed source; CI and live validation pending |
 | [`apps/sandbox_runner/server.mjs`](../../apps/sandbox_runner/server.mjs) | Authenticate signed scoped VM requests, isolate networking, transfer bounded result files and apply shared or single-process coordination. English OCR template package. | Reviewed source; pending integrated validation |
+| [`apps/sandbox_runner/trace_export.mjs`](../../apps/sandbox_runner/trace_export.mjs) | Optional authenticated runner operation span export with bounded queue and partial-success accounting. | Reviewed source; pending integrated validation |
 | [`apps/sandbox_runner/server_ready.mjs`](../../apps/sandbox_runner/server_ready.mjs) | Start and warm runner with readiness checks and propagate known allocation cleanup outcomes. | Reviewed source; pending integrated validation |
 | [`apps/README.md`](../../apps/README.md) | Navigation guide for isolated execution service and its gated protocol. | Reviewed source; pending integrated validation |
 
