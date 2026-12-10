@@ -1,5 +1,5 @@
 import React, {useState,useEffect,useRef,useCallback} from "react";
-import {identityRequest as request} from "./runtime.jsx";
+import {identityRequest as request,patchWorkspace} from "./runtime.jsx";
 import { WorkspaceCenter } from "./WorkspaceCenter.jsx";
 import { AppearanceSettings } from "./AppearanceSettings.jsx";
 import { UiIcon } from "./UiIcon.jsx";
@@ -172,7 +172,11 @@ function useAccountController(){
       if(c.signal.aborted)return;setActiveRecovery(recovery);
       try{
         const p=await get("/dz/identity/v1/me");if(c.signal.aborted)return;
-        if(p?.id){if(adminNext()){location.replace("/admin");return;}setProfile(p);setProfileName(p.display_name||"");setPage("profile");setLoading(false);return;}
+        if(p?.id){if(adminNext()){location.replace("/admin");return;}
+          // Share only the server-confirmed identity with account-scoped panels.
+          // The MCP API independently rechecks the browser cookie and CSRF.
+          patchWorkspace({firstParty:true,routingResolved:true,session:{scope:"personal",accountId:p.id},profile:{id:p.id,displayName:p.display_name||""},selectedMcpConnections:[],mcpCatalog:null,nativeApprovalSummary:null});
+          setProfile(p);setProfileName(p.display_name||"");setPage("profile");setLoading(false);return;}
       }catch(error){if(c.signal.aborted)return;if(![401,403].includes(error.status)){setPage("unavailable");report("Unable to check your session. Refresh this page to try again.",true);setLoading(false);return;}}
       if(location.pathname==="/account"&&!params.has("mode")){location.replace("/login"+(adminNext()?"?next=%2Fadmin":""));return;}
       setPage(["login","signup",...(recovery?["forgot","reset"]:[])].includes(requested)?requested:"login");
@@ -234,7 +238,7 @@ function useAccountController(){
     if(url.origin!=="https://discord.com"||url.pathname!=="/oauth2/authorize")throw Error("Invalid Discord authorization URL.");
     location.assign(url.href);
   });};
-  const action=kind=>{if(kind==="logout"&&mode==="profile")void run(async()=>{await request("/dz/identity/v1/logout",{method:"POST",body:{}});location.replace("/login");});};
+  const action=kind=>{if(kind==="logout"&&mode==="profile")void run(async()=>{await request("/dz/identity/v1/logout",{method:"POST",body:{}});patchWorkspace({session:null,profile:null,selectedMcpConnections:[],mcpCatalog:null,nativeApprovalSummary:null});location.replace("/login");});};
   return {mode,busy,profile,notice,loading,show,submit,action,googleRevision,googleCredential,discordLogin,activeRecovery,migrationRecovery,profileName,setProfileName,loginPassword,setLoginPassword,resetEmail,setResetEmail,recoveryEmail};
 }
 
