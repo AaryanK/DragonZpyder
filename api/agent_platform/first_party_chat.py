@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import os
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
@@ -1650,6 +1651,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             )
         except (ConnectionDenied, ValueError, RuntimeError):
             raise HTTPException(403, "MCP connection not authorized") from None
+    # Operational evidence only; never log account aliases, prompts or credentials.
+    logging.getLogger("uvicorn.error").info("MCP chat selection accounts=%d catalog_tools=%d",len(chosen),len(tools))
 
     async with _conversation_db() as db:
         if payload.conversation_id is not None:

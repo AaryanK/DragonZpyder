@@ -84,6 +84,26 @@ export function patchWorkspace(patch){
   workspaceListeners.forEach(fn=>fn());
   return workspaceState;
 }
+// Tab-local preferences are not credentials or authorization. Only restore
+// against the identity confirmed by the server; the API rechecks every alias.
+const mcpSelectionKey="dz.mcp.selection.v1";
+const validMcpAliases=ids=>Array.isArray(ids)?[...new Set(ids.filter(x=>typeof x==="string"&&/^c[a-f0-9]{30}$/.test(x)))].slice(0,10):[];
+export function readMcpSelection(accountId){
+  if(typeof accountId!=="string"||!accountId)return [];
+  try{
+    const item=JSON.parse(sessionStorage.getItem(mcpSelectionKey)||"null");
+    if(!item||item.accountId!==accountId){sessionStorage.removeItem(mcpSelectionKey);return [];}
+    return validMcpAliases(item.ids);
+  }catch{return [];}
+}
+export function clearMcpSelection(){try{sessionStorage.removeItem(mcpSelectionKey);}catch{}}
+export function setMcpSelection(ids){
+  const next=validMcpAliases(ids),accountId=workspaceState.session?.accountId;
+  if(workspaceState.firstParty&&typeof accountId==="string"&&accountId){
+    try{sessionStorage.setItem(mcpSelectionKey,JSON.stringify({accountId,ids:next}));}catch{}
+  }
+  patchWorkspace({selectedMcpConnections:next});
+}
 export function useWorkspaceState(){
   return React.useSyncExternalStore(subscribeWorkspace,()=>workspaceState,()=>initialWorkspace);
 }
