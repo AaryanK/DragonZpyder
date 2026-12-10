@@ -1,5 +1,32 @@
 # Codebase change records
 
+## 2026-12-10 — Cross-boundary trace correlation, client experience and telemetry readback
+
+- `api/observability.py`: Add exception-content-free operation spans and W3C traceparent propagation. Count sampled ended spans, attempted exports and accepted/failed export results per process. Queue backlog and drops cannot be distinguished solely by subtracting counters; restarts reset process counters.
+- `api/agent_platform/inference_telemetry.py`: Include current traceparent in existing trusted gateway origin headers. No baggage or new authorization.
+- `api/agent_platform/native_workflows.py`: Trace the authenticated worker wake HTTP boundary and the corresponding API phase execution. No scheduling or phase replay changes.
+- `api/agent_platform/worker.py`: Initialize optional existing Langfuse exporter with worker-specific service identity and shut it down when worker exits.
+- `api/agent_platform/computer.py`: Attach traceparent and separately nonce-bound HMAC to the existing signed runner request, instrumenting the caller's transport span without changing canonical body signing.
+- `apps/sandbox_runner/server.mjs`: Verify optional trace metadata after request authentication and record bounded structured remote trace linkage, response-finish/connection-close outcome and duration. This is runner log evidence, not an independently exported OTLP runner child span.
+- `api/agent_platform/run_telemetry.py`: Retain stable owner-scoped pseudonymous MCP connection keys for selected accounts only, optional semantic score counts/mean and memory-tool message exposure at model callback input. No raw aliases, memory content or causal attribution.
+- `api/agent_platform/mcp_managed_catalog.py`: Derive private stable per-connection references from trusted selected random aliases and owner scope, then bind describe/invoke outcomes to that reference.
+- `api/agent_platform/memory.py`: Instrument optional Mem0 retrieval count, duration and finite backend-provided score summary when a collector is supplied. Native production exact-match retrieval remains unchanged; semantic search is not enabled by this work. Context presence does not prove the model used or benefited from memory.
+- `api/agent_platform/first_party_chat.py`: Add root execution span, optional voice playback schema preparation, authenticated CSRF-protected fixed-category daily client count endpoint with a per-owner/day/surface/event cap of 1,000. No raw URLs, stack traces, error text, device fingerprints, or new execution authority.
+- `api/agent_platform/migrations/20261125_first_party_request_ledger.sql`: Add one bounded daily aggregate table to the existing application database.
+- `api/agent_platform/openrouter_voice.py`: Add owner/session/event/segment-bound idempotent playback receipt for a previously attempted speech segment. No paid speech replay or audio storage.
+- `api/agent_platform/migrations/20261126_openrouter_voice.sql`: Add optional nullable playback-ended metadata.
+- `web/frontend/src/openrouter-voice.js`: Send best-effort playback completion only when the audio node ends and its speech version has not been interrupted.
+- `web/frontend/src/workspace-controller.js`: Send rate-limited fixed-category navigation, request uncertainty, response application and browser error observations while authenticated. No arbitrary payloads.
+- `android/app/src/main/java/xyz/dragonzpyder/android/ApiRoutePolicy.java`: Allow fixed native client telemetry and UUID delivery receipt paths; preserve realm isolation.
+- `android/app/src/main/java/xyz/dragonzpyder/android/DragonApi.java`: Add best-effort client observations, current account-binding guard and short telemetry-specific HTTP timeouts.
+- `android/app/src/main/java/xyz/dragonzpyder/android/MainActivity.java`: Send native navigation, request uncertainty and applied-response receipts, without submitting another agent call.
+- `api/admin_evidence.py`: Aggregate 30-day retained MCP describe/invoke observations by pseudonymous connection and operation (including uncertain requests and terminal phase receipts). Add bounded daily client counts, voice playback receipt coverage, semantic score/context exposure and local exporter counters; independently sample up to five ledger trace IDs and read back Langfuse observations using a fixed host allowlist. Found means at least one matching observation, not complete span delivery; not found after the 15-minute grace period is a diagnostic signal, not proof of exporter loss. No secret or trace payload returned in aggregate projections.
+- `api/tests/test_admin_evidence.py`: Exercise memory context exposure, optional semantic score summary and independent collector readback result classification with synthetic responses.
+- `api/tests/test_mcp_connections.py`: Assert stable distinct selected-connection pseudonyms and absence of account aliases in telemetry.
+- `api/tests/test_openrouter_voice.py`: Assert idempotent first playback-ended timestamp in the disposable PostgreSQL voice replay test.
+
+No deployment or external credentials provisioned. The existing worker registration and runner protocol remain authoritative. Full runner OTLP export, cross-wake ancestry across delayed dispatch, semantic production activation and causal memory attribution, non-Android native client coverage and fleet-wide per-span export reconciliation remain outside this increment. Client counts are self-reported, not a visitor census; no retention cleanup is enabled for the new aggregate table. Fresh CI and live acceptance required.
+
 ## 2026-12-10 — Subsystem boundary telemetry, voice correlation and browser experience
 
 - `api/agent_platform/run_telemetry.py`: Bounded fixed-code subsystem observations (128 maximum, omission count), durations and result counts; ancestry completeness also checks missing parent chains. No raw arguments, content, connector aliases, exception text or arbitrary labels.
