@@ -248,3 +248,23 @@ def test_real_authlib_through_reviewed_transport_all_token_phases(monkeypatch, m
             assert "client_secret" not in fields
     assert parse_qs(base64.b64decode(calls[0]["body"]).decode())["code"] == ["synthetic-code"]
     assert parse_qs(base64.b64decode(calls[1]["body"]).decode())["refresh_token"] == ["synthetic-refresh-token"]
+
+
+def test_catalog_reaches_private_python_runner_dispatch(monkeypatch):
+    """Exercise the actual runner entry, not just the Node route encoder."""
+    import io
+    from types import SimpleNamespace
+    operation={"op":"catalog","grant":b._grant_payload(grant())}
+    for name in ("getuid","geteuid","getgid","getegid"):
+        monkeypatch.setattr(b.os,name,lambda:10002)
+    monkeypatch.setattr(b.os,"getgroups",lambda:[10002])
+    monkeypatch.delenv("DRAGONZPYDER_MCP_REMOTE_RUNNER_ENABLED",raising=False)
+    output=io.BytesIO()
+    monkeypatch.setattr(b.sys,"stdin",SimpleNamespace(buffer=io.BytesIO(json.dumps(operation).encode())))
+    monkeypatch.setattr(b.sys,"stdout",SimpleNamespace(buffer=output))
+    async def run(op):
+        assert op==operation
+        return [{"name":"new_tool","description":"New provider tool"}]
+    monkeypatch.setattr(b,"run_operation",run)
+    asyncio.run(b._runner_entry())
+    assert json.loads(output.getvalue())=={"ok":True,"value":[{"name":"new_tool","description":"New provider tool"}]}

@@ -4,6 +4,14 @@
 
 - `api/agent_platform/mcp_managed_catalog.py`: forward the explicitly consented automatic account IDs through the existing telemetry wrapper to the private catalog builder; preserve foreground-only validation, per-use authority, and discovery outcome recording. Resolves the integration regression identified by existing offline tests.
 
+## 2026-12-10 — Private Python runner catalog dispatch correction
+
+- `api/agent_platform/mcp_network_boundary.py`: admit the metadata-only catalog operation in the actual Python runner entrypoint; the Node route and signed API transport already supported it. Production showed a child exit before namespace launch.
+- `api/tests/test_mcp_github_boundary.py`: exercise the real runner entry with a synthetic catalog operation and assert dispatch and receipt.
+
+No changes to credentials, namespace checks, write authority or user approval. Requires updating the pinned private execution host.
+
+
 ## 2026-12-10 — Live MCP discovery rather than static capability enumeration
 
 - `api/agent_platform/mcp_host.py`: enumerate live server-advertised tool names and bounded descriptions using the existing SDK; discovery never invokes tools; schema validation remains exact at describe/invoke.
