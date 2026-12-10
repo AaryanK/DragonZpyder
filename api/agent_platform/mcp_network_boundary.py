@@ -14,6 +14,7 @@ import contextlib
 import http.server
 import ipaddress
 import json
+import logging
 import os
 import re
 from pathlib import Path
@@ -37,6 +38,8 @@ MAX_HTTP = 65_536
 PROXY = "http://127.0.0.1:18443"
 APP = Path(__file__).resolve().parents[1]
 _slots = asyncio.Semaphore(2)
+log = logging.getLogger(__name__)
+_READY = b"DZ_MCP_NAMESPACE_READY\n"
 
 
 class BoundaryDenied(RuntimeError):
@@ -215,11 +218,38 @@ def _namespace_args(relay_dir, modern=False):
     ]
 
 
+def launcher_failure(stderr):
+    """Fixed categories only: never log child stderr, request data or credentials."""
+    data = stderr.lower()
+    for needles, category in (
+        ((b"creating new namespace", b"new user namespace", b"unshare", b"uid map", b"gid map"), "namespace_creation"),
+        ((b"operation not permitted", b"permission denied"), "launcher_permission"),
+        ((b"can't find source path", b"no such file or directory", b"failed to mount"), "launcher_path_or_mount"),
+        ((b"unrecognized option", b"unknown option"), "launcher_version"),
+        ((b"modulenotfounderror", b"importerror"), "child_import"),
+        ((b"dz_mcp_child_denied",), "child_rejected"),
+    ):
+        if any(needle in data for needle in needles):
+            return category
+    return "unclassified_child_exit"
+
+
+async def _stderr_category(stream):
+    prefix = bytearray()
+    while chunk := await stream.read(4096):
+        if len(prefix) < 4096:
+            prefix.extend(chunk[:4096-len(prefix)])
+    return launcher_failure(bytes(prefix))
+
+
 async def run_operation(operation):
     """No retry/fallback. Secrets enter the child only through its private stdin."""
     if not enabled():
         raise BoundaryDenied("MCP namespace disabled")
-    if operation.get("op") == "oauth":
+    if operation.get("op") == "check":
+        hosts = set()
+        modern = False
+    elif operation.get("op") == "oauth":
         _oauth_target(operation["method"], operation["url"], operation["policy"])
         hosts = {urlsplit(operation["url"]).hostname}
         modern = False
@@ -235,12 +265,19 @@ async def run_operation(operation):
             with tempfile.TemporaryDirectory(prefix="dz-mcp-") as relay_dir:
                 relay = _start(_Relay(str(Path(relay_dir) / "relay.sock"), hosts))
                 proc = None
+                diagnostic = None
+                stage = "launch"
                 try:
                     proc = await asyncio.create_subprocess_exec(
                         *_namespace_args(relay_dir, modern), stdin=asyncio.subprocess.PIPE,
-                        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+                        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
                         env={}, start_new_session=True,
                     )
+                    diagnostic = asyncio.create_task(_stderr_category(proc.stderr))
+                    stage = "preflight"
+                    if await proc.stdout.readline() != _READY:
+                        raise BoundaryDenied("Namespace did not attest readiness")
+                    stage = "operation"
                     proc.stdin.write(payload)
                     await proc.stdin.drain()
                     proc.stdin.close()
@@ -257,7 +294,8 @@ async def run_operation(operation):
                     if not isinstance(obj, dict) or obj.get("ok") is not True:
                         raise BoundaryDenied("Restricted provider operation failed")
                     return obj["value"]
-                except (OSError, ValueError, KeyError) as exc:
+                except (BoundaryDenied, OSError, ValueError, KeyError):
+                    log.warning("MCP restricted operation failed stage=%s", stage)
                     raise BoundaryDenied("Restricted provider operation failed") from None
                 finally:
                     if proc is not None and proc.returncode is None:
@@ -265,6 +303,13 @@ async def run_operation(operation):
                             os.killpg(proc.pid, signal.SIGKILL)
                         with contextlib.suppress(Exception):
                             await asyncio.shield(proc.wait())
+                    if diagnostic is not None:
+                        try:
+                            category = await asyncio.wait_for(diagnostic, timeout=1)
+                            if proc.returncode not in (0, None):
+                                log.warning("MCP namespace exit stage=%s category=%s code=%s", stage, category, proc.returncode)
+                        except (TimeoutError, asyncio.CancelledError):
+                            diagnostic.cancel()
                     relay.shutdown()
                     relay.server_close()
 
@@ -468,13 +513,16 @@ async def _child(host_ns):
             raise BoundaryDenied("Namespace process has capabilities")
     if {name for _,name in socket.if_nameindex()}!={"lo"}:
         raise BoundaryDenied("Unexpected network interface")
-    raw=sys.stdin.buffer.read(MAX_INPUT+1)
-    if len(raw)>MAX_INPUT:
-        raise BoundaryDenied("Operation exceeds bound")
-    op=json.loads(raw)
     server=_start(_Bridge())
     try:
-        value=await (_oauth(op) if op.get("op")=="oauth" else _mcp(op))
+        # Credentials enter stdin only after namespace and relay readiness.
+        sys.stdout.buffer.write(_READY)
+        sys.stdout.buffer.flush()
+        raw=sys.stdin.buffer.read(MAX_INPUT+1)
+        if len(raw)>MAX_INPUT:
+            raise BoundaryDenied("Operation exceeds bound")
+        op=json.loads(raw)
+        value={"ready":True} if op.get("op")=="check" else await (_oauth(op) if op.get("op")=="oauth" else _mcp(op))
         data=_json({"ok":True,"value":value})
         if len(data)>MAX_OUTPUT:
             raise BoundaryDenied("Operation exceeds output bound")
@@ -491,5 +539,6 @@ if __name__=="__main__":
     try:
         asyncio.run(_child(sys.argv[2]))
     except BaseException:
-        # Do not emit provider data, token or exception details.
+        # Fixed marker, never provider data, token or exception details.
+        sys.stderr.write("DZ_MCP_CHILD_DENIED\n")
         raise SystemExit(1) from None
