@@ -192,11 +192,15 @@ async def list_approved(client,allowed):
             if total>MAX_ITEMS:
                 raise McpHostUnavailable("MCP discovery item limit exceeded")
             name=item.name
-            if name not in allowed:
+            if allowed is not None and name not in allowed:
                 continue
             if name in seen:
                 raise McpHostUnavailable("Duplicate approved MCP tool name")
             seen.add(name)
+            if allowed is None:
+                # Metadata discovery does not depend on every schema being invocable.
+                selected[name]=({},str(item.description or "")[:4000])
+                continue
             schema=item.input_schema
             if not isinstance(schema,dict) or _size(schema)>MAX_SCHEMA_BYTES:
                 raise McpHostUnavailable("MCP tool schema exceeds bound")
@@ -308,6 +312,36 @@ class ModernTool:
                 if self._remote_name not in live or schema_digest(live[self._remote_name][0])!=schema_digest(self.args_schema):
                     raise McpHostUnavailable("MCP schema changed before invocation")
                 return normalize_result(await _call_tool_once(client,self._remote_name,arguments))
+
+
+async def advertised_tool_catalog(grant):
+    """List server-advertised metadata, never invoke a tool or confer authority."""
+    if grant.isolated:
+        from .mcp_network_boundary import advertised_catalog
+        return await advertised_catalog(grant)
+    if grant.sdk_mode==MODERN:
+        async with asyncio.timeout(MAX_OPERATION_SECONDS):
+            async with open_sdk_client(grant) as client:
+                if not profile(client.protocol_version,client.server_capabilities,backend=MODERN)["advertised"]["tools"]:
+                    return []
+                tools=await list_approved(client,None)
+        names=[{"name":name,"description":description[:300]} for name,(_,description) in tools.items()]
+    else:
+        from .mcp_broker import _connection
+        from langchain_mcp_adapters.client import MultiServerMCPClient
+        async with asyncio.timeout(MAX_OPERATION_SECONDS):
+            client=MultiServerMCPClient({grant.provider_id:_connection(grant)})
+            discovered=await client.get_tools()
+        if len(discovered)>MAX_ITEMS:
+            raise McpHostUnavailable("MCP discovery item limit exceeded")
+        names=[{"name":t.name,"description":str(t.description or "")[:300]} for t in discovered]
+    if len(names)>MAX_ITEMS or len({x["name"] for x in names})!=len(names):
+        raise McpHostUnavailable("Invalid advertised tool catalog")
+    if any(not re.fullmatch(r"[A-Za-z0-9_.:-]{1,160}",x["name"]) for x in names):
+        raise McpHostUnavailable("Invalid advertised tool name")
+    secret=grant.headers.get("Authorization","")[7:]
+    return [{"name":x["name"],"description":x["description"].replace(secret,"[redacted]") if secret else x["description"]}
+            for x in names if not secret or secret not in x["name"]]
 
 
 async def modern_discover(grant):

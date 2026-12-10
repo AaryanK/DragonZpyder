@@ -1648,6 +1648,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         # Ordinary signed-in foreground text only. No new worker, voice,
         # scheduled or delegated authority. Explicit scopes retain old rules.
         discover_apps = authority is None and payload.interaction_modality == "text"
+        live_actions=set() if discover_apps else None
         async def authorize_apps():
             if await _owner(request, changing=True) != user:
                 raise PermissionError("App session authority revoked")
@@ -1656,7 +1657,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 require_gate()
                 automatic = automatic_chat_accounts(await manager.list_connections(user), chosen, reviewed_providers())
                 tools.extend(app_directory_tools(manager=manager, owner=user,
-                    selected_account_ids=chosen, authorize=authorize_apps))
+                    selected_account_ids=chosen, authorize=authorize_apps,live_actions=live_actions))
             except Exception:
                 # Unavailable connector metadata must not break ordinary chat.
                 automatic = ()
@@ -1666,7 +1667,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 tools.extend(await managed_catalog_tools(
                     manager=manager, owner=user, selected_account_ids=chosen,
                     scheduled=False, objective=payload.message, conversation_id=conversation_id,
-                    automatic_account_ids=automatic, telemetry=run_telemetry,
+                    automatic_account_ids=automatic,live_actions=live_actions, telemetry=run_telemetry,
+                    routine_request=(payload.request_id,payload.message) if discover_apps and payload.request_id else None,
                     **({"authorize":authority or authorize_apps} if authority or discover_apps else {}),
                 ))
             except (ConnectionDenied, ValueError, RuntimeError):
@@ -1677,6 +1679,14 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             computer_run.disable_warm_reuse()
     # Operational evidence only; never log account aliases, prompts or credentials.
     logging.getLogger("uvicorn.error").info("MCP chat selection accounts=%d automatic=%d catalog_tools=%d",len(chosen),len(automatic),len(tools))
+    if mcp_ready and (chosen or automatic):
+        from .mcp_actions import action_enabled
+        from .mcp_host import sdk_auto_ready
+        logging.getLogger("uvicorn.error").info(
+            "MCP capability readiness action_runtime=%s modern_sdk=%s action_binding=%s context_binding=%s",
+            action_enabled(), sdk_auto_ready(), any(t.name=="prepare_mcp_action" for t in tools),
+            any(t.name=="read_mcp_context" for t in tools))
+
 
     async with _conversation_db() as db:
         if payload.conversation_id is not None:

@@ -138,6 +138,12 @@ def explicit_artifact_requirements(prompt: str) -> list[dict[str, str]]:
     """
     if not isinstance(prompt, str) or not _REQUEST_START.match(prompt):
         return []
+    # External destinations are not chat-download obligations.
+    # Explicitly requested downloads still require local artifact readback.
+    target = prompt[:2000]
+    if (re.search(r"\b(?:in|into|inside|to|within|on)\s+(?:[\w./'\x60-]+\s+){0,8}(?:repositor(?:y|ies)|repo|branch|pull request)\b", target, re.I)
+            and not re.search(r"\b(?:downloadable|download|attach|attachment)\b", target, re.I)):
+        return []
     header = _FILE_LIST_HEADER.search(prompt)
     if header:
         names = []

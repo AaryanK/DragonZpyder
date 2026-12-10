@@ -254,7 +254,7 @@ class ScopedComputerTransport(ComputerTransport):
         if (not self.backend.startswith("namespace:")
                 or type(operation) is not dict
                 or operation.get("op") not in {"check", "oauth", "discover", "invoke",
-                                               "probe", "primitive", "interactive"}
+                                               "probe", "primitive", "interactive", "catalog"}
                 or len(json.dumps(operation, separators=(",", ":")).encode()) > 128_000):
             raise ValueError("Invalid restricted MCP dispatch")
         return await self._call("POST", "/v2/computer/mcp-operation", operation, timeout=55)

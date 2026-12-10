@@ -1,7 +1,7 @@
 // Private, signed control-plane route only. No Computer session or caller command.
 import { spawn } from "node:child_process";
 
-const OPS=new Set(["check","oauth","discover","invoke","probe","primitive","interactive"]);
+const OPS=new Set(["check","oauth","discover","invoke","probe","primitive","interactive","catalog"]);
 const MAX_INPUT=128000, MAX_OUTPUT=256000;
 let active=false;
 

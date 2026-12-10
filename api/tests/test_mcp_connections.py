@@ -910,3 +910,86 @@ def test_directory_discovers_unconnected_services_and_resolves_unique_consented_
             await managed_catalog_tools(manager=service, owner="owner-one", selected_account_ids=[],
                                         automatic_account_ids=(alias,), authorize=authorize, scheduled=True)
     asyncio.run(run())
+
+
+def test_automatic_chat_discovers_all_reviewed_categories_without_execution(manager, monkeypatch):
+    import json
+    from agent_platform import mcp_actions, mcp_host
+    from agent_platform.mcp_managed_catalog import app_directory_tools
+    service, _ = manager
+    rows = json.loads(os.environ["DRAGONZPYDER_MCP_OAUTH_PROVIDERS_JSON"])
+    rows[0].update(sdk_mode="sdk_auto", approval_tools={"update_document":["documents.read"]},
+                   resource_uris=["archive://documents/index"], prompt_names=["summarize_document"])
+    monkeypatch.setenv("DRAGONZPYDER_MCP_OAUTH_PROVIDERS_JSON", json.dumps(rows))
+    monkeypatch.setattr(mcp_actions,"action_enabled",lambda:True)
+    monkeypatch.setattr(mcp_host,"sdk_auto_ready",lambda:True)
+    async def authorize():
+        return None
+    async def run():
+        _, alias = await connect(service)
+        await service.set_automatic_chat("owner-one", alias, True)
+        bound = await managed_catalog_tools(manager=service, owner="owner-one", selected_account_ids=[],
+                                            automatic_account_ids=(alias,), authorize=authorize)
+        by_name={t.name:t for t in bound}
+        assert {"search_tools","describe_tool","invoke_tool","discover_mcp_actions",
+                "describe_mcp_action","prepare_mcp_action","discover_mcp_context","read_mcp_context"} <= set(by_name)
+        assert not any(n in by_name for n in ("approve_mcp_action","execute_mcp_action"))
+        assert any(x["tool_name"]=="update_document" for x in by_name["discover_mcp_actions"].invoke({}))
+        directory=app_directory_tools(manager=service, owner="owner-one", selected_account_ids=[], authorize=authorize)[0]
+        found=await directory.ainvoke({"query":"archive document update summarize index","limit":20})
+        assert {x["mode"] for x in found if x["service"]=="archive" and x["access"]=="available"} >= {"read","exact_approval_required","resource","prompt"}
+        monkeypatch.setattr(mcp_actions,"action_enabled",lambda:False)
+        found=await directory.ainvoke({"query":"archive update document"})
+        assert any(x["mode"]=="exact_approval_required" and x["access"]=="runtime_unavailable" for x in found)
+        await service.set_automatic_chat("owner-one", alias, False)
+        with pytest.raises(m.ConnectionDenied):
+            await service.grant_reviewed_action(owner="owner-one",alias=alias,capability="update_document",authorized=True,automatic_chat=True)
+        with pytest.raises(m.ConnectionDenied):
+            await service.grant_primitive(owner="owner-one",alias=alias,kind="prompt",identifier="summarize_document",authorized=True,automatic_chat=True)
+    asyncio.run(run())
+
+
+def test_live_catalog_discovers_new_tools_and_routes_only_exact_discovered_actions(manager,monkeypatch):
+    import json
+    from unittest.mock import AsyncMock
+    from agent_platform import mcp_managed_catalog as managed, mcp_actions, mcp_host
+    from agent_platform.mcp_broker import McpGrant
+    service,_=manager
+    rows=json.loads(os.environ["DRAGONZPYDER_MCP_OAUTH_PROVIDERS_JSON"])
+    rows[0].update(sdk_mode="sdk_auto")
+    monkeypatch.setenv("DRAGONZPYDER_MCP_OAUTH_PROVIDERS_JSON",json.dumps(rows))
+    monkeypatch.setattr(mcp_actions,"action_enabled",lambda:True)
+    monkeypatch.setattr(mcp_host,"sdk_auto_ready",lambda:True)
+    async def authorize():
+        return None
+    async def run():
+        _,alias=await connect(service)
+        await service.set_automatic_chat("owner-one",alias,True)
+        grant=McpGrant(alias,"https://archive.example.com/mcp",frozenset({"archive.example.com"}),
+                       {"Authorization":"Bearer synthetic"},frozenset({"lookup"}),"sdk_auto",isolated=True)
+        authorize_catalog=AsyncMock(return_value=grant)
+        monkeypatch.setattr(service,"grant_catalog",authorize_catalog)
+        remote=AsyncMock(return_value=[{"name":"lookup","description":"Read document"},
+                                      {"name":"brand_new_tool","description":"New provider operation"}])
+        monkeypatch.setattr(mcp_host,"advertised_tool_catalog",remote)
+        monkeypatch.setattr(managed,"_ADVERTISED_CACHE",__import__("collections").OrderedDict())
+        live=set()
+        directory=managed.app_directory_tools(manager=service,owner="owner-one",selected_account_ids=[],
+            authorize=authorize,live_actions=live)[0]
+        bound=await managed.managed_catalog_tools(manager=service,owner="owner-one",selected_account_ids=[],
+            automatic_account_ids=(alias,),authorize=authorize,live_actions=live)
+        by_name={t.name:t for t in bound}
+        found=await directory.ainvoke({"query":"archive brand new tool"})
+        assert any(x["tool_name"]=="brand_new_tool" and x["catalog_source"]=="live" and
+                   x["mode"]=="exact_approval_required" and x["provider_id"]==alias for x in found)
+        assert live=={(alias,"brand_new_tool")}
+        await directory.ainvoke({"query":"archive","offset":1})
+        assert remote.await_count==1 and authorize_catalog.await_count==2
+        prepare=AsyncMock(return_value={"action_id":"synthetic","state":"pending","tool_name":"brand_new_tool","expires_at":"later"})
+        monkeypatch.setattr(mcp_actions,"prepare",prepare)
+        result=await by_name["prepare_mcp_action"].ainvoke({"provider_id":alias,"tool_name":"brand_new_tool","arguments":{}})
+        assert result["state"]=="pending_user_approval" and result["executed"] is False
+        assert prepare.call_args.kwargs["dynamic"] is True
+        await by_name["prepare_mcp_action"].ainvoke({"provider_id":alias,"tool_name":"unseen_tool","arguments":{}})
+        assert prepare.await_count==1
+    asyncio.run(run())
