@@ -5,44 +5,32 @@ import { NativeGoals } from "./NativeGoals.jsx";
 import {McpActionReview} from "./McpActionReview.jsx";
 import { createPortal } from "react-dom";
 import { BinaryArtifactPreview } from "./BinaryArtifactPreview.jsx";
-import { useWorkspaceState } from "./runtime.jsx";
+import { useWorkspaceState,workspaceState,patchWorkspace,requestJson } from "./runtime.jsx";
 
 /** Browser UI for DragonZpyder's own OAuth MCP store. No bearer credentials
  * enter React. Agent tools use only the explicitly selected opaque aliases.
  */
-function csrf() {
-  const found = document.cookie.split(";").map(p => p.trim())
-    .find(part => part.startsWith("__Host-dz_csrf="));
-  return found ? decodeURIComponent(found.slice("__Host-dz_csrf=".length)) : "";
-}
-async function nativeRequest(path, options = {}) {
-  if (!path.startsWith("/dz/internal/mcp/")) throw Error("Invalid MCP request");
-  const method = options.method || "GET";
-  const headers = { Accept: "application/json" };
-  if (method !== "GET") {
-    headers["Content-Type"] = "application/json";
-    headers["X-DZ-CSRF"] = csrf();
+async function nativeRequest(path,options={}){
+  if(!path.startsWith("/dz/internal/mcp/"))throw Error("Invalid MCP request");
+  try{return await requestJson(path,{...options,firstParty:true});}
+  catch(e){
+    if(e.name==="AbortError")throw e;
+    throw Error(e.status===404?"Connected apps are not available for this request. Core chat is still available.":e.status===401?"Your session expired. Sign in again to manage connected apps.":e.status===503?"Connected apps are temporarily unavailable. Try refreshing.":e.message||"Connection request failed.");
   }
-  const res = await fetch(path, {
-    method, headers, credentials: "same-origin", cache: "no-store",
-    redirect: "error", ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw Error(
-    res.status===404?"Connected apps are not available on this deployment yet. Core chat is still available.":
-    res.status===401?"Your session expired. Sign in again to manage connected apps.":
-    res.status===503?"Connected apps are temporarily unavailable. Try refreshing.":
-    typeof data.detail === "string" ? data.detail
-      : data.detail?.message || "Connection request failed (" + res.status + ")"
-  );
-  return data;
 }
-function broadcast(ids) {
-  const safe = Array.isArray(ids)
-    ? [...new Set(ids.filter(v => typeof v === "string" && /^c[a-f0-9]{30}$/.test(v)))].slice(0, 10)
-    : [];
-  window.dragonzpyderSelectedMcpAccounts = safe;
-  window.dispatchEvent(new CustomEvent("dragonzpyder:mcp-selection", { detail: { ids: safe } }));
+const aliasValid=v=>typeof v==="string"&&/^c[a-f0-9]{30}$/.test(v);
+const providerValid=v=>typeof v==="string"&&/^[a-z][a-z0-9_-]{1,30}$/.test(v);
+const scopesOf=v=>Array.isArray(v)?v.filter(x=>typeof x==="string"&&x.length<=160).slice(0,100):null;
+const cleanCatalog=(p,c)=>{
+  if(!Array.isArray(p.providers)||!Array.isArray(c.connections)||p.providers.some(x=>!providerValid(x?.provider_id))||c.connections.some(x=>!aliasValid(x?.connection_id)||!providerValid(x.provider_id)||typeof x.status!=="string"))throw Error("Invalid connected apps catalog.");
+  return {providers:p.providers.map(x=>({provider_id:x.provider_id,description:typeof x.description==="string"?x.description.slice(0,320):"",requested_scopes:scopesOf(x.requested_scopes)})),
+    connections:c.connections.map(x=>({connection_id:x.connection_id,provider_id:x.provider_id,label:typeof x.label==="string"?x.label.slice(0,160):"",status:x.status==="active"||x.status==="expired"||x.status==="revoked"?x.status:"unknown",scopes:scopesOf(x.scopes),expires_at:typeof x.expires_at==="string"&&Number.isFinite(Date.parse(x.expires_at))?x.expires_at:null}))};
+};
+const catalogFor=session=>workspaceState.mcpCatalog?.session===session?workspaceState.mcpCatalog:{session,providers:[],connections:[],status:"idle",lastVerifiedAt:null,error:""};
+const statusLabel=status=>({active:"Connected",expired:"Expired",revoked:"Revoked",unknown:"Unknown status"})[status]||"Unknown status";
+function ScopeDetails({scopes,requested=false}){
+  if(scopes===null)return <small>Scope details unavailable.</small>;
+  return <details><summary>{requested?"Requested scopes":"Granted scopes"}</summary>{scopes.length?<ul>{scopes.map((scope,i)=><li key={i}>{scope}</li>)}</ul>:<p>No scope strings were reported. This does not imply unrestricted or absent access.</p>}</details>;
 }
 
 // Editable source is retained by the native document renderer, not inferred
@@ -284,71 +272,84 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false 
   const dialogRef=useRef(null);
   useModalFocus(dialogRef,!embedded);
   useEffect(()=>setActivePage(["tasks","library","activity"].includes(page)?page:"connections"),[page]);
-  const [providers, setProviders] = useState([]);
-  const [connections, setConnections] = useState([]);
-  const [selection, setSelection] = useState(
-    () => window.dragonzpyderSelectedMcpAccounts || []
-  );
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
+  const workspace=useWorkspaceState(),session=workspace.session;
+  const catalog=workspace.mcpCatalog?.session===session?workspace.mcpCatalog:null;
+  const providers=catalog?.providers||[],connections=catalog?.connections||[];
+  const selection=workspace.selectedMcpConnections;
+  const [busy,setBusy]=useState(false),[localError,setError]=useState(""),[success,setSuccess]=useState("");
   const [appQuery,setAppQuery]=useState("");
+  const read=useRef(null),mounted=useRef(false);
+  const live=()=>Boolean(session&&workspaceState.session===session&&workspaceState.firstParty);
+  const ready=catalog?.status==="ready";
+  const stale=catalog?.status==="stale";
+  const error=localError||catalog?.error||"";
   const appMatch=(...values)=>values.some(value=>typeof value==="string"&&value.toLowerCase().includes(appQuery.trim().toLowerCase()));
+  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
+  useEffect(()=>{setError("");setSuccess("");},[session]);
 
-  const refresh = useCallback(async () => {
-    setBusy(true); setError("");
-    try {
-      const [p, c] = await Promise.all([
-        nativeRequest("/dz/internal/mcp/providers"),
-        nativeRequest("/dz/internal/mcp/connections"),
+  const refresh=useCallback(async()=>{
+    if(!session||workspaceState.session!==session||!workspaceState.firstParty)return;
+    read.current?.abort();
+    const controller=new AbortController();read.current=controller;
+    const prior=catalogFor(session);
+    const current=()=>read.current===controller&&!controller.signal.aborted&&workspaceState.session===session&&workspaceState.firstParty;
+    setBusy(true);setError("");
+    patchWorkspace({mcpCatalog:{...prior,status:"loading",error:""}});
+    try{
+      const [p,c]=await Promise.all([
+        nativeRequest("/dz/internal/mcp/providers",{signal:controller.signal}),
+        nativeRequest("/dz/internal/mcp/connections",{signal:controller.signal}),
       ]);
-      const active = (Array.isArray(c.connections) ? c.connections : [])
-        .filter(x => x.status === "active" && /^c[a-f0-9]{30}$/.test(x.connection_id));
-      setProviders(Array.isArray(p.providers) ? p.providers : []);
-      setConnections(active);
-      const valid = new Set(active.map(x => x.connection_id));
-      setSelection(old => {
-        const checked = old.filter(id => valid.has(id));
-        broadcast(checked);
-        return checked;
-      });
-    } catch (e) {
-      setProviders([]);setConnections([]);setSelection([]);broadcast([]);
-      setError(e.message || "Could not read DragonZpyder connections.");
-    } finally { setBusy(false); }
-  }, []);
-
-  useEffect(()=>{if(activePage==="connections")void refresh();},[refresh,activePage]);
-  const connect = async (provider) => {
-    setBusy(true); setError("");
-    try {
-      const response = await nativeRequest(
-        "/dz/internal/mcp/connections/" + encodeURIComponent(provider) + "/start",
-        { method: "POST", body: { label: "" } }
-      );
-      const url = response.authorization_url;
-      if (typeof url !== "string" || !url.startsWith("https://"))
-        throw Error("OAuth provider did not supply an approved authorization link.");
-      window.location.assign(url);
-    } catch (e) { setError(e.message); setBusy(false); }
+      const records=cleanCatalog(p,c);
+      if(!current())return;
+      const active=new Set(records.connections.filter(x=>x.status==="active").map(x=>x.connection_id));
+      patchWorkspace({mcpCatalog:{session,...records,status:"ready",lastVerifiedAt:new Date().toISOString(),error:""},selectedMcpConnections:workspaceState.selectedMcpConnections.filter(id=>active.has(id))});
+    }catch(e){
+      if(current())patchWorkspace({mcpCatalog:{...prior,status:prior.lastVerifiedAt?"stale":"unavailable",error:e.message||"Could not read DragonZpyder connections."}});
+    }finally{
+      if(read.current===controller){read.current=null;if(mounted.current)setBusy(false);}
+    }
+  },[session]);
+  useEffect(()=>{
+    if(activePage==="connections")void refresh();
+    return ()=>{
+      if(!read.current)return;
+      read.current.abort();read.current=null;
+      if(workspaceState.session===session&&workspaceState.mcpCatalog?.status==="loading"){
+        const prior=catalogFor(session);
+        patchWorkspace({mcpCatalog:{...prior,status:prior.lastVerifiedAt?"stale":"idle"}});
+      }
+    };
+  },[refresh,activePage,session]);
+  const connect=async(provider)=>{
+    if(busy||!live()||!ready||!providers.some(p=>p.provider_id===provider))return;
+    setBusy(true);setError("");setSuccess("");
+    try{
+      const response=await nativeRequest("/dz/internal/mcp/connections/"+encodeURIComponent(provider)+"/start",{method:"POST",body:{label:""}});
+      let url;try{url=new URL(response.authorization_url);}catch{throw Error("OAuth provider did not supply an approved authorization link.");}
+      if(url.protocol!=="https:"||url.username||url.password)throw Error("OAuth provider did not supply an approved authorization link.");
+      if(live()&&mounted.current)window.location.assign(url.href);
+    }catch(e){if(live()&&mounted.current){setError(e.message);setBusy(false);}}
   };
-  const disconnect = async (connection) => {
-    if (!window.confirm("Disconnect this MCP account? This revokes its authorization for future Agent work."))
-      return;
-    setBusy(true); setError("");
-    try {
-      await nativeRequest("/dz/internal/mcp/connections/" +
-        encodeURIComponent(connection.connection_id), { method: "DELETE" });
-      setSuccess("Disconnected; future tool calls are no longer authorized.");
-      await refresh();
-    } catch (e) { setError(e.message); }
-    finally { setBusy(false); }
+  const disconnect=async(connection)=>{
+    if(busy||!live()||!ready||connection.status!=="active"||!window.confirm("Disconnect this MCP account? This revokes its authorization for future Agent work."))return;
+    setBusy(true);setError("");setSuccess("");
+    try{
+      const receipt=await nativeRequest("/dz/internal/mcp/connections/"+encodeURIComponent(connection.connection_id),{method:"DELETE"});
+      if(receipt.disconnected!==true)throw Error("Disconnection not confirmed. Refresh before trying again.");
+      if(!live())return;
+      // A confirmed local revocation is authoritative even if refresh fails.
+      const prior=catalogFor(session);
+      patchWorkspace({selectedMcpConnections:workspaceState.selectedMcpConnections.filter(id=>id!==connection.connection_id),mcpCatalog:{...prior,connections:prior.connections.map(x=>x.connection_id===connection.connection_id?{...x,status:"revoked"}:x)}});
+      if(mounted.current){setSuccess("Disconnected locally; future tool calls are no longer authorized.");await refresh();}
+    }catch(e){if(live()&&mounted.current)setError(e.message);}
+    finally{if(mounted.current)setBusy(false);}
   };
-  const toggle = (id, checked) => {
-    const next = checked
-      ? [...new Set([...selection, id])].slice(0, 10)
-      : selection.filter(x => x !== id);
-    setSelection(next); broadcast(next);
+  const toggle=(id,checked)=>{
+    if(!live()||!ready||busy||!connections.some(x=>x.connection_id===id&&x.status==="active"))return;
+    const selected=workspaceState.selectedMcpConnections;
+    if(checked&&selected.length>=10&&!selected.includes(id))return;
+    patchWorkspace({selectedMcpConnections:checked?[...new Set([...selected,id])]:selected.filter(x=>x!==id)});
   };
   const content=<section ref={dialogRef} className={"dz-center-shell"+(embedded?" v4-embedded-center":"")} role={embedded?"region":"dialog"} aria-modal={embedded?undefined:true}
       aria-label={activePage==="library"?"DragonZpyder file library":["tasks","activity"].includes(activePage)?"DragonZpyder Personal goals":"DragonZpyder MCP connections"}>
@@ -361,9 +362,11 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false 
       <div className="dz-center-content">
         <header className="dz-center-top"><strong>{activePage==="library"?"Files":activePage==="tasks"?(embedded?"Tasks":"Activity"):activePage==="activity"?"Activity":embedded?"Apps":"Connections & tools"}</strong><button type="button" onClick={onClose} aria-label="Close capability center"><UiIcon name="close"/> {embedded?"Back to chat":"Close"}</button></header>
         <div className="dz-center-body">
-          {activePage==="library"?<NativeFileLibrary onClose={onClose} dashboard={embedded}/>:["tasks","activity"].includes(activePage)?<NativeGoals dashboard={embedded} activityOnly={activePage==="activity"} onNewTask={embedded?onClose:undefined}/>:<div className={"dz-center-stack"+(embedded?" v4-apps-page":"")}><div className="dz-center-intro"><h2>Connected apps</h2><p>Connect an app, then choose which accounts DragonZpyder may use in this conversation.</p></div>
-          {embedded&&<><div className="dz-center-search"><UiIcon name="search"/><input type="search" aria-label="Search apps" placeholder="Search connected accounts or providers" value={appQuery} onChange={e=>setAppQuery(e.target.value)}/></div>{!busy&&!error&&<div className="v4-stat-grid"><article><small>Connected accounts</small><strong>{connections.length}</strong></article><article><small>Selected for chat</small><strong>{selection.length}</strong></article><article><small>Reviewed providers</small><strong>{providers.length}</strong></article></div>}</>}
-          {error && <div className="dz-center-error" role="alert">{error}</div>}
+          {activePage==="library"?<NativeFileLibrary onClose={onClose} dashboard={embedded}/>:["tasks","activity"].includes(activePage)?<NativeGoals dashboard={embedded} activityOnly={activePage==="activity"} onNewTask={embedded?onClose:undefined}/>:<div className={"dz-center-stack"+(embedded?" v4-apps-page":"")}><div className="dz-center-intro"><h2>Connected apps</h2><p>Connect an app, then choose up to ten accounts for upcoming requests in this signed-in tab. The server checks authorization for every execution.</p></div>
+          {embedded&&<><div className="dz-center-search"><UiIcon name="search"/><input type="search" aria-label="Search apps" placeholder="Search connected accounts or providers" value={appQuery} onChange={e=>setAppQuery(e.target.value)}/></div>{(ready||stale)&&<div className="v4-stat-grid"><article><small>Connected accounts</small><strong>{connections.filter(x=>x.status==="active").length}</strong></article><article><small>Selected for chat</small><strong>{selection.length}</strong></article><article><small>Reviewed providers</small><strong>{providers.length}</strong></article></div>}</>}
+          {error&&<div className="dz-center-error" role="alert">{error}</div>}
+          {stale&&<p role="status">Last verified accounts are shown. Your selections are preserved; refresh to verify current connection status.</p>}
+          {stale&&catalog.lastVerifiedAt&&<p className="dz-center-fineprint">Last verified: {new Date(catalog.lastVerifiedAt).toLocaleString()}</p>}
           {success && <p role="status">{success}</p>}
           {!["connections","tasks","library","activity"].includes(page) && <p>Other legacy workspace controls are not
             available in first-party mode. Business operations remain inside
@@ -372,30 +375,31 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false 
             <h3>Your accounts</h3>
             <button type="button" disabled={busy} onClick={() => void refresh()}>Refresh</button>
           </div>
-          {busy&&<p role="status">Checking connections…</p>}{!busy&&!error&&connections.length === 0 && <p>No connected MCP accounts. You can still
+          {busy&&<p role="status">Checking connections…</p>}{ready&&!busy&&connections.length === 0 && <p>No connected MCP accounts. You can still
             use DragonZpyder's core agent without an Operly account.</p>}
           <div className={embedded?"v4-app-grid":"dz-center-list"}>{connections.filter(account=>!embedded||appMatch(account.label,account.provider_id)).map(account => <div className={"dz-center-row"+(embedded?" v4-app-card":"")} key={account.connection_id}>
-            {embedded&&<div className="v4-app-symbol"><UiIcon name="plug"/><span>Connected</span></div>}
-            <label className="dz-center-row-body">
-              <input type="checkbox" disabled={busy}
+            {embedded&&<div className="v4-app-symbol"><UiIcon name="plug"/><span>{statusLabel(account.status)}</span></div>}
+            <div className="dz-center-row-body">
+              <label><input type="checkbox" disabled={busy||!ready||account.status!=="active"||(!selection.includes(account.connection_id)&&selection.length>=10)}
                 checked={selection.includes(account.connection_id)}
-                onChange={e => toggle(account.connection_id, e.target.checked)}/>
-              {" "}<strong>{account.label || account.provider_id}</strong>
-              <small> {account.provider_id} · Use only when selected</small>
-            </label>
-            <button className="dz-center-small-button" type="button" disabled={busy} onClick={() => void disconnect(account)}>
-              Disconnect
-            </button>
+                onChange={e=>toggle(account.connection_id,e.target.checked)}/>
+                {" "}<strong>{account.label||account.provider_id}</strong></label>
+              <small>{account.provider_id} · {statusLabel(account.status)}{account.status==="active"?" · Use only when selected":""}</small>
+              <ScopeDetails scopes={account.scopes}/>
+              {account.expires_at&&<small>Recorded access-token expiry: {new Date(account.expires_at).toLocaleString()}</small>}
+            </div>
+            {account.status==="active"?<button className="dz-center-small-button" type="button" disabled={busy||!ready} onClick={()=>void disconnect(account)}>Disconnect</button>:
+              providers.some(p=>p.provider_id===account.provider_id)&&<button className="dz-center-small-button" type="button" disabled={busy||!ready} onClick={()=>void connect(account.provider_id)}>Reconnect (new authorization)</button>}
           </div>)}</div>
           <McpActionReview/>
           <div className="dz-center-section-header"><h3>Add a provider</h3></div>
-          {!busy&&!error&&providers.length === 0 && <p>No reviewed OAuth providers are enabled
+          {ready&&!busy&&providers.length === 0 && <p>No reviewed OAuth providers are enabled
             for this deployment.</p>}
           <div className={embedded?"v4-app-grid":"dz-center-list"}>{providers.filter(p=>!embedded||appMatch(p.provider_id,p.description)).map(p => <div className={"dz-center-row"+(embedded?" v4-app-card":"")} key={p.provider_id}>
             {embedded&&<div className="v4-app-symbol"><UiIcon name="plug"/><span>Provider</span></div>}
             <div className="dz-center-row-body"><strong>{p.provider_id}</strong>
-              <small>{p.description || "MCP provider"} · Scope approved by provider</small></div>
-            <button className="dz-center-small-button" type="button" disabled={busy} onClick={() => void connect(p.provider_id)}>Connect</button>
+              <small>{p.description || "MCP provider"}</small><ScopeDetails scopes={p.requested_scopes} requested/></div>
+            <button className="dz-center-small-button" type="button" disabled={busy||!ready} onClick={() => void connect(p.provider_id)}>Connect</button>
           </div>)}</div>
           {embedded&&!busy&&!error&&appQuery.trim()&&!connections.some(x=>appMatch(x.label,x.provider_id))&&!providers.some(x=>appMatch(x.provider_id,x.description))&&<p role="status">No matching accounts or providers.</p>}
           <p className="dz-center-fineprint">Read-only capabilities require a reviewed tool

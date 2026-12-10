@@ -95,8 +95,9 @@ function showAuth(error=""){
 }
 function hideAuth(){patchWorkspace({authError:""});}
 function setSession(session){
-  if(state.session!==session)clearRememberedWidgets();
-  patchWorkspace({session,profile:session?{displayName:session.displayName||"",avatarAvailable:session.avatarAvailable===true}:null});
+  const changed=state.session!==session;
+  if(changed)clearRememberedWidgets();
+  patchWorkspace({session,profile:session?{displayName:session.displayName||"",avatarAvailable:session.avatarAvailable===true}:null,...(changed?{selectedMcpConnections:[],mcpCatalog:null,workflowSync:null}:{})});
   if(!session){discardAllRuns();patchWorkspace({agentFiles:[],lastRequestId:null,selectedMcpConnections:[],approvals:[],sending:false});clearCapabilityConsent();clearTrackedExecution();}
   setArchiveMode(state.archiveSelected);
 }
@@ -485,17 +486,28 @@ async function checkRequestRecovery(id){
     return error.status===404?"Request not found; no outcome confirmed.":"Status unavailable. Do not automatically resend.";
   }
 }
-let workflowWatchTimer=null;
+let workflowWatchTimer=null,workflowRefreshGeneration=0;
 async function refreshConversationWorkflowResults(session){
   const id=state.conversationId,version=state.selectionVersion;
-  if(!id||!state.firstParty||state.archiveSelected||state.sending||historyLoadingVersion===version||window.dragonzpyderMesh?.isActive())return;
+  if(!session||state.session!==session||!id||!state.firstParty||state.archiveSelected||state.sending||historyLoadingVersion===version||window.dragonzpyderMesh?.isActive())return false;
+  const generation=++workflowRefreshGeneration;
+  const current=()=>generation===workflowRefreshGeneration&&state.session===session&&state.conversationId===id&&state.selectionVersion===version&&!state.archiveSelected&&!state.sending&&historyLoadingVersion!==version&&!window.dragonzpyderMesh?.isActive();
   try{
     const saved=await api("/dz/v2/personal/conversations/"+encodeURIComponent(id)+"/workflow-results",{csrf:false});
-    if(state.session!==session||state.conversationId!==id||state.selectionVersion!==version||state.archiveSelected||state.sending||historyLoadingVersion===version||window.dragonzpyderMesh?.isActive())return;
+    if(!current())return false;
+    if(!Array.isArray(saved.workflow_results)||(saved.mcp_action_updates!==undefined&&!Array.isArray(saved.mcp_action_updates)))throw Error("Invalid workflow result response.");
     const workflowChanges=appendWorkflowResults(saved.workflow_results,id);
     const actionChanges=applyMcpActionUpdates(saved.mcp_action_updates,id);
+    patchWorkspace({workflowSync:{conversationId:id,selectionVersion:version,state:"current",checkedAt:new Date().toISOString()}});
     if(workflowChanges||actionChanges)scrollToBottom();
-  }catch{}
+    return true;
+  }catch{
+    if(current()){
+      const previous=state.workflowSync;
+      patchWorkspace({workflowSync:{conversationId:id,selectionVersion:version,state:"stale",checkedAt:previous?.conversationId===id?previous.checkedAt:null}});
+    }
+    return false;
+  }
 }
 function startWorkflowWatch(){
   if(workflowWatchTimer)clearInterval(workflowWatchTimer);
@@ -948,10 +960,6 @@ window.dragonzpyderComposerSync = syncComposerAction;
 // UI visibility is advisory; native API independently verifies owner, CSRF,
 // provider allowance and feature gate. Keyboard shortcuts use the same check.
 window.dragonzpyderVoiceContext = () => ({native:state.firstParty,openrouterVoice:state.nativeCapabilities.openrouter_voice_enabled===true,modularVoice:state.nativeCapabilities.modular_voice_enabled===true,agentMode:state.nativeCapabilities.voice_agent_enabled===true,conversationId:state.conversationId||null,mcpConnectionIds:[...state.selectedMcpConnections],available:Boolean(state.session)&&!state.archiveSelected&&(!state.firstParty||state.session.voiceEnabled===true)&&!state.sending&&!liveRuns().length&&!window.dragonzpyderMesh?.isBusy?.()});
-listen(window,"dragonzpyder:mcp-selection", (event) => {
-  const ids = event.detail?.ids;
-  patchWorkspace({selectedMcpConnections:Array.isArray(ids)?[...new Set(ids.filter(id=>typeof id==="string"&&/^c[a-f0-9]{30}$/.test(id)))].slice(0,10):[]});
-});
 
 function autoSizeInput() {
   messageInput.style.height = "auto";
@@ -986,7 +994,7 @@ listen(window,"online", () => {
 });
 listen(window,"offline", () => setRuntimeStatus("error", "Offline"));
 
-patchWorkspace({jumpLatest:()=>scrollToBottom(true),openConversation,removeAttachment,newChat:clearConversationSelection,returnToRunning,openRecoveredRequest,openApprovals,refreshApprovals,approve:approveAction,reject:rejectAction,logout,submitDraft,stageWidgetReply,prompt:usePrompt,stopRequest:()=>{if(state.sending)void inspectHarnessRequest(true);}});
+patchWorkspace({retryWorkflowSync:()=>void refreshConversationWorkflowResults(state.session),jumpLatest:()=>scrollToBottom(true),openConversation,removeAttachment,newChat:clearConversationSelection,returnToRunning,openRecoveredRequest,openApprovals,refreshApprovals,approve:approveAction,reject:rejectAction,logout,submitDraft,stageWidgetReply,prompt:usePrompt,stopRequest:()=>{if(state.sending)void inspectHarnessRequest(true);}});
 autoSizeInput();
 void bootstrapAuth();
 
