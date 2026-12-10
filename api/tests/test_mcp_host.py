@@ -111,7 +111,8 @@ def test_modern_discovery_and_invocation_use_existing_broker(monkeypatch):
         protocol_version="2026-07-28"
         server_capabilities={"tools":{}}
         list_tools=AsyncMock(return_value=page([tool("lookup"),tool("ungranted")]))
-        call_tool=AsyncMock(return_value={"content":[{"type":"text","text":"ok"}],"structuredContent":{"x":2}})
+        session=SimpleNamespace(call_tool=AsyncMock(return_value={"content":[{"type":"text","text":"ok"}],"structuredContent":{"x":2}}))
+        call_tool=AsyncMock(side_effect=AssertionError("High-level retrying call must not run"))
     client=Client()
     @asynccontextmanager
     async def connection(g):
@@ -131,7 +132,8 @@ def test_modern_discovery_and_invocation_use_existing_broker(monkeypatch):
         with pytest.raises(host.McpHostUnavailable):
             await broker.invoke_granted_mcp_tool(tools=tools,provider_id="example",capability_id="lookup",
                 approved_ids=frozenset({"lookup"}),arguments={"x":2},expected_schema_sha256=broker.schema_digest(schema))
-        assert client.call_tool.await_count==1
+        assert client.session.call_tool.await_count==1
+        assert client.call_tool.await_count==0
     asyncio.run(scenario())
 
 
@@ -194,3 +196,16 @@ def test_resource_and_prompt_are_not_tools_and_never_privileged_messages(monkeyp
         asyncio.run(host.read_granted_primitive(resource))
     with pytest.raises(host.McpHostUnavailable):
         asyncio.run(host.read_granted_primitive(grant()))
+
+
+def test_modern_tool_call_fails_closed_without_replay_or_provider_text():
+    async def scenario():
+        error=RuntimeError("Invalid structured content returned by tool lookup: private-fixture")
+        client=SimpleNamespace(session=SimpleNamespace(call_tool=AsyncMock(side_effect=error)),
+                               call_tool=AsyncMock())
+        with pytest.raises(host.McpHostUnavailable,match="Modern MCP output schema validation failed") as caught:
+            await host._call_tool_once(client,"lookup",{"x":2})
+        assert "private-fixture" not in str(caught.value)
+        assert client.session.call_tool.await_count==1
+        assert client.call_tool.await_count==0
+    asyncio.run(scenario())

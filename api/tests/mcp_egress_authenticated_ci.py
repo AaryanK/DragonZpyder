@@ -122,6 +122,12 @@ if __name__ == "__main__":
             "MCP content requires unsupported host handler": "unsupported_content",
             "MCP response requires unsupported continuation": "unsupported_continuation",
             "MCP schema changed before invocation": "schema_changed",
+            "Modern MCP wire result validation failed": "wire_result_validation",
+            "Modern MCP output schema validation failed": "output_schema_validation",
+            "Modern MCP structured content missing": "structured_content_missing",
+            "Modern MCP protocol rejected tool call": "protocol_rejected_call",
+            "Modern MCP tool call timed out": "tool_call_timeout",
+            "Modern MCP tool call unsuccessful": "tool_call_unclassified",
         }
         reason = reasons.get(str(exc), "unclassified_host_failure") if isinstance(exc, McpHostUnavailable) else "unclassified"
         print("BLOCKED:", type(exc).__name__, reason, flush=True)

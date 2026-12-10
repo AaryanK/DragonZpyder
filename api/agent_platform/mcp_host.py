@@ -221,6 +221,40 @@ def normalize_result(result):
     return out
 
 
+async def _call_tool_once(client, name, arguments):
+    """Use the SDK session directly: no automatic relist/resend or continuation.
+
+    Classify failures without exposing server exception text, validation inputs,
+    HTTP payloads, or credentials. Output validation remains in the SDK.
+    """
+    from pydantic import ValidationError
+    try:
+        return await client.session.call_tool(name, arguments)
+    except McpHostUnavailable:
+        raise
+    except ValidationError:
+        raise McpHostUnavailable("Modern MCP wire result validation failed") from None
+    except TimeoutError:
+        raise McpHostUnavailable("Modern MCP tool call timed out") from None
+    except Exception as exc:
+        # The pinned SDK exposes output-schema errors as RuntimeError, not a
+        # dedicated type. Only classify its fixed prefixes; never return them.
+        if type(exc) is RuntimeError and str(exc).startswith((
+                "Invalid structured content returned by tool ",
+                "Invalid schema for tool ",
+        )):
+            reason = "Modern MCP output schema validation failed"
+        elif type(exc) is RuntimeError and str(exc).startswith("Tool ") and str(exc).endswith(
+                " has an output schema but did not return structured content"):
+            reason = "Modern MCP structured content missing"
+        elif any(cls.__name__ == "MCPError" and cls.__module__ == "mcp.shared.exceptions"
+                 for cls in type(exc).__mro__):
+            reason = "Modern MCP protocol rejected tool call"
+        else:
+            reason = "Modern MCP tool call unsuccessful"
+        raise McpHostUnavailable(reason) from None
+
+
 class ModernTool:
     """Small broker-compatible binding; all wire operations use official SDK."""
     def __init__(self,grant,name,schema,description):
@@ -238,7 +272,7 @@ class ModernTool:
                 live=await list_approved(client,frozenset({self._remote_name}))
                 if self._remote_name not in live or schema_digest(live[self._remote_name][0])!=schema_digest(self.args_schema):
                     raise McpHostUnavailable("MCP schema changed before invocation")
-                return normalize_result(await client.call_tool(self._remote_name,arguments))
+                return normalize_result(await _call_tool_once(client,self._remote_name,arguments))
 
 
 async def modern_discover(grant):

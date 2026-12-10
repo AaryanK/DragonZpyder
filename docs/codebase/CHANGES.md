@@ -1,5 +1,11 @@
 # Codebase change records
 
+## 2026-12-10 — Modern MCP exact single dispatch
+
+- `api/agent_platform/mcp_host.py`: use the official pinned SDK session's direct tool call after live schema verification, rather than the high-level helper that can automatically relist/resend on header mismatch. Preserve SDK result validation and all grant, namespace, size, timeout and normalization checks. Return fixed sanitized invocation failure reasons, without exposing provider data or adding fallback/retry.
+- `api/tests/test_mcp_host.py`: exercise direct session invocation, prohibit the high-level helper, verify exact single call and sanitized output-schema rejection. Existing actual SDK conformance remains unchanged.
+- `api/tests/mcp_egress_authenticated_ci.py`: allowlist the additional fixed failure reasons in the live qualification log. Prior live run passed negotiation and exact schema discovery, then failed on invocation; root cause and actual fix remain unverified pending fresh CI.
+
 ## 2026-12-10 — Modern MCP live failure localization
 
 - `api/tests/mcp_egress_authenticated_ci.py`: separately qualify pinned SDK negotiation, advertised tools, exact schema discovery and read invocation inside the same restricted namespace. Log only fixed stage markers and allowlisted host reason codes; never raw provider messages, headers or payloads. Preserve exact grant, schema digest and read-only token; no production flag or policy changes. Previous run passed legacy reads and failed modern with `McpHostUnavailable`; rerun pending, no successful modern invocation claim.
