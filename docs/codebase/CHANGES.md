@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-12-09 — Correct Web boundary CI target
+
+- `.github/workflows/web.yml`: Verify Operly origin in canonical security module and its import by FastAPI; retain the browser inference prohibition and deleted server assertion.
+
 ## 2026-12-09 — Route root capability registration through shared hub
 
 - `api/agent_platform/capability_hub.py`: Consolidate root tool registration, preserve existing authority and add tests or documentation.

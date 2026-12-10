@@ -39,7 +39,8 @@ jobs:
           grep -q '/api/personal-agent/chat' web/frontend/src/workspace-controller.js
           grep -q '/api/auth/personal-scope' web/frontend/src/workspace-controller.js
           grep -q '/api/personal-tools/approvals' web/frontend/src/workspace-controller.js
-          grep -q 'https://operly.dragonzpyder.xyz' web/main.py
+          grep -q 'https://operly.dragonzpyder.xyz' web/backend/security.py
+          grep -q 'from backend.security import OPERLY' web/main.py
           test ! -e web/server.mjs
       - name: Check retained browser controllers and site content
         run: |
