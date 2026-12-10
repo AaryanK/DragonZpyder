@@ -1,5 +1,11 @@
 # Codebase change records
 
+## 2026-12-10 — OAuth HTTP client compatibility
+
+- `api/agent_platform/mcp_connections.py`: select the actual Authlib client's HTTPX transport and response types for authorization, token exchange, refresh and revocation while retaining the canonical reviewed namespace wire transport. Live browser authorization initiation returned 200 but callback crashed because Authlib's httpx2 client received an incompatible httpx response stream. No direct-connect fallback or credential/authority changes.
+- `api/tests/test_mcp_github_boundary.py`: exercise real Authlib token exchange, refresh and revocation through the actual restricted transport, for registered body and Basic authentication. Synthetic credentials only. No production provider token exchange is simulated as a live success.
+
+
 ## 2026-12-10 — Reuse existing namespace execution host for MCP
 
 - `api/agent_platform/mcp_network_boundary.py`: add explicit remote execution transport through the existing private namespace host, preserving all reviewed OAuth and tool-grant validation, credential-free preflight, namespace readiness before credential handoff and no local/direct fallback. Fixed host entrypoint runs as dedicated uid/gid 10002 with cleared environment. Production API container rejected namespace creation; existing Computer VM passed namespace qualification. This is an execution substrate migration, not a new provider architecture or a new service.
