@@ -1531,3 +1531,32 @@ test("Recurring and event trigger management uses reviewed owner records and exp
   await expect(crons.getByText("Cancelled",{exact:true})).toBeVisible();
   expect(mutations).toEqual(["confirm","cancel"]);
 });
+
+test("Native approvals inbox and originating receipt share the exact-action reviewer",async({page})=>{
+  const cid="00000000-0000-4000-8000-000000000151",aid="00000000-0000-4000-8000-000000000152",other="00000000-0000-4000-8000-000000000153";
+  const action=id=>({action_id:id,approval_digest:"a".repeat(64),provider_id:"fixture",tool_name:"write_record",account_label:"Test account",connection_id:"c"+"a".repeat(30),state:"pending",expires_at:"2027-01-01T00:00:00Z",arguments:{value:id===aid?"origin argument":"other argument"},required_scopes:["write:record"],question:null});
+  let reads=0,posts=0;
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Approval fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Origin review"}]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"user",content:"Review my action"}],workflow_results:[],mcp_action_updates:[{action_id:aid,conversation_id:cid,state:"pending"}]}}));
+  await page.route("**/dz/internal/mcp/actions",r=>{reads++;return r.fulfill({json:{enabled:true,actions:[action(aid),action(other)]}});});
+  await page.route("**/dz/internal/mcp/actions/**",r=>{posts++;return r.fulfill({status:500,json:{}});});
+  await page.goto("/app");
+  await page.locator("#sidebar").getByRole("button",{name:"Origin review",exact:true}).click();
+  const inline=page.getByRole("region",{name:"External action approvals",exact:true});
+  await expect(inline.getByRole("button",{name:"Load action reviews"})).toBeVisible();
+  expect(reads).toBe(0);
+  await inline.getByRole("button",{name:"Load action reviews"}).click();
+  await expect(inline.getByText(/origin argument/)).toBeVisible();
+  await expect(inline.getByText(/other argument/)).toHaveCount(0);
+  const nav=page.getByRole("navigation",{name:"Main navigation"});
+  await nav.getByRole("button",{name:"Approvals",exact:true}).click();
+  const inbox=page.getByRole("region",{name:"Pending approvals",exact:true});
+  await expect(inbox.getByText(/origin argument/)).toBeVisible();
+  await expect(inbox.getByText(/other argument/)).toBeVisible();
+  expect(posts).toBe(0);
+});
