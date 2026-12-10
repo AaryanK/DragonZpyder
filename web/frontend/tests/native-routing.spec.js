@@ -56,7 +56,7 @@ test("native Agent mode never calls the Operly proxy and scopes MCP aliases", as
   await apps.getByRole("searchbox",{name:"Search apps"}).fill("missing");
   await expect(apps.getByText("No matching accounts or providers.")).toBeVisible();
   await apps.getByRole("searchbox",{name:"Search apps"}).fill("operly");
-  await apps.getByRole("checkbox").check();
+  await apps.getByRole("checkbox",{name:"Test workspace",exact:true}).check();
   await page.getByRole("button", { name: /Close/ }).last().click();
   await page.locator("#message-input").fill("Research this for me");
   await page.locator("#composer").evaluate(element => element.requestSubmit());
@@ -1700,7 +1700,7 @@ test("MCP selection survives Account to Chat navigation and refresh, but not ide
   });
   await page.goto("/account");
   await page.getByRole("button",{name:/Manage connections/}).click();
-  await page.getByRole("dialog",{name:"DragonZpyder MCP connections"}).getByRole("checkbox").check();
+  await page.getByRole("dialog",{name:"DragonZpyder MCP connections"}).getByRole("checkbox",{name:"GitHub fixture",exact:true}).check();
   await page.goto("/app");
   const indicator=page.locator("#composer").getByRole("button",{name:"Manage apps selected for chat"});
   await expect(indicator).toContainText("Apps · 1");
