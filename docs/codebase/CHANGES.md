@@ -1,5 +1,11 @@
 # Codebase change records
 
+## 2026-12-10 — GitHub live qualification follow-up
+
+- `api/tests/mcp_egress_authenticated_ci.py`: use an ephemeral read-only Actions token for positive REST connectivity, then verify OAuth discovery and actual repository reads through both legacy and pinned modern SDKs. No user credentials or mutations.
+- `api/tests/mcp_egress_linux_canary.sh`: eliminate dependence on unauthenticated GitHub REST rate limits (previous run returned 403 after network denial checks passed); test the modern SDK loopback proxy with the same isolated outer relay. No new reachable external socket.
+- `.github/workflows/mcp-connections.yml`: use Python 3.12 and install both pinned SDK environments for actual authenticated qualification. Production remains unactivated pending results and real user consent.
+
 ## 2026-12-10 — Universal MCP boundary convergence
 
 - `api/agent_platform/mcp_network_boundary.py`: Replace the GitHub-only namespace with one provider-independent boundary for independently reviewed OAuth providers, public reads and exact signed Operly delegation; per-operation DNS-pinned HTTPS relay, fixed SDK selection, bounded data and no direct fallback. Use a separate pinned SDK v2 virtual environment, preserving the legacy adapter in the existing API.
