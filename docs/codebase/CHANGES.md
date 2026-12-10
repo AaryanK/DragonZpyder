@@ -12,6 +12,8 @@
 - `api/agent_platform/operly_mcp_client.py`: Route signed HTTPS Operly delegation through the same boundary when enabled, preserving upstream workspace authority and LangChain tool contract; private staging path unchanged.
 - `api/agent_platform/mcp_adapter.py`: Route reviewed public grants through the same boundary; production public MCP rejects missing namespace gate.
 - `api/Dockerfile`: Install isolated pinned modern SDK alongside existing dependencies.
+- `api/requirements.txt`: Explicitly declare JSON Schema validation in the API dependency set; the one-shot minimal image previously lacked it in the parent interpreter. The shared boundary reached Microsoft Learn discovery but invocation stopped before dispatch due to this missing dependency.
+- `api/tests/Dockerfile.mcp-egress-probe`: Explicitly install the parent JSON Schema dependency. The temporary Railway qualification service was removed at operator request after recording its results.
 - `api/tests/test_mcp_github_boundary.py`: Expand tests to multiple reviewed providers, app permission grants, anonymous and signed Operly authority.
 - `api/tests/mcp_github_boundary_live.py`: Extend one-shot live smoke to a second real provider using the actual isolated SDK v2 path.
 - `api/tests/Dockerfile.mcp-egress-probe`: Package the common module and pinned SDK v2 for live qualification.
