@@ -1,5 +1,10 @@
 # Codebase change records
 
+## 2026-12-10 — Composer notice pointer interaction
+
+- `web/frontend/src/design-tokens.css`: Explicitly enable pointer hit testing and visible keyboard focus for actionable background/app notices inside the floating composer; preserve transparent overlay behavior elsewhere.
+- `web/frontend/tests/native-routing.spec.js`: Preserve actual browser click, assert hit testing with a trial click, and coordinate fixture recovery with the pointer event rather than racing periodic polling. CI rerun pending.
+
 ## 2026-12-10 — Refresh reliability and connected account lifecycle
 
 - `web/frontend/src/runtime.jsx`: Add account-session-owned MCP catalog and conversation-scoped workflow refresh state to the existing workspace store; no persistent browser credentials.
