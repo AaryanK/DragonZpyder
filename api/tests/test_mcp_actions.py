@@ -222,3 +222,69 @@ def test_action_context_is_bounded_stable_and_never_grants_authority():
     assert len(actions.context_messages([{"action_id":str(uuid4()),"state":"completed"} for _ in range(25)]))==12
     assert actions.context_messages([{"action_id":"bad","state":"completed"},{**update,"state":"unknown"}])==[]
     assert actions.context_messages(None)==[]
+
+
+def test_routine_policy_requires_exact_target_and_leaves_risky_actions_for_approval():
+    policy={"provider":"github","tool":"create_or_update_file","routine_eligible":True}
+    args={"owner":"AaryanK","repo":"zpydy-mcp-test","path":"mcp-test.txt","content":"aGVsbG8=","branch":"main"}
+    prompt="Create a file called mcp-test.txt in my AaryanK/zpydy-mcp-test repository containing hello."
+    assert actions.routine_request_matches(policy,args,prompt)
+    for changed in ({**args,"repo":"other"},{**args,"path":".github/workflows/mcp-test.txt"},
+                    {**args,"path":"other.txt"},{**args,"branch":"production"},{**args,"sha":"old"}):
+        assert not actions.routine_request_matches(policy,changed,prompt)
+    assert not actions.routine_request_matches(policy,args,"What would happen if I "+prompt)
+    assert not actions.routine_request_matches(policy,args,"Do not "+prompt)
+    assert not actions.routine_request_matches({**policy,"tool":"push_files"},args,prompt)
+    assert not actions.routine_request_matches({**policy,"provider":"unknown"},args,prompt)
+    assert not actions.routine_request_matches({**policy,"routine_eligible":False},args,prompt)
+    assert actions.routine_request_matches(policy,{**args,"sha":"old"},prompt.replace("Create","Update"))
+    with pytest.raises(connections.ConnectionDenied):
+        connections.ReviewedProvider.parse(manifest(routine_action_tools=["lookup"]))
+    with pytest.raises(connections.ConnectionDenied):
+        connections.ReviewedProvider.parse(manifest(routine_action_tools=["update"],interactive_action_tools=["update"]))
+
+
+@pytest.mark.skipif(not os.getenv("MCP_TEST_DATABASE_URL"),reason="requires isolated MCP PostgreSQL CI")
+def test_routine_action_uses_one_shot_ledger_and_exact_current_turn(monkeypatch):
+    import asyncpg
+    monkeypatch.setattr(actions,"require_action_gate",lambda:None)
+    alias="c"+"b"*30
+    args={"owner":"AaryanK","repo":"zpydy-mcp-test","path":"mcp-test.txt","content":"aGVsbG8=","branch":"main"}
+    schema={"type":"object","properties":{k:{"type":"string"} for k in args},"required":list(args)}
+    policy={"provider":"github","tool":"create_or_update_file","routine_eligible":True}
+    tool=SimpleNamespace(name=broker.tool_alias(alias,policy["tool"]),args_schema=schema,description="Create file")
+    tool.ainvoke=AsyncMock(return_value={"content":[{"type":"text","text":"ok"}]})
+    grant=broker.McpGrant(alias,"https://example.com/mcp",frozenset({"example.com"}),
+        {"Authorization":"Bearer synthetic-test-secret"},frozenset({policy["tool"]}),"sdk_auto")
+    resolve=AsyncMock(return_value=({"label":"Example account"},policy,grant,tool))
+    monkeypatch.setattr(actions,"resolve",resolve)
+    async def exercise():
+        pool=await asyncpg.create_pool(os.environ["MCP_TEST_DATABASE_URL"],min_size=1,max_size=4)
+        try:
+            async with pool.acquire() as db:
+                await db.execute((Path(__file__).resolve().parents[1]/"agent_platform/migrations/20261205_mcp_action_approvals.sql").read_text())
+            manager=SimpleNamespace(pool=pool,cipher=connections.CredentialCipher(Fernet.generate_key().decode()))
+            owner=str(uuid4()); conversation=uuid4()
+            routine=(uuid4(),"Create a file called mcp-test.txt in my AaryanK/zpydy-mcp-test repository.")
+            async def prepare():
+                return await actions.prepare(manager,owner=owner,alias=alias,capability=policy["tool"],
+                    arguments=args,conversation_id=conversation,automatic_chat=True,routine_request=routine)
+            draft=await prepare()
+            assert draft["state"]=="pending" and draft["routine_request_id"]==str(routine[0])
+            assert (await prepare())["action_id"]==draft["action_id"]
+            assert tool.ainvoke.await_count==0
+            params=dict(owner=owner,aid=__import__("uuid").UUID(draft["action_id"]),
+                approval_digest=draft["approval_digest"],authorize=AsyncMock())
+            with pytest.raises(connections.ConnectionDenied):
+                await actions.approve(manager,**params,routine_request=(uuid4(),routine[1]))
+            result=await actions.approve(manager,**params,routine_request=routine)
+            assert result["state"]=="completed"
+            assert tool.ainvoke.await_count==1
+            assert resolve.call_args.kwargs["automatic_chat"] is True
+            assert (await prepare())["state"]=="completed"
+            with pytest.raises(connections.ConnectionDenied):
+                await actions.approve(manager,**params,routine_request=routine)
+            assert tool.ainvoke.await_count==1
+        finally:
+            await pool.close()
+    asyncio.run(exercise())
