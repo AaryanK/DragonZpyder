@@ -763,6 +763,8 @@ async def prepare_execution_progress():
         _failure_evidence_ready = True
     except Exception:
         pass
+    from .execution_journal import prepare as prepare_journal
+    await prepare_journal(_conversation_db)
     # Scheduling metadata is independent of replay readiness. Never bootstrap
     # a missing scheduler table or modify its authority/dispatch state.
     for statement in (
@@ -1311,7 +1313,12 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
     capture = {"stage":"execution","collector":None,
                "progress":progress if isinstance(progress,ExecutionProgress) else None}
     capture_token = _failure_capture.set(capture)
+    journal = None
+    journal_outcome = "scope_ended_unconfirmed"
     try:
+        from .execution_journal import begin as begin_journal
+        journal = await begin_journal(_conversation_db,owner=user,request_id=request_id)
+        capture["journal"] = journal
         # Preserve the ledger fingerprint of the exact submitted request.
         # Model discovery is independent of dispatch consent.
         from observability import operation_span
@@ -1344,8 +1351,10 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
                        response=$3::jsonb, updated_at=now()
                        WHERE owner_id=$1 AND request_id=$2 AND status='accepted'""",
                     user, request_id, json.dumps(result))
+        journal_outcome = "scope_returned"
         return result
     except BaseException as exc:
+        journal_outcome = "scope_cancelled" if isinstance(exc,asyncio.CancelledError) else "scope_raised"
         if isinstance(progress, ExecutionProgress) and progress.active:
             await progress.stop()
         # Best-effort uncertainty marker; if storage is unavailable the durable
@@ -1361,7 +1370,11 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
         await _save_failure_evidence(user, request_id, exc, capture)
         raise
     finally:
-        _failure_capture.reset(capture_token)
+        try:
+            if journal is not None:
+                await journal.close(journal_outcome)
+        finally:
+            _failure_capture.reset(capture_token)
 
 
 async def _stream_agent(agent, inputs, config, emit):
@@ -1559,6 +1572,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     capture=_failure_capture.get()
     if capture is not None:
         capture["collector"]=run_telemetry
+        if capture.get("journal") is not None:
+            capture["journal"].collector=run_telemetry
 
     from . import artifacts
     artifact_run = payload.request_id or uuid4()
