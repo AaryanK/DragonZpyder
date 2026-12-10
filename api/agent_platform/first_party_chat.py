@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -367,12 +368,12 @@ async def session(request: Request):
     # Authentication is independent of the agent rollout. Do not make a valid
     # identity appear invalid just because the conversation schema is gated.
     _identity_enabled()
-    await resolve_browser_principal(
+    principal = await resolve_browser_principal(
         request, changing=False, db_factory=_identity_db,
         issuer_resolver=_issuer, session_resolver=resolve_browser_session,
     )
     capabilities = await status()
-    return {"authenticated": True, "runtime": "dragonzpyder",
+    return {"authenticated": True, "runtime": "dragonzpyder", "account_id": str(principal.subject),
             "native_chat_enabled": capabilities["native_chat_enabled"],
             "voice_enabled": capabilities["voice_enabled"] or capabilities["modular_voice_enabled"] or capabilities["openrouter_voice_enabled"]}
 
@@ -1093,6 +1094,8 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
     request_id = payload.request_id
     fingerprint = _fingerprint(payload)
     conversation_id = payload.conversation_id or uuid4()
+    logging.getLogger("uvicorn.error").info(
+        "DZ_MCP_CHAT_SELECTION selected_count=%d catalog_tools=%d", len(chosen), len(tools))
     async with _conversation_db() as db:
         if payload.conversation_id is not None:
             await _require_conversation(db, user=user, conversation_id=conversation_id)

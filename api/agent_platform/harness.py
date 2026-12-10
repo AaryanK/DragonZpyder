@@ -381,7 +381,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         delegated_names = {getattr(item, "name", "") for item in delegated_tools}
         if {"search_tools", "describe_tool", "invoke_tool"}.issubset(delegated_names):
             prompt += (
-                "\nFor an unknown external MCP read operation, use search_tools, "
+                "\nFor a request to read from an explicitly selected connected account, use its external app tools before public web search. If necessary, use select_capabilities to expose external_apps. Never substitute public search for an authorized private-account read. For an unknown external MCP read operation, use search_tools, "
                 "then describe_tool for the exact provider and raw tool name, "
                 "then invoke_tool with the returned schema hash and validated "
                 "arguments. Search only returns authorized reviewed capabilities. "
