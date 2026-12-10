@@ -17,6 +17,8 @@ from .tool_outcomes import tool_outcome
 
 _MAX_ACTIVE = 256
 _MAX_OBSERVATIONS = 256
+_MAX_RELATIONSHIPS = 2048
+_MAX_SELECTIONS = 128
 _NATIVE = frozenset({"ls","read_file","write_file","edit_file","glob","grep",
                      "write_todos","task","eval","web_search","web_fetch",
                      "check_quadratic_gradient_step","check_trilinear_interpolation"})
@@ -30,7 +32,7 @@ _REASONS = frozenset({"graph_recursion_limit","model_call_limit","tool_call_limi
 def tool_family(name):
     if not isinstance(name,str):
         return "other"
-    if name in _NATIVE:
+    if name in _NATIVE or name in {"select_capabilities","memory_search","discover_workflow_tools","discover_mcp_actions","describe_mcp_action","prepare_mcp_action","discover_events"}:
         return name
     if name in {"search_tools","describe_tool","invoke_tool","operly_search","operly_execute"}:
         return name
@@ -59,10 +61,82 @@ class RunTelemetry(BaseCallbackHandler):
         self._overflow=False
         self._observations=[]
         self._omitted_observations=0
+        self._relationships={}
+        self._relationship_overflow=False
+        self._selection_events=[]
+        self._selection_omitted=0
+        self._routing=None
         self._snippet_sources=set()
         self._direct_sources=set()
 
-    def _start(self,run_id,kind,family):
+    def _remember_parent(self,run_id,parent_run_id,index=None,is_task=False):
+        if run_id in self._relationships:
+            return
+        if len(self._relationships)>=_MAX_RELATIONSHIPS:
+            self._relationship_overflow=True
+            return
+        self._relationships[run_id]=(parent_run_id,index,is_task)
+
+    def on_chain_start(self,serialized,inputs,*,run_id,parent_run_id=None,**kwargs):
+        # Bridge callback ancestry without retaining names, inputs or metadata.
+        with self._lock:
+            self._remember_parent(run_id,parent_run_id)
+
+    def _ancestry(self,parent_run_id):
+        parent_sequence=None
+        delegation_sequence=None
+        seen=set()
+        current=parent_run_id
+        while current is not None and current not in seen and len(seen)<128:
+            seen.add(current)
+            entry=self._relationships.get(current)
+            if entry is None:
+                return parent_sequence,delegation_sequence,False
+            current,index,is_task=entry
+            if index is not None:
+                if parent_sequence is None:
+                    parent_sequence=index+1
+                if is_task and delegation_sequence is None:
+                    delegation_sequence=index+1
+        return parent_sequence,delegation_sequence,current is None
+
+    def record_selection(self,action,*,available=None,requested=None,exposed=None,capacity=None):
+        # Counts and fixed codes only, no connector aliases or arguments.
+        if action not in {"catalog","selection_accepted","selection_unknown","selection_over_capacity",
+                          "selection_out_of_bounds","exposure_all","exposure_selected",
+                          "exposure_reset","core_over_limit"}:
+            return
+        def number(n):
+            return n if type(n) is int and 0<=n<=100000 else None
+        with self._lock:
+            if len(self._selection_events)>=_MAX_SELECTIONS:
+                self._selection_omitted+=1
+                return
+            self._selection_events.append({
+                "sequence":len(self._selection_events)+1,"action":action,
+                "offset_ms":round(max(0,self._clock()-self._origin)/1_000_000,3),
+                "available":number(available),"requested":number(requested),
+                "exposed":number(exposed),"capacity":number(capacity)})
+
+    def record_route(self,route):
+        tier=getattr(route,"tier",None)
+        reason=getattr(route,"reason",None)
+        tiers={"default","fast","reasoning","authoring"}
+        reasons={"routing_disabled","explicit_artifact_requirements","complex_or_recovery",
+                 "reasoning_unavailable","simple_conversation","conservative_default","reviewed_benchmark_profile"}
+        with self._lock:
+            self._routing={"tier":tier if tier in tiers else "default",
+                           "reason":reason if reason in reasons else "not_recorded"}
+
+    @staticmethod
+    def _tool_schema_count(kwargs):
+        # Missing invocation metadata is unknown, not zero tools.
+        params=kwargs.get("invocation_params")
+        if not isinstance(params,dict) or not isinstance(params.get("tools"),list):
+            return None
+        return min(len(params["tools"]),100000)
+
+    def _start(self,run_id,kind,family,parent_run_id=None,exposed_count=None):
         with self._lock:
             if run_id in self._active:
                 self._overflow=True
@@ -80,22 +154,25 @@ class RunTelemetry(BaseCallbackHandler):
                     "sequence":index+1,"kind":kind,"family":family,
                     "started_offset_ms":round(max(0,started-self._origin)/1_000_000,3),
                     "duration_ms":None,"outcome":"unfinished",
+                    "exposed_tool_count":exposed_count,"proposed_tool_count":None,
+                    "parent_sequence":None,"delegation_sequence":None,"ancestry_observed":False,
                 })
             else:
                 self._omitted_observations+=1
+            self._remember_parent(run_id,parent_run_id,index,kind=="tool" and family=="task")
             self._active[run_id]=(kind,family,started,index)
 
     def on_chat_model_start(self,serialized,messages,*,run_id,**kwargs):
-        self._start(run_id,"model","model")
+        self._start(run_id,"model","model",kwargs.get("parent_run_id"),self._tool_schema_count(kwargs))
 
     def on_llm_start(self,serialized,prompts,*,run_id,**kwargs):
-        self._start(run_id,"model","model")
+        self._start(run_id,"model","model",kwargs.get("parent_run_id"),self._tool_schema_count(kwargs))
 
     def on_tool_start(self,serialized,input_str,*,run_id,**kwargs):
         name=(serialized or {}).get("name") or kwargs.get("name")
-        self._start(run_id,"tool",tool_family(name))
+        self._start(run_id,"tool",tool_family(name),kwargs.get("parent_run_id"))
 
-    def _finish(self,run_id,status,usage=None):
+    def _finish(self,run_id,status,usage=None,proposed_count=None):
         with self._lock:
             started=self._active.pop(run_id,None)
             if started is None:
@@ -108,6 +185,7 @@ class RunTelemetry(BaseCallbackHandler):
             if index is not None:
                 self._observations[index]["duration_ms"]=round(elapsed/1_000_000,3)
                 self._observations[index]["outcome"]=status
+                self._observations[index]["proposed_tool_count"]=proposed_count
             if kind=="tool":
                 self._tool_counts[(family,status)]+=1
             elif status=="returned":
@@ -134,7 +212,15 @@ class RunTelemetry(BaseCallbackHandler):
                 usage=(sum(a for a,b in pairs),sum(b for a,b in pairs))
         except (AttributeError,TypeError,ValueError,IndexError):
             pass
-        self._finish(run_id,"returned",usage)
+        proposed_count=None
+        try:
+            if isinstance(response.generations,list) and response.generations and all(len(row)==1 for row in response.generations):
+                calls=[getattr(getattr(row[0],"message",None),"tool_calls",None) for row in response.generations]
+                if all(isinstance(c,list) for c in calls):
+                    proposed_count=min(sum(len(c) for c in calls),100000)
+        except (AttributeError,TypeError,IndexError):
+            pass
+        self._finish(run_id,"returned",usage,proposed_count)
 
     def on_llm_error(self,error,*,run_id,**kwargs):
         self._finish(run_id,"failed")
@@ -219,6 +305,12 @@ class RunTelemetry(BaseCallbackHandler):
             counts={k:self._counts.get(k,0) for k in (
                 "model_started","model_returned","model_failed","tool_started",
                 "tool_returned","tool_failed","tool_unknown","tool_approval_required")}
+            observations=[dict(event) for event in self._observations]
+            for parent,index,is_task in self._relationships.values():
+                if index is not None:
+                    p,d,known=self._ancestry(parent)
+                    observations[index].update(parent_sequence=p,delegation_sequence=d,
+                                               ancestry_observed=known)
             return {
                 "status":status if status in {"completed","incomplete","failed","cancelled"} else "unknown",
                 "termination_reason":termination_reason if termination_reason in _REASONS else
@@ -226,7 +318,11 @@ class RunTelemetry(BaseCallbackHandler):
                 "elapsed_ms":round(max(0,self._clock()-self._origin)/1_000_000,3),
                 **counts,"unfinished_callbacks":len(self._active),
                 "callback_observation_complete":not incomplete,
-                "call_observations":[dict(event) for event in self._observations],
+                "call_observations":observations,
+                "relationship_tracking_complete":not self._relationship_overflow,
+                "selection_events":[dict(event) for event in self._selection_events],
+                "selection_events_omitted":self._selection_omitted,
+                "initial_route":dict(self._routing) if self._routing else None,
                 "call_observations_omitted":self._omitted_observations,
                 "call_observations_limit":_MAX_OBSERVATIONS,
                 "model_latency_ms_sum":round(self._latencies["model"]/1_000_000,3),
