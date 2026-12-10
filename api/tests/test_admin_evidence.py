@@ -397,3 +397,58 @@ def test_real_postgres_resource_and_cost_projections():
         finally:
             await db.close()
     asyncio.run(scenario())
+
+
+def test_real_postgres_capability_receipts_distinguish_completion_from_evidence():
+    import os
+    import asyncpg
+    import pytest
+    from admin_evidence import (CANARY_RECENT, GRAPH_STATES, GRAPH_RECEIPTS,
+                               MCP_GOAL_STATES, MCP_WAKE_RECEIPTS)
+    dsn=os.getenv("DRAGONZPYDER_BUDGET_TEST_DSN")
+    if not dsn:
+        pytest.skip("Requires disposable CI PostgreSQL")
+    async def scenario():
+        db=await asyncpg.connect(dsn)
+        try:
+            await db.execute("""CREATE TEMP TABLE dz_native_canary_goals
+              (goal_id text,state text,next_sequence int,created_at timestamptz DEFAULT now(),
+               updated_at timestamptz DEFAULT now(),blocked_reason text);
+              CREATE TEMP TABLE dz_native_canary_receipts
+              (goal_id text,sequence int,tool_name text,created_at timestamptz DEFAULT now());
+              CREATE TEMP TABLE dz_execution_graphs
+              (state text,blocked_reason text,created_at timestamptz DEFAULT now(),
+               updated_at timestamptz DEFAULT now());
+              CREATE TEMP TABLE dz_execution_graph_steps
+              (goal_id text,kind text,executed_at timestamptz DEFAULT now());
+              CREATE TEMP TABLE dz_personal_mcp_goals
+              (state text,blocked_reason text,created_at timestamptz DEFAULT now(),
+               updated_at timestamptz DEFAULT now());
+              CREATE TEMP TABLE dz_personal_mcp_receipts
+              (goal_id text,status text,created_at timestamptz DEFAULT now());""")
+            await db.execute("""INSERT INTO dz_native_canary_goals(goal_id,state,next_sequence)
+                 VALUES ('private-goal-a','completed',2),('private-goal-b','completed',2),
+                        ('private-goal-c','active',1);
+              INSERT INTO dz_native_canary_receipts(goal_id,sequence,tool_name)
+                 VALUES ('private-goal-a',0,'check_quadratic_gradient_step'),
+                        ('private-goal-a',1,'check_quadratic_gradient_step'),
+                        ('private-goal-b',0,'check_quadratic_gradient_step'),
+                        ('private-goal-c',0,'check_quadratic_gradient_step');
+              INSERT INTO dz_execution_graphs(state,blocked_reason,updated_at)
+                 VALUES ('inflight','private reason',now()-interval '21 minutes');
+              INSERT INTO dz_execution_graph_steps(goal_id,kind) VALUES ('private-goal-a','tool');
+              INSERT INTO dz_personal_mcp_goals(state,blocked_reason) VALUES ('paused_budget','private reason');
+              INSERT INTO dz_personal_mcp_receipts(goal_id,status) VALUES ('private-goal-a','completed');""")
+            canaries=await db.fetch(CANARY_RECENT)
+            assert len(canaries)==3
+            assert sum(r["two_wake_receipt_contract_met"] is True for r in canaries)==1
+            assert "private" not in str(canaries)
+            graph=await db.fetchrow(GRAPH_STATES)
+            assert graph["inflight_last_update_over_20m"]==1
+            assert "private" not in str(graph)
+            assert (await db.fetchrow(GRAPH_RECEIPTS))["step_records"]==1
+            assert (await db.fetchrow(MCP_GOAL_STATES))["state"]=="paused_budget"
+            assert (await db.fetchrow(MCP_WAKE_RECEIPTS))["receipt_records"]==1
+        finally:
+            await db.close()
+    asyncio.run(scenario())
