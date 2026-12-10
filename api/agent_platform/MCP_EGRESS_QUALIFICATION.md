@@ -89,3 +89,7 @@ restricted mode is an explicit policy failure.
 ## Disposable Linux CI increment
 
 The separate security workflow job creates a temporary Linux network namespace, verifies baseline controlled IPv4/IPv6 reachability, applies kernel OUTPUT default-deny rules permitting only a dedicated relay socket, verifies drop counters, and uses the relay for TLS-verified public GitHub requests. Its public-like canary uses a documentation-only address local to the runner. No production credentials, database routes or user OAuth are involved. The relay is test-only. Passing this job is evidence of the tested namespace and rules, not a deployed staging boundary, all SDK/OAuth transports, DNS rebinding, or production approval. The latest CI run must be checked before citing results.
+
+## Railway staging feasibility probe
+
+The separate existing DRAGONZPYDER AGENT STAGING project has an empty staging environment. A one-shot test image at api/tests/Dockerfile.mcp-egress-probe uses the unprivileged Bubblewrap namespace mechanism, read-only mounts and an explicitly bound Unix socket relay. It checks independent namespace identity, zero effective capabilities, controlled host loopback canaries, a public GitHub baseline and TLS through the allowed relay. No user tokens, database, production secret, public endpoint or agent API. Never restart automatically. This is a feasibility probe for the platform, not the production execution boundary; all OAuth/SDK paths and application grant integration remain separate acceptance requirements. Do not deploy without operator approval.
