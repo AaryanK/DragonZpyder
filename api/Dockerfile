@@ -7,6 +7,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-co
 COPY requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt \
     && useradd --create-home --uid 10001 dragonzpyder
+RUN python -m venv --copies /opt/dz-mcp-sdk2 \
+    && /opt/dz-mcp-sdk2/bin/pip install --no-cache-dir "mcp==2.3.0" "jsonschema>=4.22,<5" "httpx>=0.27,<1" "cryptography>=44,<50" \
+    && chmod -R a+rX,go-w /opt/dz-mcp-sdk2
 COPY . /app
 RUN chown -R dragonzpyder:dragonzpyder /app
 USER dragonzpyder
