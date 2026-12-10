@@ -9,7 +9,9 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import os
+from collections import OrderedDict
 import re
 from contextlib import asynccontextmanager
 from time import monotonic
@@ -18,9 +20,17 @@ from urllib.parse import urlsplit
 from .mcp_broker import (
     CatalogGrant, McpGrant, McpRunCatalog, catalog_tools,
     discover_granted_mcp_tools, input_schema, schema_digest,
-    invoke_granted_mcp_tool,
+    invoke_granted_mcp_tool, tool_alias,
 )
 from .mcp_connections import ConnectionDenied, OAuthConnectionManager, reviewed_providers
+
+# Non-secret metadata only, process-local, bounded and never checkpointed.
+# Every cache access follows a fresh grant and the isolated host independently
+# rediscovers and validates the exact schema before any invocation.
+_SCHEMA_CACHE = OrderedDict()
+_SCHEMA_CACHE_TTL = 120
+_SCHEMA_CACHE_MAX = 128
+_log = logging.getLogger(__name__)
 
 
 class ManagedMcpRunCatalog(McpRunCatalog):
@@ -53,7 +63,7 @@ class ManagedMcpRunCatalog(McpRunCatalog):
                 yield
 
 
-    async def _resolve(self, provider_id: str, tool_name: str):
+    async def _fresh_grant(self, provider_id: str, tool_name: str):
         # Inherited _one enforces the account/tool selection supplied by the
         # signed service; the manager then enforces database ownership, active
         # revocation, current provider manifest, and refreshed OAuth authority.
@@ -82,11 +92,55 @@ class ManagedMcpRunCatalog(McpRunCatalog):
         if self._durable_accounts:
             # Scope reduction during refresh is checked before any discovery.
             await verify_connector(self.manager,self.owner,policy)
+
+        return grant
+
+    def _cache_key(self, grant, provider_id, tool_name):
+        # Scope to current owner, account, endpoint, policy and credential.
+        # Never keep the bearer token or grant object in this shared cache.
+        fingerprint = hashlib.sha256(json.dumps(
+            dict(grant.headers), sort_keys=True).encode()).hexdigest()
+        return (self.owner, self.scheduled, provider_id, tool_name, grant.url,
+                grant.sdk_mode, tuple(sorted(grant.allowed_hosts)),
+                tuple(sorted(grant.capability_ids)), fingerprint)
+
+    async def _resolve(self, provider_id: str, tool_name: str):
+        from .mcp_network_boundary import RestrictedTool
+        started = monotonic()
+        grant = await self._fresh_grant(provider_id, tool_name)
+        authorized = monotonic()
+        key = self._cache_key(grant, provider_id, tool_name)
+        cached = _SCHEMA_CACHE.get(key) if grant.isolated else None
+        if cached is not None:
+            expires, packed = cached
+            if monotonic() < expires:
+                _SCHEMA_CACHE.move_to_end(key)
+                tool = RestrictedTool(grant, json.loads(packed))
+                tool.name = tool_alias(provider_id, tool_name)
+                _log.info("MCP schema cache=hit auth_ms=%d", (authorized-started)*1000)
+                return grant, tool
+            _SCHEMA_CACHE.pop(key, None)
         tools = await asyncio.wait_for(
             discover_granted_mcp_tools([grant], max_tools=1), timeout=20)
         if len(tools) != 1:
             raise ConnectionDenied("Exact selected MCP capability unavailable")
-        return grant, tools[0]
+        tool = tools[0]
+        _log.info("MCP schema cache=miss auth_ms=%d discovery_ms=%d",
+                  (authorized-started)*1000, (monotonic()-authorized)*1000)
+        if grant.isolated and isinstance(tool, RestrictedTool):
+            schema = input_schema(tool)
+            token = grant.headers["Authorization"][7:]
+            safe_schema = _redact(schema, token)
+            # Never cache a redacted or altered schema as executable metadata.
+            if schema_digest(safe_schema) == schema_digest(schema):
+                packed = json.dumps({"name": tool_name, "schema": safe_schema,
+                    "description": _redact(str(tool.description)[:4000], token)})
+                if len(packed.encode()) <= 40000:
+                    _SCHEMA_CACHE[key] = (monotonic()+_SCHEMA_CACHE_TTL, packed)
+                    _SCHEMA_CACHE.move_to_end(key)
+                    while len(_SCHEMA_CACHE) > _SCHEMA_CACHE_MAX:
+                        _SCHEMA_CACHE.popitem(last=False)
+        return grant, tool
 
     async def describe(self, provider_id: str, tool_name: str) -> dict:
         async with self._operation("describe"):
@@ -118,12 +172,22 @@ class ManagedMcpRunCatalog(McpRunCatalog):
         if not isinstance(schema_sha256, str) or len(schema_sha256) != 64:
             raise ValueError("Exact schema digest required")
         grant, tool = await self._resolve(provider_id, tool_name)
-        outcome = await invoke_granted_mcp_tool(
-            tools=[tool], provider_id=provider_id, capability_id=tool_name,
-            approved_ids=grant.capability_ids, unattended_read_ids=grant.capability_ids,
-            arguments=arguments, expected_schema_sha256=schema_sha256,
-            timeout_seconds=30,
-        )
+
+        started = monotonic()
+        try:
+            outcome = await invoke_granted_mcp_tool(
+                tools=[tool], provider_id=provider_id, capability_id=tool_name,
+                approved_ids=grant.capability_ids, unattended_read_ids=grant.capability_ids,
+                arguments=arguments, expected_schema_sha256=schema_sha256,
+                timeout_seconds=30,
+            )
+        except BaseException:
+            # A stale schema or uncertain remote error requires fresh discovery
+            # next time. No retry and no weakening of the execution boundary.
+            _SCHEMA_CACHE.pop(self._cache_key(grant, provider_id, tool_name), None)
+            _log.info("MCP invoke outcome=failed duration_ms=%d", (monotonic()-started)*1000)
+            raise
+        _log.info("MCP invoke outcome=returned duration_ms=%d", (monotonic()-started)*1000)
         from dataclasses import asdict
         token = grant.headers["Authorization"][7:]
         safe = _redact(outcome.result, token)
