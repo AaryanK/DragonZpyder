@@ -227,7 +227,8 @@ def action_catalog_tools(catalog,entries):
             async with catalog._operation("describe"):
                 if catalog._authorize is not None:
                     await catalog._authorize()
-                _,_,grant,remote=await mcp_actions.resolve(catalog.manager,catalog.owner,provider_id,tool_name)
+                _,_,grant,remote=await mcp_actions.resolve(catalog.manager,catalog.owner,provider_id,tool_name,
+                     **({"automatic_chat":True} if provider_id in getattr(catalog,"_automatic_accounts",()) else {}))
                 schema=input_schema(remote)
                 if len(mcp_actions.canonical(schema))>32000:
                     raise ValueError("Schema bound")
@@ -250,7 +251,8 @@ def action_catalog_tools(catalog,entries):
                 if catalog._authorize is not None:
                     await catalog._authorize()
                 draft=await mcp_actions.prepare(catalog.manager,owner=catalog.owner,alias=provider_id,
-                    capability=tool_name,arguments=arguments,conversation_id=getattr(catalog,"conversation_id",None))
+                    capability=tool_name,arguments=arguments,conversation_id=getattr(catalog,"conversation_id",None),
+                    **({"automatic_chat":True} if provider_id in getattr(catalog,"_automatic_accounts",()) else {}))
                 return {"action_id":draft["action_id"],"state":"pending_user_approval",
                         "expires_at":draft["expires_at"],"tool_name":draft["tool_name"],
                         "review_location":"Connected Apps > Pending actions","executed":False}
@@ -308,7 +310,8 @@ def primitive_catalog_tools(catalog, entries):
                 if catalog._authorize is not None:
                     await catalog._authorize()
                 grant=await catalog.manager.grant_primitive(owner=catalog.owner,alias=provider_id,
-                    kind=kind,identifier=identifier,authorized=True)
+                    kind=kind,identifier=identifier,authorized=True,
+                    **({"automatic_chat":True} if provider_id in getattr(catalog,"_automatic_accounts",()) else {}))
                 result=await read_granted_primitive(grant)
                 safe=_redact(result,grant.headers["Authorization"][7:])
                 packed=json.dumps(safe,ensure_ascii=False).encode()
@@ -441,9 +444,9 @@ async def managed_catalog_tools(
             if alias in automatic:
                 continue
             raise ConnectionDenied("Account provider is no longer reviewed")
-        # Automatic consent authorizes reviewed foreground reads only. Exact
-        # action drafts, resources and durable grants remain separately scoped.
-        if not scheduled and alias not in automatic:
+        # All reviewed foreground categories are discoverable. Actual
+        # mutations still require the separate immutable action approval.
+        if not scheduled:
             actions.extend((alias,name) for name,_ in provider.approval_tools)
             primitives.extend((alias,"resource",uri) for uri in sorted(provider.resource_uris))
             primitives.extend((alias,"prompt",name) for name in sorted(provider.prompt_names))
@@ -517,23 +520,36 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize):
             active = [r for r in rows if r["status"] == "active"]
             selected = set(selected_account_ids)
             automatic = set(automatic_chat_accounts(rows, selected, reviewed))
-            ranked = rank_candidates(query, (
-                (p.provider_id, p.description, p.readonly_tools | frozenset(dict(p.approval_tools)))
-                for p in reviewed.values()
-            ))
+            from .mcp_actions import action_enabled
+            from .mcp_host import sdk_auto_ready
+            entries = []
+            categories = {}
+            for p in reviewed.values():
+                names = set(p.readonly_tools) | set(dict(p.approval_tools))
+                for kind, identifiers in (("resource", p.resource_uris), ("prompt", p.prompt_names)):
+                    for identifier in identifiers:
+                        key = kind + ":" + identifier
+                        names.add(key)
+                        categories[(p.provider_id, key)] = (kind, identifier)
+                entries.append((p.provider_id, p.description, names))
+            ranked = rank_candidates(query, entries)
             result = []
             for candidate in ranked[:limit]:
                 p = reviewed[candidate.provider_id]
                 capability = candidate.tool_name
-                read = capability in p.readonly_tools
+                kind, identifier = categories.get((p.provider_id, capability),
+                    ("read" if capability in p.readonly_tools else "action", capability))
                 accounts = [r for r in active if r["provider_id"] == p.provider_id]
                 eligible = [r for r in accounts if r["connection_id"] in selected or
-                            (read and r["connection_id"] in automatic)]
+                            r["connection_id"] in automatic]
                 status = ("available" if len(eligible) == 1 else
                           "choose_account" if len(eligible) > 1 or len(accounts) > 1 else
                           "enable_chat_access" if accounts else "connection_required")
-                item = {"service": p.provider_id, "tool_name": capability,
-                        "access": status, "mode": "read" if read else "exact_approval_required",
+                if status == "available" and ((kind == "action" and not action_enabled()) or
+                        (kind in ("resource", "prompt") and not sdk_auto_ready())):
+                    status = "runtime_unavailable"
+                item = {"service": p.provider_id, "tool_name": identifier,
+                        "access": status, "mode": "exact_approval_required" if kind == "action" else kind,
                         "manage_url": "https://dragonzpyder.xyz/app?panel=connections&provider=" + p.provider_id}
                 if status == "available":
                     item["provider_id"] = eligible[0]["connection_id"]
