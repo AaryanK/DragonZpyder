@@ -179,3 +179,5 @@ Connected Apps now uses the existing shared JSON/CSRF client and workspace-owned
 `NativeTriggers.jsx`: Tasks uses canonical recurring/event list/read endpoints and explicit review of existing records before confirm/cancel. No client scheduler, new trigger plan creation, fabricated next-run times or automatic mutation replay. See the implementation guide for readiness and authorization boundaries. CI pending.
 
 Native browser voice uses the canonical session contract exclusively; ordinary text chat no longer contains retired voice dispatch. Canonical readiness gates the launch control. CI and live acceptance pending.
+
+`transcript-store.js` owns native transcript and execution evidence independent of React. Native Approvals and trusted inline receipt review reuse the exact-action reviewer with explicit load and digest-backed decisions. Context Execution displays existing selected-transcript evidence; no speculative state. CI/live acceptance pending.
