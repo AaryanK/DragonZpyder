@@ -631,6 +631,81 @@ def alert_rules(sources):
     rows.append({"rule":"inference_non_ok_percent","value":rate,"threshold":10,"status":status})
     return _safe(rows,100)
 
+# Operator-provided finalized invoice summaries. The operator must establish that
+# each provider total covers this ledger's account/scope and exact UTC period.
+# No claim of a provider API/invoice fetch is made.
+INVOICE_USAGE = """
+SELECT count(*) AS recorded_calls,count(provider_cost_usd) AS calls_with_cost,
+       sum(provider_cost_usd)::text AS reported_cost_usd
+FROM model_usage_events
+WHERE provider=$1 AND occurred_at >= $2 AND occurred_at < $3
+"""
+
+
+def invoice_inputs(raw):
+    import json
+    import re
+    from datetime import date
+    from decimal import Decimal
+    if not raw or len(raw)>24000:
+        return None
+    rows=json.loads(raw)
+    if not isinstance(rows,list) or not 1<=len(rows)<=12:
+        raise ValueError("Invalid invoice summaries")
+    out=[]
+    for row in rows:
+        if not isinstance(row,dict) or set(row)!={"provider","period_start","period_end","amount_usd","scope_confirmed"}:
+            raise ValueError("Invalid invoice summary")
+        provider=row["provider"]
+        if not isinstance(provider,str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,40}",provider):
+            raise ValueError("Invalid provider")
+        if row["scope_confirmed"] is not True:
+            raise ValueError("Invoice scope not confirmed")
+        start=date.fromisoformat(row["period_start"])
+        end=date.fromisoformat(row["period_end"])
+        if not 1<=(end-start).days<=366 or end>datetime.now(timezone.utc).date():
+            raise ValueError("Invalid finalized period")
+        amount=row["amount_usd"]
+        if not isinstance(amount,str) or not re.fullmatch(r"[0-9]{1,12}([.][0-9]{1,8})?",amount):
+            raise ValueError("Invalid USD total")
+        if any(p==provider and start<e and end>s for p,s,e,_ in out):
+            raise ValueError("Overlapping invoices")
+        out.append((provider,start,end,Decimal(amount)))
+    return out
+
+
+async def invoice_report(connect):
+    import os
+    from datetime import time
+    from decimal import Decimal
+    try:
+        inputs=invoice_inputs(os.getenv("DRAGONZPYDER_ADMIN_INVOICE_TOTALS_JSON",""))
+    except (ValueError,TypeError,KeyError,OverflowError):
+        return {"state":"unavailable","rows":[],"truncated":False}
+    if inputs is None:
+        return {"state":"unavailable","rows":[],"truncated":False}
+    async def one(provider,start,end,amount):
+        usage=await _read(connect,INVOICE_USAGE,provider,
+            datetime.combine(start,time.min,tzinfo=timezone.utc),
+            datetime.combine(end,time.min,tzinfo=timezone.utc),limit=1)
+        row=usage["rows"][0] if usage["state"]=="available" and usage["rows"] else {}
+        cost=row.get("reported_cost_usd")
+        complete=(row.get("recorded_calls") is not None and
+                  row["recorded_calls"]==row.get("calls_with_cost"))
+        # Empty ledger means no recorded calls, not proof of zero spend.
+        return {"provider":provider,"period_start":start.isoformat(),"period_end_exclusive":end.isoformat(),
+                "operator_supplied_invoice_usd":str(amount),"recorded_cost_usd":cost,
+                "recorded_calls":row.get("recorded_calls"),"calls_with_cost":row.get("calls_with_cost"),
+                "ledger_cost_fields_complete":complete if row else None,
+                "difference_usd":str(amount-Decimal(cost)) if cost is not None else None,
+                "invoice_source":"operator_supplied_not_provider_verified",
+                "usage_state":usage["state"]}
+    # Bound connection fan-out even if all 12 invoice periods are configured.
+    rows=[]
+    for i in range(0,len(inputs),3):
+        rows.extend(await asyncio.gather(*(one(*args) for args in inputs[i:i+3])))
+    return _safe(rows,12)
+
 
 def _safe(rows, limit):
     def value(v):
@@ -844,6 +919,13 @@ async def evidence(ledger, view, request_id=None):
         result["note"]=("Fixed initial attention thresholds: 20-minute stale records, uncertain records in the last hour, "
                         "outbox retries and at least 20 inference calls with 10% non-ok. "
                         "Warnings need investigation; they are not confirmed incidents. Unknown sources never clear a rule.")
+    elif view == "invoices":
+        result["sources"]["invoice_comparison"]=await invoice_report(usage_db)
+        result["note"]=("Finalized USD provider invoice totals supplied by an operator via configuration, "
+                        "not fetched or verified with the billing provider. Account scope must match the usage ledger. "
+                        "Difference can reflect taxes, credits, unmetered usage, pricing changes or missing records. "
+                        "No input means unavailable; no invoice total or zero spending is inferred. "
+                        "Railway infrastructure invoices and other non-inference expenses are not covered.")
     elif view == "coverage":
         coverage, failures = await asyncio.gather(_read(usage_db, COVERAGE, limit=1),
                                                   _read(usage_db, FAILURES))
