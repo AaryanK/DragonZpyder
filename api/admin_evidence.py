@@ -468,6 +468,61 @@ FROM model_usage_events WHERE occurred_at>=now()-interval '30 days'
 GROUP BY 1,2,3 ORDER BY count(*) DESC,1,2,3 LIMIT 101
 """
 
+# Existing canary is a two-wake built-in arithmetic test, not general capability
+# certification. Match the existing native canary status receipt contract.
+CANARY_RECENT = """
+WITH goals AS (
+    SELECT goal_id,state,next_sequence,created_at,updated_at,blocked_reason
+    FROM dz_native_canary_goals ORDER BY updated_at DESC,goal_id LIMIT 101
+)
+SELECT g.state,g.next_sequence,g.created_at,g.updated_at,
+       g.blocked_reason IS NOT NULL AS has_blocked_reason,
+       r.receipt_count,r.expected_receipts,r.latest_receipt_at,
+       (g.state='completed' AND g.next_sequence=2 AND r.receipt_count=2
+          AND r.expected_receipts=2 AND r.first_sequence=0 AND r.last_sequence=1)
+           AS two_wake_receipt_contract_met
+FROM goals g CROSS JOIN LATERAL (
+    SELECT count(*) AS receipt_count,
+           count(*) FILTER (WHERE tool_name='check_quadratic_gradient_step') AS expected_receipts,
+           min(sequence) AS first_sequence,max(sequence) AS last_sequence,
+           max(created_at) AS latest_receipt_at
+    FROM dz_native_canary_receipts WHERE goal_id=g.goal_id
+) r ORDER BY g.updated_at DESC,g.goal_id LIMIT 101
+"""
+GRAPH_STATES = """
+SELECT state,count(*) AS goal_records,
+       count(*) FILTER (WHERE blocked_reason IS NOT NULL) AS with_blocked_reason,
+       count(*) FILTER (WHERE state='inflight' AND updated_at<now()-interval '20 minutes')
+           AS inflight_last_update_over_20m,
+       max(updated_at) AS latest_update
+FROM dz_execution_graphs
+WHERE created_at>=now()-interval '30 days' OR state IN ('preparing','active','inflight','uncertain')
+GROUP BY state ORDER BY state LIMIT 101
+"""
+GRAPH_RECEIPTS = """
+SELECT CASE WHEN kind IN ('tool','report') THEN kind ELSE 'other' END AS step_kind,
+       count(*) AS step_records,count(DISTINCT goal_id) AS goals,max(executed_at) AS latest_receipt
+FROM dz_execution_graph_steps WHERE executed_at>=now()-interval '30 days'
+GROUP BY 1 ORDER BY 1 LIMIT 101
+"""
+MCP_GOAL_STATES = """
+SELECT state,count(*) AS goal_records,
+       count(*) FILTER (WHERE blocked_reason IS NOT NULL) AS with_blocked_reason,
+       count(*) FILTER (WHERE state='inflight' AND updated_at<now()-interval '20 minutes')
+           AS inflight_last_update_over_20m,
+       max(updated_at) AS latest_update
+FROM dz_personal_mcp_goals
+WHERE created_at>=now()-interval '30 days' OR state IN ('preparing','active','inflight','uncertain','paused_budget')
+GROUP BY state ORDER BY state LIMIT 101
+"""
+MCP_WAKE_RECEIPTS = """
+SELECT CASE WHEN status IN ('completed','success','failed','blocked','uncertain','cancelled','incomplete')
+            THEN status ELSE 'other' END AS recorded_status,
+       count(*) AS receipt_records,count(DISTINCT goal_id) AS goals,max(created_at) AS latest_receipt
+FROM dz_personal_mcp_receipts WHERE created_at>=now()-interval '30 days'
+GROUP BY 1 ORDER BY 1 LIMIT 101
+"""
+
 
 def _safe(rows, limit):
     def value(v):
@@ -639,6 +694,16 @@ async def evidence(ledger, view, request_id=None):
                           "for the configured Hatchet tenant. Cached for up to 15 seconds per process; each source has "
                           "its own observation time. Status counts cover the previous 24 hours and may include internal "
                           "or test tasks. A worker marked active is not evidence of end-to-end capability success.")
+    elif view == "capabilities":
+        names = ("native_two_wake_canary", "execution_graph_states", "execution_graph_receipts",
+                 "scheduled_mcp_goal_states", "scheduled_mcp_receipts")
+        queries = (CANARY_RECENT, GRAPH_STATES, GRAPH_RECEIPTS, MCP_GOAL_STATES, MCP_WAKE_RECEIPTS)
+        reports = await asyncio.gather(*(_read(_conversation_db, sql) for sql in queries))
+        result["sources"].update(zip(names, reports))
+        result["note"] = ("Historical persisted capability evidence only. The native canary contract checks two "
+                          "stored arithmetic wake receipts and completion state, not live service availability or "
+                          "receipt payload integrity. No canary is dispatched here. Graph/MCP receipt counts "
+                          "are not general success rates. Empty history means no matching records, not a failed or passed test.")
     elif view == "coverage":
         coverage, failures = await asyncio.gather(_read(usage_db, COVERAGE, limit=1),
                                                   _read(usage_db, FAILURES))
