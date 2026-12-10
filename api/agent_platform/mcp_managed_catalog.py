@@ -351,6 +351,35 @@ async def managed_catalog_tools(
     selected_account_ids: list[str], scheduled: bool = False,
     objective: str | None = None, authorize=None,durable_grant=None,conversation_id=None,telemetry=None,
 ) -> list:
+    started=monotonic()
+    outcome="unknown"
+    count=None
+    try:
+        tools=await _managed_catalog_tools(manager=manager,owner=owner,
+            selected_account_ids=selected_account_ids,scheduled=scheduled,objective=objective,
+            authorize=authorize,durable_grant=durable_grant,conversation_id=conversation_id,telemetry=telemetry)
+        count=len(tools)
+        outcome="returned"
+        return tools
+    except asyncio.CancelledError:
+        outcome="cancelled"
+        raise
+    except (ConnectionDenied,PermissionError):
+        outcome="denied"
+        raise
+    except Exception:
+        outcome="failed"
+        raise
+    finally:
+        if telemetry is not None:
+            telemetry.record_boundary("mcp_discovery",outcome,duration_ms=(monotonic()-started)*1000,result_count=count)
+
+
+async def _managed_catalog_tools(
+    *, manager: OAuthConnectionManager, owner: str,
+    selected_account_ids: list[str], scheduled: bool = False,
+    objective: str | None = None, authorize=None,durable_grant=None,conversation_id=None,telemetry=None,
+) -> list:
     """Only a trusted, authenticated caller may choose account IDs.
 
     Operly remains the authority for its OWN tools. This catalog accepts no
