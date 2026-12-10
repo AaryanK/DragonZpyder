@@ -77,6 +77,8 @@ Read [repository instructions](../../AGENTS.md) and [codebase navigation](../../
 | [`test_local_monitor_postgres.py`](test_local_monitor_postgres.py) | Test target: local monitor postgres; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_local_monitor_receipt_integrity.py`](test_local_monitor_receipt_integrity.py) | Test target: local monitor receipt integrity; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_long_horizon_monitoring_acceptance.py`](test_long_horizon_monitoring_acceptance.py) | Test target: long horizon monitoring acceptance; inspect assertions and fixtures for the exact contract. | Indexed |
+| [`mcp_egress_railway_probe.py`](mcp_egress_railway_probe.py) | One-shot staging network namespace feasibility, no credentials. | Pending live test |
+| [`Dockerfile.mcp-egress-probe`](Dockerfile.mcp-egress-probe) | One-shot staging probe image. | Pending build |
 | [`mcp_egress_authenticated_ci.py`](mcp_egress_authenticated_ci.py) | Real GitHub OAuth metadata and catalog read from restricted CI; ephemeral token only. | CI pending |
 | [`mcp_egress_ci_fixture.py`](mcp_egress_ci_fixture.py) | Credential-free relay/canaries for disposable CI only. | CI pending |
 | [`mcp_egress_linux_canary.sh`](mcp_egress_linux_canary.sh) | Actual namespace firewall and public GitHub TLS checks; no staging attestation. | CI pending |
