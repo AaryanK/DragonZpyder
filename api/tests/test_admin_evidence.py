@@ -694,3 +694,93 @@ def test_trace_readback_compares_collector_and_ledger_without_exposing_identifie
     result=asyncio.run(trace_readback(db))
     assert result["rows"]==[{"sampled_traces":3,"found":1,"not_found":1,"unknown":1}]
     assert not any(v in str(result) for v in ids)
+
+
+def test_journal_lost_write_ack_retries_observations_not_execution():
+    import asyncio
+    from contextlib import asynccontextmanager
+    from uuid import uuid4
+    from agent_platform.execution_journal import ExecutionJournal
+    from agent_platform.run_telemetry import RunTelemetry
+    from langchain_core.messages import ToolMessage
+    rows={}
+    writes=0
+    class DB:
+        @asynccontextmanager
+        async def transaction(self):
+            yield
+        async def executemany(self,sql,values):
+            nonlocal writes
+            writes+=1
+            for row in values:
+                rows.setdefault((row[0],row[5]),row)
+            if writes==1:
+                raise RuntimeError("simulated lost acknowledgment")
+    @asynccontextmanager
+    async def connect():
+        yield DB()
+    async def exercise():
+        journal=ExecutionJournal(connect,owner="owner",request_id=uuid4())
+        await journal.flush()
+        assert not journal.persisted and len(rows)==1
+        journal.collector=RunTelemetry()
+        journal.collector.on_tool_start({"name":"mcp_read_private_alias"},"secret",run_id="private")
+        await journal.flush(checkpoint=True)
+        assert len(rows)==3
+        assert journal.persisted=={0,1,1001}
+        journal.collector.on_tool_end(ToolMessage(name="mcp_read_private_alias",
+            tool_call_id="private",content="private payload"),run_id="private")
+        await journal.close("scope_returned")
+        assert journal.persisted=={0,1,2,513,1001}
+        assert len(rows)==5
+        assert "private" not in str(rows) and "secret" not in str(rows)
+        assert any(row[7]=="tool" and row[8]=="mcp_capability" for row in rows.values())
+    asyncio.run(exercise())
+
+
+def test_journal_hard_process_loss_evidence_in_disposable_postgres():
+    import asyncio
+    import os
+    import asyncpg
+    import pytest
+    from uuid import uuid4
+    from contextlib import asynccontextmanager
+    from agent_platform.execution_journal import DDL, ExecutionJournal
+    from agent_platform.run_telemetry import RunTelemetry
+    from admin_evidence import JOURNAL_EVENTS,JOURNAL_ATTENTION,JOURNAL_COVERAGE
+    dsn=os.getenv("DRAGONZPYDER_BUDGET_TEST_DSN")
+    if not dsn:
+        pytest.skip("Requires disposable CI PostgreSQL")
+    async def exercise():
+        db=await asyncpg.connect(dsn)
+        try:
+            # Shadow existing tables with connection-local copies.
+            await db.execute(DDL.replace("CREATE TABLE IF NOT EXISTS","CREATE TEMP TABLE IF NOT EXISTS"))
+            await db.execute("CREATE TEMP TABLE dz_first_party_chat_requests(owner_id text,request_id uuid)")
+            request=uuid4()
+            await db.execute("INSERT INTO dz_first_party_chat_requests VALUES ('owner',$1)",request)
+            @asynccontextmanager
+            async def connect():
+                yield db
+            journal=ExecutionJournal(connect,owner="owner",request_id=request)
+            await journal.flush()
+            journal.collector=RunTelemetry()
+            journal.collector.on_tool_start({"name":"web_search"},"private input",run_id="private")
+            await journal.flush(checkpoint=True)
+            # Simulate abrupt process loss: discard the in-memory writer and
+            # collector without a close/terminal write. No external tools run.
+            del journal
+            await db.execute("UPDATE dz_execution_journal SET recorded_at=now()-interval '3 minutes'")
+            events=await db.fetch(JOURNAL_EVENTS,request)
+            assert len(events)==3
+            assert "private" not in str(events)
+            attention=await db.fetchrow(JOURNAL_ATTENTION)
+            assert attention["callback_starts"]==1 and attention["callback_finishes"]==0
+            assert not attention["has_end"]
+            coverage=await db.fetchrow(JOURNAL_COVERAGE)
+            assert coverage["stale_without_end"]==1 and coverage["with_start"]==1
+            await db.execute("INSERT INTO dz_first_party_chat_requests VALUES ('other',$1)",request)
+            assert not await db.fetch(JOURNAL_EVENTS,request)
+        finally:
+            await db.close()
+    asyncio.run(exercise())
