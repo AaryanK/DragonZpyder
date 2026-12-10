@@ -1,5 +1,21 @@
 # Codebase change records
 
+## 2026-12-10 — Model-led connected service discovery and automatic foreground access
+
+- `api/agent_platform/mcp_connections.py`: encrypted owner/account-bound explicit automatic foreground-read consent, off for legacy connections, preserved through token refresh, rechecked under the grant transaction; no schema migration or credential exposure.
+- `api/agent_platform/mcp_connection_http.py`: explicit connect consent and authenticated CSRF-checked consent update endpoint; clean OAuth completion link back to chat.
+- `api/agent_platform/mcp_managed_catalog.py`: provider-neutral bounded ranked search across reviewed app metadata, including unconnected providers; expose only a few search results, not thousands of tool schemas. Automatically bind only uniquely resolved active accounts with explicit consent, preserving per-use authority and the common isolated broker; ambiguous accounts require user choice. Automatic consent does not authorize writes, resources or scheduled execution.
+- `api/agent_platform/first_party_chat.py`: offer app discovery in authenticated foreground text even with zero selected accounts; automatically make eligible reads discoverable without browser selection; core chat continues if the optional directory is unavailable. No authority expansion to delegated/voice/worker runs.
+- `api/agent_platform/harness.py`: model-led service choice, connect/enable/choose only when needed, exact reviewed tool identifiers, no arbitrary URL or credentials.
+- `api/agent_platform/run_telemetry.py`: record search_apps as a bounded tool family.
+- `web/frontend/src/NativeMcpCenter.jsx`: connect once with disclosed automatic-read consent; account-scoped revocation toggle, provider-filtered app settings from discovery.
+- `web/frontend/src/PersonalTemplate.jsx`: first-party app-directory deep link, compact optional app management control.
+- `api/tests/test_mcp_connections.py`: cover old-account default denial, owner isolation, explicit consent, refresh, revocation, ambiguity and unconnected-service discovery.
+- `web/frontend/tests/native-routing.spec.js`: distinguish existing manual selection from new automatic consent and retain account isolation regression.
+
+This is an initial reviewed-registry implementation, not arbitrary server installation or unbounded registry capacity. Existing manifest and provider limits remain. No new scheduler, new execution backend, or permission to mutate provider state. OAuth completion returns to chat; automatically resuming the original request is not yet implemented. CI and production qualification pending.
+
+
 ## 2026-12-10 — Shared connected-app latency and composer improvements
 
 - `api/agent_platform/mcp_managed_catalog.py`: bounded 120-second, 128-entry process-local metadata cache for the existing isolated broker; every lookup requires fresh owner/account/credential authorization; no cached credentials or execution authority. Rebuild the restricted adapter from safe exact-schema metadata, avoiding a redundant remote discovery before invocation. The private host still rediscovers and validates exact schema and arguments; failures invalidate cached metadata, never retry automatically. Log fixed cache and invocation timing fields only.
