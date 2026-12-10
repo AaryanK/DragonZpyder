@@ -14,6 +14,8 @@ import {useProductAppearance} from "./ProductAppearance.jsx";
 import {AppearanceEditor} from "./AppearanceSettings.jsx";
 import {LuminousShell,LuminousWelcome,LuminousContextPanel} from "./LuminousShell.jsx";
 import {extractGenerativeUI,GenerativeUI} from "./GenerativeUI.jsx";
+import {McpActionReview} from "./McpActionReview.jsx";
+import {validArtifact,subscribeTranscript,getTranscriptSnapshot,getInitialTranscriptSnapshot} from "./transcript-store.js";
 import {requestJson} from "./runtime.jsx";
 
 
@@ -205,6 +207,7 @@ export function PersonalTemplate() {
   React.useEffect(()=>{if(state.authError)document.getElementById("retry-session")?.focus();},[state.authError]);
   const avatar=state.profile?.avatarAvailable===true&&!avatarFailed;
   const busy=state.sending||state.meshBusy;
+  const approvalCount=state.firstParty?(state.nativeApprovalSummary?.session===state.session&&state.nativeApprovalSummary?.status==="current"?state.nativeApprovalSummary.pending:null):state.approvals.length;
   const canSubmit=!state.runLimitReached;
   const unavailable=state.firstParty&&state.session?.nativeChatEnabled===false;
   const voiceAvailable=Boolean(state.session)&&(!state.firstParty||(state.session.voiceEnabled===true&&state.nativeCapabilities.openrouter_voice_enabled===true&&state.session.nativeChatEnabled!==false))&&!state.archiveSelected;
@@ -226,7 +229,7 @@ export function PersonalTemplate() {
   return (
     <>
 
-  <LuminousShell enabled={v4} surface={surface} onNavigate={navigateV4} approvalCount={state.approvals.length} onSearch={()=>window.dispatchEvent(new Event("dragonzpyder:command-open"))}>
+  <LuminousShell enabled={v4} surface={surface} onNavigate={navigateV4} approvalCount={approvalCount} onSearch={()=>window.dispatchEvent(new Event("dragonzpyder:command-open"))}>
     <aside className={"sidebar"+(state.sidebarOpen?" open":"")} id="sidebar">
       <div className={v4?"sidebar-head v4-sidebar-heading":"sidebar-head"}>
         {v4?<><h2 className="v4-chats-title">Chats</h2><button className="new-chat v4-new-chat" id="new-chat" type="button" onClick={()=>state.newChat?.()}><UiIcon name="edit" size={16}/> New chat</button></>:<a className="brand" href="/" aria-label="DragonZpyder home"><img src="/brand-icon.png" alt=""/><span>DragonZpyder</span></a>}
@@ -319,7 +322,7 @@ export function PersonalTemplate() {
     {v4&&surface!=="chat"&&<section className="v4-secondary-page" aria-label="Product workspace">
       {surface==="computer"?<V4ComputerSurface state={state} onClose={showChat} openFiles={()=>openCenter("library")}/>:surface==="approvals"?<ApprovalDrawer embedded onClose={showChat}/>:state.firstParty&&state.session&&surface==="memory"?<PersonalMemoryPanel key={state.profile?.id||"memory"} embedded onClose={showChat}/>:state.firstParty&&state.session&&surface==="customize"?<section className="v4-product-body"><header className="v4-page-heading"><div><h2>Customize</h2><p>Make DragonZpyder your own. Changes are saved to your account.</p></div><button type="button" onClick={showChat}>Back to chat</button></header><AppearanceEditor ownerId="authenticated" account={appearance}/></section>:state.firstParty&&state.session&&surface==="projects"?<V4Projects state={state} onClose={showChat}/>:state.firstParty&&state.session?<NativeMcpCenter key={surface} embedded page={surface} onClose={showChat}/>:<div className="v4-page-heading"><h2>Sign in to use this workspace</h2><button type="button" onClick={showChat}>Return to chat</button></div>}
     </section>}
-    {v4&&surface==="chat"&&contextOpen&&<LuminousContextPanel runtime={state.runtime.text} computerAvailable={Boolean(state.firstParty&&state.session&&state.nativeCapabilities.computer_enabled===true)} authenticated={Boolean(state.firstParty&&state.session)} chatTitle={chatTitle} draftFiles={state.agentFiles.length} activeRuns={state.activeRunCount} approvalCount={state.approvals.length} onNavigate={navigateV4} onClose={()=>setContextOpen(false)} onFocusChat={()=>{setContextOpen(false);document.getElementById("message-input")?.focus();}}/>}
+    {v4&&surface==="chat"&&contextOpen&&<LuminousContextPanel runtime={state.runtime.text} computerAvailable={Boolean(state.firstParty&&state.session&&state.nativeCapabilities.computer_enabled===true)} authenticated={Boolean(state.firstParty&&state.session)} chatTitle={chatTitle} draftFiles={state.agentFiles.length} activeRuns={state.activeRunCount} approvalCount={approvalCount} execution={<ConversationExecutionPanel/>} onNavigate={navigateV4} onClose={()=>setContextOpen(false)} onFocusChat={()=>{setContextOpen(false);document.getElementById("message-input")?.focus();}}/>}
   </LuminousShell>
   <CommandPalette />
   <WorkspaceCenter />
@@ -339,55 +342,42 @@ export function PersonalTemplate() {
 
 // React owns the execution card. The existing authorized request adapter
 // supplies immutable public events; it never mutates the card DOM.
-const outputFormats=[
-  ["PDF report",/\bpdf\b/i,["pdf"]],["Word document",/\b(docx|word document)\b/i,["docx"]],
-  ["Excel workbook",/\b(xlsx|excel|spreadsheet)\b/i,["xlsx"]],["PowerPoint presentation",/\b(pptx|powerpoint)\b/i,["pptx"]],
-  ["CSV dataset",/\bcsv\b/i,["csv"]],["JSON dataset",/\bjson\b/i,["json"]],
-  ["Visualization",/\b(visualization|visualisation|png|chart image)\b/i,["png","jpg","jpeg","webp"]],
-  ["Python script",/\b(python script|\.py file)\b/i,["py"]]
-];
-const validArtifact=f=>f&&typeof f.id==="string"&&/^[a-f0-9-]{36}$/i.test(f.id)&&typeof f.filename==="string";
 const fileSize=n=>!Number.isSafeInteger(n)||n<0?"Size unavailable":n<1024?n+" B":n<1048576?(n/1024).toFixed(1)+" KB":(n/1048576).toFixed(1)+" MB";
-function ExecutionCard({store}){
+function ExecutionCard({store,compact=false}){
   const snapshot=React.useSyncExternalStore(store.subscribe,store.snapshot);
   const [now,setNow]=React.useState(()=>performance.now());
   React.useEffect(()=>{if(snapshot.finished)return;const timer=setInterval(()=>setNow(performance.now()),1000);return()=>clearInterval(timer);},[snapshot.finished]);
   const elapsed=Math.max(0,Math.floor(((snapshot.endedAt??now)-snapshot.started)/1000));
   const items=snapshot.requested.map(([name,,extensions])=>({name,file:snapshot.files.find(f=>f.verified&&extensions.includes(f.info.filename.split(".").pop().toLowerCase()))||snapshot.files.find(f=>extensions.includes(f.info.filename.split(".").pop().toLowerCase()))}));
-  return <section className="dz-live-execution" aria-label="Execution progress">
-    <strong>Working on your request</strong><p className="dz-execution-status" role="status">{snapshot.phase} · {Math.floor(elapsed/60)}m {String(elapsed%60).padStart(2,"0")}s elapsed</p>
+  return <section className={"dz-live-execution"+(compact?" v4-context-execution":"")} aria-label={compact?"Selected response execution":"Execution progress"}>
+    <strong>{snapshot.finished?"Recorded execution":"Working on your request"}</strong><p className="dz-execution-status" role="status">{snapshot.phase} · {Math.floor(elapsed/60)}m {String(elapsed%60).padStart(2,"0")}s elapsed</p>
     {snapshot.model&&<small>Reported routing tier: {snapshot.model}</small>}
     {items.length>0&&<><small>Detected file formats from your request. File integrity is not content or objective verification.</small><progress aria-label="Detected requested file formats published" max={items.length} value={items.filter(x=>x.file).length}/><div>{items.map(({name,file})=><div className="dz-execution-row" key={name}><span>{name}</span><small>{file?(file.verified?"Integrity verified":"Published; integrity not confirmed"):snapshot.finished?"Not confirmed":"Awaiting evidence"}</small></div>)}</div></>}
     {!!snapshot.plan.length&&<div className="dz-execution-plan"><strong>Agent task plan (reported, not independently verified)</strong>{snapshot.plan.map((item,index)=><div className="dz-execution-row" key={index}><span>{item.title}</span><small>{{pending:"Pending",in_progress:"In progress",completed:"Reported complete"}[item.status]}</small></div>)}</div>}
     {!!snapshot.steps.length&&<ol className="dz-execution-tools" aria-label="Recorded tool activity">{snapshot.steps.map(item=><li key={item.id}><span>{item.name}</span><small>{{dispatched:"Dispatched",returned:"Returned",failed:"Failed",unconfirmed:"Unconfirmed"}[item.status]}{Number.isFinite(item.elapsed_ms)?" · "+(item.elapsed_ms/1000).toFixed(1)+"s":""}</small></li>)}</ol>}
-    {snapshot.files.map(({info,verified})=><ArtifactCard key={info.id} info={info} verified={verified}/>)}
+    {snapshot.files.map(({info,verified})=>compact?<p key={info.id}><a href={"/dz/v2/personal/files/"+encodeURIComponent(info.id)} download={info.filename}>{info.filename}</a><small> · {verified?"Integrity verified":"Integrity unconfirmed"}</small></p>:<ArtifactCard key={info.id} info={info} verified={verified}/>)}
   </section>;
 }
-export function createExecutionProgress(prompt){
-  const listeners=new Set(),files=new Map(),steps=new Map();
-  let state={started:performance.now(),phase:"Waiting for execution",finished:false,requested:outputFormats.filter(([,pattern])=>pattern.test(prompt)),files:[],steps:[],plan:[],model:""},sequence=0;
-  const store={snapshot:()=>state,subscribe:fn=>{listeners.add(fn);return()=>listeners.delete(fn);}};
-  const publish=patch=>{state={...state,...patch,files:[...files.values()],steps:[...steps.values()]};listeners.forEach(fn=>fn());};
-  const file=(info,verified=false)=>{if(validArtifact(info))files.set(info.id,{info,verified:verified||files.get(info.id)?.verified===true});};
-  return {store,
-    event(event){
-      if(state.finished||!event)return;
-      if(Number.isInteger(event.sequence)){if(event.sequence<=sequence)return;sequence=event.sequence;}
-      if(event.type==="phase"&&typeof event.message==="string")publish({phase:event.message.slice(0,180)});
-      else if(event.type==="plan_status"&&Array.isArray(event.items))publish({plan:event.items.filter(x=>x&&typeof x.title==="string"&&["pending","in_progress","completed"].includes(x.status)).slice(0,40)});
-      else if(event.type==="tool_status"&&typeof event.id==="string"&&typeof event.name==="string"&&["dispatched","returned","failed"].includes(event.status)&&(steps.has(event.id)||steps.size<200)){steps.set(event.id,event);publish({});}
-      else if(event.type==="artifact_status"&&event.status==="integrity_verified"){file(event.artifact,true);publish({});}
-      else if(event.type==="artifact_status"&&event.status==="readback_unconfirmed")publish({phase:"File readback not confirmed"});
-    },
-    finish(result,error){
-      if(state.finished)return;
-      for(const info of Array.isArray(result?.artifacts)?result.artifacts:[])file(info,info.integrity_verified===true);
-      for(const [id,step] of steps)if(step.status==="dispatched")steps.set(id,{...step,status:"unconfirmed"});
-      publish({finished:true,endedAt:performance.now(),model:typeof result?.model_route==="string"?result.model_route.slice(0,100):"",phase:error?"Execution outcome not confirmed":result?.status==="completed"?"Execution returned":result?.status==="incomplete"?"Execution incomplete":"Execution ended"});
-    }
-  };
+// Display only evidence already associated with the selected transcript.
+function ConversationExecutionPanel(){
+  const data=React.useSyncExternalStore(subscribeTranscript,getTranscriptSnapshot,getInitialTranscriptSnapshot);
+  const s=useWorkspaceState();
+  if(!s.firstParty||!s.session||s.archiveSelected||data.mesh||data.archived||!data.visible)return <p>Execution records are not available for this view.</p>;
+  const row=[...data.rows].reverse().find(r=>r.role==="assistant"&&(r.progress||r.receipts));
+  const receipt=row?.receipts;
+  const names=Array.isArray(receipt?.tool_names)?receipt.tool_names.filter(x=>typeof x==="string"&&/^[A-Za-z_][A-Za-z0-9_-]{0,79}$/.test(x)).slice(0,40):[];
+  const failures=Number.isInteger(receipt?.failed_tool_count)&&receipt.failed_tool_count>=0&&receipt.failed_tool_count<=100?receipt.failed_tool_count:null;
+  return <section className="v4-context-section" aria-label="Current conversation execution">
+    <h3>Latest recorded execution</h3>
+    {!row?<p>No execution receipt is associated with this conversation yet.</p>:row.progress?<ExecutionCard store={row.progress.store} compact/>:<>
+      <p>Stored response receipt · not a live execution probe.</p>
+      {failures!==null&&<p>{failures} reported failed tool calls.</p>}
+      {!!names.length&&<ul>{names.map((name,i)=><li key={i}>{name}</li>)}</ul>}
+      <p>The overall objective is not independently verified by this receipt.</p>
+    </>}
+    {!!data.files.length&&<><h3>Conversation files</h3><ul className="v4-context-file-list">{data.files.filter(validArtifact).map(f=><li key={f.id}><a href={"/dz/v2/personal/files/"+encodeURIComponent(f.id)} download={f.filename}>{f.filename}</a></li>)}</ul></>}
+  </section>;
 }
-
 
 function ConversationList({v4=false}){
   const state=useWorkspaceState();
@@ -413,65 +403,6 @@ function ConversationList({v4=false}){
 
 // Native transcript has a single React renderer; the transport updates rows by
 // stable identity. Mesh has its own separate DOM surface during its migration.
-const initialTranscript={rows:[],visible:false,mesh:false,archived:false,files:[],notice:""};
-let transcript=initialTranscript,transcriptSequence=0;
-const transcriptListeners=new Set(),retainedTranscripts=new Set();
-export function retainTranscript(){const handle={snapshot:transcript};retainedTranscripts.add(handle);return handle;}
-export function restoreTranscript(handle){if(retainedTranscripts.has(handle))publishTranscript(handle.snapshot);}
-export function releaseTranscript(handle){retainedTranscripts.delete(handle);}
-const subscribeTranscript=fn=>{transcriptListeners.add(fn);return()=>transcriptListeners.delete(fn);};
-function publishTranscript(patch){
-  transcript={...transcript,...patch};
-  transcriptListeners.forEach(fn=>fn());
-}
-export function clearTranscript({visible=false,archived=false}={}){
-  publishTranscript({rows:[],visible,archived,files:[],notice:""});
-}
-export function setTranscriptVisibility(visible){publishTranscript({visible});}
-export function setTranscriptMesh(mesh){publishTranscript({mesh});}
-export function setTranscriptFiles(files){publishTranscript({files:Array.isArray(files)?files.filter(validArtifact).slice(0,100):[]});}
-export function setTranscriptNotice(notice){publishTranscript({notice:String(notice||"")});}
-export function appendWorkflowResults(receipts,conversationId){
-  if(!Array.isArray(receipts))return 0;
-  const seen=new Set(transcript.rows.map(row=>row.workflowResultId).filter(Boolean));
-  let count=0;
-  for(const item of receipts){
-    if(item?.conversation_id!==conversationId||typeof item.id!=="string"||!/^workflow-result:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:(?:failure:)?\d+$/i.test(item.id)||seen.has(item.id)||typeof item.content!=="string"||!item.content.trim())continue;
-    seen.add(item.id);
-    const time=typeof item.created_at==="string"?new Date(item.created_at):null;
-    const stamp=time&&Number.isFinite(time.getTime())?time.toLocaleString():"";
-    addTranscriptRow("assistant",item.content,{workflowResultId:item.id,
-      error:/^workflow-result:[0-9a-f-]{36}:failure:/i.test(item.id),
-      meta:(/^workflow-result:[0-9a-f-]{36}:failure:/i.test(item.id)?"Background workflow · needs attention":"Background workflow")+(item.objective?" · "+String(item.objective).slice(0,100):"")+(stamp?" · "+stamp:""),
-      artifacts:Array.isArray(item.artifacts)?item.artifacts.filter(validArtifact):[],restoring:true});
-    count++;
-  }
-  return count;
-}
-export function applyMcpActionUpdates(updates,conversationId){
-  if(!Array.isArray(updates))return 0;
-  const labels={pending:"Awaiting your approval in Connected Apps.",executing:"Approved action is executing.",completed:"The MCP provider returned a response. The external effect has not been independently verified.",cancelled:"Action cancelled.",expired:"Action approval expired.",rejected:"Action rejected.",uncertain:"Action outcome is uncertain. Do not retry automatically."};
-  let count=0;
-  for(const item of updates.slice(0,175)){
-    if(item?.conversation_id!==conversationId||typeof item.action_id!=="string"||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(item.action_id)||!Object.hasOwn(labels,item.state))continue;
-    const old=transcript.rows.find(row=>row.mcpActionId===item.action_id);
-    const content=labels[item.state];
-    if(old?.mcpActionState===item.state)continue;
-    if(old)publishTranscript({rows:transcript.rows.map(row=>row.id===old.id?{...row,content,mcpActionState:item.state}:row)});
-    else addTranscriptRow("assistant",content,{mcpActionId:item.action_id,mcpActionState:item.state,meta:"MCP action · "+item.action_id.slice(0,8),restoring:true});
-    count++;
-  }
-  return count;
-}
-export function addTranscriptRow(role,content,options={}){
-  const id=++transcriptSequence;
-  publishTranscript({visible:true,rows:[...transcript.rows,{id,role,content:String(content||""),...options}]});
-  return {id,update(patch){
-    const updateRows=rows=>rows.map(row=>row.id===id?{...row,...patch}:row);
-    for(const handle of retainedTranscripts)if(handle.snapshot.rows.some(row=>row.id===id))handle.snapshot={...handle.snapshot,rows:updateRows(handle.snapshot.rows)};
-    if(transcript.rows.some(row=>row.id===id))publishTranscript({rows:updateRows(transcript.rows)});
-  }};
-}
 function MarkdownBody({text,plain,streaming,error,files=[],sourceHashes,allowUI=false,onStage,origin,onNavigate,evidence}){
   const markdownNodes=React.useRef(new Map());
   const [links,setLinks]=React.useState([]);
@@ -552,11 +483,12 @@ function TranscriptRow({row,files,inlineFiles=[],v4=false,onStage,origin,onNavig
     {row.meta&&<div className="message-meta">{row.meta}</div>}
     {row.receipts&&<details className="dz-execution-evidence"><summary>{failures?"Tool execution · "+failures+" failed":"Tool execution · View receipts"}</summary>{!!names.length&&<ul>{names.map((name,i)=><li key={i}>{name}</li>)}</ul>}<p>Backend-reported tool activity only. The overall objective has not been independently verified.</p></details>}
     {row.approval&&<div className="approval-inline"><b>Approval required</b><p>Review the exact action before allowing execution.</p><button type="button" className="approve-btn" onClick={row.approval}>Review approval</button></div>}
+    {v4&&origin&&row.mcpActionState==="pending"&&row.mcpActionId&&<McpActionReview key={row.mcpActionId} inline origin={origin} targetActionId={row.mcpActionId}/>}
     {row.recovery&&<RecoveryActions check={row.recovery}/>}
   </div></article>;
 }
 function NativeTranscript({v4=false,active=true,onNavigate}){
-  const data=React.useSyncExternalStore(subscribeTranscript,()=>transcript,()=>initialTranscript);
+  const data=React.useSyncExternalStore(subscribeTranscript,getTranscriptSnapshot,getInitialTranscriptSnapshot);
   const state=useWorkspaceState();
   const origin=v4&&active&&data.visible&&!data.mesh&&!data.archived&&state.firstParty&&state.session&&state.conversationId&&!state.archiveSelected?{session:state.session,conversationId:state.conversationId,selectionVersion:state.selectionVersion}:undefined;
   const onStage=origin&&typeof state.stageWidgetReply==="function"?message=>state.stageWidgetReply(message,origin):undefined;
@@ -591,6 +523,10 @@ function ApprovalDrawer({embedded=false,onClose}={}){
   const [expanded,setExpanded]=React.useState(null);
   useModalFocus(ref,!embedded&&s.approvalOpen);
   const stringify=v=>{if(typeof v==="string")return v;try{return JSON.stringify(v,null,2);}catch{return String(v);}};
+  if(s.firstParty){
+    const native=<aside ref={ref} className={embedded?"v4-product-body v4-approvals-page":"drawer"} role={embedded?"region":"dialog"} aria-modal={embedded?undefined:true} aria-label="Pending approvals"><div className="drawer-head"><div><div className="eyebrow">Explicit authorization</div><h2>Approvals</h2></div><button type="button" aria-label="Close approvals" onClick={embedded?onClose:()=>patchWorkspace({approvalOpen:false})}>{embedded?"Back to chat":"×"}</button></div>{(embedded||s.approvalOpen)&&<McpActionReview inbox/>}</aside>;
+    return embedded?native:<div className="drawer-backdrop" id="approvals-drawer" hidden={!s.approvalOpen} onClick={e=>{if(e.target===e.currentTarget)patchWorkspace({approvalOpen:false});}}>{native}</div>;
+  }
   const content=<aside ref={ref} className={embedded?"v4-product-body v4-approvals-page":"drawer"} role={embedded?"region":"dialog"} aria-modal={embedded?undefined:true} aria-label="Pending approvals"><div className="drawer-head"><div><div className="eyebrow">Human boundary</div><h2 id={embedded?undefined:"approvals-title"}>Pending approvals</h2></div><button type="button" className="icon-btn" id={embedded?undefined:"close-approvals"} aria-label="Close approvals" onClick={embedded?onClose:()=>patchWorkspace({approvalOpen:false})}>{embedded?"Back to chat":"×"}</button></div><p className="modal-copy">Review the exact action and content before allowing DragonZpyder to execute it.</p>{embedded&&<><div className="v4-stat-grid"><article><small>Approval requests shown</small><strong>{s.approvals.length}</strong><span>Current account response</span></article><article><small>Decision boundary</small><strong className="v4-approval-stat-text">{s.firstParty?"Provider":"Personal"}</strong><span>{s.firstParty?"Provider approvals remain with their authorized provider.":"Review each exact action."}</span></article></div><div className="v4-section-heading"><h3 className="v4-section-title">Approval queue</h3><button type="button" disabled={Boolean(s.approvalBusy)} onClick={()=>void s.refreshApprovals?.()}>Refresh approvals</button></div></>}<div id={embedded?undefined:"approval-list"} className={embedded?"approval-list v4-product-grid":"approval-list"}>{!s.approvals.length?<div className="empty-approvals">{s.firstParty?"No approval requests are exposed by this Personal runtime. Provider-specific approvals remain with their authorized provider.":"No Personal actions are waiting for approval."}</div>:s.approvals.map(a=><article className="approval-card" key={a.id}><div className="approval-top">{embedded&&<span className="v4-approval-icon"><UiIcon name="shield"/></span>}<div className="approval-capability">{a.capability_id||"Personal action"}</div><div className="approval-state">{a.status||"pending"}</div></div>{embedded&&<button type="button" className="v4-approval-review" aria-expanded={expanded===a.id} onClick={()=>setExpanded(old=>old===a.id?null:a.id)}>{expanded===a.id?"Hide action details":"Review exact action"}</button>}{(!embedded||expanded===a.id)&&<><div className="argument-list">{Object.entries(a.arguments&&typeof a.arguments==="object"?a.arguments:{}).map(([k,v])=><div className="argument-row" key={k}><span>{k}</span><code>{stringify(v)}</code></div>)}{!Object.keys(a.arguments||{}).length&&<div className="message-meta">No arguments were supplied.</div>}</div><div className="approval-meta">{a.arguments_hash&&<span>Review hash: {a.arguments_hash}</span>}{a.expires_at&&<span>Expires: {new Date(a.expires_at).toLocaleString()}</span>}<span>Approval: {a.id}</span></div><div className="approval-actions"><button type="button" className="approve-btn" disabled={s.firstParty||Boolean(s.approvalBusy)} onClick={()=>s.approve?.(a)}>Approve exact action</button><button type="button" className="reject-btn" disabled={s.firstParty||Boolean(s.approvalBusy)} onClick={()=>s.reject?.(a)}>Reject</button></div></>}</article>)}</div></aside>;
   return embedded?content:<div className="drawer-backdrop" id="approvals-drawer" hidden={!s.approvalOpen} onClick={e=>{if(e.target===e.currentTarget)patchWorkspace({approvalOpen:false});}}>{content}</div>;
 }
