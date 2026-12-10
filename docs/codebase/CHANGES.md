@@ -1,5 +1,20 @@
 # Codebase change records
 
+## 2026-12-10 — Live activity, browser receipts, invoice comparison and automated operations probes
+
+- `api/admin_evidence.py`: Add bounded 24-hour latest-state activity across request, workflow, inference and browser receipts with per-source errors and truncation. Expand incident candidates with workflow attention, evaluate fixed operational warning thresholds with unknown and insufficient-sample states, expose admission-to-ack measurements, and compare exact-period inference ledger costs against up to six explicitly scope-confirmed operator-supplied finalized USD invoice totals. No billing API access or invoice verification is implied. No new telemetry database.
+- `api/agent_platform/first_party_chat.py`: Add owner- and CSRF-bound POST delivery receipt for a completed request, idempotently preserving its first acknowledgment time and authoritative update timestamp. Prepare the nullable metadata column best-effort. This does not change replay or execution authority.
+- `api/agent_platform/migrations/20261125_first_party_request_ledger.sql`: Add nullable client_received_at metadata.
+- `web/frontend/src/workspace-controller.js`: Send best-effort delivery acknowledgment after applying a matching persisted native response, without blocking the UI or retrying execution.
+- `api/main.py`, `web/main.py`, `api/api_reference.py`: Extend the fixed authenticated evidence view allowlists/reference for live activity, delivery, alerts and invoices.
+- `web/frontend/src/admin.jsx`: Add the new evidence views and non-overlapping 15-second polling for live and alert views; show partial sources.
+- `.github/workflows/operations-health-probes.yml`: Schedule fixed HTTPS readiness and access-boundary probes twice hourly, optional private evidence and dedicated operator test-account authentication checks, and one explicitly enabled manual paid chat/readback/receipt test. Deduplicate GitHub issues on probe failure; do not automatically close an issue. Requires default-branch deployment and repository issue permissions; optional secret values DZ_OPS_ADMIN_READ_TOKEN, DZ_OPS_TEST_EMAIL, DZ_OPS_TEST_PASSWORD and variable DZ_OPS_PAID_CANARY. No secrets are logged or supplied in source. Missing optional checks are not reported as passes.
+- `api/tests/test_admin_evidence.py`: Test alert states, invoice input validation, and real isolated PostgreSQL activity, delivery and incident queries.
+- `api/tests/test_first_party_request_ledger.py`: Verify receipt owner scope, completion fence, CSRF flag and idempotent update contract.
+- `docs/codebase/FILE_INDEX.md`: Index the scheduled probe workflow.
+
+Invoice configuration is `DRAGONZPYDER_ADMIN_INVOICE_TOTALS_JSON`: a list of up to six objects containing provider, period_start, period_end (exclusive UTC date), amount_usd (decimal string), scope_confirmed (true). Only finalized non-overlapping periods; ledger account scope must be established independently. No supplied totals means unavailable. No actual infrastructure or provider invoice is fetched. Browser acknowledgments exclude uninstrumented clients and do not prove human reading. Polling is not a lossless event stream. Automated probes and issue delivery are not yet deployed or production-tested.
+
 ## 2026-12-10 — Evidence module repair and historical capability verification
 
 - `api/admin_evidence.py`: Repair a corrupted namespace-family SQL expression and remove a duplicated module tail; retain the existing workflow, resource, cost and Hatchet projections. Add historical two-wake native canary receipt-contract checks, persistent graph state/receipt summaries and scheduled MCP goal/receipt summaries using bounded read-only queries. No goal payloads, raw tool names, account identifiers or result data are returned. These historical records do not constitute live canary tests or general capability success rates.
