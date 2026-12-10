@@ -1478,7 +1478,7 @@ async def execute_phase(goal_id,app_state):
                     return await stop(code,step_id=getattr(exc,"step_id",None),tool_name=getattr(exc,"tool_name",None))
                 # An explicit gateway rejection is not an ambiguous external
                 # effect. Preserve the existing checkpoint, never replay it.
-                from .personal_bridge import inference_failure_code
+                from .execution_contract import inference_failure_code
                 failure_code=inference_failure_code(exc)
                 if failure_code=="INFERENCE_LIMIT_REACHED":
                     return await stop("inference_limit_reached")

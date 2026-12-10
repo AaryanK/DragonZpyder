@@ -1,5 +1,22 @@
 # Codebase change records
 
+## 2026-12-09 — Unify shared execution evidence and recovery classification
+
+- `api/agent_platform/execution_contract.py`: Move or consume the shared execution evidence/failure policy, update regression tests or navigation; preserve surface-specific authority and recovery boundaries.
+- `api/agent_platform/personal_bridge.py`: Move or consume the shared execution evidence/failure policy, update regression tests or navigation; preserve surface-specific authority and recovery boundaries.
+- `api/agent_platform/runtime.py`: Move or consume the shared execution evidence/failure policy, update regression tests or navigation; preserve surface-specific authority and recovery boundaries.
+- `api/agent_platform/workspace_bridge.py`: Move or consume the shared execution evidence/failure policy, update regression tests or navigation; preserve surface-specific authority and recovery boundaries.
+- `api/agent_platform/first_party_chat.py`: Move or consume the shared execution evidence/failure policy, update regression tests or navigation; preserve surface-specific authority and recovery boundaries.
+- `api/agent_platform/native_workflows.py`: Move or consume the shared execution evidence/failure policy, update regression tests or navigation; preserve surface-specific authority and recovery boundaries.
+- `api/agent_platform/progress_guard.py`: Move or consume the shared execution evidence/failure policy, update regression tests or navigation; preserve surface-specific authority and recovery boundaries.
+- `api/agent_platform/harness.py`: Move or consume the shared execution evidence/failure policy, update regression tests or navigation; preserve surface-specific authority and recovery boundaries.
+- `api/tests/test_agent_gateway_protocol.py`: Move or consume the shared execution evidence/failure policy, update regression tests or navigation; preserve surface-specific authority and recovery boundaries.
+- `api/tests/test_personal_mcp_bridge.py`: Move or consume the shared execution evidence/failure policy, update regression tests or navigation; preserve surface-specific authority and recovery boundaries.
+- `api/agent_platform/CODE_MAP.md`: Move or consume the shared execution evidence/failure policy, update regression tests or navigation; preserve surface-specific authority and recovery boundaries.
+- `docs/codebase/IMPLEMENTATION.md`: Move or consume the shared execution evidence/failure policy, update regression tests or navigation; preserve surface-specific authority and recovery boundaries.
+
+No production changes; CI pending.
+
 ## 2026-12-09 — Retire redundant native voice admission
 
 - `api/agent_platform/first_party_voice.py`: Remove realtime start/turn, keep scoped historical end and expiry cleanup.

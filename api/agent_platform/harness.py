@@ -283,7 +283,7 @@ def bounded_inference_recovery():
     Rate limits, budget denials, cancellations and unrelated errors are not retried.
     """
     from langchain.agents.middleware import wrap_model_call
-    from .personal_bridge import inference_failure_code
+    from .execution_contract import inference_failure_code
 
     retried = False
 

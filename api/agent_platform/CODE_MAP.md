@@ -204,3 +204,5 @@ First-party chat history now projects widget_request_id from the unique exact ow
 Native text harness can select a top-level version-5 action_review panel only to surface existing account-wide exact MCP approvals/provider questions. The model cannot supply approval authority or action arguments in UI schemas; the shared native reviewer uses existing backend owner/digest/CSRF/live authorization checks.
 
 The native text harness describes version-6 execution_records and static streaming previews. First-party history projects only bounded current-response receipt metadata from unique exact owner-scoped ledger matches. The existing root public SSE transport excludes raw tool payloads, private reasoning and subordinate state; no new endpoint or tool authority.
+
+Shared typed inference failure classification and public execution receipt projection live in `execution_contract.py`; the Personal bridge retains compatibility exports only.

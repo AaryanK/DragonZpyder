@@ -1304,7 +1304,7 @@ async def _run_checkpointed_turn(agent, prompt, config, db, user, request_id, em
     """Recover bounded failures without executing the request twice."""
     from .runtime import (controlled_termination_reason, summarize_agent_result,
                           summarize_checkpoint_evidence)
-    from .personal_bridge import inference_failure_code
+    from .execution_contract import inference_recovery_reason
 
     turn_id = str(uuid4())
     reason = None
@@ -1321,13 +1321,7 @@ async def _run_checkpointed_turn(agent, prompt, config, db, user, request_id, em
         if reason is None and isinstance(error, TimeoutError):
             reason = "execution_deadline"
         if reason is None:
-            reason = {
-                "INFERENCE_LIMIT_REACHED": "inference_limit_reached",
-                "INFERENCE_OUTPUT_LIMIT_REACHED": "inference_output_limit_reached",
-                "INFERENCE_TOOL_SELECTION_REJECTED": "inference_tool_selection_rejected",
-                "INFERENCE_REQUEST_REJECTED": "inference_request_rejected",
-                "INFERENCE_PROVIDER_UNAVAILABLE": "inference_provider_unavailable",
-            }.get(inference_failure_code(error))
+            reason = inference_recovery_reason(error)
         if reason is None:
             raise HTTPException(503, "DragonZpyder agent execution unavailable; outcome unconfirmed") from None
 
@@ -1352,7 +1346,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     if runtime is None or runtime._checkpointer is None:
         raise HTTPException(503, "Agent checkpoints unavailable")
 
-    from .personal_bridge import personal_thread, execution_receipt_report
+    from .personal_bridge import personal_thread
+    from .execution_contract import execution_receipt_report
     from .runtime import model_client
     from .runtime import build_agent
 

@@ -591,3 +591,7 @@ The existing capability hub owns the model-facing family inventory and selector 
 ## Native voice consolidation (review branch)
 
 OpenRouter owns native session admission, transcription, canonical chat and speech. Realtime and modular APIs retain only scoped end and expiry cleanup for historical reservations. The standalone LiveKit worker, image and dependency manifest are removed. Historical migrations, rows, cleanup dependencies, old-client status fields and legacy Operly Web fallback remain; no production provider or data changes. Existing frontend compatibility routes are still present until the Web cutover. Reconcile old provider sessions before removing teardown paths. CI and production qualification pending.
+
+## Shared execution evidence and recovery classification (review branch)
+
+The canonical execution contract now owns typed inference failure classification, its recovery reason mapping and bounded public receipt projection. Internal runtime, browser chat, Workspace bridge, durable workflow, harness and progress guard import it directly; Personal bridge retains compatibility exports. Workspace retains its stricter request-rejection recovery policy, and each surface keeps its existing authority, deadline, checkpoint and cancellation semantics. No new retries or inference dispatch are introduced. This is not a full orchestration merger.
