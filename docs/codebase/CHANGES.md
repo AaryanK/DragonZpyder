@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-12-10 — MCP egress qualification prerequisites
+
+- `api/agent_platform/MCP_EGRESS_QUALIFICATION.md`: Document independent network boundary, all external MCP/OAuth transports, and acceptance sequence; no production approval.
+- `api/agent_platform/mcp_egress_probe.py`: Controlled-canary-only TCP diagnostic; reachable forbidden target fails, negative results remain inconclusive without baseline and enforcing-policy evidence.
+- `api/tests/test_mcp_egress_probe.py`: Offline endpoint classification, required operator acknowledgement and probe result/exit-code contracts; no actual network requests.
+
+The production database privilege migration and superuser rotation are recorded in PR #307. No network enforcement has been deployed and production MCP gates remain off.
+
 ## 2026-12-09 — GitHub App read-only MCP pilot
 
 - `api/agent_platform/mcp_connections.py`: Add opt-in pinned GitHub App provider, using existing user OAuth, owner-bound credentials and exact read allowlist; empty OAuth scopes are intentional for GitHub App tokens. No write or scheduled grants. Flag remains off by default.
