@@ -614,6 +614,7 @@ React source, UI components, runtime context, markdown and voice renderer.
 | [`AccountTemplate.jsx`](../../web/frontend/src/AccountTemplate.jsx) | Navigation hint: AccountTemplate; source behavior not independently reviewed. | Indexed |
 | [`HomeTemplate.jsx`](../../web/frontend/src/HomeTemplate.jsx) | Navigation hint: HomeTemplate; source behavior not independently reviewed. | Indexed |
 | [`NativeMcpCenter.jsx`](../../web/frontend/src/NativeMcpCenter.jsx) | React first-party OAuth MCP connection UI; CSRF-protected requests and opaque selected aliases, never bearer credentials. | Reviewed |
+| [`NativeFileLibrary.jsx`](../../web/frontend/src/NativeFileLibrary.jsx) | Owner-scoped artifact previews, structured editing, immutable revision publication and linked revision navigation. | CI pending |
 | [`transcript-store.js`](../../web/frontend/src/transcript-store.js) | Framework-independent transcript, retained views, receipt validation and public execution evidence shared by controller and React. | CI pending |
 | [`NativeTriggers.jsx`](../../web/frontend/src/NativeTriggers.jsx) | Owner-scoped recurring/event records, explicit draft activation/cancellation and workflow detail links using canonical API. | CI pending |
 | [`BinaryArtifactPreview.jsx`](../../web/frontend/src/BinaryArtifactPreview.jsx) | Bounded browser-local binary artifact readback and read-only Office, PDF and ZIP views. | Reviewed source; pending integrated validation |
