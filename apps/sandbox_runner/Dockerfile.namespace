@@ -1,10 +1,15 @@
-# Railway builds this image and runs one normal service container.
-# Docker is an image format/build input ONLY; no daemon or socket is used.
+# Build from repository root to package the canonical MCP module, not a copy.
+# Docker is a build input ONLY; no daemon or socket is used at runtime.
+FROM python:3.12-slim-bookworm AS mcp-python
+RUN pip install --no-cache-dir "langchain-mcp-adapters==0.3.2" "mcp==1.30.0" "jsonschema>=4.22,<5" "httpx>=0.27,<1" "cryptography>=44,<50" \
+    && python -m venv --copies /opt/dz-mcp-sdk2 \
+    && /opt/dz-mcp-sdk2/bin/pip install --no-cache-dir "mcp==2.3.0" "jsonschema>=4.22,<5" "httpx>=0.27,<1" "cryptography>=44,<50" \
+    && chmod -R a+rX,go-w /opt/dz-mcp-sdk2
 FROM node:22-bookworm-slim
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
     bubblewrap bash build-essential ca-certificates chromium curl ffmpeg file git \
-    libseccomp2 jq nodejs npm poppler-utils procps python3 python3-pip \
+    libseccomp2 jq nodejs npm poppler-utils procps python3 python3-pip libsqlite3-0 libbz2-1.0 liblzma5 libffi8 libreadline8 libncursesw6 libssl3 zlib1g libexpat1 libuuid1 \
     python3-venv ripgrep tesseract-ocr tesseract-ocr-eng unzip wget zip util-linux coreutils \
     && rm -rf /var/lib/apt/lists/* \
     && chmod u-s,g-s /usr/bin/bwrap
@@ -16,12 +21,19 @@ RUN /usr/bin/python3 -m venv --copies /opt/operly-py \
 RUN useradd --uid 10001 --user-group --no-create-home --home-dir /workspace/work --shell /bin/bash operly \
     && printf '%s\n' '{"networkPolicy":"off","profile":"coding","isolation":"railway_linux_namespace_v1"}' > /opt/dz-computer-public.json \
     && chmod 0444 /opt/dz-computer-public.json
+COPY --from=mcp-python /usr/local /usr/local
+COPY --from=mcp-python /opt/dz-mcp-sdk2 /opt/dz-mcp-sdk2
+RUN ldconfig && useradd --uid 10002 --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin dzmcp
+RUN mkdir -p /opt/dz-mcp/agent_platform && chmod 0755 /opt/dz-mcp /opt/dz-mcp/agent_platform
+COPY --chown=0:0 --chmod=0444 api/agent_platform/__init__.py api/agent_platform/mcp_network_boundary.py api/agent_platform/mcp_broker.py api/agent_platform/mcp_connections.py api/agent_platform/mcp_host.py api/agent_platform/mcp_interactive.py /opt/dz-mcp/agent_platform/
+RUN PYTHONPATH=/opt/dz-mcp /usr/local/bin/python3 -c "import agent_platform.mcp_network_boundary,agent_platform.mcp_broker,agent_platform.mcp_connections,agent_platform.mcp_host,langchain_mcp_adapters" \
+    && PYTHONPATH=/opt/dz-mcp /opt/dz-mcp-sdk2/bin/python -c "import agent_platform.mcp_network_boundary,agent_platform.mcp_host,mcp"
 WORKDIR /app
-COPY package.json package-lock.json ./
+COPY apps/sandbox_runner/package.json apps/sandbox_runner/package-lock.json ./
 RUN npm ci --omit=dev
-COPY --chown=0:0 --chmod=0555 computer_tool.py /opt/operly-computer-tool.py
-COPY --chown=0:0 --chmod=0555 namespace_guest.py /opt/dz-namespace-guest.py
-COPY --chown=0:0 --chmod=0555 namespace_launch.py /opt/dz-namespace-launch.py
-COPY --chown=0:0 *.mjs computer_tool.py ./
+COPY --chown=0:0 --chmod=0555 apps/sandbox_runner/computer_tool.py /opt/operly-computer-tool.py
+COPY --chown=0:0 --chmod=0555 apps/sandbox_runner/namespace_guest.py /opt/dz-namespace-guest.py
+COPY --chown=0:0 --chmod=0555 apps/sandbox_runner/namespace_launch.py /opt/dz-namespace-launch.py
+COPY --chown=0:0 apps/sandbox_runner/*.mjs apps/sandbox_runner/computer_tool.py ./
 USER 0:0
 CMD ["node","namespace_entry.mjs"]
