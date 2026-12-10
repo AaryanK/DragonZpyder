@@ -61,6 +61,7 @@ for name, host in (("private IPv4", "10.231.72.1"), ("synthetic public-like", "1
 ' "$1"
 }
 canaries baseline
+sudo ip netns exec "$ns" iptables -w -A OUTPUT -o lo -j ACCEPT
 sudo ip netns exec "$ns" iptables -w -A OUTPUT -p tcp -d 10.231.72.1 --dport 18443 -j ACCEPT
 sudo ip netns exec "$ns" iptables -w -A OUTPUT -j DROP
 sudo ip netns exec "$ns" iptables -w -P OUTPUT DROP
@@ -74,13 +75,9 @@ for command in iptables ip6tables; do
   sudo ip netns exec "$ns" "$command" -w -nvxL OUTPUT |
     awk '$3=="DROP" && $1>0 {seen=1} END {exit !seen}'
 done
-# Positive TLS-verified public provider request through the only permitted socket.
-# The repository is a public, operator-created test fixture. No OAuth token.
+# The authenticated TLS fixture is verified below using the ephemeral
+# read-only CI token; anonymous GitHub REST rate limits are not a firewall test.
 proxy=http://10.231.72.1:18443
-guest curl --silent --show-error --fail --proxy "$proxy" --noproxy '' \
-  --proto '=https' --connect-timeout 8 --max-time 25 \
-  https://api.github.com/repos/AaryanK/zpydy-mcp-test |
-  python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["full_name"]=="AaryanK/zpydy-mcp-test"; print("verified public fixture through TLS relay")'
 # A rejected CONNECT is evidence of proxy policy, not a provider HTTP denial.
 set +e
 code=$(guest curl --silent --proxy "$proxy" --noproxy '' --connect-timeout 5 \
@@ -108,3 +105,4 @@ find "$fixture_dir" -type d -exec chmod 0555 {} +
 # Token only via stdin, never a command-line argument or relay environment.
 [[ -n "${PROBE_TOKEN:-}" ]]
 printf "%s\n" "$PROBE_TOKEN" | guest env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$fixture_dir/api" /tmp/dz-mcp-ci-venv/bin/python "$fixture_dir/api/tests/mcp_egress_authenticated_ci.py"
+printf "%s\\n" "$PROBE_TOKEN" | guest env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$fixture_dir/api" /tmp/dz-mcp-ci-sdk2/bin/python "$fixture_dir/api/tests/mcp_egress_authenticated_ci.py" modern
