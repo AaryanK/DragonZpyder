@@ -7,7 +7,8 @@
 - `api/agent_platform/mcp_managed_catalog.py`: expose reviewed action discovery and route eligible explicit foreground requests to the common action service; retain pending approval for nonroutine actions and require observed receipts.
 - `api/agent_platform/first_party_chat.py`: supply trusted foreground request identity and prompt to routine routing; no delegated or background writes.
 - `api/agent_platform/harness.py`: instruct the model to interpret the returned action state and independently verify effects, without routine extra confirmation.
-- `api/tests/test_mcp_actions.py`: test explicit target policy, risky fallbacks, wrong-request rejection and duplicate-dispatch protection with the PostgreSQL ledger.
+- `api/agent_platform/tool_outcomes.py`: classify trusted routine action receipt states, stop on pending or uncertain outcomes and avoid treating rejected operations as successful.
+- `api/tests/test_mcp_actions.py`: test explicit target policy, risky fallbacks, wrong-request rejection, receipt classification and duplicate-dispatch protection with the PostgreSQL ledger.
 - `api/tests/test_mcp_connections.py`: test automatic discovery of reviewed action, resource and prompt categories plus live revocation.
 - `api/tests/test_first_party_agent_stream.py`: test repository-file destinations do not create downloadable artifact obligations.
 - `api/agent_platform/execution_contract.py`: distinguish repository file changes from explicitly requested downloadable files.
