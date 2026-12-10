@@ -59,3 +59,5 @@ Mocked browser fixtures cover stale MCP refresh retaining selection, expired acc
 Recurring/event task browser fixture covers authenticated owner-record rendering, exact readback before explicit activation/cancellation, CSRF, and distinction between confirmed local cancellation and unconfirmed scheduler deletion. Synthetic responses only; no live Hatchet dispatch. CI pending.
 
 Canonical native voice browser fixture tests session start/end and AudioWorklet setup without WebRTC plus fail-closed readiness. Synthetic API/audio fixtures, not real speech acceptance.
+
+Native approval inbox fixture checks user-initiated inline load, exact trusted receipt filtering and canonical account-wide inbox without automatic mutation. No live external action in tests.
