@@ -870,6 +870,7 @@ These entries reconcile paths added after the documented baseline; Indexed descr
 | [`api/tests/test_openrouter_voice.py`](../../api/tests/test_openrouter_voice.py) | Offline WAV, modality, session authority, capped key and redacted metering contracts. | Reviewed |
 | [`test-workflow-fixtures.mjs`](../../web/frontend/scripts/test-workflow-fixtures.mjs) | Unit checks for workflow fixture generation, receipt order, recovery and incomplete traces. | Reviewed |
 | [`web/frontend/scripts/test-openrouter-voice.mjs`](../../web/frontend/scripts/test-openrouter-voice.mjs) | Offline WAV encoding, silence/pause and short-noise detector checks. | Reviewed |
+| [`live-acceptance.mjs`](../../web/frontend/scripts/live-acceptance.mjs) | Explicit staging-only real Chromium login, owner isolation, computer artifact and voice provider qualification runner; requires operator test accounts and exact release attestation. | Live run pending |
 
 
 ### Admin account analytics

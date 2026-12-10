@@ -249,3 +249,17 @@ def test_native_capability_proxy_methods_preserve_origin_and_route(monkeypatch):
                     assert calls[-1][2] == "https://api.dragonzpyder.xyz"
         finally:
             client.app.state.http = original
+
+def test_staging_status_and_native_proxy_fail_closed_on_public_api(monkeypatch):
+    import main
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", "staging")
+    monkeypatch.setenv("RAILWAY_GIT_COMMIT_SHA", "a" * 40)
+    monkeypatch.setattr(main, "API", "https://api.dragonzpyder.xyz")
+    with TestClient(app, base_url="https://staging.dragonzpyder.xyz") as client:
+        release = client.get("/dz/status").json()["staging_release"]
+        assert release == {"environment": "staging", "commit_sha": "a" * 40, "private_api_route": False}
+        assert client.get("/dz/v2/personal/status").status_code == 503
+        monkeypatch.setattr(main, "API", "http://staging-api.railway.internal:8080")
+        assert client.get("/dz/status").json()["staging_release"]["private_api_route"] is True
+        monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", "production")
+        assert "staging_release" not in client.get("/dz/status").json()

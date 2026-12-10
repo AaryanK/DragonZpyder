@@ -326,3 +326,12 @@ def test_native_browser_endpoint_contract_is_mounted():
     assert not (expected - mounted), sorted(expected - mounted)
     assert ("POST", "/v2/personal/voice/start") not in mounted
     assert ("POST", "/v2/personal/voice/modular/start") not in mounted
+
+def test_native_status_staging_attestation_does_not_change_production_contract(monkeypatch):
+    import asyncio
+    from agent_platform.first_party_chat import status
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", "staging")
+    monkeypatch.setenv("RAILWAY_GIT_COMMIT_SHA", "a" * 40)
+    assert asyncio.run(status())["staging_release"] == {"environment": "staging", "commit_sha": "a" * 40}
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", "production")
+    assert "staging_release" not in asyncio.run(status())

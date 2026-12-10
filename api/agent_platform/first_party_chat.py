@@ -299,7 +299,10 @@ async def status():
     from .openrouter_voice import enabled as openrouter_voice_enabled
     from .media_tools import enabled as media_ready
     from .media_policy import configured_operations
-    return {"native_chat_enabled": enabled,
+    sha = os.getenv("RAILWAY_GIT_COMMIT_SHA", "")
+    staging = ({"staging_release": {"environment": "staging", "commit_sha": sha if len(sha)==40 and all(c in "0123456789abcdef" for c in sha) else None}}
+               if os.getenv("RAILWAY_ENVIRONMENT_NAME")=="staging" else {})
+    return {**staging, "native_chat_enabled": enabled,
             "web_search_enabled": enabled and os.getenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED") == "1",
             "modular_voice_enabled": False,  # Retired transport; compatibility field.
             "openrouter_voice_enabled": enabled and openrouter_voice_enabled(),

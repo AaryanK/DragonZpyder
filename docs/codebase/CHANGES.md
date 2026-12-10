@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-10 — Staging-only real acceptance runner
+
+- `web/main.py`: Report staging-only Web deployment SHA and private upstream readiness; reject native staging proxying to the public/default API.
+- `api/agent_platform/first_party_chat.py`: Include actual staging API deployment SHA in the rollout status; production response contract unchanged.
+- `web/frontend/package.json`: Add opt-in live acceptance command and syntax validation without running paid cases in ordinary CI.
+- `web/frontend/scripts/live-acceptance.mjs`: Real Chromium login, distinct expiring owner identities, isolated file readback, invalid CSRF and cross-owner checks; explicit computer or voice qualification cases, no mutation replay, no secrets or response bodies logged.
+- `web/tests/test_native_first_party_proxy.py`: Verify staging status attestation and rejection of native public upstream routes.
+- `api/tests/test_fastapi_gateway.py`: Verify staging status commit attestation is conditional on staging environment. Actual live qualification pending.
+
 ## 2026-12-10 — Release candidate exact component records
 
 - `web/frontend/src/LuminousShell.jsx`: Contextual execution tab projects only selected transcript evidence and bounded last-read approval information.
