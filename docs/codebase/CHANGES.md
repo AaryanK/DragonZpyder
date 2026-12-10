@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-12-10 — Combined release qualification and browser safety
+
+- Integration candidate combines backend and frontend changes with both parent histories; no production rollout.
+- `web/frontend/src/NativeFileLibrary.jsx`: Shared JSON transport, session-scoped library, synchronous revision lock, explicit uncertain outcome and no silent retry; retain returned listing on read error.
+- `web/frontend/src/NativeGoals.jsx`, `web/frontend/src/PersonalTemplate.jsx`: Canonical task and memory JSON client, session-scoped task controls, focus active workspace, Escape recovery and voice dialog focus containment.
+- `web/frontend/src/design-tokens.css`, `web/frontend/tests/native-routing.spec.js`: Keyboard focus and reduced motion, active workspace/assistant panel regression.
+- `api/tests/test_fastapi_gateway.py`: Assert actual mounted browser capability route methods including hidden MCP routes, and retired voice admission absence. CI/live qualification pending.
+
 ## 2026-12-10 — Artifact workspace domain and linked revisions
 
 - `web/frontend/src/NativeFileLibrary.jsx`: Dedicated artifact library, readback and structured editing domain; show server-reported parent and direct revision relationships, navigate previewable linked files; retain immutable originals.

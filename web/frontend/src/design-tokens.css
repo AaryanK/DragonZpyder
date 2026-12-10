@@ -528,3 +528,8 @@ body:has(.v4-settings-shell){background:radial-gradient(ellipse at 16% 0%,color-
 #app-shell.dz-luminous-v4 .v4-context-execution .dz-execution-row{flex-wrap:wrap}
 #app-shell.dz-luminous-v4 .v4-context-execution a,#app-shell.dz-luminous-v4 .v4-context-file-list a{color:var(--v4-accent);overflow-wrap:anywhere}
 #app-shell.dz-luminous-v4 .v4-context button:focus-visible{outline:2px solid var(--v4-accent);outline-offset:2px}
+
+/* Keyboard-visible focus across native surfaces; preserve user reduced-motion preference. */
+#app-shell.dz-luminous-v4 :is(button,a,input,select,textarea,summary,[tabindex]):focus-visible{outline:2px solid var(--v4-accent);outline-offset:3px}
+#app-shell.dz-luminous-v4 .v4-secondary-page:focus{outline:none}
+@media(prefers-reduced-motion:reduce){#app-shell.dz-luminous-v4 *,#app-shell.dz-luminous-v4 *::before,#app-shell.dz-luminous-v4 *::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}

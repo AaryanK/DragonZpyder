@@ -635,3 +635,7 @@ Native browser voice uses canonical session admission, AudioWorklet capture, tur
 
 Native chat transport and React presentation now consume the same framework-independent `transcript-store.js` rather than importing presentation from the controller. The existing receipt validation, retained-view and public progress bounds remain authoritative. The native Approvals page and inline receipt review use the same MCP exact-action component; trusted receipt IDs filter the inline view, but owner authentication and digest validation remain server-side. No provider read until explicit inline load, no automatic action or retry. The contextual execution tab consumes only selected transcript evidence; no new inference or speculative progress. CI/live acceptance pending.
 
+
+## Combined V4 release candidate
+
+Backend architecture retirement and frontend capability stack are integrated on a non-production candidate. Native task, memory and artifact JSON requests reuse the shared transport; binary/streaming endpoints retain purpose-specific adapters. Artifact revision errors with uncertain outcome block repeat saves within the open editor. Browser keyboard navigation focuses the active workspace, restores focus on Escape and respects reduced motion. Mounted route regression covers native chat, workflows, triggers, files, approvals, memory, projects, computer ledger and voice. This verifies route registration, not live identity, data or provider execution.

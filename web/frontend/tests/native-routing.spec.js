@@ -1563,3 +1563,24 @@ test("Native approvals inbox and originating receipt share the exact-action revi
   await expect(inbox.getByText(/other argument/)).toBeVisible();
   expect(posts).toBe(0);
 });
+
+test("V4 keyboard navigation focuses the active workspace and Escape restores chat",async({page})=>{
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Keyboard fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/files",r=>r.fulfill({json:{files:[],next_offset:null}}));
+  await page.goto("/app");
+  await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Files",exact:true}).click();
+  await expect(page.getByRole("region",{name:"Product workspace"})).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("region",{name:"Product workspace"})).toHaveCount(0);
+  await expect(page.locator("#message-input")).toBeFocused();
+  await page.getByRole("button",{name:"Toggle assistant panel"}).click();
+  await expect(page.getByRole("complementary",{name:"Assistant panel"})).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("complementary",{name:"Assistant panel"})).toHaveCount(0);
+  await expect(page.getByRole("button",{name:"Toggle assistant panel"})).toBeFocused();
+});

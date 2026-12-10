@@ -281,3 +281,48 @@ def test_retired_decision_endpoint_cannot_dispatch_even_with_old_flag(monkeypatc
         assert client.post(route, json={}).status_code == 403
         assert client.post(route, headers={"Authorization": "Bearer " + token},
                            json={}).status_code == 410
+
+def test_native_browser_endpoint_contract_is_mounted():
+    """Check actual mounted method/path pairs, including schema-hidden MCP routes."""
+    from fastapi.routing import APIRoute
+    mounted = {(method, route.path) for route in app.routes
+               if isinstance(route, APIRoute) for method in route.methods}
+    groups = {
+        "/v2/personal": [
+            ("GET", "/session"), ("GET", "/status"), ("GET", "/conversations"),
+            ("GET", "/conversations/{conversation_id}/messages"),
+            ("GET", "/conversations/{conversation_id}/workflow-results"),
+            ("GET", "/archive/conversations"), ("GET", "/archive/conversations/{conversation_id}/messages"),
+            ("POST", "/chat"), ("POST", "/chat/stream"), ("GET", "/requests/{request_id}"),
+            ("POST", "/requests/{request_id}/cancel"), ("GET", "/computer/allocations"),
+            ("GET", "/memory"), ("POST", "/memory"), ("DELETE", "/memory/{memory_id}"),
+            ("GET", "/appearance"), ("PATCH", "/appearance"),
+            ("GET", "/projects"), ("POST", "/projects"), ("PATCH", "/projects/{project_id}"),
+            ("DELETE", "/projects/{project_id}"), ("PUT", "/projects/{project_id}/conversations/{conversation_id}"),
+            ("DELETE", "/projects/{project_id}/conversations/{conversation_id}"),
+            ("GET", "/goals"), ("GET", "/goals/{goal_id}"), ("POST", "/goals/{goal_id}/cancel"),
+            ("GET", "/workflows"), ("GET", "/workflows/{goal_id}"), ("POST", "/workflows/{goal_id}/cancel"),
+            ("POST", "/workflows/{goal_id}/resume"), ("GET", "/workflows/{goal_id}/connector-grant"),
+            ("POST", "/workflows/{goal_id}/connector-grant"), ("DELETE", "/workflows/{goal_id}/connector-grant"),
+            ("GET", "/crons"), ("GET", "/crons/{cron_id}"), ("POST", "/crons/{cron_id}/cancel"),
+            ("GET", "/event-subscriptions"), ("GET", "/event-subscriptions/{subscription_id}"),
+            ("POST", "/event-subscriptions/{subscription_id}/confirm"),
+            ("POST", "/event-subscriptions/{subscription_id}/cancel"),
+            ("GET", "/files"), ("POST", "/files"), ("GET", "/files/{file_id}"),
+            ("GET", "/files/{file_id}/editor"), ("POST", "/files/{file_id}/revisions"),
+            ("POST", "/voice/sessions"), ("POST", "/voice/sessions/{session_id}/turn"),
+            ("GET", "/voice/sessions/{session_id}/turn/{event_id}"),
+            ("POST", "/voice/sessions/{session_id}/speech/{event_id}/{index}"),
+            ("POST", "/voice/sessions/{session_id}/end"),
+        ],
+        "/internal/mcp": [
+            ("GET", "/providers"), ("GET", "/connections"),
+            ("POST", "/connections/{provider_id}/start"), ("DELETE", "/connections/{alias}"),
+            ("GET", "/actions"), ("POST", "/actions/{action_id}/approve"),
+            ("POST", "/actions/{action_id}/cancel"),
+        ],
+    }
+    expected = {(method, prefix + path) for prefix, routes in groups.items() for method, path in routes}
+    assert not (expected - mounted), sorted(expected - mounted)
+    assert ("POST", "/v2/personal/voice/start") not in mounted
+    assert ("POST", "/v2/personal/voice/modular/start") not in mounted

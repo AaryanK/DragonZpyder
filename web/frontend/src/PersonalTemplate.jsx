@@ -133,19 +133,7 @@ function PersonalMemoryPanel({compact=false,embedded=false,onClose}={}) {
   const visibleItems=embedded?items.filter(item=>(memoryFilter==="all"||(memoryFilter==="recall"?item.recall_in_chat===true:item.recall_in_chat!==true))&&String(item.content||"").toLowerCase().includes(memoryQuery.trim().toLowerCase())):items;
   const dialogRef=React.useRef(null), pendingId=React.useRef(null);
   useModalFocus(dialogRef,open&&!embedded);
-  const request=async(path,method="GET",body)=>{
-    const headers={Accept:"application/json"};
-    if(method!=="GET"){
-      const part=document.cookie.split(";").map(v=>v.trim()).find(v=>v.startsWith("__Host-dz_csrf="));
-      if(!part)throw new Error("Sign in again to manage memories.");
-      headers["X-DZ-CSRF"]=decodeURIComponent(part.slice("__Host-dz_csrf=".length));
-      headers["Content-Type"]="application/json";
-    }
-    const res=await fetch("/dz/v2/personal/memory"+path,{method,credentials:"same-origin",cache:"no-store",redirect:"error",headers,...(body?{body:JSON.stringify(body)}:{})});
-    const value=await res.json().catch(()=>({}));
-    if(!res.ok)throw new Error(typeof value.detail==="string"?value.detail:"Memory request failed ("+res.status+").");
-    return value;
-  };
+  const request=(path,method="GET",body)=>requestJson("/dz/v2/personal/memory"+path,{method,body});
   const load=async()=>{setBusy(true);setError("");try{const value=await request("");if(!Array.isArray(value.memories))throw Error("Memory list unavailable.");setItems(value.memories);setLoaded(true);}catch(e){setError(e.message);}finally{setBusy(false);}};
   const save=async()=>{if(!draft.trim()||busy)return;setBusy(true);setError("");try{
     pendingId.current ||= crypto.randomUUID();
@@ -184,11 +172,16 @@ export function PersonalTemplate() {
   const [v4,setV4]=React.useState(false);
   const [contextOpen,setContextOpen]=React.useState(false);
   const [surface,setSurface]=React.useState("chat");
+  const secondaryRef=React.useRef(null),voiceDialogRef=React.useRef(null);
+  const [voiceDialogOpen,setVoiceDialogOpen]=React.useState(false);
+  useModalFocus(voiceDialogRef,voiceDialogOpen);
+  React.useEffect(()=>{const opened=()=>setVoiceDialogOpen(true),closed=()=>setVoiceDialogOpen(false);window.addEventListener("dragonzpyder:voice-open",opened);window.addEventListener("dragonzpyder:voice-closed",closed);return()=>{window.removeEventListener("dragonzpyder:voice-open",opened);window.removeEventListener("dragonzpyder:voice-closed",closed);};},[]);
+  React.useEffect(()=>{if(v4&&surface!=="chat")secondaryRef.current?.focus();},[v4,surface]);
   const showChat=()=>{setSurface("chat");setContextOpen(false);patchWorkspace({sidebarOpen:false});requestAnimationFrame(()=>document.getElementById("message-input")?.focus());};
-  React.useEffect(()=>{setSurface("chat");setContextOpen(false);},[state.profile?.id,state.firstParty,Boolean(state.session)]);
+  React.useEffect(()=>{setSurface("chat");setContextOpen(false);},[state.profile?.id,state.firstParty,state.session]);
   const appearance=useProductAppearance(v4&&state.firstParty?state.session:null);
   React.useEffect(()=>{if(v4&&state.firstParty&&state.session&&new URLSearchParams(location.search).get("panel")==="memory")setSurface("memory");},[v4,state.firstParty,Boolean(state.session)]);
-  React.useEffect(()=>{if(!v4||surface==="chat")return;const escape=e=>{if(e.key==="Escape"&&!document.querySelector("[aria-modal=true]:not([hidden])")&&!e.defaultPrevented){setSurface("chat");setContextOpen(false);}};window.addEventListener("keydown",escape);return()=>window.removeEventListener("keydown",escape);},[v4,surface]);
+  React.useEffect(()=>{if(!v4)return;const escape=e=>{if(e.key!=="Escape"||e.defaultPrevented||Array.from(document.querySelectorAll("[aria-modal=true]")).some(el=>el.getClientRects().length>0))return;if(contextOpen){setContextOpen(false);requestAnimationFrame(()=>document.querySelector(".v4-panel-toggle")?.focus());}else if(surface!=="chat")showChat();};window.addEventListener("keydown",escape);return()=>window.removeEventListener("keydown",escape);},[v4,surface,contextOpen]);
   React.useEffect(()=>{if(appearance.receipt)setTheme(appearance.effectiveTheme);},[appearance.receipt,appearance.effectiveTheme]);
   React.useEffect(()=>{setV4(new URLSearchParams(window.location.search).get("ui")!=="v3");},[]);
   const openCenter=page=>{patchWorkspace({sidebarOpen:false});if(v4&&state.firstParty&&state.session){setContextOpen(false);setSurface(page);return;}window.dispatchEvent(new CustomEvent("dragonzpyder:center-open",{detail:{page}}));};
@@ -319,15 +312,15 @@ export function PersonalTemplate() {
         <div className="composer-note" id="composer-note">DragonZpyder can make mistakes. Important actions need your review. Use Ctrl/⌘+Shift+C for the camera.</div>
       </footer>
     </section>
-    {v4&&surface!=="chat"&&<section className="v4-secondary-page" aria-label="Product workspace">
+    {v4&&surface!=="chat"&&<section ref={secondaryRef} className="v4-secondary-page" role="region" aria-label="Product workspace" tabIndex={-1}>
       {surface==="computer"?<V4ComputerSurface state={state} onClose={showChat} openFiles={()=>openCenter("library")}/>:surface==="approvals"?<ApprovalDrawer embedded onClose={showChat}/>:state.firstParty&&state.session&&surface==="memory"?<PersonalMemoryPanel key={state.profile?.id||"memory"} embedded onClose={showChat}/>:state.firstParty&&state.session&&surface==="customize"?<section className="v4-product-body"><header className="v4-page-heading"><div><h2>Customize</h2><p>Make DragonZpyder your own. Changes are saved to your account.</p></div><button type="button" onClick={showChat}>Back to chat</button></header><AppearanceEditor ownerId="authenticated" account={appearance}/></section>:state.firstParty&&state.session&&surface==="projects"?<V4Projects state={state} onClose={showChat}/>:state.firstParty&&state.session?<NativeMcpCenter key={surface} embedded page={surface} onClose={showChat}/>:<div className="v4-page-heading"><h2>Sign in to use this workspace</h2><button type="button" onClick={showChat}>Return to chat</button></div>}
     </section>}
-    {v4&&surface==="chat"&&contextOpen&&<LuminousContextPanel runtime={state.runtime.text} computerAvailable={Boolean(state.firstParty&&state.session&&state.nativeCapabilities.computer_enabled===true)} authenticated={Boolean(state.firstParty&&state.session)} chatTitle={chatTitle} draftFiles={state.agentFiles.length} activeRuns={state.activeRunCount} approvalCount={approvalCount} execution={<ConversationExecutionPanel/>} onNavigate={navigateV4} onClose={()=>setContextOpen(false)} onFocusChat={()=>{setContextOpen(false);document.getElementById("message-input")?.focus();}}/>}
+    {v4&&surface==="chat"&&contextOpen&&<LuminousContextPanel runtime={state.runtime.text} computerAvailable={Boolean(state.firstParty&&state.session&&state.nativeCapabilities.computer_enabled===true)} authenticated={Boolean(state.firstParty&&state.session)} chatTitle={chatTitle} draftFiles={state.agentFiles.length} activeRuns={state.activeRunCount} approvalCount={approvalCount} execution={<ConversationExecutionPanel/>} onNavigate={navigateV4} onClose={()=>{setContextOpen(false);requestAnimationFrame(()=>document.querySelector(".v4-panel-toggle")?.focus());}} onFocusChat={()=>{setContextOpen(false);document.getElementById("message-input")?.focus();}}/>}
   </LuminousShell>
   <CommandPalette />
   <WorkspaceCenter />
   <ModeSwitchConfirm />
-  <section className="companion-panel dz-voice-orb-panel" id="companion-panel" role="dialog" aria-modal="true" aria-label="Live companion" hidden>
+  <section ref={voiceDialogRef} className="companion-panel dz-voice-orb-panel" id="companion-panel" role="dialog" aria-modal="true" aria-label="Live companion" hidden>
     <VoiceOrb />
   </section>
   <div className="modal-backdrop" id="auth-modal" hidden={!state.authError}><section className="modal auth-card dz-session-error" role="dialog" aria-modal="true" aria-labelledby="auth-title"><img className="dz-session-mark" src="/brand-icon.png" alt="DragonZpyder"/><h2 id="auth-title">Unable to connect</h2><p className="form-error" id="login-error" role="alert" hidden={!state.authError}>{state.authError}</p><button type="button" id="retry-session" className="primary-btn" onClick={()=>window.location.reload()}>Try again</button><a id="dragonzpyder-central-signin-modal" href="/login">Go to sign in</a></section></div>
