@@ -1,5 +1,20 @@
 # Codebase change records
 
+## 2026-12-10 — Risk-routed foreground MCP actions
+
+- `api/agent_platform/mcp_connections.py`: declare separately reviewed routine action candidates in provider manifests; only GitHub's supported file, branch, PR and issue-create argument contracts initially qualify.
+- `api/agent_platform/mcp_actions.py`: validate current-user exact target and routine action policy, bind to authenticated request identity, and reuse the existing immutable one-shot ledger and dispatch fence. Unknown, bulk, destructive, sensitive-path or ambiguous operations remain confirmation-gated. Recheck live owner, OAuth, automatic consent, provider policy and schema before actual dispatch. Never automatically retry uncertain effects.
+- `api/agent_platform/mcp_managed_catalog.py`: expose reviewed action discovery and route eligible explicit foreground requests to the common action service; retain pending approval for nonroutine actions and require observed receipts.
+- `api/agent_platform/first_party_chat.py`: supply trusted foreground request identity and prompt to routine routing; no delegated or background writes.
+- `api/agent_platform/harness.py`: instruct the model to interpret the returned action state and independently verify effects, without routine extra confirmation.
+- `api/tests/test_mcp_actions.py`: test explicit target policy, risky fallbacks, wrong-request rejection and duplicate-dispatch protection with the PostgreSQL ledger.
+- `api/tests/test_mcp_connections.py`: test automatic discovery of reviewed action, resource and prompt categories plus live revocation.
+- `api/tests/test_first_party_agent_stream.py`: test repository-file destinations do not create downloadable artifact obligations.
+- `api/agent_platform/execution_contract.py`: distinguish repository file changes from explicitly requested downloadable files.
+
+This is a provider-neutral policy extension with first GitHub argument contracts, not a blanket authorization of unknown tools. Production feature flag values remain unverified; no live user write has yet been qualified.
+
+
 ## 2026-12-10 — Discover all reviewed foreground MCP capability categories
 
 - `api/agent_platform/mcp_managed_catalog.py`: expose reviewed reads, inert action preparation, exact resources and prompts without manual account selection for unique opted-in accounts. Directory returns access requirements and runtime-unavailable state; no model-callable approval or write execution.
