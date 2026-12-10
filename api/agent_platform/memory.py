@@ -93,10 +93,27 @@ class PersonalMemory:
             raise ValueError("Invalid memory text")
         return self._memory.add(text, user_id=self._principal(user_id))
 
-    def search(self, *, user_id: str, query: str):
+    def search(self, *, user_id: str, query: str, telemetry=None):
         if not query or len(query) > 4000:
             raise ValueError("Invalid memory query")
-        return self._memory.search(query, filters={"user_id": self._principal(user_id)})
+        from time import monotonic
+        started=monotonic()
+        count=None
+        outcome="unknown"
+        try:
+            result=self._memory.search(query, filters={"user_id": self._principal(user_id)})
+            rows=result.get("results") if isinstance(result,dict) else result
+            if isinstance(rows,list):
+                count=len(rows)
+            outcome="returned"
+            return result
+        except Exception:
+            outcome="failed"
+            raise
+        finally:
+            if telemetry is not None:
+                telemetry.record_boundary("semantic_memory_retrieval",outcome,
+                    duration_ms=(monotonic()-started)*1000,result_count=count)
 
     def delete_user(self, *, user_id: str):
         return self._memory.delete_all(user_id=self._principal(user_id))
