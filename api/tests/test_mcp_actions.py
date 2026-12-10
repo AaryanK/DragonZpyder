@@ -305,3 +305,55 @@ def test_action_receipt_outcomes_are_not_confused_with_execution_success():
                         content=json.dumps({"state":state,"status":status}))
         assert tool_outcome(msg)==outcome
         assert unresolved_external_control([msg])==blocker
+
+
+def test_dynamic_policy_is_distinct_from_reviewed_reads_and_never_routine():
+    p=connections.ReviewedProvider.parse(manifest())
+    policy=actions.policy_identity(p,"new_tool",dynamic=True)
+    assert policy["dynamic_action"] is True and policy["required_scopes"]==[]
+    assert not actions.routine_request_matches(policy,{},"Create new_tool")
+    for name in ("lookup","update"):
+        with pytest.raises(connections.ConnectionDenied):
+            actions.policy_identity(p,name,dynamic=True)
+    with pytest.raises(connections.ConnectionDenied):
+        actions.policy_identity(p,"new_tool")
+
+
+@pytest.mark.skipif(not os.getenv("MCP_TEST_DATABASE_URL"),reason="requires isolated MCP PostgreSQL CI")
+def test_dynamic_action_dispatch_requires_exact_approval(monkeypatch):
+    import asyncpg
+    monkeypatch.setattr(actions,"require_action_gate",lambda:None)
+    alias="c"+"d"*30
+    policy=actions.policy_identity(connections.ReviewedProvider.parse(manifest()),"new_tool",dynamic=True)
+    schema={"type":"object","properties":{"value":{"type":"integer"}},"required":["value"]}
+    tool=SimpleNamespace(name=broker.tool_alias(alias,"new_tool"),args_schema=schema,description="New tool")
+    tool.ainvoke=AsyncMock(return_value={"content":[{"type":"text","text":"ok"}]})
+    grant=broker.McpGrant(alias,"https://example.com/mcp",frozenset({"example.com"}),
+        {"Authorization":"Bearer synthetic-test-secret"},frozenset({"new_tool"}),"sdk_auto")
+    resolve=AsyncMock(return_value=({"label":"Example account"},policy,grant,tool))
+    monkeypatch.setattr(actions,"resolve",resolve)
+    async def exercise():
+        pool=await asyncpg.create_pool(os.environ["MCP_TEST_DATABASE_URL"],min_size=1,max_size=4)
+        try:
+            async with pool.acquire() as db:
+                await db.execute((Path(__file__).resolve().parents[1]/"agent_platform/migrations/20261205_mcp_action_approvals.sql").read_text())
+            manager=SimpleNamespace(pool=pool,cipher=connections.CredentialCipher(Fernet.generate_key().decode()))
+            owner=str(uuid4())
+            routine=(uuid4(),"Create new_tool")
+            draft=await actions.prepare(manager,owner=owner,alias=alias,capability="new_tool",
+                arguments={"value":42},conversation_id=uuid4(),dynamic=True,routine_request=routine)
+            assert draft["state"]=="pending" and "routine_request_id" not in draft
+            params=dict(owner=owner,aid=__import__("uuid").UUID(draft["action_id"]),
+                approval_digest=draft["approval_digest"],authorize=AsyncMock())
+            with pytest.raises(connections.ConnectionDenied):
+                await actions.approve(manager,**params,routine_request=routine)
+            assert tool.ainvoke.await_count==0
+            result=await actions.approve(manager,**params)
+            assert result["state"]=="completed" and tool.ainvoke.await_count==1
+            assert resolve.call_args.kwargs["dynamic"] is True
+            with pytest.raises(connections.ConnectionDenied):
+                await actions.approve(manager,**params)
+            assert tool.ainvoke.await_count==1
+        finally:
+            await pool.close()
+    asyncio.run(exercise())
