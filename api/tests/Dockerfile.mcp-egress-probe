@@ -1,0 +1,12 @@
+# One-shot staging probe only; no API, credentials, or public listener.
+FROM python:3.12-slim-bookworm
+RUN apt-get update && apt-get install -y --no-install-recommends bubblewrap ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && chmod u-s,g-s /usr/bin/bwrap \
+    && groupadd -g 10001 mcpprobe \
+    && useradd -u 10001 -g 10001 -M -s /usr/sbin/nologin mcpprobe
+WORKDIR /opt/dz-mcp-probe
+COPY --chown=0:0 --chmod=0444 api/tests/mcp_egress_ci_fixture.py api/tests/mcp_egress_railway_probe.py ./
+ENV PYTHONDONTWRITEBYTECODE=1
+USER 0:0
+CMD ["python3", "-u", "/opt/dz-mcp-probe/mcp_egress_railway_probe.py"]
