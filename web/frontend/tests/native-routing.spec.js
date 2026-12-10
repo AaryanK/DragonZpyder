@@ -1584,3 +1584,37 @@ test("V4 keyboard navigation focuses the active workspace and Escape restores ch
   await expect(page.getByRole("complementary",{name:"Assistant panel"})).toHaveCount(0);
   await expect(page.getByRole("button",{name:"Toggle assistant panel"})).toBeFocused();
 });
+
+test("Unconfirmed revision does not resubmit and can be reconciled from library metadata",async({page})=>{
+  const id="00000000-0000-4000-8000-000000000161",revision="00000000-0000-4000-8000-000000000162";
+  const files=[{id,filename:"report.docx",direction:"generated",size:1234,editable_source:true}];
+  let posts=0;
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"revision-fixture",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{artifacts_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Revision fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/files",r=>r.fulfill({json:{files,next_offset:null}}));
+  await page.route("**/dz/v2/personal/files/"+id+"/editor",r=>r.fulfill({json:{kind:"docx",specification:{title:"Original",paragraphs:["Original paragraph"]}}}));
+  await page.route("**/dz/v2/personal/files/"+id+"/revisions",r=>{
+    posts++;const body=r.request().postDataJSON();
+    files.push({id:revision,filename:body.filename,direction:"upload",size:1300,parent_artifact_id:id,editable_source:true});
+    return r.fulfill({status:503,json:{detail:"Copy may exist; linkage not confirmed."}});
+  });
+  await page.goto("/app");
+  await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Files",exact:true}).click();
+  const library=page.getByRole("region",{name:"DragonZpyder file library"});
+  await library.getByRole("button",{name:"Preview",exact:true}).click();
+  await library.getByRole("button",{name:"Edit document",exact:true}).click();
+  await library.getByRole("button",{name:"Save edited document",exact:true}).click();
+  const outcome=library.getByRole("region",{name:"Unconfirmed revision"});
+  await expect(outcome).toBeVisible();
+  await expect(library.getByRole("button",{name:"Save edited document",exact:true})).toBeDisabled();
+  await outcome.getByRole("button",{name:"Check library records"}).click();
+  await expect(outcome.getByText(/Matching linked file returned/)).toBeVisible();
+  await outcome.getByRole("button",{name:"Close this edit without retrying"}).click();
+  await expect(outcome).toHaveCount(0);
+  expect(posts).toBe(1);
+});

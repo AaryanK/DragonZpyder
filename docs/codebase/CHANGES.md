@@ -1,5 +1,16 @@
 # Codebase change records
 
+## 2026-12-10 — Release candidate exact component records
+
+- `web/frontend/src/LuminousShell.jsx`: Contextual execution tab projects only selected transcript evidence and bounded last-read approval information.
+- `web/frontend/src/McpActionReview.jsx`: Reuse exact provider action review in native inbox and trusted receipt UI; scope snapshot to browser session and invalidate on mutation.
+- `web/mesh.js`: Import independent transcript store directly rather than importing the React presentation module.
+- `web/frontend/src/NativeGoals.jsx`: Route task and connector grant JSON requests through shared authenticated transport and fence controls by originating session.
+- `web/frontend/src/PersonalTemplate.jsx`: Route memory requests through shared transport and restore keyboard focus when navigating the active native workspace.
+- `web/frontend/src/design-tokens.css`: Add keyboard-visible focus and respect reduced-motion preference in native workspace surfaces.
+- `web/frontend/tests/native-routing.spec.js`: Exercise revision ambiguity without automatic replay and active workspace Escape/focus behavior.
+- `web/tests/test_native_first_party_proxy.py`: Verify browser capability route forwarding and reject cross-origin mutation without contacting upstream.
+
 ## 2026-12-10 — Combined release qualification and browser safety
 
 - Integration candidate combines backend and frontend changes with both parent histories; no production rollout.
