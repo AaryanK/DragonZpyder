@@ -416,12 +416,12 @@ class AgentRuntime:
             raise ValueError("Prompt must be 1–12000 characters")
         key = thread_key(service_id, thread_id)
         from .adaptive_routing import routed_model
-        model,route,route_middleware=routed_model(prompt,model_factory=model_client,
-            has_tools=False,parent_job_id=parent_job_id,durable=parent_job_id is not None)
         from .delegation_trace import DelegationTrace
         delegation_trace = DelegationTrace()
         from .run_telemetry import RunTelemetry
         run_telemetry = RunTelemetry()
+        model,route,route_middleware=routed_model(prompt,model_factory=model_client,
+            has_tools=False,parent_job_id=parent_job_id,durable=parent_job_id is not None,telemetry=run_telemetry)
         run_telemetry.record_route(route)
 
         def emit_execution(status, reason=None):
