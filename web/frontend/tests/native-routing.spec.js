@@ -216,37 +216,45 @@ test("verified avatar uses only the owner-scoped image route and falls back when
   await expect(page.locator("#profile-avatar")).toBeHidden();
 });
 
-test("native realtime voice preserves orb and uses owner-scoped start and hangup",async({page})=>{
-  const starts=[],ends=[],legacy=[];
+test("canonical native voice uses owner-scoped session start and hangup without WebRTC",async({page})=>{
+  const starts=[],ends=[],retired=[];
   await page.context().addCookies([{name:"__Host-dz_csrf",value:"native-voice-csrf",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
   await page.addInitScript(()=>{
-    window.__voiceNative={closed:0,stopped:0};
+    window.__voiceNative={closed:0,stopped:0,worklets:0};
     const track={enabled:true,stop(){window.__voiceNative.stopped++}};
     Object.defineProperty(navigator,"mediaDevices",{configurable:true,value:{getUserMedia:async()=>({getTracks:()=>[track],getAudioTracks:()=>[track]})}});
-    class Peer {
-      addTrack(){}
-      createDataChannel(){return {readyState:"open",close(){},send(){}}}
-      async createOffer(){return {type:"offer",sdp:"v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n"}}
-      async setLocalDescription(o){this.localDescription=o}
-      async setRemoteDescription(a){window.__voiceNative.answer=a.sdp}
-      close(){window.__voiceNative.closed++}
+    Object.defineProperty(window,"RTCPeerConnection",{configurable:true,value:undefined});
+    const link=()=>({connect(){},disconnect(){}});
+    class Context{
+      constructor(){this.sampleRate=16000;this.destination={};this.state="running";this.audioWorklet={addModule:async()=>{}};}
+      async resume(){}
+      async close(){window.__voiceNative.closed++;this.state="closed";}
+      createMediaStreamSource(){return link();}
+      createMediaStreamDestination(){return {...link(),stream:{}};}
+      createGain(){return {...link(),gain:{value:1}};}
+      createAnalyser(){return {...link(),fftSize:2048,frequencyBinCount:1024,getByteTimeDomainData(a){a.fill(128)},getByteFrequencyData(a){a.fill(0)},getFloatTimeDomainData(a){a.fill(0)}};}
     }
-    Object.defineProperty(window,"RTCPeerConnection",{configurable:true,value:Peer});
+    class Worklet{constructor(){window.__voiceNative.worklets++;this.port={};}connect(){}disconnect(){}}
+    Object.defineProperty(window,"AudioContext",{configurable:true,value:Context});
+    Object.defineProperty(window,"AudioWorkletNode",{configurable:true,value:Worklet});
   });
-  await page.route("**/api/**",r=>{legacy.push(r.request().url());return r.fulfill({status:410})});
-  await page.route("**/companion/realtime",r=>{legacy.push(r.request().url());return r.fulfill({status:410})});
+  for(const route of ["**/api/**","**/companion/realtime","**/dz/v2/personal/voice/start","**/dz/v2/personal/voice/modular/**"]){
+    await page.route(route,r=>{retired.push(r.request().url());return r.fulfill({status:410});});
+  }
   await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{openrouter_voice_enabled:true}}));
   await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true,voice_enabled:true}}));
   await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Test User"}}));
   await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
   await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
-  await page.route("**/dz/v2/personal/voice/start",r=>{
+  await page.route("**/dz/v2/personal/voice/sessions",r=>{
     expect(r.request().headers()["x-dz-csrf"]).toBe("native-voice-csrf");
     expect(r.request().headers()["x-csrf-token"]).toBeUndefined();
     const body=r.request().postDataJSON();starts.push(body);
-    return r.fulfill({json:{session_id:body.session_id,sdp:body.sdp,duration_seconds:60,expires_at:new Date(Date.now()+60000).toISOString()}});
+    expect(body).not.toHaveProperty("sdp");
+    return r.fulfill({json:{session_id:body.session_id,transport:"openrouter",contract_version:1,duration_seconds:60,expires_at:new Date(Date.now()+60000).toISOString()}});
   });
-  await page.route("**/dz/v2/personal/voice/*/end",r=>{
+  await page.route("**/dz/v2/personal/voice/sessions/*/end",r=>{
     const id=new URL(r.request().url()).pathname.split("/").at(-2);ends.push(id);
     expect(r.request().headers()["x-dz-csrf"]).toBe("native-voice-csrf");
     return r.fulfill({json:{session_id:id,state:"closed"}});
@@ -263,7 +271,25 @@ test("native realtime voice preserves orb and uses owner-scoped start and hangup
   await expect.poll(()=>ends.length).toBe(1);
   expect(starts.length).toBe(1);expect(ends[0]).toBe(starts[0].session_id);
   expect(await page.evaluate(()=>window.__voiceNative.stopped)).toBe(1);
-  expect(legacy).toEqual([]);
+  expect(await page.evaluate(()=>window.__voiceNative.worklets)).toBe(1);
+  expect(retired).toEqual([]);
+});
+
+test("native voice never falls back to retired transports when canonical readiness is false",async({page})=>{
+  const calls=[];
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{openrouter_voice_enabled:false,modular_voice_enabled:true,voice_agent_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true,voice_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Voice fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/voice/**",r=>{calls.push(r.request().url());return r.fulfill({status:410});});
+  await page.route("**/companion/realtime",r=>{calls.push(r.request().url());return r.fulfill({status:410});});
+  await page.goto("/app");
+  await expect.poll(()=>page.evaluate(()=>window.dragonzpyderVoiceContext?.().native)).toBe(true);
+  await expect(page.locator("#companion-open")).toBeHidden();
+  await page.keyboard.press("Control+Space");
+  expect(calls).toEqual([]);
 });
 
 test("signed-out native chat goes directly to compact sign-in",async({page})=>{
