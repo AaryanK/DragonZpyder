@@ -1,5 +1,18 @@
 # Codebase change records
 
+## 2026-12-09 — Consolidate capability schema policy into the existing hub
+
+- `api/agent_platform/capability_hub.py`: Own canonical model-led family catalog and schema exposure; retain existing provider binding and gateway ceiling.
+- `api/agent_platform/harness.py`: Delegate to the existing hub rather than owning a separate selector implementation; preserve compatibility import and surface gates.
+- `api/tests/test_capability_hub.py`: Verify shared selector identity and distinction between catalog size and provider ceiling.
+- `api/tests/test_harness_v2.py`: Exercise canonical module directly; retain upstream guard and ceiling tests.
+- `api/agent_platform/CODE_MAP.md`: Update capability ownership.
+- `docs/codebase/FILE_INDEX.md`: Update capability hub responsibility.
+- `docs/codebase/IMPLEMENTATION.md`: Document reconciliation with #246, remaining provider work and unchanged authority.
+
+No provider, permission, feature flag, data or deployment change. CI pending.
+
+
 ## 2026-12-09 — Port canonical browser auth extraction from #300
 
 - `api/auth/README.md`: Canonical request authentication guide and boundary.
