@@ -374,6 +374,9 @@ def test_multi_provider_catalog_reauth_redacts_and_scheduled_policy(manager, mon
         events=telemetry.snapshot(status="completed")["boundary_events"]
         assert [(e["stage"],e["outcome"]) for e in events]==[("mcp_describe","returned"),("mcp_invoke","returned"),("mcp_describe","returned"),("mcp_invoke","returned"),("mcp_describe","denied")]
         assert one not in str(events) and two not in str(events) and "physics" not in str(events)
+        keys=[e["connection_key"] for e in events]
+        assert keys[0]==keys[1]==keys[4] and keys[2]==keys[3] and keys[0]!=keys[2]
+        assert all(isinstance(k,str) and len(k)==64 for k in keys)
         with pytest.raises(m.ConnectionDenied):
             await managed_catalog_tools(manager=service, owner="other",
                                         selected_account_ids=[one], scheduled=True)
