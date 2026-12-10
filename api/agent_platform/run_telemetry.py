@@ -34,7 +34,7 @@ def tool_family(name):
         return "other"
     if name in _NATIVE or name in {"select_capabilities","memory_search","discover_workflow_tools","discover_mcp_actions","describe_mcp_action","prepare_mcp_action","discover_events"}:
         return name
-    if name in {"search_tools","describe_tool","invoke_tool","operly_search","operly_execute"}:
+    if name in {"search_apps","search_tools","describe_tool","invoke_tool","operly_search","operly_execute"}:
         return name
     if name in {"create_text_artifact","create_document_artifact","create_spreadsheet_artifact","inspect_attachment"}:
         return "artifact_capability"

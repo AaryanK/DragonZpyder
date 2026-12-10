@@ -88,6 +88,8 @@ class FakeConn:
                 record.update(status="expired", encrypted_tokens=None)
             elif "status='revoked'" in query:
                 record.update(status="revoked", encrypted_tokens=None)
+            elif len(args)==3:
+                record.update(encrypted_tokens=args[2])
             else:
                 record.update(encrypted_tokens=args[2], access_expires_at=args[3],
                               granted_scopes=args[4])
@@ -783,3 +785,128 @@ def test_github_app_empty_scope_token_and_owner_bound_grant(manager, monkeypatch
             await service._grant(owner="owner-one", alias=alias, capability="issue_write",
                                  authorized=True, action=True)
     asyncio.run(exercise())
+
+
+def test_isolated_schema_cache_reauthorizes_and_avoids_duplicate_discovery(monkeypatch):
+    from collections import OrderedDict
+    from agent_platform import mcp_managed_catalog as managed
+    from agent_platform import mcp_network_boundary as boundary
+    from agent_platform.mcp_broker import CatalogGrant, McpGrant, tool_alias
+    alias = "c" + "a"*30
+    schema = {"type": "object", "properties": {"q": {"type": "string"}}, "required": ["q"]}
+    token = "synthetic-test-token"
+    calls = []
+    class Manager:
+        active = True
+        async def grant(self, **kwargs):
+            calls.append("authorize")
+            if not self.active:
+                raise m.ConnectionDenied("revoked")
+            return McpGrant(alias, "https://archive.example.com/mcp",
+                frozenset({"archive.example.com"}), {"Authorization": "Bearer " + token},
+                frozenset({"lookup"}), isolated=True)
+    manager = Manager()
+    async def sdk(grants, max_tools=1):
+        calls.append("discover")
+        tool = boundary.RestrictedTool(grants[0], {"name": "lookup", "schema": schema,
+            "description": "Search documents " + token})
+        tool.name = tool_alias(alias, "lookup")
+        return [tool]
+    async def remote(operation):
+        calls.append(operation["op"])
+        assert operation["digest"] == managed.schema_digest(schema)
+        assert operation["grant"]["headers"]["Authorization"] == "Bearer " + token
+        if operation["arguments"]["q"] == "fail":
+            raise RuntimeError("simulated isolated operation failure")
+        return {"records": [operation["arguments"]["q"]]}
+    monkeypatch.setattr(managed, "_SCHEMA_CACHE", OrderedDict())
+    monkeypatch.setattr(managed, "discover_granted_mcp_tools", sdk)
+    monkeypatch.setattr(boundary, "run_operation", remote)
+    entry = CatalogGrant(McpGrant(alias, "https://archive.example.com/mcp",
+        frozenset({"archive.example.com"}), {}, frozenset({"lookup"})),
+        frozenset({"lookup"}), "Search documents")
+    def catalog(owner="owner-one"):
+        return managed.ManagedMcpRunCatalog([entry], owner=owner, manager=manager, scheduled=False)
+    async def run():
+        desc = await catalog().describe(alias, "lookup")
+        assert token not in str(desc)
+        again = await catalog().describe(alias, "lookup")
+        assert desc == again
+        assert calls == ["authorize", "discover", "authorize"]
+        result = await catalog().invoke(alias, "lookup", {"q": "ok"}, desc["schema_sha256"])
+        assert result["result"] == {"records": ["ok"]}
+        assert calls == ["authorize", "discover", "authorize", "authorize", "invoke"]
+        assert token not in str(managed._SCHEMA_CACHE)
+        await catalog("other-owner").describe(alias, "lookup")
+        assert calls.count("discover") == 2
+        with pytest.raises(RuntimeError):
+            await catalog().invoke(alias, "lookup", {"q": "fail"}, desc["schema_sha256"])
+        await catalog().describe(alias, "lookup")
+        assert calls.count("discover") == 3
+        manager.active = False
+        with pytest.raises(m.ConnectionDenied):
+            await catalog().describe(alias, "lookup")
+        with pytest.raises(m.ConnectionDenied):
+            await catalog().invoke(alias, "lookup", {"q": "ok"}, desc["schema_sha256"])
+        assert calls.count("invoke") == 2
+    asyncio.run(run())
+
+
+def test_automatic_chat_consent_is_explicit_owner_scoped_and_survives_refresh(manager):
+    service, db = manager
+    async def run():
+        _, alias = await connect(service)
+        assert (await service.list_connections("owner-one"))[0]["automatic_chat"] is False
+        with pytest.raises(m.ConnectionDenied):
+            await service.grant(owner="owner-one", alias=alias, capability="lookup",
+                                authorized=True, automatic_chat=True)
+        with pytest.raises(m.ConnectionDenied):
+            await service.set_automatic_chat("other-owner", alias, True)
+        assert await service.set_automatic_chat("owner-one", alias, True) is True
+        assert (await service.list_connections("owner-one"))[0]["automatic_chat"] is True
+        db.connections[alias]["access_expires_at"] = m._NOW() - timedelta(seconds=10)
+        assert await service.grant(owner="owner-one", alias=alias, capability="lookup",
+                                   authorized=True, automatic_chat=True)
+        assert (await service.list_connections("owner-one"))[0]["automatic_chat"] is True
+        assert await service.set_automatic_chat("owner-one", alias, False) is False
+        with pytest.raises(m.ConnectionDenied):
+            await service.grant(owner="owner-one", alias=alias, capability="lookup",
+                                authorized=True, automatic_chat=True)
+        # Explicit manual access remains valid.
+        assert await service.grant(owner="owner-one", alias=alias, capability="lookup", authorized=True)
+        assert await service.disconnect("owner-one", alias)
+        assert (await service.list_connections("owner-one"))[0]["automatic_chat"] is False
+    asyncio.run(run())
+
+
+def test_directory_discovers_unconnected_services_and_resolves_unique_consented_account(manager):
+    from agent_platform.mcp_managed_catalog import app_directory_tools, automatic_chat_accounts
+    service, _ = manager
+    async def authorize():
+        return None
+    async def run():
+        directory = app_directory_tools(manager=service, owner="owner-one",
+                                        selected_account_ids=[], authorize=authorize)[0]
+        found = await directory.ainvoke({"query": "archive lookup"})
+        assert any(x["service"] == "archive" and x["access"] == "connection_required" for x in found)
+        _, alias = await connect(service, provider="archive")
+        assert any(x["service"] == "archive" and x["access"] == "enable_chat_access"
+                   for x in await directory.ainvoke({"query": "archive lookup"}))
+        await service.set_automatic_chat("owner-one", alias, True)
+        rows = await service.list_connections("owner-one")
+        assert automatic_chat_accounts(rows, [], m.reviewed_providers()) == (alias,)
+        bound = await managed_catalog_tools(manager=service, owner="owner-one", selected_account_ids=[],
+                                            automatic_account_ids=(alias,), authorize=authorize)
+        assert [t.name for t in bound] == ["search_tools", "describe_tool", "invoke_tool"]
+        assert any(x.get("provider_id") == alias and x["access"] == "available"
+                   for x in await directory.ainvoke({"query": "archive lookup"}))
+        _, second = await connect(service, provider="archive")
+        await service.set_automatic_chat("owner-one", second, True)
+        rows = await service.list_connections("owner-one")
+        assert automatic_chat_accounts(rows, [], m.reviewed_providers()) == ()
+        assert any(x["service"] == "archive" and x["access"] == "choose_account"
+                   for x in await directory.ainvoke({"query": "archive lookup"}))
+        with pytest.raises(m.ConnectionDenied):
+            await managed_catalog_tools(manager=service, owner="owner-one", selected_account_ids=[],
+                                        automatic_account_ids=(alias,), authorize=authorize, scheduled=True)
+    asyncio.run(run())

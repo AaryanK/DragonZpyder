@@ -9,7 +9,9 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import os
+from collections import OrderedDict
 import re
 from contextlib import asynccontextmanager
 from time import monotonic
@@ -18,14 +20,23 @@ from urllib.parse import urlsplit
 from .mcp_broker import (
     CatalogGrant, McpGrant, McpRunCatalog, catalog_tools,
     discover_granted_mcp_tools, input_schema, schema_digest,
-    invoke_granted_mcp_tool,
+    invoke_granted_mcp_tool, tool_alias,
 )
 from .mcp_connections import ConnectionDenied, OAuthConnectionManager, reviewed_providers
+
+# Non-secret metadata only, process-local, bounded and never checkpointed.
+# Every cache access follows a fresh grant and the isolated host independently
+# rediscovers and validates the exact schema before any invocation.
+_SCHEMA_CACHE = OrderedDict()
+_SCHEMA_CACHE_TTL = 120
+_SCHEMA_CACHE_MAX = 128
+_log = logging.getLogger(__name__)
 
 
 class ManagedMcpRunCatalog(McpRunCatalog):
     def __init__(self, entries, *, owner: str, manager: OAuthConnectionManager,
-                 scheduled: bool, authorize=None,durable_grant=None,conversation_id=None,telemetry=None):
+                 scheduled: bool, authorize=None,durable_grant=None,conversation_id=None,
+                 automatic_account_ids=(), telemetry=None):
         super().__init__(entries)
         self.owner = owner
         self.telemetry = telemetry
@@ -33,6 +44,9 @@ class ManagedMcpRunCatalog(McpRunCatalog):
         self.scheduled = scheduled
         self.conversation_id = conversation_id
         self._authorize = authorize
+        self._automatic_accounts = frozenset(automatic_account_ids)
+        if scheduled and self._automatic_accounts:
+            raise ConnectionDenied("Automatic chat consent is not durable authority")
         self._durable_accounts={x["connection_id"]:x for x in durable_grant["accounts"]} if durable_grant else {}
         # One quota shared by ordinary tools and QuickJS host calls. A
         # cancelled or uncertain attempt consumes its slot; no refund/replay.
@@ -74,7 +88,7 @@ class ManagedMcpRunCatalog(McpRunCatalog):
                 self.telemetry.record_boundary("mcp_"+kind,outcome,duration_ms=(monotonic()-started)*1000,connection_key=key)
 
 
-    async def _resolve(self, provider_id: str, tool_name: str):
+    async def _fresh_grant(self, provider_id: str, tool_name: str):
         # Inherited _one enforces the account/tool selection supplied by the
         # signed service; the manager then enforces database ownership, active
         # revocation, current provider manifest, and refreshed OAuth authority.
@@ -99,15 +113,60 @@ class ManagedMcpRunCatalog(McpRunCatalog):
         grant = await self.manager.grant(
             owner=self.owner, alias=provider_id, capability=tool_name,
             authorized=True,
+            **({"automatic_chat": True} if provider_id in self._automatic_accounts else {}),
         )
         if self._durable_accounts:
             # Scope reduction during refresh is checked before any discovery.
             await verify_connector(self.manager,self.owner,policy)
+
+        return grant
+
+    def _cache_key(self, grant, provider_id, tool_name):
+        # Scope to current owner, account, endpoint, policy and credential.
+        # Never keep the bearer token or grant object in this shared cache.
+        fingerprint = hashlib.sha256(json.dumps(
+            dict(grant.headers), sort_keys=True).encode()).hexdigest()
+        return (self.owner, self.scheduled, provider_id, tool_name, grant.url,
+                grant.sdk_mode, tuple(sorted(grant.allowed_hosts)),
+                tuple(sorted(grant.capability_ids)), fingerprint)
+
+    async def _resolve(self, provider_id: str, tool_name: str):
+        from .mcp_network_boundary import RestrictedTool
+        started = monotonic()
+        grant = await self._fresh_grant(provider_id, tool_name)
+        authorized = monotonic()
+        key = self._cache_key(grant, provider_id, tool_name)
+        cached = _SCHEMA_CACHE.get(key) if grant.isolated else None
+        if cached is not None:
+            expires, packed = cached
+            if monotonic() < expires:
+                _SCHEMA_CACHE.move_to_end(key)
+                tool = RestrictedTool(grant, json.loads(packed))
+                tool.name = tool_alias(provider_id, tool_name)
+                _log.info("MCP schema cache=hit auth_ms=%d", (authorized-started)*1000)
+                return grant, tool
+            _SCHEMA_CACHE.pop(key, None)
         tools = await asyncio.wait_for(
             discover_granted_mcp_tools([grant], max_tools=1), timeout=20)
         if len(tools) != 1:
             raise ConnectionDenied("Exact selected MCP capability unavailable")
-        return grant, tools[0]
+        tool = tools[0]
+        _log.info("MCP schema cache=miss auth_ms=%d discovery_ms=%d",
+                  (authorized-started)*1000, (monotonic()-authorized)*1000)
+        if grant.isolated and isinstance(tool, RestrictedTool):
+            schema = input_schema(tool)
+            token = grant.headers["Authorization"][7:]
+            safe_schema = _redact(schema, token)
+            # Never cache a redacted or altered schema as executable metadata.
+            if schema_digest(safe_schema) == schema_digest(schema):
+                packed = json.dumps({"name": tool_name, "schema": safe_schema,
+                    "description": _redact(str(tool.description)[:4000], token)})
+                if len(packed.encode()) <= 40000:
+                    _SCHEMA_CACHE[key] = (monotonic()+_SCHEMA_CACHE_TTL, packed)
+                    _SCHEMA_CACHE.move_to_end(key)
+                    while len(_SCHEMA_CACHE) > _SCHEMA_CACHE_MAX:
+                        _SCHEMA_CACHE.popitem(last=False)
+        return grant, tool
 
     async def describe(self, provider_id: str, tool_name: str) -> dict:
         async with self._operation("describe",provider_id):
@@ -139,12 +198,22 @@ class ManagedMcpRunCatalog(McpRunCatalog):
         if not isinstance(schema_sha256, str) or len(schema_sha256) != 64:
             raise ValueError("Exact schema digest required")
         grant, tool = await self._resolve(provider_id, tool_name)
-        outcome = await invoke_granted_mcp_tool(
-            tools=[tool], provider_id=provider_id, capability_id=tool_name,
-            approved_ids=grant.capability_ids, unattended_read_ids=grant.capability_ids,
-            arguments=arguments, expected_schema_sha256=schema_sha256,
-            timeout_seconds=30,
-        )
+
+        started = monotonic()
+        try:
+            outcome = await invoke_granted_mcp_tool(
+                tools=[tool], provider_id=provider_id, capability_id=tool_name,
+                approved_ids=grant.capability_ids, unattended_read_ids=grant.capability_ids,
+                arguments=arguments, expected_schema_sha256=schema_sha256,
+                timeout_seconds=30,
+            )
+        except BaseException:
+            # A stale schema or uncertain remote error requires fresh discovery
+            # next time. No retry and no weakening of the execution boundary.
+            _SCHEMA_CACHE.pop(self._cache_key(grant, provider_id, tool_name), None)
+            _log.info("MCP invoke outcome=failed duration_ms=%d", (monotonic()-started)*1000)
+            raise
+        _log.info("MCP invoke outcome=returned duration_ms=%d", (monotonic()-started)*1000)
         from dataclasses import asdict
         token = grant.headers["Authorization"][7:]
         safe = _redact(outcome.result, token)
@@ -355,6 +424,7 @@ async def managed_catalog_tools(
     *, manager: OAuthConnectionManager, owner: str,
     selected_account_ids: list[str], scheduled: bool = False,
     objective: str | None = None, authorize=None,durable_grant=None,conversation_id=None,telemetry=None,
+    automatic_account_ids=(),
 ) -> list:
     started=monotonic()
     outcome="unknown"
@@ -391,10 +461,14 @@ async def _managed_catalog_tools(
     Operly aliases, and supports only separately reviewed third-party reads.
     Mutating tools and unapproved human-approval transitions are NOT exposed.
     """
-    if not selected_account_ids:
-        return []
     if len(selected_account_ids) > 10 or len(set(selected_account_ids)) != len(selected_account_ids):
         raise ConnectionDenied("Ambiguous or excessive account selections")
+    automatic = frozenset(automatic_account_ids)
+    if (automatic and (scheduled or durable_grant is not None or not authorize)
+            or len(automatic) > 100 or automatic.intersection(selected_account_ids)):
+        raise ConnectionDenied("Invalid automatic foreground scope")
+    if not selected_account_ids and not automatic:
+        return []
     active = {
         x["connection_id"]: x
         for x in await manager.list_connections(owner) if x["status"] == "active"
@@ -406,14 +480,20 @@ async def _managed_catalog_tools(
     entries = []
     primitives=[]
     actions=[]
-    for alias in selected_account_ids:
+    for alias in [*selected_account_ids, *sorted(automatic)]:
         record = active.get(alias)
-        if not record:
+        if not record or (alias in automatic and record.get("automatic_chat") is not True):
+            if alias in automatic:
+                continue
             raise ConnectionDenied("Selected account is not available to user")
         provider = reviewed.get(record["provider_id"])
         if not provider:
+            if alias in automatic:
+                continue
             raise ConnectionDenied("Account provider is no longer reviewed")
-        if not scheduled:
+        # Automatic consent authorizes reviewed foreground reads only. Exact
+        # action drafts, resources and durable grants remain separately scoped.
+        if not scheduled and alias not in automatic:
             actions.extend((alias,name) for name,_ in provider.approval_tools)
             primitives.extend((alias,"resource",uri) for uri in sorted(provider.resource_uris))
             primitives.extend((alias,"prompt",name) for name in sorted(provider.prompt_names))
@@ -423,21 +503,94 @@ async def _managed_catalog_tools(
             await verify_connector(manager,owner,scoped[alias])
             names=frozenset(scoped[alias]["tool_names"])
         if not names:
+            if alias in automatic:
+                continue
             raise ConnectionDenied("No separately approved unattended capabilities")
         entries.append(CatalogGrant(
             McpGrant(alias, provider.mcp_url,
                      frozenset({urlsplit(provider.mcp_url).hostname}),
                      {}, frozenset(names), provider.sdk_mode),
-            frozenset(names), provider.description,
+            frozenset(names), provider.provider_id + " " + provider.description,
         ))
+    if not entries:
+        return []
     catalog = ManagedMcpRunCatalog(
         entries, owner=owner, manager=manager, scheduled=scheduled, authorize=authorize,durable_grant=durable_grant,
         conversation_id=None if scheduled else conversation_id,telemetry=telemetry,
+        automatic_account_ids=automatic,
     )
     bound = catalog_tools(catalog)
     bound.extend(primitive_catalog_tools(catalog,primitives))
     bound.extend(action_catalog_tools(catalog,actions))
-    if (not scheduled and objective and
+    if (not scheduled and not automatic and objective and
             os.getenv("DRAGONZPYDER_MCP_DIRECT_READS_ENABLED") == "1"):
         bound.extend(await direct_read_tools(catalog, objective))
     return bound
+
+
+def automatic_chat_accounts(rows, selected_account_ids, reviewed):
+    """Pick only an unambiguous explicitly opted-in account per provider.
+
+    A manual selection overrides automatic routing for that provider. Never
+    infer the intended account when several active accounts exist.
+    """
+    selected = set(selected_account_ids)
+    by_provider = {}
+    for row in rows:
+        if row["status"] == "active" and row["provider_id"] in reviewed:
+            by_provider.setdefault(row["provider_id"], []).append(row)
+    return tuple(sorted(group[0]["connection_id"] for group in by_provider.values()
+                        if len(group) == 1
+                        and group[0]["connection_id"] not in selected
+                        and group[0].get("automatic_chat") is True))
+
+
+def app_directory_tools(*, manager, owner, selected_account_ids, authorize):
+    """One bounded metadata retrieval tool, even when no app is connected."""
+    from langchain_core.tools import tool, ToolException
+    from .tool_relevance import rank_candidates
+
+    @tool("search_apps")
+    async def search_apps(query: str, limit: int = 10) -> list[dict]:
+        """Find installed/reviewed external app capabilities by task or service name.
+
+        Search does not contact providers, connect accounts or grant access.
+        Use when a user asks to work with an external service, including when
+        its account is not yet connected. Results identify access requirements.
+        """
+        if not isinstance(query, str) or not 1 <= len(query.strip()) <= 300 or type(limit) is not int or not 1 <= limit <= 20:
+            raise ToolException("Provide a bounded app search query")
+        try:
+            await authorize()
+            reviewed = reviewed_providers()
+            rows = await manager.list_connections(owner)
+            active = [r for r in rows if r["status"] == "active"]
+            selected = set(selected_account_ids)
+            automatic = set(automatic_chat_accounts(rows, selected, reviewed))
+            ranked = rank_candidates(query, (
+                (p.provider_id, p.description, p.readonly_tools | frozenset(dict(p.approval_tools)))
+                for p in reviewed.values()
+            ))
+            result = []
+            for candidate in ranked[:limit]:
+                p = reviewed[candidate.provider_id]
+                capability = candidate.tool_name
+                read = capability in p.readonly_tools
+                accounts = [r for r in active if r["provider_id"] == p.provider_id]
+                eligible = [r for r in accounts if r["connection_id"] in selected or
+                            (read and r["connection_id"] in automatic)]
+                status = ("available" if len(eligible) == 1 else
+                          "choose_account" if len(eligible) > 1 or len(accounts) > 1 else
+                          "enable_chat_access" if accounts else "connection_required")
+                item = {"service": p.provider_id, "tool_name": capability,
+                        "access": status, "mode": "read" if read else "exact_approval_required",
+                        "manage_url": "https://dragonzpyder.xyz/app?panel=connections&provider=" + p.provider_id}
+                if status == "available":
+                    item["provider_id"] = eligible[0]["connection_id"]
+                result.append(item)
+            return result
+        except Exception:
+            raise ToolException("App directory temporarily unavailable") from None
+
+    search_apps.handle_tool_error = True
+    return [search_apps]
