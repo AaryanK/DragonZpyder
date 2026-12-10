@@ -180,6 +180,13 @@ def test_postgres_voice_turn_and_speech_replay_fences(monkeypatch):
             assert conflict.value.status_code==409
             audio=await voice.speech(sid,event,0,request)
             assert audio.body.startswith(b"ID3")
+            assert await voice.playback_receipt(sid,event,0,request)=={"recorded":True}
+            async with db_factory() as db:
+                ended=await db.fetchval("SELECT playback_ended_at FROM dz_openrouter_voice_speech WHERE owner_id=$1 AND session_id=$2 AND event_id=$3 AND segment=0",owner,sid,event)
+            assert ended is not None
+            assert await voice.playback_receipt(sid,event,0,request)=={"recorded":True}
+            async with db_factory() as db:
+                assert ended==await db.fetchval("SELECT playback_ended_at FROM dz_openrouter_voice_speech WHERE owner_id=$1 AND session_id=$2 AND event_id=$3 AND segment=0",owner,sid,event)
             with pytest.raises(HTTPException) as duplicate:
                 await voice.speech(sid,event,0,request)
             assert duplicate.value.status_code==409
