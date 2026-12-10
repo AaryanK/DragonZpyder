@@ -1,5 +1,11 @@
 # Codebase change records
 
+## 2026-12-10 — Native recurring and event trigger management
+
+- `web/frontend/src/NativeTriggers.jsx`: Add first-party owner-scoped cron and event list/read management via the shared JSON/CSRF client. Present authoritative UTC expression, occurrence claim bounds, expiry, trigger filters/phase plan and one-run event-file authority. Fresh exact record review precedes explicit confirm/cancel; validate returned identity/state and distinguish local cancellation from scheduler cleanup. Fence session/view reads; do not create schedules, infer next-run times, retry mutations or claim verified execution.
+- `web/frontend/src/NativeGoals.jsx`: Integrate trigger records in Tasks with existing filters and workflow-detail selection from an authoritative goal ID; retain finite and historical goal surfaces.
+- `web/frontend/tests/native-routing.spec.js`: Mock cron/event list and detail, verify no mutation until explicit review and confirmation, correct CSRF and exact route, and distinguish unconfirmed provider cleanup from local cancellation. CI/live acceptance pending.
+
 ## 2026-12-10 — Refresh reliability and connected account lifecycle
 
 - `web/frontend/src/runtime.jsx`: Add account-session-owned MCP catalog and conversation-scoped workflow refresh state to the existing workspace store; no persistent browser credentials.
