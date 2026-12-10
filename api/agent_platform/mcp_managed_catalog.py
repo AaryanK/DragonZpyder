@@ -42,9 +42,14 @@ class ManagedMcpRunCatalog(McpRunCatalog):
         self._parallel = asyncio.Semaphore(2)
 
     @asynccontextmanager
-    async def _operation(self, kind):
+    async def _operation(self, kind, provider_id):
         started=monotonic()
         outcome="unknown"
+        # Connection aliases are random, owner-scoped identifiers. Never hash
+        # arbitrary model-supplied strings or unselected accounts.
+        key=None
+        if provider_id in self._entries and isinstance(provider_id,str) and re.fullmatch(r"c[a-f0-9]{30}",provider_id):
+            key=hashlib.sha256(("dz-mcp-ops-v1\0"+self.owner+"\0"+provider_id).encode()).hexdigest()
         try:
             async with self._quota_lock:
                 if monotonic() >= self._deadline or self._remaining[kind] <= 0:
@@ -66,7 +71,7 @@ class ManagedMcpRunCatalog(McpRunCatalog):
             raise
         finally:
             if self.telemetry is not None:
-                self.telemetry.record_boundary("mcp_"+kind,outcome,duration_ms=(monotonic()-started)*1000)
+                self.telemetry.record_boundary("mcp_"+kind,outcome,duration_ms=(monotonic()-started)*1000,connection_key=key)
 
 
     async def _resolve(self, provider_id: str, tool_name: str):
@@ -105,7 +110,7 @@ class ManagedMcpRunCatalog(McpRunCatalog):
         return grant, tools[0]
 
     async def describe(self, provider_id: str, tool_name: str) -> dict:
-        async with self._operation("describe"):
+        async with self._operation("describe",provider_id):
             return await self._describe(provider_id, tool_name)
 
     async def _describe(self, provider_id: str, tool_name: str) -> dict:
@@ -126,7 +131,7 @@ class ManagedMcpRunCatalog(McpRunCatalog):
 
     async def invoke(self, provider_id: str, tool_name: str, arguments: dict,
                      schema_sha256: str) -> dict:
-        async with self._operation("invoke"):
+        async with self._operation("invoke",provider_id):
             return await self._invoke(provider_id,tool_name,arguments,schema_sha256)
 
     async def _invoke(self, provider_id: str, tool_name: str, arguments: dict,
