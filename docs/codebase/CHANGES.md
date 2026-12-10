@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-10 — Retire signed Personal legacy wake execution
+
+- `api/agent_platform/personal_bridge.py`: Remove the retired scheduled direct-read invocation, duplicate alias policy and special receipt construction. Keep deprecated request fields only to reject old signed wakes with HTTP 410 before graph/status/MCP/model dispatch; preserve ordinary signed Personal chat, scoped historical status and cancellation. Current and deployed Operly Personal clients omit the obsolete fields. Fresh scheduler inventory required before rollout.
+- `api/tests/test_personal_mcp_bridge.py`: Replace retired helper tests with authenticated and unauthenticated fail-closed route regressions covering stale scheduler flags, ordinary compatibility defaults and no graph lookup on retired requests. Existing canonical MCP broker schema, unattended grant and provider-error tests remain.
+- `api/agent_platform/CODE_MAP.md`: Describe the interactive signed Personal bridge and retired wake rejection instead of scheduled execution.
+- `docs/codebase/FILE_INDEX.md`: Align the indexed Personal bridge responsibility with its actual retained behavior.
+- `docs/universal-harness-v4.md`: Record verified Operly caller versions and remaining live inventory gate. CI and deployment pending.
+
+
 ## 2026-12-10 — OAuth HTTP client compatibility
 
 - `api/agent_platform/mcp_connections.py`: select the actual Authlib client's HTTPX transport and response types for authorization, token exchange, refresh and revocation while retaining the canonical reviewed namespace wire transport. Live browser authorization initiation returned 200 but callback crashed because Authlib's httpx2 client received an incompatible httpx response stream. No direct-connect fallback or credential/authority changes.
