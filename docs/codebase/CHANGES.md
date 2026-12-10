@@ -1,5 +1,11 @@
 # Codebase change records
 
+## 2026-12-10 — Account Connected Apps session projection
+
+- `web/frontend/src/AccountTemplate.jsx`: project the server-confirmed account identity into the existing shared workspace session after successful identity read; clear it and selected MCP aliases on logout. Account settings previously signalled native mode without supplying a session, so Connected Apps silently skipped requests. Backend cookie and CSRF authorization unchanged.
+- `web/frontend/src/NativeMcpCenter.jsx`: display explicit missing-session or first-party routing state instead of an empty catalog.
+- `web/frontend/tests/native-routing.spec.js`: regression covers opening account settings and rendering a returned GitHub provider. Browser CI and production acceptance pending.
+
 ## 2026-12-10 — Production integration candidate reconciliation
 
 - `api/tests/test_fastapi_gateway.py`: Reconcile mounted native contract test with installed FastAPI route enumeration; check exact browser routes and retired admission paths.
