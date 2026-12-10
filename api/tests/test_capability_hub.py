@@ -41,3 +41,28 @@ def test_duplicate_name_cannot_override_a_registered_tool():
 def test_invalid_capability_binding_is_rejected(provider, risk, tool):
     with pytest.raises(CapabilityHubError):
         CapabilityHub().register(provider=provider, risk=risk, tools=[tool])
+
+def test_harness_uses_the_shared_capability_selector():
+    from agent_platform import harness, capability_hub
+    assert harness.model_capability_selector is capability_hub.model_capability_selector
+
+
+def test_catalog_capacity_is_not_the_provider_schema_ceiling():
+    from agent_platform.capability_hub import capability_family_catalog
+    from agent_platform.gateway_protocol import MAX_AGENT_TOOLS
+    tools = [fake(f"candidate_{i}") for i in range(MAX_AGENT_TOOLS + 20)]
+    catalog = capability_family_catalog({"external_apps": tools, "memory": []})
+    assert len(catalog["external_apps"]) == MAX_AGENT_TOOLS + 20
+    assert "memory" not in catalog
+    assert MAX_AGENT_TOOLS == 128
+
+def test_root_registry_preserves_exact_bound_objects_and_rejects_collisions():
+    from agent_platform.capability_hub import collect_authorized_tools
+    a, b = fake("native_read"), fake("remote_read")
+    bound = collect_authorized_tools({"native": [a], "external_apps": [b]})
+    assert bound[0] is a and bound[1] is b
+    with pytest.raises(CapabilityHubError, match="Duplicate"):
+        collect_authorized_tools({"native": [a], "external_apps": [fake(a.name)]})
+    with pytest.raises(CapabilityHubError, match="Invalid"):
+        collect_authorized_tools({"native": [fake("../escape")]})
+    assert len(collect_authorized_tools({"external_apps": [fake(f"candidate_{i}") for i in range(150)]})) == 150

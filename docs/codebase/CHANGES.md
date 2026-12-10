@@ -10,6 +10,411 @@
 - `api/tests/mcp_egress_linux_canary.sh`: eliminate dependence on unauthenticated GitHub REST rate limits (previous run returned 403 after network denial checks passed); test the modern SDK loopback proxy with the same isolated outer relay. No new reachable external socket.
 - `.github/workflows/mcp-connections.yml`: use Python 3.12 and install both pinned SDK environments for actual authenticated qualification. Production remains unactivated pending results and real user consent.
 
+## 2026-12-10 — Production MCP launcher failure
+
+- `api/agent_platform/mcp_network_boundary.py`: require a fixed readiness handshake after child namespace/interface/capability verification, before passing any operation data. Drain bounded stderr into fixed diagnostic categories without logging raw output. Add no-authority credential-free preflight operation; no direct fallback.
+- `api/Dockerfile`: align Debian release with the previously qualified Bookworm probe image; this is a candidate correction, not a verified root cause.
+- `api/main.py`: run bounded credential-free startup preflight in actual API container, log fixed success/failure; unrelated chat remains available and provider operations still fail closed.
+- `api/agent_platform/mcp_connection_http.py`: map launch failure/timeouts during OAuth initiation to controlled HTTP 503 instead of raw 500.
+- `api/tests/test_mcp_github_boundary.py`: assert diagnostic categories never return raw provider output. Production logs confirmed provider and connection list HTTP 200, then GitHub start HTTP 500 caused by child stdin connection reset. Exact launcher cause remains unverified until production startup evidence. No flag, secret or service changes.
+
+## 2026-12-10 — Account Connected Apps session projection
+
+- `web/frontend/src/AccountTemplate.jsx`: project the server-confirmed account identity into the existing shared workspace session after successful identity read; clear it and selected MCP aliases on logout. Account settings previously signalled native mode without supplying a session, so Connected Apps silently skipped requests. Backend cookie and CSRF authorization unchanged.
+- `web/frontend/src/NativeMcpCenter.jsx`: display explicit missing-session or first-party routing state instead of an empty catalog.
+- `web/frontend/tests/native-routing.spec.js`: regression covers opening account settings and rendering a returned GitHub provider. Browser CI and production acceptance pending.
+
+## 2026-12-10 — Production integration candidate reconciliation
+
+- `api/tests/test_fastapi_gateway.py`: Reconcile mounted native contract test with installed FastAPI route enumeration; check exact browser routes and retired admission paths.
+- `.github/workflows/mcp-connections.yml`: Retain the newer MCP namespace qualification workflow and remove obsolete legacy wake executor checks without dropping network tests.
+- `api/tests/test_mcp_connections.py`: Retain both shared browser authorization and GitHub pilot regression tests.
+
+
+## 2026-12-10 — Staging-only real acceptance runner
+
+- `web/main.py`: Report staging-only Web deployment SHA and private upstream readiness; reject native staging proxying to the public/default API.
+- `api/agent_platform/first_party_chat.py`: Include actual staging API deployment SHA in the rollout status; production response contract unchanged.
+- `web/frontend/package.json`: Add opt-in live acceptance command and syntax validation without running paid cases in ordinary CI.
+- `web/frontend/scripts/live-acceptance.mjs`: Real Chromium login, distinct expiring owner identities, isolated file readback, invalid CSRF and cross-owner checks; explicit computer or voice qualification cases, no mutation replay, no secrets or response bodies logged.
+- `web/tests/test_native_first_party_proxy.py`: Verify staging status attestation and rejection of native public upstream routes.
+- `api/tests/test_fastapi_gateway.py`: Verify staging status commit attestation is conditional on staging environment. Actual live qualification pending.
+
+## 2026-12-10 — Release candidate exact component records
+
+- `web/frontend/src/LuminousShell.jsx`: Contextual execution tab projects only selected transcript evidence and bounded last-read approval information.
+- `web/frontend/src/McpActionReview.jsx`: Reuse exact provider action review in native inbox and trusted receipt UI; scope snapshot to browser session and invalidate on mutation.
+- `web/mesh.js`: Import independent transcript store directly rather than importing the React presentation module.
+- `web/frontend/src/NativeGoals.jsx`: Route task and connector grant JSON requests through shared authenticated transport and fence controls by originating session.
+- `web/frontend/src/PersonalTemplate.jsx`: Route memory requests through shared transport and restore keyboard focus when navigating the active native workspace.
+- `web/frontend/src/design-tokens.css`: Add keyboard-visible focus and respect reduced-motion preference in native workspace surfaces.
+- `web/frontend/tests/native-routing.spec.js`: Exercise revision ambiguity without automatic replay and active workspace Escape/focus behavior.
+- `web/tests/test_native_first_party_proxy.py`: Verify browser capability route forwarding and reject cross-origin mutation without contacting upstream.
+
+## 2026-12-10 — Combined release qualification and browser safety
+
+- Integration candidate combines backend and frontend changes with both parent histories; no production rollout.
+- `web/frontend/src/NativeFileLibrary.jsx`: Shared JSON transport, session-scoped library, synchronous revision lock, explicit uncertain outcome and no silent retry; retain returned listing on read error.
+- `web/frontend/src/NativeGoals.jsx`, `web/frontend/src/PersonalTemplate.jsx`: Canonical task and memory JSON client, session-scoped task controls, focus active workspace, Escape recovery and voice dialog focus containment.
+- `web/frontend/src/design-tokens.css`, `web/frontend/tests/native-routing.spec.js`: Keyboard focus and reduced motion, active workspace/assistant panel regression.
+- `api/tests/test_fastapi_gateway.py`: Assert actual mounted browser capability route methods including hidden MCP routes, and retired voice admission absence. CI/live qualification pending.
+
+## 2026-12-10 — Artifact workspace domain and linked revisions
+
+- `web/frontend/src/NativeFileLibrary.jsx`: Dedicated artifact library, readback and structured editing domain; show server-reported parent and direct revision relationships, navigate previewable linked files; retain immutable originals.
+- `web/frontend/src/NativeMcpCenter.jsx`, `web/frontend/src/PersonalTemplate.jsx`: Separate artifact UI ownership from connected apps; preserve existing preview exports for compatibility.
+- `web/frontend/tests/native-routing.spec.js`: Assert revision history appears after a verified structured copy; mocked browser acceptance, not live qualification.
+
+## 2026-12-10 — Native approval inbox and contextual execution convergence
+
+- `web/frontend/src/transcript-store.js`: Extract framework-independent native transcript, retained views, stable receipts and public execution store from presentation, retaining existing bounds and conversation filters.
+- `web/frontend/src/PersonalTemplate.jsx`: Consume shared store; native approvals workspace uses canonical exact-action reviewer; originating pending receipts expose targeted user-initiated review; contextual execution reads existing transcript evidence only.
+- `web/frontend/src/workspace-controller.js`, `web/mesh.js`: Import transcript store directly rather than React presentation. Reset native approval summary when session changes.
+- `web/frontend/src/McpActionReview.jsx`, `web/frontend/src/runtime.jsx`: Shared reviewer supports explicit inbox and trusted target action ID; summary is last read of bounded returned records, session-scoped and invalidated on mutation. No new action authority or automatic replay.
+- `web/frontend/src/LuminousShell.jsx`, `web/frontend/src/design-tokens.css`: Add contextual execution tab with compact evidence and accessible focus; expose only last-read approval count where known.
+- `web/frontend/tests/native-routing.spec.js`: Fixture verifies no inline auto-read, exact originating action selection, canonical account-wide inbox and no unsolicited mutation. CI/live acceptance pending.
+
+## 2026-12-10 — Canonical native browser voice convergence
+
+- `web/companion.js`: Native browser uses canonical `/voice/sessions` start/end and bounded audio capture; remove retired modular and direct native WebRTC dispatch. Retain separate legacy Operly compatibility. Native readiness fails closed and native audio does not require WebRTC.
+- `web/frontend/src/workspace-controller.js`: Remove obsolete transcript/start/end bridge and native voice branch in ordinary chat submission. Bind committed voice readback to originating session and conversation; never resubmit the agent turn.
+- `web/frontend/src/PersonalTemplate.jsx`: Align native voice visibility with canonical readiness and session.
+- `web/frontend/tests/native-routing.spec.js`: Canonical session/audio fixture without WebRTC; verify absence of fallback on unavailable canonical readiness. CI and live acceptance pending; no deployment.
+
+## 2026-12-10 — Composer notice pointer interaction
+
+- `web/frontend/src/design-tokens.css`: Explicitly enable pointer hit testing and visible keyboard focus for actionable background/app notices inside the floating composer; preserve transparent overlay behavior elsewhere.
+- `web/frontend/tests/native-routing.spec.js`: Preserve actual browser click, assert hit testing with a trial click, and coordinate fixture recovery with the pointer event rather than racing periodic polling. CI rerun pending.
+
+## 2026-12-10 — Native recurring and event trigger management
+
+- `web/frontend/src/NativeTriggers.jsx`: Add first-party owner-scoped cron and event list/read management via the shared JSON/CSRF client. Present authoritative UTC expression, occurrence claim bounds, expiry, trigger filters/phase plan and one-run event-file authority. Fresh exact record review precedes explicit confirm/cancel; validate returned identity/state and distinguish local cancellation from scheduler cleanup. Fence session/view reads; do not create schedules, infer next-run times, retry mutations or claim verified execution.
+- `web/frontend/src/NativeGoals.jsx`: Integrate trigger records in Tasks with existing filters and workflow-detail selection from an authoritative goal ID; retain finite and historical goal surfaces.
+- `web/frontend/tests/native-routing.spec.js`: Mock cron/event list and detail, verify no mutation until explicit review and confirmation, correct CSRF and exact route, and distinguish unconfirmed provider cleanup from local cancellation. CI/live acceptance pending.
+
+## 2026-12-10 — Refresh reliability and connected account lifecycle
+
+- `web/frontend/src/runtime.jsx`: Add account-session-owned MCP catalog and conversation-scoped workflow refresh state to the existing workspace store; no persistent browser credentials.
+- `web/frontend/src/workspace-controller.js`: Reset account state on session identity change; remove the redundant global MCP selection event; distinguish current/stale workflow receipt reads, fence overlapping or wrong-view responses, allow explicit read-only retry without inference or replay.
+- `web/frontend/src/NativeMcpCenter.jsx`: Reuse shared same-origin/CSRF transport, retain last verified account metadata and selections on read failure, expose recorded active/expired/revoked status and scope strings, validate local disconnect confirmation and remove confirmed revoked aliases, allow fresh authorization only for reviewed providers. Guard session transitions and abort superseded reads; backend still owns authorization.
+- `web/frontend/src/PersonalTemplate.jsx`: Show stale background/app state and direct read-only recovery controls; no automatic repeat of an action.
+- `web/frontend/tests/native-routing.spec.js`: Mock provider lifecycle and read failure, verify selection preservation and inactive state, confirm explicit read-only receipt retry/deduplication without sending another chat. CI and authenticated production acceptance pending.
+
+## 2026-12-10 — Ordered GenUI composition and provisional fence states
+
+- `web/frontend/src/GenerativeUI.jsx`: Emit ordered prose, widget and neutral provisional parts using the existing lossless top-level token and exact-schema checks. Incomplete recognized UI fences and valid final-only panels show neutral status during streaming; invalid/excess blocks remain ordinary text, and the same three-block limit applies to preview and final. Reference-style links retain combined prose rendering to preserve document-scoped definitions. No new network/approval authority.
+- `web/frontend/src/PersonalTemplate.jsx`: Render sanitized prose parts in source order with trusted React widgets; aggregate and deduplicate existing response links across the prose parts, preserving existing receipt scope and final-only authority.
+- `web/frontend/tests/native-routing.spec.js`: Extend mocked browser regressions to assert prose-widget-prose ordering, incomplete and deferred placeholders, and the shared preview/final widget limit. CI pending; no live provider or production change.
+
+## 2026-12-10 — Frontend contract and GenUI correctness
+
+- `web/frontend/src/GenerativeUI.jsx`: Normalize CRLF before token validation and raise the bounded whole-response parse limit to 128 Ki characters; retain three top-level widgets, 8192-character per-widget payload, exact schemas, and static-only preview rules. Oversized responses fall back to ordinary markdown. No authority change.
+- `web/frontend/src/PersonalTemplate.jsx`: Accept canonical UUID-scoped workflow failure receipt IDs, distinguish failure display from success, retain origin conversation checks and stable deduplication.
+- `web/frontend/src/workspace-controller.js`: Align bounded stream accumulation with the 128 Ki character GenUI parser; final ledger response remains authoritative. No dispatch or permission change.
+- `web/frontend/tests/native-routing.spec.js`: Add mocked browser regressions for long CRLF responses, invalid widget rejection, long streaming preview and origin-scoped failure receipt deduplication. CI pending; no live execution or deployment.
+
+## 2026-12-09 — Share single-dispatch execution lifecycle
+
+- `api/agent_platform/execution_contract.py`: Adopt or verify shared bounded execution and exact-turn recovery while retaining caller-specific authorization and cleanup.
+- `api/agent_platform/runtime.py`: Adopt or verify shared bounded execution and exact-turn recovery while retaining caller-specific authorization and cleanup.
+- `api/agent_platform/first_party_chat.py`: Adopt or verify shared bounded execution and exact-turn recovery while retaining caller-specific authorization and cleanup.
+- `api/agent_platform/native_workflows.py`: Adopt or verify shared bounded execution and exact-turn recovery while retaining caller-specific authorization and cleanup.
+- `api/agent_platform/workspace_bridge.py`: Adopt or verify shared bounded execution and exact-turn recovery while retaining caller-specific authorization and cleanup.
+- `api/agent_platform/personal_bridge.py`: Adopt or verify shared bounded execution and exact-turn recovery while retaining caller-specific authorization and cleanup.
+- `api/tests/test_personal_quota_checkpoint.py`: Adopt or verify shared bounded execution and exact-turn recovery while retaining caller-specific authorization and cleanup.
+- `api/tests/test_agent_gateway_protocol.py`: Adopt or verify shared bounded execution and exact-turn recovery while retaining caller-specific authorization and cleanup.
+- `api/agent_platform/CODE_MAP.md`: Adopt or verify shared bounded execution and exact-turn recovery while retaining caller-specific authorization and cleanup.
+- `docs/codebase/IMPLEMENTATION.md`: Adopt or verify shared bounded execution and exact-turn recovery while retaining caller-specific authorization and cleanup.
+
+No production changes; integrated CI pending.
+
+## 2026-12-09 — Correct Web boundary CI target
+
+- `.github/workflows/web.yml`: Verify Operly origin in canonical security module and its import by FastAPI; retain the browser inference prohibition and deleted server assertion.
+
+## 2026-12-09 — Route root capability registration through shared hub
+
+- `api/agent_platform/capability_hub.py`: Consolidate root tool registration, preserve existing authority and add tests or documentation.
+- `api/agent_platform/harness.py`: Consolidate root tool registration, preserve existing authority and add tests or documentation.
+- `api/tests/test_capability_hub.py`: Consolidate root tool registration, preserve existing authority and add tests or documentation.
+- `api/tests/test_harness_product_surface.py`: Consolidate root tool registration, preserve existing authority and add tests or documentation.
+- `api/agent_platform/CODE_MAP.md`: Consolidate root tool registration, preserve existing authority and add tests or documentation.
+- `docs/codebase/IMPLEMENTATION.md`: Consolidate root tool registration, preserve existing authority and add tests or documentation.
+
+No production changes; CI pending.
+
+## 2026-12-09 — Restore Mesh image mock request assertion
+
+- `web/tests/test_mesh_image_generation.py`: Decode HTTPX request content with json.loads; Request has no json() method. Preserve the exact outbound payload assertion.
+
+
+## 2026-12-09 — Retire independent monitor scheduling paths
+
+- `api/agent_platform/monitor_admin.py`: Remove legacy independent cron creation.
+- `api/agent_platform/worker.py`: Remove duplicate scheduling or update diagnostics, regression and navigation.
+- `api/agent_platform/monitor.py`: Remove duplicate scheduling or update diagnostics, regression and navigation.
+- `api/agent_platform/local_monitor.py`: Remove duplicate scheduling or update diagnostics, regression and navigation.
+- `api/agent_platform/local_monitor_cli.py`: Remove duplicate scheduling or update diagnostics, regression and navigation.
+- `api/tests/test_agent_web_monitor.py`: Remove duplicate scheduling or update diagnostics, regression and navigation.
+- `api/tests/test_local_monitor.py`: Remove duplicate scheduling or update diagnostics, regression and navigation.
+- `api/tests/test_agent_stack_integration.py`: Remove duplicate scheduling or update diagnostics, regression and navigation.
+- `api/agent_platform/WEB_MONITORING.md`: Remove duplicate scheduling or update diagnostics, regression and navigation.
+- `api/agent_platform/LOCAL_COMPUTER_AUTONOMY.md`: Remove duplicate scheduling or update diagnostics, regression and navigation.
+- `api/agent_platform/CODE_MAP.md`: Remove duplicate scheduling or update diagnostics, regression and navigation.
+- `docs/codebase/FILE_INDEX.md`: Remove duplicate scheduling or update diagnostics, regression and navigation.
+- `docs/codebase/IMPLEMENTATION.md`: Remove duplicate scheduling or update diagnostics, regression and navigation.
+
+No production change; existing scheduler reconciliation and CI pending.
+
+## 2026-12-09 — Remove duplicate Web Node HTTP backend
+
+- `web/server.mjs`: Remove obsolete Node HTTP implementation or its backend-only tests; canonical FastAPI contract retained.
+- `web/mesh-server.mjs`: Remove obsolete Node HTTP implementation or its backend-only tests; canonical FastAPI contract retained.
+- `web/realtime-server.mjs`: Remove obsolete Node HTTP implementation or its backend-only tests; canonical FastAPI contract retained.
+- `web/internal-inference.mjs`: Remove obsolete Node HTTP implementation or its backend-only tests; canonical FastAPI contract retained.
+- `web/tests/mesh.test.mjs`: Remove obsolete Node HTTP implementation or its backend-only tests; canonical FastAPI contract retained.
+- `web/tests/internal-inference.test.mjs`: Remove obsolete Node HTTP implementation or its backend-only tests; canonical FastAPI contract retained.
+- `web/package.json`: Update canonical Web startup, CI coverage or navigation.
+- `.github/workflows/web.yml`: Update canonical Web startup, CI coverage or navigation.
+- `.github/workflows/ai-mesh.yml`: Update canonical Web startup, CI coverage or navigation.
+- `web/README.md`: Update canonical Web startup, CI coverage or navigation.
+- `web/CODE_MAP.md`: Update canonical Web startup, CI coverage or navigation.
+- `web/tests/README.md`: Update canonical Web startup, CI coverage or navigation.
+- `docs/codebase/FILE_INDEX.md`: Update canonical Web startup, CI coverage or navigation.
+- `docs/codebase/IMPLEMENTATION.md`: Update canonical Web startup, CI coverage or navigation.
+
+No production deployment or account cutover. Frontend build and browser utility tests retained. CI pending.
+
+## 2026-12-09 — Adopt shared browser authentication across MCP and status
+
+- `api/auth/dependencies.py`: Share browser request validation or retain compatible regression/architecture documentation.
+- `api/agent_platform/mcp_connection_http.py`: Share browser request validation or retain compatible regression/architecture documentation.
+- `api/agent_platform/first_party_chat.py`: Share browser request validation or retain compatible regression/architecture documentation.
+- `api/tests/test_identity_request_dependencies.py`: Share browser request validation or retain compatible regression/architecture documentation.
+- `api/tests/test_mcp_connections.py`: Share browser request validation or retain compatible regression/architecture documentation.
+- `api/auth/README.md`: Share browser request validation or retain compatible regression/architecture documentation.
+- `docs/codebase/IMPLEMENTATION.md`: Share browser request validation or retain compatible regression/architecture documentation.
+
+No production changes; CI pending.
+
+## 2026-12-09 — Unify shared execution evidence and recovery classification
+
+- `api/agent_platform/execution_contract.py`: Move or consume the shared execution evidence/failure policy, update regression tests or navigation; preserve surface-specific authority and recovery boundaries.
+- `api/agent_platform/personal_bridge.py`: Move or consume the shared execution evidence/failure policy, update regression tests or navigation; preserve surface-specific authority and recovery boundaries.
+- `api/agent_platform/runtime.py`: Move or consume the shared execution evidence/failure policy, update regression tests or navigation; preserve surface-specific authority and recovery boundaries.
+- `api/agent_platform/workspace_bridge.py`: Move or consume the shared execution evidence/failure policy, update regression tests or navigation; preserve surface-specific authority and recovery boundaries.
+- `api/agent_platform/first_party_chat.py`: Move or consume the shared execution evidence/failure policy, update regression tests or navigation; preserve surface-specific authority and recovery boundaries.
+- `api/agent_platform/native_workflows.py`: Move or consume the shared execution evidence/failure policy, update regression tests or navigation; preserve surface-specific authority and recovery boundaries.
+- `api/agent_platform/progress_guard.py`: Move or consume the shared execution evidence/failure policy, update regression tests or navigation; preserve surface-specific authority and recovery boundaries.
+- `api/agent_platform/harness.py`: Move or consume the shared execution evidence/failure policy, update regression tests or navigation; preserve surface-specific authority and recovery boundaries.
+- `api/tests/test_agent_gateway_protocol.py`: Move or consume the shared execution evidence/failure policy, update regression tests or navigation; preserve surface-specific authority and recovery boundaries.
+- `api/tests/test_personal_mcp_bridge.py`: Move or consume the shared execution evidence/failure policy, update regression tests or navigation; preserve surface-specific authority and recovery boundaries.
+- `api/agent_platform/CODE_MAP.md`: Move or consume the shared execution evidence/failure policy, update regression tests or navigation; preserve surface-specific authority and recovery boundaries.
+- `docs/codebase/IMPLEMENTATION.md`: Move or consume the shared execution evidence/failure policy, update regression tests or navigation; preserve surface-specific authority and recovery boundaries.
+
+No production changes; CI pending.
+
+## 2026-12-09 — Retire redundant native voice admission
+
+- `api/agent_platform/first_party_voice.py`: Remove realtime start/turn, keep scoped historical end and expiry cleanup.
+- `api/agent_platform/modular_voice.py`: Remove room creation, token issuance, worker authorization and transcript execution; preserve restricted historical teardown.
+- `api/agent_platform/openrouter_voice.py`: Own the session offer schema directly; preserve wire fields and canonical voice execution.
+- `api/agent_platform/first_party_chat.py`: Advertise retired native voice transports as false regardless of stale flags.
+- `api/Dockerfile.voice`: Remove retired standalone voice worker image.
+- `api/requirements-voice.txt`: Remove retired standalone voice worker dependency manifest.
+- `api/voice_worker.py`: Remove retired standalone LiveKit/Deepgram transport worker.
+- `api/tests/test_first_party_voice.py`: Verify teardown-only routes and fixed provider hangup.
+- `api/tests/test_modular_voice.py`: Verify teardown-only routes, secure cleanup credentials and room validation.
+- `api/tests/test_native_harness_extensions.py`: Remove obsolete direct realtime turn test; canonical voice replay/owner tests remain.
+- `api/tests/test_openrouter_voice.py`: Verify old flags cannot enable retired paths and canonical offer fields remain.
+- `.github/workflows/dragonzpyder-api.yml`: Remove standalone worker import job.
+- `api/README.md`, `api/agent_platform/README.md`, `api/agent_platform/CODE_MAP.md`, `docs/codebase/FILE_INDEX.md`, `docs/codebase/IMPLEMENTATION.md`, `docs/universal-harness-v4.md`, `CODEBASE.md`, `api/tests/README.md`: Update architecture and test navigation; retain historical schema guidance.
+
+Operator dashboard reported OpenRouter enabled and both older native transports disabled; no standalone voice worker service observed. Historical session/provider state not independently inventoried, so teardown and schema migrations stay. No production data, provider session, environment or deployment change. CI pending.
+
+
+## 2026-12-09 — Consolidate capability schema policy into the existing hub
+
+- `api/agent_platform/capability_hub.py`: Own canonical model-led family catalog and schema exposure; retain existing provider binding and gateway ceiling.
+- `api/agent_platform/harness.py`: Delegate to the existing hub rather than owning a separate selector implementation; preserve compatibility import and surface gates.
+- `api/tests/test_capability_hub.py`: Verify shared selector identity and distinction between catalog size and provider ceiling.
+- `api/tests/test_harness_v2.py`: Exercise canonical module directly; retain upstream guard and ceiling tests.
+- `api/agent_platform/CODE_MAP.md`: Update capability ownership.
+- `docs/codebase/FILE_INDEX.md`: Update capability hub responsibility.
+- `docs/codebase/IMPLEMENTATION.md`: Document reconciliation with #246, remaining provider work and unchanged authority.
+
+No provider, permission, feature flag, data or deployment change. CI pending.
+
+
+## 2026-12-09 — Port canonical browser auth extraction from #300
+
+- `api/auth/README.md`: Canonical request authentication guide and boundary.
+- `api/auth/__init__.py`: Export immutable principal.
+- `api/auth/dependencies.py`: Shared request resolver and method-aware dependency; no authority expansion.
+- `api/auth/principal.py`: Subject-only immutable browser principal.
+- `api/agent_platform/first_party_chat.py`: Preserve existing _owner gates and adapter seams while delegating resolution.
+- `api/tests/test_identity_request_dependencies.py`: Retain reviewed offline authentication regression tests from #300; covered by existing identity-contracts CI glob.
+- `CODEBASE.md`: Add auth navigation.
+- `api/README.md`: Document request resolver ownership.
+- `api/identity/README.md`: Link shared facade.
+- `api/tests/README.md`: Add test navigation.
+- `docs/codebase/FILE_INDEX.md`: Add new tracked paths.
+- `docs/codebase/IMPLEMENTATION.md`: Document migrated scope and remaining identity route work.
+
+No production change, provider call or data migration. Existing #299/#300 remain historical review branches; this port avoids overwriting intervening cleanup changes. CI pending.
+
+
+## 2026-12-09 — Repair historical PostgreSQL test collection
+
+- `api/tests/test_persistent_graph_postgres.py`: Restore repository API import path for root-invoked disposable PostgreSQL CI; no production behavior changes. Rerun required.
+
+## 2026-12-09 — Remove retired legacy workflow executors (draft)
+
+- `api/agent_platform/personal_wake.py`: Remove retired scheduled wake and controller implementation.
+- `api/agent_platform/persistent_graph.py`: Retain historical graph status, integrity and scoped cancellation; remove schedule and execution functions.
+- `api/agent_platform/personal_goal_tools.py`: Retain historical goal status and scoped cancellation; remove scheduling and keep signed account validation.
+- `api/tests/test_persistent_graph.py`: Verify historical scope and scheduler-independent gate.
+- `api/tests/test_personal_goal_tools.py`: Verify historical scope and no schedule tools.
+- `api/tests/test_persistent_graph_postgres.py`: Replace retired execution fixtures with stored historical graph/goal integrity and isolation fixtures.
+- `api/tests/test_mcp_schedule_selection.py`: Preserve signed account selection validation; remove retired dispatch fixture.
+- `api/tests/test_personal_mcp_wake.py`: Remove retired wake executor tests.
+- `api/tests/test_personal_mcp_wake_postgres.py`: Remove retired wake execution tests.
+- `.github/workflows/dragonzpyder-api.yml`: Remove deleted tests from explicit CI lists.
+- `.github/workflows/mcp-connections.yml`: Remove deleted source from compile and trigger lists; retain signed account validation.
+- `CODEBASE.md`: Point scheduling navigation to native workflows.
+- `README.md`: Update canonical scheduler and test navigation.
+- `api/agent_platform/CODE_MAP.md`: Remove retired executor inventory and update history roles.
+- `api/agent_platform/PERSONAL_GOALS.md`: Replace obsolete operating guide with historical compatibility guidance.
+- `api/agent_platform/GOAL_CONTROLLER.md`: Mark removed controller and preserve history guidance.
+- `api/agent_platform/TOOL_RUNTIME_ARCHITECTURE.md`: Mark old wake selection as historical.
+- `api/tests/README.md`: Remove deleted test entries.
+- `docs/codebase/FILE_INDEX.md`: Remove deleted paths and update history roles.
+- `docs/codebase/IMPLEMENTATION.md`: Document retirement boundaries and retained evidence.
+
+No production data mutation, scheduling, paid calls or deployment. CI and coordinated rollout review pending.
+
+
+## 2026-12-09 — Retire legacy workflow worker registrations (draft)
+
+- `api/agent_platform/worker.py`: Remove Personal MCP wake, execution graph and goal controller registrations; stale flags cannot restore them. Preserve native workflow, cron/event, maintenance and retained operator tasks.
+- `api/agent_platform/personal_bridge.py`: Bind direct historical graph status using history-only tools.
+- `api/tests/test_personal_mcp_bridge.py`: Verify direct status binds history-only tools with unchanged server-owned scope.
+- `api/tests/test_agent_stack_integration.py`: Offline regression test confirms stale legacy flags do not register tasks and canonical native dispatch remains.
+- `api/agent_platform/CODE_MAP.md`: Update worker ownership.
+- `docs/codebase/FILE_INDEX.md`: Update worker description.
+- `docs/codebase/IMPLEMENTATION.md`: Record operator-reported scheduler inventory and staged retirement boundary.
+- `api/agent_platform/PERSONAL_GOALS.md`: Mark legacy worker retirement.
+- `api/agent_platform/GOAL_CONTROLLER.md`: Mark legacy worker retirement.
+
+No production deployment, environment mutation, scheduler cancellation or database state change. Legacy implementation files remain temporarily for offline regressions/rollback review; web monitor untouched. Reverify queue/schedule inventory immediately before coordinated rollout.
+
+
+## 2026-12-09 — Prepare legacy workflow drain (draft)
+
+- `api/agent_platform/personal_bridge.py`: Bind legacy goal and graph tools in history-only mode; preserve signed authority, status and cancellation; no new legacy scheduling exposed to the product agent.
+- `api/agent_platform/personal_goal_tools.py`: Add history-only tool binding; preserve existing worker and offline scheduler behavior for drain.
+- `api/agent_platform/persistent_graph.py`: Add history-only tool binding; preserve existing worker and historical lookup.
+- `api/tests/test_personal_goal_tools.py`: Verify history-only binding excludes schedule and keeps identity server-bound.
+- `api/tests/test_persistent_graph.py`: Verify history-only binding excludes schedule and keeps identity server-bound.
+- `api/main.py`: Add all-time, aggregate legacy execution graph and Personal MCP goal inventories with latest updates; no private goal identifiers or payloads.
+- `web/frontend/src/admin.jsx`: Display legacy inventories and distinguish all-time database states from Hatchet state.
+- `api/agent_platform/PERSONAL_GOALS.md`: Document drain scope and remaining scheduler reconciliation.
+- `api/agent_platform/CODE_MAP.md`: Update legacy tool responsibility.
+- `docs/codebase/IMPLEMENTATION.md`: Record retirement phase, evidence and preserved authority.
+
+No data mutation, paid inference, worker deregistration, flag change or production deployment. Existing Hatchet jobs and direct operator dispatch remain pending separate reconciliation. CI and rollout review required.
+
+
+## 2026-12-09 — Retire disabled adaptive model router (draft)
+
+- `api/agent_platform/adaptive_routing.py`: Remove disabled keyword-based and benchmark-based automatic runtime switching and alternate-model middleware; retain explicit configured supervisor/specialist models, benchmark aggregation and existing bounded same-model recovery.
+- `api/agent_platform/model_capabilities.py`: Move reviewed profile validation unchanged; preserve optional approved-profile startup preflight.
+- `api/agent_platform/runtime.py`: Use configured model client and canonical builder; retain parent budget propagation, preflight and default model route receipt.
+- `api/agent_platform/harness.py`: Remove alternate routing middleware injection; retain bounded gateway inference recovery.
+- `api/agent_platform/first_party_chat.py`: Use configured model, keep default route receipt and capability binding.
+- `api/agent_platform/native_workflows.py`: Use configured parent-budget model; preserve checkpoint and authority boundaries.
+- `api/agent_platform/personal_bridge.py`: Use configured model without changing signed delegation.
+- `api/agent_platform/workspace_bridge.py`: Use configured model without changing workspace authorization.
+- `api/main.py`: Remove retired adaptive gate from reviewed runtime configuration.
+- `web/main.py`: Remove retired gate from reviewed web configuration.
+- `api/tests/test_agent_stack_integration.py`: Preserve specialist model and parent-budget forwarding assertions without obsolete routing injection.
+- `api/tests/test_native_harness_extensions.py`: Remove retired route-selection and alternate-model tests; preserve independent benchmark evidence assertions.
+- `api/tests/test_native_workflows_postgres.py`: Drop obsolete gate from fixture.
+- `api/tests/test_authoring_skills.py`: Preserve artifact requirement detection without retired selector.
+- `api/agent_platform/luna_benchmark.env.sh`: Remove obsolete adaptive model aliases and gate.
+- `api/agent_platform/README.md`: Document configured model and retired experiments.
+- `api/agent_platform/CODE_MAP.md`: Update source responsibilities and preflight.
+- `web/frontend/src/admin.jsx`: Retain task/receipt checks, replace experimental tier requirements with default configured route.
+- `web/frontend/src/README.md`: Distinguish historical acceptance corpus from retained verification.
+- `CODEBASE.md`: Link canonical preflight.
+- `docs/codebase/FILE_INDEX.md`: Remove retired file entry and update chat description.
+- `docs/codebase/IMPLEMENTATION.md`: Document model policy and preserve historical qualification limits.
+
+Production adaptive flag observed off on API and desired Worker. No provider, authorization, budget, data, deployment or environment change. CI, downstream-client compatibility and rollback review pending. Stacked after decision-shadow retirement.
+
+
+## 2026-12-09 — Retire disabled decision shadow experiment (draft)
+
+- `api/agent_platform/decision_routing.py`: Remove experimental classifier, metered shadow transport and local decision prototype; production flag observed off. Preserve authoring procedures in file skills and historical usage records.
+- `api/agent_platform/file_skills.py`: Move unchanged reviewed authoring skill tool into shared procedural skills.
+- `api/agent_platform/harness.py`: Bind the same authoring tool from file skills; no capability grant change.
+- `api/agent_platform/first_party_chat.py`: Remove advisory shadow invocation; keep response field null for older clients.
+- `api/main.py`: Existing authenticated experimental endpoint now rejects with 410, no provider call; preserve auth boundary.
+- `api/api_reference.py`: Document retired endpoint status.
+- `api/tests/test_decision_routing.py`: Remove tests tied to retired classifier/transport; preserve independent artifact and skill contracts.
+- `api/tests/test_authoring_skills.py`: Retain reviewed skill and artifact requirement regression cases.
+- `api/tests/test_fastapi_gateway.py`: Verify retired endpoint refuses dispatch even when stale shadow flag is on.
+- `.github/workflows/dragonzpyder-api.yml`: Run retained authoring regression module instead.
+- `api/agent_platform/luna_benchmark.env.sh`: Remove obsolete shadow flag from isolated benchmark profile.
+- `api/agent_platform/README.md`: Clarify retired shadow experiment.
+- `api/agent_platform/CODE_MAP.md`: Update skill ownership.
+- `api/tests/README.md`: Update regression navigation.
+- `web/frontend/src/admin.jsx`: Remove retired Jev-only benchmark and evidence checks; preserve multilingual task and adaptive routing fixtures.
+- `web/frontend/src/README.md`: Distinguish historical acceptance corpus from current shadow retirement.
+- `docs/codebase/FILE_INDEX.md`: Update deleted/renamed path inventory and current gateway ownership.
+- `docs/codebase/IMPLEMENTATION.md`: Record retirement and preserved compatibility.
+
+No live deployment, flag change, data deletion or paid inference. Source dependency search and operator dashboard support the retirement; CI, external consumer checks and rollback review pending.
+
+
+## 2026-12-09 — Retire standalone Node inference API (draft)
+
+- `api/server.mjs`: Remove the redundant Node HTTP listener; FastAPI remains the sole API listener.
+- `api/inference.mjs`: Remove the standalone Node provider transport; preserve existing FastAPI aliases and authorization.
+- `api/package.json`: Remove the now-unused API-local Node package manifest; web and runner manifests are unchanged.
+- `api/tests/gateway.test.mjs`: Remove tests tied to the retired listener; retain equivalent external contract coverage in FastAPI.
+- `api/tests/test_fastapi_gateway.py`: Add offline authenticated JSON-completion and usage parity across both aliases, stream rejection and unknown route checks.
+- `.github/workflows/dragonzpyder-api.yml`: Remove standalone Node compatibility job; Python gateway contracts run in the retained FastAPI job.
+- `api/README.md`: Document sole FastAPI entrypoint.
+- `api/tests/README.md`: Remove the retired test path.
+- `docs/codebase/FILE_INDEX.md`: Remove four retired inventory entries.
+- `docs/codebase/IMPLEMENTATION.md`: Document boundaries, preserved routes and verification gates.
+
+Source search and Railway startup commands establish no standalone Node production service. Existing web compatibility paths, provider routes, database and credentials remain unchanged. CI and external consumer parity pending; no production deployment or paid provider test. This change is stacked on the standalone Personal Core retirement.
+
+
+## 2026-12-09 — Retire standalone Personal Core staging experiment (draft)
+
+- `api/Dockerfile.personal`: Remove dedicated standalone staging build definition.
+- `api/requirements-personal.txt`: Remove standalone dependency manifest; main API dependencies unchanged.
+- `api/personal_core/CAPABILITIES.md`: Remove retired staging capability plan; Git history preserves it.
+- `api/personal_core/CODE_MAP.md`: Remove obsolete directory guide.
+- `api/personal_core/README.md`: Remove obsolete deployment instructions; see canonical API guide.
+- `api/personal_core/__init__.py`: Remove retired standalone package initializer.
+- `api/personal_core/app.py`: Remove standalone disabled-by-default staging HTTP app; native chat and private gateway unchanged.
+- `api/personal_core/budget.py`: Remove standalone budget implementation; no changes to canonical quota, ledger or stored state.
+- `api/personal_core/identity.py`: Remove standalone OIDC verifier; canonical identity remains unchanged.
+- `api/personal_core/models.py`: Remove standalone economy model selector; canonical model routing unchanged.
+- `api/tests/test_personal_core.py`: Remove tests of retired standalone app only; preserve the private gateway regression in test_fastapi_gateway.py.
+- `api/tests/test_fastapi_gateway.py`: Preserve the existing private Personal gateway rejection and ledger requirement regression unchanged.
+- `.github/workflows/dragonzpyder-api.yml`: Remove only the standalone Personal Core test job; retained gateway regression runs in fastapi-contract.
+- `api/README.md`: Identify canonical native chat and note staged retirement boundary.
+- `api/tests/README.md`: Remove obsolete test inventory row.
+- `docs/codebase/FILE_INDEX.md`: Remove deleted paths and directory guide; keep retained gateway test inventory.
+- `docs/codebase/IMPLEMENTATION.md`: Document execution-path retirement, preserved contracts and verification limits.
+
+Railway inventory showed no standalone Personal Core service in inspected projects. No external client census, source-index regeneration, CI execution, production change, database migration or paid inference was performed. Draft only; verify dependency and rollback gates before merge.
+
 ## 2026-12-10 — Universal MCP boundary convergence
 
 - `api/agent_platform/mcp_network_boundary.py`: Replace the GitHub-only namespace with one provider-independent boundary for independently reviewed OAuth providers, public reads and exact signed Operly delegation; per-operation DNS-pinned HTTPS relay, fixed SDK selection, bounded data and no direct fallback. Use a separate pinned SDK v2 virtual environment, preserving the legacy adapter in the existing API.

@@ -7,9 +7,10 @@
     "dev": "vite --host 0.0.0.0",
     "build": "vite build && node scripts/prerender.mjs && node scripts/prepare-desktop.mjs",
     "preview": "vite preview --host 0.0.0.0",
-    "test": "node scripts/check-build.mjs && node --test scripts/test-markdown.mjs scripts/test-desktop.mjs scripts/test-openrouter-voice.mjs scripts/test-workflow-fixtures.mjs",
+    "test": "node scripts/check-build.mjs && node --test scripts/test-markdown.mjs scripts/test-desktop.mjs scripts/test-openrouter-voice.mjs scripts/test-workflow-fixtures.mjs && node --check scripts/live-acceptance.mjs",
     "test:markdown": "node --test scripts/test-markdown.mjs",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "acceptance:live": "node scripts/live-acceptance.mjs"
   },
   "dependencies": {
     "livekit-client": "2.22.4",

@@ -5,6 +5,7 @@ verified. These tests exercise the actual FastAPI Mesh router with a mocked
 Personal session and mocked central provider gateway, without a real API key.
 """
 import base64
+import json
 import sys
 from pathlib import Path
 
@@ -101,7 +102,7 @@ def test_image_mode_disabled_by_default_and_enabled_path_sends_one_bounded_reque
             assert base64.b64decode(result["image"].split(",", 1)[1]) == base64.b64decode(IMAGE)
             assert result["usage"]["cost"] == 0.01
             assert len(requests) == 1
-            assert requests[0].json() == {
+            assert json.loads(requests[0].content) == {
                 "model": "test/image-model", "prompt": PROMPT, "n": 1
             }
         finally:

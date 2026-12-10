@@ -17,7 +17,6 @@ from agent_platform.web_research import (
 from agent_platform.monitor import (
     MonitorInput, canonical_sources, compare_sources, fingerprint, run_monitor,
 )
-from agent_platform.monitor_admin import authorized, validate_cron
 
 
 def test_free_wikipedia_search_parses_sources_not_html():
@@ -90,21 +89,6 @@ def test_monitor_diff_is_stable_for_reorder_and_evidence_changes():
     assert diff["new"] == ["https://example.org/c"]
     assert diff["removed"] == []
     assert fingerprint(first) != fingerprint(changed)
-
-
-def test_admin_schedule_rejects_per_minute_and_is_off_by_default(monkeypatch):
-    for value in ("0 * * * *", "15 9 * * *", "15 9 * * 1", "0 */2 * * *"):
-        assert validate_cron(value) == value
-    for value in ("* * * * *", "*/5 * * * *", "0 */1 * * *", "60 9 * * *"):
-        with pytest.raises(ValueError):
-            validate_cron(value)
-    for name in (
-        "DRAGONZPYDER_MONITOR_ADMIN_ENABLED", "DRAGONZPYDER_WEB_MONITOR_ENABLED",
-        "DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED", "DRAGONZPYDER_AGENT_HARNESS_V2",
-        "DRAGONZPYDER_AGENT_WORKER_ALLOWED",
-    ):
-        monkeypatch.delenv(name, raising=False)
-    assert not authorized()
 
 
 def test_monitor_creates_baseline_then_detects_change(monkeypatch):

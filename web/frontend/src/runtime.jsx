@@ -68,7 +68,7 @@ export function identityRequest(path,options={}){
 // intentionally anonymous, so prerendering cannot expose account data.
 const initialWorkspace=Object.freeze({
   session:null,profile:null,firstParty:false,routingResolved:false,
-  selectedMcpConnections:[],nativeCapabilities:{},agentFiles:[],
+  selectedMcpConnections:[],mcpCatalog:null,workflowSync:null,nativeApprovalSummary:null,nativeCapabilities:{},agentFiles:[],
   conversationId:null,archiveSelected:false,selectionVersion:0,
   conversations:[],historyState:"loading",approvals:[],sending:false,lastRequestId:null,runningRequests:[],recoveredRequests:[],activeRunCount:0,runLimitReached:false,recoveryLocked:false,
   runtime:{mode:null,text:"Checking runtime…"},authError:"",toast:"",

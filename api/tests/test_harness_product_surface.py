@@ -49,3 +49,14 @@ def test_delegated_tools_prompt_does_not_deny_authorized_business_tools(monkeypa
     assert "business tools are NOT available" not in prompt
     assert "invoke the matching authorized tool directly" in prompt
     assert "operly_workflow_list" in [getattr(t, "name", "") for t in configured["tools"]]
+
+def test_harness_rejects_duplicate_root_tool_names_before_graph_build(monkeypatch):
+    from types import SimpleNamespace
+    from agent_platform.capability_hub import CapabilityHubError
+    monkeypatch.setenv("DRAGONZPYDER_OPERLY_TOOLS_ENABLED", "1")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED", "0")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_QUICKJS_ENABLED", "0")
+    monkeypatch.setattr(harness, "create_deep_agent", lambda **kw: pytest.fail("graph construction must not occur"))
+    with pytest.raises(CapabilityHubError, match="Duplicate"):
+        harness.build_frontier_agent(object(), object(), product_surface="operly",
+            delegated_tools=[SimpleNamespace(name="external_read"), SimpleNamespace(name="external_read")])

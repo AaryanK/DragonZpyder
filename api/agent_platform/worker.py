@@ -16,36 +16,14 @@ def main() -> None:
     hatchet = Hatchet()
     task = make_agent_task(hatchet)
     workflows = [make_ping_task(hatchet), task]
-    if (os.getenv("DRAGONZPYDER_AGENT_HARNESS_V2") == "1"
-            and os.getenv("DRAGONZPYDER_WEB_MONITOR_ENABLED") == "1"
-            and os.getenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED") == "1"):
-        from .monitor import make_monitor_task
-        workflows.append(make_monitor_task(hatchet))
-    if os.getenv("DRAGONZPYDER_LOCAL_MONITOR_ENABLED") == "1":
-        # Staging-only, explicit operator-scheduled local monitor.
-        # Worker registration does NOT create or modify a Hatchet cron.
-        from .local_monitor import make_local_monitor_task, require_monitor_gate
-        require_monitor_gate()
-        workflows.append(make_local_monitor_task(hatchet))
-    if os.getenv("DRAGONZPYDER_PERSONAL_MCP_SCHEDULED_ENABLED") == "1":
-        # Register only. Creating a cron or accepting a user job is a separate
-        # explicit authorization; credentials are rechecked at every wake.
-        from .personal_wake import make_personal_mcp_wake_task, require_wake_gate
-        require_wake_gate()
-        workflows.append(make_personal_mcp_wake_task(hatchet))
-    if os.getenv("DRAGONZPYDER_EXECUTION_GRAPH_ENABLED") == "1":
-        # User-created bounded read DAGs; registration never creates a schedule.
-        from .persistent_graph import make_graph_hatchet_task
-        workflows.append(make_graph_hatchet_task(hatchet))
+    # Retired staging monitors retain diagnostic logic, not scheduler registration.
+    # Legacy Personal MCP wakes and execution graphs are retired from worker
+    # registration. Stale environment flags cannot re-enable dispatch.
+    # Keep historical status and cancellation on the separately signed API.
     if os.getenv("DRAGONZPYDER_NATIVE_CANARY_ENABLED") == "1":
         # Native-only scheduling smoke test. No Operly/MCP/user token/model.
         from .native_canary import make_native_canary_hatchet_task
         workflows.append(make_native_canary_hatchet_task(hatchet))
-    if os.getenv("DRAGONZPYDER_PERSONAL_GOAL_CONTROLLER_ENABLED") == "1":
-        # Operator-opt-in registration only. Explicit trusted dispatch is
-        # required to start a Personal goal; no default cron or user trigger.
-        from .personal_wake import make_personal_goal_controller_task
-        workflows.append(make_personal_goal_controller_task(hatchet))
     if os.getenv("DRAGONZPYDER_OPERLY_WORKFLOW_DISPATCH_ENABLED") == "1":
         from .operly_workflow_dispatch import make_operly_workflow_pulse
         workflows.append(make_operly_workflow_pulse(hatchet))

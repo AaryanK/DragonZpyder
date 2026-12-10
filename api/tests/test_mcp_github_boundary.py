@@ -160,3 +160,14 @@ def test_anonymous_reviewed_grant_and_signed_operly_grant():
         {"Authorization":"Bearer synthetic","X-Operly-Agent-Service":"synthetic"},
         frozenset({"lookup"}),isolated=True)
     assert "X-Operly-Agent-Service" in b._grant_payload(g)["headers"]
+
+
+@pytest.mark.parametrize("stderr,expected",[
+    (b"bwrap: Creating new namespace failed: Operation not permitted", "namespace_creation"),
+    (b"bwrap: Can't find source path /redacted", "launcher_path_or_mount"),
+    (b"bwrap: unrecognized option", "launcher_version"),
+    (b"ModuleNotFoundError: private details", "child_import"),
+    (b"unrecognized provider content", "unclassified_child_exit"),
+])
+def test_launcher_error_classification_never_returns_raw_output(stderr,expected):
+    assert b.launcher_failure(stderr)==expected

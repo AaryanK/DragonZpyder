@@ -6,6 +6,7 @@ Never replay uncertain actions or infer objective success from a checkpoint.
 """
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 import os
 import re
@@ -43,6 +44,42 @@ def execution_limits(*, parent_job: bool = False) -> ExecutionLimits:
     if stress:
         return ExecutionLimits(STRESS_GRAPH_SUPERSTEPS, 110 if parent_job else 220)
     return ExecutionLimits(graph_superstep_limit(), 90)
+
+
+async def execute_once(operation, *, timeout_seconds, check_authority=None,
+                       poll_seconds=1, timeout_message="Agent execution limit reached"):
+    """Run one graph operation, with caller-owned authority and deadline.
+
+    Never retry or replay. Propagate failures, cancel unfinished work on
+    deadline, revocation or parent cancellation, and await its termination.
+    Surface adapters remain responsible for admission and cleanup of resources.
+    """
+    if check_authority is None:
+        return await asyncio.wait_for(operation, timeout=timeout_seconds)
+    work = asyncio.create_task(operation)
+    deadline = asyncio.get_running_loop().time() + timeout_seconds
+    try:
+        while True:
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining <= 0 and not work.done():
+                raise TimeoutError(timeout_message)
+            done, _ = await asyncio.wait({work}, timeout=max(0, min(poll_seconds, remaining)))
+            if done:
+                return work.result()
+            if asyncio.get_running_loop().time() >= deadline:
+                raise TimeoutError(timeout_message)
+            await check_authority()
+    finally:
+        if not work.done():
+            work.cancel()
+            await asyncio.gather(work, return_exceptions=True)
+
+
+async def read_current_turn(agent, config, *, turn_id, prompt, require_answer):
+    """Bound checkpoint readback to the exact persisted server-owned turn."""
+    snapshot = await asyncio.wait_for(agent.aget_state(config), timeout=RECOVERY_TIMEOUT_SECONDS)
+    return exact_turn_state(getattr(snapshot, "values", None), turn_id=turn_id,
+                            prompt=prompt, require_answer=require_answer)
 
 
 def exact_turn_state(values: Any, *, turn_id: str, prompt: str,
@@ -312,3 +349,89 @@ def research_receipt(message) -> tuple[set[str], set[str]]:
                 and re.fullmatch(r"[0-9a-f]{64}",item["source_sha256"])):
             reads.add(item["url"])
     return snippets,reads
+
+
+def execution_receipt_report(report: dict) -> dict:
+    """Current-turn tool outcomes only; never disclose calls, arguments or data."""
+    names = [
+        name for name in report.get("successful_tools", [])
+        if isinstance(name, str) and 1 <= len(name) <= 80
+        and name.replace("_", "").replace("-", "").isalnum()
+    ][:40]
+    failures = report.get("failed_tool_count", 0)
+    if type(failures) is not int or failures < 0:
+        failures = 0
+    readbacks = report.get("artifact_readback_paths", [])
+    return {
+        "tool_names": names,
+        "failed_tool_count": min(100, failures),
+        **({"failed_tool_names": [n for n in report["failed_tool_names"] if isinstance(n,str) and 1 <= len(n) <= 80 and n.replace("_","").replace("-","").isalnum()][:40]} if report.get("failed_tool_names") else {}),
+        "artifact_readback_count": (
+            min(30, len(readbacks))
+            if isinstance(readbacks, list)
+            and "write_file" in names and "read_file" in names else 0
+        ),
+        "status": "incomplete" if report.get("status") == "incomplete" else "completed",
+        "objective_verified": False,
+    }
+
+
+def inference_failure_code(error: Exception) -> str | None:
+    """Classify only known OpenAI-compatible SDK failures; never expose text.
+
+    Do not classify MCP/tool errors as inference failures based on their HTTP
+    status alone. A nested provider APIStatusError may be wrapped by LangGraph.
+    """
+    seen: set[int] = set()
+    current: BaseException | None = error
+    for _ in range(5):
+        if current is None or id(current) in seen:
+            break
+        seen.add(id(current))
+        error_type = type(current)
+        # Recognize SDK wrappers without classifying tool errors by prose.
+        if error_type.__module__.startswith(("openai", "langchain_openai")):
+            if error_type.__name__ in ("APIConnectionError", "APITimeoutError", "OpenAITimeoutError"):
+                return "INFERENCE_PROVIDER_UNAVAILABLE"
+            status = getattr(current, "status_code", None)
+            if status == 429:
+                return "INFERENCE_LIMIT_REACHED"
+            if status in (400, 403, 413):
+                from .gateway_protocol import REQUEST_SHAPE_CODE, TOOL_COUNT_CODE
+                body = getattr(current, "body", None)
+                detail = body.get("error", body) if isinstance(body, dict) else None
+                if (isinstance(detail, dict) and detail.get("type") == "dragonzpyder_inference_error"
+                        and detail.get("code") in (REQUEST_SHAPE_CODE, TOOL_COUNT_CODE)):
+                    return "INFERENCE_REQUEST_REJECTED"
+            if status == 502:
+                # Require the typed internal gateway envelope, never prose.
+                from .gateway_protocol import OUTPUT_LIMIT_CODE, TOOL_SELECTION_CODE
+                body = getattr(current, "body", None)
+                if isinstance(body, dict):
+                    detail = body.get("error", body)
+                    if isinstance(detail, dict) and detail.get("type") == "dragonzpyder_inference_error":
+                        if detail.get("code") == OUTPUT_LIMIT_CODE:
+                            return "INFERENCE_OUTPUT_LIMIT_REACHED"
+                        if detail.get("code") == TOOL_SELECTION_CODE:
+                            return "INFERENCE_TOOL_SELECTION_REJECTED"
+            if status in (502, 503, 504):
+                return "INFERENCE_PROVIDER_UNAVAILABLE"
+        current = current.__cause__ or current.__context__
+    return None
+
+
+_INFERENCE_RECOVERY_REASONS = {
+    "INFERENCE_OUTPUT_LIMIT_REACHED": "inference_output_limit_reached",
+    "INFERENCE_PROVIDER_UNAVAILABLE": "inference_provider_unavailable",
+    "INFERENCE_LIMIT_REACHED": "inference_limit_reached",
+    "INFERENCE_TOOL_SELECTION_REJECTED": "inference_tool_selection_rejected",
+    "INFERENCE_REQUEST_REJECTED": "inference_request_rejected",
+}
+
+
+def inference_recovery_reason(error: Exception, *, include_request_rejection: bool = True) -> str | None:
+    """Map typed provider failures without changing surface-specific recovery policy."""
+    code = inference_failure_code(error)
+    if code == "INFERENCE_REQUEST_REJECTED" and not include_request_rejection:
+        return None
+    return _INFERENCE_RECOVERY_REASONS.get(code)

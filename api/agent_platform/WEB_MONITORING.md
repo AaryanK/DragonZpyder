@@ -25,13 +25,10 @@ Interactive `web_search` prefers Ollama hosted REST when `OLLAMA_API_KEY_1`, `OL
 
 ## Cron-based change detection
 
-- Enable `DRAGONZPYDER_WEB_MONITOR_ENABLED=1` on the staging Hatchet worker. The worker registers the `dragonzpyder-staging-web-monitor` workflow; **this flag creates no cron automatically**.
 - A check searches sources, normalizes the results, and stores an initial fingerprint and minimal source metadata in the agent PostgreSQL database.
 - Subsequent checks detect new, removed and updated source URLs. Empty results do not generate false deletion alerts. No language model is called to check unchanged sources.
 - Cron scheduling uses Hatchet's built-in recurring jobs; no homegrown looping scheduler. A monitor is bound to one immutable query and provider.
-- A cron can be explicitly registered only by a trusted operator using `python -m agent_platform.monitor_admin create` with a monitor ID, query, provider and an hourly-or-slower expression.
 - Operator registration requires `DRAGONZPYDER_MONITOR_ADMIN_ENABLED=1` as well as the worker/research flags. That admin flag is **not enabled by default**.
-- Example operator command: `python -m agent_platform.monitor_admin create --monitor-id history-watch --query 'history of computing' --provider wikipedia --cron '0 9 * * *'`.
 - This is a command example only; no recurring monitor was created for any user by this code deployment.
 
 ## Proof versus remaining work
@@ -46,7 +43,6 @@ Interactive `web_search` prefers Ollama hosted REST when `OLLAMA_API_KEY_1`, `OL
 - `agent_platform/web_research.py`: bounded citation-safe search provider adapter and LangChain tool.
 - `agent_platform/harness.py`: V2 supervisor and researcher specialist.
 - `agent_platform/monitor.py`: SQL-backed comparison and Hatchet task.
-- `agent_platform/monitor_admin.py`: guarded explicit cron registration.
 - `tests/test_agent_web_monitor.py`: zero-cost offline safety and functional contracts.
 
 ## Virtual-time benchmark and live retrieval evidence
@@ -54,3 +50,7 @@ Interactive `web_search` prefers Ollama hosted REST when `OLLAMA_API_KEY_1`, `OL
 - `agent_platform/ops_benchmark.py` simulates stream processing, hourly watches and five-day research with injected outages, restart, delivery retries and virtual-time fast-forward. See `BENCHMARK_3_SCENARIOS.md`. This is pattern-level simulation, not a direct Hatchet/Temporal/Windmill throughput test.
 - A live one-time staging startup smoke (operator flag `DRAGONZPYDER_STAGING_WEB_SEARCH_LIVE_SMOKE=1`) successfully retrieved one public Wikipedia result, logging only status/count without any LLM call. The flag was then disabled again.
 - Production behavior, identity, MCP permissions and external actions remain unchanged.
+
+## Scheduler retirement (review branch)
+
+The legacy monitor scheduler registrations and cron creation paths are removed. Retain deterministic comparison, local health observations, historical receipts and explicitly gated one-shot diagnostics. User recurring work belongs to the canonical native workflow/cron engine. Do not infer absence of existing Hatchet schedules from code removal; reconcile the live scheduler before deployment.

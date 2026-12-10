@@ -235,31 +235,3 @@ async def execute_local_monitor_tick(monitor_key: str = "worker-health") -> dict
         )
     finally:
         await pool.close()
-
-
-def make_local_monitor_task(hatchet):
-    """Define Hatchet execution without automatically creating recurring jobs."""
-    @hatchet.task(
-        name="dragonzpyder-local-health-v1",
-        input_validator=LocalMonitorInput,
-        retries=1,
-        concurrency=1,
-        execution_timeout=timedelta(seconds=45),
-    )
-    async def run(input: LocalMonitorInput, ctx) -> dict:
-        return await execute_local_monitor_tick(input.monitor_key)
-    return run
-
-
-async def install_staging_monitor_cron(task, *, policy: MonitorPolicy | None = None):
-    require_monitor_gate()
-    if os.getenv("DRAGONZPYDER_LOCAL_MONITOR_CRON_INSTALL_ALLOWED") != "1":
-        raise RuntimeError("Operator approval required before registering a cron")
-    policy = policy or policy_from_environment()
-    interval = policy.interval_minutes
-    expression = "0 * * * *" if interval == 60 else f"*/{interval} * * * *"
-    return await task.aio_create_cron(
-        cron_name="dragonzpyder-staging-worker-health-v1",
-        expression=expression,
-        input=LocalMonitorInput(),
-    )

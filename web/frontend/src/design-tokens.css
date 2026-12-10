@@ -81,6 +81,10 @@ html[data-workspace-theme="light"]{--dz-shell-bg:#f7f5f2;--dz-shell-surface:#fff
 .dz-running-chat-link{display:flex;align-items:center;gap:8px;min-height:42px;margin:0 0 6px;padding:8px 10px;border:1px solid var(--dz-shell-line);border-radius:9px;background:var(--dz-shell-raised);color:var(--dz-shell-text);text-align:left;font:500 13px var(--dz-font);cursor:pointer}
 .dz-running-chat-dot{width:8px;height:8px;border-radius:50%;background:var(--dz-shell-accent);flex:none}
 .dz-background-run-note{font-size:12px;color:var(--dz-shell-muted);padding:4px 12px;margin:0}
+/* Floating composer leaves the chat scroll surface clickable; explicit notice controls opt back into hit testing. */
+.composer-wrap .dz-background-run-note button{pointer-events:auto;cursor:pointer;text-decoration:underline;text-underline-offset:2px;padding:4px 6px;min-height:28px}
+.composer-wrap .dz-background-run-note button:disabled{cursor:default;opacity:.65}
+.composer-wrap .dz-background-run-note button:focus-visible{outline:2px solid currentColor;outline-offset:2px}
 
 .dz-source-mark{width:25px;height:25px;flex:0 0 25px;border-radius:7px;border:1px solid var(--dz-shell-line);display:grid;place-items:center;background:var(--dz-shell-raised);color:var(--dz-shell-accent);font-weight:700}
 
@@ -517,3 +521,15 @@ body:has(.v4-settings-shell){background:radial-gradient(ellipse at 16% 0%,color-
 #app-shell.dz-luminous-v4 .v4-generated-live-list article{display:grid;gap:4px;min-width:0;padding:10px;border:1px solid var(--v4-line);border-radius:10px;background:var(--v4-fill);overflow-wrap:anywhere}
 #app-shell.dz-luminous-v4 .v4-generated-live-list strong{font-size:13px}
 #app-shell.dz-luminous-v4 .v4-generated-live-list small{font-size:11px;color:var(--v4-muted)}
+
+/* Compact contextual execution: same authoritative transcript store as chat. */
+#app-shell.dz-luminous-v4 .v4-context-tabs{flex-wrap:wrap}
+#app-shell.dz-luminous-v4 .v4-context-execution{min-width:0;margin:8px 0;padding:10px;overflow-wrap:anywhere}
+#app-shell.dz-luminous-v4 .v4-context-execution .dz-execution-row{flex-wrap:wrap}
+#app-shell.dz-luminous-v4 .v4-context-execution a,#app-shell.dz-luminous-v4 .v4-context-file-list a{color:var(--v4-accent);overflow-wrap:anywhere}
+#app-shell.dz-luminous-v4 .v4-context button:focus-visible{outline:2px solid var(--v4-accent);outline-offset:2px}
+
+/* Keyboard-visible focus across native surfaces; preserve user reduced-motion preference. */
+#app-shell.dz-luminous-v4 :is(button,a,input,select,textarea,summary,[tabindex]):focus-visible{outline:2px solid var(--v4-accent);outline-offset:3px}
+#app-shell.dz-luminous-v4 .v4-secondary-page:focus{outline:none}
+@media(prefers-reduced-motion:reduce){#app-shell.dz-luminous-v4 *,#app-shell.dz-luminous-v4 *::before,#app-shell.dz-luminous-v4 *::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
