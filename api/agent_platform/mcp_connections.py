@@ -860,7 +860,20 @@ class OAuthConnectionManager:
         require_action_gate()
         return await self._grant(owner=owner,alias=alias,capability=capability,authorized=authorized,action=True,automatic_chat=automatic_chat)
 
-    async def _grant(self,*,owner,alias,capability,authorized,primitive_kind=None,action=False,automatic_chat=False):
+    async def grant_catalog(self,*,owner,alias,authorized,automatic_chat=False):
+        """Metadata-only caller uses the signed catalog operation, never invokes the anchor."""
+        return await self._grant(owner=owner,alias=alias,capability=None,authorized=authorized,
+                                 automatic_chat=automatic_chat,catalog=True)
+
+    async def grant_dynamic_action(self,*,owner,alias,capability,authorized,automatic_chat=False):
+        """Action service only. An exact live schema and separate user approval are required."""
+        from .mcp_actions import require_action_gate
+        require_action_gate()
+        return await self._grant(owner=owner,alias=alias,capability=capability,authorized=authorized,
+                                 automatic_chat=automatic_chat,dynamic_action=True)
+
+    async def _grant(self,*,owner,alias,capability,authorized,primitive_kind=None,action=False,automatic_chat=False,
+                     catalog=False,dynamic_action=False):
         require_gate()
         if not authorized:
             raise ConnectionDenied("DragonZpyder capability policy denied")
@@ -880,10 +893,20 @@ class OAuthConnectionManager:
                 provider = reviewed_providers().get(row["provider_id"])
                 if (not provider or provider.mcp_url != row["resource"] or provider.issuer != row["issuer"]):
                     raise ConnectionDenied("MCP connection no longer approved")
+                if catalog or dynamic_action:
+                    from .mcp_network_boundary import enabled as namespace_enabled
+                    if not namespace_enabled() or provider.provider_id=="operly":
+                        raise ConnectionDenied("Live third-party catalog unavailable")
+                    if catalog:
+                        capability=sorted(provider.readonly_tools)[0]
+                    elif (provider.sdk_mode!="sdk_auto" or not isinstance(capability,str)
+                            or not _TOOL.fullmatch(capability)
+                            or capability in provider.readonly_tools or capability in dict(provider.approval_tools)):
+                        raise ConnectionDenied("Dynamic action unavailable")
                 approved=(dict(provider.approval_tools) if action else provider.readonly_tools if primitive_kind is None else
                           provider.resource_uris if primitive_kind=="resource" else
                           provider.prompt_names if primitive_kind=="prompt" else frozenset())
-                if capability not in approved or ((primitive_kind or action) and provider.sdk_mode!="sdk_auto"):
+                if (not dynamic_action and capability not in approved) or ((primitive_kind or action) and provider.sdk_mode!="sdk_auto"):
                     raise ConnectionDenied("MCP capability no longer approved")
                 required=set(dict(provider.approval_tools).get(capability,())) if action else set()
                 app_required=dict(provider.app_permissions).get(capability) if action else None
