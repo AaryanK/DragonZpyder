@@ -1,5 +1,17 @@
 # Codebase change records
 
+## 2026-12-10 — Discover all reviewed foreground MCP capability categories
+
+- `api/agent_platform/mcp_managed_catalog.py`: expose reviewed reads, inert action preparation, exact resources and prompts without manual account selection for unique opted-in accounts. Directory returns access requirements and runtime-unavailable state; no model-callable approval or write execution.
+- `api/agent_platform/mcp_connections.py`, `mcp_actions.py`: recheck automatic foreground consent at live context/action discovery and draft preparation; retain exact immutable action approval and current provider policy checks. No unattended writes or expanded scheduled authority.
+- `api/agent_platform/harness.py`: explicitly discover external writes/context through the app directory, not the read-only search; explain runtime unavailable instead of requesting meaningless selection.
+- `api/agent_platform/execution_contract.py`: do not classify explicit external repository destinations as chat downloads; retain explicit downloadable artifact obligations.
+- `api/agent_platform/first_party_chat.py`: log safe runtime/action/context readiness booleans for production qualification.
+- Regression tests cover automatic discovery categories, revocation, unavailable action runtime, and repository file vs downloadable artifact.
+
+Only reviewed provider capabilities are advertised; arbitrary unreviewed remote tools and unsupported MCP protocol features remain out of scope. Production action gate values are not readable through the connected Railway interface; validate readiness and actual approved file write after deployment.
+
+
 ## 2026-12-10 — Model-led connected service discovery and automatic foreground access
 
 - `api/agent_platform/mcp_connections.py`: encrypted owner/account-bound explicit automatic foreground-read consent, off for legacy connections, preserved through token refresh, rechecked under the grant transaction; no schema migration or credential exposure.
