@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-12-10 — Refresh reliability and connected account lifecycle
+
+- `web/frontend/src/runtime.jsx`: Add account-session-owned MCP catalog and conversation-scoped workflow refresh state to the existing workspace store; no persistent browser credentials.
+- `web/frontend/src/workspace-controller.js`: Reset account state on session identity change; remove the redundant global MCP selection event; distinguish current/stale workflow receipt reads, fence overlapping or wrong-view responses, allow explicit read-only retry without inference or replay.
+- `web/frontend/src/NativeMcpCenter.jsx`: Reuse shared same-origin/CSRF transport, retain last verified account metadata and selections on read failure, expose recorded active/expired/revoked status and scope strings, validate local disconnect confirmation and remove confirmed revoked aliases, allow fresh authorization only for reviewed providers. Guard session transitions and abort superseded reads; backend still owns authorization.
+- `web/frontend/src/PersonalTemplate.jsx`: Show stale background/app state and direct read-only recovery controls; no automatic repeat of an action.
+- `web/frontend/tests/native-routing.spec.js`: Mock provider lifecycle and read failure, verify selection preservation and inactive state, confirm explicit read-only receipt retry/deduplication without sending another chat. CI and authenticated production acceptance pending.
+
 ## 2026-12-10 — Ordered GenUI composition and provisional fence states
 
 - `web/frontend/src/GenerativeUI.jsx`: Emit ordered prose, widget and neutral provisional parts using the existing lossless top-level token and exact-schema checks. Incomplete recognized UI fences and valid final-only panels show neutral status during streaming; invalid/excess blocks remain ordinary text, and the same three-block limit applies to preview and final. Reference-style links retain combined prose rendering to preserve document-scoped definitions. No new network/approval authority.
