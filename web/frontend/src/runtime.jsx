@@ -84,6 +84,24 @@ export function patchWorkspace(patch){
   workspaceListeners.forEach(fn=>fn());
   return workspaceState;
 }
+// Explicit selections survive full-page navigation in this tab, scoped to
+// the authenticated owner. Stored aliases are hints, never authorization.
+const mcpSelectionKey=id=>typeof id==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(id)?"dz.mcp.selection.v1."+id:null;
+const validMcpSelection=ids=>Array.isArray(ids)?[...new Set(ids.filter(x=>typeof x==="string"&&/^c[a-f0-9]{30}$/.test(x)))].slice(0,10):[];
+export function restoreMcpSelection(id){
+  const key=mcpSelectionKey(id);if(!key)return [];
+  try{return validMcpSelection(JSON.parse(sessionStorage.getItem(key)||"[]"));}catch{return [];}
+}
+export function saveMcpSelection(ids){
+  const s=workspaceState,selected=validMcpSelection(ids);
+  if(!s.firstParty||!s.session)return;
+  const key=mcpSelectionKey(s.session.accountId);
+  if(key)try{sessionStorage.setItem(key,JSON.stringify(selected));}catch{}
+  patchWorkspace({selectedMcpConnections:selected});
+}
+export function clearMcpSelection(id){
+  const key=mcpSelectionKey(id);if(key)try{sessionStorage.removeItem(key);}catch{}
+}
 export function useWorkspaceState(){
   return React.useSyncExternalStore(subscribeWorkspace,()=>workspaceState,()=>initialWorkspace);
 }
