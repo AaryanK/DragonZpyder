@@ -1441,9 +1441,14 @@ test("Failed background result read is visible and retry reconciles without rese
   await expect(page.getByText("Schedule work",{exact:true})).toBeVisible();
   const retry=page.getByRole("button",{name:"Retry background updates"});
   await expect(retry).toBeVisible({timeout:20000});
-  unavailable=false;
+  // Verify real pointer hit testing while the failed read remains stable.
+  await retry.click({trial:true});
+  // Change the fixture only when the actual user click is dispatched, so
+  // the periodic read cannot remove the button before the test clicks it.
+  await page.exposeFunction("allowBackgroundFixtureRecovery",()=>{unavailable=false;});
+  await retry.evaluate(button=>button.addEventListener("pointerdown",()=>window.allowBackgroundFixtureRecovery(),{once:true}));
   await retry.click();
-  await expect(page.getByText("Recovered background result.",{exact:true})).toHaveCount(1);
+  await expect(page.getByText("Recovered background result.",{exact:true})).toHaveCount(1,{timeout:20000});
   await expect(retry).toHaveCount(0);
   expect(chatCalls).toBe(0);
 });
