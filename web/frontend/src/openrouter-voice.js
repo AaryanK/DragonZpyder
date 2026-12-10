@@ -136,6 +136,9 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
         await new Promise(resolve=>{node.onended=resolve;node.start();});
         if(playing===node)playing=null;
         node.disconnect();
+        // stopSpeech invalidates this version before stopping the node. Do not
+        // count interruption as a natural completion or block audio on receipt.
+        if(valid())void post("/playback/"+data.event_id+"/"+i,{},life.signal).catch(()=>{});
       }
       if(valid())onState("Listening — speak naturally","listening");
     }catch(error){if(valid()){failed=true;onState("Speech unavailable. The completed answer is in chat. Return to chat to continue.","error");}}
