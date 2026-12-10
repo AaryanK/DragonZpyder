@@ -385,7 +385,7 @@ def test_authenticated_text_harness_exposes_guide_without_schedule_tools(monkeyp
 def test_model_selected_capabilities_expose_only_authorized_candidates():
     import asyncio
     from types import SimpleNamespace
-    from agent_platform.harness import model_capability_selector
+    from agent_platform.capability_hub import model_capability_selector
 
     async def run():
         finite=SimpleNamespace(name="schedule_workflow")
@@ -431,7 +431,7 @@ def test_capability_selection_respects_combined_gateway_ceiling():
     import asyncio
     from types import SimpleNamespace
     from agent_platform.gateway_protocol import MAX_AGENT_TOOLS, AgentProtocolError
-    from agent_platform.harness import model_capability_selector
+    from agent_platform.capability_hub import model_capability_selector
 
     class Request:
         def __init__(self,tools):

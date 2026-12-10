@@ -85,7 +85,7 @@ Shared harness, runtime, capabilities, MCP, bridges, scheduling, budgets, memory
 | [`budget_reservations.py`](../../api/agent_platform/budget_reservations.py) | PostgreSQL AtomicBudgetStore and Decimal validation; transactional budget holds and unknown-cost reservations. | Reviewed |
 | [`business_canary.py`](../../api/agent_platform/business_canary.py) | Navigation hint: business canary; source behavior not independently reviewed. | Indexed |
 | [`business_canary_cli.py`](../../api/agent_platform/business_canary_cli.py) | Navigation hint: business canary cli; source behavior not independently reviewed. | Indexed |
-| [`capability_hub.py`](../../api/agent_platform/capability_hub.py) | Per-run tool discovery and binding; capability authority must not be cached across runs. | Reviewed |
+| [`capability_hub.py`](../../api/agent_platform/capability_hub.py) | Run-scoped provider binding and model-led schema exposure; shared gateway ceiling. | Reviewed |
 | [`computer.py`](../../api/agent_platform/computer.py) | Signed transport for existing Operly sandbox runner; not itself a bound agent tool. | Reviewed |
 | [`delegation_trace.py`](../../api/agent_platform/delegation_trace.py) | Privacy-minimal LangChain callback measuring task invocation and overlap without prompts or outputs. | Reviewed |
 | [`eval_runner.py`](../../api/agent_platform/eval_runner.py) | Navigation hint: eval runner; source behavior not independently reviewed. | Indexed |
@@ -283,7 +283,7 @@ Backend contracts, regressions, PostgreSQL integration, and explicitly gated liv
 | [`test_artifact_evidence.py`](../../api/tests/test_artifact_evidence.py) | Test target: artifact evidence; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_budget_postgres_integration.py`](../../api/tests/test_budget_postgres_integration.py) | Test target: budget postgres integration; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_budget_reservations.py`](../../api/tests/test_budget_reservations.py) | Test target: budget reservations; inspect assertions and fixtures for the exact contract. | Indexed |
-| [`test_capability_hub.py`](../../api/tests/test_capability_hub.py) | Test target: capability hub; inspect assertions and fixtures for the exact contract. | Indexed |
+| [`test_capability_hub.py`](../../api/tests/test_capability_hub.py) | Run-scoped provider binding and model-led schema exposure; shared gateway ceiling. | Reviewed |
 | [`test_fastapi_gateway.py`](../../api/tests/test_fastapi_gateway.py) | Test target: fastapi gateway; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_first_party_agent_stream.py`](../../api/tests/test_first_party_agent_stream.py) | Test target: first party agent stream; inspect assertions and fixtures for the exact contract. Covers bounded model retries and provider-timeout checkpoint recovery. Tests explicit artifact obligations. | Indexed |
 | [`test_first_party_chat.py`](../../api/tests/test_first_party_chat.py) | Test target: first party chat; inspect assertions and fixtures for the exact contract. | Indexed |
