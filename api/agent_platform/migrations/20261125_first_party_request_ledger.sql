@@ -28,3 +28,6 @@ ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS failure_eviden
 
 -- First authenticated client receipt; separate from authoritative ledger timestamps.
 ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS client_received_at timestamptz;
+
+-- Optional client-reported elapsed durations only; never used for authority.
+ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS client_delivery_metrics jsonb;
