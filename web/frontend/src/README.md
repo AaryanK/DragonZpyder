@@ -171,3 +171,5 @@ Version 6 supports provisional read-only static widgets from complete streaming 
 ## 2026-12-10 — Frontend contract fixes
 
 GenUI normalizes CRLF and accepts up to 131072 response characters; the controller uses the same bounded provisional limit. Per-widget limits and final-only execution controls remain unchanged. Workflow failure receipt IDs use the canonical `workflow-result:<uuid>:failure:<sequence>` shape and display as needs attention in their originating chat. CI pending.
+
+GenUI composition preserves the original prose/widget order for independently renderable prose sections. Reference-style definitions retain combined prose. Recognized incomplete and final-only valid panels show neutral streaming placeholders, while malformed and excess blocks remain literal. The three accepted-block budget is shared by provisional and final rendering. CI pending.
