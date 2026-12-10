@@ -393,7 +393,7 @@ def compact_duplicate_research():
     return compact
 
 
-def bounded_inference_recovery():
+def bounded_inference_recovery(telemetry=None):
     """Retry one transient model invocation per graph, never replay tools.
 
     Reuse the authorized gateway and the original outer execution deadline.
@@ -413,7 +413,17 @@ def bounded_inference_recovery():
             if retried or inference_failure_code(exc) != "INFERENCE_PROVIDER_UNAVAILABLE":
                 raise
             retried = True
-            return await handler(request)
+            if telemetry is not None:
+                telemetry.record_boundary("model_provider_retry","attempted")
+            try:
+                result=await handler(request)
+            except BaseException:
+                if telemetry is not None:
+                    telemetry.record_boundary("model_provider_retry","unconfirmed")
+                raise
+            if telemetry is not None:
+                telemetry.record_boundary("model_provider_retry","returned")
+            return result
 
     return retry_provider_failure
 
@@ -925,7 +935,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             stop_repeating_agent,
             *([reject_unsupported_research] if allow_search else []),
             compact_duplicate_research(),
-            *([bounded_inference_recovery()] if routing_middleware is None and os.getenv("DRAGONZPYDER_AGENT_USE_GATEWAY") == "1" else []),
+            *([bounded_inference_recovery(telemetry)] if routing_middleware is None and os.getenv("DRAGONZPYDER_AGENT_USE_GATEWAY") == "1" else []),
             *computer_failure_guard,
             *([routing_middleware] if routing_middleware is not None else []),
             *interpreter,
