@@ -1,5 +1,44 @@
 # Codebase change records
 
+## 2026-12-10 — Model-led connected service discovery and automatic foreground access
+
+- `api/agent_platform/mcp_connections.py`: encrypted owner/account-bound explicit automatic foreground-read consent, off for legacy connections, preserved through token refresh, rechecked under the grant transaction; no schema migration or credential exposure.
+- `api/agent_platform/mcp_connection_http.py`: explicit connect consent and authenticated CSRF-checked consent update endpoint; clean OAuth completion link back to chat.
+- `api/agent_platform/mcp_managed_catalog.py`: provider-neutral bounded ranked search across reviewed app metadata, including unconnected providers; expose only a few search results, not thousands of tool schemas. Automatically bind only uniquely resolved active accounts with explicit consent, preserving per-use authority and the common isolated broker; ambiguous accounts require user choice. Automatic consent does not authorize writes, resources or scheduled execution.
+- `api/agent_platform/first_party_chat.py`: offer app discovery in authenticated foreground text even with zero selected accounts; automatically make eligible reads discoverable without browser selection; core chat continues if the optional directory is unavailable. No authority expansion to delegated/voice/worker runs.
+- `api/agent_platform/harness.py`: model-led service choice, connect/enable/choose only when needed, exact reviewed tool identifiers, no arbitrary URL or credentials.
+- `api/agent_platform/run_telemetry.py`: record search_apps as a bounded tool family.
+- `web/frontend/src/NativeMcpCenter.jsx`: connect once with disclosed automatic-read consent; account-scoped revocation toggle, provider-filtered app settings from discovery.
+- `web/frontend/src/PersonalTemplate.jsx`: first-party app-directory deep link, compact optional app management control.
+- `api/tests/test_mcp_connections.py`: cover old-account default denial, owner isolation, explicit consent, refresh, revocation, ambiguity and unconnected-service discovery.
+- `web/frontend/tests/native-routing.spec.js`: distinguish existing manual selection from new automatic consent and retain account isolation regression.
+
+This is an initial reviewed-registry implementation, not arbitrary server installation or unbounded registry capacity. Existing manifest and provider limits remain. No new scheduler, new execution backend, or permission to mutate provider state. OAuth completion returns to chat; automatically resuming the original request is not yet implemented. CI and production qualification pending.
+
+
+## 2026-12-10 — Shared connected-app latency and composer improvements
+
+- `api/agent_platform/mcp_managed_catalog.py`: bounded 120-second, 128-entry process-local metadata cache for the existing isolated broker; every lookup requires fresh owner/account/credential authorization; no cached credentials or execution authority. Rebuild the restricted adapter from safe exact-schema metadata, avoiding a redundant remote discovery before invocation. The private host still rediscovers and validates exact schema and arguments; failures invalidate cached metadata, never retry automatically. Log fixed cache and invocation timing fields only.
+- `api/tests/test_mcp_connections.py`: exercise warm description and invocation, owner separation, failed-call eviction, token redaction and live reauthorization/revocation with synthetic grants.
+- `web/frontend/src/PersonalTemplate.jsx`: replace the detached account-count banner with a compact Apps control in the composer toolbar; show known account labels in the tooltip, preserve explicit selection and existing management surface.
+- `web/frontend/tests/native-routing.spec.js`: check composer placement, selected count persistence and identity reset.
+
+Production GitHub file read was demonstrated; a missing README returned an opaque child rejection. This increment does not change the pinned execution host or claim provider-error classification, cold-start acceleration, multi-provider live qualification or a measured latency SLA. Future providers must pass the same shared authorization, schema, timing, error and UX qualification; no GitHub-specific fast path.
+
+
+## 2026-12-10 — Preserve selected MCP accounts across same-tab navigation
+
+- `web/frontend/src/runtime.jsx`: save only validated opaque MCP aliases and confirmed account identity in tab-local session storage; no bearer credentials or new authority. Clear on logout or account mismatch.
+- `web/frontend/src/AccountTemplate.jsx`: restore the explicit selection for the verified identity and clear it on logout.
+- `web/frontend/src/workspace-controller.js`: restore selection before the chat session is initialized, using the verified profile identity; optional profile failure does not grant restored authority. Existing per-request alias validation remains mandatory.
+- `web/frontend/src/NativeMcpCenter.jsx`: persist explicit checkbox changes, prune revoked accounts and retain same-tab selections across navigation.
+- `web/frontend/src/PersonalTemplate.jsx`: expose selected account count and a link to review apps directly in the composer.
+- `api/agent_platform/first_party_chat.py`: log only the selected-account count and bound catalog-tool count for each request, not aliases, message bodies, tokens or provider responses.
+- `web/frontend/tests/native-routing.spec.js`: cover account selection to full chat navigation, page reload, actual submitted alias and different identity reset.
+
+Verified source defect: the account page used in-memory state, while the chat controller reset selected aliases when initializing the next page. The user has successfully completed live GitHub OAuth. Actual live MCP invocation from chat remains unverified. This change preserves explicit consent in the same tab, not across all devices or newly opened tabs.
+
+
 ## 2026-12-10 — Retire signed Personal legacy wake execution
 
 - `api/agent_platform/personal_bridge.py`: Remove the retired scheduled direct-read invocation, duplicate alias policy and special receipt construction. Keep deprecated request fields only to reject old signed wakes with HTTP 410 before graph/status/MCP/model dispatch; preserve ordinary signed Personal chat, scoped historical status and cancellation. Current and deployed Operly Personal clients omit the obsolete fields. Fresh scheduler inventory required before rollout.
