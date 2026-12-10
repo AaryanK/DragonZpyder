@@ -97,3 +97,7 @@ The separate existing DRAGONZPYDER AGENT STAGING project has an empty staging en
 ## Shared boundary successor
 
 The earlier GitHub-only implementation is superseded by mcp_network_boundary.py, with per-operation authority derived from server-reviewed manifests or signed grants, separate official SDK v2 runtime, and common OAuth, tool, probe, primitive and approved interactive execution. The one-shot probe now tests Microsoft Learn in addition to GitHub metadata. Passing the older namespace test does not certify the new image, all SDK features or live account OAuth. Production activation remains separately gated.
+
+## Production host correction (2026-12-10)
+
+The deployed API container failed user/network namespace creation before any OAuth request. The previously qualified probe and existing Computer service ran on Railway VMs. The optional signed remote execution transport moves only fixed MCP SDK/OAuth execution to the existing private namespace host, not the API credential store, agent, user Computer session or authorization layer. The runner has a distinct UID/GID and no inherited credentials; code is packaged from the canonical API path. The route and API selection are independently opt-in and fail closed. Actual signed startup preflight and live provider tests are required before marking this host qualified. No extra service or database.
