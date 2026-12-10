@@ -1,5 +1,17 @@
 # Codebase change records
 
+## 2026-12-10 — Connected account selection across browser routes
+
+- `web/frontend/src/runtime.jsx`: persist explicit opaque account selections in signed-in-tab sessionStorage, keyed by authenticated account identity. Restore only the current owner's selections; no tokens or new grants stored.
+- `web/frontend/src/AccountTemplate.jsx`: restore explicit selections after confirmed account identity and clear on logout.
+- `web/frontend/src/workspace-controller.js`: use the authenticated session's account identity to restore selections across full-page navigation and reload; clear on logout. Existing server-side authorization remains mandatory on every request.
+- `web/frontend/src/NativeMcpCenter.jsx`: persist selection toggles and remove disconnected or no-longer-active aliases after authoritative refresh.
+- `web/frontend/src/PersonalTemplate.jsx`: show selected app count/labels in the chat composer and offer direct navigation to app controls.
+- `api/agent_platform/first_party_chat.py`: include authenticated account ID in session readback for owner-scoped browser preference restoration; log only selected account count and bound catalog tool count, without identities, aliases or credentials.
+- `api/agent_platform/harness.py`: prefer authorized connected-account reads over public search, including optional capability selection when needed.
+- `web/frontend/tests/native-routing.spec.js`: test real account-page toggle, full navigation, streamed request alias, refresh, and different-owner isolation. Live account authorization already succeeds; actual MCP invocation remains to be verified. No automatic opt-in or cross-device persistence.
+
+
 ## 2026-12-10 — OAuth HTTP client compatibility
 
 - `api/agent_platform/mcp_connections.py`: select the actual Authlib client's HTTPX transport and response types for authorization, token exchange, refresh and revocation while retaining the canonical reviewed namespace wire transport. Live browser authorization initiation returned 200 but callback crashed because Authlib's httpx2 client received an incompatible httpx response stream. No direct-connect fallback or credential/authority changes.
