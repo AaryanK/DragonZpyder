@@ -102,7 +102,6 @@ Source reading (opt-in): `web_research.py` creates a fresh search/fetch grant fo
 | [`memory.py`](memory.py) | PersonalMemory and Mem0 configuration for separately provisioned or explicitly approved shared pgvector; caller owns consent. | Reviewed |
 | [`model_capabilities.py`](model_capabilities.py) | Fixed OpenRouter catalog preflight for advertised tool support and context size; live smoke still required. | Reviewed |
 | [`monitor.py`](monitor.py) | Deterministic staging web monitor: normalize snapshots, compare sources, fingerprint and persist state across wakes. | Reviewed |
-| [`monitor_admin.py`](monitor_admin.py) | Navigation hint: monitor admin; source behavior not independently reviewed. | Indexed |
 | [`native_canary.py`](native_canary.py) | Finite native-only scheduled LangChain tool canary with signed Personal scope and persisted receipts. | Reviewed |
 | [`openrouter_spend_guard.py`](openrouter_spend_guard.py) | Strict provider cap preflight, rejecting missing, reset or excessive limits before model dispatch. | Reviewed |
 | [`operly_broker.py`](operly_broker.py) | Verifies Operly wrapper context and uses short-lived opaque leases for remote read-only tools. | Reviewed |

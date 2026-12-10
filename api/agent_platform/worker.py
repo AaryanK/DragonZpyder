@@ -16,17 +16,7 @@ def main() -> None:
     hatchet = Hatchet()
     task = make_agent_task(hatchet)
     workflows = [make_ping_task(hatchet), task]
-    if (os.getenv("DRAGONZPYDER_AGENT_HARNESS_V2") == "1"
-            and os.getenv("DRAGONZPYDER_WEB_MONITOR_ENABLED") == "1"
-            and os.getenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED") == "1"):
-        from .monitor import make_monitor_task
-        workflows.append(make_monitor_task(hatchet))
-    if os.getenv("DRAGONZPYDER_LOCAL_MONITOR_ENABLED") == "1":
-        # Staging-only, explicit operator-scheduled local monitor.
-        # Worker registration does NOT create or modify a Hatchet cron.
-        from .local_monitor import make_local_monitor_task, require_monitor_gate
-        require_monitor_gate()
-        workflows.append(make_local_monitor_task(hatchet))
+    # Retired staging monitors retain diagnostic logic, not scheduler registration.
     # Legacy Personal MCP wakes and execution graphs are retired from worker
     # registration. Stale environment flags cannot re-enable dispatch.
     # Keep historical status and cancellation on the separately signed API.

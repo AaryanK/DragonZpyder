@@ -4,7 +4,6 @@ python -m agent_platform.local_monitor_cli snapshot
 python -m agent_platform.local_monitor_cli migrate
 python -m agent_platform.local_monitor_cli once
 python -m agent_platform.local_monitor_cli history
-python -m agent_platform.local_monitor_cli install-cron
 """
 from __future__ import annotations
 
@@ -14,8 +13,7 @@ import json
 import os
 
 from .local_monitor import (
-    MONITOR_SCHEMA, execute_local_monitor_tick, install_staging_monitor_cron,
-    make_local_monitor_task, require_monitor_gate,
+    MONITOR_SCHEMA, execute_local_monitor_tick, require_monitor_gate,
 )
 
 
@@ -55,19 +53,9 @@ async def _history() -> dict:
         await con.close()
 
 
-async def _install_cron() -> dict:
-    require_monitor_gate()
-    if os.getenv("DRAGONZPYDER_LOCAL_MONITOR_CRON_INSTALL_ALLOWED") != "1":
-        raise RuntimeError("Operator approval required before registering a cron")
-    from hatchet_sdk import Hatchet
-    hatchet = Hatchet()
-    await install_staging_monitor_cron(make_local_monitor_task(hatchet))
-    return {"cron_submitted": True, "cron_name": "dragonzpyder-staging-worker-health-v1"}
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description="DragonZpyder local worker monitor")
-    parser.add_argument("command", choices=("snapshot", "migrate", "once", "history", "install-cron"))
+    parser.add_argument("command", choices=("snapshot", "migrate", "once", "history"))
     cmd = parser.parse_args().command
     if cmd == "snapshot":
         from .local_monitor import sample_local_tools
@@ -76,10 +64,8 @@ def main() -> None:
         output = asyncio.run(_migrate())
     elif cmd == "once":
         output = asyncio.run(execute_local_monitor_tick())
-    elif cmd == "history":
-        output = asyncio.run(_history())
     else:
-        output = asyncio.run(_install_cron())
+        output = asyncio.run(_history())
     print(json.dumps(output, sort_keys=True, indent=2))
 
 

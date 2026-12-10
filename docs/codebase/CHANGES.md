@@ -9,6 +9,24 @@
 - `web/tests/test_mesh_image_generation.py`: Decode HTTPX request content with json.loads; Request has no json() method. Preserve the exact outbound payload assertion.
 
 
+## 2026-12-09 — Retire independent monitor scheduling paths
+
+- `api/agent_platform/monitor_admin.py`: Remove legacy independent cron creation.
+- `api/agent_platform/worker.py`: Remove duplicate scheduling or update diagnostics, regression and navigation.
+- `api/agent_platform/monitor.py`: Remove duplicate scheduling or update diagnostics, regression and navigation.
+- `api/agent_platform/local_monitor.py`: Remove duplicate scheduling or update diagnostics, regression and navigation.
+- `api/agent_platform/local_monitor_cli.py`: Remove duplicate scheduling or update diagnostics, regression and navigation.
+- `api/tests/test_agent_web_monitor.py`: Remove duplicate scheduling or update diagnostics, regression and navigation.
+- `api/tests/test_local_monitor.py`: Remove duplicate scheduling or update diagnostics, regression and navigation.
+- `api/tests/test_agent_stack_integration.py`: Remove duplicate scheduling or update diagnostics, regression and navigation.
+- `api/agent_platform/WEB_MONITORING.md`: Remove duplicate scheduling or update diagnostics, regression and navigation.
+- `api/agent_platform/LOCAL_COMPUTER_AUTONOMY.md`: Remove duplicate scheduling or update diagnostics, regression and navigation.
+- `api/agent_platform/CODE_MAP.md`: Remove duplicate scheduling or update diagnostics, regression and navigation.
+- `docs/codebase/FILE_INDEX.md`: Remove duplicate scheduling or update diagnostics, regression and navigation.
+- `docs/codebase/IMPLEMENTATION.md`: Remove duplicate scheduling or update diagnostics, regression and navigation.
+
+No production change; existing scheduler reconciliation and CI pending.
+
 ## 2026-12-09 — Remove duplicate Web Node HTTP backend
 
 - `web/server.mjs`: Remove obsolete Node HTTP implementation or its backend-only tests; canonical FastAPI contract retained.

@@ -129,11 +129,11 @@ def test_worker_ignores_stale_legacy_workflow_flags(monkeypatch):
         "AGENTS_ENABLED", "AGENT_WORKER_ALLOWED",
         "PERSONAL_MCP_SCHEDULED_ENABLED", "EXECUTION_GRAPH_ENABLED",
         "PERSONAL_GOAL_CONTROLLER_ENABLED", "NATIVE_DURABLE_WORKFLOWS_ENABLED",
-        "NATIVE_CRON_ENABLED",
+        "NATIVE_CRON_ENABLED", "WEB_MONITOR_ENABLED", "LOCAL_MONITOR_ENABLED",
+        "AGENT_HARNESS_V2", "AGENT_WEB_SEARCH_ENABLED",
     ):
         monkeypatch.setenv("DRAGONZPYDER_" + flag, "1")
-    for flag in ("WEB_MONITOR_ENABLED", "LOCAL_MONITOR_ENABLED",
-                 "NATIVE_CANARY_ENABLED", "OPERLY_WORKFLOW_DISPATCH_ENABLED"):
+    for flag in ("NATIVE_CANARY_ENABLED", "OPERLY_WORKFLOW_DISPATCH_ENABLED"):
         monkeypatch.setenv("DRAGONZPYDER_" + flag, "0")
     monkeypatch.setenv("HATCHET_CLIENT_TOKEN", "offline-test")
     observed = {}
