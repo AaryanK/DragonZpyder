@@ -251,7 +251,8 @@ def test_routine_action_uses_one_shot_ledger_and_exact_current_turn(monkeypatch)
     alias="c"+"b"*30
     args={"owner":"AaryanK","repo":"zpydy-mcp-test","path":"mcp-test.txt","content":"aGVsbG8=","branch":"main"}
     schema={"type":"object","properties":{k:{"type":"string"} for k in args},"required":list(args)}
-    policy={"provider":"github","tool":"create_or_update_file","routine_eligible":True}
+    policy={"provider":"github","tool":"create_or_update_file","routine_eligible":True,
+            "required_scopes":[],"required_app_permissions":["contents:write"]}
     tool=SimpleNamespace(name=broker.tool_alias(alias,policy["tool"]),args_schema=schema,description="Create file")
     tool.ainvoke=AsyncMock(return_value={"content":[{"type":"text","text":"ok"}]})
     grant=broker.McpGrant(alias,"https://example.com/mcp",frozenset({"example.com"}),
