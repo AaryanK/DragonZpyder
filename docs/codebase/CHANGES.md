@@ -1,5 +1,18 @@
 # Codebase change records
 
+## 2026-12-10 — Residual execution architecture cleanup
+
+- `api/agent_platform/personal_bridge.py`: Remove the unused prompt-only checkpoint matcher, superseded by the exact server-generated turn ID in the shared execution contract. Current signed Personal dispatch, authorization, scheduled-read compatibility, and historical status are unchanged.
+- `api/tests/test_personal_quota_checkpoint.py`: Migrate the historical prompt-only tests to the canonical exact-turn contract, including repeated/superseded turns and missing checkpoints; retain receipt isolation coverage. CI pending.
+- `docs/universal-harness-v4.md`: Record the residual compatibility and transport audit, distinguish active conditional paths from teardown/diagnostic helpers, and list cutover gates without claiming production qualification.
+
+
+- `api/agent_platform/persistent_graph.py`, `api/agent_platform/personal_goal_tools.py`, `api/agent_platform/personal_bridge.py`: Remove inert history-only mode switches and their callers; historical status/cancellation are the only available tools regardless of stale scheduler configuration. Preserve signed account validation, historical record ownership and existing gates.
+- `api/tests/test_persistent_graph.py`, `api/tests/test_personal_goal_tools.py`, `api/tests/test_personal_mcp_bridge.py`: Assert historical-only tool exports and signed scope without the unused factory mode; retain stale scheduler flag regression coverage.
+- `api/main.py`, `web/main.py`: Stop advertising retired Personal MCP scheduler, goal controller and native realtime voice flags as live configuration. Canonical voice, historical graph access and diagnostic monitor gates are unchanged. Existing Railway variable values are not modified.
+- `api/tests/test_usage_audit.py`, `web/tests/test_native_first_party_proxy.py`: Verify retired flags do not appear in reviewed configuration inventories, even if set in the environment.
+- `api/agent_platform/monitor.py`: Correct outdated scheduler documentation to reflect retained deterministic operator diagnostics; remove unused timedelta import. No monitor behavior or stored records change.
+
 ## 2026-12-10 — Native execution presentation convergence
 
 - `web/frontend/src/PersonalTemplate.jsx`: keep pending progress before response text, move settled execution evidence after the answer and ordered GenUI, consolidate the ordinary completed receipt into one collapsed disclosure, and preserve expanded failure, uncertain, planned and artifact-bearing records. Reuse bounded backend receipt projection for context and transcript. No changes to transport, action authorization, tool execution, persistence or receipt semantics.
