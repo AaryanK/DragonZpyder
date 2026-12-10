@@ -571,7 +571,7 @@ async def _runner_entry():
         raise BoundaryDenied("Operation exceeds input bound")
     operation = json.loads(raw)
     if not isinstance(operation, dict) or operation.get("op") not in {
-        "check", "oauth", "discover", "invoke", "probe", "primitive", "interactive"
+        "check", "oauth", "discover", "invoke", "probe", "primitive", "interactive", "catalog"
     }:
         raise BoundaryDenied("Invalid execution host operation")
     value = await run_operation(operation)
