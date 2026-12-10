@@ -20,3 +20,6 @@ CREATE INDEX IF NOT EXISTS dz_native_workflows_capacity_wait ON dz_native_workfl
 
 -- Optional operator-only terminal phase diagnostics; never used to resume execution.
 ALTER TABLE dz_native_workflows ADD COLUMN IF NOT EXISTS failure_evidence jsonb;
+
+-- Optional trusted scheduling trace context, independent of plan and execution authority.
+ALTER TABLE dz_native_workflows ADD COLUMN IF NOT EXISTS scheduling_traceparent text;
