@@ -603,3 +603,7 @@ MCP browser connection endpoints and the independent identity-status route deleg
 ## Web HTTP backend retirement (review branch)
 
 FastAPI `web/main.py` is the only Web server. Remove the obsolete Node server, its three server-only handlers and two obsolete Node backend test suites. Keep React/Vite, browser image-progress tests, Python Mesh and voice compatibility until account cutover, and canonical API gateway tests. AI Mesh CI exercises actual FastAPI routes plus the independent browser timing utility. No Railway configuration, user records or production routes changed. Native account cutover is separate.
+
+## Legacy monitor scheduler retirement (review branch)
+
+Remove independent staging web and local health Hatchet registrations and cron creation helpers. Keep monitoring algorithms, local diagnostic CLI and database receipts. Native workflow and cron registration remain unchanged; no production schedules, records or infrastructure changed. Before rollout, reconcile existing monitor jobs and crons against live Hatchet inventory.
