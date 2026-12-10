@@ -19,7 +19,7 @@ from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExport
 _PROVIDER = None
 
 
-def setup_telemetry():
+def setup_telemetry(service_name="dragonzpyder-inference"):
     global _PROVIDER
     host = os.getenv("DRAGONZPYDER_LANGFUSE_HOST", "").rstrip("/")
     public = os.getenv("DRAGONZPYDER_LANGFUSE_PUBLIC_KEY", "")
@@ -33,7 +33,7 @@ def setup_telemetry():
         return True
     credentials = base64.b64encode(f"{public}:{secret}".encode()).decode()
     provider = TracerProvider(resource=Resource.create({
-        "service.name": "dragonzpyder-inference",
+        "service.name": service_name,
         "deployment.environment.name": os.getenv("RAILWAY_ENVIRONMENT_NAME", "production"),
     }))
     provider.add_span_processor(BatchSpanProcessor(
@@ -75,3 +75,26 @@ def span_trace_id(span) -> str:
     if context and context.is_valid:
         return f"{context.trace_id:032x}"
     return ""
+
+
+@contextmanager
+def operation_span(name, *, parent_headers=None):
+    """Fixed internal operation names only. Never attach exception content."""
+    from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
+    parent=None if parent_headers is None else TraceContextTextMapPropagator().extract(
+        {"traceparent":parent_headers.get("traceparent","")})
+    tracer=trace.get_tracer("dragonzpyder.operations","1.0")
+    with tracer.start_as_current_span(name,context=parent,record_exception=False,
+                                     set_status_on_exception=False) as span:
+        try:
+            yield span
+        except BaseException:
+            span.set_status(trace.Status(trace.StatusCode.ERROR))
+            raise
+
+
+def outbound_trace_headers():
+    from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
+    carrier={}
+    TraceContextTextMapPropagator().inject(carrier)
+    return {"traceparent":carrier["traceparent"]} if "traceparent" in carrier else {}
