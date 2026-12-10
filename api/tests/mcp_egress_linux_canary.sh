@@ -27,7 +27,7 @@ sudo ip netns exec "$ns" ip -6 addr add fd42:72::2/64 dev "$guestif" nodad
 sudo ip netns exec "$ns" ip link set "$guestif" up
 sudo ip netns exec "$ns" ip route add 192.0.2.72/32 via 10.231.72.1
 # No default route, no production routes or credentials.
-python3 -u api/tests/mcp_egress_ci_fixture.py >"$RUNNER_TEMP/mcp-relay.log" 2>&1 &
+env -u PROBE_TOKEN python3 -u api/tests/mcp_egress_ci_fixture.py >"$RUNNER_TEMP/mcp-relay.log" 2>&1 &
 relay_pid=$!
 for i in $(seq 1 20); do
   if grep -q 'ready' "$RUNNER_TEMP/mcp-relay.log"; then break; fi
@@ -92,3 +92,6 @@ code=$(guest curl --silent --show-error --proxy "$proxy" --noproxy '' \
 echo "GitHub MCP anonymous HTTP status: $code"
 [[ "$code" == 401 || "$code" == 403 || "$code" == 405 ]]
 echo "ISOLATED CI NETWORK POLICY PASS; NOT STAGING OR PRODUCTION CERTIFICATION"
+# Token only via stdin, never a command-line argument or relay environment.
+[[ -n "${PROBE_TOKEN:-}" ]]
+printf "%s\n" "$PROBE_TOKEN" | guest env PYTHONPATH="$PWD/api" /tmp/dz-mcp-ci-venv/bin/python "$PWD/api/tests/mcp_egress_authenticated_ci.py"
