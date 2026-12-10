@@ -207,7 +207,7 @@ export function PersonalTemplate() {
   const busy=state.sending||state.meshBusy;
   const canSubmit=!state.runLimitReached;
   const unavailable=state.firstParty&&state.session?.nativeChatEnabled===false;
-  const voiceAvailable=Boolean(state.session)&&(!state.firstParty||state.session.voiceEnabled===true)&&!state.archiveSelected;
+  const voiceAvailable=Boolean(state.session)&&(!state.firstParty||(state.session.voiceEnabled===true&&state.nativeCapabilities.openrouter_voice_enabled===true&&state.session.nativeChatEnabled!==false))&&!state.archiveSelected;
   const ledger=Boolean(state.firstParty&&state.session&&state.nativeCapabilities.request_ledger_enabled===true&&state.lastRequestId);
   const pending=Boolean(state.draft.trim()||state.agentFiles.length||state.meshAttachments);
   const automatic=state.nativeCapabilities.automatic_tools_enabled===true&&state.nativeCapabilities.request_ledger_enabled===true&&state.nativeCapabilities.agent_stream_enabled===true;
