@@ -76,6 +76,27 @@ const initialWorkspace=Object.freeze({
   meshBusy:false,meshAttachments:false,approvalOpen:false,approvalBusy:null,
   openConversation:null,removeAttachment:null,approve:null,reject:null
 });
+// Tab-local selection is a user preference, not an authorization grant.
+const MCP_SELECTION_KEY="dz.mcp.selected.v1";
+const validMcpAliases=ids=>Array.isArray(ids)?[...new Set(ids.filter(id=>typeof id==="string"&&/^c[a-f0-9]{30}$/.test(id)))].slice(0,10):[];
+export function restoreMcpSelection(accountId){
+  if(typeof accountId!=="string"||!accountId)return [];
+  try{
+    const saved=JSON.parse(sessionStorage.getItem(MCP_SELECTION_KEY)||"null");
+    if(saved?.accountId!==accountId){sessionStorage.removeItem(MCP_SELECTION_KEY);return [];}
+    return validMcpAliases(saved.ids);
+  }catch{return [];}
+}
+export function clearMcpSelection(){
+  try{sessionStorage.removeItem(MCP_SELECTION_KEY);}catch{}
+}
+export function setMcpSelection(ids){
+  const selected=validMcpAliases(ids),session=workspaceState.session;
+  if(workspaceState.firstParty&&session?.accountId){
+    try{sessionStorage.setItem(MCP_SELECTION_KEY,JSON.stringify({accountId:session.accountId,ids:selected}));}catch{}
+  }
+  patchWorkspace({selectedMcpConnections:selected});
+}
 export let workspaceState=initialWorkspace;
 const workspaceListeners=new Set();
 const subscribeWorkspace=fn=>{workspaceListeners.add(fn);return()=>workspaceListeners.delete(fn);};
