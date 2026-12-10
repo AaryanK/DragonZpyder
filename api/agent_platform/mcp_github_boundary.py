@@ -15,6 +15,7 @@ import http.server
 import ipaddress
 import json
 import os
+import re
 from pathlib import Path
 import select
 import signal
@@ -29,7 +30,7 @@ from urllib.parse import urlsplit
 import httpx
 
 GITHUB_URL = "https://api.githubcopilot.com/mcp"
-HOSTS = frozenset({"github.com", "api.githubcopilot.com"})
+HOSTS = frozenset({"github.com", "api.githubcopilot.com", "api.github.com"})
 READS = frozenset({"get_file_contents", "issue_read"})
 MAX_INPUT = 128_000
 MAX_OUTPUT = 256_000
@@ -265,6 +266,9 @@ def _oauth_target(method, url):
         ("github.com", "/login/oauth/.well-known/openid-configuration"),
     }
     allowed_post = {("github.com", "/login/oauth/access_token")}
+    if (method == "DELETE" and p.hostname == "api.github.com"
+            and re.fullmatch(r"/applications/[A-Za-z0-9._-]{1,128}/token", p.path)):
+        return
     if (p.hostname, p.path) not in (allowed_get if method == "GET" else allowed_post if method == "POST" else set()):
         raise BoundaryDenied("Unreviewed OAuth operation")
 
@@ -277,7 +281,7 @@ class GitHubOAuthTransport(httpx.AsyncBaseTransport):
         if len(body) > MAX_HTTP:
             raise BoundaryDenied("OAuth request too large")
         headers = [(k,v) for k,v in request.headers.multi_items()
-                   if k.lower() in {"accept","content-type","authorization","user-agent"}]
+                   if k.lower() in {"accept","content-type","authorization","user-agent","x-github-api-version"}]
         value = await run_operation({"op":"oauth","method":method,"url":url,
                                      "headers":headers,"body":_b64(body)})
         return httpx.Response(value["status"], headers=value["headers"],
@@ -288,7 +292,7 @@ async def _oauth(operation):
     method, url = operation["method"], operation["url"]
     _oauth_target(method,url)
     headers = operation["headers"]
-    if any(k.lower() not in {"accept","content-type","authorization","user-agent"} for k,v in headers):
+    if any(k.lower() not in {"accept","content-type","authorization","user-agent","x-github-api-version"} for k,v in headers):
         raise BoundaryDenied("Unreviewed OAuth header")
     body = _unb64(operation["body"])
     if len(body)>MAX_HTTP:
