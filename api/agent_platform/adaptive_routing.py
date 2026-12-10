@@ -109,7 +109,7 @@ def select_model(objective: str, *, has_tools=False, has_attachments=False,
     return measured_route(route,profiles=reviewed_profiles(),approved_models=approved)
 
 
-def recovery_middleware(*, initial_model, reasoning_model, max_escalations=1):
+def recovery_middleware(*, initial_model, reasoning_model, max_escalations=1, telemetry=None):
     """Switch the next model call on observed repeated failure, never replay a tool.
 
     This is optional per-graph middleware. It uses the same model client,
@@ -143,6 +143,8 @@ def recovery_middleware(*, initial_model, reasoning_model, max_escalations=1):
         # Middleware is created once per graph/request, never shared across
         # users. The escalation is sticky even if upstream compacts messages.
         if failures>=2 and not retried and max_escalations==1 and reasoning_model is not initial_model:
+            if not escalated and telemetry is not None:
+                telemetry.record_boundary("model_escalation","attempted",result_count=failures)
             escalated=True
         selected = request.override(model=reasoning_model) if escalated else request
         try:
@@ -156,12 +158,22 @@ def recovery_middleware(*, initial_model, reasoning_model, max_escalations=1):
             # does not authorize new tools, another graph or another tool action.
             alternate = initial_model if escalated else reasoning_model
             escalated = not escalated
-            return await handler(request.override(model=alternate))
+            if telemetry is not None:
+                telemetry.record_boundary("model_provider_fallback","attempted")
+            try:
+                result=await handler(request.override(model=alternate))
+            except BaseException:
+                if telemetry is not None:
+                    telemetry.record_boundary("model_provider_fallback","unconfirmed")
+                raise
+            if telemetry is not None:
+                telemetry.record_boundary("model_provider_fallback","returned")
+            return result
     return adaptive_recovery
 
 
 def routed_model(objective,*,model_factory,has_tools=False,has_attachments=False,
-                 durable=False,parent_job_id=None):
+                 durable=False,parent_job_id=None,telemetry=None):
     """Use identical selection and fallback policy across every core entrypoint."""
     kwargs={"parent_job_id":parent_job_id} if parent_job_id is not None else {}
     if os.getenv("DRAGONZPYDER_ADAPTIVE_ROUTING_ENABLED")!="1":
@@ -178,5 +190,5 @@ def routed_model(objective,*,model_factory,has_tools=False,has_attachments=False
         try:configured_model(reasoning)
         except RuntimeError:pass
         else:middleware=recovery_middleware(initial_model=model,
-            reasoning_model=model_factory(model_override=reasoning,**kwargs))
+            reasoning_model=model_factory(model_override=reasoning,**kwargs),telemetry=telemetry)
     return model,route,middleware
