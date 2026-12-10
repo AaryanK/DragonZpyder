@@ -1,5 +1,18 @@
 # Codebase change records
 
+## 2026-12-10 — Independent durable execution journal
+
+- `api/agent_platform/execution_journal.py`: Add optional bounded append-only application PostgreSQL journal. Persist a scope-start attempt before admitted execution, periodically flush reviewed callback start/finish observations and writer checkpoints, append a terminal scope observation on orderly exit. Fixed ordinals and idempotent conflict handling permit retry of telemetry writes without replay of execution. Per-attempt caps: 256 observed callbacks and 512 checkpoints. Writes fail open with a 1.5-second deadline. No prompt, tool arguments, raw callback identifiers, provider payload or credentials.
+- `api/agent_platform/run_telemetry.py`: Expose a lock-protected minimal callback projection to the journal writer; no new callback authority or raw inputs.
+- `api/agent_platform/first_party_chat.py`: Prepare optional journal schema and bind a per-admitted-request writer to existing callback collection, close after response persistence or interruption. Existing authoritative request state remains unchanged.
+- `api/agent_platform/native_workflows.py`: Begin a separate phase attempt journal after the durable inflight claim, before capability setup/agent dispatch; record committed phase or stopped/unconfirmed scope. Do not start a new journal for checkpoint recovery or retry the phase. Existing workflow authority and fences remain unchanged.
+- `api/agent_platform/migrations/20261125_first_party_request_ledger.sql`: Add optional journal table and request/time indexes to the existing application migration.
+- `api/admin_evidence.py`: Add unique owner-bound request journal timeline, stale attempts with no end marker, 30-day writer checkpoint gaps and reported callback omissions. A stale writer is not proof of a dead worker; a callback start is not proof of actual external dispatch. Do not sum overlapping receipt and journal observations.
+- `api/tests/test_admin_evidence.py`: Simulate lost write acknowledgment and retry of fixed ordinals, verify redaction, and use disposable PostgreSQL to model abrupt in-memory loss without terminal write. No actual production process termination or external tool execution.
+- `docs/codebase/FILE_INDEX.md`: Index the new journal module.
+
+Fresh CI and production qualification required. New optional table stores bounded observations per attempt, not a lossless dispatch ledger. A database outage or hard crash can lose the most recent batch or the entire attempt; pre-dispatch persistence of every external tool is not implemented. No fleet-wide retention job or automatic replay. Explicit retention and storage policy must be qualified before sustained production use.
+
 ## 2026-12-10 — Cross-boundary trace correlation, client experience and telemetry readback
 
 - `api/observability.py`: Add exception-content-free operation spans and W3C traceparent propagation. Count sampled ended spans, attempted exports and accepted/failed export results per process. Queue backlog and drops cannot be distinguished solely by subtracting counters; restarts reset process counters.
