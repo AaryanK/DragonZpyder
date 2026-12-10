@@ -432,7 +432,8 @@ async def managed_catalog_tools(
     try:
         tools=await _managed_catalog_tools(manager=manager,owner=owner,
             selected_account_ids=selected_account_ids,scheduled=scheduled,objective=objective,
-            authorize=authorize,durable_grant=durable_grant,conversation_id=conversation_id,telemetry=telemetry)
+            authorize=authorize,durable_grant=durable_grant,conversation_id=conversation_id,telemetry=telemetry,
+            automatic_account_ids=automatic_account_ids)
         count=len(tools)
         outcome="returned"
         return tools
@@ -454,6 +455,7 @@ async def _managed_catalog_tools(
     *, manager: OAuthConnectionManager, owner: str,
     selected_account_ids: list[str], scheduled: bool = False,
     objective: str | None = None, authorize=None,durable_grant=None,conversation_id=None,telemetry=None,
+    automatic_account_ids=(),
 ) -> list:
     """Only a trusted, authenticated caller may choose account IDs.
 

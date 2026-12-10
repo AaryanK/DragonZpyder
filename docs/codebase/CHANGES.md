@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-12-10 — Reconcile automatic MCP consent with observability wrapper
+
+- `api/agent_platform/mcp_managed_catalog.py`: forward the explicitly consented automatic account IDs through the existing telemetry wrapper to the private catalog builder; preserve foreground-only validation, per-use authority, and discovery outcome recording. Resolves the integration regression identified by existing offline tests.
+
 ## 2026-12-10 — Model-led connected service discovery and automatic foreground access
 
 - `api/agent_platform/mcp_connections.py`: encrypted owner/account-bound explicit automatic foreground-read consent, off for legacy connections, preserved through token refresh, rechecked under the grant transaction; no schema migration or credential exposure.
