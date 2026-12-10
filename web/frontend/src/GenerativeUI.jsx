@@ -57,8 +57,10 @@ export function validGenerativeUI(x,nested=false){
 const previewTypes=new Set(["metrics","bar","table","line","donut","timeline","cards"]);
 const previewSafe=d=>previewTypes.has(d.type)||d.type==="layout"&&d.children.every(previewSafe);
 export function extractGenerativeUI(input,{preview=false}={}){
-  const source=String(input||"");
-  if(source.length>16000)return {markdown:source,widgets:[]};
+  // Bound whole-response parsing separately from the existing per-widget limits.
+  const original=String(input||"");
+  if(original.length>131072)return {markdown:original,widgets:[]};
+  const source=original.replace(/\r\n?/g,"\n");
   let tokens;
   try{tokens=marked.lexer(source);}catch{return {markdown:source,widgets:[]};}
   if(!tokens||tokens.map(t=>t.raw||"").join("")!==source)return {markdown:source,widgets:[]};
