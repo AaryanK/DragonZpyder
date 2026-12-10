@@ -4,6 +4,7 @@ import {encodeMcpOperation,decodeMcpReceipt} from "./mcp_runner.mjs";
 
 test("MCP operation contract excludes arbitrary commands and limits input",()=>{
   assert.equal(encodeMcpOperation({op:"check"}).toString(),'{"op":"check"}');
+  assert.equal(encodeMcpOperation({op:"catalog"}).toString(),'{"op":"catalog"}');
   for(const op of [null,[],{op:"shell",command:"id"},{op:"invoke",args:"x".repeat(128001)}])
     assert.throws(()=>encodeMcpOperation(op));
 });
