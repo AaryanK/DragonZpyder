@@ -850,6 +850,11 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
                     if agent_protocol:
                         try:
                             body = validate_agent_body({**decoded,"stream":False} if stream_sink is not None else decoded, models())
+                            # Preserve the smaller evaluation and reserved-job
+                            # envelopes. Production foreground capacity is not
+                            # a grant to increase a paid parent's reservation.
+                            if not expanded_agent and body["max_tokens"] > (4096 if parent_job_id is not None else 16384):
+                                raise AgentProtocolError(400, "Output token limit exceeds scoped agent budget", code=REQUEST_SHAPE_CODE)
                         except AgentProtocolError as error:
                             # Log only bounded structural metadata, never message contents.
                             safe_roles = {"system", "developer", "user", "assistant", "tool"}
