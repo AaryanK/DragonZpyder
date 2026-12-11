@@ -456,13 +456,14 @@ test("execution progress displays only real tool and artifact events with automa
   await expect(page.getByText("Allow scheduled work",{exact:true})).toHaveCount(1);
   await expect(page.getByText("Use isolated computer",{exact:true})).toHaveCount(0);
   await expect(page.getByText("Use media tools",{exact:true})).toHaveCount(0);
-  await page.locator("#message-input").fill("Create a PDF report and CSV dataset");
+  await page.locator("#message-input").fill("Create a PDF report and CSV dataset about JSON validation");
   await page.locator("#composer").evaluate(form=>form.requestSubmit());
   const panel=page.getByRole("region",{name:"Execution progress"});
-  await expect(panel.getByText("Integrity verified",{exact:true})).toBeVisible();
+  await expect(panel.getByText(/Readback checked/)).toBeVisible();
   await expect(panel.getByText("Prepare the report",{exact:true})).toBeVisible();
   await expect(panel.getByText("In progress",{exact:true})).toBeVisible();
-  await expect(panel.getByText("Not confirmed",{exact:true})).toBeVisible();
+  await expect(panel.getByText("JSON dataset",{exact:true})).toHaveCount(0);
+  await expect(panel.getByText("CSV dataset",{exact:true})).toHaveCount(0);
   await expect(panel.getByText("create_document_artifact",{exact:true})).toBeVisible();
   await expect(panel.getByRole("link",{name:"Download report.pdf"})).toHaveCount(1);
   await expect(panel.getByText(/Execution incomplete/)).toBeVisible();
