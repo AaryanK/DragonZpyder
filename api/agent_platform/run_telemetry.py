@@ -23,7 +23,7 @@ _NATIVE = frozenset({"ls","read_file","write_file","edit_file","glob","grep",
                      "write_todos","task","eval","web_search","web_fetch",
                      "check_quadratic_gradient_step","check_trilinear_interpolation"})
 _REASONS = frozenset({"graph_recursion_limit","model_call_limit","tool_call_limit",
-                      "execution_deadline","repeated_tool_cycle","external_approval_required",
+                      "execution_deadline","repeated_tool_cycle","external_approval_required","external_connection_required",
                       "external_outcome_unconfirmed","inference_limit_reached","inference_provider_unavailable",
                       "inference_output_limit_reached","inference_tool_selection_rejected",
                       "inference_invalid_tool_arguments","inference_payment_required","inference_request_rejected",
