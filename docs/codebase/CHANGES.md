@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-12-11 — Empty MCP search result compatibility
+
+- `api/agent_platform/gateway_protocol.py`: normalize only empty tool content lists to the JSON string `[]` before existing validation; preserve role, outstanding call ID, and nontext restrictions.
+- `api/tests/test_agent_gateway_protocol.py`: reproduce the empty search result on the next inference, and reject empty user content and orphan tool results.
+- `api/agent_platform/harness.py`: guide broad MCP capability discovery to app inventory instead of treating an empty keyword search as an exhaustive result.
+
+Production evidence: 23:03:15 UTC, first inference HTTP 200; second HTTP 400 Unsupported message content, tool content list length zero. No token or approval limit involved. Fresh CI and live reproduction pending.
+
 ## 2026-12-11 — Inline MCP connection and live-discovered capabilities
 
 - `api/agent_platform/mcp_actions.py`: admit exact live-discovered provider tools under explicit foreground account consent; bind manual action records to the originating request; return a typed account-consent requirement rather than a pending action when write consent is missing.
