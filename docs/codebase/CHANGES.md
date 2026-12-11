@@ -11,7 +11,11 @@
 - `web/frontend/src/PersonalTemplate.jsx`: render published artifacts without inferred format obligations.
 - `web/frontend/tests/native-routing.spec.js`: check actual artifact readback and absence of invented JSON/CSV deliverables.
 
-No new database migration, service, unattended authority or provider scope. Unknown/unreviewed actions and real human-interruption resume/inline OAuth remain separate work. CI and live authenticated GitHub coding qualification pending.
+- `api/agent_platform/mcp_connection_http.py`: accept explicit foreground read/write consent on the existing OAuth start and account consent endpoints.
+- `web/frontend/src/NativeMcpCenter.jsx`: disclose routine foreground writes during new connections; existing read-only connections have a separate, persistent one-time write opt-in. Disabling automatic chat also revokes automatic write access.
+- `api/tests/test_mcp_connections.py`: verify owner-scoped write consent, preservation through refresh, and revocation.
+
+The existing encrypted account state stores the new foreground-write consent; legacy read consent is not silently upgraded. The action service checks this consent before preparing routine execution and rechecks it when acquiring the actual live grant. No new database migration, service, unattended authority or provider scope. Unknown/unreviewed actions and real human-interruption resume/inline OAuth remain separate work. CI and live authenticated GitHub coding qualification pending.
 
 ## 2026-12-11 — Production agent capacity and routine workflow reliability
 
