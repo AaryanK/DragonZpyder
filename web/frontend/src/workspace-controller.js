@@ -352,7 +352,7 @@ async function openConversation(id, { archived = false } = {}) {
     for (const row of Array.isArray(history) ? history : []) {
       if (row.role !== "user" && row.role !== "assistant") continue;
       if(typeof row.content!=="string"||!row.content.trim())continue;
-      appendMessage(row.role === "user" ? "user" : "assistant", row.content, { restoring: true, sourceHashes:state.firstParty?row.source_hashes:undefined,widgetRequestId:state.firstParty&&validRequestId(row.widget_request_id)?row.widget_request_id:undefined,receipts:state.firstParty?row.execution_receipts:undefined });
+      appendMessage(row.role === "user" ? "user" : "assistant", row.content, { restoring: true, sourceHashes:state.firstParty?row.source_hashes:undefined,widgetRequestId:state.firstParty&&validRequestId(row.widget_request_id)?row.widget_request_id:undefined,receipts:state.firstParty?row.execution_receipts:undefined,mcpConnectionRequest:state.firstParty?row.mcp_connection_request:undefined });
     }
     if(state.firstParty&&Array.isArray(rows.artifacts)&&rows.artifacts.length){
       setTranscriptFiles(rows.artifacts);
@@ -726,7 +726,7 @@ async function sendMessage(message, { companion = false, fromComposer = false } 
       meta="DragonZpyder harness · "+(tools.length?"Reported tools: "+tools.join(", "):"No reported tool calls")+(result.run_id?" · Run: "+String(result.run_id).slice(0,90):"");
     }
     if(blocker)meta+=(meta?" · ":"")+"Blocked: "+blocker;
-    pending.update({content:text,pending:false,error:Boolean(blocker),widgetRequestId:result.dispatch==="dragonzpyder_first_party"&&state.nativeCapabilities.request_ledger_enabled===true&&!blocker?requestId:undefined,meta,receipts:trusted?result.execution_receipts:null,sourceHashes:result.dispatch==="dragonzpyder_first_party"?result.research_evidence?.answer_source_hashes:undefined,artifacts:trusted&&Array.isArray(result.artifacts)?result.artifacts:[],approval:result.approval_id?openApprovals:null});
+    pending.update({content:text,pending:false,error:Boolean(blocker),widgetRequestId:result.dispatch==="dragonzpyder_first_party"&&state.nativeCapabilities.request_ledger_enabled===true&&!blocker?requestId:undefined,meta,receipts:trusted?result.execution_receipts:null,mcpConnectionRequest:result.dispatch==="dragonzpyder_first_party"?result.mcp_connection_request:undefined,sourceHashes:result.dispatch==="dragonzpyder_first_party"?result.research_evidence?.answer_source_hashes:undefined,artifacts:trusted&&Array.isArray(result.artifacts)?result.artifacts:[],approval:result.approval_id?openApprovals:null});
     // Best-effort receipt after applying a persisted native response to client state.
     // Never delay completion, retry execution, or acknowledge a different session.
     if(result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId&&state.session===requestSession){
