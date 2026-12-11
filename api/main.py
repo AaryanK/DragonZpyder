@@ -1040,7 +1040,8 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
                 if upstream.status_code != 200:
                     log.warning("Inference upstream returned status %s request_id=%s",
                                 upstream.status_code, request_id)
-                    from agent_platform.gateway_protocol import PAYMENT_REQUIRED_CODE
+                    from agent_platform.gateway_protocol import PAYMENT_REQUIRED_CODE, PROVIDER_ACCESS_DENIED_CODE
+                    access_denied = agent_protocol and upstream.status_code in (401, 403)
                     code = (402 if agent_protocol and upstream.status_code == 402 else
                             429 if upstream.status_code == 429 else 400 if upstream.status_code == 400 else 502)
                     delay = (
@@ -1057,8 +1058,9 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
                     raise GatewayError(
                         code, "Inference budget or rate limit reached" if code == 429
                               else "Model provider requires payment or additional credit" if code == 402
+                              else "Model provider denied access; check provider authorization and key spending limits" if access_denied
                               else "Model provider rejected the request",
-                        retry_after=delay, code=PAYMENT_REQUIRED_CODE if code == 402 else None,
+                        retry_after=delay, code=PAYMENT_REQUIRED_CODE if code == 402 else PROVIDER_ACCESS_DENIED_CODE if access_denied else None,
                     )
                 try:
                     provider_response = streamed_response if streamed_response is not None else upstream.json()
