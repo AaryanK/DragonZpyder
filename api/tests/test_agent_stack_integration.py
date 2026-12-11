@@ -45,12 +45,12 @@ def test_metered_gateway_output_limit_is_bounded_and_opt_in(monkeypatch):
     monkeypatch.delenv("DRAGONZPYDER_AGENT_STRESS_EVAL_ENABLED", raising=False)
     monkeypatch.delenv("DRAGONZPYDER_AGENT_GATEWAY_OUTPUT_TOKENS", raising=False)
     assert model_client().max_tokens == 768
-    for allowed in ("2048", "4096"):
+    for allowed in ("2048", "4096", "8192", "16384"):
         monkeypatch.setenv("DRAGONZPYDER_AGENT_GATEWAY_OUTPUT_TOKENS", allowed)
         client = model_client()
         assert client.max_tokens == int(allowed)
         assert client.max_retries == 0
-    for rejected in ("0", "767", "4097", "-1", "abc", "", "02048"):
+    for rejected in ("0", "767", "16385", "-1", "abc", "", "02048"):
         monkeypatch.setenv("DRAGONZPYDER_AGENT_GATEWAY_OUTPUT_TOKENS", rejected)
         with pytest.raises(RuntimeError, match="output token ceiling"):
             model_client()
