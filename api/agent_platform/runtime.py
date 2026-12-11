@@ -309,7 +309,7 @@ def summarize_agent_result(result: dict) -> dict:
     incomplete = incomplete or external_blocker is not None
     if connection_request:
         content = "Connect or enable access to "+connection_request["provider_id"]+" to continue the task."
-    elif external_blocker and not content.startswith(STOP_PREFIX):
+    elif external_blocker:
         # The model's prose cannot override an observed pending/unknown effect.
         content = ("An external action requires approval; review the pending action."
                    if external_blocker == "external_approval_required" else
