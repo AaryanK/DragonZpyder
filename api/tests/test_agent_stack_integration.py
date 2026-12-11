@@ -59,7 +59,7 @@ def test_metered_gateway_output_limit_is_bounded_and_opt_in(monkeypatch):
     with pytest.raises(RuntimeError, match="model-specific output token ceiling"):
         model_client()
     monkeypatch.delenv("DRAGONZPYDER_AGENT_MODEL_OUTPUT_TOKENS_JSON")
-    for rejected in ("0", "767", "16385", "-1", "abc", "", "02048"):
+    for rejected in ("0", "767", "128001", "-1", "abc", "", "02048"):
         monkeypatch.setenv("DRAGONZPYDER_AGENT_GATEWAY_OUTPUT_TOKENS", rejected)
         with pytest.raises(RuntimeError, match="output token ceiling"):
             model_client()
