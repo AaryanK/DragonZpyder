@@ -255,7 +255,8 @@ def test_routine_action_uses_one_shot_ledger_and_exact_current_turn(monkeypatch)
     tool.ainvoke=AsyncMock(return_value={"content":[{"type":"text","text":"ok"}]})
     grant=broker.McpGrant(alias,"https://example.com/mcp",frozenset({"example.com"}),
         {"Authorization":"Bearer synthetic-test-secret"},frozenset({policy["tool"]}),"sdk_auto")
-    resolve=AsyncMock(return_value=({"label":"Example account"},policy,grant,tool))
+    account={"label":"Example account","automatic_actions":False}
+    resolve=AsyncMock(return_value=(account,policy,grant,tool))
     monkeypatch.setattr(actions,"resolve",resolve)
     async def exercise():
         pool=await asyncpg.create_pool(os.environ["MCP_TEST_DATABASE_URL"],min_size=1,max_size=4)
@@ -268,6 +269,10 @@ def test_routine_action_uses_one_shot_ledger_and_exact_current_turn(monkeypatch)
             async def prepare():
                 return await actions.prepare(manager,owner=owner,alias=alias,capability=policy["tool"],
                     arguments=args,conversation_id=conversation,automatic_chat=True,routine_request=routine)
+            denied=await prepare()
+            assert denied["state"]=="connection_authorization_required" and "action_id" not in denied
+            assert tool.ainvoke.await_count==0
+            account["automatic_actions"]=True
             draft=await prepare()
             assert draft["state"]=="pending" and draft["routine_request_id"]==str(routine[0])
             assert (await prepare())["action_id"]==draft["action_id"]
@@ -284,6 +289,7 @@ def test_routine_action_uses_one_shot_ledger_and_exact_current_turn(monkeypatch)
             assert "result" not in result
             assert tool.ainvoke.await_count==1
             assert resolve.call_args.kwargs["automatic_chat"] is True
+            assert resolve.call_args.kwargs["foreground_action"] is True
             assert (await prepare())["state"]=="completed"
             with pytest.raises(connections.ConnectionDenied):
                 await actions.approve(manager,**params,routine_request=routine)
