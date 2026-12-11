@@ -882,11 +882,18 @@ def test_automatic_chat_consent_is_explicit_owner_scoped_and_survives_refresh(ma
             await service.set_automatic_chat("other-owner", alias, True)
         assert await service.set_automatic_chat("owner-one", alias, True) is True
         assert (await service.list_connections("owner-one"))[0]["automatic_chat"] is True
+        assert (await service.list_connections("owner-one"))[0]["automatic_actions"] is False
+        with pytest.raises(m.ConnectionDenied):
+            await service.set_automatic_chat("other-owner", alias, True, actions=True)
+        assert await service.set_automatic_chat("owner-one", alias, True, actions=True) is True
+        assert (await service.list_connections("owner-one"))[0]["automatic_actions"] is True
         db.connections[alias]["access_expires_at"] = m._NOW() - timedelta(seconds=10)
         assert await service.grant(owner="owner-one", alias=alias, capability="lookup",
                                    authorized=True, automatic_chat=True)
         assert (await service.list_connections("owner-one"))[0]["automatic_chat"] is True
+        assert (await service.list_connections("owner-one"))[0]["automatic_actions"] is True
         assert await service.set_automatic_chat("owner-one", alias, False) is False
+        assert (await service.list_connections("owner-one"))[0]["automatic_actions"] is False
         with pytest.raises(m.ConnectionDenied):
             await service.grant(owner="owner-one", alias=alias, capability="lookup",
                                 authorized=True, automatic_chat=True)
