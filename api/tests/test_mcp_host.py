@@ -97,10 +97,13 @@ def test_result_normalization_rejects_pending_errors_and_binary():
     ok={"content":[{"type":"text","text":"ok","_meta":{"private":"never passed"}}],
         "structuredContent":{"x":1},"isError":False}
     assert host.normalize_result(ok)=={"content":[{"type":"text","text":"ok"}],"structuredContent":{"x":1}}
+    branches=[{"name":"main"},{"name":"feature"}]
+    for collection in ([],branches,[1]):
+        assert host.normalize_result({**ok,"structuredContent":collection})["structuredContent"]==collection
     for invalid in ({**ok,"isError":True},{**ok,"resultType":"input_required"},
                     {**ok,"resultType":"task"},
                     {**ok,"content":[{"type":"image","data":"base64","mimeType":"image/png"}]},
-                    {**ok,"structuredContent":[1]},
+                    {**ok,"structuredContent":"invalid scalar"},
                     {**ok,"content":[{"type":"text","text":"x"*(host.MAX_RESULT_BYTES+1)}]}):
         with pytest.raises(host.McpHostUnavailable):
             host.normalize_result(invalid)
