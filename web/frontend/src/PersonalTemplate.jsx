@@ -491,6 +491,7 @@ function TranscriptRow({row,files,inlineFiles=[],v4=false,onStage,origin,onNavig
     {pending&&!row.content?<div className="message-content"><span className="thinking"><i/><i/><i/></span></div>:<MarkdownBody text={row.content} plain={isUser||row.plain||row.error} streaming={pending} error={row.error} files={Array.isArray(row.artifacts)&&row.artifacts.length?row.artifacts:files} sourceHashes={row.sourceHashes} allowUI={v4&&!isUser} onStage={!isUser&&!pending&&!row.error?onStage:undefined} origin={!isUser&&!pending&&!row.error&&origin?{...origin,requestId:row.widgetRequestId}:undefined} onNavigate={onNavigate} evidence={!isUser&&!row.error?{store:row.progress?.store,receipt:row.receipts}:undefined}/>}
     {inlineFiles.length>0&&<section className="v4-message-artifacts" aria-label="Files from this response"><h3>Files from this response</h3><ArtifactLinks files={inlineFiles}/></section>}
     {!isUser&&!pending&&<MessageCopy text={row.content}/>}
+    {row.recoveredResponse&&<div className="message-meta">Recovered response · original position unavailable</div>}
     {row.meta&&<div className="message-meta">{row.meta}</div>}
     {!pending&&row.progress?<ExecutionCard store={row.progress.store} collapseCompleted receipt={row.receipts}/>:<ReceiptEvidence receipt={row.receipts}/>}
     {row.approval&&<div className="approval-inline"><b>Approval required</b><p>Review the exact action before allowing execution.</p><button type="button" className="approve-btn" onClick={row.approval}>Review approval</button></div>}
@@ -514,7 +515,7 @@ function NativeTranscript({v4=false,active=true,onNavigate}){
     if(files.length)inlineByRow.set(row.id,files);
   }
   const remaining=data.files.filter(f=>!seen.has(f.id));
-  const latestTaskRow=data.rows.filter(x=>!x.workflowResultId&&!x.mcpActionId).at(-1);
+  const latestTaskRow=data.rows.filter(x=>!x.workflowResultId&&!x.mcpActionId&&!x.recoveredResponse).at(-1);
   const taskActions=data.rows.filter(x=>x.mcpActionId&&x.mcpRequestId&&x.mcpRequestId===latestTaskRow?.widgetRequestId);
   const continuationAction=taskActions.filter(x=>x.mcpActionState==="pending").length===1&&!taskActions.some(x=>["uncertain","executing"].includes(x.mcpActionState))?taskActions.find(x=>x.mcpActionState==="pending")?.id:null;
   return <section className={"messages"+(data.visible&&!data.mesh?" active":"")} id="messages" aria-live="polite" hidden={data.mesh}>
