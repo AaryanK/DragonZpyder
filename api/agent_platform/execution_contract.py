@@ -281,6 +281,8 @@ def explicit_scheduling_intent(prompt: str) -> bool:
     if not isinstance(prompt, str):
         return False
     clause = re.split(r"[.!?\n]", prompt, maxsplit=1)[0]
+    # A greeting is not a change to an explicit user instruction.
+    clause = re.sub(r"^\s*(?:yo|hey|hi|hello)\b[\s,]+", "", clause, flags=re.I)
     if re.search(r"\b(?:not|never|without|instead of|hypothetically|example|simulate|pretend|explain|describe|how to)\b", clause, re.I):
         return False
     if explicit_library_event_intent(prompt):
