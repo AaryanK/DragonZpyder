@@ -132,11 +132,27 @@ def model_client(*, model_override: str | None = None,
     if gateway and not stress_mode:
         # Opt-in ceiling on the metered gateway only; no automatic retry.
         raw_limit = os.getenv("DRAGONZPYDER_AGENT_GATEWAY_OUTPUT_TOKENS", "768")
-        if not raw_limit.isascii() or not raw_limit.isdecimal() or len(raw_limit) > 4:
+        from .gateway_protocol import MAX_AGENT_OUTPUT_TOKENS
+        if not raw_limit.isascii() or not raw_limit.isdecimal() or len(raw_limit) > 5:
             raise RuntimeError("Invalid agent gateway output token ceiling")
         output_tokens = int(raw_limit)
-        if not 768 <= output_tokens <= 4096:
+        if str(output_tokens) != raw_limit or not 768 <= output_tokens <= MAX_AGENT_OUTPUT_TOKENS:
             raise RuntimeError("Invalid agent gateway output token ceiling")
+        # Optional reviewed per-model caps can only tighten the operator's
+        # global budget. No assumptions about a provider's advertised capacity.
+        raw_caps = os.getenv("DRAGONZPYDER_AGENT_MODEL_OUTPUT_TOKENS_JSON", "{}")
+        try:
+            if len(raw_caps) > 8192:
+                raise ValueError()
+            caps = json.loads(raw_caps)
+            if (not isinstance(caps, dict) or len(caps) > 20 or any(
+                    not isinstance(key, str) or not 1 <= len(key) <= 100 or
+                    type(value) is not int or not 768 <= value <= MAX_AGENT_OUTPUT_TOKENS
+                    for key, value in caps.items())):
+                raise ValueError()
+        except (ValueError, TypeError):
+            raise RuntimeError("Invalid model-specific output token ceiling") from None
+        output_tokens = min(output_tokens, caps.get(model, output_tokens))
     if gateway:
         base = os.getenv("DRAGONZPYDER_AGENT_GATEWAY_BASE_URL", "").rstrip("/")
         parsed = urlsplit(base)
@@ -149,6 +165,8 @@ def model_client(*, model_override: str | None = None,
                 len(token) < 32):
             raise RuntimeError("A private, authenticated DragonZpyder agent gateway is required")
         if parent_job_id is not None:
+            # Reserved-budget jobs retain the existing independently enforced cap.
+            output_tokens = min(output_tokens, 4096)
             if os.getenv("DRAGONZPYDER_AGENT_PARALLEL_GATEWAY_ENABLED") != "1":
                 raise RuntimeError("Atomic parent budget gateway is not enabled")
             try:
@@ -170,7 +188,7 @@ def model_client(*, model_override: str | None = None,
             # the final usage receipt remain atomic. Other modes stay unchanged.
             disable_streaming=not (headers.get("X-DZ-Interaction-Modality")=="voice" and parent_job_id is None),
             streaming=(headers.get("X-DZ-Interaction-Modality")=="voice" and parent_job_id is None),
-            timeout=60,
+            timeout=120 if output_tokens > 4096 else 60,
             default_headers=headers or None,
         )
     if parent_job_id is not None:
@@ -227,9 +245,14 @@ def summarize_checkpoint_evidence(values: Any, *, termination_reason: str) -> di
         getattr(msg, "type", None) != "tool" and not getattr(msg, "tool_calls", None)
         and not getattr(msg, "invalid_tool_calls", None) for msg in messages)
     rejected_before_dispatch = termination_reason in ("inference_request_rejected", "tool_exposure_limit") and no_tool_dispatch
+    failure_message = {
+        "inference_output_limit_reached": "The model reached its output limit before completing the task. The rejected response was not dispatched; any earlier completed tool calls are listed separately.",
+        "inference_invalid_tool_arguments": "The model produced invalid tool arguments and could not complete the task. The rejected response was not dispatched; any earlier completed tool calls are listed separately.",
+        "inference_payment_required": "The inference provider requires payment or additional credit. The task is incomplete; any earlier completed tool calls are listed separately.",
+    }.get(termination_reason)
     return {
         "answer": ("The model request was rejected before inference or tool dispatch. No agent tool calls were recorded for this turn."
-                   if rejected_before_dispatch else
+                   if rejected_before_dispatch else failure_message or
                    "Agent stopped before completing the task; checkpoint evidence is partial."),
         "pre_dispatch_rejected": rejected_before_dispatch,
         "status": "incomplete",

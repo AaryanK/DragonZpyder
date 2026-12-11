@@ -272,7 +272,7 @@ def reviewed_providers() -> dict[str, ReviewedProvider]:
     if not isinstance(rows, list) or len(rows) > 100:
         raise ConnectionDenied("Invalid operator registry")
     # GitHub App user tokens carry installation/repository permissions, not
-    # OAuth scopes. Initially expose only independently reviewed read tools.
+    # OAuth scopes. Expose independently reviewed foreground read operations.
     # Do not infer write grants from an empty scope or the app's registration.
     if os.getenv("DRAGONZPYDER_GITHUB_APP_MCP_ENABLED") == "1":
         client_id = os.getenv("DZ_GITHUB_APP_CLIENT_ID", "")
@@ -287,7 +287,18 @@ def reviewed_providers() -> dict[str, ReviewedProvider]:
             "provider_id": "github",
             "mcp_url": "https://api.githubcopilot.com/mcp",
             "issuer": "https://github.com/login/oauth",
-            "readonly_tools": ["get_file_contents", "issue_read"],
+            # Official GitHub MCP read operations, not arbitrary tool-name prefixes
+            # or untrusted readOnlyHint annotations. Upstream still enforces the
+            # current user token and repository/installation permissions.
+            "readonly_tools": [
+                "get_file_contents", "issue_read", "get_commit", "get_label",
+                "get_latest_release", "get_me", "get_release_by_tag", "get_tag",
+                "get_team_members", "get_teams", "list_branches", "list_commits",
+                "list_issue_fields", "list_issue_types", "list_issues",
+                "list_pull_requests", "list_releases", "list_repository_collaborators",
+                "list_tags", "pull_request_read", "search_code", "search_commits",
+                "search_issues", "search_pull_requests", "search_repositories", "search_users",
+            ],
             "scheduled_tools": [],
             "requested_scopes": [],
             "registration": "pre_registered",

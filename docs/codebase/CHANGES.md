@@ -1,5 +1,78 @@
 # Codebase change records
 
+## 2026-12-10 — Expand metered agent output and diagnose exhausted tool calls
+
+- `api/agent_platform/gateway_protocol.py`: allow up to 16,384 output tokens on the internal agent gateway; align bounded assistant history and tool-call arguments (64,000 characters). Reject malformed JSON atomically; classify malformed arguments at the requested completion-token ceiling as output exhaustion even if the provider reports tool_calls.
+- `api/agent_platform/gateway_stream.py`: align stream assembly bounds with the gateway protocol.
+- `api/agent_platform/runtime.py`: support opt-in larger output limits and optional reviewed per-model tightening via DRAGONZPYDER_AGENT_MODEL_OUTPUT_TOKENS_JSON. Keep reserved parent jobs at 4,096 tokens. Allow longer SDK timeout for large output; report specific incomplete reasons.
+- `api/main.py`: pass requested output ceiling into response validation; preserve typed output/argument errors and upstream payment rejection. Persist safe typed failure codes in the existing inference observation ledger.
+- `api/agent_platform/execution_contract.py`: classify invalid argument and payment errors separately from transient provider outages.
+- `api/agent_platform/harness.py`: regenerate at most one rejected model step with corrective valid-JSON and incremental authoring instructions; never replay earlier completed tools.
+- `api/agent_platform/run_telemetry.py`: retain new termination categories.
+- `api/tests/test_agent_gateway_protocol.py`: cover large valid tool arguments and history, bounded token limits, and cap-exhausted malformed calls.
+- `api/tests/test_agent_stack_integration.py`: verify opt-in limits and per-model caps.
+- `api/tests/test_first_party_agent_stream.py`: regress bounded corrective inference recovery and no payment retries.
+
+Production evidence: two rejected HTML generations consumed exactly 4,096 completion tokens each and were reported as malformed JSON with finish_reason=tool_calls. Truncation is strongly suspected, not proven from raw argument content. Public/personal endpoint and reserved-budget limits remain unchanged; no automatic provider-capability claims. Deploy code before changing DRAGONZPYDER_AGENT_GATEWAY_OUTPUT_TOKENS; start at 8,192 and qualify real artifact delivery. Existing aggregate input, cost and tool authorization bounds remain enforced.
+
+
+## 2026-12-10 — Bounded MCP concurrency and warm read routing
+
+- `apps/sandbox_runner/mcp_runner.mjs`: admit two independent isolated operations, matching the API's concurrency allowance; queue bounded bursts FIFO with cancellation and a total operation deadline. Hold admission until the child exits, and log only queue timing.
+- `apps/sandbox_runner/mcp_runner.test.mjs`: test concurrent admission, FIFO, overflow, deadline and queued cancellation.
+- `api/agent_platform/mcp_managed_catalog.py`: route exact reviewed read searches through local metadata without unnecessary remote catalog refresh. Retain live discovery for unknown/mixed capabilities and complete inventory. Reuse authorized warm schemas as directly bound read tools across ordinary foreground chats (including automatic accounts), without cold network prefetch. Extend bounded cache TTL to 10 minutes, limit schema entries to 512 and catalog snapshots to 128, and emit safe cache timings.
+- `api/agent_platform/harness.py`: consolidate connected-app instructions; prefer bound read tools and local search, reuse known exact schema hashes, avoid repeated reads and public-search substitution.
+- `api/tests/test_mcp_connections.py`: regress exact reviewed-read search without provider I/O, warm direct binding, cross-owner isolation and revoked-account denial.
+
+No changes to provider permissions, OAuth, namespace isolation or mutation approval. Production private host requires repinning. The cache is process-local (not a durable shared index); long-lived cross-request SDK sessions are intentionally not introduced across the existing per-operation isolation boundary. Production timing and multi-operation verification remain required.
+
+
+## 2026-12-10 — Preserve MCP structured collections and diagnose safe failure categories
+
+- `api/agent_platform/mcp_host.py`: accept SDK-validated structured arrays as well as objects without dropping or reinterpreting them. Existing error, continuation, content-type and size limits remain.
+- `api/agent_platform/mcp_network_boundary.py`: map fixed local exceptions to allowlisted failure categories; never emit arbitrary provider errors or credentials.
+- `apps/sandbox_runner/mcp_runner.mjs`: retain the new allowlisted categories in private host logs.
+- `api/tests/test_mcp_host.py`: cover object and array results, including empty arrays, and preserve scalar rejection.
+- `api/tests/test_mcp_github_boundary.py`: exercise sanitized category parsing and reject unknown diagnostic strings.
+
+Live repository-scoped CI qualification (test repository run 48694351956): REST listed three branches; MCP issue listing passed in 2.37s, MCP branch listing reached the result normalizer and failed with Invalid MCP structured content. This is distinct from prior approval and latency issues. Requires pinned host deployment. No permission or session changes.
+
+
+## 2026-12-10 — Remove duplicate live MCP discovery within isolated invocation
+
+- `api/agent_platform/mcp_host.py`: run an exact modern invocation using one SDK session with one fresh advertised schema check; keep existing broker grant, digest, argument and result checks. No cross-account sessions or retries.
+- `api/agent_platform/mcp_network_boundary.py`: route signed modern invoke operations to the single-session path rather than discovering a tool in one session and rediscovering it in another.
+- `api/tests/test_mcp_host.py`: exercise the actual namespace dispatch with a mocked SDK transport, assert one session/list/call, and reject changed schemas and ungranted tools without dispatch.
+
+Production evidence: branch-list request took 21 seconds, including 0.1s search, 7.2s describe and 6.1s failed invoke. The host reported child_rejected, which does not establish the exact provider failure. Requires updating the pinned private execution host. No claim of measured post-change latency yet.
+
+
+## 2026-12-10 — GitHub foreground read policy expansion
+
+- `api/agent_platform/mcp_connections.py`: route all 26 independently reviewed GitHub reads in the observed live catalog through the existing read broker, including branch and issue listing, searches, commits, releases and account identity. Do not require action approval for these reads. Preserve GitHub user/repository permission enforcement and leave scheduled reads disabled.
+- `api/tests/test_mcp_connections.py`: check policy classification, exact owner-scoped grants and normal catalog search for the newly reviewed operations; deny mutations through the read broker.
+
+Unknown tools and mutations retain the existing risk/approval path. No OAuth expansion, new dispatcher, or execution host changes.
+
+
+## 2026-12-10 — Agent gateway instruction budget correction
+
+- `api/agent_platform/gateway_protocol.py`: distinguish the assembled system/developer instruction budget (64,000 characters) from the existing 30,000-character user, assistant and tool message limit. Preserve the 125,000-character aggregate conversation cap and all tool schema, authorization and protocol checks.
+- `api/main.py`: log structural message lengths and types on gateway rejection, never prompt text or credentials.
+- `api/tests/test_agent_gateway_protocol.py`: exercise production-sized text-block instructions, per-role bounds, and aggregate budget rejection.
+
+Production reported HTTP 413 before inference with a two-message request and 51 tools below the 128-tool ceiling. This corrects the instruction-size boundary; actual provider acceptance remains to be tested.
+
+
+## 2026-12-10 — Complete connected provider inventory in one tool call
+
+- `api/agent_platform/mcp_managed_catalog.py`: add a single foreground inventory tool using the existing authenticated, cached live catalog. Return exact tool names, total, explicit completion, risk routing, or explicit configured-only fallback; no agent-driven pagination for a named provider inventory.
+- `api/agent_platform/harness.py`: instruct the model to use the complete inventory once and stop, rather than loop over search pages.
+- `api/tests/test_mcp_connections.py`: validate 48 advertised tools (beyond the search limit), dynamic action routing, and current account consent.
+
+No execution host change or permissions expansion. Advertised inventory is not proof of successful invocation.
+
+
 ## 2026-12-10 — Preserve MCP action and context quota operations with telemetry
 
 - `api/agent_platform/mcp_managed_catalog.py`: retain the existing metered operation contract for exact receipt reads without a known provider, and pass the already-authorized alias for action descriptions, action preparation and context reads. Fixes the integration failure when the new action path used the older quota-call signature; no authorization or dispatch changes.

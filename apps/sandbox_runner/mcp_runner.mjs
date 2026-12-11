@@ -3,7 +3,57 @@ import { spawn } from "node:child_process";
 
 const OPS=new Set(["check","oauth","discover","invoke","probe","primitive","interactive","catalog"]);
 const MAX_INPUT=128000, MAX_OUTPUT=256000;
-let active=false;
+// Match the API's two-operation allowance. Other API processes may share
+// this host, so bound admission centrally instead of rejecting normal bursts.
+export function createMcpAdmission({capacity=2,maxWaiting=8,waitMs=15000}={}) {
+  let active=0;
+  const waiting=[];
+  function drain(){
+    while(active<capacity && waiting.length){
+      const next=waiting.shift();
+      next.cleanup();
+      if(next.response?.destroyed){next.reject(new Error("Request cancelled"));continue;}
+      active++;
+      next.resolve(releaseSlot());
+    }
+  }
+  function releaseSlot(){
+    let released=false;
+    return ()=>{
+      if(released)return;
+      released=true;
+      active--;
+      drain();
+    };
+  }
+  return async function admit(response){
+    if(response?.destroyed)throw new Error("Request cancelled");
+    if(active<capacity && waiting.length===0){active++;return releaseSlot();}
+    if(waiting.length>=maxWaiting){
+      console.warn("DZ_MCP_EXECUTION_HOST_QUEUE_FULL");
+      throw Object.assign(new Error("Restricted MCP execution queue full"),{statusCode:503});
+    }
+    return new Promise((resolve,reject)=>{
+      const cancel=(error)=>{
+        const index=waiting.indexOf(entry);
+        if(index<0)return;
+        waiting.splice(index,1);
+        entry.cleanup();
+        reject(error);
+      };
+      const abort=()=>cancel(new Error("Request cancelled"));
+      const timer=setTimeout(()=>{
+        console.warn("DZ_MCP_EXECUTION_HOST_QUEUE_TIMEOUT");
+        cancel(Object.assign(new Error("Restricted MCP execution queue timeout"),{statusCode:503}));
+      },waitMs);
+      const entry={resolve,reject,response,cleanup:()=>{clearTimeout(timer);response?.off("close",abort);}};
+      response?.once("close",abort);
+      waiting.push(entry);
+      drain();
+    });
+  };
+}
+const admitMcp=createMcpAdmission();
 
 export function encodeMcpOperation(operation) {
   if (!operation || typeof operation!=="object" || Array.isArray(operation) || !OPS.has(operation.op))
@@ -23,9 +73,14 @@ export function decodeMcpReceipt(raw) {
 
 export async function runMcpOperation(operation,response) {
   const raw=encodeMcpOperation(operation);
-  if(active)throw Object.assign(new Error("Restricted MCP execution host busy"),{statusCode:503});
-  active=true;
+  const queuedAt=Date.now();
+  const release=await admitMcp(response);
+  console.info("DZ_MCP_EXECUTION_HOST_ADMITTED wait_ms="+(Date.now()-queuedAt));
+  let childStarted=false;
   try {
+    if(response?.destroyed)throw new Error("Request cancelled");
+    const remaining=50000-(Date.now()-queuedAt);
+    if(remaining<=0)throw new Error("Restricted MCP operation deadline exceeded");
     return await new Promise((resolve,reject)=>{
       // Explicitly separate this service process from uid 10001 used for all
       // user Computer namespaces. No inherited API/runner environment.
@@ -35,6 +90,7 @@ export async function runMcpOperation(operation,response) {
              PYTHONDONTWRITEBYTECODE:"1",DRAGONZPYDER_MCP_NAMESPACE_ENABLED:"1"},
         stdio:["pipe","pipe","pipe"],
       });
+      childStarted=true;
       let settled=false,total=0;const chunks=[];
       let diagnostic=Buffer.alloc(0);
       const terminate=()=>{
@@ -47,7 +103,7 @@ export async function runMcpOperation(operation,response) {
         else resolve(value);
       };
       const abort=()=>complete(new Error("Request cancelled"));
-      const timer=setTimeout(()=>complete(new Error("Deadline exceeded")),50000);
+      const timer=setTimeout(()=>complete(new Error("Deadline exceeded")),remaining);
       response?.once("close",abort);
       child.on("error",error=>complete(error));
       child.stdin.on("error",error=>complete(error));
@@ -62,10 +118,11 @@ export async function runMcpOperation(operation,response) {
         if(diagnostic.length<4096)diagnostic=Buffer.concat([diagnostic,chunk.subarray(0,4096-diagnostic.length)]);
       });
       child.on("close",code=>{
+        release();
         if(settled)return;
         try {
           if(code!==0){
-            const category=diagnostic.toString("utf8").match(/MCP namespace exit stage=(launch|preflight|operation) category=(namespace_creation|launcher_permission|launcher_path_or_mount|launcher_version|child_import|child_rejected|unclassified_child_exit) code=(-?\d{1,3})/);
+            const category=diagnostic.toString("utf8").match(/MCP namespace exit stage=(launch|preflight|operation) category=(namespace_creation|launcher_permission|launcher_path_or_mount|launcher_version|child_import|child_rejected|unclassified_child_exit|wire_validation|output_schema|structured_missing|protocol_rejected|provider_failure|unsupported_content|result_bound|continuation|invalid_arguments|schema_changed|tool_unavailable|provider_timeout|connection_failure) code=(-?\d{1,3})/);
             console.warn("DZ_MCP_EXECUTION_HOST_CHILD_FAILED"+(category?" stage="+category[1]+" category="+category[2]+" code="+category[3]:""));
             throw new Error("Child exited");
           }
@@ -74,5 +131,5 @@ export async function runMcpOperation(operation,response) {
       });
       child.stdin.end(raw);
     });
-  } finally {active=false;}
+  } finally {if(!childStarted)release();}
 }
