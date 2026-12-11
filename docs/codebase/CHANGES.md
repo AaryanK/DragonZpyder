@@ -1,5 +1,25 @@
 # Codebase change records
 
+## 2026-12-11 — Production agent capacity and routine workflow reliability
+
+- `api/agent_platform/gateway_protocol.py`: hard output ceiling 128,000 tokens; private production agent request bytes 2 MiB; aggregate message characters 1.5 million; 256,000 user/tool characters, 384,000 instruction characters, 512,000 assistant/tool-argument characters. Provider-specific limits and authorization still apply.
+- `api/main.py`: larger byte envelope only for authenticated foreground production agent calls; bound incoming body as it is read, preserve smaller staging/public/parent budgets, classify byte-budget errors and align long generation timeouts.
+- `api/agent_platform/runtime.py`: allow six-digit configured output limits and longer SDK timeouts; preserve per-model opt-in caps and reserved-parent 4,096-token limit.
+- `api/agent_platform/execution_contract.py`: raise production model/graph/specialist budgets to 96/1536/32; recognize explicit scheduling requests prefixed by informal greetings while preserving current-user authority and negation checks.
+- `api/agent_platform/harness.py`: align specialist/model budgets; expand production research, delegation and eval allowances; keep loop detection and dynamic capability selection.
+- `api/agent_platform/progress_guard.py`: align specialist progress guard with canonical production turn ceiling.
+- `api/agent_platform/first_party_chat.py`: expand production foreground deadlines to 600 seconds; align returned and recovered conversation content bounds with gateway response limit, emit all stream chunks rather than discarding tails.
+- `api/agent_platform/media_policy.py`: production image admission verifies the operator's finite non-resetting provider key allowance rather than the obsolete $3 pilot maximum, as production workflow admission already does. No provider credit or key-limit change; staging and other media policy unchanged.
+- `api/agent_platform/artifacts.py`: log bounded renderer-owned error labels with run ID; do not log raw specifications or filenames.
+- `web/frontend/src/workspace-controller.js`: distinguish generic uncertain execution from an uncertain email send.
+- `api/tests/test_agent_stack_integration.py`: cover six-digit output cap and model-specific constraints.
+- `api/tests/test_native_harness_extensions.py`: validate production image key-policy selection.
+- `api/tests/test_fastapi_gateway.py`: regress >160 KB foreground request admission and unchanged reserved-parent/staging boundaries.
+- `api/tests/test_first_party_request_ledger.py`: regress the exact informal reminder request and negative examples.
+
+Production evidence: presentation stopped on gateway HTTP 413 after seven successful inference calls; image dispatch denied by provider key cap; reminder draft generated because leading "yo" did not match explicit intent. New ceilings are resource envelopes, not promises that every provider supports those limits. Start with 32,768 configured output tokens only after code rollout. Existing monetary/authorization/loop/parallel and artifact storage controls retained. Native presentation renderer's exact past validation errors remain unknown. Active-turn context compaction and long-running durable execution require separate design and qualification rather than discarding evidence.
+
+
 ## 2026-12-10 — Expand metered agent output and diagnose exhausted tool calls
 
 - `api/agent_platform/gateway_protocol.py`: allow up to 16,384 output tokens on the internal agent gateway; align bounded assistant history and tool-call arguments (64,000 characters). Reject malformed JSON atomically; classify malformed arguments at the requested completion-token ceiling as output exhaustion even if the provider reports tool_calls.
