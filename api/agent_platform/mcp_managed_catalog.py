@@ -28,10 +28,10 @@ from .mcp_connections import ConnectionDenied, OAuthConnectionManager, reviewed_
 # Every cache access follows a fresh grant and the isolated host independently
 # rediscovers and validates the exact schema before any invocation.
 _SCHEMA_CACHE = OrderedDict()
-_SCHEMA_CACHE_TTL = 120
-_SCHEMA_CACHE_MAX = 128
+_SCHEMA_CACHE_TTL = 600
+_SCHEMA_CACHE_MAX = 512
 _ADVERTISED_CACHE = OrderedDict()
-_log = logging.getLogger(__name__)
+_log = logging.getLogger("uvicorn.error")
 
 
 class ManagedMcpRunCatalog(McpRunCatalog):
@@ -111,7 +111,7 @@ class ManagedMcpRunCatalog(McpRunCatalog):
                 grant.sdk_mode, tuple(sorted(grant.allowed_hosts)),
                 tuple(sorted(grant.capability_ids)), fingerprint)
 
-    async def _resolve(self, provider_id: str, tool_name: str):
+    async def _resolve(self, provider_id: str, tool_name: str, *, cached_only=False):
         from .mcp_network_boundary import RestrictedTool
         started = monotonic()
         grant = await self._fresh_grant(provider_id, tool_name)
@@ -127,6 +127,8 @@ class ManagedMcpRunCatalog(McpRunCatalog):
                 _log.info("MCP schema cache=hit auth_ms=%d", (authorized-started)*1000)
                 return grant, tool
             _SCHEMA_CACHE.pop(key, None)
+        if cached_only:
+            raise ConnectionDenied("MCP schema is not cached")
         tools = await asyncio.wait_for(
             discover_granted_mcp_tools([grant], max_tools=1), timeout=20)
         if len(tools) != 1:
@@ -149,12 +151,12 @@ class ManagedMcpRunCatalog(McpRunCatalog):
                         _SCHEMA_CACHE.popitem(last=False)
         return grant, tool
 
-    async def describe(self, provider_id: str, tool_name: str) -> dict:
+    async def describe(self, provider_id: str, tool_name: str, *, cached_only=False) -> dict:
         async with self._operation("describe"):
-            return await self._describe(provider_id, tool_name)
+            return await self._describe(provider_id, tool_name, cached_only=cached_only)
 
-    async def _describe(self, provider_id: str, tool_name: str) -> dict:
-        grant, tool = await self._resolve(provider_id, tool_name)
+    async def _describe(self, provider_id: str, tool_name: str, *, cached_only=False) -> dict:
+        grant, tool = await self._resolve(provider_id, tool_name, cached_only=cached_only)
         schema = input_schema(tool)
         if len(json.dumps(schema, default=str).encode()) > 32000:
             raise ConnectionDenied("MCP tool schema too large")
@@ -415,15 +417,24 @@ def _direct_read_tool(catalog, info):
     )
 
 
-async def direct_read_tools(catalog, objective: str) -> list:
+async def direct_read_tools(catalog, objective: str, *, cached_only=False) -> list:
     """Bounded prefetch of relevant reviewed read schemas, not tool execution."""
     from .tool_relevance import direct_candidates
     candidates = direct_candidates(objective, catalog.relevance_entries())
 
+    if cached_only:
+        # Do not perform network discovery at the start of an ordinary chat.
+        # A matching warm entry is only a hint; describe reauthorizes and checks
+        # the current credential fingerprint before binding its exact schema.
+        warm = {key[2:4] for key,(expiry,_) in _SCHEMA_CACHE.items()
+                if key[0]==catalog.owner and not key[1] and expiry>monotonic()}
+        candidates = [c for c in candidates if (c.provider_id,c.tool_name) in warm]
+
     async def describe(candidate):
         try:
             info = await asyncio.wait_for(catalog.describe(
-                candidate.provider_id, candidate.tool_name), timeout=6)
+                candidate.provider_id, candidate.tool_name,
+                **({"cached_only":True} if cached_only else {})), timeout=6)
             return _direct_read_tool(catalog, info)
         except Exception:
             # The ordinary lazy catalog remains available on all failures.
@@ -509,9 +520,9 @@ async def managed_catalog_tools(
     bound = catalog_tools(catalog)
     bound.extend(primitive_catalog_tools(catalog,primitives))
     bound.extend(action_catalog_tools(catalog,actions,live_actions=live_actions,live_aliases=frozenset(live_aliases)))
-    if (not scheduled and not automatic and objective and
-            os.getenv("DRAGONZPYDER_MCP_DIRECT_READS_ENABLED") == "1"):
-        bound.extend(await direct_read_tools(catalog, objective))
+    if not scheduled and objective and authorize is not None:
+        cold_prefetch = not automatic and os.getenv("DRAGONZPYDER_MCP_DIRECT_READS_ENABLED") == "1"
+        bound.extend(await direct_read_tools(catalog, objective, cached_only=not cold_prefetch))
     return bound
 
 
@@ -541,7 +552,9 @@ async def _advertised_metadata(manager,owner,alias,automatic):
     hit=_ADVERTISED_CACHE.get(key)
     if hit and monotonic()-hit[0] < _SCHEMA_CACHE_TTL:
         _ADVERTISED_CACHE.move_to_end(key)
+        _log.info("MCP catalog cache=hit tools=%d",len(hit[1]))
         return hit[1]
+    started=monotonic()
     rows=await advertised_tool_catalog(grant)
     if not isinstance(rows,list) or len(rows)>500 or any(
             not isinstance(x,dict) or not isinstance(x.get("name"),str)
@@ -549,6 +562,7 @@ async def _advertised_metadata(manager,owner,alias,automatic):
             or not isinstance(x.get("description"),str) for x in rows):
         raise ConnectionDenied("Invalid remote metadata")
     safe=[{"name":x["name"],"description":x["description"][:300]} for x in rows]
+    _log.info("MCP catalog cache=miss tools=%d discovery_ms=%d",len(safe),(monotonic()-started)*1000)
     _ADVERTISED_CACHE[key]=(monotonic(),safe)
     _ADVERTISED_CACHE.move_to_end(key)
     while len(_ADVERTISED_CACHE)>_SCHEMA_CACHE_MAX:
@@ -598,6 +612,14 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
                     matching=list(dict.fromkeys(x.provider_id for x in ranked_providers))[:2]
                 for pid in matching[:2]:
                     alias=eligible_by_provider[pid]
+                    # An exact reviewed read needs no live inventory. The exact
+                    # schema is checked at description/invocation; unknown tools
+                    # still require live discovery. Inventory uses list_app_tools.
+                    query_terms=terms(query)
+                    known=reviewed[pid].readonly_tools
+                    if any(name.lower() in query.lower().split() or
+                           (len(terms(name))>=2 and terms(name)<=query_terms) for name in known):
+                        continue
                     try:
                         live=await _advertised_metadata(manager,owner,alias,alias in automatic)
                     except Exception:
