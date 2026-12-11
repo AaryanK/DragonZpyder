@@ -254,7 +254,11 @@ def normalize_result(result):
     out={"content":blocks}
     structured=raw.get("structuredContent",raw.get("structured_content"))
     if structured is not None:
-        if not isinstance(structured,dict):
+        # SDK 2.x can return structured collections (e.g. GitHub branch lists).
+        # Preserve them as data rather than imposing an object-only envelope.
+        # The SDK validates the advertised output schema; the existing JSON,
+        # size, continuation, and error checks still apply to the whole result.
+        if not isinstance(structured,(dict,list)):
             raise McpHostUnavailable("Invalid MCP structured content")
         out["structuredContent"]=structured
     return out
