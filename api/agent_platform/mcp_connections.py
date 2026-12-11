@@ -308,7 +308,7 @@ def reviewed_providers() -> dict[str, ReviewedProvider]:
             "sdk_mode": "sdk_auto" if modern else "legacy_adapter",
             "approval_tools": {name:[] for name in github_actions} if modern else {},
             "app_permissions": github_actions if modern else {},
-            "routine_action_tools": ["create_or_update_file","create_branch","create_pull_request","issue_write"] if modern else [],
+            "routine_action_tools": ["create_or_update_file","push_files","create_branch","create_pull_request","issue_write"] if modern else [],
             "description": "Use authorized GitHub repositories and issues; routine requested changes can execute; other modifications require approval",
         })
     providers = [ReviewedProvider.parse(row) for row in rows]
