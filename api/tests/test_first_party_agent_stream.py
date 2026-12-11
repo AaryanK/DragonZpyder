@@ -283,3 +283,42 @@ def test_remote_repository_file_is_not_a_download_obligation():
     assert explicit_artifact_requirements("Create a file called mcp-test.txt in my AaryanK/zpydy-mcp-test repository containing hello.") == []
     assert explicit_artifact_requirements("Create a downloadable file called mcp-test.txt from my repository.") == [{"filename":"mcp-test.txt"}]
     assert explicit_artifact_requirements("Create a file called report.txt.") == [{"filename":"report.txt"}]
+
+
+@pytest.mark.parametrize("code", ["agent_output_limit_reached", "agent_invalid_tool_arguments", "agent_provider_payment_required"])
+def test_typed_inference_repair_is_bounded_and_never_replays_actions(code):
+    from agent_platform.harness import bounded_inference_recovery
+    from agent_platform.execution_contract import inference_failure_code
+    from langchain_core.messages import HumanMessage
+    from types import SimpleNamespace
+    class ProviderError(Exception):
+        __module__ = "openai._exceptions"
+        status_code = 402 if code == "agent_provider_payment_required" else 502
+        body = {"error":{"type":"dragonzpyder_inference_error","code":code}}
+    error=ProviderError()
+    expected={"agent_output_limit_reached":"INFERENCE_OUTPUT_LIMIT_REACHED",
+              "agent_invalid_tool_arguments":"INFERENCE_INVALID_TOOL_ARGUMENTS",
+              "agent_provider_payment_required":"INFERENCE_PAYMENT_REQUIRED"}[code]
+    assert inference_failure_code(error)==expected
+    original=[HumanMessage(content="Create the file")]
+    request=SimpleNamespace(messages=original)
+    request.override=lambda **kw: SimpleNamespace(**kw)
+    calls=[]
+    async def handler(value):
+        calls.append(value)
+        raise error
+    middleware=bounded_inference_recovery()
+    with pytest.raises(ProviderError):
+        asyncio.run(middleware.awrap_model_call(request,handler))
+    assert calls[0] is request
+    if code=="agent_provider_payment_required":
+        assert len(calls)==1
+    else:
+        assert len(calls)==2
+        assert calls[1].messages[0].type=="system"
+        assert "complete valid JSON" in calls[1].messages[0].content
+        assert calls[1].messages[1:] == original
+        assert request.messages == original
+        with pytest.raises(ProviderError):
+            asyncio.run(middleware.awrap_model_call(request,handler))
+        assert len(calls)==3
