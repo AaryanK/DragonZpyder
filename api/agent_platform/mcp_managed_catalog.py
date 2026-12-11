@@ -53,8 +53,11 @@ class ManagedMcpRunCatalog(McpRunCatalog):
         self._durable_accounts={x["connection_id"]:x for x in durable_grant["accounts"]} if durable_grant else {}
         # One quota shared by ordinary tools and QuickJS host calls. A
         # cancelled or uncertain attempt consumes its slot; no refund/replay.
-        self._deadline = monotonic() + 90
-        self._remaining = {"describe": 16, "invoke": 12}
+        production_foreground = self._routine_request is not None and os.getenv("RAILWAY_ENVIRONMENT_NAME")=="production"
+        from .execution_contract import PRODUCTION_MODEL_TURNS
+        self._deadline = monotonic() + (600 if production_foreground else 90)
+        self._remaining = ({"describe": PRODUCTION_MODEL_TURNS, "invoke": PRODUCTION_MODEL_TURNS}
+                           if production_foreground else {"describe": 16, "invoke": 12})
         self._quota_lock = asyncio.Lock()
         self._parallel = asyncio.Semaphore(2)
 
