@@ -97,10 +97,13 @@ def test_result_normalization_rejects_pending_errors_and_binary():
     ok={"content":[{"type":"text","text":"ok","_meta":{"private":"never passed"}}],
         "structuredContent":{"x":1},"isError":False}
     assert host.normalize_result(ok)=={"content":[{"type":"text","text":"ok"}],"structuredContent":{"x":1}}
+    branches=[{"name":"main"},{"name":"feature"}]
+    for collection in ([],branches,[1]):
+        assert host.normalize_result({**ok,"structuredContent":collection})["structuredContent"]==collection
     for invalid in ({**ok,"isError":True},{**ok,"resultType":"input_required"},
                     {**ok,"resultType":"task"},
                     {**ok,"content":[{"type":"image","data":"base64","mimeType":"image/png"}]},
-                    {**ok,"structuredContent":[1]},
+                    {**ok,"structuredContent":"invalid scalar"},
                     {**ok,"content":[{"type":"text","text":"x"*(host.MAX_RESULT_BYTES+1)}]}):
         with pytest.raises(host.McpHostUnavailable):
             host.normalize_result(invalid)
@@ -235,3 +238,35 @@ def test_inline_embedded_text_resource_is_inert_and_ordered():
     ):
         with pytest.raises(host.McpHostUnavailable,match="unsupported host handler"):
             host.normalize_result({"content":[invalid]})
+
+
+def test_isolated_modern_invoke_one_session_one_discovery_and_no_retry(monkeypatch):
+    from agent_platform import mcp_network_boundary as boundary
+    for key in ("HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "DRAGONZPYDER_MCP_SDK_AUTO_ENABLED",
+                "DRAGONZPYDER_MCP_EGRESS_FIREWALL_ENFORCED", "DRAGONZPYDER_MCP_ISOLATED_CHILD"):
+        monkeypatch.setenv(key, "")
+    client=SimpleNamespace(list_tools=AsyncMock(return_value=page([tool("lookup")])),
+        session=SimpleNamespace(call_tool=AsyncMock(return_value={"content":[{"type":"text","text":"ok"}]})))
+    sessions=[]
+    @asynccontextmanager
+    async def connection(g):
+        sessions.append(g)
+        yield client
+    monkeypatch.setattr(host,"open_sdk_client",connection)
+    schema=tool("lookup").input_schema
+    operation={"op":"invoke","grant":boundary._grant_payload(grant()),"name":"lookup",
+               "arguments":{"x":2},"digest":broker.schema_digest(schema)}
+    async def scenario():
+        result=await boundary._mcp(operation)
+        assert result["content"]==[{"type":"text","text":"ok"}]
+        assert len(sessions)==1 and client.list_tools.await_count==1
+        assert client.session.call_tool.await_count==1
+        client.list_tools.return_value=page([tool("lookup",{"type":"object","properties":{"x":{"type":"string"}}})])
+        with pytest.raises(ValueError,match="schema changed"):
+            await boundary._mcp(operation)
+        assert len(sessions)==2 and client.list_tools.await_count==2
+        assert client.session.call_tool.await_count==1
+        with pytest.raises(host.McpHostUnavailable,match="outside signed grant"):
+            await boundary._mcp({**operation,"name":"unapproved"})
+        assert len(sessions)==2 and client.session.call_tool.await_count==1
+    asyncio.run(scenario())

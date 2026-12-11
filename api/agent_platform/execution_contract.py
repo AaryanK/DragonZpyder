@@ -400,6 +400,8 @@ def inference_failure_code(error: Exception) -> str | None:
             if error_type.__name__ in ("APIConnectionError", "APITimeoutError", "OpenAITimeoutError"):
                 return "INFERENCE_PROVIDER_UNAVAILABLE"
             status = getattr(current, "status_code", None)
+            if status == 402:
+                return "INFERENCE_PAYMENT_REQUIRED"
             if status == 429:
                 return "INFERENCE_LIMIT_REACHED"
             if status in (400, 403, 413):
@@ -411,13 +413,15 @@ def inference_failure_code(error: Exception) -> str | None:
                     return "INFERENCE_REQUEST_REJECTED"
             if status == 502:
                 # Require the typed internal gateway envelope, never prose.
-                from .gateway_protocol import OUTPUT_LIMIT_CODE, TOOL_SELECTION_CODE
+                from .gateway_protocol import OUTPUT_LIMIT_CODE, TOOL_SELECTION_CODE, INVALID_TOOL_ARGUMENTS_CODE
                 body = getattr(current, "body", None)
                 if isinstance(body, dict):
                     detail = body.get("error", body)
                     if isinstance(detail, dict) and detail.get("type") == "dragonzpyder_inference_error":
                         if detail.get("code") == OUTPUT_LIMIT_CODE:
                             return "INFERENCE_OUTPUT_LIMIT_REACHED"
+                        if detail.get("code") == INVALID_TOOL_ARGUMENTS_CODE:
+                            return "INFERENCE_INVALID_TOOL_ARGUMENTS"
                         if detail.get("code") == TOOL_SELECTION_CODE:
                             return "INFERENCE_TOOL_SELECTION_REJECTED"
             if status in (502, 503, 504):
@@ -432,6 +436,8 @@ _INFERENCE_RECOVERY_REASONS = {
     "INFERENCE_LIMIT_REACHED": "inference_limit_reached",
     "INFERENCE_TOOL_SELECTION_REJECTED": "inference_tool_selection_rejected",
     "INFERENCE_REQUEST_REJECTED": "inference_request_rejected",
+    "INFERENCE_INVALID_TOOL_ARGUMENTS": "inference_invalid_tool_arguments",
+    "INFERENCE_PAYMENT_REQUIRED": "inference_payment_required",
 }
 
 

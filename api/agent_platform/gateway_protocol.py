@@ -12,12 +12,20 @@ from typing import Any
 
 
 OUTPUT_LIMIT_CODE = "agent_output_limit_reached"
+INVALID_TOOL_ARGUMENTS_CODE = "agent_invalid_tool_arguments"
+PAYMENT_REQUIRED_CODE = "agent_provider_payment_required"
+MAX_AGENT_OUTPUT_TOKENS = 16_384
+MAX_AGENT_TOOL_ARGUMENTS = 64_000
+MAX_AGENT_RESPONSE_TEXT = 90_000
 TOOL_SELECTION_CODE = "agent_tool_selection_rejected"
 REQUEST_SHAPE_CODE = "agent_request_shape_rejected"
 TOOL_COUNT_CODE = "agent_tool_count_rejected"
 # Permit the full native/authorized catalog on ordinary runs. Retain a finite
 # protocol ceiling; larger catalogs use model-led schema selection.
 MAX_AGENT_TOOLS = 128
+MAX_MESSAGE_TEXT = 30_000
+MAX_INSTRUCTION_TEXT = 64_000
+MAX_CONVERSATION_TEXT = 125_000
 
 
 class AgentProtocolError(ValueError):
@@ -36,7 +44,7 @@ def _reject(message: str, status: int = 400):
     raise AgentProtocolError(status, message)
 
 
-def _bounded_text(value: Any, *, limit: int = 30000, nullable: bool = False):
+def _bounded_text(value: Any, *, limit: int = MAX_MESSAGE_TEXT, nullable: bool = False):
     if nullable and value is None:
         return None
     # LangChain's OpenAI client can send text-only content as structured blocks.
@@ -66,13 +74,13 @@ def _tool_call(value: Any) -> dict:
     fn = value.get("function")
     if not isinstance(fn, dict) or not isinstance(fn.get("name"), str) or not _NAME.fullmatch(fn["name"]):
         _reject("Invalid tool call function")
-    arguments = _bounded_text(fn.get("arguments"), limit=32000)
+    arguments = _bounded_text(fn.get("arguments"), limit=MAX_AGENT_TOOL_ARGUMENTS)
     try:
         parsed = json.loads(arguments)
     except (ValueError, TypeError):
-        _reject("Tool call arguments must be JSON")
+        raise AgentProtocolError(400, "Tool call arguments must be JSON", code=INVALID_TOOL_ARGUMENTS_CODE) from None
     if not isinstance(parsed, dict):
-        _reject("Tool call arguments must be a JSON object")
+        raise AgentProtocolError(400, "Tool call arguments must be a JSON object", code=INVALID_TOOL_ARGUMENTS_CODE)
     return {"id": value["id"], "type": "function", "function": {
         "name": fn["name"], "arguments": arguments,
     }}
@@ -123,7 +131,13 @@ def validate_agent_body(value: Any, allowed_models: list[str]) -> dict:
         role = item.get("role")
         if role not in {"system", "developer", "user", "assistant", "tool"}:
             _reject("Invalid message role")
-        content = _bounded_text(item.get("content"), nullable=role == "assistant")
+        # The assembled harness is a trusted instruction message, not a user/tool
+        # payload. Its independent bound must accommodate enabled capabilities.
+        # All roles still count towards the same aggregate input budget.
+        content = _bounded_text(item.get("content"),
+            limit=(MAX_INSTRUCTION_TEXT if role in {"system", "developer"} else
+                   MAX_AGENT_RESPONSE_TEXT if role == "assistant" else MAX_MESSAGE_TEXT),
+            nullable=role == "assistant")
         total += len(content or "")
         clean = {"role": role, "content": content}
         if role == "tool":
@@ -160,10 +174,10 @@ def validate_agent_body(value: Any, allowed_models: list[str]) -> dict:
             pending.remove(call_id)
     if pending:
         _reject("Missing tool results")
-    if total > 125000:
+    if total > MAX_CONVERSATION_TEXT:
         _reject("Agent conversation exceeds input budget", 413)
     tokens = value.get("max_tokens", value.get("max_completion_tokens", 1200))
-    if type(tokens) is not int or not 1 <= tokens <= 4096:
+    if type(tokens) is not int or not 1 <= tokens <= MAX_AGENT_OUTPUT_TOKENS:
         _reject("Invalid output token limit")
     if value.get("stream") is not False and value.get("stream") is not None:
         _reject("Streaming is not enabled for agent gateway")
@@ -218,6 +232,7 @@ def validate_agent_body(value: Any, allowed_models: list[str]) -> dict:
 def validate_agent_response(
     provider_response: Any, requested_model: str,
     allowed_tool_names: set[str] | None = None,
+    output_token_limit: int | None = None,
 ) -> dict:
     if not isinstance(provider_response, dict):
         _reject("Invalid model response", 502)
@@ -231,7 +246,7 @@ def validate_agent_response(
     if choice.get("finish_reason") == "length":
         raise AgentProtocolError(502, "Model response stopped at output limit",
                                  code=OUTPUT_LIMIT_CODE)
-    content = _bounded_text(message.get("content"), limit=90000, nullable=True)
+    content = _bounded_text(message.get("content"), limit=MAX_AGENT_RESPONSE_TEXT, nullable=True)
     out_message = {"role": "assistant", "content": content}
     raw_calls = message.get("tool_calls")
     if raw_calls is not None:
@@ -256,6 +271,15 @@ def validate_agent_response(
                 # arguments, reasoning content, or external response data.
                 if error.code == TOOL_SELECTION_CODE:
                     raise
+                if error.code == INVALID_TOOL_ARGUMENTS_CODE:
+                    usage = provider_response.get("usage")
+                    used = usage.get("completion_tokens") if isinstance(usage, dict) else None
+                    if (type(used) is int and type(output_token_limit) is int
+                            and output_token_limit > 0 and used >= output_token_limit):
+                        raise AgentProtocolError(502, "Malformed tool arguments at output token limit",
+                                                 code=OUTPUT_LIMIT_CODE) from None
+                    raise AgentProtocolError(502, "Invalid model tool call arguments",
+                                             code=INVALID_TOOL_ARGUMENTS_CODE) from None
                 _reject("Invalid model tool call format: " + error.message, 502)
         elif content is None:
             _reject("Missing model content", 502)
