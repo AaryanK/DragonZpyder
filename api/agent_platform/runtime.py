@@ -133,7 +133,7 @@ def model_client(*, model_override: str | None = None,
         # Opt-in ceiling on the metered gateway only; no automatic retry.
         raw_limit = os.getenv("DRAGONZPYDER_AGENT_GATEWAY_OUTPUT_TOKENS", "768")
         from .gateway_protocol import MAX_AGENT_OUTPUT_TOKENS
-        if not raw_limit.isascii() or not raw_limit.isdecimal() or len(raw_limit) > 5:
+        if not raw_limit.isascii() or not raw_limit.isdecimal() or len(raw_limit) > 6:
             raise RuntimeError("Invalid agent gateway output token ceiling")
         output_tokens = int(raw_limit)
         if str(output_tokens) != raw_limit or not 768 <= output_tokens <= MAX_AGENT_OUTPUT_TOKENS:
@@ -188,7 +188,7 @@ def model_client(*, model_override: str | None = None,
             # the final usage receipt remain atomic. Other modes stay unchanged.
             disable_streaming=not (headers.get("X-DZ-Interaction-Modality")=="voice" and parent_job_id is None),
             streaming=(headers.get("X-DZ-Interaction-Modality")=="voice" and parent_job_id is None),
-            timeout=120 if output_tokens > 4096 else 60,
+            timeout=300 if output_tokens > 16384 else 120 if output_tokens > 4096 else 60,
             default_headers=headers or None,
         )
     if parent_job_id is not None:

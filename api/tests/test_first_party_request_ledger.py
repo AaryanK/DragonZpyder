@@ -120,6 +120,9 @@ def test_automatic_capability_selection_is_bound_to_request_identity():
 @pytest.mark.parametrize("prompt,expected",[
     ("Schedule a workflow to say hello in two minutes",True),
     ("Please remind me in 5 minutes",True),
+    ("yo remind me in like 2 mins to check my github",True),
+    ("hey, please do not schedule a workflow",False),
+    ("yo explain how to schedule a workflow",False),
     ("In 2 minutes, say hello",True),
     ("Create a workflow to research this tomorrow",True),
     ("Create a recurring workflow that runs every morning at 8 AM",True),

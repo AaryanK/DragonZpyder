@@ -757,7 +757,7 @@ async function sendMessage(message, { companion = false, fromComposer = false } 
     if (error instanceof ApiError && error.code === "execution_outcome_uncertain") {
       noteRecovery(requestId,{conversation_id:run?.conversationId||requestConversation,status:"unconfirmed"},requestSession,ownsView()?state.selectionVersion:null);
       const stable = error.details?.rfc822_message_id ? ` Stable message identity: ${error.details.rfc822_message_id}.` : "";
-      pending.update({content:`Delivery may already have happened. Do not send again until it is reconciled.${stable}`,recovery:state.firstParty&&state.nativeCapabilities.request_ledger_enabled===true?()=>checkRequestRecovery(requestId):null});
+      pending.update({content:error.details?.rfc822_message_id?`Delivery may already have happened. Do not send again until it is reconciled.${stable}`:"Execution outcome is unconfirmed. Check request status for any completed outputs before retrying.",recovery:state.firstParty&&state.nativeCapabilities.request_ledger_enabled===true?()=>checkRequestRecovery(requestId):null});
     } else if (error instanceof ApiError && error.status === 401) {
       pending.update({content:"Your session expired. Sign in again to continue."});
       setSession(null);

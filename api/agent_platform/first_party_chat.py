@@ -28,6 +28,7 @@ from identity.http_bridge import _identity_db, _issuer, _enabled as _identity_en
 from identity.sessions import resolve_browser_session
 from auth.dependencies import resolve_browser_principal
 from .execution_contract import graph_superstep_limit
+from .gateway_protocol import MAX_AGENT_RESPONSE_TEXT
 from .product_appearance import AppearanceInput, get_appearance, update_appearance, appearance_tools
 from .user_context import UserContext, user_context_tools
 
@@ -539,7 +540,7 @@ async def messages(conversation_id: UUID, request: Request):
         if role == "assistant" and getattr(item, "tool_calls", None):
             continue
         if isinstance(content, str) and content.strip():
-            rows.append({"role": role, "content": content[:16000]})
+            rows.append({"role": role, "content": content[:MAX_AGENT_RESPONSE_TEXT]})
     # Restore ready outputs using committed owner-scoped ledger evidence,
     # never model-written URLs or arbitrary checkpoint data.
     outputs = []
@@ -1458,7 +1459,8 @@ async def _stream_agent(agent, inputs, config, emit):
         else:
             text = ""
         if text:
-            emit({"type":"delta","text":text[:8192]})
+            for offset in range(0, len(text), 8192):
+                emit({"type":"delta","text":text[offset:offset+8192]})
     if not isinstance(final,dict):
         raise RuntimeError("Agent stream returned no final state")
     return final
@@ -1476,7 +1478,7 @@ async def _invoke_cancellable(agent, inputs, config, db, user, request_id, emit)
     from .execution_contract import execute_once
     native = config.get("metadata",{}).get("native_computer") is True
     production = os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production"
-    timeout = (360 if native else 300) if production else (180 if native else 90)
+    timeout = 600 if production else (180 if native else 90)
     async def check():
         if await cancelled():
             raise HTTPException(409, "Cancellation requested; prior external effects are not undone")
@@ -1625,7 +1627,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 run_id=payload.request_id,policy=policy,
                 transport=ScopedComputerTransport.from_environment(),authorize=authorize_computer,
                 **({"warm_pool":warm_pool} if warm_pool is not None else {}),
-                deadline_seconds=360 if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else 180)
+                deadline_seconds=600 if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else 180)
             computer_run.telemetry=run_telemetry
             computer_artifacts=ComputerArtifacts(run=computer_run,db_factory=_conversation_db,
                 owner=user,run_id=artifact_run,allowed_ids=payload.attachment_ids)
@@ -2099,7 +2101,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         report["answer"]="No usable source evidence was observed for the requested web retrieval. The requested research is not verified."
         if emit is not None:
             emit({"type":"reset"})
-    research["answer_source_hashes"] = run_telemetry.answer_source_evidence(report["answer"][:16000])
+    research["answer_source_hashes"] = run_telemetry.answer_source_evidence(report["answer"][:MAX_AGENT_RESPONSE_TEXT])
     usage_evidence = None
     try:
         from usage_ledger import ledger
@@ -2131,7 +2133,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         "computer_failure_code": computer_run.failure_code if computer_run else None,
         "computer_bootstrap_exit_code": computer_run.bootstrap_exit_code if computer_run else None,
         "conversation_id": str(conversation_id),
-        "message": report["answer"][:16000],
+        "message": report["answer"][:MAX_AGENT_RESPONSE_TEXT],
         "dispatch": "dragonzpyder_first_party",
         "model_route": "default",
         "decision_shadow": None,  # Retired advisory field; preserve older client shape.

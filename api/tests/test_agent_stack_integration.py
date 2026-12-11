@@ -45,7 +45,7 @@ def test_metered_gateway_output_limit_is_bounded_and_opt_in(monkeypatch):
     monkeypatch.delenv("DRAGONZPYDER_AGENT_STRESS_EVAL_ENABLED", raising=False)
     monkeypatch.delenv("DRAGONZPYDER_AGENT_GATEWAY_OUTPUT_TOKENS", raising=False)
     assert model_client().max_tokens == 768
-    for allowed in ("2048", "4096", "8192", "16384"):
+    for allowed in ("2048", "4096", "8192", "16384", "32768", "128000"):
         monkeypatch.setenv("DRAGONZPYDER_AGENT_GATEWAY_OUTPUT_TOKENS", allowed)
         client = model_client()
         assert client.max_tokens == int(allowed)
@@ -55,11 +55,11 @@ def test_metered_gateway_output_limit_is_bounded_and_opt_in(monkeypatch):
     assert model_client().max_tokens == 8192
     monkeypatch.setenv("DRAGONZPYDER_AGENT_GATEWAY_OUTPUT_TOKENS", "4096")
     assert model_client().max_tokens == 4096
-    monkeypatch.setenv("DRAGONZPYDER_AGENT_MODEL_OUTPUT_TOKENS_JSON", '{"openai/gpt-oss-120b":16385}')
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_MODEL_OUTPUT_TOKENS_JSON", '{"openai/gpt-oss-120b":128001}')
     with pytest.raises(RuntimeError, match="model-specific output token ceiling"):
         model_client()
     monkeypatch.delenv("DRAGONZPYDER_AGENT_MODEL_OUTPUT_TOKENS_JSON")
-    for rejected in ("0", "767", "16385", "-1", "abc", "", "02048"):
+    for rejected in ("0", "767", "128001", "-1", "abc", "", "02048"):
         monkeypatch.setenv("DRAGONZPYDER_AGENT_GATEWAY_OUTPUT_TOKENS", rejected)
         with pytest.raises(RuntimeError, match="output token ceiling"):
             model_client()

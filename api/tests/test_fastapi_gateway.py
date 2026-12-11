@@ -342,3 +342,58 @@ def test_native_status_staging_attestation_does_not_change_production_contract(m
     assert asyncio.run(status())["staging_release"] == {"environment": "staging", "commit_sha": "a" * 40}
     monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", "production")
     assert "staging_release" not in asyncio.run(status())
+
+
+def test_production_foreground_large_payload_is_scoped_and_audited(monkeypatch):
+    """A research-heavy agent can cross the old 160 KB boundary; other routes cannot."""
+    import json
+    import main
+    from uuid import uuid4
+    from agent_platform.gateway_protocol import MAX_AGENT_REQUEST_BYTES, REQUEST_SHAPE_CODE
+    token="p"*44
+    monkeypatch.setenv("DRAGONZPYDER_APP_KEYS_JSON",json.dumps({"agent-runtime":token}))
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_TOOL_CALLS_ENABLED","1")
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","production")
+    monkeypatch.setenv("OPENROUTER_API_KEY","synthetic-offline-test-key")
+    monkeypatch.setenv("DRAGONZPYDER_RUNTIME_ALLOWED_MODELS",BODY["model"])
+    monkeypatch.delenv("DRAGONZPYDER_AGENT_PAID_TEST_MAX_KEY_LIMIT_USD",raising=False)
+    monkeypatch.delenv("DRAGONZPYDER_STAGING_PAID_TEST_CAP_USD",raising=False)
+    receipts=[]
+    calls=[]
+    class Ledger:
+        available=True
+        required=True
+        async def open(self): pass
+        async def close(self): pass
+        async def record(self,**kwargs):
+            receipts.append(kwargs)
+            return True
+    class Upstream:
+        status_code=200
+        headers={}
+        def json(self):
+            return {"model":BODY["model"],"id":"offline-generation",
+                    "choices":[{"message":{"role":"assistant","content":"Complete"},"finish_reason":"stop"}],
+                    "usage":{"prompt_tokens":50000,"completion_tokens":10,"cost":0.001}}
+    async def fake_post(*args,**kwargs):
+        calls.append(kwargs)
+        return Upstream()
+    monkeypatch.setattr(main,"ledger",Ledger())
+    with TestClient(main.app) as client:
+        monkeypatch.setattr(main.app.state.http,"post",fake_post)
+        h={"Authorization":"Bearer "+token}
+        url="/internal/agent/v1/chat/completions"
+        body={**BODY,"messages":[{"role":"system","content":"x"*170000},{"role":"user","content":"Build report"}],"max_tokens":32768}
+        assert client.post(url,json=body,headers=h).status_code==200
+        assert len(calls)==1 and calls[0]["json"]["max_tokens"]==32768
+        parent={**h,"X-DragonZpyder-Parent-Job-Id":str(uuid4())}
+        assert client.post(url,json=body,headers=parent).status_code==413
+        small={**BODY,"max_tokens":32768}
+        assert client.post(url,json=small,headers=parent).status_code==400
+        over=client.post(url,json={**BODY,"messages":[{"role":"user","content":"x"*MAX_AGENT_REQUEST_BYTES}]},headers=h)
+        assert over.status_code==413 and over.json()["error"]["code"]==REQUEST_SHAPE_CODE
+        monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","staging")
+        assert client.post(url,json=body,headers=h).status_code==413
+        assert client.post(url,json=small,headers=h).status_code==400
+        assert len(calls)==1
+    assert any(r.get("failure_code")==REQUEST_SHAPE_CODE for r in receipts)
