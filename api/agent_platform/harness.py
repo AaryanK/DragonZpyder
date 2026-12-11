@@ -293,9 +293,23 @@ def bounded_inference_recovery():
         try:
             return await handler(request)
         except Exception as exc:
-            if retried or inference_failure_code(exc) != "INFERENCE_PROVIDER_UNAVAILABLE":
+            code = inference_failure_code(exc)
+            repair = code in {"INFERENCE_OUTPUT_LIMIT_REACHED", "INFERENCE_INVALID_TOOL_ARGUMENTS"}
+            if retried or (not repair and code != "INFERENCE_PROVIDER_UNAVAILABLE"):
                 raise
             retried = True
+            if repair:
+                # Gateway rejected the entire response before dispatch. Only
+                # regenerate the model step, using trusted transient guidance.
+                from langchain_core.messages import SystemMessage
+                instruction = SystemMessage(content=(
+                    "The previous model response was rejected before any of its tool calls executed. "
+                    "Generate complete valid JSON arguments and keep each call within the output budget. "
+                    "For long artifacts, use smaller supported incremental file operations and then deliver "
+                    "the finished file. Do not repeat completed operations from the existing history. "
+                    "If tools are unavailable, provide only an honest account of completed work."
+                ))
+                return await handler(request.override(messages=[instruction, *request.messages]))
             return await handler(request)
 
     return retry_provider_failure
