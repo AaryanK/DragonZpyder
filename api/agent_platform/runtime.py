@@ -230,9 +230,14 @@ def summarize_checkpoint_evidence(values: Any, *, termination_reason: str) -> di
         getattr(msg, "type", None) != "tool" and not getattr(msg, "tool_calls", None)
         and not getattr(msg, "invalid_tool_calls", None) for msg in messages)
     rejected_before_dispatch = termination_reason in ("inference_request_rejected", "tool_exposure_limit") and no_tool_dispatch
+    failure_message = {
+        "inference_output_limit_reached": "The model reached its output limit before completing the task. The rejected response was not dispatched; any earlier completed tool calls are listed separately.",
+        "inference_invalid_tool_arguments": "The model produced invalid tool arguments and could not complete the task. The rejected response was not dispatched; any earlier completed tool calls are listed separately.",
+        "inference_payment_required": "The inference provider requires payment or additional credit. The task is incomplete; any earlier completed tool calls are listed separately.",
+    }.get(termination_reason)
     return {
         "answer": ("The model request was rejected before inference or tool dispatch. No agent tool calls were recorded for this turn."
-                   if rejected_before_dispatch else
+                   if rejected_before_dispatch else failure_message or
                    "Agent stopped before completing the task; checkpoint evidence is partial."),
         "pre_dispatch_rejected": rejected_before_dispatch,
         "status": "incomplete",
