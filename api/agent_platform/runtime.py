@@ -138,6 +138,21 @@ def model_client(*, model_override: str | None = None,
         output_tokens = int(raw_limit)
         if str(output_tokens) != raw_limit or not 768 <= output_tokens <= MAX_AGENT_OUTPUT_TOKENS:
             raise RuntimeError("Invalid agent gateway output token ceiling")
+        # Optional reviewed per-model caps can only tighten the operator's
+        # global budget. No assumptions about a provider's advertised capacity.
+        raw_caps = os.getenv("DRAGONZPYDER_AGENT_MODEL_OUTPUT_TOKENS_JSON", "{}")
+        try:
+            if len(raw_caps) > 8192:
+                raise ValueError()
+            caps = json.loads(raw_caps)
+            if (not isinstance(caps, dict) or len(caps) > 20 or any(
+                    not isinstance(key, str) or not 1 <= len(key) <= 100 or
+                    type(value) is not int or not 768 <= value <= MAX_AGENT_OUTPUT_TOKENS
+                    for key, value in caps.items())):
+                raise ValueError()
+        except (ValueError, TypeError):
+            raise RuntimeError("Invalid model-specific output token ceiling") from None
+        output_tokens = min(output_tokens, caps.get(model, output_tokens))
     if gateway:
         base = os.getenv("DRAGONZPYDER_AGENT_GATEWAY_BASE_URL", "").rstrip("/")
         parsed = urlsplit(base)
