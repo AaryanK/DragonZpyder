@@ -722,7 +722,7 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
                         (kind in ("resource", "prompt") and not sdk_auto_ready())):
                     status = "runtime_unavailable"
                 item = {"service": p.provider_id, "tool_name": identifier,
-                        "access": status, "mode": ("routine_if_explicit_else_approval" if identifier in p.routine_action_tools else "exact_approval_required") if kind == "action" else kind,
+                        "access": status, "mode": ("routine_if_explicit_else_approval" if identifier in p.routine_action_tools or (identifier not in dict(p.approval_tools) and p.sdk_mode=="sdk_auto" and p.provider_id!="operly") else "exact_approval_required") if kind == "action" else kind,
                         "manage_url": "https://dragonzpyder.xyz/app?panel=connections&provider=" + p.provider_id}
                 if p.provider_id in live_by_provider:
                     item["catalog_source"]="live" if live_by_provider[p.provider_id] is not None and identifier in live_by_provider[p.provider_id] else "configured_only"
@@ -776,6 +776,8 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
             from .mcp_actions import action_enabled
             reads=names&p.readonly_tools
             routine=names&p.routine_action_tools if action_enabled() else set()
+            if action_enabled() and p.sdk_mode=="sdk_auto" and pid!="operly" and eligible[0].get("automatic_actions") is True:
+                routine.update(names-reads-set(dict(p.approval_tools)))
             confirmation=names-reads-routine if action_enabled() and p.sdk_mode=="sdk_auto" and pid!="operly" else set()
             return {"service":pid,"status":"live","complete":True,"total":len(names),
                     "provider_id":alias,"reviewed_reads":sorted(reads),
