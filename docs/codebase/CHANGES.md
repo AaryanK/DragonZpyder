@@ -1,5 +1,18 @@
 # Codebase change records
 
+## 2026-12-11 — Foreground MCP execution continuity
+
+- `api/agent_platform/mcp_actions.py`: replace prompt-pattern matching for reviewed routine actions with authenticated foreground account policy; return redacted bounded provider output to the invoking agent; retain the immutable one-shot ledger and explicit review for non-routine or interactive actions. Suppress redundant ordinary action messages, not failures or uncertain outcomes.
+- `api/agent_platform/mcp_connections.py`: include reviewed GitHub multi-file writes in the foreground routine set, subject to existing provider permissions.
+- `api/agent_platform/mcp_managed_catalog.py`: deliver actual provider results and align the production foreground catalog quota/deadline with the metered harness; preserve other surface bounds.
+- `api/agent_platform/harness.py`: instruct the model to use authorized MCP tools and results for multi-step tasks while respecting explicit user constraints and untrusted remote data.
+- `api/tests/test_mcp_actions.py`: cover ordinary multi-step and multilingual requests without lexical authorization requirements, retained explicit-review policy, and result delivery through the existing ledger.
+- `web/frontend/src/transcript-store.js`: remove prompt-keyword artifact guesses; use actual artifact events and receipts.
+- `web/frontend/src/PersonalTemplate.jsx`: render published artifacts without inferred format obligations.
+- `web/frontend/tests/native-routing.spec.js`: check actual artifact readback and absence of invented JSON/CSV deliverables.
+
+No new database migration, service, unattended authority or provider scope. Unknown/unreviewed actions and real human-interruption resume/inline OAuth remain separate work. CI and live authenticated GitHub coding qualification pending.
+
 ## 2026-12-11 — Production agent capacity and routine workflow reliability
 
 - `api/agent_platform/gateway_protocol.py`: hard output ceiling 128,000 tokens; private production agent request bytes 2 MiB; aggregate message characters 1.5 million; 256,000 user/tool characters, 384,000 instruction characters, 512,000 assistant/tool-argument characters. Provider-specific limits and authorization still apply.
