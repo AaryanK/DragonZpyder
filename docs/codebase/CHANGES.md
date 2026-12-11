@@ -170,6 +170,15 @@ Production GitHub file read was demonstrated; a missing README returned an opaqu
 Verified source defect: the account page used in-memory state, while the chat controller reset selected aliases when initializing the next page. The user has successfully completed live GitHub OAuth. Actual live MCP invocation from chat remains unverified. This change preserves explicit consent in the same tab, not across all devices or newly opened tabs.
 
 
+## 2026-12-10 — Retire signed Personal legacy wake execution
+
+- `api/agent_platform/personal_bridge.py`: Remove the retired scheduled direct-read invocation, duplicate alias policy and special receipt construction. Keep deprecated request fields only to reject old signed wakes with HTTP 410 before graph/status/MCP/model dispatch; preserve ordinary signed Personal chat, scoped historical status and cancellation. Current and deployed Operly Personal clients omit the obsolete fields. Fresh scheduler inventory required before rollout.
+- `api/tests/test_personal_mcp_bridge.py`: Replace retired helper tests with authenticated and unauthenticated fail-closed route regressions covering stale scheduler flags, ordinary compatibility defaults and no graph lookup on retired requests. Existing canonical MCP broker schema, unattended grant and provider-error tests remain.
+- `api/agent_platform/CODE_MAP.md`: Describe the interactive signed Personal bridge and retired wake rejection instead of scheduled execution.
+- `docs/codebase/FILE_INDEX.md`: Align the indexed Personal bridge responsibility with its actual retained behavior.
+- `docs/universal-harness-v4.md`: Record verified Operly caller versions and remaining live inventory gate. CI and deployment pending.
+
+
 ## 2026-12-10 — Accept inline MCP text resources without dereferencing
 
 - `api/agent_platform/mcp_host.py`: normalize already-returned textual embedded resources (the GitHub file-read result shape) into inert text blocks. Preserve order and the existing raw response byte ceiling, strip URI/metadata, reject binary resources, links, UI resources and unsupported MIME types. No network retrieval, rendering, permission expansion, fallback or retry.
