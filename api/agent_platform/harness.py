@@ -14,7 +14,7 @@ from deepagents.backends import StateBackend
 from deepagents.middleware import FilesystemMiddleware
 from langchain.agents.middleware import TodoListMiddleware, ModelCallLimitMiddleware, ToolCallLimitMiddleware
 from .progress_guard import stop_repeating_agent, stop_repeating_specialist, bounded_finalization, reject_unsupported_research
-from .execution_contract import PRODUCTION_MODEL_TURNS
+from .execution_contract import PRODUCTION_MODEL_TURNS, PRODUCTION_SPECIALIST_TURNS
 from .scientific_oracles import check_quadratic_gradient_step, check_trilinear_interpolation
 
 VIRTUAL_TOOLS = ("ls", "read_file", "write_file", "edit_file", "glob", "grep")
@@ -195,7 +195,7 @@ def specialist_specs(models: dict | None = None, search_tools=None) -> list[dict
         "DRAGONZPYDER_AGENT_USE_GATEWAY",
         "DRAGONZPYDER_AGENT_PRODUCTION_MODE",
     ))
-    specialist_limit = 16 if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else 7
+    specialist_limit = PRODUCTION_SPECIALIST_TURNS if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else 7
     specs = [
         {
             "name": "analyst",
@@ -255,7 +255,7 @@ def specialist_specs(models: dict | None = None, search_tools=None) -> list[dict
                 reject_unsupported_research,
                 ModelCallLimitMiddleware(run_limit=specialist_limit, exit_behavior="error"), bounded_finalization(specialist_limit),
                 ToolCallLimitMiddleware(
-                    tool_name="web_search", run_limit=8 if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else 2, exit_behavior="continue"
+                    tool_name="web_search", run_limit=20 if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else 2, exit_behavior="continue"
                 ),
             ],
         })
@@ -675,7 +675,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
                 ptc=programmatic_reads,
             ),
             ToolCallLimitMiddleware(
-                tool_name="eval", run_limit=12 if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else 4, exit_behavior="error"
+                tool_name="eval", run_limit=24 if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else 4, exit_behavior="error"
             ),
         ]
     capability_middleware=[]
@@ -855,7 +855,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             FilesystemMiddleware(
                 backend=virtual_state,
                 tools=list(VIRTUAL_TOOLS),
-                tool_token_limit_before_evict=8000,
+                tool_token_limit_before_evict=16000 if os.getenv("RAILWAY_ENVIRONMENT_NAME")=="production" else 8000,
             ),
             TodoListMiddleware(),
             stop_repeating_agent,
@@ -874,10 +874,10 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             *([ToolCallLimitMiddleware(tool_name="memory_search",run_limit=3,exit_behavior="continue")] if memory_tools else []),
             *([ToolCallLimitMiddleware(tool_name="appearance_update",run_limit=3,exit_behavior="continue")] if any(t.name=="appearance_update" for t in product_tools) else []),
             *([ToolCallLimitMiddleware(tool_name="user_context_get",run_limit=5,exit_behavior="continue"),ToolCallLimitMiddleware(tool_name="user_chats_search",run_limit=3,exit_behavior="continue")] if any(t.name=="user_context_get" for t in product_tools) else []),
-            ToolCallLimitMiddleware(tool_name="task", run_limit=12 if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else (4 if stress_mode else 3), exit_behavior="error"),
+            ToolCallLimitMiddleware(tool_name="task", run_limit=24 if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else (4 if stress_mode else 3), exit_behavior="error"),
             *([
                 ToolCallLimitMiddleware(
-                    tool_name="web_search", run_limit=15 if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else 5, exit_behavior="continue"
+                    tool_name="web_search", run_limit=40 if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else 5, exit_behavior="continue"
                 )
             ] if allow_search else []),
         ],
