@@ -239,6 +239,9 @@ def test_inline_embedded_text_resource_is_inert_and_ordered():
 
 def test_isolated_modern_invoke_one_session_one_discovery_and_no_retry(monkeypatch):
     from agent_platform import mcp_network_boundary as boundary
+    for key in ("HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "DRAGONZPYDER_MCP_SDK_AUTO_ENABLED",
+                "DRAGONZPYDER_MCP_EGRESS_FIREWALL_ENFORCED", "DRAGONZPYDER_MCP_ISOLATED_CHILD"):
+        monkeypatch.delenv(key, raising=False)
     client=SimpleNamespace(list_tools=AsyncMock(return_value=page([tool("lookup")])),
         session=SimpleNamespace(call_tool=AsyncMock(return_value={"content":[{"type":"text","text":"ok"}]})))
     sessions=[]
