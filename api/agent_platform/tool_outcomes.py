@@ -18,7 +18,7 @@ NATIVE_CONTROL = frozenset({"schedule_workflow", "inspect_workflow", "stop_workf
                             "prepare_event_workflow", "confirm_event_workflow",
                             "inspect_image", "transcribe_audio", "generate_image", "generate_speech",
                             "select_capabilities", "discover_workflow_tools", "describe_workflow_engine",
-                            "prepare_mcp_action",
+                            "prepare_mcp_action", "request_app_connection",
                             "inspect_attachment", "create_text_artifact", "create_document_artifact",
                             "create_spreadsheet_artifact"})
 
@@ -129,6 +129,37 @@ def tool_outcome(message: Any) -> str:
     return "returned" if status == "success" else ("failed" if status == "error" else "unknown")
 
 
+def mcp_connection_request(messages: list) -> dict | None:
+    """Project only explicit, server-owned connector control envelopes."""
+    import re
+    requests=[]
+    for message in messages:
+        if (getattr(message,"type",None)!="tool" or
+                getattr(message,"name",None) not in {"request_app_connection","prepare_mcp_action"}):
+            continue
+        try:
+            payload=getattr(message,"content",None)
+            value=json.loads(payload) if isinstance(payload,str) else payload
+        except (ValueError,TypeError):
+            continue
+        if not isinstance(value,dict) or value.get("state")!="connection_authorization_required" or value.get("status")!="connection_required":
+            continue
+        provider=value.get("provider_id")
+        mode=value.get("mode")
+        alias=value.get("connection_id")
+        if not isinstance(provider,str) or not re.fullmatch(r"[a-z][a-z0-9_-]{1,30}",provider):
+            continue
+        if mode=="connect" and alias is None:
+            item={"provider_id":provider,"mode":mode}
+        elif mode=="enable" and isinstance(alias,str) and re.fullmatch(r"c[a-f0-9]{30}",alias):
+            item={"provider_id":provider,"mode":mode,"connection_id":alias}
+        else:
+            continue
+        if item not in requests:
+            requests.append(item)
+    return requests[0] if len(requests)==1 else None
+
+
 def unresolved_external_control(messages: list) -> str | None:
     """Stop before the next model call if an external action needs intervention.
 
@@ -147,4 +178,6 @@ def unresolved_external_control(messages: list) -> str | None:
             return "external_approval_required"
         if outcome == "unknown":
             return "external_outcome_unconfirmed"
+    if mcp_connection_request(messages):
+        return "external_connection_required"
     return None
