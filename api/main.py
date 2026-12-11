@@ -825,11 +825,18 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
                         try:
                             body = validate_agent_body({**decoded,"stream":False} if stream_sink is not None else decoded, models())
                         except AgentProtocolError as error:
-                            # Diagnostics contain only roles and value TYPES, never text.
+                            # Log only bounded structural metadata, never message contents.
                             safe_roles = {"system", "developer", "user", "assistant", "tool"}
+                            def safe_content_length(content):
+                                if isinstance(content, str):
+                                    return len(content)
+                                if isinstance(content, list) and len(content) <= 12:
+                                    return sum(len(block["text"]) for block in content
+                                               if isinstance(block, dict) and isinstance(block.get("text"), str))
+                                return None
                             shapes = [
-                                ((item.get("role") if item.get("role") in safe_roles else "other"),
-                                 type(item.get("content")).__name__)
+                                ((item.get("role") if isinstance(item.get("role"), str) and item.get("role") in safe_roles else "other"),
+                                 type(item.get("content")).__name__, safe_content_length(item.get("content")))
                                 for item in decoded.get("messages", [])[:20]
                                 if isinstance(item, dict)
                             ] if isinstance(decoded, dict) and isinstance(decoded.get("messages"), list) else []

@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-10 — Agent gateway instruction budget correction
+
+- `api/agent_platform/gateway_protocol.py`: distinguish the assembled system/developer instruction budget (64,000 characters) from the existing 30,000-character user, assistant and tool message limit. Preserve the 125,000-character aggregate conversation cap and all tool schema, authorization and protocol checks.
+- `api/main.py`: log structural message lengths and types on gateway rejection, never prompt text or credentials.
+- `api/tests/test_agent_gateway_protocol.py`: exercise production-sized text-block instructions, per-role bounds, and aggregate budget rejection.
+
+Production reported HTTP 413 before inference with a two-message request and 51 tools below the 128-tool ceiling. This corrects the instruction-size boundary; actual provider acceptance remains to be tested.
+
+
 ## 2026-12-10 — Complete connected provider inventory in one tool call
 
 - `api/agent_platform/mcp_managed_catalog.py`: add a single foreground inventory tool using the existing authenticated, cached live catalog. Return exact tool names, total, explicit completion, risk routing, or explicit configured-only fallback; no agent-driven pagination for a named provider inventory.

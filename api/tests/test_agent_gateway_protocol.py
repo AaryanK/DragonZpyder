@@ -320,3 +320,31 @@ def test_shared_execution_deadline_cancels_without_replaying():
         asyncio.run(execute_once(operation(), timeout_seconds=.01,
                                   check_authority=allowed, poll_seconds=.002))
     assert calls == ["start", "stop"]
+
+
+def test_composed_instruction_budget_preserves_other_message_and_aggregate_bounds():
+    from agent_platform.gateway_protocol import (
+        MAX_INSTRUCTION_TEXT, MAX_MESSAGE_TEXT, MAX_CONVERSATION_TEXT,
+    )
+    system = "x" * (MAX_MESSAGE_TEXT + 1000)
+    base = {"model": MODEL, "tools": [FUNCTION], "messages": [
+        {"role": "system", "content": [{"type": "text", "text": system}]},
+        {"role": "user", "content": "Discover all connected tools"},
+    ]}
+    assert validate_agent_body(base, [MODEL])["messages"][0]["content"] == system
+    for role in ("system", "developer"):
+        with pytest.raises(AgentProtocolError, match="Text field exceeded") as error:
+            validate_agent_body({**base, "messages": [
+                {"role": role, "content": "x" * (MAX_INSTRUCTION_TEXT + 1)}
+            ]}, [MODEL])
+        assert error.value.status == 413
+    with pytest.raises(AgentProtocolError, match="Text field exceeded"):
+        validate_agent_body({**base, "messages": [
+            {"role": "user", "content": "x" * (MAX_MESSAGE_TEXT + 1)}
+        ]}, [MODEL])
+    with pytest.raises(AgentProtocolError, match="conversation exceeds input budget"):
+        validate_agent_body({**base, "messages": [
+            {"role": "system", "content": "x" * MAX_INSTRUCTION_TEXT},
+            *[{"role": "user", "content": "x" * MAX_MESSAGE_TEXT}
+              for _ in range(MAX_CONVERSATION_TEXT // MAX_MESSAGE_TEXT)],
+        ]}, [MODEL])
