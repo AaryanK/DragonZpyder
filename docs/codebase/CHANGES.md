@@ -1,5 +1,52 @@
 # Codebase change records
 
+## 2026-12-11 — Empty MCP search result compatibility
+
+- `api/agent_platform/gateway_protocol.py`: normalize only empty tool content lists to the JSON string `[]` before existing validation; preserve role, outstanding call ID, and nontext restrictions.
+- `api/tests/test_agent_gateway_protocol.py`: reproduce the empty search result on the next inference, and reject empty user content and orphan tool results.
+- `api/agent_platform/harness.py`: guide broad MCP capability discovery to app inventory instead of treating an empty keyword search as an exhaustive result.
+
+Production evidence: 23:03:15 UTC, first inference HTTP 200; second HTTP 400 Unsupported message content, tool content list length zero. No token or approval limit involved. Fresh CI and live reproduction pending.
+
+## 2026-12-11 — Inline MCP connection and live-discovered capabilities
+
+- `api/agent_platform/mcp_actions.py`: admit exact live-discovered provider tools under explicit foreground account consent; bind manual action records to the originating request; return a typed account-consent requirement rather than a pending action when write consent is missing.
+- `api/agent_platform/mcp_connections.py`: recheck owner, account consent and live grant for dynamically advertised tools; preserve explicit non-routine reviewed policy and the separate unattended boundary.
+- `api/agent_platform/mcp_managed_catalog.py`: expose live inventory and account-consent state; add a registered-provider connection request tool (no OAuth initiation or external side effect).
+- `api/agent_platform/harness.py`: use the native connection request and continue authorized MCP work from provider results.
+- `api/agent_platform/tool_outcomes.py`: accept only native connector control envelopes for connection requests; distinguish account authorization from individual action review and uncertain outcomes.
+- `api/agent_platform/progress_guard.py`: stop on an actual account authorization interruption, without treating a discovery result as a request to connect.
+- `api/agent_platform/runtime.py`: project structured connection requests and readable external-control outcomes.
+- `api/agent_platform/first_party_chat.py`: return and restore owner-scoped native connection controls from checkpoint evidence.
+- `api/agent_platform/run_telemetry.py`: record account authorization as a separate termination reason.
+- `web/frontend/src/NativeMcpCenter.jsx`: inline connect/enable control; initiate OAuth only on user click, keep the original chat mounted, check active account consent and issue a new same-conversation continuation turn after authorization; disclose live-discovered capability access.
+- `web/frontend/src/PersonalTemplate.jsx`: show the trusted inline connection control only for the latest task, and permit approval continuation only for the originating latest request.
+- `web/frontend/src/workspace-controller.js`: carry structured connection metadata from final responses and history.
+- `web/frontend/src/transcript-store.js`: retain manual action request identity for exact continuation matching.
+- `web/frontend/src/McpActionReview.jsx`: offer approve-and-continue for a single originating pending action; continue only after a confirmed provider response and unchanged conversation/session.
+- `api/tests/test_mcp_actions.py`: cover dynamic account consent, immutable dispatch and trusted connection envelope projection.
+- `api/tests/test_mcp_connections.py`: cover live inventory and connection request state.
+- `web/frontend/tests/native-routing.spec.js`: verify inline opt-in and new request identity in the same conversation.
+
+Continuation is a new authenticated turn on the existing checkpointed conversation, not LangGraph interrupt/Command resume or a background job. It instructs the agent to inspect external state and not repeat completed/uncertain operations. The browser connection path requires an unchanged originating view and a single confirmed active account; ambiguous accounts need explicit selection. No new service or database migration. Fresh CI and real OAuth/coding acceptance pending.
+
+## 2026-12-11 — Foreground MCP execution continuity
+
+- `api/agent_platform/mcp_actions.py`: replace prompt-pattern matching for reviewed routine actions with authenticated foreground account policy; return redacted bounded provider output to the invoking agent; retain the immutable one-shot ledger and explicit review for non-routine or interactive actions. Suppress redundant ordinary action messages, not failures or uncertain outcomes.
+- `api/agent_platform/mcp_connections.py`: include reviewed GitHub multi-file writes in the foreground routine set, subject to existing provider permissions.
+- `api/agent_platform/mcp_managed_catalog.py`: deliver actual provider results and align the production foreground catalog quota/deadline with the metered harness; preserve other surface bounds.
+- `api/agent_platform/harness.py`: instruct the model to use authorized MCP tools and results for multi-step tasks while respecting explicit user constraints and untrusted remote data.
+- `api/tests/test_mcp_actions.py`: cover ordinary multi-step and multilingual requests without lexical authorization requirements, retained explicit-review policy, and result delivery through the existing ledger.
+- `web/frontend/src/transcript-store.js`: remove prompt-keyword artifact guesses; use actual artifact events and receipts.
+- `web/frontend/src/PersonalTemplate.jsx`: render published artifacts without inferred format obligations.
+- `web/frontend/tests/native-routing.spec.js`: check actual artifact readback and absence of invented JSON/CSV deliverables.
+
+- `api/agent_platform/mcp_connection_http.py`: accept explicit foreground read/write consent on the existing OAuth start and account consent endpoints.
+- `web/frontend/src/NativeMcpCenter.jsx`: disclose routine foreground writes during new connections; existing read-only connections have a separate, persistent one-time write opt-in. Disabling automatic chat also revokes automatic write access.
+- `api/tests/test_mcp_connections.py`: verify owner-scoped write consent, preservation through refresh, and revocation.
+
+The existing encrypted account state stores the new foreground-write consent; legacy read consent is not silently upgraded. The action service checks this consent before preparing routine execution and rechecks it when acquiring the actual live grant. No new database migration, service, unattended authority or provider scope. Unknown/unreviewed actions and real human-interruption resume/inline OAuth remain separate work. CI and live authenticated GitHub coding qualification pending.
+
 ## 2026-12-11 — Production agent capacity and routine workflow reliability
 
 - `api/agent_platform/gateway_protocol.py`: hard output ceiling 128,000 tokens; private production agent request bytes 2 MiB; aggregate message characters 1.5 million; 256,000 user/tool characters, 384,000 instruction characters, 512,000 assistant/tool-argument characters. Provider-specific limits and authorization still apply.

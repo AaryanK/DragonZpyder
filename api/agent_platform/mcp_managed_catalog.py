@@ -53,8 +53,11 @@ class ManagedMcpRunCatalog(McpRunCatalog):
         self._durable_accounts={x["connection_id"]:x for x in durable_grant["accounts"]} if durable_grant else {}
         # One quota shared by ordinary tools and QuickJS host calls. A
         # cancelled or uncertain attempt consumes its slot; no refund/replay.
-        self._deadline = monotonic() + 90
-        self._remaining = {"describe": 16, "invoke": 12}
+        production_foreground = self._routine_request is not None and os.getenv("RAILWAY_ENVIRONMENT_NAME")=="production"
+        from .execution_contract import PRODUCTION_MODEL_TURNS
+        self._deadline = monotonic() + (600 if production_foreground else 90)
+        self._remaining = ({"describe": PRODUCTION_MODEL_TURNS, "invoke": PRODUCTION_MODEL_TURNS}
+                           if production_foreground else {"describe": 16, "invoke": 12})
         self._quota_lock = asyncio.Lock()
         self._parallel = asyncio.Semaphore(2)
 
@@ -258,14 +261,14 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
             async with catalog._operation("describe",provider_id):
                 if catalog._authorize is not None:
                     await catalog._authorize()
-                _,policy,grant,remote=await mcp_actions.resolve(catalog.manager,catalog.owner,provider_id,tool_name,
+                record,policy,grant,remote=await mcp_actions.resolve(catalog.manager,catalog.owner,provider_id,tool_name,
                      **({"dynamic":True} if dynamic_pair(provider_id,tool_name) else {}),
                      **({"automatic_chat":True} if provider_id in getattr(catalog,"_automatic_accounts",()) else {}))
                 schema=input_schema(remote)
                 if len(mcp_actions.canonical(schema))>32000:
                     raise ValueError("Schema bound")
                 return {"input_schema":_redact(schema,grant.headers["Authorization"][7:]),
-                        "permission":"routine_if_explicit_else_approval" if policy.get("routine_eligible") and getattr(catalog,"_routine_request",None) else "exact_user_approval_required"}
+                        "permission":"routine_if_explicit_else_approval" if policy.get("routine_eligible") and getattr(catalog,"_routine_request",None) and record.get("automatic_actions") is True else "account_write_consent_required" if policy.get("routine_eligible") and getattr(catalog,"_routine_request",None) else "exact_user_approval_required"}
         except Exception:
             raise ToolException("Reviewed action description unavailable") from None
 
@@ -290,20 +293,24 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
                     **({"routine_request":routine} if routine else {}),
                     **({"dynamic":True} if dynamic_pair(provider_id,tool_name) else {}),
                     **({"automatic_chat":True} if provider_id in getattr(catalog,"_automatic_accounts",()) else {}))
+                if draft.get("state")=="connection_authorization_required":
+                    return draft
                 if routine and draft.get("routine_request_id")==str(routine[0]):
                     action_id=draft["action_id"]
+                    provider_result={}
                     if draft["state"]=="pending":
                         dispatch_attempted=True
                         draft=await mcp_actions.approve(catalog.manager,owner=catalog.owner,
                             aid=UUID(draft["action_id"]),
                             approval_digest=draft["approval_digest"],authorize=catalog._authorize,
-                            routine_request=routine)
+                            routine_request=routine,result_sink=provider_result)
                     state=draft["state"]
                     return {"action_id":draft["action_id"],"state":state,
                             "status":"completed" if state=="completed" else "unknown" if state in ("uncertain","executing") else "failed",
                             "tool_name":draft["tool_name"],"executed":state=="completed",
                             "provider_response_observed":state=="completed",
                             "effect_verified":False,"automatic_routine":True,
+                            "receipt":draft.get("receipt"),**provider_result,
                             "do_not_retry":state in ("uncertain","executing","completed")}
                 return {"action_id":draft["action_id"],"state":"pending_user_approval","status":"approval_required",
                         "expires_at":draft["expires_at"],"tool_name":draft["tool_name"],
@@ -715,7 +722,7 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
                         (kind in ("resource", "prompt") and not sdk_auto_ready())):
                     status = "runtime_unavailable"
                 item = {"service": p.provider_id, "tool_name": identifier,
-                        "access": status, "mode": ("routine_if_explicit_else_approval" if identifier in p.routine_action_tools else "exact_approval_required") if kind == "action" else kind,
+                        "access": status, "mode": ("routine_if_explicit_else_approval" if identifier in p.routine_action_tools or (identifier not in dict(p.approval_tools) and p.sdk_mode=="sdk_auto" and p.provider_id!="operly") else "exact_approval_required") if kind == "action" else kind,
                         "manage_url": "https://dragonzpyder.xyz/app?panel=connections&provider=" + p.provider_id}
                 if p.provider_id in live_by_provider:
                     item["catalog_source"]="live" if live_by_provider[p.provider_id] is not None and identifier in live_by_provider[p.provider_id] else "configured_only"
@@ -725,6 +732,8 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
                         item["description"]=descriptions[(p.provider_id,identifier)]
                 if status == "available":
                     item["provider_id"] = eligible[0]["connection_id"]
+                    if item["mode"]=="routine_if_explicit_else_approval" and eligible[0].get("automatic_actions") is not True:
+                        item["mode"]="account_write_consent_required"
                 result.append(item)
             return result
         except Exception:
@@ -769,6 +778,8 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
             from .mcp_actions import action_enabled
             reads=names&p.readonly_tools
             routine=names&p.routine_action_tools if action_enabled() else set()
+            if action_enabled() and p.sdk_mode=="sdk_auto" and pid!="operly" and eligible[0].get("automatic_actions") is True:
+                routine.update(names-reads-set(dict(p.approval_tools)))
             confirmation=names-reads-routine if action_enabled() and p.sdk_mode=="sdk_auto" and pid!="operly" else set()
             return {"service":pid,"status":"live","complete":True,"total":len(names),
                     "provider_id":alias,"reviewed_reads":sorted(reads),
@@ -778,6 +789,33 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
         except Exception:
             raise ToolException("App inventory temporarily unavailable") from None
 
+    @tool("request_app_connection")
+    async def request_app_connection(service: str) -> dict:
+        """Ask the user to connect an exact registered service when needed for their task.
+        No OAuth flow starts until the user clicks the native connection control.
+        Do not call for metadata-only questions or if the account is already usable.
+        """
+        try:
+            await authorize()
+            p=reviewed_providers().get(service)
+            if p is None:
+                raise ConnectionDenied("Unknown provider")
+            rows=await manager.list_connections(owner)
+            active=[r for r in rows if r["provider_id"]==service and r["status"]=="active"]
+            if len(active)>1:
+                return {"status":"choose_account","service":service}
+            if active:
+                account=active[0]
+                if account.get("automatic_chat") is True or account["connection_id"] in selected_account_ids:
+                    return {"status":"available","service":service}
+                return {"state":"connection_authorization_required","status":"connection_required",
+                        "provider_id":service,"connection_id":account["connection_id"],"mode":"enable"}
+            return {"state":"connection_authorization_required","status":"connection_required",
+                    "provider_id":service,"mode":"connect"}
+        except Exception:
+            raise ToolException("Connection request unavailable") from None
+
     search_apps.handle_tool_error = True
     list_app_tools.handle_tool_error = True
-    return [search_apps,list_app_tools] if live_actions is not None else [search_apps]
+    request_app_connection.handle_tool_error = True
+    return [search_apps,list_app_tools,request_app_connection] if live_actions is not None else [search_apps]

@@ -381,3 +381,17 @@ def test_malformed_tool_calls_at_budget_are_typed_and_never_dispatched():
         assert caught.value.status==502 and caught.value.code==expected
     response["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"]='{"content":"complete"}'
     assert validate_agent_response(response,MODEL,{"write_file"},output_token_limit=4096)["choices"]
+
+
+def test_empty_search_result_does_not_block_next_model_call():
+    messages=[{"role":"user","content":"What can you do from MCP?"},
+        {"role":"assistant","content":None,"tool_calls":[{"id":"call_search","type":"function",
+            "function":{"name":"search_tools","arguments":"{}"}}]},
+        {"role":"tool","content":[],"tool_call_id":"call_search"}]
+    body=validate_agent_body({"model":MODEL,"messages":messages},[MODEL])
+    assert body["messages"][-1]["content"]=="[]"
+    assert body["messages"][-1]["tool_call_id"]=="call_search"
+    with pytest.raises(AgentProtocolError):
+        validate_agent_body({"model":MODEL,"messages":[{"role":"user","content":[]}]},[MODEL])
+    with pytest.raises(AgentProtocolError):
+        validate_agent_body({"model":MODEL,"messages":[messages[-1]]},[MODEL])

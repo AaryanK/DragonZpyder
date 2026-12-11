@@ -27,6 +27,7 @@ class BeginConnection(BaseModel):
     model_config = ConfigDict(extra="forbid")
     label: str = Field(default="", max_length=80)
     automatic_chat: bool = False
+    automatic_actions: bool = False
 
 
 class BeginNativeConnection(BeginConnection):
@@ -89,6 +90,7 @@ async def start(provider_id: str, payload: BeginConnection, request: Request):
         url = await _manager(request).begin(
             owner=owner, session_secret=session, provider_id=provider_id,
             label=payload.label, automatic_chat=payload.automatic_chat,
+            **({"automatic_actions":True} if payload.automatic_actions else {}),
         )
         return {"authorization_url": url}
     except (BoundaryDenied, TimeoutError):
@@ -105,7 +107,8 @@ async def native_start(provider_id: str, payload: BeginNativeConnection, request
     try:
         url = await _manager(request).begin(owner=owner, session_secret=session,
                                            provider_id=provider_id, label=payload.label,
-                                           native_challenge=payload.code_challenge, automatic_chat=payload.automatic_chat)
+                                           native_challenge=payload.code_challenge, automatic_chat=payload.automatic_chat,
+                                           **({"automatic_actions":True} if payload.automatic_actions else {}))
         states = parse_qs(urlsplit(url).query).get("state", [])
         if len(states)!=1 or not re.fullmatch(r"[A-Za-z0-9_-]{43,128}",states[0]):
             raise ConnectionDenied("Authorization state unavailable")
@@ -191,6 +194,7 @@ async def list_connections(request: Request):
 class AutomaticChatConsent(BaseModel):
     model_config = ConfigDict(extra="forbid")
     enabled: bool
+    actions: bool | None = None
 
 
 @router.post("/connections/{alias}/automatic-chat")
@@ -198,8 +202,9 @@ async def automatic_chat(alias: str, payload: AutomaticChatConsent, request: Req
     _enabled()
     owner, _ = await _session(request, changing=True)
     try:
-        enabled = await _manager(request).set_automatic_chat(owner, alias, payload.enabled)
-        return {"automatic_chat": enabled}
+        enabled = await _manager(request).set_automatic_chat(owner, alias, payload.enabled,
+            **({"actions":payload.actions} if payload.actions is not None else {}))
+        return {"automatic_chat": enabled, **({"automatic_actions":enabled and payload.actions} if payload.actions is not None else {})}
     except ConnectionDenied:
         raise HTTPException(403, "Automatic chat consent not authorized") from None
 

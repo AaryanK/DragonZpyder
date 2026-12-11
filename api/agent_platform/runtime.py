@@ -303,10 +303,13 @@ def summarize_agent_result(result: dict) -> dict:
     successful = []
     failed_names = []
     failures = 0
-    from .tool_outcomes import tool_outcome, unresolved_external_control
+    from .tool_outcomes import tool_outcome, unresolved_external_control, mcp_connection_request
     external_blocker = unresolved_external_control(turn_messages)
+    connection_request = mcp_connection_request(turn_messages) if external_blocker=="external_connection_required" else None
     incomplete = incomplete or external_blocker is not None
-    if external_blocker and not content.startswith(STOP_PREFIX):
+    if connection_request:
+        content = "Connect or enable access to "+connection_request["provider_id"]+" to continue the task."
+    elif external_blocker:
         # The model's prose cannot override an observed pending/unknown effect.
         content = ("An external action requires approval; review the pending action."
                    if external_blocker == "external_approval_required" else
@@ -366,6 +369,7 @@ def summarize_agent_result(result: dict) -> dict:
             external_blocker or (terminal_failure[0] if terminal_failure else None) or (content[len(STOP_PREFIX):].split(";", 1)[0].strip()
                                  if content.startswith(STOP_PREFIX) else None)
         ),
+        "mcp_connection_request": connection_request,
         "successful_tools": successful[:80],
         "failed_tool_count": failures,
         "failed_tool_names": failed_names[:80],

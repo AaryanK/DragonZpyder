@@ -59,7 +59,7 @@ function ElicitationForm({action,busy,onApprove,onCancel}){
   </section>;
 }
 
-export function McpActionReview({inline=false,origin,targetActionId=null,inbox=false}){
+export function McpActionReview({inline=false,origin,targetActionId=null,inbox=false,continueTask=false}){
   const s=useWorkspaceState();
   const ctx=inline?origin?{...origin,inline:true}:null:{session:s.session,inline:false};
   const available=sameContext(ctx,s)&&(targetActionId===null||uuid(targetActionId));
@@ -98,7 +98,7 @@ export function McpActionReview({inline=false,origin,targetActionId=null,inbox=f
     if(!sameContext(start,workspaceState)||!view?.enabled||busy||loading||inFlight.has(action.action_id)||!["approve","cancel"].includes(decision)||!visibleActions.includes(action)||action.state!=="pending"||!validAction(action))return;
     if(decision==="approve"){
       if(Date.parse(action.expires_at)<=Date.now()||action.question&&!validQuestion(action.question)||Boolean(action.question)!==(answers!==undefined))return;
-      if(!window.confirm(action.question?"Send these exact answers and continue the original external action once?":"Execute this exact reviewed external action once?"))return;
+      if(!window.confirm(action.question?"Send these exact answers and continue the original external action once?":continueTask?"Execute this exact reviewed action once and continue the current task?":"Execute this exact reviewed external action once?"))return;
     }
     if(!current()||g!==generation.current||inFlight.has(action.action_id))return;
     inFlight.add(action.action_id);setBusy(true);setError("");
@@ -109,6 +109,9 @@ export function McpActionReview({inline=false,origin,targetActionId=null,inbox=f
       if(g===generation.current&&sameContext(start,workspaceState)){
         setSnapshot(old=>old?{...old,actions:old.actions.map(a=>a.action_id===result.action_id?result:a)}:old);
         await refresh();
+        if(continueTask&&inline&&targetActionId===result.action_id&&decision==="approve"&&result.state==="completed"&&sameContext(start,workspaceState)&&!workspaceState.sending&&!workspaceState.recoveryLocked&&!workspaceState.runLimitReached&&typeof workspaceState.prompt==="function"){
+          workspaceState.prompt("I approved the external action "+result.action_id+" and the provider returned a response. Continue my previous task in this conversation, first checking the actual provider state. Do not repeat the approved action or replay completed or uncertain operations. Retain my original constraints.");
+        }
       }
     }catch{
       if(g===generation.current&&sameContext(start,workspaceState)){
@@ -138,7 +141,7 @@ export function McpActionReview({inline=false,origin,targetActionId=null,inbox=f
         {["uncertain","unconfirmed"].includes(action.state)&&<p>Outcome uncertain. Inspect the provider before requesting another action.</p>}
         {action.state==="pending"&&action.question&&<ElicitationForm key={action.approval_digest} action={action} busy={busy||loading} onApprove={answers=>void decide(action,"approve",answers)} onCancel={()=>void decide(action,"cancel")}/>}
         {action.state==="pending"&&!action.question&&<div className="dz-center-row-actions">
-          <button type="button" disabled={busy||loading||Date.parse(action.expires_at)<=Date.now()} onClick={()=>void decide(action,"approve")}>Approve once</button>
+          <button type="button" disabled={busy||loading||Date.parse(action.expires_at)<=Date.now()} onClick={()=>void decide(action,"approve")}>{continueTask?"Approve and continue task":"Approve once"}</button>
           <button type="button" disabled={busy||loading} onClick={()=>void decide(action,"cancel")}>Reject</button>
         </div>}
       </div>

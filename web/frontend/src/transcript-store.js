@@ -1,17 +1,10 @@
 // Framework-independent native transcript and public execution evidence store.
 // Controller and React consume the same store; transport does not import presentation.
-const outputFormats=[
-  ["PDF report",/\bpdf\b/i,["pdf"]],["Word document",/\b(docx|word document)\b/i,["docx"]],
-  ["Excel workbook",/\b(xlsx|excel|spreadsheet)\b/i,["xlsx"]],["PowerPoint presentation",/\b(pptx|powerpoint)\b/i,["pptx"]],
-  ["CSV dataset",/\bcsv\b/i,["csv"]],["JSON dataset",/\bjson\b/i,["json"]],
-  ["Visualization",/\b(visualization|visualisation|png|chart image)\b/i,["png","jpg","jpeg","webp"]],
-  ["Python script",/\b(python script|\.py file)\b/i,["py"]]
-];
 export const validArtifact=f=>f&&typeof f.id==="string"&&/^[a-f0-9-]{36}$/i.test(f.id)&&typeof f.filename==="string";
 
 export function createExecutionProgress(prompt){
   const listeners=new Set(),files=new Map(),steps=new Map();
-  let state={started:performance.now(),phase:"Waiting for execution",finished:false,requested:outputFormats.filter(([,pattern])=>pattern.test(prompt)),files:[],steps:[],plan:[],model:""},sequence=0;
+  let state={started:performance.now(),phase:"Waiting for execution",finished:false,files:[],steps:[],plan:[],model:""},sequence=0;
   const store={snapshot:()=>state,subscribe:fn=>{listeners.add(fn);return()=>listeners.delete(fn);}};
   const publish=patch=>{state={...state,...patch,files:[...files.values()],steps:[...steps.values()]};listeners.forEach(fn=>fn());};
   const file=(info,verified=false)=>{if(validArtifact(info))files.set(info.id,{info,verified:verified||files.get(info.id)?.verified===true});};
@@ -79,9 +72,10 @@ export function applyMcpActionUpdates(updates,conversationId){
     if(item?.conversation_id!==conversationId||typeof item.action_id!=="string"||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(item.action_id)||!Object.hasOwn(labels,item.state))continue;
     const old=transcript.rows.find(row=>row.mcpActionId===item.action_id);
     const content=labels[item.state];
+    const mcpRequestId=typeof item.request_id==="string"&&/^[0-9a-f-]{36}$/i.test(item.request_id)?item.request_id:undefined;
     if(old?.mcpActionState===item.state)continue;
-    if(old)publishTranscript({rows:transcript.rows.map(row=>row.id===old.id?{...row,content,mcpActionState:item.state}:row)});
-    else addTranscriptRow("assistant",content,{mcpActionId:item.action_id,mcpActionState:item.state,meta:"MCP action · "+item.action_id.slice(0,8),restoring:true});
+    if(old)publishTranscript({rows:transcript.rows.map(row=>row.id===old.id?{...row,content,mcpActionState:item.state,mcpRequestId}:row)});
+    else addTranscriptRow("assistant",content,{mcpActionId:item.action_id,mcpActionState:item.state,mcpRequestId,meta:"MCP action · "+item.action_id.slice(0,8),restoring:true});
     count++;
   }
   return count;

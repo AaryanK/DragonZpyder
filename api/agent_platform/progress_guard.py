@@ -137,6 +137,7 @@ def progress_guard_decision(state: dict) -> dict | None:
     if reason is None:
         return None
     explanation = {
+        "external_connection_required": "Connect the requested account to continue. No new external action has been submitted by this connection request.",
         "external_approval_required": "Review the pending action in the approval interface. No approval or completion is asserted.",
         "external_outcome_unconfirmed": "An external operation has an uncertain outcome. Reconcile its status before retrying.",
     }.get(reason, "Task stopped within execution limits. Any virtual artifacts are partial and not independently verified.")

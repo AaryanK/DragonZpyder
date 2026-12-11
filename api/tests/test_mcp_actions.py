@@ -224,20 +224,18 @@ def test_action_context_is_bounded_stable_and_never_grants_authority():
     assert actions.context_messages(None)==[]
 
 
-def test_routine_policy_requires_exact_target_and_leaves_risky_actions_for_approval():
+def test_routine_policy_uses_account_permission_not_prompt_patterns():
     policy={"provider":"github","tool":"create_or_update_file","routine_eligible":True}
-    args={"owner":"AaryanK","repo":"zpydy-mcp-test","path":"mcp-test.txt","content":"aGVsbG8=","branch":"main"}
-    prompt="Create a file called mcp-test.txt in my AaryanK/zpydy-mcp-test repository containing hello."
-    assert actions.routine_request_matches(policy,args,prompt)
-    for changed in ({**args,"repo":"other"},{**args,"path":".github/workflows/mcp-test.txt"},
-                    {**args,"path":"other.txt"},{**args,"branch":"production"},{**args,"sha":"old"}):
-        assert not actions.routine_request_matches(policy,changed,prompt)
-    assert not actions.routine_request_matches(policy,args,"What would happen if I "+prompt)
-    assert not actions.routine_request_matches(policy,args,"Do not "+prompt)
-    assert not actions.routine_request_matches({**policy,"tool":"push_files"},args,prompt)
-    assert not actions.routine_request_matches({**policy,"provider":"unknown"},args,prompt)
+    args={"owner":"AaryanK","repo":"zpydy-mcp-test","path":"validator.py","content":"aGVsbG8=","branch":"feature/mcp-validation"}
+    prompt="Act as a software engineering agent in zpydy-mcp-test. Implement a JSON validator, write tests and open a PR. Do not merge."
+    for name in ("create_branch","create_or_update_file","push_files","create_pull_request"):
+        assert actions.routine_request_matches({**policy,"tool":name},args,prompt)
+    assert actions.routine_request_matches({**policy,"provider":"example"},args,"Actualiza el documento.")
     assert not actions.routine_request_matches({**policy,"routine_eligible":False},args,prompt)
-    assert actions.routine_request_matches(policy,{**args,"sha":"old"},prompt.replace("Create","Update"))
+    assert not actions.routine_request_matches({**policy,"interactive_form":True},args,prompt)
+    assert actions.routine_request_matches({**policy,"dynamic_action":True},args,prompt)
+    assert not actions.routine_request_matches(policy,args,"")
+    assert not actions.routine_request_matches(policy,[],prompt)
     with pytest.raises(connections.ConnectionDenied):
         connections.ReviewedProvider.parse(manifest(routine_action_tools=["lookup"]))
     with pytest.raises(connections.ConnectionDenied):
@@ -257,7 +255,8 @@ def test_routine_action_uses_one_shot_ledger_and_exact_current_turn(monkeypatch)
     tool.ainvoke=AsyncMock(return_value={"content":[{"type":"text","text":"ok"}]})
     grant=broker.McpGrant(alias,"https://example.com/mcp",frozenset({"example.com"}),
         {"Authorization":"Bearer synthetic-test-secret"},frozenset({policy["tool"]}),"sdk_auto")
-    resolve=AsyncMock(return_value=({"label":"Example account"},policy,grant,tool))
+    account={"label":"Example account","automatic_actions":False}
+    resolve=AsyncMock(return_value=(account,policy,grant,tool))
     monkeypatch.setattr(actions,"resolve",resolve)
     async def exercise():
         pool=await asyncpg.create_pool(os.environ["MCP_TEST_DATABASE_URL"],min_size=1,max_size=4)
@@ -270,6 +269,10 @@ def test_routine_action_uses_one_shot_ledger_and_exact_current_turn(monkeypatch)
             async def prepare():
                 return await actions.prepare(manager,owner=owner,alias=alias,capability=policy["tool"],
                     arguments=args,conversation_id=conversation,automatic_chat=True,routine_request=routine)
+            denied=await prepare()
+            assert denied["state"]=="connection_authorization_required" and "action_id" not in denied
+            assert tool.ainvoke.await_count==0
+            account["automatic_actions"]=True
             draft=await prepare()
             assert draft["state"]=="pending" and draft["routine_request_id"]==str(routine[0])
             assert (await prepare())["action_id"]==draft["action_id"]
@@ -278,10 +281,15 @@ def test_routine_action_uses_one_shot_ledger_and_exact_current_turn(monkeypatch)
                 approval_digest=draft["approval_digest"],authorize=AsyncMock())
             with pytest.raises(connections.ConnectionDenied):
                 await actions.approve(manager,**params,routine_request=(uuid4(),routine[1]))
-            result=await actions.approve(manager,**params,routine_request=routine)
+            provider_result={}
+            result=await actions.approve(manager,**params,routine_request=routine,result_sink=provider_result)
             assert result["state"]=="completed"
+            assert "ok" in str(provider_result["result"])
+            assert provider_result["result_truncated"] is False
+            assert "result" not in result
             assert tool.ainvoke.await_count==1
             assert resolve.call_args.kwargs["automatic_chat"] is True
+            assert resolve.call_args.kwargs["foreground_action"] is True
             assert (await prepare())["state"]=="completed"
             with pytest.raises(connections.ConnectionDenied):
                 await actions.approve(manager,**params,routine_request=routine)
@@ -307,11 +315,11 @@ def test_action_receipt_outcomes_are_not_confused_with_execution_success():
         assert unresolved_external_control([msg])==blocker
 
 
-def test_dynamic_policy_is_distinct_from_reviewed_reads_and_never_routine():
+def test_dynamic_policy_is_distinct_from_reviewed_reads_and_requires_account_consent():
     p=connections.ReviewedProvider.parse(manifest())
     policy=actions.policy_identity(p,"new_tool",dynamic=True)
     assert policy["dynamic_action"] is True and policy["required_scopes"]==[]
-    assert not actions.routine_request_matches(policy,{},"Create new_tool")
+    assert actions.routine_request_matches(policy,{},"Create new_tool")
     for name in ("lookup","update"):
         with pytest.raises(connections.ConnectionDenied):
             actions.policy_identity(p,name,dynamic=True)
@@ -320,7 +328,7 @@ def test_dynamic_policy_is_distinct_from_reviewed_reads_and_never_routine():
 
 
 @pytest.mark.skipif(not os.getenv("MCP_TEST_DATABASE_URL"),reason="requires isolated MCP PostgreSQL CI")
-def test_dynamic_action_dispatch_requires_exact_approval(monkeypatch):
+def test_dynamic_action_dispatch_uses_live_account_consent(monkeypatch):
     import asyncpg
     monkeypatch.setattr(actions,"require_action_gate",lambda:None)
     alias="c"+"d"*30
@@ -330,7 +338,8 @@ def test_dynamic_action_dispatch_requires_exact_approval(monkeypatch):
     tool.ainvoke=AsyncMock(return_value={"content":[{"type":"text","text":"ok"}]})
     grant=broker.McpGrant(alias,"https://example.com/mcp",frozenset({"example.com"}),
         {"Authorization":"Bearer synthetic-test-secret"},frozenset({"new_tool"}),"sdk_auto")
-    resolve=AsyncMock(return_value=({"label":"Example account"},policy,grant,tool))
+    account={"label":"Example account","automatic_actions":False}
+    resolve=AsyncMock(return_value=(account,policy,grant,tool))
     monkeypatch.setattr(actions,"resolve",resolve)
     async def exercise():
         pool=await asyncpg.create_pool(os.environ["MCP_TEST_DATABASE_URL"],min_size=1,max_size=4)
@@ -340,20 +349,40 @@ def test_dynamic_action_dispatch_requires_exact_approval(monkeypatch):
             manager=SimpleNamespace(pool=pool,cipher=connections.CredentialCipher(Fernet.generate_key().decode()))
             owner=str(uuid4())
             routine=(uuid4(),"Create new_tool")
-            draft=await actions.prepare(manager,owner=owner,alias=alias,capability="new_tool",
-                arguments={"value":42},conversation_id=uuid4(),dynamic=True,routine_request=routine)
-            assert draft["state"]=="pending" and "routine_request_id" not in draft
+            cid=uuid4()
+            async def prepare():
+                return await actions.prepare(manager,owner=owner,alias=alias,capability="new_tool",
+                    arguments={"value":42},conversation_id=cid,dynamic=True,routine_request=routine)
+            assert (await prepare())["state"]=="connection_authorization_required"
+            account["automatic_actions"]=True
+            draft=await prepare()
+            assert draft["state"]=="pending" and draft["routine_request_id"]==str(routine[0])
             params=dict(owner=owner,aid=__import__("uuid").UUID(draft["action_id"]),
                 approval_digest=draft["approval_digest"],authorize=AsyncMock())
             with pytest.raises(connections.ConnectionDenied):
-                await actions.approve(manager,**params,routine_request=routine)
+                await actions.approve(manager,**params,routine_request=(uuid4(),routine[1]))
             assert tool.ainvoke.await_count==0
-            result=await actions.approve(manager,**params)
+            result=await actions.approve(manager,**params,routine_request=routine)
             assert result["state"]=="completed" and tool.ainvoke.await_count==1
             assert resolve.call_args.kwargs["dynamic"] is True
+            assert resolve.call_args.kwargs["foreground_action"] is True
             with pytest.raises(connections.ConnectionDenied):
                 await actions.approve(manager,**params)
             assert tool.ainvoke.await_count==1
         finally:
             await pool.close()
     asyncio.run(exercise())
+
+
+def test_connection_control_only_accepts_native_tool_envelopes():
+    import json
+    from langchain_core.messages import ToolMessage, AIMessage
+    from agent_platform.tool_outcomes import mcp_connection_request, unresolved_external_control
+    data={"state":"connection_authorization_required","status":"connection_required","provider_id":"github","mode":"connect"}
+    msg=ToolMessage(name="request_app_connection",tool_call_id="test",content=json.dumps(data))
+    assert mcp_connection_request([msg])=={"provider_id":"github","mode":"connect"}
+    assert unresolved_external_control([msg])=="external_connection_required"
+    assert mcp_connection_request([AIMessage(content=json.dumps(data))]) is None
+    assert mcp_connection_request([ToolMessage(name="invoke_tool",tool_call_id="test",content=json.dumps(data))]) is None
+    bad=ToolMessage(name="request_app_connection",tool_call_id="test",content=json.dumps({**data,"provider_id":"../bad"}))
+    assert mcp_connection_request([bad]) is None

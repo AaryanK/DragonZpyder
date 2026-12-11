@@ -25,13 +25,84 @@ const scopesOf=v=>Array.isArray(v)?v.filter(x=>typeof x==="string"&&x.length<=16
 const cleanCatalog=(p,c)=>{
   if(!Array.isArray(p.providers)||!Array.isArray(c.connections)||p.providers.some(x=>!providerValid(x?.provider_id))||c.connections.some(x=>!aliasValid(x?.connection_id)||!providerValid(x.provider_id)||typeof x.status!=="string"))throw Error("Invalid connected apps catalog.");
   return {providers:p.providers.map(x=>({provider_id:x.provider_id,description:typeof x.description==="string"?x.description.slice(0,320):"",requested_scopes:scopesOf(x.requested_scopes)})),
-    connections:c.connections.map(x=>({connection_id:x.connection_id,provider_id:x.provider_id,label:typeof x.label==="string"?x.label.slice(0,160):"",status:x.status==="active"||x.status==="expired"||x.status==="revoked"?x.status:"unknown",automatic_chat:x.automatic_chat===true,scopes:scopesOf(x.scopes),expires_at:typeof x.expires_at==="string"&&Number.isFinite(Date.parse(x.expires_at))?x.expires_at:null}))};
+    connections:c.connections.map(x=>({connection_id:x.connection_id,provider_id:x.provider_id,label:typeof x.label==="string"?x.label.slice(0,160):"",status:x.status==="active"||x.status==="expired"||x.status==="revoked"?x.status:"unknown",automatic_chat:x.automatic_chat===true,automatic_actions:x.automatic_chat===true&&x.automatic_actions===true,scopes:scopesOf(x.scopes),expires_at:typeof x.expires_at==="string"&&Number.isFinite(Date.parse(x.expires_at))?x.expires_at:null}))};
 };
 const catalogFor=session=>workspaceState.mcpCatalog?.session===session?workspaceState.mcpCatalog:{session,providers:[],connections:[],status:"idle",lastVerifiedAt:null,error:""};
 const statusLabel=status=>({active:"Connected",expired:"Expired",revoked:"Revoked",unknown:"Unknown status"})[status]||"Unknown status";
 function ScopeDetails({scopes,requested=false}){
   if(scopes===null)return <small>Scope details unavailable.</small>;
   return <details><summary>{requested?"Requested scopes":"Granted scopes"}</summary>{scopes.length?<ul>{scopes.map((scope,i)=><li key={i}>{scope}</li>)}</ul>:<p>No scope strings were reported. This does not imply unrestricted or absent access.</p>}</details>;
+}
+
+// Inline control receives only a server-projected connector requirement.
+export function McpConnectionInline({request,origin}){
+  const s=useWorkspaceState();
+  const [busy,setBusy]=useState(false),[note,setNote]=useState("");
+  const guard=useRef(null);
+  const provider=request?.provider_id,mode=request?.mode,alias=request?.connection_id;
+  const valid=providerValid(provider)&&(mode==="connect"&&!alias||mode==="enable"&&aliasValid(alias));
+  const current=()=>Boolean(origin&&workspaceState.session===origin.session&&workspaceState.conversationId===origin.conversationId&&workspaceState.selectionVersion===origin.selectionVersion&&!workspaceState.archiveSelected);
+  useEffect(()=>()=>guard.current?.abort(),[origin?.session,origin?.conversationId,origin?.selectionVersion,provider,mode,alias]);
+  async function connect(){
+    if(!valid||!current()||guard.current&&!guard.current.signal.aborted||s.sending)return;
+    const popup=mode==="connect"?window.open("about:blank","_blank","popup,width=540,height=700"):null;
+    if(mode==="connect"&&!popup){setNote("Allow the sign-in window, then try again.");return;}
+    if(popup)try{popup.opener=null;}catch{}
+    const controller=new AbortController();guard.current=controller;
+    const signal=controller.signal;
+    const live=()=>!signal.aborted&&current();
+    setBusy(true);setNote("");
+    try{
+      const [p,c]=await Promise.all([nativeRequest("/dz/internal/mcp/providers",{signal}),nativeRequest("/dz/internal/mcp/connections",{signal})]);
+      if(!live())return;
+      const catalog=cleanCatalog(p,c);
+      if(!catalog.providers.some(x=>x.provider_id===provider))throw Error("This provider is no longer available.");
+      let accounts=catalog.connections.filter(x=>x.provider_id===provider&&x.status==="active");
+      if(mode==="enable"){
+        if(!accounts.some(x=>x.connection_id===alias))throw Error("The requested account is no longer connected.");
+        const result=await nativeRequest("/dz/internal/mcp/connections/"+encodeURIComponent(alias)+"/automatic-chat",{method:"POST",body:{enabled:true,actions:true},signal});
+        if(result.automatic_chat!==true||result.automatic_actions!==true)throw Error("Account access was not confirmed.");
+      }else{
+        if(accounts.length)throw Error("An active account already exists. Use Connected Apps to select or enable it.");
+        const start=await nativeRequest("/dz/internal/mcp/connections/"+encodeURIComponent(provider)+"/start",{method:"POST",body:{label:"",automatic_chat:true,automatic_actions:true},signal});
+        if(!live())return;
+        const url=new URL(start.authorization_url);
+        if(url.protocol!=="https:"||url.username||url.password)throw Error("Invalid provider authorization URL.");
+        popup.location.replace(url.href);
+        setNote("Complete sign-in and grant access in the provider window.");
+        let connected=false;
+        for(let i=0;i<120&&live();i++){
+          await new Promise(resolve=>setTimeout(resolve,2500));
+          if(!live())return;
+          const result=await nativeRequest("/dz/internal/mcp/connections",{signal});
+          accounts=cleanCatalog(p,result).connections.filter(x=>x.provider_id===provider&&x.status==="active");
+          if(accounts.length===1&&accounts[0].automatic_chat&&accounts[0].automatic_actions){connected=true;break;}
+          if(accounts.length>1)throw Error("Multiple accounts connected. Select the intended one in Connected Apps.");
+        }
+        if(!connected)throw Error("Connection not confirmed. Check Connected Apps before trying again.");
+      }
+      if(!live())return;
+      // The original objective and previous receipts remain in the same
+      // conversation. Start a fresh authorized turn; do not replay the old request.
+      if(popup)try{popup.close();}catch{}
+      setNote("Access confirmed. Continuing in this conversation.");
+      if(typeof workspaceState.prompt==="function"&&!workspaceState.sending&&!workspaceState.recoveryLocked&&!workspaceState.runLimitReached){
+        workspaceState.prompt("The requested "+provider+" account is now authorized. Continue my previous task in this conversation from the recorded results. Check the actual provider state first; do not replay completed or uncertain operations, and retain all original constraints.");
+      }else setNote("Access confirmed. Send a follow-up to continue the previous task.");
+    }catch(error){
+      if(live())setNote(error.message||"Connection was not confirmed.");
+    }finally{
+      if(popup)try{popup.close();}catch{}
+      if(guard.current===controller){guard.current=null;if(live())setBusy(false);}
+    }
+  }
+  if(!valid||!origin)return null;
+  return <section className="approval-inline" aria-label="Connect app to continue">
+    <b>{mode==="connect"?"Connect ":"Enable access to "}{provider}</b>
+    <p>Authorize this account once for requested foreground reads and writes, including live-discovered tools within provider permissions. You can revoke access in Connected Apps. Explicit provider review requirements still apply.</p>
+    <button type="button" className="approve-btn" disabled={busy||s.sending||s.recoveryLocked} onClick={()=>void connect()}>{busy?"Checking connection…":mode==="connect"?"Connect and continue":"Enable and continue"}</button>
+    {note&&<p role="status">{note}</p>}
+  </section>;
 }
 
 export function NativeMcpCenter({ onClose, page = "connections", embedded=false }) {
@@ -93,22 +164,22 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false 
     if(busy||!live()||!ready||!providers.some(p=>p.provider_id===provider))return;
     setBusy(true);setError("");setSuccess("");
     try{
-      const response=await nativeRequest("/dz/internal/mcp/connections/"+encodeURIComponent(provider)+"/start",{method:"POST",body:{label:"",automatic_chat:true}});
+      const response=await nativeRequest("/dz/internal/mcp/connections/"+encodeURIComponent(provider)+"/start",{method:"POST",body:{label:"",automatic_chat:true,automatic_actions:true}});
       let url;try{url=new URL(response.authorization_url);}catch{throw Error("OAuth provider did not supply an approved authorization link.");}
       if(url.protocol!=="https:"||url.username||url.password)throw Error("OAuth provider did not supply an approved authorization link.");
       if(live()&&mounted.current)window.location.assign(url.href);
     }catch(e){if(live()&&mounted.current){setError(e.message);setBusy(false);}}
   };
-  const setAutomatic=async(account,enabled)=>{
+  const setAutomatic=async(account,enabled,actions)=>{
     if(busy||!live()||!ready||account.status!=="active")return;
     setBusy(true);setError("");setSuccess("");
     try{
-      const receipt=await nativeRequest("/dz/internal/mcp/connections/"+encodeURIComponent(account.connection_id)+"/automatic-chat",{method:"POST",body:{enabled}});
-      if(receipt.automatic_chat!==enabled)throw Error("Automatic chat access was not confirmed.");
+      const receipt=await nativeRequest("/dz/internal/mcp/connections/"+encodeURIComponent(account.connection_id)+"/automatic-chat",{method:"POST",body:{enabled,...(typeof actions==="boolean"?{actions}: {})}});
+      if(receipt.automatic_chat!==enabled||(typeof actions==="boolean"&&receipt.automatic_actions!==(enabled&&actions)))throw Error("Automatic chat access was not confirmed.");
       if(!live())return;
       const prior=catalogFor(session);
-      patchWorkspace({mcpCatalog:{...prior,connections:prior.connections.map(x=>x.connection_id===account.connection_id?{...x,automatic_chat:enabled}:x)}});
-      if(mounted.current)setSuccess(enabled?"Chat may now use this account for relevant reviewed reads.":"Automatic chat access disabled.");
+      patchWorkspace({mcpCatalog:{...prior,connections:prior.connections.map(x=>x.connection_id===account.connection_id?{...x,automatic_chat:enabled,automatic_actions:enabled&&(typeof actions==="boolean"?actions:x.automatic_actions)}:x)}});
+      if(mounted.current)setSuccess(!enabled?"Automatic chat access disabled.":actions?"Foreground writes enabled for user-requested routine operations.": "Chat may use this account for relevant reviewed reads.");
     }catch(e){if(live()&&mounted.current)setError(e.message);}
     finally{if(mounted.current)setBusy(false);}
   };
@@ -144,7 +215,7 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false 
       <div className="dz-center-content">
         <header className="dz-center-top"><strong>{activePage==="library"?"Files":activePage==="tasks"?(embedded?"Tasks":"Activity"):activePage==="activity"?"Activity":embedded?"Apps":"Connections & tools"}</strong><button type="button" onClick={onClose} aria-label="Close capability center"><UiIcon name="close"/> {embedded?"Back to chat":"Close"}</button></header>
         <div className="dz-center-body">
-          {activePage==="library"?<NativeFileLibrary onClose={onClose} dashboard={embedded}/>:["tasks","activity"].includes(activePage)?<NativeGoals dashboard={embedded} activityOnly={activePage==="activity"} onNewTask={embedded?onClose:undefined}/>:<div className={"dz-center-stack"+(embedded?" v4-apps-page":"")}><div className="dz-center-intro"><h2>Connected apps</h2><p>Connect an app once to let DragonZpyder find and use its reviewed read capabilities when relevant to your request. Choose a specific account only if needed. You can disable automatic access or disconnect at any time. Writes and background work need separate authorization.</p></div>
+          {activePage==="library"?<NativeFileLibrary onClose={onClose} dashboard={embedded}/>:["tasks","activity"].includes(activePage)?<NativeGoals dashboard={embedded} activityOnly={activePage==="activity"} onNewTask={embedded?onClose:undefined}/>:<div className={"dz-center-stack"+(embedded?" v4-apps-page":"")}><div className="dz-center-intro"><h2>Connected apps</h2><p>Connect an app once to let DragonZpyder use authorized read and write tools, including live-discovered capabilities, for your foreground requests. You control read and write access independently below. Existing read-only connections require a one-time write opt-in. Non-routine actions and background work may require separate authorization.</p></div>
           {embedded&&<><div className="dz-center-search"><UiIcon name="search"/><input type="search" aria-label="Search apps" placeholder="Search connected accounts or providers" value={appQuery} onChange={e=>setAppQuery(e.target.value)}/></div>{(ready||stale)&&<div className="v4-stat-grid"><article><small>Connected accounts</small><strong>{connections.filter(x=>x.status==="active").length}</strong></article><article><small>Selected for chat</small><strong>{selection.length}</strong></article><article><small>Reviewed providers</small><strong>{providers.length}</strong></article></div>}</>}
           {!session&&<p role="status">A confirmed signed-in DragonZpyder session is required to load connected apps.</p>}
           {session&&!workspace.firstParty&&<p role="alert">Connected apps require a first-party DragonZpyder session.</p>}
@@ -170,6 +241,7 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false 
                 {" "}<strong>{account.label||account.provider_id}</strong></label>
               <small>{account.provider_id} · {statusLabel(account.status)}{account.status==="active"?(account.automatic_chat?" · Automatic chat reads enabled":" · Manual access only"):""}</small>
               {account.status==="active"&&<label><input type="checkbox" aria-label={"Allow automatic chat reads for "+(account.label||account.provider_id)} checked={account.automatic_chat} disabled={busy||!ready} onChange={e=>void setAutomatic(account,e.target.checked)}/> Allow automatic chat reads</label>}
+              {account.status==="active"&&<label><input type="checkbox" aria-label={"Allow foreground writes for "+(account.label||account.provider_id)} checked={account.automatic_actions} disabled={busy||!ready} onChange={e=>void setAutomatic(account,e.target.checked||account.automatic_chat,e.target.checked)}/> Allow foreground writes for requested operations</label>}
               <ScopeDetails scopes={account.scopes}/>
               {account.expires_at&&<small>Recorded access-token expiry: {new Date(account.expires_at).toLocaleString()}</small>}
             </div>
@@ -177,7 +249,7 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false 
               providers.some(p=>p.provider_id===account.provider_id)&&<button className="dz-center-small-button" type="button" disabled={busy||!ready} onClick={()=>void connect(account.provider_id)}>Reconnect (new authorization)</button>}
           </div>)}</div>
           <McpActionReview/>
-          <div className="dz-center-section-header"><h3>Add a provider</h3></div><p className="dz-center-fineprint">Connecting authorizes DragonZpyder to use reviewed read tools for relevant foreground chat requests once provider approval succeeds. You can turn this off after connecting.</p>
+          <div className="dz-center-section-header"><h3>Add a provider</h3></div><p className="dz-center-fineprint">Connecting authorizes reviewed and live-discovered tools for your foreground requests, within the permissions you grant at the provider. You can disable either after connecting. It does not authorize background writes.</p>
           {ready&&!busy&&providers.length === 0 && <p>No reviewed OAuth providers are enabled
             for this deployment.</p>}
           <div className={embedded?"v4-app-grid":"dz-center-list"}>{providers.filter(p=>!embedded||appMatch(p.provider_id,p.description)).map(p => <div className={"dz-center-row"+(embedded?" v4-app-card":"")} key={p.provider_id}>

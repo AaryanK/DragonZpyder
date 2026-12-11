@@ -308,7 +308,7 @@ def reviewed_providers() -> dict[str, ReviewedProvider]:
             "sdk_mode": "sdk_auto" if modern else "legacy_adapter",
             "approval_tools": {name:[] for name in github_actions} if modern else {},
             "app_permissions": github_actions if modern else {},
-            "routine_action_tools": ["create_or_update_file","create_branch","create_pull_request","issue_write"] if modern else [],
+            "routine_action_tools": ["create_or_update_file","push_files","create_branch","create_pull_request","issue_write"] if modern else [],
             "description": "Use authorized GitHub repositories and issues; routine requested changes can execute; other modifications require approval",
         })
     providers = [ReviewedProvider.parse(row) for row in rows]
@@ -509,9 +509,9 @@ class OAuthConnectionManager:
 
     async def begin(self, *, owner: str, session_secret: str, provider_id: str,
                     label: str = "", native_challenge: str | None = None,
-                    automatic_chat: bool = False) -> str:
+                    automatic_chat: bool = False, automatic_actions: bool = False) -> str:
         require_gate()
-        if type(automatic_chat) is not bool:
+        if type(automatic_chat) is not bool or type(automatic_actions) is not bool or (automatic_actions and not automatic_chat):
             raise ConnectionDenied("Invalid chat consent")
         if native_challenge is not None and (not native_mcp_enabled() or not re.fullmatch(r"[A-Za-z0-9_-]{43}",native_challenge)):
             raise ConnectionDenied("Invalid native proof challenge")
@@ -540,7 +540,8 @@ class OAuthConnectionManager:
                 )
             details = {"verifier": verifier, "issuer": provider.issuer,
                        "token_url": meta["token_endpoint"], "client": info,
-                       "label": label or provider.provider_id, "automatic_chat": automatic_chat}
+                       "label": label or provider.provider_id, "automatic_chat": automatic_chat,
+                       "automatic_actions": automatic_actions}
             async with self.pool.acquire() as db:
                 values = (_digest(state), owner, _digest(session_secret), provider_id,
                           self.cipher.seal(owner, _digest(state), details), _NOW() + timedelta(minutes=10))
@@ -657,10 +658,11 @@ class OAuthConnectionManager:
                 resource=provider.mcp_url,
             )
         return await self._persist_token(owner, provider, details["label"], result,
-                                         automatic_chat=details.get("automatic_chat") is True)
+                                         automatic_chat=details.get("automatic_chat") is True,
+                                         automatic_actions=details.get("automatic_actions") is True)
 
     async def _persist_token(self, owner: str, provider: ReviewedProvider,
-                             label: str, result: dict, *, automatic_chat: bool = False) -> dict:
+                             label: str, result: dict, *, automatic_chat: bool = False, automatic_actions: bool = False) -> dict:
         if not isinstance(result, dict) or result.get("token_type", "Bearer").lower() != "bearer":
             raise ConnectionDenied("OAuth did not issue a bearer token")
         access = result.get("access_token")
@@ -673,7 +675,8 @@ class OAuthConnectionManager:
         identifier = uuid4()
         alias = "c" + identifier.hex[:30]
         payload = {"access_token": access, "refresh_token": result.get("refresh_token") or "",
-                   "scope": list(granted), "automatic_chat": automatic_chat is True}
+                   "scope": list(granted), "automatic_chat": automatic_chat is True,
+                   "automatic_actions": automatic_chat is True and automatic_actions is True}
         async with self.pool.acquire() as db:
             await db.execute(
                 """INSERT INTO dz_mcp_connections
@@ -686,7 +689,8 @@ class OAuthConnectionManager:
             )
         return {"connection_id": alias, "provider_id": provider.provider_id,
                 "label": label[:80], "scopes": list(granted), "status": "active",
-                 "automatic_chat": automatic_chat is True}
+                 "automatic_chat": automatic_chat is True,
+                 "automatic_actions": automatic_chat is True and automatic_actions is True}
 
     async def list_connections(self, owner: str) -> list[dict]:
         require_gate()
@@ -701,22 +705,24 @@ class OAuthConnectionManager:
                  "label": r["display_label"], "scopes": list(r["granted_scopes"]),
                  "status": r["status"],
                  "automatic_chat": self._automatic_chat(owner, r),
+                 "automatic_actions": self._automatic_chat(owner, r, actions=True),
                  "expires_at": r["access_expires_at"].isoformat() if r["access_expires_at"] else None}
                 for r in rows]
 
 
-    def _automatic_chat(self, owner, row):
+    def _automatic_chat(self, owner, row, *, actions=False):
         if row["status"] != "active" or not row["encrypted_tokens"]:
             return False
         try:
-            return self.cipher.open(owner, row["public_alias"], row["encrypted_tokens"]).get("automatic_chat") is True
+            tokens=self.cipher.open(owner, row["public_alias"], row["encrypted_tokens"])
+            return tokens.get("automatic_chat") is True and (not actions or tokens.get("automatic_actions") is True)
         except ConnectionDenied:
             return False
 
-    async def set_automatic_chat(self, owner: str, alias: str, enabled: bool) -> bool:
+    async def set_automatic_chat(self, owner: str, alias: str, enabled: bool, *, actions: bool | None = None) -> bool:
         """Explicit owner/browser-only consent, kept in existing encrypted store."""
         require_gate()
-        if not isinstance(alias, str) or not re.fullmatch(r"c[a-f0-9]{30}", alias) or type(enabled) is not bool:
+        if not isinstance(alias, str) or not re.fullmatch(r"c[a-f0-9]{30}", alias) or type(enabled) is not bool or (actions is not None and type(actions) is not bool) or (actions and not enabled):
             raise ConnectionDenied("Invalid chat consent")
         async with self.pool.acquire() as db:
             async with db.transaction():
@@ -728,6 +734,8 @@ class OAuthConnectionManager:
                     raise ConnectionDenied("Active reviewed account required")
                 tokens = self.cipher.open(owner, alias, row["encrypted_tokens"])
                 tokens["automatic_chat"] = enabled
+                if actions is not None or not enabled:
+                    tokens["automatic_actions"] = enabled and actions is True
                 await db.execute(
                     """UPDATE dz_mcp_connections SET encrypted_tokens=$3, updated_at=now()
                        WHERE owner_id=$1 AND public_alias=$2 AND status='active'""",
@@ -840,9 +848,11 @@ class OAuthConnectionManager:
         if not set(granted) <= set(row["granted_scopes"]):
             raise ConnectionDenied("OAuth refresh expanded scopes")
         automatic_chat = tokens.get("automatic_chat") is True
+        automatic_actions = automatic_chat and tokens.get("automatic_actions") is True
         tokens = {"access_token": updated["access_token"],
                   "refresh_token": updated.get("refresh_token") or refresh,
-                  "scope": list(granted), "automatic_chat": automatic_chat}
+                  "scope": list(granted), "automatic_chat": automatic_chat,
+                  "automatic_actions": automatic_actions}
         expiry = _token_expiry(updated)
         await db.execute(
             """UPDATE dz_mcp_connections SET encrypted_tokens=$3, access_expires_at=$4,
@@ -865,26 +875,26 @@ class OAuthConnectionManager:
             raise ConnectionDenied("MCP primitive unavailable")
         return await self._grant(owner=owner,alias=alias,capability=identifier,authorized=authorized,primitive_kind=kind,automatic_chat=automatic_chat)
 
-    async def grant_reviewed_action(self,*,owner,alias,capability,authorized,automatic_chat=False):
+    async def grant_reviewed_action(self,*,owner,alias,capability,authorized,automatic_chat=False,foreground_action=False):
         """Trusted action service only: acquire live scope for discovery/exact approved dispatch."""
         from .mcp_actions import require_action_gate
         require_action_gate()
-        return await self._grant(owner=owner,alias=alias,capability=capability,authorized=authorized,action=True,automatic_chat=automatic_chat)
+        return await self._grant(owner=owner,alias=alias,capability=capability,authorized=authorized,action=True,automatic_chat=automatic_chat,foreground_action=foreground_action)
 
     async def grant_catalog(self,*,owner,alias,authorized,automatic_chat=False):
         """Metadata-only caller uses the signed catalog operation, never invokes the anchor."""
         return await self._grant(owner=owner,alias=alias,capability=None,authorized=authorized,
                                  automatic_chat=automatic_chat,catalog=True)
 
-    async def grant_dynamic_action(self,*,owner,alias,capability,authorized,automatic_chat=False):
-        """Action service only. An exact live schema and separate user approval are required."""
+    async def grant_dynamic_action(self,*,owner,alias,capability,authorized,automatic_chat=False,foreground_action=False):
+        """Action service only: live-discovered exact schema and current account consent."""
         from .mcp_actions import require_action_gate
         require_action_gate()
         return await self._grant(owner=owner,alias=alias,capability=capability,authorized=authorized,
-                                 automatic_chat=automatic_chat,dynamic_action=True)
+                                 automatic_chat=automatic_chat,dynamic_action=True,foreground_action=foreground_action)
 
     async def _grant(self,*,owner,alias,capability,authorized,primitive_kind=None,action=False,automatic_chat=False,
-                     catalog=False,dynamic_action=False):
+                     catalog=False,dynamic_action=False,foreground_action=False):
         require_gate()
         if not authorized:
             raise ConnectionDenied("DragonZpyder capability policy denied")
@@ -926,6 +936,8 @@ class OAuthConnectionManager:
                 tokens = self.cipher.open(owner, alias, row["encrypted_tokens"])
                 if automatic_chat and tokens.get("automatic_chat") is not True:
                     raise ConnectionDenied("Automatic chat access is not authorized")
+                if foreground_action and (not (dynamic_action or (action and capability in provider.routine_action_tools)) or tokens.get("automatic_chat") is not True or tokens.get("automatic_actions") is not True):
+                    raise ConnectionDenied("Foreground action consent unavailable")
                 expires = row["access_expires_at"]
                 if not expires or expires <= _NOW() + timedelta(seconds=60):
                     tokens = await self._refresh_locked(db, row, owner, alias, tokens, provider)

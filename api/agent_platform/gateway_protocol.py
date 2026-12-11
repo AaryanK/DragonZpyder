@@ -135,7 +135,13 @@ def validate_agent_body(value: Any, allowed_models: list[str]) -> dict:
         # The assembled harness is a trusted instruction message, not a user/tool
         # payload. Its independent bound must accommodate enabled capabilities.
         # All roles still count towards the same aggregate input budget.
-        content = _bounded_text(item.get("content"),
+        # LangChain represents an empty list tool result (e.g. no search matches)
+        # as zero content blocks. Preserve its JSON meaning instead of rejecting
+        # the next inference. Other roles and nonempty blocks remain strict.
+        raw_content = item.get("content")
+        if role == "tool" and isinstance(raw_content, list) and not raw_content:
+            raw_content = "[]"
+        content = _bounded_text(raw_content,
             limit=(MAX_INSTRUCTION_TEXT if role in {"system", "developer"} else
                    MAX_AGENT_RESPONSE_TEXT if role == "assistant" else MAX_MESSAGE_TEXT),
             nullable=role == "assistant")
