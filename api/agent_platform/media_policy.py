@@ -29,8 +29,10 @@ def media_provider_key(kind):
 
 
 def media_key_ceiling(kind):
-    from .key_budget import parent_key_ceiling,MAX_STAGING_TOTAL_USD
-    return parent_key_ceiling() if kind=="image" and os.getenv("RAILWAY_ENVIRONMENT_NAME")=="production" else MAX_STAGING_TOTAL_USD
+    from .key_budget import workflow_key_ceiling,MAX_STAGING_TOTAL_USD
+    # Production uses the operator-configured finite, non-resetting provider
+    # key allowance, just like production workflows; no staging-dollar cap.
+    return workflow_key_ceiling() if kind=="image" and os.getenv("RAILWAY_ENVIRONMENT_NAME")=="production" else MAX_STAGING_TOTAL_USD
 
 
 def configured_operations():
