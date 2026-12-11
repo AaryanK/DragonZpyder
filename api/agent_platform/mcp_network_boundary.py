@@ -505,6 +505,11 @@ async def _mcp(operation):
         return await probe_grant(grant)
     if operation["op"]=="primitive":
         return await read_granted_primitive(grant)
+    if operation["op"]=="invoke" and grant.sdk_mode=="sdk_auto":
+        from .mcp_host import modern_invoke
+        outcome=await modern_invoke(grant,name=operation["name"],arguments=operation["arguments"],
+                                    expected_schema_sha256=operation["digest"])
+        return outcome.result
     tools=await discover_granted_mcp_tools([grant],max_tools=len(grant.capability_ids))
     if operation["op"]=="discover":
         rows=[]
