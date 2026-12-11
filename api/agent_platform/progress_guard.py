@@ -163,11 +163,12 @@ def specialist_progress_decision(state: dict) -> dict | None:
     A short specialist should return useful evidence, not recursively ask
     the same questions or chain long independent sub-tasks.
     """
+    from .execution_contract import PRODUCTION_SPECIALIST_TURNS
     messages=state.get("messages",[])
     actions=action_fingerprints(messages)
     if repeated_action_cycle(actions):
         reason="specialist_repeated_tool_cycle"
-    elif sum(getattr(msg,"type",None)=="ai" for msg in messages)>=(16 if os.getenv("RAILWAY_ENVIRONMENT_NAME")=="production" else MAX_SPECIALIST_TURNS):
+    elif sum(getattr(msg,"type",None)=="ai" for msg in messages)>=(PRODUCTION_SPECIALIST_TURNS if os.getenv("RAILWAY_ENVIRONMENT_NAME")=="production" else MAX_SPECIALIST_TURNS):
         reason="specialist_step_budget_exhausted"
     else:
         return None
