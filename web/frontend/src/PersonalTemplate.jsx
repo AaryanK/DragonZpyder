@@ -5,7 +5,7 @@ import { useWorkspaceState, patchWorkspace, setWorkspaceDraft, setWorkspaceConse
 import {readUiPreferences,saveUiPreferences} from "./ui-preferences.js";
 import { CommandPalette, QuickAddMenu, WorkspaceHub, SidebarToggle, ModeSwitchConfirm, useModalFocus } from "./WorkspaceControls.jsx";
 import { WorkspaceCenter } from "./WorkspaceCenter.jsx";
-import { NativeMcpCenter } from "./NativeMcpCenter.jsx";
+import { NativeMcpCenter, McpConnectionInline } from "./NativeMcpCenter.jsx";
 import { ReadOnlyArtifactPreview, supportsArtifactPreview } from "./NativeFileLibrary.jsx";
 import { VoiceOrb } from "./VoiceOrb.jsx";
 import "./workspace-center.css";
@@ -484,7 +484,7 @@ function RecoveryActions({check}){
 function resolveArtifactLinks(text,files){
   return text.replace(/\]\((?:sandbox:)?\/mnt\/data\/([^\s)]+)\)/g,(match,encoded)=>{try{const name=decodeURIComponent(encoded);const matches=files.filter(f=>validArtifact(f)&&f.filename===name);return matches.length===1?"](/dz/v2/personal/files/"+encodeURIComponent(matches[0].id)+")":match;}catch{return match;}});
 }
-function TranscriptRow({row,files,inlineFiles=[],v4=false,onStage,origin,onNavigate}){
+function TranscriptRow({row,files,inlineFiles=[],v4=false,onStage,origin,onNavigate,latestTask=false}){
   const isUser=row.role==="user",pending=row.pending===true;
   return <article className={"message "+(isUser?"user":"assistant")+(pending?" dz-running":"")}><div className="message-avatar" aria-hidden={v4?true:undefined}>{isUser?(v4?<UiIcon name="user" size={17}/>:"You"):<img className="dz-assistant-mark" src="/brand-icon.png" alt=""/>}</div><div className="message-body"><div className="message-role">{isUser?"You":"DragonZpyder"}{v4&&pending&&<span className="v4-message-status">Working</span>}{v4&&row.workflowResultId&&<span className="v4-message-status">Background workflow</span>}</div>
     {row.progress&&pending&&<ExecutionCard store={row.progress.store}/> }
@@ -495,6 +495,7 @@ function TranscriptRow({row,files,inlineFiles=[],v4=false,onStage,origin,onNavig
     {!pending&&row.progress?<ExecutionCard store={row.progress.store} collapseCompleted receipt={row.receipts}/>:<ReceiptEvidence receipt={row.receipts}/>}
     {row.approval&&<div className="approval-inline"><b>Approval required</b><p>Review the exact action before allowing execution.</p><button type="button" className="approve-btn" onClick={row.approval}>Review approval</button></div>}
     {v4&&origin&&row.mcpActionState==="pending"&&row.mcpActionId&&<McpActionReview key={row.mcpActionId} inline origin={origin} targetActionId={row.mcpActionId}/>}
+    {v4&&origin&&latestTask&&!pending&&row.mcpConnectionRequest&&<McpConnectionInline request={row.mcpConnectionRequest} origin={origin}/>}
     {row.recovery&&<RecoveryActions check={row.recovery}/>}
   </div></article>;
 }
@@ -515,7 +516,7 @@ function NativeTranscript({v4=false,active=true,onNavigate}){
   const remaining=data.files.filter(f=>!seen.has(f.id));
   return <section className={"messages"+(data.visible&&!data.mesh?" active":"")} id="messages" aria-live="polite" hidden={data.mesh}>
     {data.archived&&<p className="message-meta">Read-only Operly archive. Start a new chat to use DragonZpyder.</p>}
-    {data.rows.map(row=><TranscriptRow key={row.id} row={row} files={data.files} inlineFiles={inlineByRow.get(row.id)} v4={v4} onStage={onStage} origin={origin} onNavigate={origin?onNavigate:undefined}/>)}
+    {data.rows.map(row=><TranscriptRow key={row.id} row={row} latestTask={row.id===data.rows.filter(x=>!x.workflowResultId&&!x.mcpActionId).at(-1)?.id} files={data.files} inlineFiles={inlineByRow.get(row.id)} v4={v4} onStage={onStage} origin={origin} onNavigate={origin?onNavigate:undefined}/>)}
     {data.notice&&<p role="status">{data.notice}</p>}
     {!!remaining.length&&<section className="dz-conversation-outputs"><h3>Files from this conversation</h3><ArtifactLinks files={remaining}/></section>}
   </section>;
