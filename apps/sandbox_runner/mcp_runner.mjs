@@ -65,7 +65,7 @@ export async function runMcpOperation(operation,response) {
         if(settled)return;
         try {
           if(code!==0){
-            const category=diagnostic.toString("utf8").match(/MCP namespace exit stage=(launch|preflight|operation) category=(namespace_creation|launcher_permission|launcher_path_or_mount|launcher_version|child_import|child_rejected|unclassified_child_exit) code=(-?\d{1,3})/);
+            const category=diagnostic.toString("utf8").match(/MCP namespace exit stage=(launch|preflight|operation) category=(namespace_creation|launcher_permission|launcher_path_or_mount|launcher_version|child_import|child_rejected|unclassified_child_exit|wire_validation|output_schema|structured_missing|protocol_rejected|provider_failure|unsupported_content|result_bound|continuation|invalid_arguments|schema_changed|tool_unavailable|provider_timeout|connection_failure) code=(-?\d{1,3})/);
             console.warn("DZ_MCP_EXECUTION_HOST_CHILD_FAILED"+(category?" stage="+category[1]+" category="+category[2]+" code="+category[3]:""));
             throw new Error("Child exited");
           }

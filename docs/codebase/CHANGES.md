@@ -1,5 +1,16 @@
 # Codebase change records
 
+## 2026-12-10 — Preserve MCP structured collections and diagnose safe failure categories
+
+- `api/agent_platform/mcp_host.py`: accept SDK-validated structured arrays as well as objects without dropping or reinterpreting them. Existing error, continuation, content-type and size limits remain.
+- `api/agent_platform/mcp_network_boundary.py`: map fixed local exceptions to allowlisted failure categories; never emit arbitrary provider errors or credentials.
+- `apps/sandbox_runner/mcp_runner.mjs`: retain the new allowlisted categories in private host logs.
+- `api/tests/test_mcp_host.py`: cover object and array results, including empty arrays, and preserve scalar rejection.
+- `api/tests/test_mcp_github_boundary.py`: exercise sanitized category parsing and reject unknown diagnostic strings.
+
+Live repository-scoped CI qualification (test repository run 48694351956): REST listed three branches; MCP issue listing passed in 2.37s, MCP branch listing reached the result normalizer and failed with Invalid MCP structured content. This is distinct from prior approval and latency issues. Requires pinned host deployment. No permission or session changes.
+
+
 ## 2026-12-10 — Remove duplicate live MCP discovery within isolated invocation
 
 - `api/agent_platform/mcp_host.py`: run an exact modern invocation using one SDK session with one fresh advertised schema check; keep existing broker grant, digest, argument and result checks. No cross-account sessions or retries.
