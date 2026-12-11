@@ -14,11 +14,12 @@ from typing import Any
 
 GRAPH_SUPERSTEPS = 128
 STRESS_GRAPH_SUPERSTEPS = 384
-# Production has up to 48 metered model calls; a call and its middleware
+# Production has up to 96 metered model calls; a call and its middleware
 # transitions can consume roughly ten graph supersteps. This is an overhead
 # budget, not a model-call, provider-spend, tool or wall-clock allowance.
-PRODUCTION_GRAPH_SUPERSTEPS = 768
-PRODUCTION_MODEL_TURNS = 48
+PRODUCTION_GRAPH_SUPERSTEPS = 1536
+PRODUCTION_MODEL_TURNS = 96
+PRODUCTION_SPECIALIST_TURNS = 32
 RECOVERY_TIMEOUT_SECONDS = 10
 _STRESS_FLAGS = (
     "DRAGONZPYDER_AGENT_HARNESS_V2",
@@ -248,6 +249,8 @@ def explicit_execution_requirements(prompt: str) -> dict[str, str]:
     if not isinstance(prompt, str):
         return {}
     clause = re.split(r"[.!?\n]", prompt, maxsplit=1)[0]
+    # Informal greetings do not negate an otherwise explicit current-user request.
+    clause = re.sub(r"^\s*(?:yo|hey|hi|hello)\b[\s,]+", "", clause, flags=re.I)
     if re.search(r"\b(?:not|never|without|instead of)\b", clause, re.I):
         return {}
     return {name:tool for name,(pattern,tool) in _EXECUTION_METHODS.items()
