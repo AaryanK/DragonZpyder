@@ -14,18 +14,19 @@ from typing import Any
 OUTPUT_LIMIT_CODE = "agent_output_limit_reached"
 INVALID_TOOL_ARGUMENTS_CODE = "agent_invalid_tool_arguments"
 PAYMENT_REQUIRED_CODE = "agent_provider_payment_required"
-MAX_AGENT_OUTPUT_TOKENS = 16_384
-MAX_AGENT_TOOL_ARGUMENTS = 64_000
-MAX_AGENT_RESPONSE_TEXT = 90_000
+MAX_AGENT_OUTPUT_TOKENS = 128_000
+MAX_AGENT_REQUEST_BYTES = 2 * 1024 * 1024
+MAX_AGENT_TOOL_ARGUMENTS = 512_000
+MAX_AGENT_RESPONSE_TEXT = 512_000
 TOOL_SELECTION_CODE = "agent_tool_selection_rejected"
 REQUEST_SHAPE_CODE = "agent_request_shape_rejected"
 TOOL_COUNT_CODE = "agent_tool_count_rejected"
 # Permit the full native/authorized catalog on ordinary runs. Retain a finite
 # protocol ceiling; larger catalogs use model-led schema selection.
 MAX_AGENT_TOOLS = 128
-MAX_MESSAGE_TEXT = 30_000
-MAX_INSTRUCTION_TEXT = 64_000
-MAX_CONVERSATION_TEXT = 125_000
+MAX_MESSAGE_TEXT = 256_000
+MAX_INSTRUCTION_TEXT = 384_000
+MAX_CONVERSATION_TEXT = 1_500_000
 
 
 class AgentProtocolError(ValueError):
