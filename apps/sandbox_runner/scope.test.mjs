@@ -90,3 +90,41 @@ test("provider absence is exact-ID and environment-bound; uncertainty fails clos
   await assert.rejects(probe(async()=>{throw Object.assign(new Error("403"),{statusCode:403})}));
   await assert.rejects(probe(async()=>{throw new Error("DNS unavailable")}));
 });
+
+
+test("runner trace export preserves authenticated ancestry, bounds and privacy",async()=>{
+  const {spanEnvelope,makeTraceExporter}=await import("./trace_export.mjs");
+  const event={traceId:"a".repeat(32),parentSpanId:"b".repeat(16),spanId:"c".repeat(16),
+    flags:"01",kind:"operation",outcome:"response_finished",status:200,
+    startNs:1000n,endNs:2000n,arguments:"private",scope:"private"};
+  const span=spanEnvelope(event);
+  assert.equal(span.parentSpanId,event.parentSpanId);
+  assert.equal(span.traceId,event.traceId);
+  assert.equal(span.name,"runner.computer.operation");
+  assert(!JSON.stringify(span).includes("private"));
+  assert.equal(spanEnvelope({...event,flags:"00"}),null);
+  assert.equal(spanEnvelope({...event,kind:"arbitrary"}),null);
+  assert.equal(spanEnvelope({...event,traceId:"0".repeat(32)}),null);
+  const env={DRAGONZPYDER_LANGFUSE_HOST:"https://cloud.langfuse.com",
+    DRAGONZPYDER_LANGFUSE_PUBLIC_KEY:"test",DRAGONZPYDER_LANGFUSE_SECRET_KEY:"test-secret"};
+  let sent=0;
+  const exporter=makeTraceExporter(env,async(url,opts)=>{
+    assert.equal(url,"https://cloud.langfuse.com/api/public/otel/v1/traces");
+    assert.equal(opts.redirect,"error");
+    const spans=JSON.parse(opts.body).resourceSpans[0].scopeSpans[0].spans;
+    assert(spans.length<=32);
+    sent+=spans.length;
+    return {ok:true,json:async()=>({partialSuccess:{rejectedSpans:"1"}})};
+  });
+  try{
+    for(let i=0;i<257;i++)exporter.enqueue(event);
+    assert.equal(exporter.health().dropped,1);
+    await exporter.flush();
+    assert.equal(sent,32);
+    assert.equal(exporter.health().accepted,31);
+    assert.equal(exporter.health().failed,1);
+  }finally{exporter.close();}
+  const disabled=makeTraceExporter({...env,DRAGONZPYDER_LANGFUSE_HOST:"http://unsafe.invalid"});
+  try{assert.equal(disabled.health().configured,false);assert.equal(disabled.enqueue(event),false);}
+  finally{disabled.close();}
+});

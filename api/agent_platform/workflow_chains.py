@@ -273,7 +273,7 @@ def discovery_tool(tools, *, agent_tools=()):
                 "wait":"Hatchet schedules the initial wake; in-chain durable waits are not implemented."}
     return discover_workflow_tools
 
-async def execute_chain(chain:ToolChain,*,tools,dependencies,origin,authorize,allow_computer):
+async def execute_chain(chain:ToolChain,*,tools,dependencies,origin,authorize,allow_computer,telemetry=None):
     """Execute bound tools once, collecting real tool receipts and selected output."""
     from langchain_core.messages import AIMessage, ToolMessage
     from langchain_core.tools import ToolException
@@ -315,7 +315,8 @@ async def execute_chain(chain:ToolChain,*,tools,dependencies,origin,authorize,al
         # This is a deterministic dispatch descriptor, not model-generated text.
         messages.append(AIMessage(content="",tool_calls=[call]))
         try:
-            receipt=await asyncio.wait_for(actual.ainvoke(call),timeout=70)
+            receipt=await asyncio.wait_for(actual.ainvoke(call, config={"callbacks":[telemetry]}) if telemetry is not None
+                                           else actual.ainvoke(call),timeout=70)
             if not isinstance(receipt,ToolMessage):
                 raise ChainFailure("chain_receipt_missing")
             try:

@@ -43,6 +43,7 @@ CI and service-specific GitHub Actions workflows; inspect individual triggers be
 | [`ai-mesh.yml`](../../.github/workflows/ai-mesh.yml) | Workflow/configuration: ai mesh; inspect triggers, jobs and gates. | Indexed |
 | [`ci.yml`](../../.github/workflows/ci.yml) | Workflow/configuration: ci; inspect triggers, jobs and gates. | Indexed |
 | [`dragonzpyder-api.yml`](../../.github/workflows/dragonzpyder-api.yml) | Workflow/configuration: dragonzpyder api; inspect triggers, jobs and gates. | Indexed |
+| [`operations-health-probes.yml`](../../.github/workflows/operations-health-probes.yml) | Scheduled no-cost public readiness and optional private/authenticated probes; deduplicated operator issue on failure, explicit opt-in for one paid manual chat check. | Reviewed; activation pending |
 | [`mcp-connections.yml`](../../.github/workflows/mcp-connections.yml) | Workflow/configuration: mcp connections; inspect triggers, jobs and gates. | Indexed |
 | [`web.yml`](../../.github/workflows/web.yml) | Workflow/configuration: web; inspect triggers, jobs and gates. | Indexed |
 
@@ -57,6 +58,8 @@ FastAPI inference/API composition, provider transport, ledgers, service images, 
 | [`Dockerfile`](../../api/Dockerfile) | Non-root Python 3.12 FastAPI service image and Uvicorn entrypoint. Install DejaVu fonts. | Reviewed |
 | [`Dockerfile.business-canary`](../../api/Dockerfile.business-canary) | Navigation hint: Dockerfile; source behavior not independently reviewed. | Indexed |
 | [`Dockerfile.staging`](../../api/Dockerfile.staging) | Navigation hint: Dockerfile; source behavior not independently reviewed. Install DejaVu fonts. | Indexed |
+| [`admin_hatchet.py`](../../api/admin_hatchet.py) | Bounded read-only configured-tenant Hatchet worker, slot, heartbeat, queue and task metrics with safe projections and per-source cache. | Reviewed; CI pending |
+| [`admin_evidence.py`](../../api/admin_evidence.py) | Bounded read-only operational catalog, request correlation and inference/tool observation projections; no customer content. | Reviewed; CI pending |
 | [`api_reference.py`](../../api/api_reference.py) | Live administrator-scoped OpenAPI route inventory and self-contained documentation viewer. | Reviewed |
 | [`main.py`](../../api/main.py) | FastAPI gateway composition root, lifespan, caller auth, inference dispatch and bounded admin native activity aggregates. Retired decision endpoint rejects authenticated calls. | Reviewed |
 | [`observability.py`](../../api/observability.py) | Configures OpenTelemetry/Langfuse OTLP export and redacted inference spans; full encrypted payload storage is separate. | Reviewed |
@@ -283,6 +286,7 @@ Backend contracts, regressions, PostgreSQL integration, and explicitly gated liv
 | [`acceptance_computer.py`](../../api/tests/acceptance_computer.py) | Independent isolated-computer verification fixture; preserves actual export, publication readback and cleanup checks. | Test support; CI pending |
 | [`acceptance_synthetic_business.py`](../../api/tests/acceptance_synthetic_business.py) | Synthetic business tools for offline graph acceptance; never bound in production. | Test support; CI pending |
 | [`acceptance_subjective_monitoring.py`](../../api/tests/acceptance_subjective_monitoring.py) | Evidence-bound subjective recommendation contract exercised by offline tests; not a product execution path. | Test support; CI pending |
+| [`test_admin_evidence.py`](../../api/tests/test_admin_evidence.py) | Read-only evidence projection, unavailable-state, serialization and tool bounds regression contracts. | Tests added; CI pending |
 | [`test_agent_evaluation.py`](../../api/tests/test_agent_evaluation.py) | Test target: agent evaluation; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_agent_gateway_protocol.py`](../../api/tests/test_agent_gateway_protocol.py) | Test target: agent gateway protocol; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_voice_presentation.py`](../../api/tests/test_voice_presentation.py) | Offline speech projection, modality fingerprint, phrase buffer and context preservation regression contracts. | Implemented; verification pending |
@@ -835,6 +839,7 @@ These entries reconcile paths added after the documented baseline; Indexed descr
 | [`api/agent_platform/hatchet_cron.py`](../../api/agent_platform/hatchet_cron.py) | Hatchet-native cron registration and owner-scoped occurrence grants; reuse existing native executor. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/event_registry.py`](../../api/agent_platform/event_registry.py) | Registered typed event schemas, discovery and validated bounded predicates. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/hatchet_library_events.py`](../../api/agent_platform/hatchet_library_events.py) | Common native Hatchet event publisher, outbox, explicit subscription drafts and owner-scoped dispatch. | Reviewed source; pending integrated validation |
+| [`api/agent_platform/execution_journal.py`](../../api/agent_platform/execution_journal.py) | Bounded append-only execution start, callback and writer-checkpoint observations; not execution authority. | Reviewed; CI pending |
 | [`api/agent_platform/run_telemetry.py`](../../api/agent_platform/run_telemetry.py) | Privacy-minimal bounded callback for observed model/tool counts, latency and token usage; cost remains gateway-owned. Provider/artifact termination codes and Command receipts. Count deduplicated observed sources. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/tool_outcomes.py`](../../api/agent_platform/tool_outcomes.py) | Classify observed native and external tool messages, distinguish unknown effects from successful results. Recognize failed web envelopes. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/tool_relevance.py`](../../api/agent_platform/tool_relevance.py) | Rank authorized metadata conservatively and abstain on ambiguous matching. | Reviewed source; pending integrated validation |
@@ -861,6 +866,7 @@ These entries reconcile paths added after the documented baseline; Indexed descr
 | [`apps/sandbox_runner/scope.test.mjs`](../../apps/sandbox_runner/scope.test.mjs) | Offline scope/protocol and disposable PostgreSQL multi-client coordination fixtures. | Reviewed source; pending integrated validation |
 | [`apps/sandbox_runner/coordination.mjs`](../../apps/sandbox_runner/coordination.mjs) | Dedicated PostgreSQL replay ledger, persistent scoped operation claims and token-fenced completion. | Reviewed source; CI and live validation pending |
 | [`apps/sandbox_runner/server.mjs`](../../apps/sandbox_runner/server.mjs) | Authenticate signed scoped VM requests, isolate networking, transfer bounded result files and apply shared or single-process coordination. English OCR template package. | Reviewed source; pending integrated validation |
+| [`apps/sandbox_runner/trace_export.mjs`](../../apps/sandbox_runner/trace_export.mjs) | Optional authenticated runner operation span export with bounded queue and partial-success accounting. | Reviewed source; pending integrated validation |
 | [`apps/sandbox_runner/server_ready.mjs`](../../apps/sandbox_runner/server_ready.mjs) | Start and warm runner with readiness checks and propagate known allocation cleanup outcomes. | Reviewed source; pending integrated validation |
 | [`apps/README.md`](../../apps/README.md) | Navigation guide for isolated execution service and its gated protocol. | Reviewed source; pending integrated validation |
 

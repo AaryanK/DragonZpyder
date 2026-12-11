@@ -95,6 +95,7 @@ class ComputerRun:
         self.cleanup_confirmed: bool | None = None
         self.failure_code: str | None = None
         self.bootstrap_exit_code: int | None = None
+        self.telemetry = None
 
     @property
     def scope(self) -> ComputerScope:
@@ -109,6 +110,26 @@ class ComputerRun:
         if self._allocation_attempted:
             raise RuntimeError("Cannot change warm policy after dispatch")
         self._warm_pool = None
+
+    async def _observe(self, stage, operation, *, classify=None):
+        start=monotonic()
+        outcome="unknown"
+        try:
+            result=await operation
+            outcome=classify(result) if classify is not None else "returned"
+            return result
+        except asyncio.CancelledError:
+            outcome="cancelled"
+            raise
+        except ComputerAdmissionDenied:
+            outcome="denied"
+            raise
+        except Exception:
+            outcome="failed"
+            raise
+        finally:
+            if self.telemetry is not None:
+                self.telemetry.record_boundary(stage,outcome,duration_ms=(monotonic()-start)*1000)
 
     async def _claim_warm(self):
         if self._warm_pool is None:
@@ -204,6 +225,11 @@ class ComputerRun:
                 delay = min(delay * 2, _ADMISSION_RETRY_MAX_SECONDS)
 
     async def execute(self, tool_id: str, args: dict) -> dict:
+        return await self._observe("computer_execute",self._execute(tool_id,args),
+            classify=lambda r: "returned" if isinstance(r,dict) and r.get("ok") is True
+            and r.get("timed_out") is not True and r.get("exit_code",0)==0 else "failed")
+
+    async def _execute(self, tool_id: str, args: dict) -> dict:
         async with self._lock:
             if self._closed or self._blocked or self._remaining <= 0:
                 if self.failure_code:
@@ -215,10 +241,12 @@ class ComputerRun:
                 if self._authorize is not None:
                     await asyncio.wait_for(self._authorize(),timeout=self._time_left())
                 if self._sandbox_id is None:
-                    await self._claim_warm()
+                    if self._warm_pool is not None:
+                        await self._observe("computer_warm_claim",self._claim_warm(),
+                            classify=lambda _: "returned" if self.session_reused else "unknown")
                 if self._sandbox_id is None:
                     if self._admission is not None and not self._pre_reserved:
-                        await self._reserve_with_backpressure()
+                        await self._observe("computer_admission",self._reserve_with_backpressure())
                     # Waiting for capacity must not carry stale authorization
                     # into a paid provider allocation.
                     if self._authorize is not None:
@@ -227,10 +255,10 @@ class ComputerRun:
                         await asyncio.wait_for(self._admission.mark_dispatched(),timeout=self._time_left())
                     remaining = self._time_left()
                     self._allocation_attempted = True
-                    allocated = await asyncio.wait_for(
+                    allocated = await self._observe("computer_allocate",asyncio.wait_for(
                         self._transport.create(scope=self._grant.scope, profile="coding",
                             ttl_seconds=max(60, min(1800, self._grant.deadline_seconds + 120))),
-                        timeout=remaining)
+                        timeout=remaining))
                     self._sandbox_id = allocated["id"]
                     if self._warm_pool is not None:
                         try:
@@ -278,6 +306,12 @@ class ComputerRun:
                 raise
 
     async def close(self, *, keep_warm=False) -> bool:
+        if self._closed:
+            return await self._close(keep_warm=keep_warm)
+        return await self._observe("computer_cleanup",self._close(keep_warm=keep_warm),
+            classify=lambda confirmed: "confirmed" if confirmed else "retained" if self.session_retained else "unconfirmed")
+
+    async def _close(self, *, keep_warm=False) -> bool:
         async with self._lock:
             if self._closed:
                 return self.cleanup_confirmed is True

@@ -490,6 +490,20 @@ async def schedule(*,owner,session_hash,plan,http,origin_budget=None,trigger_fir
                  ceiling_usd,state) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,$8,'preparing')""",
                 goal_id,owner,session_hash,plan.request_id,plan.conversation_id,
                 json.dumps(frozen),plan_digest(frozen),amount(ceiling))
+    # Persist the trusted scheduling context independently of the immutable
+    # plan and authorization state. Delayed wakes form new traces linked to
+    # this origin, rather than keeping the original span open indefinitely.
+    from observability import outbound_trace_headers
+    scheduling_parent=outbound_trace_headers().get("traceparent")
+    if scheduling_parent:
+        try:
+            async with asyncio.timeout(2):
+                async with _conversation_db() as db:
+                    await db.execute("""UPDATE dz_native_workflows SET scheduling_traceparent=$3
+                        WHERE goal_id=$1 AND owner_id=$2 AND state='preparing'
+                        AND scheduling_traceparent IS NULL""",goal_id,owner,scheduling_parent)
+        except Exception:
+            pass
     # A known budget rejection occurs BEFORE any Hatchet dispatch. Do not
     # classify it as an uncertain scheduler effect, or retry this request.
     if origin_budget is None:
@@ -891,8 +905,12 @@ def make_native_workflow_task(hatchet):
         endpoint,token=_worker_endpoint()
         async with httpx.AsyncClient(trust_env=False,follow_redirects=False) as http:
             for _ in range(MAX_STEPS+1):
-                response=await http.post(endpoint,json={"goal_id":str(input.goal_id)},
-                    headers={"Authorization":"Bearer "+token},timeout=220)
+                from observability import operation_span,outbound_trace_headers
+                with operation_span("worker.workflow.wake") as span:
+                    span.set_attribute("dragonzpyder.goal_id",str(input.goal_id))
+                    response=await http.post(endpoint,json={"goal_id":str(input.goal_id)},
+                        headers={"Authorization":"Bearer "+token,**outbound_trace_headers()},timeout=220)
+                    span.set_attribute("http.response.status_code",response.status_code)
                 if response.status_code!=200 or len(response.content)>16000:
                     raise RuntimeError("Workflow wake outcome unavailable")
                 result=response.json()
@@ -1046,7 +1064,19 @@ async def wake(payload:WorkflowWake,request:Request):
     if len(token)<40 or not hmac.compare_digest(bearer,"Bearer "+token):
         raise HTTPException(403,"Dedicated workflow worker required")
     require_gate()
-    result=await execute_phase(payload.goal_id,request.app.state)
+    from observability import operation_span
+    scheduling_parent=None
+    try:
+        async with asyncio.timeout(2):
+            async with _conversation_db() as db:
+                scheduling_parent=await db.fetchval("""SELECT to_jsonb(w)->>'scheduling_traceparent'
+                    FROM dz_native_workflows w WHERE goal_id=$1""",payload.goal_id)
+    except Exception:
+        pass
+    with operation_span("api.workflow.wake",parent_headers=request.headers,
+                        linked_traceparent=scheduling_parent) as span:
+        span.set_attribute("dragonzpyder.goal_id",str(payload.goal_id))
+        result=await execute_phase(payload.goal_id,request.app.state)
     if result.get("state") in ("completed","blocked","uncertain","cancelled"):
         try:
             from .first_party_chat import publish_workflow_push
@@ -1089,6 +1119,23 @@ def phase_prompt(plan,phase,inputs):
             ("\nAfter completing all required tool work, output the exact final answer only, with no explanation, Markdown, quotes or labels beyond the required text. The answer does not replace required independent artifact evidence." if plan.acceptance_version>=2 and phase.expected_answer is not None else ""))
 
 
+async def _save_phase_failure_evidence(db, *, goal_id, owner, sequence, state, collector, recovering):
+    # The terminal state must already be committed. Do not modify its timestamp,
+    # failure explanation, cursor, or execution authority. Older schemas and
+    # lost processes leave a missing receipt rather than a fabricated outcome.
+    try:
+        async with asyncio.timeout(2):
+            receipt={"phase":sequence,"state":state,"recovery":bool(recovering)}
+            if collector is not None and not recovering:
+                receipt["execution_telemetry"]=collector.snapshot(
+                    status="cancelled" if state=="cancelled" else "failed")
+            await db.execute("""UPDATE dz_native_workflows SET failure_evidence=$5::jsonb
+                WHERE goal_id=$1 AND owner_id=$2 AND next_sequence=$3 AND state=$4
+                AND failure_evidence IS NULL""",goal_id,owner,sequence,state,json.dumps(receipt))
+    except Exception:
+        pass
+
+
 async def execute_phase(goal_id,app_state):
     """One phase per authenticated Hatchet wake; retries reconcile, never replay."""
     from . import artifacts
@@ -1105,6 +1152,10 @@ async def execute_phase(goal_id,app_state):
         run=None
         from .inference_telemetry import origin_context
         origin_token=None
+        run_telemetry=None
+        journal=None
+        journal_outcome="scope_ended_unconfirmed"
+        recovering=False
         try:
             row=await db.fetchrow("SELECT * FROM dz_native_workflows WHERE goal_id=$1",goal_id)
             if row is None:
@@ -1112,6 +1163,7 @@ async def execute_phase(goal_id,app_state):
             if row["state"] not in ("active","inflight"):
                 return {"goal_id":str(goal_id),"state":row["state"]}
             owner=row["owner_id"]
+            recovering=row["state"]=="inflight"
             from .mcp_durable_grants import verify_authority as verify_workflow_authority
             async def authorize():
                 await verify_workflow_authority(row,owner,goal_id)
@@ -1120,6 +1172,7 @@ async def execute_phase(goal_id,app_state):
                         WHERE goal_id=$1 AND owner_id=$2 AND state IN ('active','inflight') AND NOT cancel_requested)""",goal_id,owner)
                 if not allowed:raise PermissionError("Workflow cancelled or blocked")
             async def stop(reason,state="blocked",*,step_id=None,tool_name=None):
+                nonlocal journal_outcome
                 from .hatchet_library_events import ready as event_ready,publish
                 if event_ready() and state in ("blocked","uncertain"):
                     async with db.transaction():
@@ -1130,6 +1183,11 @@ async def execute_phase(goal_id,app_state):
                 else:
                     updated=await db.fetchval("""UPDATE dz_native_workflows SET state=$2,blocked_reason=$3,
                         updated_at=now() WHERE goal_id=$1 AND state IN ('active','inflight') RETURNING goal_id""",goal_id,state,reason)
+                if updated and state in ("blocked","uncertain","cancelled"):
+                    journal_outcome="phase_stopped"
+                    await _save_phase_failure_evidence(db,goal_id=goal_id,owner=owner,
+                        sequence=row["next_sequence"],state=state,
+                        collector=run_telemetry,recovering=recovering)
                 if updated and state in ("blocked","uncertain"):
                     # Failure is committed first; a failed model or notification cannot
                     # turn an unsuccessful phase into a success or replay the phase.
@@ -1325,11 +1383,17 @@ async def execute_phase(goal_id,app_state):
                             return {"goal_id":str(goal_id),"state":"active","reason":"sandbox_capacity_wait"}
                         run=admitted_run(db_factory=_conversation_db,owner=owner,run_id=run_id,
                             policy=policy,transport=transport,authorize=authorize,pre_reserved=True)
+                        run.telemetry=run_telemetry
                     else:
                         claimed=await db.fetchval("""UPDATE dz_native_workflows SET state='inflight',updated_at=now()
                             WHERE goal_id=$1 AND state='active' AND next_sequence=$2 AND NOT cancel_requested
                             RETURNING goal_id""",goal_id,seq)
                         if claimed!=goal_id:return await stop("phase_claim_lost")
+                    from .execution_journal import begin as begin_journal
+                    journal=await begin_journal(_conversation_db,owner=owner,request_id=plan.request_id,
+                                                goal_id=goal_id,phase=seq)
+                    if journal is not None:
+                        journal.collector=run_telemetry
                     await authorize()
                     selected=list(dict.fromkeys(attachments))
                     if len(selected)>5:
@@ -1345,7 +1409,7 @@ async def execute_phase(goal_id,app_state):
                         from .mcp_durable_grants import checked_grant
                         grant=checked_grant(row,owner,goal_id)
                         delegated=await managed_catalog_tools(manager=manager,owner=owner,
-                            selected_account_ids=plan.mcp_connection_ids,scheduled=True,authorize=authorize,
+                            selected_account_ids=plan.mcp_connection_ids,scheduled=True,authorize=authorize,telemetry=run_telemetry,
                             **({"durable_grant":grant} if grant is not None else {}))
                     computer_binding=None
                     if phase_computer:
@@ -1367,7 +1431,7 @@ async def execute_phase(goal_id,app_state):
                         try:
                             chain_result=await asyncio.wait_for(execute_chain(phase.tool_chain,tools=chain_tools,
                                 dependencies=chain_dependencies,origin=origin,authorize=authorize,
-                                allow_computer=phase_computer),timeout=180 if run else 90)
+                                allow_computer=phase_computer,telemetry=run_telemetry),timeout=180 if run else 90)
                             current={"messages":chain_result["messages"],"files":workspace}
                         finally:
                             if run and not await run.close():
@@ -1375,7 +1439,7 @@ async def execute_phase(goal_id,app_state):
                     else:
                         agent=build_agent(model,runtime._checkpointer,parent_job_id=str(goal_id),
                             delegated_tools=delegated or None,artifact_tools=native_artifacts,
-                            computer_run=run,computer_artifacts=computer_binding)
+                            computer_run=run,computer_artifacts=computer_binding,telemetry=run_telemetry)
                         graph_input={"messages":[{"role":"user","content":prompt,"id":str(run_id)}]}
                         if workspace:
                             graph_input["files"]=workspace
@@ -1443,6 +1507,7 @@ async def execute_phase(goal_id,app_state):
                     if terminal=="completed":
                         from .hatchet_library_events import publish
                         await publish(db,owner=owner,event_type="workflow.completed",subject=goal_id,data={})
+                journal_outcome="phase_committed"
                 return {"goal_id":str(goal_id),"state":terminal,"completed_phases":seq+1,
                         "acceptance_verified":terminal=="completed" and acceptance_verified
                             and all(as_json(item["report"]).get("acceptance_verified") is True for item in prior),
@@ -1478,8 +1543,12 @@ async def execute_phase(goal_id,app_state):
                     return await stop("inference_provider_unavailable","uncertain")
                 return await stop("phase_outcome_unconfirmed","uncertain")
         finally:
-            if origin_token is not None:
-                origin_context.reset(origin_token)
+            try:
+                if journal is not None:
+                    await journal.close(journal_outcome)
+            finally:
+                if origin_token is not None:
+                    origin_context.reset(origin_token)
             if run:
                 await run.close()
             await db.execute("SELECT pg_advisory_unlock(hashtextextended($1,0))",key)

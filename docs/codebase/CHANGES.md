@@ -73,6 +73,14 @@ Production reported HTTP 413 before inference with a two-message request and 51 
 No execution host change or permissions expansion. Advertised inventory is not proof of successful invocation.
 
 
+## 2026-12-10 — Preserve MCP action and context quota operations with telemetry
+
+- `api/agent_platform/mcp_managed_catalog.py`: retain the existing metered operation contract for exact receipt reads without a known provider, and pass the already-authorized alias for action descriptions, action preparation and context reads. Fixes the integration failure when the new action path used the older quota-call signature; no authorization or dispatch changes.
+
+## 2026-12-10 — Reconcile automatic MCP consent with observability wrapper
+
+- `api/agent_platform/mcp_managed_catalog.py`: forward the explicitly consented automatic account IDs through the existing telemetry wrapper to the private catalog builder; preserve foreground-only validation, per-use authority, and discovery outcome recording. Resolves the integration regression identified by existing offline tests.
+
 ## 2026-12-10 — Private Python runner catalog dispatch correction
 
 - `api/agent_platform/mcp_network_boundary.py`: admit the metadata-only catalog operation in the actual Python runner entrypoint; the Node route and signed API transport already supported it. Production showed a child exit before namespace launch.
@@ -239,6 +247,10 @@ Deployment order: verify runner image and actual signed credential-free readines
 - `web/tests/test_native_first_party_proxy.py`: Verify the Web configuration inventory excludes retired flags.
 - `api/agent_platform/monitor.py`: Correct outdated scheduler documentation to reflect retained deterministic operator diagnostics; remove unused timedelta import. No monitor behavior or stored records change.
 
+## 2026-12-10 — Pin browser acceptance runner
+
+- `.github/workflows/web.yml`: pin React browser usability checks to Ubuntu 24.04; ubuntu-latest selected 26.04 and Playwright dependency installation failed before tests ran. Keep all browser assertions and dependency installation enabled.
+
 ## 2026-12-10 — Native execution presentation convergence
 
 - `web/frontend/src/PersonalTemplate.jsx`: keep pending progress before response text, move settled execution evidence after the answer and ordered GenUI, consolidate the ordinary completed receipt into one collapsed disclosure, and preserve expanded failure, uncertain, planned and artifact-bearing records. Reuse bounded backend receipt projection for context and transcript. No changes to transport, action authorization, tool execution, persistence or receipt semantics.
@@ -251,6 +263,11 @@ Deployment order: verify runner image and actual signed credential-free readines
 - `api/main.py`: run bounded credential-free startup preflight in actual API container, log fixed success/failure; unrelated chat remains available and provider operations still fail closed.
 - `api/agent_platform/mcp_connection_http.py`: map launch failure/timeouts during OAuth initiation to controlled HTTP 503 instead of raw 500.
 - `api/tests/test_mcp_github_boundary.py`: assert diagnostic categories never return raw provider output. Production logs confirmed provider and connection list HTTP 200, then GitHub start HTTP 500 caused by child stdin connection reset. Exact launcher cause remains unverified until production startup evidence. No flag, secret or service changes.
+
+
+## 2026-12-10 — Canonical capability selection telemetry
+
+- `api/agent_platform/capability_hub.py`: Record bounded capability catalog, selection, rejection and exposure observations through the optional run telemetry collector in the canonical selector. Keep authorization, capacity checks and schema selection unchanged; no retired routing implementation is restored. Production trace verification remains pending.
 
 ## 2026-12-10 — Account Connected Apps session projection
 
@@ -706,6 +723,175 @@ The production database privilege migration and superuser rotation are recorded 
 
 No production activation, schema changes or new services. GitHub App write permissions require separately reviewed permission-aware authorization, not synthetic OAuth scopes.
 
+
+## 2026-12-10 — Delayed workflow trace links and independent runner span export
+
+- `api/observability.py`: Add optional W3C scheduling context link to operation spans without replacing the current authenticated worker parent. Ignore malformed contexts; no exception contents.
+- `api/agent_platform/native_workflows.py`: Persist trusted traceparent after durable workflow admission and before dispatch; read it best-effort after worker authentication and link every subsequent wake. No changes to plan hashing, workflow identity, scheduling, retries or authority. Older goals and database failures may lack links; cron/event triggered goals link their admission context when available, not necessarily the original cron/event registration.
+- `api/agent_platform/first_party_chat.py`, `api/agent_platform/migrations/20261126_native_workflows.sql`: Prepare optional nullable scheduling trace context.
+- `apps/sandbox_runner/trace_export.mjs`: Add optional OTLP/HTTP JSON child-span export with a 256-span queue, maximum 32-span batch, HTTPS-only configured endpoint, no redirects, five-second deadline and explicit partial-success counters. Fixed operation/outcome attributes only; no arguments, paths, scope or secrets in spans. Best-effort in-memory queue; no claim of lossless export.
+- `apps/sandbox_runner/server.mjs`: Enqueue only authenticated nonce-bound trace metadata, using the existing runner span ID and monotonic duration; expose exporter configuration readiness separately from service readiness. A runner operation span covers the request/backend boundary, not every internal syscall.
+- `apps/sandbox_runner/scope.test.mjs`: Test ancestry, sample flags, redaction, queue bounds, rejected spans and insecure endpoint refusal offline.
+- `api/tests/test_admin_evidence.py`: Verify with in-memory OpenTelemetry exporter that delayed wake keeps worker parent and links original schedule, and ignores malformed links.
+- `docs/codebase/FILE_INDEX.md`: Index runner exporter.
+
+Fresh CI and production readback required. Runner must receive existing Langfuse environment configuration before export; this commit does not provision credentials or establish backend acceptance. Real delayed wake ancestry and cross-service export remain unverified until deployment; spans are best effort. No production deployment.
+
+## 2026-12-10 — Independent durable execution journal
+
+- `api/agent_platform/execution_journal.py`: Add optional bounded append-only application PostgreSQL journal. Persist a scope-start attempt before admitted execution, periodically flush reviewed callback start/finish observations and writer checkpoints, append a terminal scope observation on orderly exit. Fixed ordinals and idempotent conflict handling permit retry of telemetry writes without replay of execution. Per-attempt caps: 256 observed callbacks and 512 checkpoints. Writes fail open with a 1.5-second deadline. No prompt, tool arguments, raw callback identifiers, provider payload or credentials.
+- `api/agent_platform/run_telemetry.py`: Expose a lock-protected minimal callback projection to the journal writer; no new callback authority or raw inputs.
+- `api/agent_platform/first_party_chat.py`: Prepare optional journal schema and bind a per-admitted-request writer to existing callback collection, close after response persistence or interruption. Existing authoritative request state remains unchanged.
+- `api/agent_platform/native_workflows.py`: Begin a separate phase attempt journal after the durable inflight claim, before capability setup/agent dispatch; record committed phase or stopped/unconfirmed scope. Do not start a new journal for checkpoint recovery or retry the phase. Existing workflow authority and fences remain unchanged.
+- `api/agent_platform/migrations/20261125_first_party_request_ledger.sql`: Add optional journal table and request/time indexes to the existing application migration.
+- `api/admin_evidence.py`: Add unique owner-bound request journal timeline, stale attempts with no end marker, 30-day writer checkpoint gaps and reported callback omissions. A stale writer is not proof of a dead worker; a callback start is not proof of actual external dispatch. Do not sum overlapping receipt and journal observations.
+- `api/tests/test_admin_evidence.py`: Simulate lost write acknowledgment and retry of fixed ordinals, verify redaction, and use disposable PostgreSQL to model abrupt in-memory loss without terminal write. No actual production process termination or external tool execution.
+- `docs/codebase/FILE_INDEX.md`: Index the new journal module.
+
+Fresh CI and production qualification required. New optional table stores bounded observations per attempt, not a lossless dispatch ledger. A database outage or hard crash can lose the most recent batch or the entire attempt; pre-dispatch persistence of every external tool is not implemented. No fleet-wide retention job or automatic replay. Explicit retention and storage policy must be qualified before sustained production use.
+
+## 2026-12-10 — Cross-boundary trace correlation, client experience and telemetry readback
+
+- `api/observability.py`: Add exception-content-free operation spans and W3C traceparent propagation. Count sampled ended spans, attempted exports and accepted/failed export results per process. Queue backlog and drops cannot be distinguished solely by subtracting counters; restarts reset process counters.
+- `api/agent_platform/inference_telemetry.py`: Include current traceparent in existing trusted gateway origin headers. No baggage or new authorization.
+- `api/agent_platform/native_workflows.py`: Trace the authenticated worker wake HTTP boundary and the corresponding API phase execution. No scheduling or phase replay changes.
+- `api/agent_platform/worker.py`: Initialize optional existing Langfuse exporter with worker-specific service identity and shut it down when worker exits.
+- `api/agent_platform/computer.py`: Attach traceparent and separately nonce-bound HMAC to the existing signed runner request, instrumenting the caller's transport span without changing canonical body signing.
+- `apps/sandbox_runner/server.mjs`: Verify optional trace metadata after request authentication and record bounded structured remote trace linkage, response-finish/connection-close outcome and duration. This is runner log evidence, not an independently exported OTLP runner child span.
+- `api/agent_platform/run_telemetry.py`: Retain stable owner-scoped pseudonymous MCP connection keys for selected accounts only, optional semantic score counts/mean and memory-tool message exposure at model callback input. No raw aliases, memory content or causal attribution.
+- `api/agent_platform/mcp_managed_catalog.py`: Derive private stable per-connection references from trusted selected random aliases and owner scope, then bind describe/invoke outcomes to that reference.
+- `api/agent_platform/memory.py`: Instrument optional Mem0 retrieval count, duration and finite backend-provided score summary when a collector is supplied. Native production exact-match retrieval remains unchanged; semantic search is not enabled by this work. Context presence does not prove the model used or benefited from memory.
+- `api/agent_platform/first_party_chat.py`: Add root execution span, optional voice playback schema preparation, authenticated CSRF-protected fixed-category daily client count endpoint with a per-owner/day/surface/event cap of 1,000. No raw URLs, stack traces, error text, device fingerprints, or new execution authority.
+- `api/agent_platform/migrations/20261125_first_party_request_ledger.sql`: Add one bounded daily aggregate table to the existing application database.
+- `api/agent_platform/openrouter_voice.py`: Add owner/session/event/segment-bound idempotent playback receipt for a previously attempted speech segment. No paid speech replay or audio storage.
+- `api/agent_platform/migrations/20261126_openrouter_voice.sql`: Add optional nullable playback-ended metadata.
+- `web/frontend/src/openrouter-voice.js`: Send best-effort playback completion only when the audio node ends and its speech version has not been interrupted.
+- `web/frontend/src/workspace-controller.js`: Send rate-limited fixed-category navigation, request uncertainty, response application and browser error observations while authenticated. No arbitrary payloads.
+- `android/app/src/main/java/xyz/dragonzpyder/android/ApiRoutePolicy.java`: Allow fixed native client telemetry and UUID delivery receipt paths; preserve realm isolation.
+- `android/app/src/main/java/xyz/dragonzpyder/android/DragonApi.java`: Add best-effort client observations, current account-binding guard and short telemetry-specific HTTP timeouts.
+- `android/app/src/main/java/xyz/dragonzpyder/android/MainActivity.java`: Send native navigation, request uncertainty and applied-response receipts, without submitting another agent call.
+- `api/admin_evidence.py`: Aggregate 30-day retained MCP describe/invoke observations by pseudonymous connection and operation (including uncertain requests and terminal phase receipts). Add bounded daily client counts, voice playback receipt coverage, semantic score/context exposure and local exporter counters; independently sample up to five ledger trace IDs and read back Langfuse observations using a fixed host allowlist. Found means at least one matching observation, not complete span delivery; not found after the 15-minute grace period is a diagnostic signal, not proof of exporter loss. No secret or trace payload returned in aggregate projections.
+- `api/tests/test_admin_evidence.py`: Exercise memory context exposure, optional semantic score summary and independent collector readback result classification with synthetic responses.
+- `api/tests/test_mcp_connections.py`: Assert stable distinct selected-connection pseudonyms and absence of account aliases in telemetry.
+- `api/tests/test_openrouter_voice.py`: Assert idempotent first playback-ended timestamp in the disposable PostgreSQL voice replay test.
+
+No deployment or external credentials provisioned. The existing worker registration and runner protocol remain authoritative. Full runner OTLP export, cross-wake ancestry across delayed dispatch, semantic production activation and causal memory attribution, non-Android native client coverage and fleet-wide per-span export reconciliation remain outside this increment. Client counts are self-reported, not a visitor census; no retention cleanup is enabled for the new aggregate table. Fresh CI and live acceptance required.
+
+## 2026-12-10 — Subsystem boundary telemetry, voice correlation and browser experience
+
+- `api/agent_platform/run_telemetry.py`: Bounded fixed-code subsystem observations (128 maximum, omission count), durations and result counts; ancestry completeness also checks missing parent chains. No raw arguments, content, connector aliases, exception text or arbitrary labels.
+- `api/agent_platform/adaptive_routing.py`: Observe existing adaptive escalation and provider fallback attempts, returned or unconfirmed fallback results; no change to retry or execution authority.
+- `api/agent_platform/harness.py`: Observe existing bounded same-model provider retry and pass the same collector; no extra invocation.
+- `api/agent_platform/memory.py`: Observe native authorized exact-match memory retrieval elapsed time, result count, denial, failure or cancellation. This is not semantic relevance or proof of context use.
+- `api/agent_platform/mcp_managed_catalog.py`: Observe managed catalog construction, describe and invoke elapsed time including quota/concurrency/authority checks, denial and failures. Catalog counts denote bound tools, not successful remote invocation; connector aliases are not serialized.
+- `api/agent_platform/computer_run.py`: Measure warm claims, admission including capacity wait, allocation, authorized operations and cleanup. Retention and unconfirmed cleanup remain distinct from confirmed destruction. Never capture commands, file contents or sandbox identifiers in these observations.
+- `api/agent_platform/first_party_chat.py`: Initialize request collector before capability setup; bind memory, managed MCP, computer and adaptive recovery observations. Extend completed-request authenticated delivery acknowledgment with optional strict bounded browser-reported elapsed timing and visibility, keeping the original no-metrics request and first receipt semantics.
+- `api/agent_platform/native_workflows.py`: Bind the existing phase collector to routed model recovery, managed connector calls and admitted computer operations.
+- `api/agent_platform/runtime.py`: Construct the per-run collector before routing; pass it through model selection and harness construction. Internal reports and existing logs retain bounded observations.
+- `api/provider_gateway.py`: Accept a server-only voice-origin tuple for authorized voice calls, derive the existing owner-scoped correlation and attach it to metered provider records and spans; never trust client headers for this correlation.
+- `api/agent_platform/openrouter_voice.py`: Bind transcription and speech generation to the canonical authenticated voice-event request ID. No replay or additional paid invocation.
+- `api/agent_platform/migrations/20261125_first_party_request_ledger.sql`: Add nullable client_delivery_metrics metadata column; optional startup DDL, never part of request authority or billing.
+- `web/frontend/src/workspace-controller.js`: Observe first nonempty streamed delta and completed response application using a monotonic browser clock, plus visibility at application. Send only bounded metadata with existing receipt. Not provider TTFT, audio playback, or proof a human saw the content.
+- `api/admin_evidence.py`: Independently sample up to 100 recent completed requests, derive private owner-scoped origin keys in memory and compare against usage-ledger presence and chat-meter presence, with aggregate-only results and separate app/operation correlation coverage. A callback without a meter is an attention signal, not a financial discrepancy; rejected dispatches and non-gateway paths may explain it.
+- `api/admin_evidence.py`: Project allowlisted boundary events in normal and failure receipts, browser timing coverage and percentiles, completed-request receipt field coverage and voice-origin coverage. Missing observations remain unknown; bounded results and local collector flags are not proof of complete distributed tracing.
+- `api/tests/test_progress_guard.py`: Update offline runtime doubles for the new optional collector argument, fixing the prior two API CI regressions without relaxing checkpoint recovery assertions.
+- `api/tests/test_native_harness_extensions.py`: Verify observed fallback decisions and admission/allocation/operation/cleanup sequence in existing no-network tests.
+- `api/tests/test_mcp_connections.py`: Verify managed MCP boundary outcomes, denial and absence of account aliases and query data.
+- `api/tests/test_memory_database_reuse.py`: Verify denial before memory retrieval and its safe diagnostic event.
+- `api/tests/test_openrouter_voice.py`: Verify the canonical owner/request binding for both speech and transcription calls.
+- `api/tests/test_first_party_request_ledger.py`: Verify owner-scoped receipt compatibility, strict elapsed ordering and bounded metadata storage.
+- `api/tests/test_admin_evidence.py`: Exercise boundary projection/redaction/omission caps, receipt integrity, voice-origin coverage and browser timing with disposable PostgreSQL fixtures.
+
+Prior tracing revision failed the documentation path-record gate and two offline runtime doubles; both addressed here. Fresh CI required. No production deployment. Remaining gaps include remote runner and worker span propagation, per-connection longitudinal aggregates, semantic memory ranking/context-use evidence, non-OpenRouter voice and playback, mobile and frontend navigation/error instrumentation, and independent event/export reconciliation. Field presence alone is not proof of complete instrumentation.
+
+## 2026-12-10 — Correlated callback ancestry and capability-selection evidence
+
+- `api/agent_platform/run_telemetry.py`: Retain bounded in-memory callback parent links (maximum 2,048) and project local observation sequence, nearest observed parent/delegation sequence and ancestry availability. Add model callback schema/proposed-call counts when supplied, fixed initial routing tier/reason and up to 128 selector decisions with omission count. Never serialize raw callback IDs, messages, aliases, prompts, tool schemas, arguments, outputs or arbitrary provider metadata. Memory search and fixed discovery tool families receive explicit safe labels.
+- `api/agent_platform/harness.py`: Observe catalog, accepted/rejected selection, capacity overflow/reset and schema exposure through the existing optional selector. No change to tool authorization, selection or invocation semantics. Counts describe selector inputs/outputs before subsequent guards, not wire-level provider acceptance.
+- `api/agent_platform/first_party_chat.py`, `api/agent_platform/native_workflows.py`, `api/agent_platform/runtime.py`: Pass the existing per-execution collector into the harness and record initial routing policy evidence for actual agent executions. Internal runtime continues its existing evidence logging; workflow recovery does not create a new model execution.
+- `api/admin_evidence.py`: Project whitelisted routing decisions, ancestry indices, exposure/proposal counts and bounded selection events in existing completed and failure receipt sources. Unknown or absent fields stay null. Relationships are scoped to one callback collector, not end-to-end distributed span IDs; overlapping callback/stream records are not additive.
+- `api/tests/test_harness_v2.py`: Assert selection and exposure observation without altering gateway ceilings or revealing candidate aliases.
+- `api/tests/test_admin_evidence.py`: Assert callback ancestry, absent-parent handling, redacted schema/proposal counts, selection retention bounds and PostgreSQL receipt projections.
+
+No production deployment or storage migration. Full cross-service span propagation, routing fallback events, memory retrieval result metrics, per-connector outcomes and independent telemetry delivery verification remain incomplete. Fresh CI required.
+
+## 2026-12-10 — Live activity, browser receipts, invoice comparison and automated operations probes
+
+- `api/admin_evidence.py`: Add bounded 24-hour latest-state activity across request, workflow, inference and browser receipts with per-source errors and truncation. Expand incident candidates with workflow attention, evaluate fixed operational warning thresholds with unknown and insufficient-sample states, expose admission-to-ack measurements, and compare exact-period inference ledger costs against up to six explicitly scope-confirmed operator-supplied finalized USD invoice totals. No billing API access or invoice verification is implied. No new telemetry database.
+- `api/agent_platform/first_party_chat.py`: Add owner- and CSRF-bound POST delivery receipt for a completed request, idempotently preserving its first acknowledgment time and authoritative update timestamp. Prepare the nullable metadata column best-effort. This does not change replay or execution authority.
+- `api/agent_platform/migrations/20261125_first_party_request_ledger.sql`: Add nullable client_received_at metadata.
+- `web/frontend/src/workspace-controller.js`: Send best-effort delivery acknowledgment after applying a matching persisted native response, without blocking the UI or retrying execution.
+- `api/main.py`, `web/main.py`, `api/api_reference.py`: Extend the fixed authenticated evidence view allowlists/reference for live activity, delivery, alerts and invoices.
+- `web/frontend/src/admin.jsx`: Add the new evidence views and non-overlapping 15-second polling for live and alert views; show partial sources.
+- `.github/workflows/operations-health-probes.yml`: Schedule fixed HTTPS readiness and access-boundary probes twice hourly, optional private evidence and dedicated operator test-account authentication checks, and one explicitly enabled manual paid chat/readback/receipt test. Deduplicate GitHub issues on probe failure; do not automatically close an issue. Requires default-branch deployment and repository issue permissions; optional secret values DZ_OPS_ADMIN_READ_TOKEN, DZ_OPS_TEST_EMAIL, DZ_OPS_TEST_PASSWORD and variable DZ_OPS_PAID_CANARY. No secrets are logged or supplied in source. Missing optional checks are not reported as passes.
+- `api/tests/test_admin_evidence.py`: Test alert states, invoice input validation, and real isolated PostgreSQL activity, delivery and incident queries.
+- `api/tests/test_first_party_request_ledger.py`: Verify receipt owner scope, completion fence, CSRF flag and idempotent update contract.
+- `docs/codebase/FILE_INDEX.md`: Index the scheduled probe workflow.
+
+Invoice configuration is `DRAGONZPYDER_ADMIN_INVOICE_TOTALS_JSON`: a list of up to six objects containing provider, period_start, period_end (exclusive UTC date), amount_usd (decimal string), scope_confirmed (true). Only finalized non-overlapping periods; ledger account scope must be established independently. No supplied totals means unavailable. No actual infrastructure or provider invoice is fetched. Browser acknowledgments exclude uninstrumented clients and do not prove human reading. Polling is not a lossless event stream. Automated probes and issue delivery are not yet deployed or production-tested.
+
+## 2026-12-10 — Evidence module repair and historical capability verification
+
+- `api/admin_evidence.py`: Repair a corrupted namespace-family SQL expression and remove a duplicated module tail; retain the existing workflow, resource, cost and Hatchet projections. Add historical two-wake native canary receipt-contract checks, persistent graph state/receipt summaries and scheduled MCP goal/receipt summaries using bounded read-only queries. No goal payloads, raw tool names, account identifiers or result data are returned. These historical records do not constitute live canary tests or general capability success rates.
+- `api/main.py`: Add capability evidence to the fixed administrator-only view allowlist.
+- `api/api_reference.py`: Document the capability evidence view parameter.
+- `web/main.py`: Permit the same fixed read-only view behind native administrator authorization.
+- `web/frontend/src/admin.jsx`: Add the capability evidence selector and clickable valid request UUIDs in evidence tables, linking to the existing owner-correlated request inspector. No new execution or mutation controls.
+- `api/tests/test_admin_evidence.py`: Add isolated PostgreSQL coverage for two-wake receipt completeness versus a completed state, graph and scheduled MCP aggregates and private-value exclusion.
+
+The prior malformed revision failed Python compilation. The repaired module has been read back as a single definition; fresh API and PostgreSQL CI must pass before merge. No production deployment or synthetic job dispatch. Live capability verification, end-to-end delivery instrumentation and actual invoice reconciliation remain incomplete.
+
+## 2026-12-09 — Terminal workflow diagnostics, scheduler-native health and resource accounting
+
+- `api/agent_platform/native_workflows.py`: After the existing committed terminal state, best-effort retain one private bounded terminal phase diagnostic using the exact goal, owner, cursor and terminal state; no rewrite of failure explanations or timestamp, no replay, no authority change. Recovered checkpoints do not imply original callback completeness.
+- `api/agent_platform/first_party_chat.py`: Prepare the optional nullable workflow diagnostic column in the existing best-effort schema compatibility path.
+- `api/agent_platform/migrations/20261126_native_workflows.sql`: Idempotent nullable diagnostic column, separate from the execution fence and authoritative phase receipts.
+- `api/admin_hatchet.py`: Read the configured tenant's worker status, last heartbeat/listener, reviewed default/durable slot capacity, queue counts and previous 24-hour task status metrics via SDK v1 generated GET APIs. Bounded worker page, explicit transport timeout, single in-flight read per source and 15-second process cache with source observation times. No dispatch or mutation, no tenant-selected URL, no task payloads, labels or credential exposure. Missing values remain unknown. Verified against Hatchet v0.107.2 source; actual production SDK/server compatibility and read credentials remain to be tested.
+- `api/admin_evidence.py`: Add independently queried terminal workflow callback receipts and coverage, artifact declared content bytes and feature usage, computer allocation state and reviewed backend class, media/voice state and turn counts, separate provider-reported 30-day costs and all-retained reservation/job ledgers. Never sum overlapping ledgers or imply invoice reconciliation. Add scheduler-native health view.
+- `api/main.py`: Extend fixed administrator GET allowlist for scheduler, resources and costs.
+- `web/main.py`: Extend the matching private web proxy allowlist.
+- `web/frontend/src/admin.jsx`: Add scheduler, resources and costs views, show individual observation timestamps when supplied.
+- `api/api_reference.py`: Include new fixed evidence view names.
+- `api/tests/test_admin_evidence.py`: Test terminal workflow diagnostic redaction, owner scope, cursor/state fence, missing/failed diagnostic writes, worker/queue/task projection and concurrent read coalescing; test resource and cost SQL against disposable PostgreSQL.
+- `.github/workflows/dragonzpyder-api.yml`: Explicitly compile scheduler evidence module with existing API contracts.
+
+Previous head e3fffa85056d085ec96f69e062f4a3e31e15dd68 passed all four CI workflows. Fresh CI, deployed readback and access verification remain pending. No production deployment, added service, background scheduler, or new execution permission. Worker status is not a capability canary; provider costs are not invoices and stored resource state is not confirmed live inventory.
+
+## 2026-12-09 — Operator-only uncertain-request diagnostic receipts
+
+- `api/agent_platform/first_party_chat.py`: Bind a private per-admitted-request failure context to the existing callback collector. After the original uncertainty marker, best-effort persist a fixed category and execution/persistence stage with the bounded callback snapshot, only for the exact owner/request still uncertain and only once. The optional column is prepared independently of progress replay. Original exceptions, authority, cancellation and duplicate-execution fences are preserved; no raw error text, user content or public response changes. Diagnostic writes have a two-second deadline and do not modify the authoritative ledger timestamp.
+- `api/agent_platform/migrations/20261125_first_party_request_ledger.sql`: Add the nullable, idempotent diagnostic metadata column; no change to request state, response check or retry identity.
+- `api/admin_evidence.py`: Independently project whitelisted failure categories and callback receipt/event fields under unique request correlation, plus 30-day failure category groups and coverage in incident candidates. Missing optional schema, hard process loss and failed writes remain unobserved, not successes. No raw diagnostic JSON is returned.
+- `api/tests/test_first_party_request_ledger.py`: Verify that interrupted requests retain a private bounded receipt, preserve the uncertain no-replay fence and original exception, and do not expose diagnostics in user status. Simulate diagnostic write failure.
+- `api/tests/test_admin_evidence.py`: Exercise failure categories, receipt/event projection and coverage on isolated temporary PostgreSQL tables.
+
+The previous operational evidence revision passed API, Web, general and documentation CI. This increment requires fresh CI and production migration/readback validation. Failed workflow phase receipts and process-loss diagnostics remain gaps. No production changes have been made.
+
+## 2026-12-09 — Callback receipts, workflow operations and product evidence
+
+- `api/agent_platform/run_telemetry.py`: Retain up to 256 privacy-minimal per-call observations in the existing callback receipt; record relative start, elapsed duration, outcome and reviewed tool family. Count observations omitted by the active and retained caps. No raw arguments, tool names derived from accounts, output, exception text or extra persistence.
+- `api/agent_platform/workflow_chains.py`: Optionally forward the same existing callback collector to deterministic chain tool invocation; preserve validation, dispatch, timeouts and authority.
+- `api/agent_platform/native_workflows.py`: Attach existing phase collector to deterministic tool chains; completed phase receipts remain the authoritative storage location for callback metadata, not evidence of every failed or interrupted call.
+- `api/admin_evidence.py`: Reconstruct a single bounded projection module, owner-bind inference correlation, expose whitelisted callback receipt scalars and separate overlapping streaming observations. Add workflow/cron/outbox operations, calendar-day request-owner engagement and first-observed exact-day return cohorts, and incident candidates. Use bounded read-only timeouts; no raw reports or payloads. Older receipts may lack fields. Stale timestamps are not worker heartbeats; outbox sent markers are not proof of downstream delivery. Cohorts may include operator tests and imported accounts.
+- `api/main.py`: Allow the new evidence views only under the existing independent administrator bearer.
+- `api/api_reference.py`: Document allowed evidence view values.
+- `web/main.py`: Allow the same fixed views in the authorized metadata proxy.
+- `web/frontend/src/admin.jsx`: Expose the new workflow, product and incident candidate tables and provenance notes in the operations evidence console.
+- `api/tests/test_admin_evidence.py`: Test callback bounds, redaction, workflow and owner-correlated receipt projections, cron/outbox state and exact-day retention using isolated temporary PostgreSQL tables, with no external provider invocation.
+
+Previous reconstructed revision passed API, Web and general CI; new revision requires fresh CI and live acceptance. No deployment, external authorization change, additional telemetry database or new storage migration. Complete lifecycle tracing, failed-run receipt coverage, worker health and actual invoice reconciliation remain pending.
+
+## 2026-12-09 — Read-only operational evidence and observed tool analytics
+
+- `api/admin_evidence.py`: Add fixed bounded catalog queries, recent request metadata, owner/conversation-constrained workflow correlation, inference observations and completeness counts, grouped inference failures and sanitized root-stream tool event projections. Latest 1,000 requests within 30 days for tool aggregate; persisted snapshots capped at 512 events by the existing recorder. Missing sources are unavailable; returned tools are not verified successful external effects. No new telemetry storage or customer content disclosure.
+- `api/main.py`: Add independent admin-bearer GET endpoint with fixed view allowlist and validated request UUID; no-store responses.
+- `api/api_reference.py`: Document the evidence endpoint and permitted parameters.
+- `web/main.py`: Add native administrator-only read proxy with actor-hash audit log and fixed upstream path; never forward browser credentials.
+- `web/frontend/src/admin.jsx`: Add operational evidence section for database catalog, recent requests, request-specific tool/workflow/inference records and inference/tool aggregate views, with bounded-source coverage notes.
+- `api/tests/test_admin_evidence.py`: Add focused read-only, parameter, redaction, bounds and availability tests. These are not a live database acceptance test.
+- `.github/workflows/dragonzpyder-api.yml`: Explicitly compile the new module and run its tests in the API contract job.
+
+CI and live acceptance pending for this increment. No deployment, migration or changes to tool execution authority. Tool snapshots omit unobserved calls, older evicted events and may exclude non-streaming/subagent/workflow paths. No claim of complete trace coverage.
 
 ## 2026-12-06 — Live administrator-scoped API reference
 

@@ -1,0 +1,813 @@
+"""Tests for bounded, read-only evidence views."""
+import asyncio
+import sys
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from uuid import uuid4
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from admin_evidence import _read, _safe, REQUEST, WORKFLOWS
+
+
+def test_serialization_and_truncation():
+    ident = uuid4()
+    now = datetime.now(timezone.utc)
+    report = _safe([{"id": ident, "when": now, "missing": None}, {"id": uuid4()}], 1)
+    assert report == {"state": "available", "rows": [
+        {"id": str(ident), "when": now.isoformat(), "missing": None}], "truncated": True}
+
+
+def test_missing_source_is_not_zero():
+    @asynccontextmanager
+    async def broken():
+        raise RuntimeError("private connection details")
+        yield
+    result = asyncio.run(_read(broken, REQUEST, uuid4()))
+    assert result == {"state": "unavailable", "rows": [], "truncated": False}
+
+
+def test_reads_are_read_only_and_parameterized():
+    ident = uuid4()
+    class Connection:
+        @asynccontextmanager
+        async def transaction(self, *, readonly):
+            assert readonly is True
+            yield
+        async def fetch(self, sql, *args):
+            assert sql == REQUEST
+            assert args == (ident,)
+            return []
+    @asynccontextmanager
+    async def connect():
+        yield Connection()
+    assert asyncio.run(_read(connect, REQUEST, ident)) == {
+        "state": "available", "rows": [], "truncated": False}
+
+
+def test_sensitive_payloads_not_selected():
+    assert "response," not in REQUEST
+    assert "owner_id," not in REQUEST
+    assert "failure_report IS NOT NULL" in WORKFLOWS
+    assert "r.owner_id=w.owner_id" in WORKFLOWS
+
+
+def test_tool_projection_is_bounded_and_excludes_raw_event_payload():
+    from admin_evidence import TOOL_EVENTS, TOOL_SUMMARY, TOOL_COVERAGE
+    assert "WHERE r.request_id=$1" in TOOL_EVENTS
+    assert "LIMIT 513" in TOOL_EVENTS
+    assert "LIMIT 1000" in TOOL_SUMMARY and "LIMIT 1000" in TOOL_COVERAGE
+    assert "owner_id, request_id, call_id, tool" in TOOL_SUMMARY
+    assert "returned AND NOT failed" in TOOL_SUMMARY
+    assert "outcome_unconfirmed" in TOOL_SUMMARY
+    assert "SELECT e.event" not in TOOL_EVENTS
+    assert "at_snapshot_limit" in TOOL_COVERAGE
+
+
+def test_admin_evidence_requires_admin_token_and_valid_filters(monkeypatch):
+    from fastapi.testclient import TestClient
+    import main
+    import admin_evidence
+    admin, runtime = "A"*48, "R"*48
+    monkeypatch.setenv("DRAGONZPYDER_ADMIN_TOKEN", admin)
+    monkeypatch.setenv("DRAGONZPYDER_RUNTIME_TOKEN", runtime)
+    async def fake(ledger, view, request_id):
+        return {"view": view, "request_id": str(request_id)}
+    monkeypatch.setattr(admin_evidence, "evidence", fake)
+    route = "/internal/admin/evidence"
+    with TestClient(main.app) as client:
+        assert client.get(route).status_code == 401
+        assert client.get(route, headers={"authorization": "Bearer "+runtime}).status_code == 401
+        headers = {"authorization": "Bearer "+admin}
+        assert client.post(route, headers=headers).status_code == 405
+        assert client.get(route+"?view=invalid", headers=headers).status_code == 400
+        assert client.get(route+"?view=request&request_id=invalid", headers=headers).status_code == 400
+        response = client.get(route+"?view=tools", headers=headers)
+        assert response.status_code == 200
+        assert response.json()["view"] == "tools"
+        assert response.headers["cache-control"] == "no-store"
+
+
+def test_real_postgres_tool_projection():
+    import json
+    import os
+    import asyncpg
+    import pytest
+    from admin_evidence import TOOL_EVENTS, TOOL_SUMMARY, TOOL_COVERAGE
+    dsn = os.getenv("DRAGONZPYDER_BUDGET_TEST_DSN")
+    if not dsn:
+        pytest.skip("Requires disposable CI PostgreSQL")
+    async def scenario():
+        db = await asyncpg.connect(dsn)
+        request_id = uuid4()
+        try:
+            # Temporary table shadows public table on this isolated connection;
+            # no mutation of any existing persistent schema or records.
+            await db.execute("""CREATE TEMP TABLE dz_first_party_chat_requests
+                (owner_id text, request_id uuid, created_at timestamptz DEFAULT now(),
+                 progress_events jsonb)""")
+            events = [
+                {"type":"tool_status","sequence":1,"id":"a","name":"search","status":"dispatched"},
+                {"type":"tool_status","sequence":2,"id":"a","name":"search","status":"returned","elapsed_ms":50,"private":"do not expose"},
+                {"type":"tool_status","sequence":3,"id":"b","name":"search","status":"failed","elapsed_ms":100},
+                {"type":"tool_status","sequence":4,"id":"c","name":"search","status":"dispatched"},
+                {"type":"plan_status","sequence":5,"items":[{"title":"private"}]},
+            ]
+            await db.execute("INSERT INTO dz_first_party_chat_requests(owner_id,request_id,progress_events) VALUES ($1,$2,$3::jsonb)",
+                             "test",request_id,json.dumps(events))
+            observed=await db.fetch(TOOL_EVENTS,request_id)
+            assert len(observed)==4
+            assert "private" not in str(observed)
+            summary=await db.fetchrow(TOOL_SUMMARY)
+            assert summary["observed_calls"]==3 and summary["dispatch_observed"]==2
+            assert summary["returned"]==1 and summary["reported_failed"]==1
+            assert summary["outcome_unconfirmed"]==1 and summary["timed_calls"]==2
+            coverage=await db.fetchrow(TOOL_COVERAGE)
+            assert coverage["sampled_requests"]==1 and coverage["with_tool_events"]==1
+            await db.execute("INSERT INTO dz_first_party_chat_requests(owner_id,request_id,progress_events) VALUES ($1,$2,'[]')",
+                             "other",request_id)
+            assert not await db.fetch(TOOL_EVENTS,request_id)
+        finally:
+            await db.close()
+    asyncio.run(scenario())
+
+
+def test_callback_per_call_timing_is_bounded_and_private():
+    from agent_platform.run_telemetry import RunTelemetry
+    from langchain_core.messages import ToolMessage
+    ticks=iter(range(0,10000000000,1000000))
+    t=RunTelemetry(clock=lambda:next(ticks))
+    for i in range(257):
+        t.on_tool_start({"name":"mcp_read_private_account"},"secret arguments",run_id=str(i))
+        t.on_tool_end(ToolMessage(name="mcp_read_private_account",tool_call_id=str(i),
+                                 content="private payload"),run_id=str(i))
+    r=t.snapshot(status="completed")
+    assert r["tool_started"]==257 and len(r["call_observations"])==256
+    assert r["call_observations_omitted"]==1
+    assert r["call_observations"][0]["family"]=="mcp_capability"
+    assert r["call_observations"][0]["duration_ms"]==1
+    assert "private" not in str(r) and "secret" not in str(r)
+    t.on_tool_start({"name":"web_search"},"",run_id="pending")
+    assert t.snapshot(status="incomplete")["unfinished_callbacks"]==1
+
+
+def test_real_postgres_operational_projections():
+    import json
+    import os
+    import asyncpg
+    import pytest
+    from admin_evidence import (CALLBACK_RECEIPTS, CALLBACK_EVENTS, WORKFLOW_INVENTORY,
+        WORKFLOW_RECENT, CRON_INVENTORY, CRON_RECENT, EVENT_OUTBOX, PRODUCT_ACTIVITY,
+        PRODUCT_DAILY, PRODUCT_RETENTION, REQUEST_ATTENTION, WORKFLOWS,
+        FAILED_CHAT, FAILED_CALLBACK_RECEIPTS, FAILED_CALLBACK_EVENTS, FAILURE_COVERAGE, FAILURE_GROUPS,
+        FAILED_WORKFLOW_CALLBACK_RECEIPTS, FAILED_WORKFLOW_CALLBACK_EVENTS, WORKFLOW_FAILURE_COVERAGE,
+        SELECTION_EVENTS, FAILED_SELECTION_EVENTS, FAILED_WORKFLOW_SELECTION_EVENTS,
+        BOUNDARY_EVENTS, FAILED_BOUNDARY_EVENTS, RECEIPT_INTEGRITY)
+    dsn=os.getenv("DRAGONZPYDER_BUDGET_TEST_DSN")
+    if not dsn:
+        pytest.skip("Requires disposable CI PostgreSQL")
+    async def scenario():
+        db=await asyncpg.connect(dsn)
+        rid,cid,gid,cronid=uuid4(),uuid4(),uuid4(),uuid4()
+        try:
+            await db.execute("""CREATE TEMP TABLE dz_first_party_chat_requests
+              (owner_id text, request_id uuid, conversation_id uuid, status text, response jsonb,
+               cancel_requested bool DEFAULT false, created_at timestamptz DEFAULT now(),
+               updated_at timestamptz DEFAULT now(), progress_events jsonb DEFAULT '[]',failure_evidence jsonb);
+              CREATE TEMP TABLE dz_native_workflows
+              (goal_id uuid, owner_id text, request_id uuid, conversation_id uuid, state text,
+               next_sequence int DEFAULT 0, cancel_requested bool DEFAULT false,
+               created_at timestamptz DEFAULT now(),updated_at timestamptz DEFAULT now(),
+               scheduled_wake_at timestamptz,capacity_wait_since timestamptz,
+               capacity_retry_at timestamptz,failure_report jsonb,blocked_reason text,failure_evidence jsonb);
+              CREATE TEMP TABLE dz_native_workflow_phases
+              (goal_id uuid,sequence int,report jsonb,created_at timestamptz DEFAULT now());
+              CREATE TEMP TABLE dz_native_crons
+              (id uuid,state text,expires_at timestamptz,claimed_runs int,max_runs int,
+               created_at timestamptz DEFAULT now());
+              CREATE TEMP TABLE dz_native_cron_runs
+              (cron_id uuid,run_id uuid,state text,goal_id uuid,created_at timestamptz DEFAULT now());
+              CREATE TEMP TABLE dz_event_outbox
+              (event_type text,created_at timestamptz DEFAULT now(),sent_at timestamptz,
+               retry_at timestamptz,attempts int);""")
+            telemetry={"status":"completed","elapsed_ms":12.5,"model_started":1,"tool_started":1,
+              "tool_failed":0,"unfinished_callbacks":0,"callback_observation_complete":True,
+              "call_observations_omitted":0,"call_observations":[{"sequence":1,"kind":"tool",
+              "family":"secret_dynamic_account","outcome":"returned","started_offset_ms":1.2,
+              "duration_ms":3.4,"arguments":"private","parent_sequence":1,"delegation_sequence":1,
+              "ancestry_observed":True,"exposed_tool_count":7,"proposed_tool_count":2}],
+              "relationship_tracking_complete":True,"initial_route":{"tier":"reasoning","reason":"complex_or_recovery"},
+              "selection_events":[{"sequence":1,"action":"exposure_selected","offset_ms":1.25,"available":9,
+              "requested":2,"exposed":4,"capacity":5,"private_alias":"secret"}], "selection_events_omitted":0,
+              "boundary_events":[{"sequence":1,"stage":"memory_retrieval","outcome":"returned",
+              "duration_ms":12.0,"offset_ms":13.0,"result_count":2,"private":"secret"}],
+              "boundary_events_omitted":0}
+            response=json.dumps({"status":"completed","execution_telemetry":telemetry,"message":"private"})
+            await db.execute("""INSERT INTO dz_first_party_chat_requests
+                (owner_id,request_id,conversation_id,status,response,created_at)
+                VALUES ('owner',$1,$2,'completed',$3::jsonb,now()-interval '9 days')""",rid,cid,response)
+            await db.execute("""INSERT INTO dz_first_party_chat_requests
+                (owner_id,request_id,conversation_id,status,created_at,updated_at)
+                VALUES ('owner',$1,$2,'accepted',now()-interval '8 days',now()-interval '8 days')""",uuid4(),cid)
+            await db.execute("""INSERT INTO dz_first_party_chat_requests
+                (owner_id,request_id,conversation_id,status,created_at)
+                VALUES ('owner',$1,$2,'uncertain',now()-interval '2 days')""",uuid4(),cid)
+            await db.execute("""INSERT INTO dz_native_workflows
+                (goal_id,owner_id,request_id,conversation_id,state,updated_at,failure_report)
+                VALUES ($1,'owner',$2,$3,'inflight',now()-interval '21 minutes','{"private":true}'),
+                       ($4,'other',$2,$3,'active',now(),null)""",gid,rid,cid,uuid4())
+            await db.execute("INSERT INTO dz_native_workflow_phases(goal_id,sequence,report) VALUES ($1,0,$2::jsonb)",gid,response)
+            await db.execute("INSERT INTO dz_native_crons(id,state,expires_at,claimed_runs,max_runs) VALUES ($1,'active',now()+interval '1 day',1,3)",cronid)
+            await db.execute("INSERT INTO dz_native_cron_runs(cron_id,run_id,state,goal_id) VALUES ($1,$2,'claimed',$3)",cronid,uuid4(),gid)
+            await db.execute("INSERT INTO dz_event_outbox(event_type,retry_at,attempts) VALUES ('workflow.failed',now()-interval '1 minute',2)")
+            receipts=await db.fetch(CALLBACK_RECEIPTS,rid)
+            assert len(receipts)==2 and all(r["elapsed_ms"]==12.5 for r in receipts)
+            observations=await db.fetch(CALLBACK_EVENTS,rid)
+            assert len(observations)==2 and all(r["family"]=="other" for r in observations)
+            assert all(r["delegation_sequence"]==1 and r["ancestry_observed"] is True for r in observations)
+            assert all(r["callback_exposed_tool_count"]==7 and r["model_proposed_tool_count"]==2 for r in observations)
+            assert all(r["route_tier"]=="reasoning" and r["selection_events"]==1 for r in receipts)
+            selections=await db.fetch(SELECTION_EVENTS,rid)
+            assert len(selections)==2 and all(r["selector_exposed_count"]==4 for r in selections)
+            assert "secret" not in str(selections)
+            boundaries=await db.fetch(BOUNDARY_EVENTS,rid)
+            assert len(boundaries)==2 and all(r["result_count"]==2 for r in boundaries)
+            assert "secret" not in str(boundaries)
+            assert (await db.fetchrow(RECEIPT_INTEGRITY))["with_boundary_field"]==1
+            assert "private" not in str(observations) and "secret" not in str(observations)
+            assert len(await db.fetch(WORKFLOWS,rid))==1
+            state={r["state"]:r for r in await db.fetch(WORKFLOW_INVENTORY)}
+            assert state["inflight"]["inflight_last_update_over_20m"]==1
+            assert len(await db.fetch(WORKFLOW_RECENT))==2
+            assert (await db.fetchrow(CRON_INVENTORY))["claimed_runs"]==1
+            assert len(await db.fetch(CRON_RECENT))==1
+            assert (await db.fetchrow(EVENT_OUTBOX))["pending_retry_due"]==1
+            activity=await db.fetchrow(PRODUCT_ACTIVITY)
+            assert activity["active_owners_30_calendar_days"]==1 and activity["requests_30_calendar_days"]==3
+            assert len(await db.fetch(PRODUCT_DAILY))==3
+            retention=await db.fetchrow(PRODUCT_RETENTION)
+            assert retention["d1_returned"]==1 and retention["d7_returned"]==1
+            assert retention["d30_eligible"]==0
+            assert len(await db.fetch(REQUEST_ATTENTION))==2
+            failed_id=await db.fetchval("SELECT request_id FROM dz_first_party_chat_requests WHERE status='uncertain'")
+            failure=json.dumps({"category":"timeout","stage":"execution","execution_telemetry":telemetry,
+                                "private":"must not be returned"})
+            await db.execute("UPDATE dz_first_party_chat_requests SET failure_evidence=$2::jsonb WHERE request_id=$1",failed_id,failure)
+            diagnostic=await db.fetchrow(FAILED_CHAT,failed_id)
+            assert diagnostic["failure_category"]=="timeout" and diagnostic["failure_stage"]=="execution"
+            assert "private" not in str(diagnostic)
+            assert len(await db.fetch(FAILED_CALLBACK_RECEIPTS,failed_id))==1
+            assert len(await db.fetch(FAILED_SELECTION_EVENTS,failed_id))==1
+            assert len(await db.fetch(FAILED_BOUNDARY_EVENTS,failed_id))==1
+            failed_events=await db.fetch(FAILED_CALLBACK_EVENTS,failed_id)
+            assert len(failed_events)==1 and failed_events[0]["family"]=="other"
+            assert "private" not in str(failed_events)
+            assert (await db.fetchrow(FAILURE_COVERAGE))["with_failure_evidence"]==1
+            assert (await db.fetchrow(FAILURE_GROUPS))["category"]=="timeout"
+            await db.execute("UPDATE dz_native_workflows SET state='uncertain',failure_evidence=$2::jsonb WHERE goal_id=$1",gid,
+                json.dumps({"phase":0,"state":"uncertain","recovery":False,"execution_telemetry":telemetry}))
+            assert len(await db.fetch(FAILED_WORKFLOW_CALLBACK_RECEIPTS,rid))==1
+            terminal_events=await db.fetch(FAILED_WORKFLOW_CALLBACK_EVENTS,rid)
+            assert len(terminal_events)==1 and terminal_events[0]["family"]=="other"
+            assert (await db.fetchrow(WORKFLOW_FAILURE_COVERAGE))["with_callbacks"]==1
+            await db.execute("""INSERT INTO dz_first_party_chat_requests
+                (owner_id,request_id,conversation_id,status) VALUES ('other',$1,$2,'accepted')""",rid,cid)
+            assert not await db.fetch(CALLBACK_EVENTS,rid)
+            assert not await db.fetch(FAILED_WORKFLOW_CALLBACK_EVENTS,rid)
+            assert not await db.fetch(WORKFLOWS,rid)
+        finally:
+            await db.close()
+    asyncio.run(scenario())
+
+
+def test_workflow_failure_diagnostic_write_is_bounded_and_private():
+    import json
+    from agent_platform.native_workflows import _save_phase_failure_evidence
+    from agent_platform.run_telemetry import RunTelemetry
+    class DB:
+        def __init__(self):
+            self.calls=[]
+        async def execute(self,sql,*args):
+            self.calls.append((sql,args))
+    async def scenario():
+        db=DB()
+        collector=RunTelemetry()
+        collector.on_tool_start({"name":"mcp_read_secret_account"},"private",run_id="secret")
+        gid=uuid4()
+        await _save_phase_failure_evidence(db,goal_id=gid,owner="owner",sequence=2,
+                                          state="uncertain",collector=collector,recovering=False)
+        sql,args=db.calls[0]
+        assert "next_sequence=$3 AND state=$4" in sql and "failure_evidence IS NULL" in sql
+        assert "updated_at" not in sql and args[:4]==(gid,"owner",2,"uncertain")
+        receipt=json.loads(args[4])
+        assert receipt["phase"]==2 and receipt["execution_telemetry"]["unfinished_callbacks"]==1
+        assert "private" not in args[4] and "secret" not in args[4]
+        await _save_phase_failure_evidence(db,goal_id=gid,owner="owner",sequence=2,
+                                          state="uncertain",collector=collector,recovering=True)
+        assert "execution_telemetry" not in json.loads(db.calls[1][1][4])
+        class Broken:
+            async def execute(self,*args):
+                raise RuntimeError("private database error")
+        await _save_phase_failure_evidence(Broken(),goal_id=gid,owner="owner",sequence=2,
+                                          state="uncertain",collector=collector,recovering=False)
+    asyncio.run(scenario())
+
+
+def test_hatchet_read_projections_exclude_unreviewed_fields():
+    from types import SimpleNamespace as Obj
+    from admin_hatchet import project_workers, project_queues, project_tasks
+    now=datetime.now(timezone.utc)
+    worker=Obj(metadata=Obj(id=str(uuid4())),name="private tenant",
+               status=Obj(value="ACTIVE"),last_heartbeat_at=now,last_listener_established=now,
+               actions=["private action"],registered_workflows=["private workflow"],
+               slot_config={"default":Obj(limit=2,available=1),"private key":Obj(limit=6,available=5)},
+               webhook_url="private secret")
+    workers=project_workers(Obj(rows=[worker],pagination=Obj(next_page=2)))
+    assert workers["truncated"] and workers["rows"][0]["default_slots_available"]==1
+    assert workers["rows"][0]["durable_slot_limit"] is None
+    assert "private" not in str(workers)
+    assert project_workers(Obj(rows=None))["state"]=="unavailable"
+    queues=project_queues(Obj(queues={"private name":4,"other":3}))
+    assert queues["rows"][0]["queued_step_runs_total"]==7
+    assert "private" not in str(queues)
+    assert project_queues(Obj(queues={"private":None}))["rows"][0]["queued_step_runs_total"] is None
+    tasks=project_tasks([Obj(status=Obj(value="RUNNING"),count=2)],now,now)
+    assert next(x for x in tasks["rows"] if x["status"]=="running")["count"]==2
+    assert next(x for x in tasks["rows"] if x["status"]=="failed")["count"] is None
+    assert project_tasks([Obj(status=Obj(value="FAILED"),count=1)]*2,now,now)["state"]=="unavailable"
+
+
+def test_hatchet_monitor_coalesces_concurrent_reads():
+    from admin_hatchet import HatchetMonitor, report
+    calls=[]
+    def read(name):
+        calls.append(name)
+        return report([{"source":name}])
+    async def scenario():
+        monitor=HatchetMonitor(read=read)
+        a,b=await asyncio.gather(monitor.snapshot(),monitor.snapshot())
+        assert a==b and sorted(calls)==["queue","tasks","workers"]
+        assert await monitor.snapshot()==a
+        assert len(calls)==3
+    asyncio.run(scenario())
+
+
+def test_real_postgres_resource_and_cost_projections():
+    import os
+    import asyncpg
+    import pytest
+    from admin_evidence import (ARTIFACT_STORAGE, ARTIFACT_ADOPTION, COMPUTER_RESOURCES,
+        MEDIA_ADOPTION, VOICE_ADOPTION, VOICE_TURNS, BUDGET_RESERVATIONS, JOB_BUDGETS, PROVIDER_COSTS)
+    dsn=os.getenv("DRAGONZPYDER_BUDGET_TEST_DSN")
+    if not dsn:
+        pytest.skip("Requires disposable CI PostgreSQL")
+    async def scenario():
+        db=await asyncpg.connect(dsn)
+        try:
+            await db.execute("""CREATE TEMP TABLE dz_agent_artifacts
+                (direction text,storage_state text,owner_id text,byte_count int,object_key text,
+                 ciphertext bytea,created_at timestamptz DEFAULT now());
+              CREATE TEMP TABLE dz_computer_allocations
+                (state text,runtime_backend text,owner_id text,sandbox_id text,dispatch_started bool,
+                 warm_until timestamptz,held_usd numeric,created_at timestamptz DEFAULT now(),
+                 updated_at timestamptz DEFAULT now());
+              CREATE TEMP TABLE dz_agent_media_attempts
+                (kind text,state text,owner_id text,gateway_request_id text,created_at timestamptz DEFAULT now());
+              CREATE TEMP TABLE dz_native_voice_sessions
+                (transport text,state text,owner_id text,expires_at timestamptz,created_at timestamptz DEFAULT now());
+              CREATE TEMP TABLE dz_openrouter_voice_turns
+                (owner_id text,session_id uuid,created_at timestamptz DEFAULT now());
+              CREATE TEMP TABLE agent_budget_reservations
+                (status text,estimate_usd numeric,actual_usd numeric);
+              CREATE TEMP TABLE agent_job_budgets
+                (ceiling_usd numeric,reserved_usd numeric,settled_usd numeric);
+              CREATE TEMP TABLE model_usage_events
+                (app_id text,provider text,operation text,status text,provider_cost_usd numeric,
+                 occurred_at timestamptz DEFAULT now());""")
+            await db.execute("""INSERT INTO dz_agent_artifacts(direction,storage_state,owner_id,byte_count,object_key)
+                  VALUES ('generated','ready','owner',120,'private-key');
+              INSERT INTO dz_computer_allocations(state,runtime_backend,owner_id,sandbox_id,dispatch_started,held_usd)
+                  VALUES ('active','railway_vm','owner','private-sandbox',true,0.25),
+                         ('active','namespace:0123456789abcdef0123456789abcdef','owner','private-id',true,0.1);
+              INSERT INTO dz_agent_media_attempts(kind,state,owner_id,gateway_request_id)
+                  VALUES ('image','accepted','owner','private-reference');
+              INSERT INTO dz_native_voice_sessions(transport,state,owner_id,expires_at)
+                  VALUES ('openrouter','active','owner',now()+interval '1 hour');
+              INSERT INTO agent_budget_reservations VALUES ('settled',0.2,0.1),('reserved',0.3,NULL);
+              INSERT INTO agent_job_budgets VALUES (1.0,0.3,0.1);
+              INSERT INTO model_usage_events(app_id,provider,operation,status,provider_cost_usd)
+                  VALUES ('personal','openrouter','chat','ok',0.1),
+                         ('personal','openrouter','chat','failed',NULL);""")
+            await db.execute("INSERT INTO dz_openrouter_voice_turns(owner_id,session_id) VALUES ('owner',$1)",uuid4())
+            artifact=await db.fetchrow(ARTIFACT_STORAGE)
+            assert artifact["declared_content_bytes"]==120 and artifact["with_object_reference"]==1
+            assert "private" not in str(artifact)
+            assert (await db.fetchrow(ARTIFACT_ADOPTION))["owners"]==1
+            computers=await db.fetch(COMPUTER_RESOURCES)
+            assert {r["backend"] for r in computers}=={"namespace","railway_vm"}
+            assert "private" not in str(computers)
+            assert (await db.fetchrow(MEDIA_ADOPTION))["with_gateway_reference"]==1
+            assert (await db.fetchrow(VOICE_ADOPTION))["unexpired_session_records"]==1
+            assert (await db.fetchrow(VOICE_TURNS))["turn_records"]==1
+            reservations={r["status"]:r for r in await db.fetch(BUDGET_RESERVATIONS)}
+            assert reservations["reserved"]["recorded_actual_usd"] is None
+            assert float((await db.fetchrow(JOB_BUDGETS))["reserved_usd"])==0.3
+            costs=await db.fetchrow(PROVIDER_COSTS)
+            assert costs["calls"]==2 and costs["calls_with_cost"]==1
+            assert costs["non_ok_reported_cost_usd"] is None
+        finally:
+            await db.close()
+    asyncio.run(scenario())
+
+
+def test_real_postgres_capability_receipts_distinguish_completion_from_evidence():
+    import os
+    import asyncpg
+    import pytest
+    from admin_evidence import (CANARY_RECENT, GRAPH_STATES, GRAPH_RECEIPTS,
+                               MCP_GOAL_STATES, MCP_WAKE_RECEIPTS)
+    dsn=os.getenv("DRAGONZPYDER_BUDGET_TEST_DSN")
+    if not dsn:
+        pytest.skip("Requires disposable CI PostgreSQL")
+    async def scenario():
+        db=await asyncpg.connect(dsn)
+        try:
+            await db.execute("""CREATE TEMP TABLE dz_native_canary_goals
+              (goal_id text,state text,next_sequence int,created_at timestamptz DEFAULT now(),
+               updated_at timestamptz DEFAULT now(),blocked_reason text);
+              CREATE TEMP TABLE dz_native_canary_receipts
+              (goal_id text,sequence int,tool_name text,created_at timestamptz DEFAULT now());
+              CREATE TEMP TABLE dz_execution_graphs
+              (state text,blocked_reason text,created_at timestamptz DEFAULT now(),
+               updated_at timestamptz DEFAULT now());
+              CREATE TEMP TABLE dz_execution_graph_steps
+              (goal_id text,kind text,executed_at timestamptz DEFAULT now());
+              CREATE TEMP TABLE dz_personal_mcp_goals
+              (state text,blocked_reason text,created_at timestamptz DEFAULT now(),
+               updated_at timestamptz DEFAULT now());
+              CREATE TEMP TABLE dz_personal_mcp_receipts
+              (goal_id text,status text,created_at timestamptz DEFAULT now());""")
+            await db.execute("""INSERT INTO dz_native_canary_goals(goal_id,state,next_sequence)
+                 VALUES ('private-goal-a','completed',2),('private-goal-b','completed',2),
+                        ('private-goal-c','active',1);
+              INSERT INTO dz_native_canary_receipts(goal_id,sequence,tool_name)
+                 VALUES ('private-goal-a',0,'check_quadratic_gradient_step'),
+                        ('private-goal-a',1,'check_quadratic_gradient_step'),
+                        ('private-goal-b',0,'check_quadratic_gradient_step'),
+                        ('private-goal-c',0,'check_quadratic_gradient_step');
+              INSERT INTO dz_execution_graphs(state,blocked_reason,updated_at)
+                 VALUES ('inflight','private reason',now()-interval '21 minutes');
+              INSERT INTO dz_execution_graph_steps(goal_id,kind) VALUES ('private-goal-a','tool');
+              INSERT INTO dz_personal_mcp_goals(state,blocked_reason) VALUES ('paused_budget','private reason');
+              INSERT INTO dz_personal_mcp_receipts(goal_id,status) VALUES ('private-goal-a','completed');""")
+            canaries=await db.fetch(CANARY_RECENT)
+            assert len(canaries)==3
+            assert sum(r["two_wake_receipt_contract_met"] is True for r in canaries)==1
+            assert "private" not in str(canaries)
+            graph=await db.fetchrow(GRAPH_STATES)
+            assert graph["inflight_last_update_over_20m"]==1
+            assert "private" not in str(graph)
+            assert (await db.fetchrow(GRAPH_RECEIPTS))["step_records"]==1
+            assert (await db.fetchrow(MCP_GOAL_STATES))["state"]=="paused_budget"
+            assert (await db.fetchrow(MCP_WAKE_RECEIPTS))["receipt_records"]==1
+        finally:
+            await db.close()
+    asyncio.run(scenario())
+
+
+def test_alerts_distinguish_unknown_insufficient_and_warning():
+    from admin_evidence import alert_rules
+    def source(**values):
+        return {"state":"available","rows":[values]}
+    result=alert_rules({"requests":source(stale_accepted=2,recent_uncertain=0),
+        "inference":source(calls=10,non_ok=5)})
+    rules={r["rule"]:r for r in result["rows"]}
+    assert rules["stale_chat"]["status"]=="warning"
+    assert rules["uncertain_chat"]["status"]=="clear"
+    assert rules["old_outbox"]["status"]=="unknown"
+    assert rules["inference_non_ok_percent"]["status"]=="insufficient_sample"
+    result=alert_rules({"inference":source(calls=20,non_ok=2)})
+    assert result["rows"][-1]["status"]=="warning"
+
+
+def test_invoice_input_requires_scope_finalized_period_and_nonoverlap():
+    import json
+    import pytest
+    from admin_evidence import invoice_inputs
+    row={"provider":"openrouter","period_start":"2020-01-01","period_end":"2020-02-01",
+         "amount_usd":"10.50","scope_confirmed":True}
+    assert str(invoice_inputs(json.dumps([row]))[0][3])=="10.50"
+    assert invoice_inputs("") is None
+    for bad in ([dict(row,scope_confirmed=False)],[dict(row,amount_usd=10.5)],
+                [dict(row,period_end="2999-01-01")],[row,row]):
+        with pytest.raises(ValueError):
+            invoice_inputs(json.dumps(bad))
+
+
+def test_real_postgres_delivery_activity_and_alert_projections():
+    import os
+    import asyncpg
+    import pytest
+    from admin_evidence import (DELIVERY_REQUEST, DELIVERY_COVERAGE, ACTIVITY_CHAT,
+        ACTIVITY_WORKFLOW, ACTIVITY_INFERENCE, ACTIVITY_DELIVERY, ALERT_REQUESTS,
+        CLIENT_TIMINGS, CLIENT_TIMING_COVERAGE, VOICE_CORRELATION,
+        ALERT_WORKFLOWS, ALERT_INFERENCE, ALERT_OUTBOX, INCIDENT_WORKFLOWS, INVOICE_USAGE)
+    dsn=os.getenv("DRAGONZPYDER_BUDGET_TEST_DSN")
+    if not dsn:
+        pytest.skip("Requires disposable CI PostgreSQL")
+    async def scenario():
+        db=await asyncpg.connect(dsn)
+        rid=uuid4()
+        try:
+            await db.execute("""CREATE TEMP TABLE dz_first_party_chat_requests
+                (request_id uuid,status text,created_at timestamptz,updated_at timestamptz,
+                 client_received_at timestamptz,client_delivery_metrics jsonb);
+              CREATE TEMP TABLE dz_native_workflows
+                (goal_id uuid,request_id uuid,state text,created_at timestamptz,updated_at timestamptz,
+                 next_sequence int,failure_report jsonb,blocked_reason text);
+              CREATE TEMP TABLE model_usage_events
+                (request_id uuid,origin_request_id uuid,status text,occurred_at timestamptz,
+                 provider text,provider_cost_usd numeric,app_id text,origin_key text,operation text);
+              CREATE TEMP TABLE dz_event_outbox
+                (sent_at timestamptz,created_at timestamptz,attempts int);""")
+            await db.execute("""INSERT INTO dz_first_party_chat_requests(request_id,status,created_at,updated_at,client_received_at) VALUES
+              ($1,'completed',now()-interval '1 minute',now()-interval '30 seconds',now()),
+              ($2,'accepted',now()-interval '25 minutes',now()-interval '25 minutes',NULL)""",rid,uuid4())
+            await db.execute("""INSERT INTO dz_native_workflows VALUES
+              ($1,$2,'inflight',now()-interval '25 minutes',now()-interval '25 minutes',0,NULL,NULL)""",uuid4(),rid)
+            await db.execute("INSERT INTO model_usage_events VALUES ($1,$2,'failed',now(),'openrouter',0.1,'agent-voice','test-key','speech')",uuid4(),rid)
+            await db.execute("INSERT INTO dz_event_outbox VALUES (NULL,now()-interval '30 minutes',20)")
+            ack=await db.fetchrow(DELIVERY_REQUEST,rid)
+            assert 59000<=ack["admission_to_ack_ms"]<=61000
+            assert (await db.fetchrow(DELIVERY_COVERAGE))["client_acknowledgments"]==1
+            await db.execute("""UPDATE dz_first_party_chat_requests SET client_delivery_metrics='{"first_delta_ms":100,"applied_ms":200,"visible_at_apply":true}' WHERE request_id=$1""",rid)
+            assert (await db.fetchrow(CLIENT_TIMINGS,rid))["first_content_ms"]==100
+            assert (await db.fetchrow(CLIENT_TIMING_COVERAGE))["p95_applied_ms"]==200
+            assert (await db.fetchrow(VOICE_CORRELATION))["with_owner_origin_key"]==1
+            assert len(await db.fetch(ACTIVITY_CHAT))==2
+            assert len(await db.fetch(ACTIVITY_WORKFLOW))==1
+            assert len(await db.fetch(ACTIVITY_INFERENCE))==1
+            assert len(await db.fetch(ACTIVITY_DELIVERY))==1
+            assert (await db.fetchrow(ALERT_REQUESTS))["stale_accepted"]==1
+            assert (await db.fetchrow(ALERT_WORKFLOWS))["stale_inflight"]==1
+            assert (await db.fetchrow(ALERT_INFERENCE))["non_ok"]==1
+            assert (await db.fetchrow(ALERT_OUTBOX))["retry_exhausted"]==1
+            assert len(await db.fetch(INCIDENT_WORKFLOWS))==1
+            from datetime import timedelta
+            now=datetime.now(timezone.utc)
+            assert (await db.fetchrow(INVOICE_USAGE,"openrouter",now-timedelta(days=1),now+timedelta(days=1)))["calls_with_cost"]==1
+            await db.execute("INSERT INTO dz_first_party_chat_requests(request_id,status,created_at,updated_at,client_received_at) VALUES ($1,'completed',now(),now(),now())",rid)
+            assert not await db.fetch(DELIVERY_REQUEST,rid)
+        finally:
+            await db.close()
+    asyncio.run(scenario())
+
+
+def test_run_telemetry_callback_ancestry_and_schema_counts():
+    from types import SimpleNamespace
+    from langchain_core.messages import AIMessage
+    from agent_platform.run_telemetry import RunTelemetry
+    t=RunTelemetry()
+    t.on_chain_start({},{"private":"secret"},run_id="root")
+    t.on_tool_start({"name":"task"},"secret",run_id="task",parent_run_id="root")
+    t.on_chain_start({},{"private":"secret"},run_id="child",parent_run_id="task")
+    t.on_chat_model_start({},[],run_id="model",parent_run_id="child",
+        invocation_params={"tools":[{"function":{"name":"private_connector"}}]})
+    t.on_llm_end(SimpleNamespace(generations=[[SimpleNamespace(message=AIMessage(
+        content="",tool_calls=[{"name":"private_connector","args":{},"id":"private_id"}]))]]),run_id="model")
+    t.on_tool_error(RuntimeError("private"),run_id="task")
+    t.on_tool_start({"name":"memory_search"},"private",run_id="orphan",parent_run_id="missing")
+    t.record_route(SimpleNamespace(tier="reasoning",reason="complex_or_recovery",model="private"))
+    snap=t.snapshot(status="incomplete")
+    task,model,orphan=snap["call_observations"]
+    assert task["ancestry_observed"] is True
+    assert model["parent_sequence"]==1 and model["delegation_sequence"]==1
+    assert model["exposed_tool_count"]==1 and model["proposed_tool_count"]==1
+    assert orphan["family"]=="memory_search" and orphan["ancestry_observed"] is False
+    assert orphan["parent_sequence"] is None and orphan["exposed_tool_count"] is None
+    assert snap["initial_route"]=={"tier":"reasoning","reason":"complex_or_recovery"}
+    assert "private" not in str(snap) and "secret" not in str(snap)
+    for _ in range(130):
+        t.record_selection("catalog",available=3)
+    snap=t.snapshot(status="incomplete")
+    assert len(snap["selection_events"])==128 and snap["selection_events_omitted"]==2
+
+
+def test_boundary_receipts_are_bounded_and_allowlisted():
+    from agent_platform.run_telemetry import RunTelemetry
+    t=RunTelemetry()
+    t.record_boundary("secret_customer_alias","returned")
+    t.record_boundary("memory_retrieval","private error")
+    for _ in range(130):
+        t.record_boundary("memory_retrieval","returned",duration_ms=5,result_count=0)
+    result=t.snapshot(status="completed")
+    assert len(result["boundary_events"])==128
+    assert result["boundary_events_omitted"]==2
+    assert result["boundary_events"][0]["result_count"]==0
+    assert "secret" not in str(result) and "private" not in str(result)
+
+
+def test_independent_origin_integrity_uses_owner_scoped_keys():
+    from contextlib import asynccontextmanager
+    from admin_evidence import origin_integrity, ORIGIN_SAMPLE, ORIGIN_SAMPLE_USAGE
+    from agent_platform.inference_telemetry import origin_key
+    rid=uuid4()
+    a,b=origin_key("owner-a",rid),origin_key("owner-b",rid)
+    class App:
+        async def fetch(self,sql,*args):
+            assert sql==ORIGIN_SAMPLE
+            return [{"owner_id":"owner-a","request_id":rid,"model_started":1},
+                    {"owner_id":"owner-b","request_id":rid,"model_started":1}]
+        @asynccontextmanager
+        async def transaction(self,readonly=False):
+            assert readonly
+            yield
+    class Usage(App):
+        async def fetch(self,sql,*args):
+            assert sql==ORIGIN_SAMPLE_USAGE and set(args[0])=={a,b}
+            return [{"origin_key":a,"recorded_calls":1,"chat_calls":1,"trace_id_calls":1}]
+    @asynccontextmanager
+    async def app():
+        yield App()
+    @asynccontextmanager
+    async def usage():
+        yield Usage()
+    result=asyncio.run(origin_integrity(app,usage))
+    assert result["state"]=="available"
+    assert result["rows"]==[{"sampled_completed_requests":2,"with_any_metered_call":1,
+        "with_observed_model_start":2,"model_started_with_chat_meter":1,
+        "model_started_without_chat_meter":1}]
+    assert a not in str(result) and b not in str(result) and "owner-a" not in str(result)
+
+
+def test_memory_context_exposure_and_backend_scores_do_not_capture_content():
+    from langchain_core.messages import ToolMessage
+    from agent_platform.run_telemetry import RunTelemetry
+    from agent_platform.memory import PersonalMemory
+    from types import SimpleNamespace
+    t=RunTelemetry()
+    m=PersonalMemory.__new__(PersonalMemory)
+    m._memory=SimpleNamespace(search=lambda *a,**kw:{"results":[{"score":0.6,"memory":"private"},
+        {"score":0.8,"memory":"private"},{"memory":"no score"}]})
+    assert len(m.search(user_id="synthetic",query="private query",telemetry=t)["results"])==3
+    t.on_chat_model_start({},[[ToolMessage(content="private",name="memory_search",tool_call_id="secret")]],run_id=uuid4())
+    events=t.snapshot(status="completed")["boundary_events"]
+    assert events[0]["result_count"]==3 and events[0]["score_count"]==2
+    assert events[0]["mean_backend_score"]==0.7
+    assert events[1]["stage"]=="memory_context_exposure" and events[1]["result_count"]==1
+    assert "private" not in str(events) and "secret" not in str(events)
+
+
+def test_trace_readback_compares_collector_and_ledger_without_exposing_identifiers(monkeypatch):
+    from contextlib import asynccontextmanager
+    from admin_evidence import trace_readback,TRACE_EXPORT_SAMPLE
+    import httpx
+    from types import SimpleNamespace
+    ids=["a"*32,"b"*32,"c"*32]
+    class DB:
+        @asynccontextmanager
+        async def transaction(self,readonly=False):
+            assert readonly
+            yield
+        async def fetch(self,sql,*args):
+            assert sql==TRACE_EXPORT_SAMPLE
+            return [{"trace_id":v} for v in ids]
+    @asynccontextmanager
+    async def db():
+        yield DB()
+    class HTTP:
+        def __init__(self,**kw):
+            assert kw["follow_redirects"] is False
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self,*args):
+            pass
+        async def get(self,url,params,auth):
+            assert url=="https://cloud.langfuse.com/api/public/v2/observations"
+            key=params["traceId"]
+            return SimpleNamespace(status_code=503 if key==ids[2] else 200,
+                json=lambda:{"data":[{"traceId":key}] if key==ids[0] else []})
+    monkeypatch.setenv("DRAGONZPYDER_LANGFUSE_HOST","https://cloud.langfuse.com")
+    monkeypatch.setenv("DRAGONZPYDER_LANGFUSE_PUBLIC_KEY","synthetic")
+    monkeypatch.setenv("DRAGONZPYDER_LANGFUSE_SECRET_KEY","synthetic")
+    monkeypatch.setattr(httpx,"AsyncClient",HTTP)
+    result=asyncio.run(trace_readback(db))
+    assert result["rows"]==[{"sampled_traces":3,"found":1,"not_found":1,"unknown":1}]
+    assert not any(v in str(result) for v in ids)
+
+
+def test_journal_lost_write_ack_retries_observations_not_execution():
+    import asyncio
+    from contextlib import asynccontextmanager
+    from uuid import uuid4
+    from agent_platform.execution_journal import ExecutionJournal
+    from agent_platform.run_telemetry import RunTelemetry
+    from langchain_core.messages import ToolMessage
+    rows={}
+    writes=0
+    class DB:
+        @asynccontextmanager
+        async def transaction(self):
+            yield
+        async def executemany(self,sql,values):
+            nonlocal writes
+            writes+=1
+            for row in values:
+                rows.setdefault((row[0],row[5]),row)
+            if writes==1:
+                raise RuntimeError("simulated lost acknowledgment")
+    @asynccontextmanager
+    async def connect():
+        yield DB()
+    async def exercise():
+        journal=ExecutionJournal(connect,owner="owner",request_id=uuid4())
+        await journal.flush()
+        assert not journal.persisted and len(rows)==1
+        journal.collector=RunTelemetry()
+        journal.collector.on_tool_start({"name":"mcp_read_private_alias"},"secret",run_id="private")
+        await journal.flush(checkpoint=True)
+        assert len(rows)==3
+        assert journal.persisted=={0,1,1001}
+        journal.collector.on_tool_end(ToolMessage(name="mcp_read_private_alias",
+            tool_call_id="private",content="private payload"),run_id="private")
+        await journal.close("scope_returned")
+        assert journal.persisted=={0,1,2,513,1001}
+        assert len(rows)==5
+        assert "private" not in str(rows) and "secret" not in str(rows)
+        assert any(row[7]=="tool" and row[8]=="mcp_capability" for row in rows.values())
+    asyncio.run(exercise())
+
+
+def test_journal_hard_process_loss_evidence_in_disposable_postgres():
+    import asyncio
+    import os
+    import asyncpg
+    import pytest
+    from uuid import uuid4
+    from contextlib import asynccontextmanager
+    from agent_platform.execution_journal import DDL, ExecutionJournal
+    from agent_platform.run_telemetry import RunTelemetry
+    from admin_evidence import JOURNAL_EVENTS,JOURNAL_ATTENTION,JOURNAL_COVERAGE
+    dsn=os.getenv("DRAGONZPYDER_BUDGET_TEST_DSN")
+    if not dsn:
+        pytest.skip("Requires disposable CI PostgreSQL")
+    async def exercise():
+        db=await asyncpg.connect(dsn)
+        try:
+            # Shadow existing tables with connection-local copies.
+            await db.execute(DDL.replace("CREATE TABLE IF NOT EXISTS","CREATE TEMP TABLE IF NOT EXISTS"))
+            await db.execute("CREATE TEMP TABLE dz_first_party_chat_requests(owner_id text,request_id uuid)")
+            request=uuid4()
+            await db.execute("INSERT INTO dz_first_party_chat_requests VALUES ('owner',$1)",request)
+            @asynccontextmanager
+            async def connect():
+                yield db
+            journal=ExecutionJournal(connect,owner="owner",request_id=request)
+            await journal.flush()
+            journal.collector=RunTelemetry()
+            journal.collector.on_tool_start({"name":"web_search"},"private input",run_id="private")
+            await journal.flush(checkpoint=True)
+            # Simulate abrupt process loss: discard the in-memory writer and
+            # collector without a close/terminal write. No external tools run.
+            del journal
+            await db.execute("UPDATE dz_execution_journal SET recorded_at=now()-interval '3 minutes'")
+            events=await db.fetch(JOURNAL_EVENTS,request)
+            assert len(events)==3
+            assert "private" not in str(events)
+            attention=await db.fetchrow(JOURNAL_ATTENTION)
+            assert attention["callback_starts"]==1 and attention["callback_finishes"]==0
+            assert not attention["has_end"]
+            coverage=await db.fetchrow(JOURNAL_COVERAGE)
+            assert coverage["stale_without_end"]==1 and coverage["with_start"]==1
+            await db.execute("INSERT INTO dz_first_party_chat_requests VALUES ('other',$1)",request)
+            assert not await db.fetch(JOURNAL_EVENTS,request)
+        finally:
+            await db.close()
+    asyncio.run(exercise())
+
+
+def test_delayed_workflow_span_links_original_schedule_without_reparenting(monkeypatch):
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+    import observability
+    provider=TracerProvider()
+    exporter=InMemorySpanExporter()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    monkeypatch.setattr(observability.trace,"get_tracer",lambda *a,**k:provider.get_tracer("test"))
+    worker="00-"+"a"*32+"-"+"b"*16+"-01"
+    schedule="00-"+"c"*32+"-"+"d"*16+"-01"
+    with observability.operation_span("api.workflow.wake",
+            parent_headers={"traceparent":worker},linked_traceparent=schedule):
+        pass
+    span=exporter.get_finished_spans()[0]
+    assert span.context.trace_id==int("a"*32,16)
+    assert span.parent.span_id==int("b"*16,16)
+    assert len(span.links)==1
+    assert span.links[0].context.trace_id==int("c"*32,16)
+    assert span.links[0].context.span_id==int("d"*16,16)
+    with observability.operation_span("api.workflow.wake",
+            parent_headers={"traceparent":worker},linked_traceparent="malformed"):
+        pass
+    assert not exporter.get_finished_spans()[-1].links
+    provider.shutdown()

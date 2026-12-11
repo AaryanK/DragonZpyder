@@ -142,7 +142,7 @@ def _finish_span(span, result, code, duration_ms):
     span.end()
 
 
-async def provider_request(request: Request, path: str, *, app_id: str, runtime, agent_media: bool = False, voice_payload: dict | None = None):
+async def provider_request(request: Request, path: str, *, app_id: str, runtime, agent_media: bool = False, voice_payload: dict | None = None, voice_origin: tuple | None = None):
     """Called only after the central gateway validates the app-specific key."""
     op = _operation(request.method, path)
     if op is None:
@@ -251,6 +251,12 @@ async def provider_request(request: Request, path: str, *, app_id: str, runtime,
         from agent_platform.inference_telemetry import read_correlation,span_correlation
         operation={"/images":"image","/audio/speech":"speech","/audio/transcriptions":"transcription","/chat/completions":"vision"}.get(path)
         correlation=read_correlation(request.headers,trusted=agent_media,operation=operation)
+        if voice_audio and voice_origin is not None:
+            # Server-derived from authenticated voice event, never browser headers.
+            from agent_platform.inference_telemetry import origin_headers
+            owner, voice_request_id=voice_origin
+            headers={k.lower():v for k,v in origin_headers(owner,voice_request_id,role="media").items()}
+            correlation=read_correlation(headers,trusted=True,operation=operation)
         span_correlation(span,correlation)
         headers = {"authorization": "Bearer " + provider_key,
                    "HTTP-Referer": "https://dragonzpyder.xyz",

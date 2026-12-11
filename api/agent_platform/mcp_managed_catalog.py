@@ -38,9 +38,10 @@ _log = logging.getLogger("uvicorn.error")
 class ManagedMcpRunCatalog(McpRunCatalog):
     def __init__(self, entries, *, owner: str, manager: OAuthConnectionManager,
                  scheduled: bool, authorize=None,durable_grant=None,conversation_id=None,
-                 automatic_account_ids=(),routine_request=None):
+                 automatic_account_ids=(),routine_request=None,telemetry=None):
         super().__init__(entries)
         self.owner = owner
+        self.telemetry = telemetry
         self.manager = manager
         self.scheduled = scheduled
         self.conversation_id = conversation_id
@@ -58,16 +59,36 @@ class ManagedMcpRunCatalog(McpRunCatalog):
         self._parallel = asyncio.Semaphore(2)
 
     @asynccontextmanager
-    async def _operation(self, kind):
-        async with self._quota_lock:
-            if monotonic() >= self._deadline or self._remaining[kind] <= 0:
-                raise ConnectionDenied("MCP run operation allowance exhausted")
-            self._remaining[kind] -= 1
-        # Includes time waiting for a concurrency slot and all provider I/O.
-        # QuickJS CPU timeout alone does not constrain host calls.
-        async with asyncio.timeout(max(0.001, self._deadline-monotonic())):
-            async with self._parallel:
-                yield
+    async def _operation(self, kind, provider_id=None):
+        started=monotonic()
+        outcome="unknown"
+        # Connection aliases are random, owner-scoped identifiers. Never hash
+        # arbitrary model-supplied strings or unselected accounts.
+        key=None
+        if isinstance(provider_id,str) and provider_id in self._entries and re.fullmatch(r"c[a-f0-9]{30}",provider_id):
+            key=hashlib.sha256(("dz-mcp-ops-v1\0"+self.owner+"\0"+provider_id).encode()).hexdigest()
+        try:
+            async with self._quota_lock:
+                if monotonic() >= self._deadline or self._remaining[kind] <= 0:
+                    raise ConnectionDenied("MCP run operation allowance exhausted")
+                self._remaining[kind] -= 1
+            # Includes concurrency wait and all provider I/O.
+            async with asyncio.timeout(max(0.001, self._deadline-monotonic())):
+                async with self._parallel:
+                    yield
+            outcome="returned"
+        except asyncio.CancelledError:
+            outcome="cancelled"
+            raise
+        except (ConnectionDenied,PermissionError):
+            outcome="denied"
+            raise
+        except Exception:
+            outcome="failed"
+            raise
+        finally:
+            if self.telemetry is not None:
+                self.telemetry.record_boundary("mcp_"+kind,outcome,duration_ms=(monotonic()-started)*1000,connection_key=key)
 
 
     async def _fresh_grant(self, provider_id: str, tool_name: str):
@@ -153,7 +174,7 @@ class ManagedMcpRunCatalog(McpRunCatalog):
         return grant, tool
 
     async def describe(self, provider_id: str, tool_name: str, *, cached_only=False) -> dict:
-        async with self._operation("describe"):
+        async with self._operation("describe",provider_id):
             return await self._describe(provider_id, tool_name, cached_only=cached_only)
 
     async def _describe(self, provider_id: str, tool_name: str, *, cached_only=False) -> dict:
@@ -174,7 +195,7 @@ class ManagedMcpRunCatalog(McpRunCatalog):
 
     async def invoke(self, provider_id: str, tool_name: str, arguments: dict,
                      schema_sha256: str) -> dict:
-        async with self._operation("invoke"):
+        async with self._operation("invoke",provider_id):
             return await self._invoke(provider_id,tool_name,arguments,schema_sha256)
 
     async def _invoke(self, provider_id: str, tool_name: str, arguments: dict,
@@ -234,7 +255,7 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
         if (provider_id,tool_name) not in entries and not dynamic_pair(provider_id,tool_name):
             raise ToolException("Action outside the selected account policy")
         try:
-            async with catalog._operation("describe"):
+            async with catalog._operation("describe",provider_id):
                 if catalog._authorize is not None:
                     await catalog._authorize()
                 _,policy,grant,remote=await mcp_actions.resolve(catalog.manager,catalog.owner,provider_id,tool_name,
@@ -260,7 +281,7 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
         dispatch_attempted=False
         action_id=None
         try:
-            async with catalog._operation("invoke"):
+            async with catalog._operation("invoke",provider_id):
                 if catalog._authorize is not None:
                     await catalog._authorize()
                 routine=getattr(catalog,"_routine_request",None)
@@ -340,7 +361,7 @@ def primitive_catalog_tools(catalog, entries):
         if (provider_id,kind,identifier) not in entries:
             raise ToolException("MCP context is outside the selected read grant")
         try:
-            async with catalog._operation("invoke"):
+            async with catalog._operation("invoke",provider_id):
                 if catalog._authorize is not None:
                     await catalog._authorize()
                 grant=await catalog.manager.grant_primitive(owner=catalog.owner,alias=provider_id,
@@ -448,7 +469,38 @@ async def direct_read_tools(catalog, objective: str, *, cached_only=False) -> li
 async def managed_catalog_tools(
     *, manager: OAuthConnectionManager, owner: str,
     selected_account_ids: list[str], scheduled: bool = False,
-    objective: str | None = None, authorize=None,durable_grant=None,conversation_id=None,
+    objective: str | None = None, authorize=None,durable_grant=None,conversation_id=None,telemetry=None,
+    automatic_account_ids=(),routine_request=None,live_actions=None,
+) -> list:
+    started=monotonic()
+    outcome="unknown"
+    count=None
+    try:
+        tools=await _managed_catalog_tools(manager=manager,owner=owner,
+            selected_account_ids=selected_account_ids,scheduled=scheduled,objective=objective,
+            authorize=authorize,durable_grant=durable_grant,conversation_id=conversation_id,telemetry=telemetry,
+            automatic_account_ids=automatic_account_ids,routine_request=routine_request,live_actions=live_actions)
+        count=len(tools)
+        outcome="returned"
+        return tools
+    except asyncio.CancelledError:
+        outcome="cancelled"
+        raise
+    except (ConnectionDenied,PermissionError):
+        outcome="denied"
+        raise
+    except Exception:
+        outcome="failed"
+        raise
+    finally:
+        if telemetry is not None:
+            telemetry.record_boundary("mcp_discovery",outcome,duration_ms=(monotonic()-started)*1000,result_count=count)
+
+
+async def _managed_catalog_tools(
+    *, manager: OAuthConnectionManager, owner: str,
+    selected_account_ids: list[str], scheduled: bool = False,
+    objective: str | None = None, authorize=None,durable_grant=None,conversation_id=None,telemetry=None,
     automatic_account_ids=(),routine_request=None,live_actions=None,
 ) -> list:
     """Only a trusted, authenticated caller may choose account IDs.
@@ -515,7 +567,7 @@ async def managed_catalog_tools(
         return []
     catalog = ManagedMcpRunCatalog(
         entries, owner=owner, manager=manager, scheduled=scheduled, authorize=authorize,durable_grant=durable_grant,
-        conversation_id=None if scheduled else conversation_id,
+        conversation_id=None if scheduled else conversation_id,telemetry=telemetry,
         automatic_account_ids=automatic,routine_request=routine_request,
     )
     bound = catalog_tools(catalog)

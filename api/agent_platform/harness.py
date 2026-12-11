@@ -276,7 +276,7 @@ def compact_duplicate_research():
     return compact
 
 
-def bounded_inference_recovery():
+def bounded_inference_recovery(telemetry=None):
     """Retry one transient model invocation per graph, never replay tools.
 
     Reuse the authorized gateway and the original outer execution deadline.
@@ -298,6 +298,7 @@ def bounded_inference_recovery():
             if retried or (not repair and code != "INFERENCE_PROVIDER_UNAVAILABLE"):
                 raise
             retried = True
+            retry_request = request
             if repair:
                 # Gateway rejected the entire response before dispatch. Only
                 # regenerate the model step, using trusted transient guidance.
@@ -309,13 +310,23 @@ def bounded_inference_recovery():
                     "the finished file. Do not repeat completed operations from the existing history. "
                     "If tools are unavailable, provide only an honest account of completed work."
                 ))
-                return await handler(request.override(messages=[instruction, *request.messages]))
-            return await handler(request)
+                retry_request = request.override(messages=[instruction, *request.messages])
+            if telemetry is not None:
+                telemetry.record_boundary("model_provider_retry","attempted")
+            try:
+                result=await handler(retry_request)
+            except BaseException:
+                if telemetry is not None:
+                    telemetry.record_boundary("model_provider_retry","unconfirmed")
+                raise
+            if telemetry is not None:
+                telemetry.record_boundary("model_provider_retry","returned")
+            return result
 
     return retry_provider_failure
 
 
-def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthetic_tools=None, delegated_tools=None, computer_run=None, computer_artifacts=None, artifact_tools=None, media_run=None, workflow_tools=None, memory_tools=None, product_tools=None, product_surface="dragonzpyder", interaction_modality="text"):
+def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthetic_tools=None, delegated_tools=None, computer_run=None, computer_artifacts=None, artifact_tools=None, media_run=None, workflow_tools=None, memory_tools=None, product_tools=None, product_surface="dragonzpyder", interaction_modality="text", telemetry=None):
     """Compose real LangChain primitives without making a provider request."""
     virtual_state = StateBackend()
     # Explicit staging/test injection only. Never enable synthetic business tools
@@ -796,7 +807,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             "external_apps":delegated_tools,
             "memory":memory_tools,
             "account":product_tools,
-        })
+        }, telemetry=telemetry)
         workflow_docs_tools.append(selector)
         capability_middleware.append(exposure)
         prompt += ("\nAll authorized tools are directly exposed when they fit the provider limit. Otherwise select optional capabilities yourself with select_capabilities whenever a task "
@@ -850,7 +861,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             stop_repeating_agent,
             *([reject_unsupported_research] if allow_search else []),
             compact_duplicate_research(),
-            *([bounded_inference_recovery()] if os.getenv("DRAGONZPYDER_AGENT_USE_GATEWAY") == "1" else []),
+            *([bounded_inference_recovery(telemetry)] if os.getenv("DRAGONZPYDER_AGENT_USE_GATEWAY") == "1" else []),
             *computer_failure_guard,
             *interpreter,
             *capability_middleware,

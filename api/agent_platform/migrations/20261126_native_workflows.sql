@@ -17,3 +17,9 @@ CREATE INDEX IF NOT EXISTS dz_native_workflows_owner ON dz_native_workflows(owne
 ALTER TABLE dz_native_workflows ADD COLUMN IF NOT EXISTS capacity_wait_since timestamptz;
 ALTER TABLE dz_native_workflows ADD COLUMN IF NOT EXISTS capacity_retry_at timestamptz;
 CREATE INDEX IF NOT EXISTS dz_native_workflows_capacity_wait ON dz_native_workflows(capacity_retry_at) WHERE state='active' AND blocked_reason='sandbox_capacity_wait';
+
+-- Optional operator-only terminal phase diagnostics; never used to resume execution.
+ALTER TABLE dz_native_workflows ADD COLUMN IF NOT EXISTS failure_evidence jsonb;
+
+-- Optional trusted scheduling trace context, independent of plan and execution authority.
+ALTER TABLE dz_native_workflows ADD COLUMN IF NOT EXISTS scheduling_traceparent text;

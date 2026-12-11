@@ -1,4 +1,6 @@
 import crypto from "node:crypto";
+import { makeTraceExporter } from "./trace_export.mjs";
+const traceExporter=makeTraceExporter();
 import fs from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
@@ -533,6 +535,7 @@ const server = http.createServer(async (req, res) => {
       coordination: coordination ? "postgres" : "single-process",
       split_authentication_secrets: true,
       tools: TOOL_IDS.length,
+      trace_export: {configured:traceExporter.health().configured},
       computer_template: namespaceRuntime?{state:"ready",ready:true}:templateWarmStatus(),
     }, { signed: false });
   }
@@ -542,6 +545,34 @@ const server = http.createServer(async (req, res) => {
     const raw = await readBody(req, mcpRoute ? 128000 : MAX_REQUEST_BYTES);
     await authenticate(req, pathname, raw);
     res.dzNonce = String(req.headers["x-operly-nonce"]).trim();
+    // Optional trace metadata is authenticated separately; it can never
+    // authorize a request or alter the signed body/replay protocol.
+    const traceparent=String(req.headers.traceparent||"");
+    const traceSignature=String(req.headers["x-dz-trace-signature"]||"");
+    if(/^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$/.test(traceparent)
+       && !/^00-0{32}-/.test(traceparent) && !/-0{16}-[0-9a-f]{2}$/.test(traceparent)
+       && /^[0-9a-f]{64}$/.test(traceSignature)
+       && safeEqual(traceSignature,hmac(Buffer.from("dz-trace-v1\n"+res.dzNonce+"\n"+traceparent)))){
+      const [,traceId,parentSpanId,flags]=traceparent.split("-");
+      const spanId=crypto.randomBytes(8).toString("hex");
+      const started=process.hrtime.bigint();
+      const startNs=BigInt(Date.now())*1000000n;
+      const kind=pathname==="/v2/computer/sessions"?"allocation":
+        pathname.endsWith("/destroy")?"cleanup":pathname.endsWith("/status")?"status":
+        pathname.includes("/tools/")?"operation":"reconciliation";
+      let emitted=false;
+      const observe=outcome=>{
+        if(emitted)return;emitted=true;
+        const elapsed=process.hrtime.bigint()-started;
+        traceExporter.enqueue({traceId,parentSpanId,spanId,flags,kind,outcome,status:res.statusCode,
+          startNs,endNs:startNs+elapsed});
+        console.info("DZ_RUNNER_TRACE "+JSON.stringify({trace_id:traceId,parent_span_id:parentSpanId,
+          span_id:spanId,trace_flags:flags,operation:kind,outcome,status:res.statusCode,
+          duration_ms:Number(elapsed)/1e6}));
+      };
+      res.once("finish",()=>observe("response_finished"));
+      res.once("close",()=>observe("connection_closed"));
+    }
     const payload = parseJson(raw);
     if (mcpRoute) {
       // Same authenticated private control plane, independent of user sessions.

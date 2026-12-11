@@ -18,9 +18,9 @@ jobs:
       - name: Install FastAPI and tests
         run: pip install -r api/requirements.txt pytest
       - name: Validate Python source
-        run: python -m compileall -q api/main.py api/provider_gateway.py api/usage_ledger.py api/observability.py api/agent_platform api/tests
+        run: python -m compileall -q api/main.py api/admin_evidence.py api/admin_hatchet.py api/provider_gateway.py api/usage_ledger.py api/observability.py api/agent_platform api/tests
       - name: Run FastAPI contract checks
-        run: pytest -q api/tests/test_fastapi_gateway.py api/tests/test_usage_audit.py api/tests/test_provider_gateway.py api/tests/test_agent_platform_contract.py api/tests/test_agent_gateway_protocol.py api/tests/test_first_party_chat.py api/tests/test_first_party_request_ledger.py api/tests/test_first_party_voice.py api/tests/test_first_party_goal_management.py api/tests/test_modular_voice.py api/tests/test_openrouter_voice.py
+        run: pytest -q api/tests/test_fastapi_gateway.py api/tests/test_admin_evidence.py api/tests/test_usage_audit.py api/tests/test_provider_gateway.py api/tests/test_agent_platform_contract.py api/tests/test_agent_gateway_protocol.py api/tests/test_first_party_chat.py api/tests/test_first_party_request_ledger.py api/tests/test_first_party_voice.py api/tests/test_first_party_goal_management.py api/tests/test_modular_voice.py api/tests/test_openrouter_voice.py
   agent-stack-imports:
     runs-on: ubuntu-latest
     permissions:
@@ -67,7 +67,7 @@ jobs:
       - name: Install test-only dependencies
         run: pip install -r api/requirements-agent.txt pytest
       - name: Verify real PostgreSQL concurrency, restart and isolation
-        run: pytest -q api/tests/test_persistent_graph_postgres.py api/tests/test_native_canary_postgres.py api/tests/test_budget_postgres_integration.py api/tests/test_local_monitor_postgres.py api/tests/test_long_horizon_monitoring_acceptance.py api/tests/test_local_autonomy_100_postgres.py api/tests/test_persistent_tool_canary_postgres.py api/tests/test_personal_mcp_checkpoint_postgres.py api/tests/test_first_party_request_ledger_postgres.py api/tests/test_shared_artifacts_postgres.py api/tests/test_native_workflows_postgres.py api/tests/test_mcp_durable_grants.py api/tests/test_openrouter_voice.py
+        run: pytest -q api/tests/test_admin_evidence.py api/tests/test_persistent_graph_postgres.py api/tests/test_native_canary_postgres.py api/tests/test_budget_postgres_integration.py api/tests/test_local_monitor_postgres.py api/tests/test_long_horizon_monitoring_acceptance.py api/tests/test_local_autonomy_100_postgres.py api/tests/test_persistent_tool_canary_postgres.py api/tests/test_personal_mcp_checkpoint_postgres.py api/tests/test_first_party_request_ledger_postgres.py api/tests/test_shared_artifacts_postgres.py api/tests/test_native_workflows_postgres.py api/tests/test_mcp_durable_grants.py api/tests/test_openrouter_voice.py
 
 
 

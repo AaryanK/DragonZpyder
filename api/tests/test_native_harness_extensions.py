@@ -323,10 +323,15 @@ def test_computer_capacity_waits_then_allocates_once(monkeypatch):
         transport = Transport()
         run = module.ComputerRun(transport, module.ComputerRunGrant(
             ComputerScope("personal", "owner", "session-123")), admission=admission)
+        from agent_platform.run_telemetry import RunTelemetry
+        run.telemetry=RunTelemetry()
         assert await run.execute("python.exec", {}) == {"ok": True}
         assert transport.creates == 1
         assert admission.reconciliations == 1
         assert await run.close()
+        events=run.telemetry.snapshot(status="completed")["boundary_events"]
+        assert [(e["stage"],e["outcome"]) for e in events]==[("computer_admission","returned"),("computer_allocate","returned"),("computer_execute","returned"),("computer_cleanup","confirmed")]
+        assert "sandbox-test" not in str(events)
     asyncio.run(scenario())
 
 

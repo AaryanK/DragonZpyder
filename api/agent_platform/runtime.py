@@ -452,7 +452,7 @@ class AgentRuntime:
 
         try:
             agent = (
-                build_agent(model,self._checkpointer,
+                build_agent(model,self._checkpointer,telemetry=run_telemetry,
                     **({"parent_job_id":parent_job_id} if parent_job_id is not None else {}))
             )
         except Exception as exc:

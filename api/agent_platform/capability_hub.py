@@ -115,7 +115,7 @@ def capability_family_catalog(groups):
             for family, items in groups.items() if items}
 
 
-def model_capability_selector(groups):
+def model_capability_selector(groups, *, telemetry=None):
     """Per-run schema exposure, not a new authorization or execution layer.
 
     The tool can select only families already constructed by the trusted API.
@@ -136,6 +136,10 @@ def model_capability_selector(groups):
     logger = logging.getLogger(__name__)
     capacity = 0  # Established by the actual model request before selection.
 
+    def observe(action, **counts):
+        if telemetry is not None:
+            telemetry.record_selection(action, available=len(all_optional), capacity=capacity, **counts)
+
     @tool
     async def select_capabilities(families:list[str]|None=None,tool_names:list[str]|None=None,replace:bool=False)->dict:
         """Discover and choose optional tool schemas to expose for this run.
@@ -148,21 +152,26 @@ def model_capability_selector(groups):
         families=families or []
         tool_names=tool_names or []
         if not families and not tool_names and not replace:
+            observe("catalog")
             return {"status":"catalog","candidate_tools":registry,"optional_slots":capacity,
                     "tool_limit":MAX_AGENT_TOOLS,"all_available":len(all_optional)<=capacity,
                     "note":"All authorized candidates are discoverable. Selection does not grant permissions."}
         if len(families)>len(_CAPABILITY_DESCRIPTIONS) or len(tool_names)>len(all_optional):
+            observe("selection_out_of_bounds")
             return {"status":"failed","message":"Selection exceeds catalog bounds"}
         missing=sorted((set(families)-set(registry)) | (set(tool_names)-all_optional))
         if missing:
+            observe("selection_unknown")
             return {"status":"failed","unavailable":missing,"available_families":sorted(registry)}
         next_families = (set() if replace else selected) | set(families)
         next_names = (set() if replace else selected_names) | set(tool_names)
         requested = next_names | {n for f in next_families for n in registry[f]}
         if len(requested) > capacity:
+            observe("selection_over_capacity", requested=len(requested))
             return {"status":"failed","message":"Selection exceeds available schema slots; use replace=true and select exact tool names.",
                     "requested_count":len(requested),"optional_slots":capacity,
                     "tool_limit":MAX_AGENT_TOOLS,"candidate_tools":registry}
+        observe("selection_accepted", requested=len(requested))
         selection_made=True
         selected.clear()
         selected.update(next_families)
@@ -180,6 +189,7 @@ def model_capability_selector(groups):
         nonlocal capacity
         core=[item for item in request.tools if _capability_name(item) not in all_optional]
         if len(core) > MAX_AGENT_TOOLS:
+            observe("core_over_limit", requested=len(core))
             logger.warning("Tool exposure rejected category=core_tool_count tool_count=%d tool_limit=%d",len(core),MAX_AGENT_TOOLS)
             raise AgentProtocolError(400, "Core tool count exceeds gateway limit", code=TOOL_COUNT_CODE)
         capacity = MAX_AGENT_TOOLS - len(core)
@@ -196,6 +206,10 @@ def model_capability_selector(groups):
             selected.clear()
             selected_names.clear()
             tools=core
+            observe("exposure_reset", requested=len(active), exposed=len(tools))
+        else:
+            observe("exposure_all" if not selection_made and len(all_optional)<=capacity else "exposure_selected",
+                    requested=len(active), exposed=len(tools))
         return await handler(request.override(tools=tools))
 
     catalog="; ".join(f"{family}: {_CAPABILITY_DESCRIPTIONS[family]} (tools: {', '.join(registry[family])})" for family in sorted(registry))

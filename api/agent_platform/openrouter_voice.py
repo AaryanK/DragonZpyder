@@ -291,10 +291,10 @@ def validate_voice_payload(path,body):
             raise ValueError("Voice text exceeds bound")
     else:raise ValueError("Unsupported voice operation")
 
-async def gateway(request,path,payload):
+async def gateway(request,path,payload,*,voice_origin=None):
     from provider_gateway import provider_request
     validate_voice_payload(path,payload)
-    response=await provider_request(request,path,app_id="agent-voice",runtime=request.app.state.provider_runtime,voice_payload=payload)
+    response=await provider_request(request,path,app_id="agent-voice",runtime=request.app.state.provider_runtime,voice_payload=payload,voice_origin=voice_origin)
     if response.status_code!=200 or response.headers.get("x-dragonzpyder-audit")!="persisted":
         # STT failure occurs before canonical chat submission; TTS failure
         # occurs after a committed response. Never expose upstream bodies.
@@ -388,7 +388,7 @@ async def turn(session_id:UUID,payload:Utterance,request:Request):
             await db.execute("""INSERT INTO dz_openrouter_voice_turns(owner_id,session_id,event_id,request_id,audio_sha256)
                 VALUES($1,$2,$3,$4,$5)""",owner,session_id,payload.event_id,rid,digest)
             await authority(owner,session_id)
-            response=await gateway(request,"/audio/transcriptions",{"model":STT,"input_audio":{"data":base64.b64encode(raw).decode("ascii"),"format":"wav"}})
+            response=await gateway(request,"/audio/transcriptions",{"model":STT,"input_audio":{"data":base64.b64encode(raw).decode("ascii"),"format":"wav"}},voice_origin=(owner,rid))
             try:transcript=json.loads(response.body)["text"].strip()
             except (ValueError,KeyError,TypeError,AttributeError):raise HTTPException(502,"Invalid transcription") from None
             if not transcript:return {"event_id":str(payload.event_id),"transcript":"","speech_segments":0,"status":"no_speech"}
@@ -448,11 +448,33 @@ async def speech(session_id:UUID,event_id:UUID,index:int,request:Request):
             VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING segment""",owner,session_id,event_id,index)
         if inserted is None:raise HTTPException(409,"Speech segment already attempted")
     await authority(owner,session_id)
-    response=await gateway(request,"/audio/speech",{"model":TTS,"input":parts[index],"voice":VOICE,"response_format":"mp3"})
+    response=await gateway(request,"/audio/speech",{"model":TTS,"input":parts[index],"voice":VOICE,"response_format":"mp3"},voice_origin=(owner,uuid5(session_id,str(event_id))))
     if not response.headers.get("content-type","").startswith("audio/") or not 16<=len(response.body)<=5*1024*1024:
         raise HTTPException(502,"Invalid speech output")
     await authority(owner,session_id)
     return response
+
+@router.post("/v2/personal/voice/sessions/{session_id}/playback/{event_id}/{index}")
+async def playback_receipt(session_id:UUID,event_id:UUID,index:int,request:Request):
+    # Browser-only authenticated observation. No audio, transcript or new speech
+    # generation. A natural end of an audio node is not proof of human hearing.
+    owner=await voice_owner(request,session_id)
+    await authority(owner,session_id)
+    if not 0<=index<MAX_SEGMENTS:
+        raise HTTPException(404,"Speech segment unavailable")
+    try:
+        async with asyncio.timeout(3):
+            async with _conversation_db() as db:
+                received=await db.fetchval("""UPDATE dz_openrouter_voice_speech
+                    SET playback_ended_at=coalesce(playback_ended_at,now())
+                    WHERE owner_id=$1 AND session_id=$2 AND event_id=$3 AND segment=$4
+                    RETURNING playback_ended_at""",owner,session_id,event_id,index)
+    except Exception:
+        raise HTTPException(503,"Playback receipt unavailable") from None
+    if received is None:
+        raise HTTPException(404,"Speech attempt unavailable")
+    return {"recorded":True}
+
 
 @router.post("/v2/personal/voice/sessions/{session_id}/end")
 @router.post("/v2/personal/voice/openrouter/{session_id}/end",include_in_schema=False)

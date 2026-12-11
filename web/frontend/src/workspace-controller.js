@@ -82,6 +82,21 @@ function api(path,options={}){
   return requestJson(path,{...options,firstParty:state.firstParty});
 }
 
+// Best effort, authenticated and rate-limited locally; never send error
+// strings, paths, user content or session identifiers.
+let lastClientActivity=Object.create(null);
+let clientActivitySession=null;
+function clientActivity(event){
+  if(!state.firstParty||!state.session)return;
+  if(clientActivitySession!==state.session){clientActivitySession=state.session;lastClientActivity=Object.create(null);}
+  const now=performance.now();
+  if(lastClientActivity[event]!==undefined&&now-lastClientActivity[event]<1000)return;
+  lastClientActivity[event]=now;
+  void api("/dz/v2/personal/client-activity",{method:"POST",body:{surface:"browser",event}}).catch(()=>{});
+}
+listen(window,"error",()=>clientActivity("client_error"));
+listen(window,"unhandledrejection",()=>clientActivity("client_error"));
+
 function setRuntimeStatus(mode,text){patchWorkspace({runtime:{mode,text}});}
 function showToast(message,timeout=4200){
   patchWorkspace({toast:String(message||"")});
@@ -296,6 +311,7 @@ async function loadConversations({ restoreLatest = false } = {}) {
 
 async function openConversation(id, { archived = false } = {}) {
   if (!id || legacyBusy || (archived && !state.firstParty)) return;
+  clientActivity("conversation_opened");
   const run=!archived&&[...runs.values()].find(item=>item.session===state.session&&item.conversationId===id);
   if(run){returnToRunning(run.id);return;}
   switchDraftScope((archived?"archive:":"native:")+id);recoveryView=null;
@@ -682,13 +698,15 @@ async function sendMessage(message, { companion = false, fromComposer = false } 
   syncComposerAction();
 
   try {
+    const deliveryStart=performance.now();
+    let firstDeltaMs=null;
     let preview="";
     const result = await submitViaClientAdapter(clean, requestId,{files:selectedFiles,allowComputer,allowMedia,allowDurable,session:requestSession,conversationId:requestConversation,onEvent:event=>{
       if(state.session!==requestSession)return;
       if(event.type==="request_identity"&&event.request_id===requestId){bindRunConversation(run,event.conversation_id);return;}
       progress.event(event);
       if(event.type==="reset"){preview="";pending.update({content:""});}
-      if(event.type==="delta"&&typeof event.text==="string"){preview=(preview+event.text).slice(0,131072);pending.update({content:preview});}
+      if(event.type==="delta"&&typeof event.text==="string"){if(firstDeltaMs===null&&event.text.length)firstDeltaMs=Math.round(performance.now()-deliveryStart);preview=(preview+event.text).slice(0,131072);pending.update({content:preview});}
       if(event.type==="phase"&&!preview&&typeof event.message==="string")pending.update({content:event.message.slice(0,300)});
     }});
     if(state.session!==requestSession)return;
@@ -709,6 +727,14 @@ async function sendMessage(message, { companion = false, fromComposer = false } 
     }
     if(blocker)meta+=(meta?" · ":"")+"Blocked: "+blocker;
     pending.update({content:text,pending:false,error:Boolean(blocker),widgetRequestId:result.dispatch==="dragonzpyder_first_party"&&state.nativeCapabilities.request_ledger_enabled===true&&!blocker?requestId:undefined,meta,receipts:trusted?result.execution_receipts:null,sourceHashes:result.dispatch==="dragonzpyder_first_party"?result.research_evidence?.answer_source_hashes:undefined,artifacts:trusted&&Array.isArray(result.artifacts)?result.artifacts:[],approval:result.approval_id?openApprovals:null});
+    // Best-effort receipt after applying a persisted native response to client state.
+    // Never delay completion, retry execution, or acknowledge a different session.
+    if(result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId&&state.session===requestSession){
+      clientActivity("response_applied");
+      const appliedMs=Math.round(performance.now()-deliveryStart);
+      const metrics=appliedMs<=3600000?{first_delta_ms:firstDeltaMs,applied_ms:appliedMs,visible_at_apply:document.visibilityState==="visible"&&ownsView()}:{};
+      void api("/dz/v2/personal/requests/"+encodeURIComponent(requestId)+"/delivery-receipt",{method:"POST",body:metrics}).catch(()=>{});
+    }
     await Promise.all([loadConversations({ restoreLatest: !run }), refreshApprovals()]);
     // MCP tools may request Kernel approval inside the model run. The agent's
     // visible prose is not a trustworthy approval ID; use only backend rows.
@@ -720,6 +746,7 @@ async function sendMessage(message, { companion = false, fromComposer = false } 
   } catch (error) {
     if(state.session!==requestSession)return;
     progress.finish(null,error);
+    clientActivity("request_unconfirmed");
     pending.update({pending:false,error:true});
     // The draft is recoverable on an ordinary failure, but never restore an
     // uncertain-delivery request where pressing Send could duplicate an action.

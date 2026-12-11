@@ -29,6 +29,8 @@ def model_headers():
         return {}
     owner, request_id, phase=context
     headers=origin_headers(owner,request_id,role=role_context.get(),phase=phase)
+    from observability import outbound_trace_headers
+    headers.update(outbound_trace_headers())
     if modality_context.get()=="voice":
         headers["X-DZ-Interaction-Modality"]="voice"
     return headers

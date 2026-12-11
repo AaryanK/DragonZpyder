@@ -1,0 +1,127 @@
+name: Operations health probes
+on:
+  schedule:
+    - cron: '17,47 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+concurrency:
+  group: production-operations-probe
+  cancel-in-progress: false
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      DZ_ADMIN_TOKEN: ${{ secrets.DZ_OPS_ADMIN_READ_TOKEN }}
+      DZ_TEST_EMAIL: ${{ secrets.DZ_OPS_TEST_EMAIL }}
+      DZ_TEST_PASSWORD: ${{ secrets.DZ_OPS_TEST_PASSWORD }}
+      DZ_PAID_CANARY: ${{ vars.DZ_OPS_PAID_CANARY }}
+      DZ_EVENT_NAME: ${{ github.event_name }}
+    steps:
+      - name: Probe public readiness, private evidence and optional normal-auth capability
+        id: probe
+        run: |
+          python - <<'PY'
+          import json, os, re, sys, urllib.request, urllib.error, http.cookiejar, uuid
+          API="https://api.dragonzpyder.xyz"
+          ORIGIN="https://dragonzpyder.xyz"
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs): return None
+          jar=http.cookiejar.CookieJar()
+          opener=urllib.request.build_opener(NoRedirect(),urllib.request.HTTPCookieProcessor(jar))
+          outcomes=[]
+          def record(name,state):
+              outcomes.append((name,state))
+              print(f"{name}: {state}",flush=True)
+          def req(path,body=None,headers=None):
+              data=None if body is None else json.dumps(body).encode()
+              h={"origin":ORIGIN,**(headers or {})}
+              if data is not None: h["content-type"]="application/json"
+              try:
+                  with opener.open(urllib.request.Request(API+path,data=data,headers=h),timeout=40) as r:
+                      raw=r.read(300001)
+                      if len(raw)>300000: return r.status,None
+                      try: return r.status,json.loads(raw)
+                      except ValueError: return r.status,None
+              except urllib.error.HTTPError as e:
+                  return e.code,None
+              except Exception:
+                  return None,None
+          def check(name,ok): record(name,"pass" if ok else "fail")
+          status,data=req("/healthz")
+          check("api_readiness",status==200 and isinstance(data,dict) and data.get("status")=="ready")
+          status,_=req("/internal/admin/evidence?view=alerts")
+          check("anonymous_admin_denied",status==401)
+          status,_=req("/v2/personal/conversations")
+          check("anonymous_conversations_denied",status==401)
+          token=os.getenv("DZ_ADMIN_TOKEN","")
+          if token:
+              status,data=req("/internal/admin/evidence?view=alerts",headers={"authorization":"Bearer "+token})
+              rules=data.get("sources",{}).get("evaluated_rules",{}) if isinstance(data,dict) else {}
+              rows=rules.get("rows",[])
+              check("private_alert_source",status==200 and rules.get("state")=="available" and len(rows)==7)
+              if len(rows)==7:
+                  check("operational_warning_rules",not any(r.get("status") in ("warning","unknown") for r in rows))
+              else: record("operational_warning_rules","unavailable")
+              status,data=req("/internal/admin/evidence?view=catalog",headers={"authorization":"Bearer "+token})
+              sources=data.get("sources",{}) if isinstance(data,dict) else {}
+              check("database_catalog",status==200 and all(
+                  sources.get(s,{}).get("tables",{}).get("state")=="available"
+                  for s in ("application","identity","usage")))
+          else:
+              record("private_admin_and_alert_checks","not_configured")
+          email,password=os.getenv("DZ_TEST_EMAIL",""),os.getenv("DZ_TEST_PASSWORD","")
+          if email and password:
+              if not re.fullmatch(r"acceptance-[0-9a-f-]{36}@dragonzpyder\.invalid",email) or len(password)<32:
+                  record("dedicated_identity_configuration","fail")
+              else:
+                  status,_=req("/identity/v1/password/login",{"email":email,"password":password})
+                  check("test_account_login",status==200)
+                  csrf=next((c.value for c in jar if c.name=="__Host-dz_csrf"),"")
+                  try:
+                      status,me=req("/identity/v1/me")
+                      identity_ok=status==200 and isinstance(me,dict) and me.get("email")==email and me.get("identity_origin")=="operator_test"
+                      check("test_account_scope",identity_ok)
+                      if identity_ok and csrf:
+                          status,_=req("/v2/personal/status")
+                          check("authenticated_capability_endpoint",status==200)
+                          status,_=req("/v2/personal/conversations")
+                          check("authenticated_conversation_read",status==200)
+                          # Paid inference is never enabled by the schedule. Only an
+                          # explicit dispatch with operator opt-in can execute one turn.
+                          if os.getenv("DZ_PAID_CANARY")=="1" and os.getenv("DZ_EVENT_NAME")=="workflow_dispatch":
+                              rid=str(uuid.uuid4())
+                              headers={"x-dz-csrf":csrf}
+                              status,reply=req("/v2/personal/chat",{"message":"Reply exactly DZ_OPS_CANARY_OK. Do not call tools.","request_id":rid},headers)
+                              check("chat_canary",status==200 and isinstance(reply,dict) and reply.get("status")=="completed" and reply.get("message","").strip()=="DZ_OPS_CANARY_OK")
+                              # Read back, never retry execution on ambiguity.
+                              status,saved=req("/v2/personal/requests/"+rid)
+                              check("chat_readback",status==200 and isinstance(saved,dict) and saved.get("status")=="completed")
+                              if status==200 and isinstance(saved,dict) and saved.get("status")=="completed":
+                                  status,ack=req("/v2/personal/requests/"+rid+"/delivery-receipt",{},headers)
+                                  check("client_ack_endpoint",status==200 and isinstance(ack,dict) and ack.get("recorded") is True)
+                          else: record("paid_chat_canary","not_enabled_for_this_run")
+                      else: record("authenticated_checks","unavailable")
+                  finally:
+                      if csrf: req("/identity/v1/logout",{},{"x-dz-csrf":csrf})
+          else: record("dedicated_test_account_checks","not_configured")
+          with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:
+              f.write("## Production capability probes\n\n")
+              for name,state in outcomes: f.write(f"- {name}: {state}\n")
+              f.write("\nReadiness, boundary and readback checks are not proof of universal capability health.\n")
+          sys.exit(1 if any(state=="fail" for _,state in outcomes) else 0)
+          PY
+      - name: Open deduplicated operator incident when a probe fails
+        if: failure() && steps.probe.conclusion == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          title="Operations probe requires investigation"
+          existing=$(gh issue list --state open --search '"Operations probe requires investigation" in:title' --limit 50 --json title,number --jq '.[] | select(.title=="Operations probe requires investigation") | .number')
+          if [ -z "$existing" ]; then
+            gh issue create --title "$title" --body "A scheduled or manually dispatched production probe failed. Review the sanitized step summary: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. This is an attention signal, not a confirmed outage. Close after investigation; no automated closure or repeated comments."
+          fi

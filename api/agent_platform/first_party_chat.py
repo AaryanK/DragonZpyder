@@ -13,6 +13,8 @@ import json
 import logging
 import os
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
+from time import monotonic_ns
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
@@ -671,10 +673,60 @@ def _fingerprint(payload: ChatInput) -> str:
 # Progress is an additive, bounded projection of the existing request ledger.
 # A missing migration never changes request admission or executes work twice.
 _progress_ready = False
+_failure_evidence_ready = False
+# Bound only after the request reservation, private to this execution context.
+_failure_capture = ContextVar("dz_request_failure_capture", default=None)
+
+
+def _failure_snapshot(exc, capture):
+    # Explicit classifications only; never retain exception messages or locals.
+    if isinstance(exc, asyncio.CancelledError):
+        category = "cancelled"
+    elif isinstance(exc, TimeoutError):
+        category = "timeout"
+    elif isinstance(exc, HTTPException):
+        category = ("http_client_error" if 400 <= exc.status_code < 500
+                    else "http_server_error" if 500 <= exc.status_code < 600
+                    else "http_other")
+    elif isinstance(exc, asyncpg.PostgresError):
+        category = "database_error"
+    elif isinstance(exc, PermissionError):
+        category = "permission_error"
+    else:
+        category = "unclassified"
+    stage = capture.get("stage", "execution")
+    receipt = {"category":category,"stage":stage if stage in ("execution","persistence") else "execution"}
+    progress = capture.get("progress")
+    if progress is not None:
+        receipt["stream_metrics"] = progress.metrics()
+    collector = capture.get("collector")
+    if collector is not None:
+        receipt["execution_telemetry"] = collector.snapshot(
+            status="cancelled" if category=="cancelled" else "failed")
+    return receipt
+
+
+async def _save_failure_evidence(owner, request_id, exc, capture):
+    if not _failure_evidence_ready:
+        return
+    # Separate best-effort write after the authority-bearing uncertainty marker.
+    # Never change a completed request or clear an uncertain reservation.
+    try:
+        async with asyncio.timeout(2):
+            receipt = _failure_snapshot(exc, capture)
+            async with _conversation_db() as db:
+                await db.execute("""UPDATE dz_first_party_chat_requests
+                    SET failure_evidence=$3::jsonb
+                    WHERE owner_id=$1 AND request_id=$2 AND status='uncertain'
+                    AND failure_evidence IS NULL""", owner, request_id, json.dumps(receipt))
+    except Exception:
+        pass
+
 
 async def prepare_execution_progress():
-    global _progress_ready
+    global _progress_ready, _failure_evidence_ready
     _progress_ready = False
+    _failure_evidence_ready = False
     if os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") != "1":
         return
     try:
@@ -693,13 +745,41 @@ async def prepare_execution_progress():
     except Exception:
         # Ordinary chat remains available. Clients can see replay unavailable.
         pass
+    # Diagnostic schema is independent of progress replay and admission.
+    try:
+        async with asyncio.timeout(5):
+            async with _conversation_db() as db:
+                async with db.transaction():
+                    await db.execute("SET LOCAL lock_timeout = '2s'")
+                    exists = await db.fetchval("""SELECT EXISTS(SELECT 1 FROM information_schema.columns
+                        WHERE table_schema=current_schema() AND table_name='dz_first_party_chat_requests'
+                        AND column_name='failure_evidence' AND data_type='jsonb')""")
+                    if not exists:
+                        await db.execute("ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS failure_evidence jsonb")
+        _failure_evidence_ready = True
+    except Exception:
+        pass
+    from .execution_journal import prepare as prepare_journal
+    await prepare_journal(_conversation_db)
     # Scheduling metadata is independent of replay readiness. Never bootstrap
     # a missing scheduler table or modify its authority/dispatch state.
     for statement in (
+        "ALTER TABLE IF EXISTS dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS client_received_at timestamptz, ADD COLUMN IF NOT EXISTS client_delivery_metrics jsonb",
+        "ALTER TABLE IF EXISTS dz_openrouter_voice_speech ADD COLUMN IF NOT EXISTS playback_ended_at timestamptz",
         "ALTER TABLE IF EXISTS dz_native_workflows ADD COLUMN IF NOT EXISTS scheduled_wake_at timestamptz",
         "ALTER TABLE IF EXISTS dz_native_workflows ADD COLUMN IF NOT EXISTS failure_report jsonb",
+        "ALTER TABLE IF EXISTS dz_native_workflows ADD COLUMN IF NOT EXISTS failure_evidence jsonb",
+        "ALTER TABLE IF EXISTS dz_native_workflows ADD COLUMN IF NOT EXISTS scheduling_traceparent text",
         "ALTER TABLE IF EXISTS dz_personal_mcp_goals ADD COLUMN IF NOT EXISTS scheduled_wakes_at jsonb",
         "ALTER TABLE IF EXISTS dz_agent_artifacts ADD COLUMN IF NOT EXISTS editor_source bytea, ADD COLUMN IF NOT EXISTS parent_artifact_id uuid",
+        """CREATE TABLE IF NOT EXISTS dz_client_daily_activity (
+    owner_id text NOT NULL,
+    day date NOT NULL,
+    surface text NOT NULL CHECK(surface IN ('browser','android')),
+    event text NOT NULL CHECK(event IN ('conversation_opened','client_error','request_unconfirmed','response_applied')),
+    event_count integer NOT NULL CHECK(event_count BETWEEN 1 AND 1000),
+    PRIMARY KEY(owner_id,day,surface,event)
+)""",
         """CREATE TABLE IF NOT EXISTS dz_browser_push_subscriptions (
             owner_id text NOT NULL, endpoint_hash text PRIMARY KEY, encrypted_subscription bytea NOT NULL,
             created_at timestamptz NOT NULL DEFAULT now(), last_seen_at timestamptz NOT NULL DEFAULT now())""",
@@ -718,19 +798,28 @@ async def prepare_execution_progress():
 
 class ExecutionProgress:
     """Bounded public event snapshot, bound only after the ledger accepts a request."""
-    def __init__(self, owner, request_id):
+    def __init__(self, owner, request_id, *, clock=monotonic_ns):
         self.owner, self.request_id = owner, request_id
+        self.clock = clock
+        self.started_ns = self.stopped_ns = None
+        self.first_text_ns = self.first_enqueued_text_ns = None
+        self.emitted_text_chunks = self.enqueued_text_chunks = self.queue_dropped = 0
         self.events = []
         self.active = False
         self.task = None
         self.sequence = 0
 
     def begin(self):
+        self.started_ns = self.clock()
         self.active = True
         if _progress_ready:
             self.task = asyncio.create_task(self._periodic())
 
     def record(self, event):
+        if self.active and event.get("type") == "delta":
+            self.emitted_text_chunks += 1
+            if self.first_text_ns is None:
+                self.first_text_ns = self.clock()
         if not self.active or event.get("type") not in ("phase","tool_status","artifact_status","plan_status"):
             return event
         # Only server-authored metadata, never deltas or raw tool results.
@@ -740,6 +829,32 @@ class ExecutionProgress:
         projected = {**event, "sequence": self.sequence, "server_observed_at": datetime.now(timezone.utc).isoformat()}
         self.events.append(projected)
         return projected
+
+    def note_enqueue(self, event, enqueued):
+        if not self.active:
+            return
+        if not enqueued:
+            self.queue_dropped += 1
+        elif event.get("type") == "delta":
+            self.enqueued_text_chunks += 1
+            if self.first_enqueued_text_ns is None:
+                self.first_enqueued_text_ns = self.clock()
+
+    def metrics(self):
+        def elapsed(end):
+            if self.started_ns is None or end is None:
+                return None
+            return round(max(0,end-self.started_ns)/1_000_000,3)
+        return {
+            "collector_to_first_text_ms":elapsed(self.first_text_ns),
+            "collector_to_first_enqueued_text_ms":elapsed(self.first_enqueued_text_ns),
+            "collector_to_stop_ms":elapsed(self.stopped_ns),
+            "emitted_text_chunks":self.emitted_text_chunks,
+            "enqueued_text_chunks":self.enqueued_text_chunks,
+            "queue_dropped_before_stop":self.queue_dropped,
+            "root_progress_events_observed":self.sequence,
+            "progress_events_retained":len(self.events),
+        }
 
     async def flush(self):
         if not _progress_ready or not self.events:
@@ -759,6 +874,10 @@ class ExecutionProgress:
             await self.flush()
 
     async def stop(self):
+        # Capture server-side execution stop, not response persistence/delivery.
+        if self.stopped_ns is None:
+            self.stopped_ns = self.clock()
+        self.active = False
         if self.task:
             self.task.cancel()
             await asyncio.gather(self.task, return_exceptions=True)
@@ -824,6 +943,69 @@ async def request_telemetry(request_id: UUID, request: Request):
     return evidence
 
 
+class ClientActivityInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    surface: Literal["browser","android"]
+    event: Literal["conversation_opened","client_error","request_unconfirmed","response_applied"]
+
+
+@router.post("/client-activity")
+async def client_activity(payload:ClientActivityInput,request:Request):
+    user=await _owner(request,changing=True)
+    # Fixed categories and per-owner daily cap; no URL, content, device
+    # fingerprint, error string, stack trace or conversation identity.
+    try:
+        async with asyncio.timeout(2):
+            async with _conversation_db() as db:
+                await db.execute("""INSERT INTO dz_client_daily_activity(owner_id,day,surface,event,event_count)
+                    VALUES($1,(now() AT TIME ZONE 'UTC')::date,$2,$3,1)
+                    ON CONFLICT(owner_id,day,surface,event) DO UPDATE
+                    SET event_count=dz_client_daily_activity.event_count+1
+                    WHERE dz_client_daily_activity.event_count<1000""",user,payload.surface,payload.event)
+    except Exception:
+        raise HTTPException(503,"Client activity unavailable") from None
+    return {"accepted":True}
+
+
+class DeliveryMetrics(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    first_delta_ms: int | None = Field(default=None, ge=0, le=3600000, strict=True)
+    applied_ms: int | None = Field(default=None, ge=0, le=3600000, strict=True)
+    visible_at_apply: bool | None = Field(default=None, strict=True)
+
+
+@router.post("/requests/{request_id}/delivery-receipt")
+async def acknowledge_delivery(request_id: UUID, request: Request, metrics: DeliveryMetrics | None = None):
+    # Authenticated, CSRF-protected, first receipt only. A client observation
+    # is not proof that a human read the answer or that its task succeeded.
+    user = await _owner(request, changing=True)
+    if os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") != "1":
+        raise HTTPException(503, "Request ledger is not enabled")
+    try:
+        async with asyncio.timeout(3):
+            async with _conversation_db() as db:
+                if metrics is not None and metrics.applied_ms is not None:
+                    if metrics.first_delta_ms is not None and metrics.first_delta_ms>metrics.applied_ms:
+                        raise HTTPException(422,"Invalid delivery timing order")
+                    received = await db.fetchval("""UPDATE dz_first_party_chat_requests
+                        SET client_received_at=coalesce(client_received_at,now()),
+                            client_delivery_metrics=coalesce(client_delivery_metrics,$3::jsonb)
+                        WHERE owner_id=$1 AND request_id=$2 AND status='completed'
+                        RETURNING client_received_at""",user,request_id,json.dumps(metrics.model_dump()))
+                else:
+                    received = await db.fetchval("""UPDATE dz_first_party_chat_requests
+                        SET client_received_at=coalesce(client_received_at,now())
+                        WHERE owner_id=$1 AND request_id=$2 AND status='completed'
+                        RETURNING client_received_at""",user,request_id)
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(503,"Delivery receipt unavailable") from None
+    if received is None:
+        raise HTTPException(404,"Completed request not found")
+    return {"recorded":True}
+
+
 @router.post("/requests/{request_id}/cancel")
 async def cancel_request(request_id: UUID, request: Request):
     user = await _owner(request, changing=True)
@@ -868,8 +1050,10 @@ async def chat_stream(payload: ChatInput, request: Request):
         # A disconnected or slow consumer must never block agent execution.
         try:
             queue.put_nowait(event)
+            progress.note_enqueue(event,True)
         except asyncio.QueueFull:
             stream_dropped += 1
+            progress.note_enqueue(event,False)
     emit.progress = progress
     def encode(event):
         return "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
@@ -1123,17 +1307,30 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
     # The reservation is committed before execution. A process loss between
     # external side effects and result persistence remains uncertain, never
     # automatically replayed. This is not an exactly-once tool guarantee.
+    capture = {"stage":"execution","collector":None,
+               "progress":progress if isinstance(progress,ExecutionProgress) else None}
+    capture_token = _failure_capture.set(capture)
+    journal = None
+    journal_outcome = "scope_ended_unconfirmed"
     try:
+        from .execution_journal import begin as begin_journal
+        journal = await begin_journal(_conversation_db,owner=user,request_id=request_id)
+        capture["journal"] = journal
         # Preserve the ledger fingerprint of the exact submitted request.
         # Model discovery is independent of dispatch consent.
-        if authority is not None:
-            result = await _execute_chat(payload, request, user, conversation_id, emit, authority=authority)
-        else:
-            result = await (_execute_chat(payload, request, user, conversation_id, emit) if emit is not None else _execute_chat(payload, request, user, conversation_id))
+        from observability import operation_span
+        with operation_span("personal.request.execute",parent_headers={}) as span:
+            span.set_attribute("dragonzpyder.origin_request_id",str(request_id))
+            if authority is not None:
+                result = await _execute_chat(payload, request, user, conversation_id, emit, authority=authority)
+            else:
+                result = await (_execute_chat(payload, request, user, conversation_id, emit) if emit is not None else _execute_chat(payload, request, user, conversation_id))
+        capture["stage"] = "persistence"
         result["request_id"] = str(request_id)
         if isinstance(progress, ExecutionProgress):
             await progress.stop()
             result["progress_events"] = progress.events
+            result["stream_metrics"] = progress.metrics()
         async with _conversation_db() as db:
             from .hatchet_library_events import ready as event_ready,publish
             if (event_ready() and authority is None and result.get("status")=="completed"
@@ -1151,8 +1348,10 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
                        response=$3::jsonb, updated_at=now()
                        WHERE owner_id=$1 AND request_id=$2 AND status='accepted'""",
                     user, request_id, json.dumps(result))
+        journal_outcome = "scope_returned"
         return result
-    except BaseException:
+    except BaseException as exc:
+        journal_outcome = "scope_cancelled" if isinstance(exc,asyncio.CancelledError) else "scope_raised"
         if isinstance(progress, ExecutionProgress) and progress.active:
             await progress.stop()
         # Best-effort uncertainty marker; if storage is unavailable the durable
@@ -1165,7 +1364,14 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
                     user, request_id)
         except Exception:
             pass
+        await _save_failure_evidence(user, request_id, exc, capture)
         raise
+    finally:
+        try:
+            if journal is not None:
+                await journal.close(journal_outcome)
+        finally:
+            _failure_capture.reset(capture_token)
 
 
 async def _stream_agent(agent, inputs, config, emit):
@@ -1343,6 +1549,13 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     from .execution_contract import execution_receipt_report
     from .runtime import model_client
     from .runtime import build_agent
+    from .run_telemetry import RunTelemetry
+    run_telemetry=RunTelemetry()
+    capture=_failure_capture.get()
+    if capture is not None:
+        capture["collector"]=run_telemetry
+        if capture.get("journal") is not None:
+            capture["journal"].collector=run_telemetry
 
     from . import artifacts
     artifact_run = payload.request_id or uuid4()
@@ -1413,6 +1626,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 transport=ScopedComputerTransport.from_environment(),authorize=authorize_computer,
                 **({"warm_pool":warm_pool} if warm_pool is not None else {}),
                 deadline_seconds=360 if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else 180)
+            computer_run.telemetry=run_telemetry
             computer_artifacts=ComputerArtifacts(run=computer_run,db_factory=_conversation_db,
                 owner=user,run_id=artifact_run,allowed_ids=payload.attachment_ids)
         except (KeyError,ValueError,RuntimeError):
@@ -1453,7 +1667,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 tools.extend(await managed_catalog_tools(
                     manager=manager, owner=user, selected_account_ids=chosen,
                     scheduled=False, objective=payload.message, conversation_id=conversation_id,
-                    automatic_account_ids=automatic,live_actions=live_actions,
+                    automatic_account_ids=automatic,live_actions=live_actions, telemetry=run_telemetry,
                     routine_request=(payload.request_id,payload.message) if discover_apps and payload.request_id else None,
                     **({"authorize":authority or authorize_apps} if authority or discover_apps else {}),
                 ))
@@ -1512,8 +1726,6 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         modality_token=modality_context.set(payload.interaction_modality)
         keep_warm = False
         try:
-            from .run_telemetry import RunTelemetry
-            run_telemetry=RunTelemetry()
             workflow_tools=[]
             from . import native_workflows as native
             from .execution_contract import explicit_cron_intent, explicit_cron_grant, explicit_library_event_intent
@@ -1621,7 +1833,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     async def authorize_memory():
                         if await _owner(request,changing=True)!=user:
                             raise PermissionError("Memory authority revoked")
-                    memory_tools=native_memory_tools(owner=user,db_factory=_conversation_db,authorize=authorize_memory)
+                    memory_tools=native_memory_tools(owner=user,db_factory=_conversation_db,authorize=authorize_memory,telemetry=run_telemetry)
             product_tools=[]
             if authority is None:
                 async def authorize_product_context():
@@ -1641,7 +1853,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             if computer_run is not None and (memory_tools or product_tools) and getattr(computer_run, 'warm_reuse_enabled', False):
                 computer_run.disable_warm_reuse()
             agent = build_agent(
-                selected_model, runtime._checkpointer,
+                selected_model, runtime._checkpointer, telemetry=run_telemetry,
                 **({"memory_tools":memory_tools} if memory_tools else {}),
                 **({"product_tools":product_tools} if product_tools else {}),
                 delegated_tools=tools if tools else None,

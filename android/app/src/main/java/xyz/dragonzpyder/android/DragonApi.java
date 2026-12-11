@@ -104,8 +104,9 @@ public final class DragonApi {
             throw new IOException("Unexpected API destination");
         HttpURLConnection connection = (HttpURLConnection) uri.toURL().openConnection();
         connection.setInstanceFollowRedirects(false);
-        connection.setConnectTimeout(15000);
-        connection.setReadTimeout(150000);
+        boolean telemetry=path.equals("/dz/v2/personal/client-activity")||path.endsWith("/delivery-receipt");
+        connection.setConnectTimeout(telemetry?2000:15000);
+        connection.setReadTimeout(telemetry?3000:150000);
         connection.setRequestProperty("Accept", "application/json");
         connection.setRequestProperty("Cache-Control", "no-store");
         connection.setRequestMethod(method);
@@ -408,6 +409,16 @@ public final class DragonApi {
             if(!id.equals(result.optString("request_id")))throw new IOException("Cancellation response identity mismatch");
             return result;
         }finally{c.disconnect();}
+    }
+    synchronized void observeClient(String binding,String event,String requestId) {
+        // No cross-account replay. This is a best-effort observation, not an
+        // agent call. Never pass error content or device identifiers.
+        if(binding.isEmpty()||!binding.equals(requestBinding)||!firstParty||!authenticated)return;
+        try{
+            if(requestId!=null&&supportsRequestLedger())
+                call("/dz/v2/personal/requests/"+UUID.fromString(requestId)+"/delivery-receipt",new JSONObject());
+            call("/dz/v2/personal/client-activity",DragonApi.object("surface","android").put("event",event));
+        }catch(Exception ignored){}
     }
     synchronized JSONObject requestStatus(String id) throws Exception {
         if(!supportsRequestLedger())throw new IOException("Request recovery is unavailable on this server.");

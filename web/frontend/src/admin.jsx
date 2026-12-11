@@ -11,7 +11,7 @@ function formatUsd(value) {
   return value === null || value === undefined ? "Unknown" : "$" + Number(value).toFixed(6);
 }
 
-function OpsTable({ title, rows, columns }) {
+function OpsTable({ title, rows, columns, onRequestInspect }) {
   const [query,setQuery]=useState(""),[page,setPage]=useState(0),[sort,setSort]=useState(null);
   const values=Array.isArray(rows)?rows:[];
   const filtered=values.filter(row=>columns.some(([key])=>String(row[key]??"").toLowerCase().includes(query.trim().toLowerCase())));
@@ -19,7 +19,7 @@ function OpsTable({ title, rows, columns }) {
   const pageCount=Math.max(1,Math.ceil(filtered.length/25)),current=Math.min(page,pageCount-1);
   return <section className="table-box"><h2>{title}</h2>{values.length>5&&<div className="ops-table-toolbar"><label>Filter <input type="search" aria-label={"Filter "+title} value={query} onChange={e=>{setQuery(e.target.value);setPage(0);}} placeholder="Search returned records"/></label><small>{filtered.length} of {values.length} returned records</small></div>}<div className="table-scroll">
     <table><thead><tr>{columns.map(([key,label]) => <th key={key} aria-sort={sort?.key===key?(sort.direction===1?"ascending":"descending"):"none"}><button className="ops-sort" onClick={()=>{setSort(s=>({key,direction:s?.key===key?-s.direction:1}));setPage(0);}}>{label}{sort?.key===key?(sort.direction===1?" ↑":" ↓"):""}</button></th>)}</tr></thead>
-      <tbody>{filtered.slice(current*25,current*25+25).map((row,i) => <tr key={i}>{columns.map(([key]) => <td key={key}>{row[key] == null ? "Unknown" : String(row[key])}</td>)}</tr>)}
+      <tbody>{filtered.slice(current*25,current*25+25).map((row,i) => <tr key={i}>{columns.map(([key]) => <td key={key}>{row[key] == null ? "Unknown" : key==="request_id"&&onRequestInspect&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String(row[key]))?<button className="ops-sort" title="Inspect this request" onClick={()=>onRequestInspect(String(row[key]))}>{String(row[key])}</button>:String(row[key])}</td>)}</tr>)}
         {!filtered.length && <tr><td colSpan={columns.length}>{values.length?"No matching records.":"No records returned."}</td></tr>}</tbody></table></div>{pageCount>1&&<div className="ops-table-toolbar"><button disabled={current===0} onClick={()=>setPage(current-1)}>Previous</button><span>Page {current+1} of {pageCount}</span><button disabled={current===pageCount-1} onClick={()=>setPage(current+1)}>Next</button></div>}</section>;
 }
 function Distribution({title, values}) {
@@ -220,8 +220,48 @@ function ObservationPanel(){
   <OpsTable title="Individual model and media calls" rows={data.observations} columns={OBS_COLUMNS}/><button onClick={()=>{const url=URL.createObjectURL(new Blob([data.observations.map(r=>JSON.stringify(r)).join("\n")+"\n"],{type:"application/x-ndjson"}));const a=document.createElement("a");a.href=url;a.download="dragonzpyder-inference-observations.jsonl";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}}>Export observations</button></>}
   </section>
 }
+function EvidenceTable({title,report,onRequestInspect}) {
+  if(!report)return null;
+  const rows=Array.isArray(report.rows)?report.rows:[];
+  const columns=Object.keys(rows[0]||{}).map(k=>[k,k.replaceAll("_"," ")]);
+  return <div><p className="data-note">{title}: {report.state} · {rows.length} returned records{report.truncated?" · truncated":""}{report.partial_sources?" · partial sources":""}{report.observed_at?" · observed "+report.observed_at:""}</p>
+    {report.state==="available"&&columns.length>0?<OpsTable title={title} rows={rows} columns={columns} onRequestInspect={onRequestInspect}/>:null}
+    {report.state==="available"&&rows.length===0?<p>No matching persisted records.</p>:null}
+  </div>;
+}
+function EvidencePanel(){
+  const [view,setView]=useState("catalog"),[input,setInput]=useState(""),[requestId,setRequestId]=useState("");
+  const [data,setData]=useState(null),[error,setError]=useState(""),[busy,setBusy]=useState(false),[revision,setRevision]=useState(0);
+  useEffect(()=>{
+    if(view==="request"&&!requestId){setData(null);return;}
+    const controller=new AbortController();
+    setBusy(true);setData(null);setError("");
+    const params=new URLSearchParams({view,...(view==="request"?{request_id:requestId}:{})});
+    fetch("/admin/api/evidence?"+params,{credentials:"same-origin",cache:"no-store",signal:controller.signal})
+      .then(async r=>{if(!r.ok)throw Error("Evidence service HTTP "+r.status);return r.json()})
+      .then(r=>{if(!controller.signal.aborted)setData(r)})
+      .catch(e=>{if(!controller.signal.aborted)setError(e.message)})
+      .finally(()=>{if(!controller.signal.aborted)setBusy(false)});
+    return ()=>controller.abort();
+  },[view,requestId,revision]);
+  useEffect(()=>{
+    if(!["live","alerts"].includes(view)||busy)return;
+    const timer=setTimeout(()=>setRevision(v=>v+1),15000);
+    return ()=>clearTimeout(timer);
+  },[view,busy,revision]);
+  const inspectRequest=id=>{setInput(id);setRequestId(id);setView("request");setRevision(v=>v+1);};
+  return <section><p className="data-note">Read-only persisted metadata. Source unavailability is not zero activity; results are bounded. No customer content or credentials.</p>
+    <div className="toolbar"><label>Evidence view <select value={view} onChange={e=>{setView(e.target.value);setError("");setBusy(false);setData(null)}}><option value="catalog">Database inventory</option><option value="recent">Recent requests</option><option value="request">Request explorer</option><option value="coverage">Inference coverage and failures</option><option value="tools">Observed tool performance</option><option value="workflows">Workflow and event operations</option><option value="product">Product engagement and retention</option><option value="incidents">Incident candidates</option><option value="hatchet">Hatchet worker and queue health</option><option value="resources">Artifacts, computer, media and voice</option><option value="costs">Cost and budget ledgers</option><option value="capabilities">Capability and canary evidence</option><option value="live">Live activity (15s polling)</option><option value="delivery">Browser delivery receipts</option><option value="alerts">Operational alerts</option><option value="invoices">Invoice reconciliation</option></select></label><button disabled={busy||(view==="request"&&!requestId)} onClick={()=>setRevision(v=>v+1)}>Refresh</button></div>
+    {view==="request"&&<form className="toolbar" onSubmit={e=>{e.preventDefault();setRequestId(input.trim());setRevision(v=>v+1)}}><label>Request UUID <input required value={input} onChange={e=>setInput(e.target.value)} maxLength={36}/></label><button disabled={busy}>Inspect</button></form>}
+    {busy&&<p role="status">Loading persisted evidence…</p>}{error&&<p role="alert">{error}</p>}
+    {data&&<><p className="data-note">Observed at {data.observed_at}</p>{data.note&&<p>{data.note}</p>}
+      {Object.entries(data.sources||{}).map(([name,report])=>view==="catalog"?<section key={name}><h2>{name} connection</h2><EvidenceTable title={name+" tables"} report={report.tables}/><EvidenceTable title={name+" columns"} report={report.columns}/></section>:<EvidenceTable key={name} title={name} report={report} onRequestInspect={inspectRequest}/>)}
+      {view==="request"&&<>{data.inference?<><p>Recorded inference calls: {data.inference.recorded_calls??"Unknown"}{data.inference.truncated?" · truncated":""}</p><OpsTable title="Correlated inference observations" rows={data.inference.observations} columns={OBS_COLUMNS}/></>:<p>Inference correlation unavailable or withheld.</p>}</>}
+    </>}
+  </section>
+}
 function AdminPage() {
-  const sections=[["overview","Overview"],["activity","Product & harness"],["usage","Model usage"],["observations","Inference calls"],["configuration","Configuration"],["railway","Infrastructure"],["resources","Resources"],["traffic_history","Traffic history"],["traffic","Recent traffic"],["github","Engineering"],["repository","Repository"],["langfuse","Traces"]];
+  const sections=[["overview","Overview"],["activity","Product & harness"],["evidence","Operational evidence"],["usage","Model usage"],["observations","Inference calls"],["configuration","Configuration"],["railway","Infrastructure"],["resources","Resources"],["traffic_history","Traffic history"],["traffic","Recent traffic"],["github","Engineering"],["repository","Repository"],["langfuse","Traces"]];
   const [tab,setTab]=useState(()=>sections.some(([key])=>key===location.hash.slice(1))?location.hash.slice(1):"overview");
   const choose=key=>{setTab(key);history.replaceState(null,"","#"+key);};
   const [days, setDays] = useState(30);
@@ -264,7 +304,7 @@ function AdminPage() {
         <a href="/account" className="account-link">Account ↗</a>
       </header>
       <div className="ops-shell"><nav className="ops-tabs" aria-label="Operations sections">{sections.map(([key,label])=><button key={key} aria-pressed={tab===key} onClick={()=>choose(key)}>{label}</button>)}</nav><div className="ops-content"><h2 className="ops-page-title">{sections.find(([key])=>key===tab)?.[1]}</h2>
-      {tab==="observations" ? <ObservationPanel/> : tab!=="usage" ? <Operations key={tab} source={tab}/> : <>
+      {tab==="evidence" ? <EvidencePanel/> : tab==="observations" ? <ObservationPanel/> : tab!=="usage" ? <Operations key={tab} source={tab}/> : <>
       <form className="toolbar" onSubmit={e => {
         e.preventDefault();
         if (!filter || /^[a-z0-9_-]{2,60}$/.test(filter)) setApplied(filter);

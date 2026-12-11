@@ -73,6 +73,11 @@ def test_native_memory_tool_requires_live_authority_before_read():
     import asyncio
     from agent_platform.memory import native_memory_tools
     async def denied():raise PermissionError("revoked")
-    tool=native_memory_tools(owner="owner-a",db_factory=None,authorize=denied)[0]
+    from agent_platform.run_telemetry import RunTelemetry
+    telemetry=RunTelemetry()
+    tool=native_memory_tools(owner="owner-a",db_factory=None,authorize=denied,telemetry=telemetry)[0]
     with pytest.raises(PermissionError):
         asyncio.run(tool.ainvoke({"query":"example"}))
+    events=telemetry.snapshot(status="failed")["boundary_events"]
+    assert len(events)==1 and events[0]["stage"]=="memory_retrieval" and events[0]["outcome"]=="denied"
+    assert events[0]["result_count"] is None and "example" not in str(events)
