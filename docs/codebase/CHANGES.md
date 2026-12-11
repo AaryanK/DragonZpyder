@@ -1,5 +1,20 @@
 # Codebase change records
 
+## 2026-12-11 — Production request restoration and execution admission
+
+- `api/agent_platform/first_party_chat.py`: store the server-generated checkpoint turn identity in the committed request response; reconstruct the user-visible final answer from that exact identity even when checkpoint evidence is incomplete. Recover unmatched legacy incomplete responses separately, without guessing their original turn.
+- `api/tests/test_first_party_chat.py`: verify stable turn association, replacement of incomplete checkpoint prose, and legacy recovery.
+- `web/frontend/src/workspace-controller.js`: remove the arbitrary three-running and twelve-retained conversation admission ceilings; retain same-conversation serialization and backend admission, bounded recovery index and session checks.
+- `web/frontend/src/PersonalTemplate.jsx`: label legacy recovered responses and exclude them from current-task continuation controls.
+- `web/frontend/tests/native-routing.spec.js`: exercise four concurrent independent chat submissions.
+- `api/agent_platform/gateway_protocol.py`, `api/main.py`, `api/agent_platform/execution_contract.py`, `api/agent_platform/runtime.py`, `api/agent_platform/run_telemetry.py`: preserve upstream authorization denials as a typed nontransient inference failure; no retry or raw provider error exposure. Present actionable access/budget guidance without guessing the exact cause of a 403.
+- `api/tests/test_first_party_agent_stream.py`: verify the provider access denial does not trigger regeneration.
+- `api/agent_platform/computer_run.py`, `api/agent_platform/first_party_chat.py`: permit up to 256 Computer calls in the existing metered 600-second production foreground grant; wait longer on definitive capacity pressure within that grant rather than the old 30-second admission window. Keep current owner isolation, spend reservations, operation deadlines and cleanup checks.
+- `api/tests/test_native_harness_extensions.py`: test the expanded grant boundary.
+- `api/agent_platform/mcp_managed_catalog.py`, `api/agent_platform/harness.py`, `api/tests/test_mcp_connections.py`: enable unfiltered paged registered-service inventory and guide model to live per-service tool inventory.
+
+No new provider scopes, migrations, services or production resource settings. The namespace host still supports one active logical session; bounded waiting and a larger per-run call allowance are not a durable queue or proof of hundred-user/hundred-request physical capacity. Dedicated multi-session scheduling and isolation qualification, MCP result-bound/error propagation, durable graph resume, tool receipt detail, and content-level artifact verification remain follow-up work.
+
 ## 2026-12-11 — Empty MCP search result compatibility
 
 - `api/agent_platform/gateway_protocol.py`: normalize only empty tool content lists to the JSON string `[]` before existing validation; preserve role, outstanding call ID, and nontext restrictions.
