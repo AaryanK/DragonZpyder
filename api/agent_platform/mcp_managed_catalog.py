@@ -261,14 +261,14 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
             async with catalog._operation("describe",provider_id):
                 if catalog._authorize is not None:
                     await catalog._authorize()
-                _,policy,grant,remote=await mcp_actions.resolve(catalog.manager,catalog.owner,provider_id,tool_name,
+                record,policy,grant,remote=await mcp_actions.resolve(catalog.manager,catalog.owner,provider_id,tool_name,
                      **({"dynamic":True} if dynamic_pair(provider_id,tool_name) else {}),
                      **({"automatic_chat":True} if provider_id in getattr(catalog,"_automatic_accounts",()) else {}))
                 schema=input_schema(remote)
                 if len(mcp_actions.canonical(schema))>32000:
                     raise ValueError("Schema bound")
                 return {"input_schema":_redact(schema,grant.headers["Authorization"][7:]),
-                        "permission":"routine_if_explicit_else_approval" if policy.get("routine_eligible") and getattr(catalog,"_routine_request",None) else "exact_user_approval_required"}
+                        "permission":"routine_if_explicit_else_approval" if policy.get("routine_eligible") and getattr(catalog,"_routine_request",None) and record.get("automatic_actions") is True else "account_write_consent_required" if policy.get("routine_eligible") and getattr(catalog,"_routine_request",None) else "exact_user_approval_required"}
         except Exception:
             raise ToolException("Reviewed action description unavailable") from None
 
@@ -293,6 +293,8 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
                     **({"routine_request":routine} if routine else {}),
                     **({"dynamic":True} if dynamic_pair(provider_id,tool_name) else {}),
                     **({"automatic_chat":True} if provider_id in getattr(catalog,"_automatic_accounts",()) else {}))
+                if draft.get("state")=="connection_authorization_required":
+                    return draft
                 if routine and draft.get("routine_request_id")==str(routine[0]):
                     action_id=draft["action_id"]
                     provider_result={}
