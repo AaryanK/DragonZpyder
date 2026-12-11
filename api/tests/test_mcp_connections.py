@@ -740,7 +740,10 @@ def test_github_app_read_pilot_registry(monkeypatch):
     assert provider.issuer == "https://github.com/login/oauth"
     assert provider.mcp_url == "https://api.githubcopilot.com/mcp"
     assert provider.requested_scopes == ()
-    assert provider.readonly_tools == {"get_file_contents", "issue_read"}
+    assert len(provider.readonly_tools) == 26
+    assert {"get_file_contents", "issue_read", "list_issues", "list_branches", "get_me",
+            "search_repositories", "pull_request_read"} <= provider.readonly_tools
+    assert not provider.readonly_tools.intersection({"delete_file", "issue_write", "merge_pull_request", "push_files", "run_secret_scanning", "ui_get"})
     assert not provider.approval_tools and not provider.scheduled_tools
     assert "synthetic-secret" not in repr(provider)
     monkeypatch.delenv("DZ_GITHUB_APP_CLIENT_SECRET")
@@ -769,7 +772,22 @@ def test_github_app_empty_scope_token_and_owner_bound_grant(manager, monkeypatch
                                     capability="get_file_contents", authorized=True)
         assert grant.capability_ids == {"get_file_contents"}
         assert grant.headers["Authorization"] == "Bearer synthetic-user-access-token"
-        for owner, capability in (("owner-two", "get_file_contents"), ("owner-one", "issue_write")):
+        for name in provider.readonly_tools:
+            read_grant = await service.grant(owner="owner-one", alias=alias,
+                                             capability=name, authorized=True)
+            assert read_grant.capability_ids == {name}
+        async def authorize():
+            return None
+        tools = await managed_catalog_tools(manager=service, owner="owner-one",
+                                            selected_account_ids=[alias], authorize=authorize)
+        search = next(t for t in tools if t.name == "search_tools")
+        for query, expected in (("list issues", "list_issues"), ("list branches", "list_branches"),
+                                ("search repositories", "search_repositories"), ("get me", "get_me")):
+            found = search.invoke({"query":query, "limit":20})
+            assert any(item["tool_name"] == expected for item in found)
+        for owner, capability in (("owner-two", "get_file_contents"), ("owner-two", "list_branches"),
+                                  ("owner-one", "issue_write"), ("owner-one", "delete_file"),
+                                  ("owner-one", "merge_pull_request")):
             with pytest.raises(m.ConnectionDenied):
                 await service.grant(owner=owner, alias=alias,
                                     capability=capability, authorized=True)

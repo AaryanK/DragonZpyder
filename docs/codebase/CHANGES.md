@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-12-10 — GitHub foreground read policy expansion
+
+- `api/agent_platform/mcp_connections.py`: route all 26 independently reviewed GitHub reads in the observed live catalog through the existing read broker, including branch and issue listing, searches, commits, releases and account identity. Do not require action approval for these reads. Preserve GitHub user/repository permission enforcement and leave scheduled reads disabled.
+- `api/tests/test_mcp_connections.py`: check policy classification, exact owner-scoped grants and normal catalog search for the newly reviewed operations; deny mutations through the read broker.
+
+Unknown tools and mutations retain the existing risk/approval path. No OAuth expansion, new dispatcher, or execution host changes.
+
+
 ## 2026-12-10 — Agent gateway instruction budget correction
 
 - `api/agent_platform/gateway_protocol.py`: distinguish the assembled system/developer instruction budget (64,000 characters) from the existing 30,000-character user, assistant and tool message limit. Preserve the 125,000-character aggregate conversation cap and all tool schema, authorization and protocol checks.
