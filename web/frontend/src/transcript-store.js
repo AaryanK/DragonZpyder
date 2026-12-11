@@ -72,9 +72,10 @@ export function applyMcpActionUpdates(updates,conversationId){
     if(item?.conversation_id!==conversationId||typeof item.action_id!=="string"||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(item.action_id)||!Object.hasOwn(labels,item.state))continue;
     const old=transcript.rows.find(row=>row.mcpActionId===item.action_id);
     const content=labels[item.state];
+    const mcpRequestId=typeof item.request_id==="string"&&/^[0-9a-f-]{36}$/i.test(item.request_id)?item.request_id:undefined;
     if(old?.mcpActionState===item.state)continue;
-    if(old)publishTranscript({rows:transcript.rows.map(row=>row.id===old.id?{...row,content,mcpActionState:item.state}:row)});
-    else addTranscriptRow("assistant",content,{mcpActionId:item.action_id,mcpActionState:item.state,meta:"MCP action · "+item.action_id.slice(0,8),restoring:true});
+    if(old)publishTranscript({rows:transcript.rows.map(row=>row.id===old.id?{...row,content,mcpActionState:item.state,mcpRequestId}:row)});
+    else addTranscriptRow("assistant",content,{mcpActionId:item.action_id,mcpActionState:item.state,mcpRequestId,meta:"MCP action · "+item.action_id.slice(0,8),restoring:true});
     count++;
   }
   return count;
