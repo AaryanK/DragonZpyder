@@ -3,7 +3,57 @@ import { spawn } from "node:child_process";
 
 const OPS=new Set(["check","oauth","discover","invoke","probe","primitive","interactive","catalog"]);
 const MAX_INPUT=128000, MAX_OUTPUT=256000;
-let active=false;
+// Match the API's two-operation allowance. Other API processes may share
+// this host, so bound admission centrally instead of rejecting normal bursts.
+export function createMcpAdmission({capacity=2,maxWaiting=8,waitMs=15000}={}) {
+  let active=0;
+  const waiting=[];
+  function drain(){
+    while(active<capacity && waiting.length){
+      const next=waiting.shift();
+      next.cleanup();
+      if(next.response?.destroyed){next.reject(new Error("Request cancelled"));continue;}
+      active++;
+      next.resolve(releaseSlot());
+    }
+  }
+  function releaseSlot(){
+    let released=false;
+    return ()=>{
+      if(released)return;
+      released=true;
+      active--;
+      drain();
+    };
+  }
+  return async function admit(response){
+    if(response?.destroyed)throw new Error("Request cancelled");
+    if(active<capacity && waiting.length===0){active++;return releaseSlot();}
+    if(waiting.length>=maxWaiting){
+      console.warn("DZ_MCP_EXECUTION_HOST_QUEUE_FULL");
+      throw Object.assign(new Error("Restricted MCP execution queue full"),{statusCode:503});
+    }
+    return new Promise((resolve,reject)=>{
+      const cancel=(error)=>{
+        const index=waiting.indexOf(entry);
+        if(index<0)return;
+        waiting.splice(index,1);
+        entry.cleanup();
+        reject(error);
+      };
+      const abort=()=>cancel(new Error("Request cancelled"));
+      const timer=setTimeout(()=>{
+        console.warn("DZ_MCP_EXECUTION_HOST_QUEUE_TIMEOUT");
+        cancel(Object.assign(new Error("Restricted MCP execution queue timeout"),{statusCode:503}));
+      },waitMs);
+      const entry={resolve,reject,response,cleanup:()=>{clearTimeout(timer);response?.off("close",abort);}};
+      response?.once("close",abort);
+      waiting.push(entry);
+      drain();
+    });
+  };
+}
+const admitMcp=createMcpAdmission();
 
 export function encodeMcpOperation(operation) {
   if (!operation || typeof operation!=="object" || Array.isArray(operation) || !OPS.has(operation.op))
@@ -23,8 +73,9 @@ export function decodeMcpReceipt(raw) {
 
 export async function runMcpOperation(operation,response) {
   const raw=encodeMcpOperation(operation);
-  if(active)throw Object.assign(new Error("Restricted MCP execution host busy"),{statusCode:503});
-  active=true;
+  const queuedAt=Date.now();
+  const release=await admitMcp(response);
+  console.info("DZ_MCP_EXECUTION_HOST_ADMITTED wait_ms="+(Date.now()-queuedAt));
   try {
     return await new Promise((resolve,reject)=>{
       // Explicitly separate this service process from uid 10001 used for all
@@ -74,5 +125,5 @@ export async function runMcpOperation(operation,response) {
       });
       child.stdin.end(raw);
     });
-  } finally {active=false;}
+  } finally {release();}
 }
