@@ -149,6 +149,7 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
         if record.get("automatic_actions") is not True:
             return {"state":"connection_authorization_required","status":"connection_required",
                     "provider_id":policy["provider"],"tool_name":capability,
+                    "connection_id":alias,"mode":"enable",
                     "manage_url":"https://dragonzpyder.xyz/app?panel=connections&provider="+policy["provider"],
                     "message":"Enable foreground writes once for this connected account in Connected Apps. No action has been submitted."}
         # Trusted request identity is never a model argument. Same exact action
