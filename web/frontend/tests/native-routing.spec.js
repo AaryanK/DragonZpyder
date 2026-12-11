@@ -1715,3 +1715,43 @@ test("MCP selection survives Account to Chat navigation and refresh, but not ide
   await page.reload();
   await expect(indicator).toHaveText("Apps");
 });
+
+
+test("inline MCP account consent continues the same conversation without replaying the original prompt",async({page})=>{
+  const cid="00000000-0000-4000-8000-000000000197",alias="c"+"a".repeat(30);
+  const requests=[];let enabled=false,consentCalls=0;
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,agent_stream_enabled:true,automatic_tools_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true,request_ledger_enabled:true,agent_stream_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"MCP consent fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"MCP consent test"}]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[]}}));
+  await page.route("**/dz/v2/personal/conversations/"+cid+"/workflow-results",r=>r.fulfill({json:{workflow_results:[],mcp_action_updates:[]}}));
+  await page.route("**/dz/internal/mcp/providers",r=>r.fulfill({json:{providers:[{provider_id:"github",description:"GitHub",requested_scopes:[]}]}}));
+  await page.route("**/dz/internal/mcp/connections",r=>r.fulfill({json:{connections:[{connection_id:alias,provider_id:"github",label:"Fixture",status:"active",automatic_chat:true,automatic_actions:enabled,scopes:[]}]}}));
+  await page.route("**/dz/internal/mcp/connections/"+alias+"/automatic-chat",r=>{
+    expect(r.request().postDataJSON()).toEqual({enabled:true,actions:true});consentCalls++;enabled=true;
+    return r.fulfill({json:{automatic_chat:true,automatic_actions:true}});
+  });
+  await page.route("**/dz/v2/personal/chat/stream",r=>{
+    const body=r.request().postDataJSON();requests.push(body);
+    const response=requests.length===1?{dispatch:"dragonzpyder_first_party",conversation_id:cid,message:"Enable GitHub to continue.",status:"incomplete",termination_reason:"external_connection_required",mcp_connection_request:{provider_id:"github",mode:"enable",connection_id:alias}}:{dispatch:"dragonzpyder_first_party",conversation_id:cid,message:"Continuation returned",status:"completed"};
+    return r.fulfill({contentType:"text/event-stream",body:"data: "+JSON.stringify({type:"done",response})+"\n\n"});
+  });
+  await page.goto("/app");
+  await page.getByRole("button",{name:"MCP consent test",exact:true}).click();
+  await page.locator("#message-input").fill("Work on my GitHub repository");
+  await page.locator("#composer").evaluate(form=>form.requestSubmit());
+  const card=page.getByRole("region",{name:"Connect app to continue"});
+  await expect(card).toBeVisible();
+  expect(consentCalls).toBe(0);
+  await card.getByRole("button",{name:"Enable and continue"}).click();
+  await expect(page.getByText("Continuation returned",{exact:true})).toBeVisible();
+  expect(consentCalls).toBe(1);
+  expect(requests).toHaveLength(2);
+  expect(requests[1].conversation_id).toBe(cid);
+  expect(requests[1].message).toContain("do not replay completed or uncertain operations");
+  expect(requests[1].request_id).not.toBe(requests[0].request_id);
+});
