@@ -296,16 +296,21 @@ async def _call_tool_once(client, name, arguments):
 
 class ModernTool:
     """Small broker-compatible binding; all wire operations use official SDK."""
-    def __init__(self,grant,name,schema,description):
+    def __init__(self,grant,name,schema,description,*,verified_client=None):
         self._grant=grant
         self._remote_name=name
         self.name=name
         self.args_schema=schema
         self.description=description
         self.response_format="content"
+        self._verified_client=verified_client
     async def ainvoke(self,arguments):
         from .mcp_broker import schema_digest,validate_arguments
         validate_arguments(self,arguments)
+        if self._verified_client is not None:
+            # The enclosing operation has just discovered this exact schema
+            # in this same live session. The broker checks the expected digest.
+            return normalize_result(await _call_tool_once(self._verified_client,self._remote_name,arguments))
         async with asyncio.timeout(MAX_OPERATION_SECONDS):
             async with open_sdk_client(self._grant) as client:
                 live=await list_approved(client,frozenset({self._remote_name}))
@@ -342,6 +347,29 @@ async def advertised_tool_catalog(grant):
     secret=grant.headers.get("Authorization","")[7:]
     return [{"name":x["name"],"description":x["description"].replace(secret,"[redacted]") if secret else x["description"]}
             for x in names if not secret or secret not in x["name"]]
+
+
+async def modern_invoke(grant, *, name, arguments, expected_schema_sha256):
+    """One SDK session and one live schema check per isolated invocation.
+
+    Preserve the broker's grant, digest, argument, failure and receipt checks.
+    No retry, direct transport fallback or reuse across users/operations.
+    """
+    from .mcp_broker import invoke_granted_mcp_tool, tool_alias
+    if name not in grant.capability_ids:
+        raise McpHostUnavailable("MCP tool outside signed grant")
+    async with asyncio.timeout(MAX_OPERATION_SECONDS):
+        async with open_sdk_client(grant) as client:
+            selected=await list_approved(client,frozenset({name}))
+            if name not in selected:
+                raise McpHostUnavailable("MCP tool not advertised")
+            schema,description=selected[name]
+            tool=ModernTool(grant,name,schema,description,verified_client=client)
+            tool.name=tool_alias(grant.provider_id,name)
+            return await invoke_granted_mcp_tool(
+                tools=[tool],provider_id=grant.provider_id,capability_id=name,
+                approved_ids=grant.capability_ids,arguments=arguments,
+                expected_schema_sha256=expected_schema_sha256,timeout_seconds=30)
 
 
 async def modern_discover(grant):
