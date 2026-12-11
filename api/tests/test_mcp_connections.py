@@ -914,12 +914,16 @@ def test_directory_discovers_unconnected_services_and_resolves_unique_consented_
                                         selected_account_ids=[], authorize=authorize)[0]
         found = await directory.ainvoke({"query": "archive lookup"})
         assert any(x["service"] == "archive" and x["access"] == "connection_required" for x in found)
+        services=await directory.ainvoke({"query":""})
+        assert any(x["service"]=="archive" and x["mode"]=="service_inventory" and x["access"]=="connection_required" for x in services)
         _, alias = await connect(service, provider="archive")
         assert any(x["service"] == "archive" and x["access"] == "enable_chat_access"
                    for x in await directory.ainvoke({"query": "archive lookup"}))
         await service.set_automatic_chat("owner-one", alias, True)
         rows = await service.list_connections("owner-one")
         assert automatic_chat_accounts(rows, [], m.reviewed_providers()) == (alias,)
+        services=await directory.ainvoke({})
+        assert any(x["service"]=="archive" and x["active_accounts"]==1 and x["access"]=="available" for x in services)
         bound = await managed_catalog_tools(manager=service, owner="owner-one", selected_account_ids=[],
                                             automatic_account_ids=(alias,), authorize=authorize)
         assert [t.name for t in bound] == ["search_tools", "describe_tool", "invoke_tool"]
