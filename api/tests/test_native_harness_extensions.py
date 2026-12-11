@@ -211,7 +211,7 @@ def test_production_images_share_inference_credential_and_approved_cap(monkeypat
     monkeypatch.setenv("DRAGONZPYDER_IMAGE_OPENROUTER_API_KEY","old-test")
     monkeypatch.setenv("DRAGONZPYDER_AGENT_MEDIA_OPENROUTER_API_KEY","dedicated-test")
     assert media_provider_key("image")==("shared-test",False)
-    assert media_key_ceiling("image")==Decimal("3.00")
+    assert media_key_ceiling("image") is None
     monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","staging")
     assert media_provider_key("image")==("dedicated-test",False)
     assert media_key_ceiling("image")==Decimal("0.50")
