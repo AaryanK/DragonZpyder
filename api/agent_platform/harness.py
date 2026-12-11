@@ -408,7 +408,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             prompt += (
                 "\nConnected apps: use a relevant bound MCP read directly when available. Otherwise search_tools "
                 "searches authorized reviewed reads locally; use search_apps for unknown capabilities, account "
-                "discovery or when the local catalog has no match. Use live-discovered tools through describe_mcp_action and prepare_mcp_action; "
+                "discovery or when the local catalog has no match. An empty search_tools result is not a failure or proof of no MCP capabilities. For broad capability inventory use search_apps, then list_app_tools for relevant connected services. Use live-discovered tools through describe_mcp_action and prepare_mcp_action; "
                 "a connected account with foreground write consent can execute advertised operations under server policy.  Use the returned exact account/tool identifiers; "
                 "never invent capabilities, URLs or permissions. For connection_required, enable_chat_access or "
                 "choose_account, ask only for the necessary connection or selection and provide manage_url. "
