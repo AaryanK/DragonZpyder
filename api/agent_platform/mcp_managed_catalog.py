@@ -292,18 +292,20 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
                     **({"automatic_chat":True} if provider_id in getattr(catalog,"_automatic_accounts",()) else {}))
                 if routine and draft.get("routine_request_id")==str(routine[0]):
                     action_id=draft["action_id"]
+                    provider_result={}
                     if draft["state"]=="pending":
                         dispatch_attempted=True
                         draft=await mcp_actions.approve(catalog.manager,owner=catalog.owner,
                             aid=UUID(draft["action_id"]),
                             approval_digest=draft["approval_digest"],authorize=catalog._authorize,
-                            routine_request=routine)
+                            routine_request=routine,result_sink=provider_result)
                     state=draft["state"]
                     return {"action_id":draft["action_id"],"state":state,
                             "status":"completed" if state=="completed" else "unknown" if state in ("uncertain","executing") else "failed",
                             "tool_name":draft["tool_name"],"executed":state=="completed",
                             "provider_response_observed":state=="completed",
                             "effect_verified":False,"automatic_routine":True,
+                            "receipt":draft.get("receipt"),**provider_result,
                             "do_not_retry":state in ("uncertain","executing","completed")}
                 return {"action_id":draft["action_id"],"state":"pending_user_approval","status":"approval_required",
                         "expires_at":draft["expires_at"],"tool_name":draft["tool_name"],
