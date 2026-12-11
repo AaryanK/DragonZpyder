@@ -787,6 +787,33 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
         except Exception:
             raise ToolException("App inventory temporarily unavailable") from None
 
+    @tool("request_app_connection")
+    async def request_app_connection(service: str) -> dict:
+        """Ask the user to connect an exact registered service when needed for their task.
+        No OAuth flow starts until the user clicks the native connection control.
+        Do not call for metadata-only questions or if the account is already usable.
+        """
+        try:
+            await authorize()
+            p=reviewed_providers().get(service)
+            if p is None:
+                raise ConnectionDenied("Unknown provider")
+            rows=await manager.list_connections(owner)
+            active=[r for r in rows if r["provider_id"]==service and r["status"]=="active"]
+            if len(active)>1:
+                return {"status":"choose_account","service":service}
+            if active:
+                account=active[0]
+                if account.get("automatic_chat") is True or account["connection_id"] in selected_account_ids:
+                    return {"status":"available","service":service}
+                return {"state":"connection_authorization_required","status":"connection_required",
+                        "provider_id":service,"connection_id":account["connection_id"],"mode":"enable"}
+            return {"state":"connection_authorization_required","status":"connection_required",
+                    "provider_id":service,"mode":"connect"}
+        except Exception:
+            raise ToolException("Connection request unavailable") from None
+
     search_apps.handle_tool_error = True
     list_app_tools.handle_tool_error = True
-    return [search_apps,list_app_tools] if live_actions is not None else [search_apps]
+    request_app_connection.handle_tool_error = True
+    return [search_apps,list_app_tools,request_app_connection] if live_actions is not None else [search_apps]
