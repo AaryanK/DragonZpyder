@@ -145,6 +145,8 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
     if conversation_id is not None:
         # Bound by the authenticated first-party chat caller, not model arguments.
         payload["conversation_id"]=str(UUID(str(conversation_id)))
+    if routine_request is not None:
+        payload["origin_request_id"]=str(UUID(str(routine_request[0])))
     if routine_request is not None and routine_request_matches(policy,arguments,routine_request[1]):
         if record.get("automatic_actions") is not True:
             return {"state":"connection_authorization_required","status":"connection_required",
@@ -267,7 +269,8 @@ async def conversation_updates(manager,*,owner,conversation_id):
             continue
         updates.append({"action_id":str(row["id"]),"conversation_id":cid,"state":state,
                         "expires_at":row["expires_at"].isoformat(),
-                        "provider_response_observed":state=="completed","effect_verified":False})
+                        "provider_response_observed":state=="completed","effect_verified":False,
+                        **({"request_id":payload["origin_request_id"]} if payload.get("origin_request_id") else {})})
     return updates
 
 
