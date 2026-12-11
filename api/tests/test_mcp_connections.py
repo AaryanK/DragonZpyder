@@ -1009,7 +1009,7 @@ def test_live_catalog_discovers_new_tools_and_routes_only_exact_discovered_actio
         assert remote.await_count==0 and authorize_catalog.await_count==0
         found=await directory.ainvoke({"query":"archive brand new tool"})
         assert any(x["tool_name"]=="brand_new_tool" and x["catalog_source"]=="live" and
-                   x["mode"]=="exact_approval_required" and x["provider_id"]==alias for x in found)
+                   x["mode"]=="account_write_consent_required" and x["provider_id"]==alias for x in found)
         assert live=={(alias,"brand_new_tool")}
         await directory.ainvoke({"query":"archive","offset":1})
         assert remote.await_count==1 and authorize_catalog.await_count==2
