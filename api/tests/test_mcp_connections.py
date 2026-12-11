@@ -989,6 +989,9 @@ def test_live_catalog_discovers_new_tools_and_routes_only_exact_discovered_actio
         bound=await managed.managed_catalog_tools(manager=service,owner="owner-one",selected_account_ids=[],
             automatic_account_ids=(alias,),authorize=authorize,live_actions=live)
         by_name={t.name:t for t in bound}
+        known=await directory.ainvoke({"query":"lookup"})
+        assert any(x["tool_name"]=="lookup" and x["mode"]=="read" and x["provider_id"]==alias for x in known)
+        assert remote.await_count==0 and authorize_catalog.await_count==0
         found=await directory.ainvoke({"query":"archive brand new tool"})
         assert any(x["tool_name"]=="brand_new_tool" and x["catalog_source"]=="live" and
                    x["mode"]=="exact_approval_required" and x["provider_id"]==alias for x in found)
@@ -1015,4 +1018,54 @@ def test_live_catalog_discovers_new_tools_and_routes_only_exact_discovered_actio
         result=await inventory.ainvoke({"service":"archive"})
         assert result["status"]=="enable_chat_access" and result["complete"] is False
         assert remote.await_count==2
+    asyncio.run(run())
+
+
+def test_warm_direct_read_binding_uses_cached_schema_without_remote_discovery(monkeypatch):
+    from collections import OrderedDict
+    from agent_platform import mcp_managed_catalog as managed
+    from agent_platform import mcp_network_boundary as boundary
+    from agent_platform.mcp_broker import CatalogGrant, McpGrant, tool_alias
+    alias = "c" + "a"*30
+    schema = {"type":"object","properties":{"q":{"type":"string"}},"required":["q"]}
+    calls=[]
+    class Manager:
+        active=True
+        async def grant(self, **kwargs):
+            calls.append("authorize")
+            if not self.active:
+                raise m.ConnectionDenied("revoked")
+            return McpGrant(alias,"https://archive.example.com/mcp",frozenset({"archive.example.com"}),
+                {"Authorization":"Bearer synthetic-token"},frozenset({"list_documents"}),isolated=True)
+    manager=Manager()
+    async def sdk(grants,max_tools=1):
+        calls.append("discover")
+        t=boundary.RestrictedTool(grants[0],{"name":"list_documents","schema":schema,"description":"List documents"})
+        t.name=tool_alias(alias,"list_documents")
+        return [t]
+    async def remote(operation):
+        calls.append(operation["op"])
+        assert operation["name"]=="list_documents"
+        return {"records":[operation["arguments"]["q"]]}
+    monkeypatch.setattr(managed,"_SCHEMA_CACHE",OrderedDict())
+    monkeypatch.setattr(managed,"discover_granted_mcp_tools",sdk)
+    monkeypatch.setattr(boundary,"run_operation",remote)
+    entry=CatalogGrant(McpGrant(alias,"https://archive.example.com/mcp",frozenset({"archive.example.com"}),{},
+        frozenset({"list_documents"})),frozenset({"list_documents"}),"Archive documents")
+    def catalog(owner="owner-one"):
+        return managed.ManagedMcpRunCatalog([entry],owner=owner,manager=manager,scheduled=False)
+    async def run():
+        assert await managed.direct_read_tools(catalog(),"list documents",cached_only=True)==[]
+        assert calls==[]
+        await catalog().describe(alias,"list_documents")
+        bound=await managed.direct_read_tools(catalog(),"list documents",cached_only=True)
+        assert len(bound)==1 and bound[0].name.startswith("mcp_read_list_documents_")
+        assert calls.count("discover")==1
+        result=await bound[0].ainvoke({"q":"test"})
+        assert result["result"]=={"records":["test"]}
+        assert calls.count("discover")==1 and calls.count("invoke")==1
+        assert await managed.direct_read_tools(catalog("owner-two"),"list documents",cached_only=True)==[]
+        manager.active=False
+        assert await managed.direct_read_tools(catalog(),"list documents",cached_only=True)==[]
+        assert calls.count("invoke")==1
     asyncio.run(run())

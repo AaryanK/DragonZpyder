@@ -1,5 +1,16 @@
 # Codebase change records
 
+## 2026-12-10 — Bounded MCP concurrency and warm read routing
+
+- `apps/sandbox_runner/mcp_runner.mjs`: admit two independent isolated operations, matching the API's concurrency allowance; queue bounded bursts FIFO with cancellation and a total operation deadline. Hold admission until the child exits, and log only queue timing.
+- `apps/sandbox_runner/mcp_runner.test.mjs`: test concurrent admission, FIFO, overflow, deadline and queued cancellation.
+- `api/agent_platform/mcp_managed_catalog.py`: route exact reviewed read searches through local metadata without unnecessary remote catalog refresh. Retain live discovery for unknown/mixed capabilities and complete inventory. Reuse authorized warm schemas as directly bound read tools across ordinary foreground chats (including automatic accounts), without cold network prefetch. Extend bounded cache TTL to 10 minutes, limit schema entries to 512 and catalog snapshots to 128, and emit safe cache timings.
+- `api/agent_platform/harness.py`: consolidate connected-app instructions; prefer bound read tools and local search, reuse known exact schema hashes, avoid repeated reads and public-search substitution.
+- `api/tests/test_mcp_connections.py`: regress exact reviewed-read search without provider I/O, warm direct binding, cross-owner isolation and revoked-account denial.
+
+No changes to provider permissions, OAuth, namespace isolation or mutation approval. Production private host requires repinning. The cache is process-local (not a durable shared index); long-lived cross-request SDK sessions are intentionally not introduced across the existing per-operation isolation boundary. Production timing and multi-operation verification remain required.
+
+
 ## 2026-12-10 — Preserve MCP structured collections and diagnose safe failure categories
 
 - `api/agent_platform/mcp_host.py`: accept SDK-validated structured arrays as well as objects without dropping or reinterpreting them. Existing error, continuation, content-type and size limits remain.
