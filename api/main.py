@@ -1007,7 +1007,9 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
                 if upstream.status_code != 200:
                     log.warning("Inference upstream returned status %s request_id=%s",
                                 upstream.status_code, request_id)
-                    code = 429 if upstream.status_code == 429 else 400 if upstream.status_code == 400 else 502
+                    from agent_platform.gateway_protocol import PAYMENT_REQUIRED_CODE
+                    code = (402 if agent_protocol and upstream.status_code == 402 else
+                            429 if upstream.status_code == 429 else 400 if upstream.status_code == 400 else 502)
                     delay = (
                         await agent_pacer.cooldown(upstream.headers.get("retry-after"))
                         if code == 429 and agent_protocol else None
@@ -1021,8 +1023,9 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
                             pass  # Any ambiguous release remains held.
                     raise GatewayError(
                         code, "Inference budget or rate limit reached" if code == 429
+                              else "Model provider requires payment or additional credit" if code == 402
                               else "Model provider rejected the request",
-                        retry_after=delay,
+                        retry_after=delay, code=PAYMENT_REQUIRED_CODE if code == 402 else None,
                     )
                 try:
                     provider_response = streamed_response if streamed_response is not None else upstream.json()
@@ -1048,7 +1051,7 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
                             parent_finalized = True
                     if agent_protocol:
                         payload = validate_agent_response(
-                            provider_response, body["model"],
+                            provider_response, body["model"], output_token_limit=body["max_tokens"],
                             allowed_tool_names=(set() if body.get("tool_choice") == "none" else {
                                 tool["function"]["name"] for tool in body.get("tools", [])
                             }),
@@ -1093,12 +1096,14 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
                             request_id,
                         )
                     # Only preserve a fixed, gateway-authored truncation label.
-                    from agent_platform.gateway_protocol import OUTPUT_LIMIT_CODE, TOOL_SELECTION_CODE
+                    from agent_platform.gateway_protocol import OUTPUT_LIMIT_CODE, TOOL_SELECTION_CODE, INVALID_TOOL_ARGUMENTS_CODE
                     if agent_protocol and isinstance(error, AgentProtocolError):
                         if error.code == OUTPUT_LIMIT_CODE:
                             raise GatewayError(502, "Model response stopped at output limit", code=OUTPUT_LIMIT_CODE) from None
                         if error.code == TOOL_SELECTION_CODE:
                             raise GatewayError(502, "Model tool selection rejected before dispatch", code=TOOL_SELECTION_CODE) from None
+                        if error.code == INVALID_TOOL_ARGUMENTS_CODE:
+                            raise GatewayError(502, "Invalid model tool arguments rejected before dispatch", code=INVALID_TOOL_ARGUMENTS_CODE) from None
                     raise GatewayError(502, "Model provider returned unexpected content")
                 served_model = served_model or body["model"]
                 response = JSONResponse(payload)
@@ -1111,7 +1116,7 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
                     except Exception:
                         pass  # Hold is never automatically released.
                     parent_finalized = True
-                failure_code = str(error.status)
+                failure_code = error.code or str(error.status)
                 if agent_protocol:
                     # Only authored validation labels; never record prompts or schemas.
                     log.warning("Agent gateway request rejected status=%s reason=%s request_id=%s",

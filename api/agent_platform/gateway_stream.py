@@ -4,7 +4,7 @@ Tool arguments remain inert until a complete, validated provider response.
 Reasoning deltas are deliberately excluded from public output.
 """
 import json
-from .gateway_protocol import AgentProtocolError
+from .gateway_protocol import AgentProtocolError, MAX_AGENT_TOOL_ARGUMENTS, MAX_AGENT_RESPONSE_TEXT
 
 
 class CompletionAssembler:
@@ -54,7 +54,7 @@ class CompletionAssembler:
                 if not isinstance(text, str):
                     raise ValueError()
                 self.content += text
-                if len(self.content) > 90000:
+                if len(self.content) > MAX_AGENT_RESPONSE_TEXT:
                     raise ValueError()
             for fragment in delta.get("tool_calls") or []:
                 index = fragment["index"]
@@ -67,7 +67,7 @@ class CompletionAssembler:
                 if fragment.get("id"):
                     call["id"] += fragment["id"]
                 fn = fragment.get("function") or {}
-                for field, ceiling in (("name",128),("arguments",32000)):
+                for field, ceiling in (("name",128),("arguments",MAX_AGENT_TOOL_ARGUMENTS)):
                     if fn.get(field) is not None:
                         call["function"][field] += fn[field]
                     if len(call["function"][field]) > ceiling:

@@ -1,5 +1,21 @@
 # Codebase change records
 
+## 2026-12-10 — Expand metered agent output and diagnose exhausted tool calls
+
+- `api/agent_platform/gateway_protocol.py`: allow up to 16,384 output tokens on the internal agent gateway; align bounded assistant history and tool-call arguments (64,000 characters). Reject malformed JSON atomically; classify malformed arguments at the requested completion-token ceiling as output exhaustion even if the provider reports tool_calls.
+- `api/agent_platform/gateway_stream.py`: align stream assembly bounds with the gateway protocol.
+- `api/agent_platform/runtime.py`: support opt-in larger output limits and optional reviewed per-model tightening via DRAGONZPYDER_AGENT_MODEL_OUTPUT_TOKENS_JSON. Keep reserved parent jobs at 4,096 tokens. Allow longer SDK timeout for large output; report specific incomplete reasons.
+- `api/main.py`: pass requested output ceiling into response validation; preserve typed output/argument errors and upstream payment rejection. Persist safe typed failure codes in the existing inference observation ledger.
+- `api/agent_platform/execution_contract.py`: classify invalid argument and payment errors separately from transient provider outages.
+- `api/agent_platform/harness.py`: regenerate at most one rejected model step with corrective valid-JSON and incremental authoring instructions; never replay earlier completed tools.
+- `api/agent_platform/run_telemetry.py`: retain new termination categories.
+- `api/tests/test_agent_gateway_protocol.py`: cover large valid tool arguments and history, bounded token limits, and cap-exhausted malformed calls.
+- `api/tests/test_agent_stack_integration.py`: verify opt-in limits and per-model caps.
+- `api/tests/test_first_party_agent_stream.py`: regress bounded corrective inference recovery and no payment retries.
+
+Production evidence: two rejected HTML generations consumed exactly 4,096 completion tokens each and were reported as malformed JSON with finish_reason=tool_calls. Truncation is strongly suspected, not proven from raw argument content. Public/personal endpoint and reserved-budget limits remain unchanged; no automatic provider-capability claims. Deploy code before changing DRAGONZPYDER_AGENT_GATEWAY_OUTPUT_TOKENS; start at 8,192 and qualify real artifact delivery. Existing aggregate input, cost and tool authorization bounds remain enforced.
+
+
 ## 2026-12-10 — Bounded MCP concurrency and warm read routing
 
 - `apps/sandbox_runner/mcp_runner.mjs`: admit two independent isolated operations, matching the API's concurrency allowance; queue bounded bursts FIFO with cancellation and a total operation deadline. Hold admission until the child exits, and log only queue timing.
