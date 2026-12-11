@@ -732,6 +732,8 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
                         item["description"]=descriptions[(p.provider_id,identifier)]
                 if status == "available":
                     item["provider_id"] = eligible[0]["connection_id"]
+                    if item["mode"]=="routine_if_explicit_else_approval" and eligible[0].get("automatic_actions") is not True:
+                        item["mode"]="account_write_consent_required"
                 result.append(item)
             return result
         except Exception:
