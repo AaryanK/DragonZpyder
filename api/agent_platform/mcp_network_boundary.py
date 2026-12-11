@@ -222,9 +222,46 @@ def _namespace_args(relay_dir, modern=False):
     ]
 
 
+# Only fixed local error messages can be translated into diagnostics.
+_CHILD_FAILURES = {
+    "Modern MCP wire result validation failed": "wire_validation",
+    "Modern MCP output schema validation failed": "output_schema",
+    "Modern MCP structured content missing": "structured_missing",
+    "Modern MCP protocol rejected tool call": "protocol_rejected",
+    "MCP provider reported tool failure": "provider_failure",
+    "MCP provider returned an unsuccessful tool result": "provider_failure",
+    "MCP content requires unsupported host handler": "unsupported_content",
+    "Invalid MCP structured content": "wire_validation",
+    "Invalid MCP content": "wire_validation",
+    "MCP result exceeds host bound": "result_bound",
+    "Operation exceeds output bound": "result_bound",
+    "MCP response requires unsupported continuation": "continuation",
+    "MCP arguments do not satisfy the advertised schema": "invalid_arguments",
+    "MCP tool schema changed; describe again before invocation": "schema_changed",
+    "MCP schema changed before invocation": "schema_changed",
+    "MCP tool not advertised": "tool_unavailable",
+    "Modern MCP tool call timed out": "provider_timeout",
+    "Modern MCP connection or operation unsuccessful": "connection_failure",
+    "Modern MCP tool call unsuccessful": "connection_failure",
+}
+
+
+def child_failure(error):
+    from .mcp_host import McpHostUnavailable
+    # Never emit remote exception text, even if it contains a known prefix.
+    if type(error) in (McpHostUnavailable, BoundaryDenied, ValueError, RuntimeError):
+        return _CHILD_FAILURES.get(str(error), "child_rejected")
+    if type(error) is TimeoutError:
+        return "provider_timeout"
+    return "child_rejected"
+
+
 def launcher_failure(stderr):
     """Fixed categories only: never log child stderr, request data or credentials."""
     data = stderr.lower()
+    for category in sorted(set(_CHILD_FAILURES.values())):
+        if b"DZ_MCP_CHILD_CATEGORY=" + category.encode() + b"\n" in stderr:
+            return category
     for needles, category in (
         ((b"creating new namespace", b"new user namespace", b"unshare", b"uid map", b"gid map"), "namespace_creation"),
         ((b"operation not permitted", b"permission denied"), "launcher_permission"),
@@ -598,7 +635,8 @@ if __name__=="__main__":
         raise SystemExit(2)
     try:
         asyncio.run(_child(sys.argv[2]))
-    except BaseException:
-        # Fixed marker, never provider data, token or exception details.
+    except BaseException as error:
+        # Fixed categories only; never provider data, tokens or exception details.
+        sys.stderr.write("DZ_MCP_CHILD_CATEGORY=" + child_failure(error) + "\n")
         sys.stderr.write("DZ_MCP_CHILD_DENIED\n")
         raise SystemExit(1) from None
