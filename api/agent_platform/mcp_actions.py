@@ -11,7 +11,6 @@ import hashlib
 import hmac
 import json
 import os
-import re
 from dataclasses import asdict
 from datetime import datetime,timedelta,timezone
 from uuid import UUID,uuid4,uuid5,NAMESPACE_URL
@@ -69,70 +68,16 @@ def policy_identity(provider,capability,*,dynamic=False):
 
 
 def routine_request_matches(policy, arguments, prompt):
-    """Conservative independent foreground intent/target check.
+    """Foreground account policy, not a classifier of natural-language intent.
 
-    Provider metadata declares eligibility; only supported argument contracts
-    can execute directly. Unknown or bulk operations use the existing approval.
-    Never derive the objective from model/tool output.
+    The authenticated caller binds the request and selected/consented account.
+    The agent selects actions within the user's objective; the provider and
+    broker independently enforce ownership, scopes, schema and arguments.
+    Interactive and explicitly non-routine actions retain their review path.
     """
-    if not policy.get("routine_eligible") or policy.get("interactive_form") or type(arguments) is not dict:
-        return False
-    if not isinstance(prompt,str) or not 1<=len(prompt)<=16000:
-        return False
-    if policy.get("provider") != "github":
-        return False  # Additional providers require reviewed argument contracts.
-    tool=policy.get("tool")
-    owner,repo=arguments.get("owner"),arguments.get("repo")
-    if not all(isinstance(x,str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,100}",x) for x in (owner,repo)):
-        return False
-    # Require the exact repository in the actual user turn. No inferred target.
-    if not re.search(r"(?<![\w./-])"+re.escape(owner+"/"+repo)+r"(?![\w.-])",prompt,re.I):
-        return False
-    # Leading explicit request, not a question about a hypothetical or quoted instruction.
-    request=re.sub(r"^\s*(?:please\s+|(?:can|could|would) you\s+|i (?:want|need) you to\s+)*","",prompt,flags=re.I)
-    if re.search(r"\b(?:do not|don't|never|without changing|hypothetically|pretend|dry run)\b",request,re.I):
-        return False
-    if tool=="create_or_update_file":
-        path=arguments.get("path")
-        if not isinstance(path,str) or len(path)>300 or not path or "\\" in path:
-            return False
-        parts=path.split("/")
-        if any(not p or p.startswith(".") for p in parts):
-            return False
-        if any(re.search(r"(?:secret|credential|password|token|private.?key)",p,re.I) for p in parts):
-            return False
-        if re.search(r"(?:^|/)(?:Dockerfile|Makefile|AGENTS\.md|CODEOWNERS|package-lock\.json|requirements\.txt)(?:$|/)",path,re.I):
-            return False
-        branch=arguments.get("branch")
-        if branch is not None and (not isinstance(branch,str) or
-                (branch!="main" and not re.search(r"(?<![\w./-])"+re.escape(branch)+r"(?![\w./-])",prompt))):
-            return False
-        creating=bool(re.match(r"^(?:create|add)\b",request,re.I))
-        updating=bool(re.match(r"^(?:update|edit|modify)\b",request,re.I))
-        if (creating and arguments.get("sha")) or (updating and not arguments.get("sha")):
-            return False
-        return bool(re.match(r"^(?:create|add|write|update|edit|modify)\b",request,re.I)
-                    and re.search(r"(?<![\w./-])"+re.escape(path)+r"(?![\w./-])",prompt)
-                    and isinstance(arguments.get("content"),str))
-    if tool=="create_branch":
-        branch=arguments.get("branch")
-        return bool(re.match(r"^(?:create|add|make)\b",request,re.I)
-                    and re.search(r"\bbranch\b",request,re.I)
-                    and isinstance(branch,str) and len(branch)<=200
-                    and re.search(r"(?<![\w./-])"+re.escape(branch)+r"(?![\w./-])",prompt))
-    if tool=="create_pull_request":
-        return bool(re.match(r"^(?:create|open|submit)\b",request,re.I)
-                    and re.search(r"\b(?:pull request|PR)\b",request,re.I)
-                    and all(isinstance(arguments.get(k),str) and arguments[k] and
-                            re.search(r"(?<![\w./-])"+re.escape(arguments[k])+r"(?![\w./-])",prompt)
-                            for k in ("head","base")))
-    if tool=="issue_write":
-        return bool(arguments.get("method")=="create"
-                    and re.match(r"^(?:create|open|file|add)\b",request,re.I)
-                    and re.search(r"\bissue\b",request,re.I)
-                    and isinstance(arguments.get("title"),str) and arguments["title"]
-                    and arguments["title"] in prompt)
-    return False
+    return bool(policy.get("routine_eligible") and not policy.get("interactive_form")
+                and not policy.get("dynamic_action") and type(arguments) is dict
+                and isinstance(prompt, str) and prompt.strip())
 
 
 async def resolve(manager,owner,alias,capability,*,automatic_chat=False,dynamic=False):
@@ -351,7 +296,7 @@ async def cancel(manager,owner,aid):
     return approval_view(manager,owner,row)
 
 
-async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,routine_request=None):
+async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,routine_request=None,result_sink=None):
     """Called by the user endpoint or trusted current-turn routine policy.
 
     Claim before dispatch; no automatic retry even on timeout or process loss.
@@ -384,6 +329,7 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
     state="rejected"
     receipt=None
     continuation=None
+    provider_result=None
     try:
         async with asyncio.timeout(60):
             await authorize()
@@ -419,6 +365,12 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
                     arguments=payload["arguments"],expected_schema_sha256=payload["schema_sha256"],timeout_seconds=30)
                 receipt=asdict(outcome.receipt)
                 state="completed"
+                if routine_request is not None and result_sink is not None:
+                    from .mcp_managed_catalog import _redact
+                    safe=_redact(outcome.result,grant.headers["Authorization"][7:])
+                    data=json.dumps(safe,default=str,sort_keys=True).encode("utf-8")
+                    provider_result={"result":data[:32000].decode("utf-8",errors="replace") if len(data)>32000 else safe,
+                                     "result_truncated":len(data)>32000}
     except Exception:
         pass
     async with manager.pool.acquire() as db:
@@ -435,4 +387,6 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
                 owner,aid,state,json.dumps(receipt) if receipt else None)
     if final is None:
         raise ConnectionDenied("Action completion unconfirmed")
+    if result_sink is not None and routine_request is not None and state=="completed" and provider_result is not None:
+        result_sink.update(provider_result)
     return approval_view(manager,owner,final)
