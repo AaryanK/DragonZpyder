@@ -886,12 +886,12 @@ class OAuthConnectionManager:
         return await self._grant(owner=owner,alias=alias,capability=None,authorized=authorized,
                                  automatic_chat=automatic_chat,catalog=True)
 
-    async def grant_dynamic_action(self,*,owner,alias,capability,authorized,automatic_chat=False):
-        """Action service only. An exact live schema and separate user approval are required."""
+    async def grant_dynamic_action(self,*,owner,alias,capability,authorized,automatic_chat=False,foreground_action=False):
+        """Action service only: live-discovered exact schema and current account consent."""
         from .mcp_actions import require_action_gate
         require_action_gate()
         return await self._grant(owner=owner,alias=alias,capability=capability,authorized=authorized,
-                                 automatic_chat=automatic_chat,dynamic_action=True)
+                                 automatic_chat=automatic_chat,dynamic_action=True,foreground_action=foreground_action)
 
     async def _grant(self,*,owner,alias,capability,authorized,primitive_kind=None,action=False,automatic_chat=False,
                      catalog=False,dynamic_action=False,foreground_action=False):
@@ -936,7 +936,7 @@ class OAuthConnectionManager:
                 tokens = self.cipher.open(owner, alias, row["encrypted_tokens"])
                 if automatic_chat and tokens.get("automatic_chat") is not True:
                     raise ConnectionDenied("Automatic chat access is not authorized")
-                if foreground_action and (not action or capability not in provider.routine_action_tools or tokens.get("automatic_chat") is not True or tokens.get("automatic_actions") is not True):
+                if foreground_action and (not (dynamic_action or (action and capability in provider.routine_action_tools)) or tokens.get("automatic_chat") is not True or tokens.get("automatic_actions") is not True):
                     raise ConnectionDenied("Foreground action consent unavailable")
                 expires = row["access_expires_at"]
                 if not expires or expires <= _NOW() + timedelta(seconds=60):
