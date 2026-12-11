@@ -548,6 +548,10 @@ async def messages(conversation_id: UUID, request: Request):
             connection=mcp_connection_request(turn_messages) if role=="assistant" and content.startswith("DRAGONZPYDER_INCOMPLETE: external_connection_required;") and unresolved_external_control(turn_messages)=="external_connection_required" else None
             if connection:
                 content="Connect or enable access to "+connection["provider_id"]+" to continue the task."
+            elif role=="assistant" and content.startswith("DRAGONZPYDER_INCOMPLETE: external_approval_required;"):
+                content="An external action requires approval; review the pending action."
+            elif role=="assistant" and content.startswith("DRAGONZPYDER_INCOMPLETE: external_outcome_unconfirmed;"):
+                content="An external action has an unconfirmed outcome; reconcile before retrying."
             rows.append({"role": role, "content": content[:MAX_AGENT_RESPONSE_TEXT], **({"mcp_connection_request":connection} if connection else {})})
     # Restore ready outputs using committed owner-scoped ledger evidence,
     # never model-written URLs or arbitrary checkpoint data.
