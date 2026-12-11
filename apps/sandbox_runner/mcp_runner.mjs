@@ -79,6 +79,8 @@ export async function runMcpOperation(operation,response) {
   let childStarted=false;
   try {
     if(response?.destroyed)throw new Error("Request cancelled");
+    const remaining=50000-(Date.now()-queuedAt);
+    if(remaining<=0)throw new Error("Restricted MCP operation deadline exceeded");
     return await new Promise((resolve,reject)=>{
       // Explicitly separate this service process from uid 10001 used for all
       // user Computer namespaces. No inherited API/runner environment.
@@ -101,7 +103,7 @@ export async function runMcpOperation(operation,response) {
         else resolve(value);
       };
       const abort=()=>complete(new Error("Request cancelled"));
-      const timer=setTimeout(()=>complete(new Error("Deadline exceeded")),50000);
+      const timer=setTimeout(()=>complete(new Error("Deadline exceeded")),remaining);
       response?.once("close",abort);
       child.on("error",error=>complete(error));
       child.stdin.on("error",error=>complete(error));
