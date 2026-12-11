@@ -348,3 +348,36 @@ def test_composed_instruction_budget_preserves_other_message_and_aggregate_bound
             *[{"role": "user", "content": "x" * MAX_MESSAGE_TEXT}
               for _ in range(MAX_CONVERSATION_TEXT // MAX_MESSAGE_TEXT)],
         ]}, [MODEL])
+
+
+def test_large_agent_completion_and_history_stay_bounded():
+    import json
+    from agent_platform.gateway_protocol import MAX_AGENT_OUTPUT_TOKENS, MAX_AGENT_TOOL_ARGUMENTS
+    request = {"model": MODEL, "messages": [{"role": "user", "content": "Create a file"}]}
+    for limit in (8192, MAX_AGENT_OUTPUT_TOKENS):
+        assert validate_agent_body({**request, "max_tokens": limit}, [MODEL])["max_tokens"] == limit
+    with pytest.raises(AgentProtocolError, match="output token limit"):
+        validate_agent_body({**request, "max_tokens": MAX_AGENT_OUTPUT_TOKENS+1}, [MODEL])
+    args = json.dumps({"content": "<div>" + "x"*40000 + "</div>"})
+    call = {"id":"call_long", "type":"function", "function":{"name":"write_file","arguments":args}}
+    response = {"choices":[{"message":{"role":"assistant","content":None,"tool_calls":[call]},"finish_reason":"tool_calls"}]}
+    valid = validate_agent_response(response, MODEL, {"write_file"}, output_token_limit=8192)
+    assert valid["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"] == args
+    history = request["messages"] + [valid["choices"][0]["message"], {"role":"tool","content":"saved","tool_call_id":"call_long"}]
+    assert validate_agent_body({**request,"messages":history,"max_tokens":8192},[MODEL])["messages"][-1]["content"]=="saved"
+    call["function"]["arguments"] = json.dumps({"content":"x"*MAX_AGENT_TOOL_ARGUMENTS})
+    with pytest.raises(AgentProtocolError):
+        validate_agent_response(response,MODEL,{"write_file"},output_token_limit=8192)
+
+
+def test_malformed_tool_calls_at_budget_are_typed_and_never_dispatched():
+    from agent_platform.gateway_protocol import OUTPUT_LIMIT_CODE, INVALID_TOOL_ARGUMENTS_CODE
+    response = {"choices":[{"message":{"role":"assistant","content":None,"tool_calls":[
+        {"id":"call_cut","type":"function","function":{"name":"write_file","arguments":'{"content":"unfinished'}}
+    ]},"finish_reason":"tool_calls"}],"usage":{"completion_tokens":4096}}
+    for limit, expected in ((4096,OUTPUT_LIMIT_CODE),(8192,INVALID_TOOL_ARGUMENTS_CODE),(None,INVALID_TOOL_ARGUMENTS_CODE)):
+        with pytest.raises(AgentProtocolError) as caught:
+            validate_agent_response(response,MODEL,{"write_file"},output_token_limit=limit)
+        assert caught.value.status==502 and caught.value.code==expected
+    response["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"]='{"content":"complete"}'
+    assert validate_agent_response(response,MODEL,{"write_file"},output_token_limit=4096)["choices"]
