@@ -999,7 +999,7 @@ def test_live_catalog_discovers_new_tools_and_routes_only_exact_discovered_actio
         monkeypatch.setattr(mcp_host,"advertised_tool_catalog",remote)
         monkeypatch.setattr(managed,"_ADVERTISED_CACHE",__import__("collections").OrderedDict())
         live=set()
-        directory,inventory=managed.app_directory_tools(manager=service,owner="owner-one",selected_account_ids=[],
+        directory,inventory,request_connection=managed.app_directory_tools(manager=service,owner="owner-one",selected_account_ids=[],
             authorize=authorize,live_actions=live)
         bound=await managed.managed_catalog_tools(manager=service,owner="owner-one",selected_account_ids=[],
             automatic_account_ids=(alias,),authorize=authorize,live_actions=live)
@@ -1028,6 +1028,11 @@ def test_live_catalog_discovers_new_tools_and_routes_only_exact_discovered_actio
         assert result["complete"] is True and result["total"]==48
         assert result["reviewed_reads"]==["lookup"]
         assert result["requires_confirmation"]==sorted(names[1:])
+        assert (await request_connection.ainvoke({"service":"archive"}))["status"]=="available"
+        await service.set_automatic_chat("owner-one",alias,True,actions=True)
+        result=await inventory.ainvoke({"service":"archive"})
+        assert result["routine_if_explicit"]==sorted(names[1:])
+        assert result["requires_confirmation"]==[]
         assert len(live)==47 and remote.await_count==2
         await service.set_automatic_chat("owner-one",alias,False)
         result=await inventory.ainvoke({"service":"archive"})
