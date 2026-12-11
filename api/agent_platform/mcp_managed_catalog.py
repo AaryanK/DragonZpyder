@@ -30,6 +30,7 @@ from .mcp_connections import ConnectionDenied, OAuthConnectionManager, reviewed_
 _SCHEMA_CACHE = OrderedDict()
 _SCHEMA_CACHE_TTL = 600
 _SCHEMA_CACHE_MAX = 512
+_ADVERTISED_CACHE_MAX = 128
 _ADVERTISED_CACHE = OrderedDict()
 _log = logging.getLogger("uvicorn.error")
 
@@ -565,7 +566,7 @@ async def _advertised_metadata(manager,owner,alias,automatic):
     _log.info("MCP catalog cache=miss tools=%d discovery_ms=%d",len(safe),(monotonic()-started)*1000)
     _ADVERTISED_CACHE[key]=(monotonic(),safe)
     _ADVERTISED_CACHE.move_to_end(key)
-    while len(_ADVERTISED_CACHE)>_SCHEMA_CACHE_MAX:
+    while len(_ADVERTISED_CACHE)>_ADVERTISED_CACHE_MAX:
         _ADVERTISED_CACHE.popitem(last=False)
     return safe
 
@@ -615,10 +616,12 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
                     # An exact reviewed read needs no live inventory. The exact
                     # schema is checked at description/invocation; unknown tools
                     # still require live discovery. Inventory uses list_app_tools.
-                    query_terms=terms(query)
+                    query_terms=terms(query)-terms(pid)
                     known=reviewed[pid].readonly_tools
-                    if any(name.lower() in query.lower().split() or
-                           (len(terms(name))>=2 and terms(name)<=query_terms) for name in known):
+                    exact_name=query.strip().lower()
+                    if any(exact_name==name.lower() or
+                           (len(terms(name))>=2 and terms(name)==query_terms)
+                           for name in known):
                         continue
                     try:
                         live=await _advertised_metadata(manager,owner,alias,alias in automatic)
