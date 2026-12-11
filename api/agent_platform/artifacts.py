@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
 import os
 import re
 from uuid import UUID, uuid4, uuid5
@@ -377,9 +378,10 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None, qual
                    "Circular spreadsheet formula","XLSX cell readback mismatch","XLSX formula readback mismatch",
                    "Invalid spreadsheet row","Invalid spreadsheet value","Invalid explicit formulas",
                    "Expected 1-500 spreadsheet rows","Cell exceeds length limit",
-                   "Document specification exceeds 100 KB","Invalid document sections","Invalid document table","Invalid expected formula values","Expected formula value mismatch","Formula calculation failed","Expected numeric formula operand","Invalid spreadsheet number formats","Invalid chart specification","Slide chart layout requires concise bullets","Invalid quality requirements","Native quality requirements unmet"}
+                   "Document specification exceeds 100 KB","Invalid document sections","Invalid document table","Invalid expected formula values","Expected formula value mismatch","Formula calculation failed","Expected numeric formula operand","Invalid spreadsheet number formats","Invalid chart specification","Expected 1-30 slides","Invalid slide title","Slide bullet too long","Invalid text blocks","PPTX readback failed","Slide chart layout requires concise bullets","Invalid quality requirements","Native quality requirements unmet"}
             reason=str(error)
             detail=reason if reason in known else "Invalid or unsupported document specification"
+            logging.getLogger("uvicorn.error").warning("DZ_ARTIFACT_RENDER_REJECTED kind=%s reason=%s run_id=%s",kind,detail,run_id)
             raise ToolException("ARTIFACT_INVALID_SPECIFICATION: "+detail+". Correct once; if unavailable, continue independent deliverables.") from None
         await check_authority()
         fid=uuid5(run_id,hashlib.sha256(data).hexdigest()+"\x00"+name+"\x00"+MIME[kind])
