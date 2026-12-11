@@ -224,20 +224,18 @@ def test_action_context_is_bounded_stable_and_never_grants_authority():
     assert actions.context_messages(None)==[]
 
 
-def test_routine_policy_requires_exact_target_and_leaves_risky_actions_for_approval():
+def test_routine_policy_uses_account_permission_not_prompt_patterns():
     policy={"provider":"github","tool":"create_or_update_file","routine_eligible":True}
-    args={"owner":"AaryanK","repo":"zpydy-mcp-test","path":"mcp-test.txt","content":"aGVsbG8=","branch":"main"}
-    prompt="Create a file called mcp-test.txt in my AaryanK/zpydy-mcp-test repository containing hello."
-    assert actions.routine_request_matches(policy,args,prompt)
-    for changed in ({**args,"repo":"other"},{**args,"path":".github/workflows/mcp-test.txt"},
-                    {**args,"path":"other.txt"},{**args,"branch":"production"},{**args,"sha":"old"}):
-        assert not actions.routine_request_matches(policy,changed,prompt)
-    assert not actions.routine_request_matches(policy,args,"What would happen if I "+prompt)
-    assert not actions.routine_request_matches(policy,args,"Do not "+prompt)
-    assert not actions.routine_request_matches({**policy,"tool":"push_files"},args,prompt)
-    assert not actions.routine_request_matches({**policy,"provider":"unknown"},args,prompt)
+    args={"owner":"AaryanK","repo":"zpydy-mcp-test","path":"validator.py","content":"aGVsbG8=","branch":"feature/mcp-validation"}
+    prompt="Act as a software engineering agent in zpydy-mcp-test. Implement a JSON validator, write tests and open a PR. Do not merge."
+    for name in ("create_branch","create_or_update_file","push_files","create_pull_request"):
+        assert actions.routine_request_matches({**policy,"tool":name},args,prompt)
+    assert actions.routine_request_matches({**policy,"provider":"example"},args,"Actualiza el documento.")
     assert not actions.routine_request_matches({**policy,"routine_eligible":False},args,prompt)
-    assert actions.routine_request_matches(policy,{**args,"sha":"old"},prompt.replace("Create","Update"))
+    assert not actions.routine_request_matches({**policy,"interactive_form":True},args,prompt)
+    assert not actions.routine_request_matches({**policy,"dynamic_action":True},args,prompt)
+    assert not actions.routine_request_matches(policy,args,"")
+    assert not actions.routine_request_matches(policy,[],prompt)
     with pytest.raises(connections.ConnectionDenied):
         connections.ReviewedProvider.parse(manifest(routine_action_tools=["lookup"]))
     with pytest.raises(connections.ConnectionDenied):
@@ -278,8 +276,12 @@ def test_routine_action_uses_one_shot_ledger_and_exact_current_turn(monkeypatch)
                 approval_digest=draft["approval_digest"],authorize=AsyncMock())
             with pytest.raises(connections.ConnectionDenied):
                 await actions.approve(manager,**params,routine_request=(uuid4(),routine[1]))
-            result=await actions.approve(manager,**params,routine_request=routine)
+            provider_result={}
+            result=await actions.approve(manager,**params,routine_request=routine,result_sink=provider_result)
             assert result["state"]=="completed"
+            assert "ok" in str(provider_result["result"])
+            assert provider_result["result_truncated"] is False
+            assert "result" not in result
             assert tool.ainvoke.await_count==1
             assert resolve.call_args.kwargs["automatic_chat"] is True
             assert (await prepare())["state"]=="completed"
