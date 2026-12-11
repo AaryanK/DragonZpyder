@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-10 — Remove duplicate live MCP discovery within isolated invocation
+
+- `api/agent_platform/mcp_host.py`: run an exact modern invocation using one SDK session with one fresh advertised schema check; keep existing broker grant, digest, argument and result checks. No cross-account sessions or retries.
+- `api/agent_platform/mcp_network_boundary.py`: route signed modern invoke operations to the single-session path rather than discovering a tool in one session and rediscovering it in another.
+- `api/tests/test_mcp_host.py`: exercise the actual namespace dispatch with a mocked SDK transport, assert one session/list/call, and reject changed schemas and ungranted tools without dispatch.
+
+Production evidence: branch-list request took 21 seconds, including 0.1s search, 7.2s describe and 6.1s failed invoke. The host reported child_rejected, which does not establish the exact provider failure. Requires updating the pinned private execution host. No claim of measured post-change latency yet.
+
+
 ## 2026-12-10 — GitHub foreground read policy expansion
 
 - `api/agent_platform/mcp_connections.py`: route all 26 independently reviewed GitHub reads in the observed live catalog through the existing read broker, including branch and issue listing, searches, commits, releases and account identity. Do not require action approval for these reads. Preserve GitHub user/repository permission enforcement and leave scheduled reads disabled.
