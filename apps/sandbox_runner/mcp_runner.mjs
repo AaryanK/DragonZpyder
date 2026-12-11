@@ -76,7 +76,9 @@ export async function runMcpOperation(operation,response) {
   const queuedAt=Date.now();
   const release=await admitMcp(response);
   console.info("DZ_MCP_EXECUTION_HOST_ADMITTED wait_ms="+(Date.now()-queuedAt));
+  let childStarted=false;
   try {
+    if(response?.destroyed)throw new Error("Request cancelled");
     return await new Promise((resolve,reject)=>{
       // Explicitly separate this service process from uid 10001 used for all
       // user Computer namespaces. No inherited API/runner environment.
@@ -86,6 +88,7 @@ export async function runMcpOperation(operation,response) {
              PYTHONDONTWRITEBYTECODE:"1",DRAGONZPYDER_MCP_NAMESPACE_ENABLED:"1"},
         stdio:["pipe","pipe","pipe"],
       });
+      childStarted=true;
       let settled=false,total=0;const chunks=[];
       let diagnostic=Buffer.alloc(0);
       const terminate=()=>{
@@ -113,6 +116,7 @@ export async function runMcpOperation(operation,response) {
         if(diagnostic.length<4096)diagnostic=Buffer.concat([diagnostic,chunk.subarray(0,4096-diagnostic.length)]);
       });
       child.on("close",code=>{
+        release();
         if(settled)return;
         try {
           if(code!==0){
@@ -125,5 +129,5 @@ export async function runMcpOperation(operation,response) {
       });
       child.stdin.end(raw);
     });
-  } finally {release();}
+  } finally {if(!childStarted)release();}
 }
