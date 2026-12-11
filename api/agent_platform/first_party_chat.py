@@ -524,6 +524,8 @@ async def messages(conversation_id: UUID, request: Request):
     except Exception:
         raise HTTPException(503, "Conversation checkpoint unavailable") from None
     rows = []
+    from .tool_outcomes import mcp_connection_request, unresolved_external_control
+    turn_messages=[]
     for item in (state.values or {}).get("messages", [])[-200:]:
         # Background outputs are projected directly from their durable receipts.
         if str(getattr(item, "id", "")).startswith(("workflow-result:","mcp-action-status:")):
@@ -531,16 +533,22 @@ async def messages(conversation_id: UUID, request: Request):
         role = getattr(item, "type", None)
         content = getattr(item, "content", None)
         if role == "human":
+            turn_messages=[]
             role = "user"
         elif role == "ai":
             role = "assistant"
         else:
+            if role=="tool":
+                turn_messages.append(item)
             continue
         # Intermediate tool-call messages are not consumer-facing answers.
         if role == "assistant" and getattr(item, "tool_calls", None):
             continue
         if isinstance(content, str) and content.strip():
-            rows.append({"role": role, "content": content[:MAX_AGENT_RESPONSE_TEXT]})
+            connection=mcp_connection_request(turn_messages) if role=="assistant" and content.startswith("DRAGONZPYDER_INCOMPLETE: external_connection_required;") and unresolved_external_control(turn_messages)=="external_connection_required" else None
+            if connection:
+                content="Connect or enable access to "+connection["provider_id"]+" to continue the task."
+            rows.append({"role": role, "content": content[:MAX_AGENT_RESPONSE_TEXT], **({"mcp_connection_request":connection} if connection else {})})
     # Restore ready outputs using committed owner-scoped ledger evidence,
     # never model-written URLs or arbitrary checkpoint data.
     outputs = []
@@ -2140,6 +2148,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         "execution_telemetry":run_telemetry.snapshot(status=report["status"],termination_reason=report.get("termination_reason")),
         "status": report["status"],
         "termination_reason": report.get("termination_reason"),
+        "mcp_connection_request": report.get("mcp_connection_request"),
         "execution_receipts": execution_receipt_report(report),
         "thread_checkpointed": True,
         "objective_verified": False,
