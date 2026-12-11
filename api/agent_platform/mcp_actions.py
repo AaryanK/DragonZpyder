@@ -57,6 +57,8 @@ def policy_identity(provider,capability,*,dynamic=False):
             "mode":provider.sdk_mode,"tool":capability,"required_scopes":list(scopes)}
     if dynamic:
         policy["dynamic_action"]=True
+        # Only tools discovered in the current authenticated live catalog reach this path.
+        policy["routine_eligible"]=True
     if app_permissions:
         # These are declared GitHub App permissions, not OAuth scopes. The
         # upstream API enforces the current user/installation intersection.
@@ -77,7 +79,7 @@ def routine_request_matches(policy, arguments, prompt):
     Interactive and explicitly non-routine actions retain their review path.
     """
     return bool(policy.get("routine_eligible") and not policy.get("interactive_form")
-                and not policy.get("dynamic_action") and type(arguments) is dict
+                and type(arguments) is dict
                 and isinstance(prompt, str) and prompt.strip())
 
 
