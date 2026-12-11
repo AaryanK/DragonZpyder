@@ -1,8 +1,9 @@
-"""One-shot, user-approved MCP actions. No model-callable execution endpoint.
+"""One-shot MCP action ledger for authorized foreground and explicit review.
 
-Use the existing encrypted account store and official SDK broker. A browser
-approval authorizes exactly one immutable action; uncertain effects are never
-retried automatically. No unattended writes or Operly authority changes.
+Use the existing encrypted account store and official SDK broker. Reviewed
+routine calls use the authenticated foreground account policy; other actions
+retain exact review. Uncertain effects are never automatically retried.
+No unattended writes or Operly authority changes.
 """
 from __future__ import annotations
 
@@ -249,6 +250,10 @@ async def conversation_updates(manager,*,owner,conversation_id):
         if payload.get("conversation_id")!=cid:
             continue
         state=row["visible_state"]
+        # Ordinary completed actions already return in the originating graph.
+        # Keep failures/uncertainty visible, not duplicate approval chat rows.
+        if payload.get("routine_request_id") and state in ("pending","executing","completed"):
+            continue
         if state not in ("pending","executing","completed","cancelled","expired","rejected","uncertain"):
             continue
         updates.append({"action_id":str(row["id"]),"conversation_id":cid,"state":state,
