@@ -1705,7 +1705,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 run_id=payload.request_id,policy=policy,
                 transport=ScopedComputerTransport.from_environment(),authorize=authorize_computer,
                 **({"warm_pool":warm_pool} if warm_pool is not None else {}),
-                deadline_seconds=600 if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else 180)
+                deadline_seconds=600 if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else 180,
+                max_calls=256 if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else 16)
             computer_run.telemetry=run_telemetry
             computer_artifacts=ComputerArtifacts(run=computer_run,db_factory=_conversation_db,
                 owner=user,run_id=artifact_run,allowed_ids=payload.attachment_ids)
