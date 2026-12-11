@@ -81,7 +81,7 @@ def routine_request_matches(policy, arguments, prompt):
                 and isinstance(prompt, str) and prompt.strip())
 
 
-async def resolve(manager,owner,alias,capability,*,automatic_chat=False,dynamic=False):
+async def resolve(manager,owner,alias,capability,*,automatic_chat=False,dynamic=False,foreground_action=False):
     require_action_gate()
     records=await manager.list_connections(owner)
     record=next((r for r in records if r["connection_id"]==alias and r["status"]=="active"),None)
@@ -91,7 +91,8 @@ async def resolve(manager,owner,alias,capability,*,automatic_chat=False,dynamic=
     policy=policy_identity(provider,capability,dynamic=dynamic)
     grant_fn=manager.grant_dynamic_action if dynamic else manager.grant_reviewed_action
     grant=await grant_fn(owner=owner,alias=alias,capability=capability,authorized=True,
-        **({"automatic_chat":True} if automatic_chat else {}))
+        **({"automatic_chat":True} if automatic_chat else {}),
+        **({"foreground_action":True} if foreground_action else {}))
     if grant.url!=policy["endpoint"] or grant.sdk_mode!=policy["mode"]:
         raise ConnectionDenied("Action provider changed")
     tools=await asyncio.wait_for(discover_granted_mcp_tools([grant],max_tools=1),timeout=25)
@@ -143,6 +144,11 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
         # Bound by the authenticated first-party chat caller, not model arguments.
         payload["conversation_id"]=str(UUID(str(conversation_id)))
     if routine_request is not None and routine_request_matches(policy,arguments,routine_request[1]):
+        if record.get("automatic_actions") is not True:
+            return {"state":"connection_authorization_required","status":"connection_required",
+                    "provider_id":policy["provider"],"tool_name":capability,
+                    "manage_url":"https://dragonzpyder.xyz/app?panel=connections&provider="+policy["provider"],
+                    "message":"Enable foreground writes once for this connected account in Connected Apps. No action has been submitted."}
         # Trusted request identity is never a model argument. Same exact action
         # in the same turn reuses its existing one-shot receipt.
         payload["routine_request_id"]=str(UUID(str(routine_request[0])))
@@ -340,7 +346,8 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
             await authorize()
             record,policy,grant,tool=await resolve(manager,owner,payload["connection_id"],payload["policy"]["tool"],
                 **({"automatic_chat":True} if routine_request is not None and payload.get("routine_automatic_chat") else {}),
-                **({"dynamic":True} if payload["policy"].get("dynamic_action") else {}))
+                **({"dynamic":True} if payload["policy"].get("dynamic_action") else {}),
+                **({"foreground_action":True} if routine_request is not None else {}))
             if routine_request is not None and not routine_request_matches(policy,payload["arguments"],routine_request[1]):
                 raise ConnectionDenied("Current routine action policy denied")
             if (policy!=payload["policy"] or record["label"]!=payload["account_label"]
