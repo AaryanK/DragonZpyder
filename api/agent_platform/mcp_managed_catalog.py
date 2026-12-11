@@ -636,14 +636,14 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
     from .tool_relevance import rank_candidates, terms
 
     @tool("search_apps")
-    async def search_apps(query: str, limit: int = 10, offset: int = 0) -> list[dict]:
+    async def search_apps(query: str = "", limit: int = 10, offset: int = 0) -> list[dict]:
         """Find installed/reviewed external app capabilities by task or service name.
 
         For connected accounts, discover live advertised tools on demand, including newly added tools.
-        Search never invokes tools or grants access. Unknown tools require exact approval.
+        Search never invokes tools or grants access. Use an empty query to list registered services and connection status without keyword matching. Then list_app_tools for connected services.
         Use offset to page through results. Unconnected apps show configured capabilities.
         """
-        if not isinstance(query, str) or not 1 <= len(query.strip()) <= 300 or type(limit) is not int or not 1 <= limit <= 20 or type(offset) is not int or not 0 <= offset <= 10000:
+        if not isinstance(query, str) or len(query.strip()) > 300 or type(limit) is not int or not 1 <= limit <= 20 or type(offset) is not int or not 0 <= offset <= 10000:
             raise ToolException("Provide a bounded app search query")
         try:
             await authorize()
@@ -652,6 +652,16 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
             active = [r for r in rows if r["status"] == "active"]
             selected = set(selected_account_ids)
             automatic = set(automatic_chat_accounts(rows, selected, reviewed))
+            if not query.strip():
+                services=[]
+                for p in sorted(reviewed.values(),key=lambda p:p.provider_id):
+                    accounts=[r for r in active if r["provider_id"]==p.provider_id]
+                    eligible=[r for r in accounts if r["connection_id"] in selected|automatic]
+                    access=("available" if len(eligible)==1 else "choose_account" if len(eligible)>1 or len(accounts)>1 else "enable_chat_access" if accounts else "connection_required")
+                    services.append({"service":p.provider_id,"mode":"service_inventory","access":access,
+                        "active_accounts":len(accounts),"foreground_write_authorized":len(eligible)==1 and eligible[0].get("automatic_actions") is True,
+                        "manage_url":"https://dragonzpyder.xyz/app?panel=connections&provider="+p.provider_id})
+                return services[offset:offset+limit]
             from .mcp_actions import action_enabled
             from .mcp_host import sdk_auto_ready
             entries = []
