@@ -22,7 +22,7 @@ from observability import setup_telemetry, shutdown_telemetry, inference_span, s
 from usage_ledger import ledger, token_usage
 from provider_gateway import provider_request
 from agent_platform.gateway_protocol import (validate_agent_body, validate_agent_response, AgentProtocolError,
-                                            MAX_AGENT_TOOLS, REQUEST_SHAPE_CODE)
+                                            MAX_AGENT_TOOLS, REQUEST_SHAPE_CODE, MAX_AGENT_REQUEST_BYTES)
 from agent_platform.router import router as agent_router
 from identity.router import router as identity_public_keys_router
 from identity.http_bridge import router as identity_http_bridge_router
@@ -609,9 +609,10 @@ async def inference(prefix: str, request: Request):
             and not request.headers.get("x-dragonzpyder-parent-job-id")):
         # Bound the body before inspecting the requested SDK transport mode.
         raw_length=request.headers.get("content-length","")
-        if raw_length.isdigit() and int(raw_length)<=MAX_BYTES:
+        voice_limit = MAX_AGENT_REQUEST_BYTES if os.getenv("RAILWAY_ENVIRONMENT_NAME")=="production" else MAX_BYTES
+        if raw_length.isdigit() and int(raw_length)<=voice_limit:
             raw=await request.body()
-            if len(raw)<=MAX_BYTES:
+            if len(raw)<=voice_limit:
                 try:decoded=json.loads(raw)
                 except (ValueError,UnicodeDecodeError):decoded=None
                 if isinstance(decoded,dict) and decoded.get("stream") is True:
@@ -832,11 +833,18 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
             trace_id = span_trace_id(span) or request_id.replace("-", "")
             span_correlation(span,correlation)
             try:
-                if request.headers.get("content-length", "0").isdigit() and int(request.headers.get("content-length", "0")) > MAX_BYTES:
-                    raise GatewayError(413, "Request payload exceeds 160 KB")
-                raw = await request.body()
-                if len(raw) > MAX_BYTES:
-                    raise GatewayError(413, "Request payload exceeds 160 KB")
+                expanded_agent = (agent_protocol and app_id == "agent-runtime" and parent_job_id is None
+                                  and os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production")
+                request_limit = MAX_AGENT_REQUEST_BYTES if expanded_agent else MAX_BYTES
+                if request.headers.get("content-length", "0").isdigit() and int(request.headers.get("content-length", "0")) > request_limit:
+                    raise GatewayError(413, "Inference request payload exceeds byte budget", code=REQUEST_SHAPE_CODE if agent_protocol else None)
+                chunks = bytearray()
+                async for chunk in request.stream():
+                    if len(chunks) + len(chunk) > request_limit:
+                        raise GatewayError(413, "Inference request payload exceeds byte budget", code=REQUEST_SHAPE_CODE if agent_protocol else None)
+                    chunks.extend(chunk)
+                raw = bytes(chunks)
+                del chunks
                 try:
                     decoded = json.loads(raw)
                     if agent_protocol:
@@ -1014,12 +1022,14 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
                             from agent_platform.gateway_stream import read_completion_stream
                             stream_body={**body,"stream":True,"usage":{"include":True}}
                             async with request.app.state.http.stream(
-                                    "POST",OPENROUTER_URL,json=stream_body,headers=upstream_headers) as upstream:
+                                    "POST",OPENROUTER_URL,json=stream_body,headers=upstream_headers,
+                                    **({"timeout": 290.0} if expanded_agent and body["max_tokens"] > 16384 else {"timeout": 110.0} if expanded_agent and body["max_tokens"] > 4096 else {})) as upstream:
                                 if upstream.status_code==200:
                                     streamed_response=await read_completion_stream(upstream,on_text=stream_sink)
                         else:
                             upstream = await request.app.state.http.post(
-                                OPENROUTER_URL,json=body,headers=upstream_headers)
+                                OPENROUTER_URL,json=body,headers=upstream_headers,
+                                **({"timeout": 290.0} if expanded_agent and body["max_tokens"] > 16384 else {"timeout": 110.0} if expanded_agent and body["max_tokens"] > 4096 else {}))
                 except httpx.HTTPError:
                     raise GatewayError(502, "Inference service unavailable")
                 if upstream.status_code != 200:
