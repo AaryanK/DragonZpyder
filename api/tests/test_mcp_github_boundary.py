@@ -268,3 +268,13 @@ def test_catalog_reaches_private_python_runner_dispatch(monkeypatch):
     monkeypatch.setattr(b,"run_operation",run)
     asyncio.run(b._runner_entry())
     assert json.loads(output.getvalue())=={"ok":True,"value":[{"name":"new_tool","description":"New provider tool"}]}
+
+
+
+def test_child_failure_categories_are_sanitized():
+    from agent_platform.mcp_host import McpHostUnavailable
+    for message, category in b._CHILD_FAILURES.items():
+        assert b.child_failure(McpHostUnavailable(message)) == category
+        assert b.launcher_failure(b"DZ_MCP_CHILD_CATEGORY=" + category.encode() + b"\nDZ_MCP_CHILD_DENIED\n") == category
+    assert b.child_failure(McpHostUnavailable("secret provider content")) == "child_rejected"
+    assert b.launcher_failure(b"DZ_MCP_CHILD_CATEGORY=secret\nDZ_MCP_CHILD_DENIED\n") == "child_rejected"
