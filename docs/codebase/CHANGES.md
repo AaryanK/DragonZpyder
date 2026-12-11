@@ -1,5 +1,27 @@
 # Codebase change records
 
+## 2026-12-11 — Inline MCP connection and live-discovered capabilities
+
+- `api/agent_platform/mcp_actions.py`: admit exact live-discovered provider tools under explicit foreground account consent; bind manual action records to the originating request; return a typed account-consent requirement rather than a pending action when write consent is missing.
+- `api/agent_platform/mcp_connections.py`: recheck owner, account consent and live grant for dynamically advertised tools; preserve explicit non-routine reviewed policy and the separate unattended boundary.
+- `api/agent_platform/mcp_managed_catalog.py`: expose live inventory and account-consent state; add a registered-provider connection request tool (no OAuth initiation or external side effect).
+- `api/agent_platform/harness.py`: use the native connection request and continue authorized MCP work from provider results.
+- `api/agent_platform/tool_outcomes.py`: accept only native connector control envelopes for connection requests; distinguish account authorization from individual action review and uncertain outcomes.
+- `api/agent_platform/progress_guard.py`: stop on an actual account authorization interruption, without treating a discovery result as a request to connect.
+- `api/agent_platform/runtime.py`: project structured connection requests and readable external-control outcomes.
+- `api/agent_platform/first_party_chat.py`: return and restore owner-scoped native connection controls from checkpoint evidence.
+- `api/agent_platform/run_telemetry.py`: record account authorization as a separate termination reason.
+- `web/frontend/src/NativeMcpCenter.jsx`: inline connect/enable control; initiate OAuth only on user click, keep the original chat mounted, check active account consent and issue a new same-conversation continuation turn after authorization; disclose live-discovered capability access.
+- `web/frontend/src/PersonalTemplate.jsx`: show the trusted inline connection control only for the latest task, and permit approval continuation only for the originating latest request.
+- `web/frontend/src/workspace-controller.js`: carry structured connection metadata from final responses and history.
+- `web/frontend/src/transcript-store.js`: retain manual action request identity for exact continuation matching.
+- `web/frontend/src/McpActionReview.jsx`: offer approve-and-continue for a single originating pending action; continue only after a confirmed provider response and unchanged conversation/session.
+- `api/tests/test_mcp_actions.py`: cover dynamic account consent, immutable dispatch and trusted connection envelope projection.
+- `api/tests/test_mcp_connections.py`: cover live inventory and connection request state.
+- `web/frontend/tests/native-routing.spec.js`: verify inline opt-in and new request identity in the same conversation.
+
+Continuation is a new authenticated turn on the existing checkpointed conversation, not LangGraph interrupt/Command resume or a background job. It instructs the agent to inspect external state and not repeat completed/uncertain operations. The browser connection path requires an unchanged originating view and a single confirmed active account; ambiguous accounts need explicit selection. No new service or database migration. Fresh CI and real OAuth/coding acceptance pending.
+
 ## 2026-12-11 — Foreground MCP execution continuity
 
 - `api/agent_platform/mcp_actions.py`: replace prompt-pattern matching for reviewed routine actions with authenticated foreground account policy; return redacted bounded provider output to the invoking agent; retain the immutable one-shot ledger and explicit review for non-routine or interactive actions. Suppress redundant ordinary action messages, not failures or uncertain outcomes.
