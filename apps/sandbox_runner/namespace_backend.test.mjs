@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import {namespaceArgs,namespaceId,validateSnapshot,NamespaceComputerBackend,personalFilesIdentity,sealPersonalFiles,openPersonalFiles} from "./namespace_backend.mjs";
+import {namespaceArgs,namespaceId,validateSnapshot,NamespaceComputerBackend,personalFilesIdentity} from "./namespace_backend.mjs";
 import {openCoordination,coordinationScopeHash} from "./coordination.mjs";
 import {parseScope} from "./scope.mjs";
 const host="0123456789abcdef0123456789abcdef";
@@ -115,49 +115,50 @@ test("shared database admits two namespaces but fences a third across boots",{sk
 });
 
 
-test("personal filesystem identity is stable across conversations and isolated by owner",()=>{
+test("personal disk identity ignores conversation and binds only exact trusted mount path",()=>{
   const key=Buffer.alloc(32,42),next={...a,clientSessionId:"run-999"};
   const identity=personalFilesIdentity(a,key);
   assert.equal(identity,personalFilesIdentity(next,key));
   assert.notEqual(identity,personalFilesIdentity(b,key));
-  const data=[{path:"notes.txt",kind:"file",data:"YQ==",executable:false}];
-  const sealed=sealPersonalFiles(data,key,identity);
-  assert.deepEqual(openPersonalFiles(sealed,key,identity),data);
-  assert.notDeepEqual(sealed,sealPersonalFiles(data,key,identity));
-  assert.throws(()=>openPersonalFiles(sealed,key,personalFilesIdentity(b,key)));
-  assert.throws(()=>openPersonalFiles(sealed,Buffer.alloc(32,43),identity));
-  sealed[sealed.length-1]^=1;
-  assert.throws(()=>openPersonalFiles(sealed,key,identity));
+  const disk="/dz-computer-data/owners/"+identity+"/work",args=namespaceArgs(disk);
+  const at=args.indexOf("--bind");
+  assert.deepEqual(args.slice(at,at+3),["--bind",disk,"/workspace/work"]);
+  assert.equal(args.filter(x=>x==="--bind").length,1);
+  for(const bad of ["/etc","/dz-computer-data/owners/../work",disk+"/../other"])assert.throws(()=>namespaceArgs(bad));
 });
 
-test("encrypted personal files survive separate allocations and runner boots",{skip:!process.env.DZ_RUNNER_TEST_DSN},async()=>{
-  const db=openCoordination(process.env.DZ_RUNNER_TEST_DSN),generation=crypto.randomBytes(16).toString("hex"),key=Buffer.alloc(32,42);
-  const first={...a,principalId:"alice-"+generation},second={...first,clientSessionId:"run-456"},outsider={...b,principalId:"bob-"+generation};
-  const executor=async ({arguments:args,workspace})=>{
-    if(args.code==="write")return {cleanup:true,packet:{ok:true,result:{stdout:"saved"}},workspace:[{path:"notes.txt",kind:"file",data:"YQ==",executable:false}]};
-    if(args.code==="fail")throw Object.assign(new Error("synthetic failure"),{exited:true});
-    return {cleanup:true,packet:{ok:true,result:{stdout:workspace.length?workspace[0].data:"empty"}},workspace};
+test("same-owner processes concurrently access one persistent disk without snapshot copies",async()=>{
+  const rows=new Map(),files=new Map(),started=[],releases=new Map();
+  const key=Buffer.alloc(32,42),first={...a,clientSessionId:"run-111"},second={...a,clientSessionId:"run-222"};
+  const db={
+    async createNamespace(id,hash,boot,profile,ttl){const row={id,scope_hash:hash,boot_id:boot,profile,state:"idle",expires_at:new Date(Date.now()+ttl*1000)};rows.set(id,row);return row;},
+    async beginNamespaceTool(id,hash,boot){const row=rows.get(id);assert.equal(row.scope_hash,hash);assert.equal(row.boot_id,boot);assert.equal(row.state,"idle");row.state="running";return id;},
+    async finishNamespaceTool(id,hash,boot,token,reusable){assert.equal(token,id);rows.get(id).state=reusable?"idle":"destroyed";},
+    async destroyNamespace(id){rows.get(id).state="destroyed";return true;}
   };
-  try{
-    await db.init();await db.initNamespace();
-    const fingerprint=crypto.createHmac("sha256",key).update("dz-personal-files-key-check-v1").digest("hex");
-    await db.initPersonalFiles(fingerprint);
-    await assert.rejects(db.initPersonalFiles("0".repeat(64)));
-    const old=new NamespaceComputerBackend({host:generation,coordination:db,execute:executor,personalFilesKey:key});
-    await assert.rejects(old.create({scope:first}),{statusCode:409});
-    const one=await old.create({scope:first,personalFiles:true});
-    assert.equal(one.personal_files,true);
-    assert.equal((await old.execute(one.id,first,"python.exec",{code:"write"})).stdout,"saved");
-    await old.destroy(one.id,first);
-    const restarted=new NamespaceComputerBackend({host:generation,coordination:db,execute:executor,personalFilesKey:key});
-    const two=await restarted.create({scope:second,personalFiles:true});
-    assert.equal((await restarted.execute(two.id,second,"python.exec",{code:"read"})).stdout,"YQ==");
-    await assert.rejects(restarted.execute(two.id,second,"python.exec",{code:"fail"}));
-    const third={...first,clientSessionId:"run-789"},three=await restarted.create({scope:third,personalFiles:true});
-    assert.equal((await restarted.execute(three.id,third,"python.exec",{code:"read"})).stdout,"YQ==");
-    await restarted.destroy(three.id,third);
-    const stranger=await restarted.create({scope:outsider,personalFiles:true});
-    assert.equal((await restarted.execute(stranger.id,outsider,"python.exec",{code:"read"})).stdout,"empty");
-    await restarted.destroy(stranger.id,outsider);
-  }finally{await db.close();}
+  const prepareDisk=async ownerKey=>"/dz-computer-data/owners/"+ownerKey+"/work";
+  const execute=async (input,{ownerDisk})=>{
+    assert.equal(input.persistent,true);assert.equal("workspace" in input,false);
+    const code=input.arguments.code;started.push(code);
+    const disk=files.get(ownerDisk)||new Map();files.set(ownerDisk,disk);
+    if(code.startsWith("write")){
+      await new Promise(resolve=>releases.set(code,resolve));disk.set(code,code);
+    }
+    return {cleanup:true,persistent:true,packet:{ok:true,result:{stdout:[...disk.keys()].sort().join(",")}}};
+  };
+  const runtime=new NamespaceComputerBackend({host,coordination:db,execute,maxSessions:2,personalFilesKey:key,prepareDisk});
+  await assert.rejects(runtime.create({scope:first}),{statusCode:409});
+  const [one,two]=await Promise.all([runtime.create({scope:first,personalFiles:true}),runtime.create({scope:second,personalFiles:true})]);
+  const p=runtime.execute(one.id,first,"python.exec",{code:"write-a"}),q=runtime.execute(two.id,second,"python.exec",{code:"write-b"});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(started,["write-a","write-b"]);
+  releases.get("write-a")();releases.get("write-b")();await Promise.all([p,q]);
+  assert.equal((await runtime.execute(two.id,second,"python.exec",{code:"read"})).stdout,"write-a,write-b");
+  await runtime.destroy(one.id,first);await runtime.destroy(two.id,second);
+  const restarted=new NamespaceComputerBackend({host,coordination:db,execute,maxSessions:2,personalFilesKey:key,prepareDisk});
+  const third={...a,clientSessionId:"run-333"},three=await restarted.create({scope:third,personalFiles:true});
+  assert.equal((await restarted.execute(three.id,third,"python.exec",{code:"read"})).stdout,"write-a,write-b");
+  const outsider=await restarted.create({scope:b,personalFiles:true});
+  assert.equal((await restarted.execute(outsider.id,b,"python.exec",{code:"read"})).stdout,"");
+  await restarted.destroy(three.id,third);await restarted.destroy(outsider.id,b);
 });
