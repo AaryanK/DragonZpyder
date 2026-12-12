@@ -971,3 +971,24 @@ def test_production_computer_grant_accepts_hundreds_of_tool_calls():
     assert grant.max_calls==256
     with pytest.raises(ValueError):
         ComputerRunGrant(grant.scope,max_calls=257,deadline_seconds=600)
+
+
+def test_namespace_admission_uses_physical_capacity_without_separate_owner_cap(monkeypatch):
+    from agent_platform.computer_admission import ComputerAdmissionPolicy
+    from agent_platform import computer_admission
+    monkeypatch.setattr(computer_admission,"configured_computer_backend",lambda:"namespace:"+"a"*32)
+    for key,value in {
+        "DRAGONZPYDER_COMPUTER_MAX_SESSION_USD":"0.01",
+        "DRAGONZPYDER_COMPUTER_OWNER_DAILY_USD":"1.00",
+        "DRAGONZPYDER_COMPUTER_GLOBAL_DAILY_USD":"10.00",
+        "DRAGONZPYDER_COMPUTER_OWNER_ACTIVE":"1",
+        "DRAGONZPYDER_COMPUTER_GLOBAL_ACTIVE":"8",
+        "DRAGONZPYDER_NAMESPACE_MAX_SESSIONS":"2",
+    }.items():monkeypatch.setenv(key,value)
+    policy=ComputerAdmissionPolicy.from_environment()
+    assert policy.owner_active==policy.global_active==2
+    monkeypatch.setenv("DRAGONZPYDER_NAMESPACE_MAX_SESSIONS","1")
+    assert ComputerAdmissionPolicy.from_environment().global_active==1
+    monkeypatch.setenv("DRAGONZPYDER_NAMESPACE_MAX_SESSIONS","9")
+    with pytest.raises(ValueError):
+        ComputerAdmissionPolicy.from_environment()
