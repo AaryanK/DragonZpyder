@@ -490,7 +490,7 @@ def computer_tools(run: ComputerRun) -> list:
     for item in bound:
         if enabled():
             item.description = TOOL_DESCRIPTIONS[item.name]
-        if run.persistent_files_enabled:
+        if run is not None and run.persistent_files_enabled:
             item.description += " In this configuration files belong to the authenticated user and persist across conversations. Inspect existing files and use distinct paths for unrelated work; each call executes an independent process; background processes are not yet supported."
         item.handle_tool_error = True
         item.handle_validation_error = "Invalid computer arguments; inspect the tool schema."
