@@ -205,6 +205,7 @@ def gateway_operations():
             params.append(field("app", "query", False, "Optional application ID."))
         if path.endswith("/observations"):
             params.append(field("request_id", "query", False, "Optional origin request UUID.", {"type":"string","format":"uuid"}))
+            params.extend([field("start","query",False,"Inclusive UTC start date, paired with end.",{"type":"string","format":"date"}),field("end","query",False,"Inclusive UTC end date; maximum 90 days.",{"type":"string","format":"date"}),field("app","query",False,"Exact application ID."),field("before_at","query",False,"Keyset cursor timestamp from previous page.",{"type":"string","format":"date-time"}),field("before_id","query",False,"Keyset cursor inference UUID from previous page.",{"type":"string","format":"uuid"})])
         if path.endswith("/evidence"):
             params.append(field("view", "query", False, "Bounded read-only view; defaults to coverage.", {"type":"string","enum":["catalog","recent","request","coverage","tools","workflows","product","incidents","hatchet","resources","costs","capabilities","live","delivery","alerts","invoices"]}))
             params.append(field("request_id", "query", False, "Required for request view only.", {"type":"string","format":"uuid"}))

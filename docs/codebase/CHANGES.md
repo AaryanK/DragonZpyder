@@ -1,5 +1,15 @@
 # Codebase change records
 
+## 2026-12-12 — Filtered inference export
+
+- `api/usage_ledger.py`: Add validated fixed UTC bounds and keyset paging to existing read-only observation projection, preserve existing caller defaults.
+- `api/main.py`: Admin-only observation route accepts validated date, application, origin and cursor filters; returns pages of 500.
+- `api/api_reference.py`: Document the observation filter and cursor parameters.
+- `api/tests/test_admin_evidence.py`: Verify validation, typed SQL cursor parameters and next cursor projection.
+- `web/main.py`: Forward allowlisted bounded parameters under existing admin verification.
+- `web/frontend/src/admin.jsx`: Filter and page ledger records, export matching pages with cancellation, deduplication, explicit completion manifest and memory/record bounds. Not an atomic snapshot or cross-store archive.
+
+
 ## 2026-12-12 — Restore detailed execution and separate deliverables
 
 - `api/agent_platform/first_party_chat.py`: Project bounded persisted root tool and plan events from exact owner-scoped committed request records; retain server-recorded duration and truncation; no raw arguments, results or replay.

@@ -761,12 +761,12 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
             return denied(401,"Admin service authentication required")
         if request.method!="GET":
             return denied(405,"Method not allowed")
-        raw=request.query_params.get("request_id","")
+        from usage_ledger import observation_filters
         try:
-            origin_id=UUID(raw) if raw else None
-        except ValueError:
-            return denied(400,"Invalid origin request ID")
-        evidence=await ledger.observations(request_id=origin_id,limit=200)
+            filters=observation_filters(request.query_params)
+        except (ValueError,OverflowError):
+            return denied(400,"Invalid observation filters")
+        evidence=await ledger.observations(limit=500,**filters)
         return JSONResponse(evidence,headers={"cache-control":"no-store"}) if evidence is not None else denied(503,"Usage ledger unavailable")
 
     agent_protocol = path == "/internal/agent/v1/chat/completions"

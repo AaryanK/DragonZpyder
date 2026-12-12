@@ -1045,13 +1045,17 @@ async def admin_route(request: Request):
                         headers={"cache-control": "no-store"})
 
     if request.url.path=="/admin/api/observations":
-        request_id=params.get("request_id","")
-        if request_id and not re.fullmatch(r"[a-f0-9-]{36}",request_id):
-            return JSONResponse({"detail":"Invalid origin request ID"},status_code=400)
+        forwarded={}
+        for key in ("request_id","start","end","app","before_at","before_id"):
+            value=params.get(key)
+            if value:
+                if len(value)>80:
+                    return JSONResponse({"detail":"Invalid observation filter"},status_code=400)
+                forwarded[key]=value
         try:
             upstream=await request.app.state.http.get(API+"/internal/admin/observations",
-                params={"request_id":request_id} if request_id else {},
-                headers={"authorization":"Bearer "+secret},timeout=20)
+                params=forwarded,
+                headers={"authorization":"Bearer "+secret,"cookie":""},timeout=20,follow_redirects=False)
         except httpx.HTTPError:
             return JSONResponse({"detail":"Observation service unavailable"},status_code=502)
         return Response(content=upstream.content,status_code=upstream.status_code,
