@@ -201,3 +201,16 @@ def test_history_restores_committed_recovery_without_replaying_or_guessing_turn(
     assert restored[3]["widget_request_id"]==str(rid2)
     assert restored[-1]["recovered_response"] is True
     assert restored[-1]["widget_request_id"]==str(legacy)
+
+
+def test_history_artifacts_require_exact_committed_request_and_ready_owner_output():
+    rid,other,aid,foreign=uuid4(),uuid4(),uuid4(),uuid4()
+    rows=[{"role":"assistant","content":"report","widget_request_id":str(rid)},{"role":"assistant","content":"other","widget_request_id":str(other)},{"role":"assistant","content":"unassociated"}]
+    output={"id":str(aid),"filename":"report.html","size":20}
+    evidence=[{"request_id":rid,"response_artifacts":[{"id":str(aid),"filename":"forged.html"},{"id":str(foreign)}]},{"request_id":other,"response_artifacts":[{"id":str(foreign)}]}]
+    native._attach_history_artifacts(rows,evidence,[output])
+    assert rows[0]["artifacts"]==[output]
+    assert all("artifacts" not in row for row in rows[1:])
+    duplicate=[{"role":"assistant","widget_request_id":str(rid)},{"role":"assistant","widget_request_id":str(rid)}]
+    native._attach_history_artifacts(duplicate,evidence,[output])
+    assert all("artifacts" not in row for row in duplicate)

@@ -588,6 +588,7 @@ async def messages(conversation_id: UUID, request: Request):
                 evidence_rows = await db.fetch("""SELECT request_id,response->>'message' AS message,
                         response->'research_evidence'->'answer_source_hashes' AS source_hashes,
                         response->'execution_receipts' AS execution_receipts,
+                        response->'artifacts' AS response_artifacts,
                         response->>'history_turn_id' AS history_turn_id,
                         response->>'status' AS response_status,
                         response->'mcp_connection_request' AS mcp_connection_request
@@ -596,6 +597,7 @@ async def messages(conversation_id: UUID, request: Request):
                     ORDER BY updated_at DESC LIMIT 200""", user, conversation_id)
             rows = _restore_ledger_answers(rows, evidence_rows)
             _attach_history_source_evidence(rows, evidence_rows)
+            _attach_history_artifacts(rows, evidence_rows, outputs)
         except (asyncpg.UndefinedTableError, asyncpg.UndefinedColumnError):
             pass
     for row in rows:
@@ -663,6 +665,33 @@ def _restore_ledger_answers(rows, evidence_rows):
         else:
             restored.append(answer(receipt,recovered=True))
     return restored
+
+
+def _attach_history_artifacts(rows, evidence_rows, outputs):
+    """Attach ready owner-scoped artifacts only to an exact committed request."""
+    from collections import Counter
+    allowed = {str(item["id"]):item for item in outputs}
+    counts = Counter(str(row.get("request_id")) for row in evidence_rows)
+    by_request = {}
+    for receipt in evidence_rows:
+        rid = str(receipt.get("request_id"))
+        if counts[rid] != 1 or not isinstance(receipt.get("request_id"), UUID):
+            continue
+        values = receipt.get("response_artifacts")
+        if isinstance(values,str):
+            try:
+                values = json.loads(values)
+            except (ValueError,RecursionError):
+                continue
+        if not isinstance(values,list):
+            continue
+        ids = dict.fromkeys(str(item.get("id")) for item in values[:100] if isinstance(item,dict))
+        by_request[rid] = [allowed[aid] for aid in ids if aid in allowed]
+    row_counts = Counter(row.get("widget_request_id") for row in rows if row["role"]=="assistant")
+    for row in rows:
+        rid = row.get("widget_request_id")
+        if row["role"]=="assistant" and row_counts[rid]==1 and by_request.get(rid):
+            row["artifacts"] = by_request[rid]
 
 
 def _attach_history_source_evidence(rows, evidence_rows):

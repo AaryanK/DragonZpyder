@@ -1888,3 +1888,26 @@ test("execution progress presents actual external operation and provider outcome
   await panel.getByText("Technical tool names",{exact:true}).click();
   await expect(panel.getByText("prepare_mcp_action",{exact:true})).toBeVisible();
 });
+
+
+test("artifact-backed GenUI restores only an artifact attached to the exact response",async({page})=>{
+  const cid="00000000-0000-4000-8000-000000000181",aid="00000000-0000-4000-8000-000000000182",other="00000000-0000-4000-8000-000000000183";
+  const block=(title,id)=>"\x60\x60\x60dz-ui\n"+JSON.stringify({version:7,type:"artifact_preview",title,artifact_id:id})+"\n\x60\x60\x60";
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,agent_stream_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Artifact widget"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Artifact conversation"}]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  const file={id:aid,filename:"example.txt",size:5};
+  await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:block("Owned preview",aid),artifacts:[file]},{role:"assistant",content:block("Unbound preview",other)}],artifacts:[file,{id:other,filename:"unbound.txt",size:5}]}}));
+  let reads=0;await page.route("**/dz/v2/personal/files/"+aid,r=>{reads++;return r.fulfill({body:"hello",contentType:"text/plain"});});
+  await page.route("**/dz/v2/personal/files/"+other,r=>{throw Error("Unbound widget attempted a file read");});
+  await page.goto("/app");await page.getByRole("button",{name:"Artifact conversation",exact:true}).click();
+  const owned=page.getByRole("region",{name:"Owned preview"}),unbound=page.getByRole("region",{name:"Unbound preview"});
+  await expect(owned.getByRole("button",{name:"Open artifact preview"})).toBeVisible();
+  expect(reads).toBe(0);
+  await expect(unbound.getByText("Preview is not associated with a supported artifact from this response.")).toBeVisible();
+  await owned.getByRole("button",{name:"Open artifact preview"}).click();
+  await expect(owned.getByText("hello",{exact:true})).toBeVisible();expect(reads).toBe(1);
+});

@@ -1,5 +1,16 @@
 # Codebase change records
 
+## 2026-12-12 — Response-bound reusable artifact presentation
+
+- `api/agent_platform/first_party_chat.py`: Restore per-response ready artifacts using exact committed request identity and the existing owner-scoped ready output projection, never inferred names or URLs.
+- `api/tests/test_first_party_chat.py`: Verify unknown IDs and ambiguous responses cannot acquire artifact associations.
+- `api/agent_platform/harness.py`: Describe artifact-backed GenUI and the existing authorized HTML artifact path for bespoke interactive UI.
+- `web/frontend/src/workspace-controller.js`: Retain explicitly restored per-response artifact metadata.
+- `web/frontend/src/PersonalTemplate.jsx`: Bind GenUI only to the current response artifact list.
+- `web/frontend/src/GenerativeUI.jsx`: Add version-7 artifact preview component with exact response binding, explicit opening and the existing canonical preview reader.
+- `web/frontend/tests/native-routing.spec.js`: Exercise restored artifact association, on-demand read and rejection of a conversation-wide but unbound artifact ID.
+
+
 ## 2026-12-12 — Conversation navigation de-duplication
 
 - `web/frontend/src/PersonalTemplate.jsx`: Use the canonical conversation row for known running and completed request handles; retain temporary entries for runs without a listed conversation and recovery entries that need explicit inspection.
