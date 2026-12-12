@@ -146,8 +146,15 @@ async def callback(request: Request, state: str = "", code: str = "",
                    iss: str | None = None, error: str | None = None):
     _enabled()
     if error:
-        return HTMLResponse("<h1>Connection not completed</h1>", status_code=400,
-                            headers={"Cache-Control": "no-store"})
+        return HTMLResponse(
+            '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+            '<title>Connection not completed · DragonZpyder</title>'
+            '<style>body{font:16px system-ui;background:#19181b;color:#f5f2ed;display:grid;place-items:center;min-height:100vh;margin:0}'
+            'main{max-width:420px;padding:28px}a{color:#ffac84}p{line-height:1.5}strong{color:#ff9463}</style>'
+            '<main><strong>DZ · DragonZpyder</strong><h1>Connection not completed</h1>'
+            '<p>Authorization was cancelled or declined by the provider. No new access was confirmed.</p>'
+            '<p><a href="/app?panel=connections">Return to Apps and try again</a></p></main></html>',
+            status_code=400, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
     if native_mcp_enabled():
         try:
             if await _manager(request).stage_native_callback(state=state,code=code,issuer_response=iss):
