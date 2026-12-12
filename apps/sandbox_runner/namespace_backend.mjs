@@ -1,8 +1,9 @@
 // Railway-native namespace executor. No Docker socket/daemon, no nested VM,
 // no writable host bind mounts. Bounded independent invocations per service replica.
-// Controller holds bounded workspace snapshots, not persistent guest processes.
+// Personal processes bind only the authenticated owner's durable disk. Legacy snapshot mode is rollback-only.
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
+import path from "node:path";
 import {spawn} from "node:child_process";
 import {parseCreate,parseScope,parseToolArguments,SCOPED_TOOLS} from "./scope.mjs";
 import {coordinationScopeHash} from "./coordination.mjs";
@@ -14,7 +15,8 @@ export function namespaceId(host,rawScope){
   if(!HOST.test(host||""))throw fail("Invalid namespace service identity");
   return "ns-"+host+"-"+coordinationScopeHash(parseScope(rawScope));
 }
-export function namespaceArgs(){
+export function namespaceArgs(ownerDisk=null){
+  if(ownerDisk!==null&&(typeof ownerDisk!=="string"||!/^\/dz-computer-data\/owners\/[0-9a-f]{64}\/work$/.test(ownerDisk)))throw fail("Invalid personal disk mount");
   // Only image-owned application paths are visible. Never bind /, /app,
   // /run, host /proc, the service environment, sockets or secret directories.
   return ["--unshare-user","--unshare-pid","--unshare-net","--unshare-ipc","--unshare-uts",
@@ -35,7 +37,9 @@ export function namespaceArgs(){
     "--setenv","PATH","/usr/bin:/bin","--setenv","HOME","/workspace/work",
     "--setenv","LANG","C.UTF-8","--setenv","OPENBLAS_NUM_THREADS","1",
     "--setenv","OMP_NUM_THREADS","1","--setenv","MKL_NUM_THREADS","1",
-    "--setenv","NUMEXPR_NUM_THREADS","1","--remount-ro","/","--chdir","/workspace",
+    "--setenv","NUMEXPR_NUM_THREADS","1",
+    ...(ownerDisk?["--dir","/workspace/work","--bind",ownerDisk,"/workspace/work"]:[]),
+    "--remount-ro","/","--chdir","/workspace",
     "--","/usr/bin/python3","-I","-B","-S","/opt/dz-namespace-guest.py"];
 }
 export function validateSnapshot(entries){
@@ -55,14 +59,15 @@ export function validateSnapshot(entries){
   }
   return entries;
 }
-export async function runNamespace(input,{timeoutSeconds=90}={}){
+export async function runNamespace(input,{timeoutSeconds=90,ownerDisk=null}={}){
+  if(Boolean(ownerDisk)!==(input?.persistent===true))throw fail("Namespace disk mode mismatch");
   const raw=Buffer.from(JSON.stringify(input));
   if(raw.length>MAX_PACKET)throw fail("Namespace request exceeds bound");
   if(!Number.isInteger(timeoutSeconds)||timeoutSeconds<10||timeoutSeconds>95)throw fail("Invalid namespace deadline");
   return new Promise((resolve,reject)=>{
     // GNU timeout is a separate watchdog. bwrap ties guest PID 1 to its
     // parent's lifetime. Closing the PID namespace kills all descendants.
-    const child=spawn("/usr/bin/python3",["-I","-B","-S","/opt/dz-namespace-launch.py",String(process.pid),String(timeoutSeconds),...namespaceArgs()],
+    const child=spawn("/usr/bin/python3",["-I","-B","-S","/opt/dz-namespace-launch.py",String(process.pid),String(timeoutSeconds),...namespaceArgs(ownerDisk)],
       {uid:10001,gid:10001,detached:true,shell:false,stdio:["pipe","pipe","pipe"],
        env:{PATH:"/usr/bin:/bin",LANG:"C.UTF-8"}});
     let chunks=[],bytes=0,stderr=0,overflow=false;
@@ -106,28 +111,56 @@ export function personalFilesIdentity(scope,key){
   if(parsed.scopeKind!=="personal"||!Buffer.isBuffer(key)||key.length!==32)throw fail("Personal filesystem authority unavailable");
   return crypto.createHmac("sha256",crypto.createHmac("sha256",key).update("dz-personal-files-identity-v1").digest()).update(parsed.principalId).digest("hex");
 }
-export function sealPersonalFiles(snapshot,key,ownerKey){
-  const raw=Buffer.from(JSON.stringify(validateSnapshot(snapshot)));
-  if(raw.length>MAX_PACKET)throw fail("Personal filesystem exceeds storage bound");
-  const nonce=crypto.randomBytes(12),cipher=crypto.createCipheriv("aes-256-gcm",crypto.createHmac("sha256",key).update("dz-personal-files-encryption-v1").digest(),nonce);
-  cipher.setAAD(Buffer.from("dz-personal-files-v1:"+ownerKey));
-  const body=Buffer.concat([cipher.update(raw),cipher.final()]);
-  return Buffer.concat([nonce,cipher.getAuthTag(),body]);
+// Only the controller prepares the root-owned directory chain. It never
+// walks, parses or extracts guest files inside the writable work directory.
+// One fixed mount path avoids accidental use of the ephemeral container disk.
+const DISK_ROOT="/dz-computer-data", OWNERS=DISK_ROOT+"/owners";
+async function trustedDirectory(dir,{create=false,uid=0,mode=0o711}={}){
+  if(create){
+    try{await fs.mkdir(dir,{mode});}catch(error){if(error.code!=="EEXIST")throw error;}
+  }
+  const info=await fs.lstat(dir);
+  if(!info.isDirectory()||info.isSymbolicLink()||info.uid!==uid||(info.mode&0o022))throw fail("Personal disk directory authority invalid");
+  return info;
 }
-export function openPersonalFiles(blob,key,ownerKey){
-  if(blob===null)return [];
-  if(!Buffer.isBuffer(blob)||blob.length<28||blob.length>MAX_PACKET+28)throw fail("Personal filesystem record invalid");
-  const decipher=crypto.createDecipheriv("aes-256-gcm",crypto.createHmac("sha256",key).update("dz-personal-files-encryption-v1").digest(),blob.subarray(0,12));
-  decipher.setAAD(Buffer.from("dz-personal-files-v1:"+ownerKey));decipher.setAuthTag(blob.subarray(12,28));
-  return validateSnapshot(JSON.parse(Buffer.concat([decipher.update(blob.subarray(28)),decipher.final()]).toString("utf8")));
+export async function qualifyPersonalDisk(key){
+  // A Railway volume must actually be mounted at the exact path.
+  const mounts=(await fs.readFile("/proc/self/mountinfo","utf8")).split("\n");
+  if(!mounts.some(line=>line.split(" ")[4]===DISK_ROOT))throw fail("Persistent Computer volume is not mounted");
+  await trustedDirectory(DISK_ROOT);
+  await fs.chmod(DISK_ROOT,0o711);
+  await trustedDirectory(OWNERS,{create:true});
+  const fingerprint=crypto.createHmac("sha256",key).update("dz-personal-disk-key-check-v1").digest("hex");
+  const marker=DISK_ROOT+"/.identity";
+  try{
+    const f=await fs.open(marker,"wx",0o600);
+    try{await f.writeFile(fingerprint);await f.sync();}finally{await f.close();}
+  }catch(error){if(error.code!=="EEXIST")throw error;}
+  const info=await fs.lstat(marker);
+  if(!info.isFile()||info.isSymbolicLink()||info.uid!==0||(info.mode&0o077)||info.nlink!==1||info.size!==64||
+      await fs.readFile(marker,"utf8")!==fingerprint)throw fail("Personal disk identity key mismatch");
+}
+export async function preparePersonalDisk(ownerKey){
+  if(!/^[0-9a-f]{64}$/.test(ownerKey))throw fail("Invalid personal disk identity");
+  const parent=path.join(OWNERS,ownerKey),work=path.join(parent,"work");
+  await trustedDirectory(parent,{create:true});
+  // The parent is root-owned and not writable by the guest. In particular
+  // the guest cannot replace its own mount source with a symlink.
+  try{
+    await fs.mkdir(work,{mode:0o700});
+    await fs.chown(work,10001,10001);
+  }catch(error){if(error.code!=="EEXIST")throw error;}
+  const info=await fs.lstat(work);
+  if(!info.isDirectory()||info.isSymbolicLink()||info.uid!==10001||info.gid!==10001)throw fail("Personal disk mount source invalid");
+  return work;
 }
 
 export class NamespaceComputerBackend{
-  constructor({host,coordination,execute=runNamespace,maxSessions=1,personalFilesKey=null}={}){
+  constructor({host,coordination,execute=runNamespace,maxSessions=1,personalFilesKey=null,prepareDisk=preparePersonalDisk}={}){
     if(!HOST.test(host||"")||!coordination||!Number.isInteger(maxSessions)||maxSessions<1||maxSessions>8)throw fail("Namespace service configuration unavailable");
     this.host=host;this.db=coordination;this.executeNamespace=execute;this.boot=crypto.randomUUID();
     if(personalFilesKey!==null&&(!Buffer.isBuffer(personalFilesKey)||personalFilesKey.length!==32))throw fail("Personal filesystem key unavailable");
-    this.personalFilesKey=personalFilesKey;
+    this.personalFilesKey=personalFilesKey;this.prepareDisk=prepareDisk;
     this.maxSessions=maxSessions;this.sessions=new Map();this.busy=new Set();this.creating=new Set();
   }
   expected(scope){return namespaceId(this.host,scope);}
@@ -138,7 +171,7 @@ export class NamespaceComputerBackend{
     const bwrap=await fs.stat("/usr/bin/bwrap");
     if(process.getuid?.()!==0||!bwrap.isFile()||bwrap.uid!==0||(bwrap.mode&0o6022))throw fail("Unprivileged namespace launcher policy unavailable");
     await qualifyNamespace(this.executeNamespace);
-    if(this.personalFilesKey)await this.db.initPersonalFiles(crypto.createHmac('sha256',this.personalFilesKey).update('dz-personal-files-key-check-v1').digest('hex'));
+    if(this.personalFilesKey)await qualifyPersonalDisk(this.personalFilesKey);
     // Qualify independent, simultaneous guests before enabling a larger host.
     if(this.maxSessions>1){
       await Promise.all(Array.from({length:this.maxSessions},(_,i)=>
@@ -198,26 +231,23 @@ export class NamespaceComputerBackend{
     this.busy.add(id);let token=null,exited=false;
     try{
       token=await this.db.beginNamespaceTool(id,hash,this.boot);
-      const run=async workspace=>{
-        const result=await this.executeNamespace({tool,arguments:args,workspace});
-        exited=true;
-        if(result?.cleanup!==true||typeof result.packet?.ok!=="boolean"||
-          result.packet.ok&&(!result.packet.result||typeof result.packet.result!=="object"||Array.isArray(result.packet.result)))throw fail("Invalid tool receipt");
-        return {snapshot:validateSnapshot(result.workspace),packet:result.packet};
-      };
       const started=performance.now();
-      let packet;
+      let result;
       if(session.ownerKey){
-        packet=await this.db.withPersonalFiles(session.ownerKey,async blob=>{
-          const workspace=openPersonalFiles(blob,this.personalFilesKey,session.ownerKey);
-          const result=await run(workspace);
-          // Avoid rewriting an unchanged filesystem on reads or computations.
-          const changed=JSON.stringify(workspace)!==JSON.stringify(result.snapshot);
-          return {snapshot:changed?sealPersonalFiles(result.snapshot,this.personalFilesKey,session.ownerKey):null,result:result.packet};
-        });
+        const ownerDisk=await this.prepareDisk(session.ownerKey);
+        // No owner-wide lock, filesystem snapshot, or restore/capture cycle.
+        // Each invocation has its own PID namespace and private temporary state.
+        result=await this.executeNamespace({tool,arguments:args,persistent:true},{ownerDisk});
       }else{
-        const result=await run(session.workspace);packet=result.packet;session.workspace=result.snapshot;
+        result=await this.executeNamespace({tool,arguments:args,workspace:session.workspace});
       }
+      exited=true;
+      if(result?.cleanup!==true||typeof result.packet?.ok!=="boolean"||
+          result.packet.ok&&(!result.packet.result||typeof result.packet.result!=="object"||Array.isArray(result.packet.result)))throw fail("Invalid tool receipt");
+      if(session.ownerKey){
+        if(result.persistent!==true||"workspace" in result)throw fail("Direct disk receipt missing");
+      }else session.workspace=validateSnapshot(result.workspace);
+      const packet=result.packet;
       await this.db.finishNamespaceTool(id,hash,this.boot,token,true);
       token=null;
       console.info("DZ_COMPUTER_OPERATION_MS="+Math.round(performance.now()-started)+" persistent="+Boolean(session.ownerKey));
