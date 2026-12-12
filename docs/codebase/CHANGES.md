@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-12 — Admin evidence filters and bounded export
+
+- `api/admin_evidence.py`: Validate UTC dates and conversation UUID, filter and page the existing read-only recent-request projection, disclose bounds.
+- `api/main.py`, `api/api_reference.py`: Apply and document admin-only recent filters without changing request correlation or authentication.
+- `api/tests/test_admin_evidence.py`: Cover UTC intervals, exact conversation filtering and invalid page/date inputs.
+- `web/main.py`: Forward only recognized bounded filter values after native admin authorization.
+- `web/frontend/src/admin.jsx`: Add recent date/conversation filters, pagination and JSONL export of returned evidence with source availability and truncation metadata. This is not a complete cross-store archive.
+
+
 ## 2026-12-12 — Consolidated execution disclosure
 
 - `web/frontend/src/PersonalTemplate.jsx`: Keep routine routing metadata inside the single completed receipt; distinguish nested technical disclosure from the receipt; expose recorded status to styling.

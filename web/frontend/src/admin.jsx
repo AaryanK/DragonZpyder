@@ -229,21 +229,33 @@ function EvidenceTable({title,report,onRequestInspect}) {
     {report.state==="available"&&rows.length===0?<p>No matching persisted records.</p>:null}
   </div>;
 }
+function downloadEvidence(data){
+  // Export only the already-authorized, projected evidence; include limits.
+  const rows=[{kind:"manifest",view:data.view,observed_at:data.observed_at,note:data.note,pagination:data.pagination,source_states:Object.fromEntries(Object.entries(data.sources||{}).map(([name,r])=>[name,{state:r.state,truncated:r.truncated,partial_sources:r.partial_sources,returned:r.rows?.length}]))}];
+  for(const [source,report] of Object.entries(data.sources||{})){
+    if(Array.isArray(report.rows))for(const record of report.rows)rows.push({kind:"record",source,record});
+    else rows.push({kind:"source_report",source,report});
+  }
+  if(data.inference){const {observations,...metadata}=data.inference;rows.push({kind:"inference_manifest",...metadata});for(const record of observations||[])rows.push({kind:"record",source:"inference",record});}
+  const url=URL.createObjectURL(new Blob([rows.map(r=>JSON.stringify(r)).join("\n")+"\n"],{type:"application/x-ndjson"}));
+  const a=document.createElement("a");a.href=url;a.download="dragonzpyder-evidence-"+data.view+".jsonl";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
 function EvidencePanel(){
   const [view,setView]=useState("catalog"),[input,setInput]=useState(""),[requestId,setRequestId]=useState("");
   const [data,setData]=useState(null),[error,setError]=useState(""),[busy,setBusy]=useState(false),[revision,setRevision]=useState(0);
+  const [recentDraft,setRecentDraft]=useState({start:"",end:"",conversation_id:""}),[recentFilter,setRecentFilter]=useState({}),[offset,setOffset]=useState(0);
   useEffect(()=>{
     if(view==="request"&&!requestId){setData(null);return;}
     const controller=new AbortController();
     setBusy(true);setData(null);setError("");
-    const params=new URLSearchParams({view,...(view==="request"?{request_id:requestId}:{})});
+    const params=new URLSearchParams({view,...(view==="request"?{request_id:requestId}:view==="recent"?{...recentFilter,offset:String(offset)}:{})});
     fetch("/admin/api/evidence?"+params,{credentials:"same-origin",cache:"no-store",signal:controller.signal})
       .then(async r=>{if(!r.ok)throw Error("Evidence service HTTP "+r.status);return r.json()})
       .then(r=>{if(!controller.signal.aborted)setData(r)})
       .catch(e=>{if(!controller.signal.aborted)setError(e.message)})
       .finally(()=>{if(!controller.signal.aborted)setBusy(false)});
     return ()=>controller.abort();
-  },[view,requestId,revision]);
+  },[view,requestId,revision,recentFilter,offset]);
   useEffect(()=>{
     if(!["live","alerts"].includes(view)||busy)return;
     const timer=setTimeout(()=>setRevision(v=>v+1),15000);
@@ -253,8 +265,10 @@ function EvidencePanel(){
   return <section><p className="data-note">Read-only persisted metadata. Source unavailability is not zero activity; results are bounded. No customer content or credentials.</p>
     <div className="toolbar"><label>Evidence view <select value={view} onChange={e=>{setView(e.target.value);setError("");setBusy(false);setData(null)}}><option value="catalog">Database inventory</option><option value="recent">Recent requests</option><option value="request">Request explorer</option><option value="coverage">Inference coverage and failures</option><option value="tools">Observed tool performance</option><option value="workflows">Workflow and event operations</option><option value="product">Product engagement and retention</option><option value="incidents">Incident candidates</option><option value="hatchet">Hatchet worker and queue health</option><option value="resources">Artifacts, computer, media and voice</option><option value="costs">Cost and budget ledgers</option><option value="capabilities">Capability and canary evidence</option><option value="live">Live activity (15s polling)</option><option value="delivery">Browser delivery receipts</option><option value="alerts">Operational alerts</option><option value="invoices">Invoice reconciliation</option></select></label><button disabled={busy||(view==="request"&&!requestId)} onClick={()=>setRevision(v=>v+1)}>Refresh</button></div>
     {view==="request"&&<form className="toolbar" onSubmit={e=>{e.preventDefault();setRequestId(input.trim());setRevision(v=>v+1)}}><label>Request UUID <input required value={input} onChange={e=>setInput(e.target.value)} maxLength={36}/></label><button disabled={busy}>Inspect</button></form>}
+    {view==="recent"&&<form className="toolbar" onSubmit={e=>{e.preventDefault();setOffset(0);setRecentFilter(Object.fromEntries(Object.entries(recentDraft).filter(([,v])=>v.trim()).map(([k,v])=>[k,v.trim()])))}}><label>From (UTC)<input type="date" value={recentDraft.start} onChange={e=>setRecentDraft(d=>({...d,start:e.target.value}))}/></label><label>Through (UTC)<input type="date" value={recentDraft.end} onChange={e=>setRecentDraft(d=>({...d,end:e.target.value}))}/></label><label>Conversation UUID<input maxLength={36} value={recentDraft.conversation_id} onChange={e=>setRecentDraft(d=>({...d,conversation_id:e.target.value}))}/></label><button disabled={busy}>Apply filters</button><button type="button" disabled={busy} onClick={()=>{setRecentDraft({start:"",end:"",conversation_id:""});setRecentFilter({});setOffset(0)}}>Clear</button></form>}
     {busy&&<p role="status">Loading persisted evidence…</p>}{error&&<p role="alert">{error}</p>}
     {data&&<><p className="data-note">Observed at {data.observed_at}</p>{data.note&&<p>{data.note}</p>}
+      <div className="toolbar"><button onClick={()=>downloadEvidence(data)}>Export returned evidence (JSONL)</button>{data.pagination&&<><button disabled={busy||offset===0} onClick={()=>setOffset(o=>Math.max(0,o-100))}>Previous page</button><span>Page {Math.floor(offset/100)+1}</span><button disabled={busy||data.pagination.next_offset==null} onClick={()=>setOffset(data.pagination.next_offset)}>Next page</button></>}</div>
       {Object.entries(data.sources||{}).map(([name,report])=>view==="catalog"?<section key={name}><h2>{name} connection</h2><EvidenceTable title={name+" tables"} report={report.tables}/><EvidenceTable title={name+" columns"} report={report.columns}/></section>:<EvidenceTable key={name} title={name} report={report} onRequestInspect={inspectRequest}/>)}
       {view==="request"&&<>{data.inference?<><p>Recorded inference calls: {data.inference.recorded_calls??"Unknown"}{data.inference.truncated?" · truncated":""}</p><OpsTable title="Correlated inference observations" rows={data.inference.observations} columns={OBS_COLUMNS}/></>:<p>Inference correlation unavailable or withheld.</p>}</>}
     </>}

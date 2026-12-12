@@ -721,8 +721,14 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
                 origin_id = UUID(request.query_params.get("request_id", ""))
             except ValueError:
                 return denied(400, "Invalid request UUID")
-        from admin_evidence import evidence
-        return JSONResponse(await evidence(ledger, view, origin_id),
+        from admin_evidence import evidence, recent_filters
+        options = {}
+        if view == "recent":
+            try:
+                options["filters"] = recent_filters(request.query_params)
+            except (ValueError, OverflowError):
+                return denied(400, "Invalid recent request filters")
+        return JSONResponse(await evidence(ledger, view, origin_id, **options),
                             headers={"cache-control": "no-store"})
 
     if path == "/internal/admin/activity":

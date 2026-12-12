@@ -1021,6 +1021,13 @@ async def admin_route(request: Request):
                 forwarded["request_id"] = str(UUID(params.get("request_id", "")))
             except ValueError:
                 return JSONResponse({"detail": "Invalid request UUID"}, status_code=400)
+        if view == "recent":
+            for key in ("start", "end", "conversation_id", "offset"):
+                value = params.get(key)
+                if value:
+                    if len(value)>36:
+                        return JSONResponse({"detail":"Invalid recent request filter"},status_code=400)
+                    forwarded[key] = value
         actor = sha256(request.state.admin_subject.encode()).hexdigest()[:24]
         logging.getLogger("dragonzpyder.admin").info("Operational evidence read view=%s actor=%s", view, actor)
         try:

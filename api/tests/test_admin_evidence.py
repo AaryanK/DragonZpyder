@@ -811,3 +811,17 @@ def test_delayed_workflow_span_links_original_schedule_without_reparenting(monke
         pass
     assert not exporter.get_finished_spans()[-1].links
     provider.shutdown()
+
+
+def test_recent_filters_validate_utc_dates_and_conversation():
+    import pytest
+    from admin_evidence import recent_filters, FILTERED_RECENT
+    cid = uuid4()
+    start,end,conversation,offset = recent_filters({"start":"2026-12-01","end":"2026-12-11","conversation_id":str(cid),"offset":"100"})
+    assert start.isoformat()=="2026-12-01T00:00:00+00:00"
+    assert end.isoformat()=="2026-12-12T00:00:00+00:00"
+    assert conversation==cid and offset==100
+    assert "conversation_id=$3" in FILTERED_RECENT and "OFFSET $4" in FILTERED_RECENT
+    for params in ({"start":"2026-12-01"},{"start":"2026-01-01","end":"2026-12-11"},{"start":"2026-12-12","end":"2026-12-11"},{"conversation_id":"not-uuid"},{"offset":"1"},{"offset":"100100"}):
+        with pytest.raises(ValueError):
+            recent_filters(params)
