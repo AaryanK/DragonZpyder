@@ -162,3 +162,28 @@ test("same-owner processes concurrently access one persistent disk without snaps
   assert.equal((await restarted.execute(outsider.id,b,"python.exec",{code:"read"})).stdout,"");
   await restarted.destroy(three.id,third);await restarted.destroy(outsider.id,b);
 });
+
+test("direct personal process completes and releases its lease; same-owner work overlaps",async()=>{
+  const rows=new Map(),started=[],release=new Map();
+  const db={
+    async createNamespace(id,hash,boot,profile,ttl){const row={id,scope_hash:hash,boot_id:boot,profile,state:"idle",expires_at:new Date(Date.now()+ttl*1000)};rows.set(id,row);return row;},
+    async beginNamespaceTool(id,hash,boot){const row=rows.get(id);assert.equal(row.state,"idle");row.state="running";return id;},
+    async finishNamespaceTool(id,hash,boot,token,reusable){assert.equal(token,id);rows.get(id).state=reusable?"idle":"destroyed";},
+    async destroyNamespace(id){assert.notEqual(rows.get(id).state,"running");rows.get(id).state="destroyed";return true;}
+  };
+  const execute=async (input,{ownerDisk})=>{
+    assert.equal(input.persistent,true);
+    started.push(ownerDisk);
+    await new Promise(resolve=>release.set(input.arguments.code,resolve));
+    return {persistent:true,cleanup:true,packet:{ok:true,result:{stdout:input.arguments.code}}};
+  };
+  const runtime=new NamespaceComputerBackend({host,coordination:db,execute,maxSessions:2,personalFilesKey:Buffer.alloc(32,42),prepareDisk:async key=>"/dz-computer-data/owners/"+key+"/work"});
+  const p=runtime.runPersonalProcess({scope:a,tool:"python.exec",arguments:{code:"first"}});
+  const q=runtime.runPersonalProcess({scope:{...a,clientSessionId:"run-222"},tool:"python.exec",arguments:{code:"second"}});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(started.length,2);assert.equal(started[0],started[1]);
+  release.get("first")();release.get("second")();
+  for(const result of await Promise.all([p,q])){assert.equal(result.destroyed,true);assert.equal(result.personal_files,true);}
+  assert.equal(runtime.sessions.size,0);
+  assert.ok([...rows.values()].every(row=>row.state==="destroyed"));
+});
