@@ -226,6 +226,25 @@ export class NamespaceComputerBackend{
     }catch{throw Object.assign(fail("Namespace allocation unconfirmed"),{allocationId:id});}
     finally{this.creating.delete(id);this.busy.delete(id);}
   }
+  async runPersonalProcess(payload){
+    if(!this.personalFilesKey||!payload||typeof payload!=="object"||Array.isArray(payload)||
+       Object.keys(payload).some(k=>!["scope","tool","arguments"].includes(k)))throw fail("Personal process request rejected",422);
+    const scope=parseScope(payload.scope),tool=payload.tool;
+    if(scope.scopeKind!=="personal")throw fail("Personal process scope rejected",403);
+    const args=parseToolArguments(tool,payload.arguments);
+    // The signed per-operation scope is an execution lease, not a computer.
+    // Existing durable claims enforce the physical slot and no replay.
+    const allocation=await this.create({scope,profile:"coding",ttlSeconds:180,personalFiles:true});
+    let output;
+    try{
+      output=await this.execute(allocation.id,scope,tool,args);
+    }finally{
+      // A failed or ambiguous cleanup must not turn into a successful receipt.
+      const ended=await this.destroy(allocation.id,scope);
+      if(ended.destroyed!==true)throw fail("Personal process cleanup unconfirmed");
+    }
+    return {id:allocation.id,destroyed:true,personal_files:true,output};
+  }
   async status(id,scope){
     const hash=this.identity(id,scope),row=await this.db.namespaceStatus(id,hash);
     if(!row)throw fail("Namespace absent",410);
