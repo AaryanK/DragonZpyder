@@ -1,5 +1,38 @@
 # Codebase change records
 
+## 2026-12-12 — Computer tool schema regression fix
+
+- `api/agent_platform/computer_run.py`: preserve unbound tool-schema introspection without dereferencing a missing Computer run; persistent-workspace guidance remains conditional on a bound run.
+
+## 2026-12-12 — Persistent Personal Computer disk and concurrent process dispatch
+
+- `apps/sandbox_runner/namespace_backend.mjs`: retire undeployed owner-wide snapshot serialization; mount only the authenticated owner's stable persistent disk into independent offline processes, qualify same-owner shared writes and cross-owner isolation, add one signed process dispatch with confirmed cleanup.
+- `apps/sandbox_runner/namespace_guest.py`: execute against the direct mounted workspace without snapshot restore/capture, preserving private temporary state and descendant cleanup.
+- `apps/sandbox_runner/coordination.mjs`: retain existing shared physical capacity and operation claims; remove undeployed encrypted snapshot table and owner-wide transaction.
+- `apps/sandbox_runner/scope.mjs`: validate optional signed persistence mode without changing the default legacy request projection.
+- `apps/sandbox_runner/server.mjs`: require explicit persistent mode and stable owner-identity key; route private signed direct process execution.
+- `api/agent_platform/computer.py`: verify signed process identity and cleanup in one runner call.
+- `api/agent_platform/computer_run.py`: release foreground physical capacity after each operation without creating a conversation-owned computer; preserve uncertain-outcome reconciliation.
+- `api/agent_platform/computer_admission.py`: use existing admission ledger for physical execution leases rather than temporary conversation warm reuse.
+- `api/agent_platform/harness.py`: describe shared personal disk and ordinary concurrent file semantics in configured mode.
+- `apps/sandbox_runner/namespace_backend.test.mjs`: owner identity, mount path restrictions, overlapping same-owner operations, cross-owner isolation and direct dispatch tests.
+- `api/tests/test_native_harness_extensions.py`: verify one runner dispatch and release per foreground tool call.
+- `apps/sandbox_runner/README.md`: document the actual mounted-volume requirement and production qualification gates.
+
+Default remains disabled. Actual volume and kernel qualification, storage quotas/retention/deletion, persistent background processes, durable capacity scheduling and multi-replica resource management are outstanding. No production rollout or sub-two-second result is claimed.
+
+## 2026-12-12 — Computer multi-session qualification increment
+
+- `apps/sandbox_runner/namespace_backend.mjs`: replace global session and busy flag with bounded session map and per-ID lifecycle locks, qualify concurrent synthetic guests at configured capacity, keep cleanup and snapshot isolation.
+- `apps/sandbox_runner/coordination.mjs`: atomically fence configured shared host capacity across overlapping boots; retain running/uncertain claims and tombstones.
+- `apps/sandbox_runner/server.mjs`: read and report namespace capacity in existing private runner service.
+- `api/agent_platform/computer_admission.py`: accept namespace capacities 1–8 and align same-owner physical admission to effective global capacity without a lower independent owner slot limit; preserve spend and legacy VM policy.
+- `apps/sandbox_runner/namespace_backend.test.mjs`: exercise overlapping same-owner operations, scoped snapshots, failure isolation, per-session serialization and cross-boot database capacity.
+- `api/tests/test_native_harness_extensions.py`: verify physical capacity configuration and bounds.
+- `apps/sandbox_runner/README.md`: document rollout and matching capacity settings; single replica retained.
+
+Default remains one session. No production setting changes, durable queue, persistent workspace migration or multi-replica routing in this increment. Further qualification required before raising capacity.
+
 ## 2026-12-12 — Google Workspace onboarding preparation
 
 - `api/agent_platform/MCP_HOST_ARCHITECTURE.md`: record official remote MCP endpoints, multi-user agent OAuth setup, provider-specific endpoint policy qualification, offline access, scope/resource discovery and provider-driven form elicitation prerequisites. No live connector enabled.

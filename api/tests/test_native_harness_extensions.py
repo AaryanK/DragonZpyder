@@ -971,3 +971,59 @@ def test_production_computer_grant_accepts_hundreds_of_tool_calls():
     assert grant.max_calls==256
     with pytest.raises(ValueError):
         ComputerRunGrant(grant.scope,max_calls=257,deadline_seconds=600)
+
+
+def test_namespace_admission_uses_physical_capacity_without_separate_owner_cap(monkeypatch):
+    from agent_platform.computer_admission import ComputerAdmissionPolicy
+    from agent_platform import computer_admission
+    monkeypatch.setattr(computer_admission,"configured_computer_backend",lambda:"namespace:"+"a"*32)
+    for key,value in {
+        "DRAGONZPYDER_COMPUTER_MAX_SESSION_USD":"0.01",
+        "DRAGONZPYDER_COMPUTER_OWNER_DAILY_USD":"1.00",
+        "DRAGONZPYDER_COMPUTER_GLOBAL_DAILY_USD":"10.00",
+        "DRAGONZPYDER_COMPUTER_OWNER_ACTIVE":"1",
+        "DRAGONZPYDER_COMPUTER_GLOBAL_ACTIVE":"8",
+        "DRAGONZPYDER_NAMESPACE_MAX_SESSIONS":"2",
+    }.items():monkeypatch.setenv(key,value)
+    policy=ComputerAdmissionPolicy.from_environment()
+    assert policy.owner_active==policy.global_active==2
+    monkeypatch.setenv("DRAGONZPYDER_NAMESPACE_MAX_SESSIONS","1")
+    assert ComputerAdmissionPolicy.from_environment().global_active==1
+    monkeypatch.setenv("DRAGONZPYDER_NAMESPACE_MAX_SESSIONS","9")
+    with pytest.raises(ValueError):
+        ComputerAdmissionPolicy.from_environment()
+
+
+def test_persistent_computer_releases_physical_lease_between_calls():
+    import asyncio
+    from agent_platform.computer import ComputerScope
+    from agent_platform.computer_run import ComputerRun, ComputerRunGrant
+    async def scenario():
+        events=[]
+        class Transport:
+            personal_files=True
+            backend="namespace:"+"a"*32
+            async def run_personal_process(self, *, scope, tool_id, args):
+                events.append(("process",scope.client_session_id))
+                return {"ok":True,"stdout":"done"}
+            async def create(self, **kwargs): raise AssertionError("extra allocation request")
+            async def destroy_authorized(self, *args, **kwargs): raise AssertionError("extra cleanup request")
+        class Admission:
+            async def reserve(self): events.append(("reserve",None))
+            async def finish(self, **kwargs):
+                assert kwargs["confirmed"]
+                events.append(("release",None))
+        async def authorize(): pass
+        def factory(scope,operation_id):
+            assert scope.principal_id=="test-owner"
+            assert str(operation_id)==scope.client_session_id
+            return Admission()
+        run=ComputerRun(Transport(),ComputerRunGrant(ComputerScope("personal","test-owner","test-request"),max_calls=2),authorize=authorize,operation_admission_factory=factory)
+        assert run.persistent_files_enabled
+        assert (await run.execute("python.exec",{}))["ok"]
+        assert [e[0] for e in events]==["reserve","process","release"]
+        assert (await run.execute("python.exec",{}))["ok"]
+        assert [e[0] for e in events]==["reserve","process","release"]*2
+        assert events[1][1]!=events[4][1]
+        assert await run.close()
+    asyncio.run(scenario())

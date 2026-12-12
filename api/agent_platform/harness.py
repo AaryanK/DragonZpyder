@@ -498,6 +498,12 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         from .computer_capabilities import enabled as rich_computer_context, ENVIRONMENT_CONTEXT
         if rich_computer_context():
             prompt += "\n" + ENVIRONMENT_CONTEXT + "\n"
+        if computer_run.persistent_files_enabled:
+            prompt += ("\nComputer uses one persistent file workspace for the authenticated user across conversations. "
+                       "Use relative paths, inspect existing files, and avoid overwriting unrelated user data. "
+                       "Independent calls can use the same disk concurrently; use distinct output paths and application-level file locks for shared mutable data. Background processes do not survive calls yet. "
+                       "The persistent disk is not a network-enabled desktop. "
+                       "Publish files when downloadable delivery is requested.")
         if computer_run.warm_reuse_enabled:
             prompt += ("\nThis authorized browser conversation may reuse a recent "
                        "isolated computer workspace. It is not durable storage. Inspect "

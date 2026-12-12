@@ -57,9 +57,9 @@ class ComputerAdmissionPolicy:
             headroom=int(os.getenv("DRAGONZPYDER_COMPUTER_PROVIDER_HEADROOM", "2"))
         else:
             # Do not apply VM inventory limits to a distinct fixed-capacity
-            # Railway service. The runner independently enforces one active session.
+            # Railway service. The runner independently enforces the same host limit.
             provider_limit=int(os.getenv("DRAGONZPYDER_NAMESPACE_MAX_SESSIONS","1"))
-            if provider_limit!=1:
+            if not 1<=provider_limit<=8:
                 raise ValueError("Invalid dedicated namespace service capacity")
             headroom=0
         if not 0<=provider_limit<=1000 or not 0<=headroom<=100 or (provider_limit and provider_limit<=headroom):
@@ -67,7 +67,7 @@ class ComputerAdmissionPolicy:
         if not 1<=configured_owner<=configured_global<=100:
             raise ValueError("Invalid configured sandbox capacity")
         effective_global=min(configured_global,provider_limit-headroom) if provider_limit else configured_global
-        return cls(str(one),str(owner),str(global_limit),owner_active=min(configured_owner,effective_global),
+        return cls(str(one),str(owner),str(global_limit),owner_active=effective_global if backend!="railway_vm" else min(configured_owner,effective_global),
                    global_active=effective_global,outstanding_only=production,
                    runtime_backend=backend)
 
@@ -414,5 +414,12 @@ def admitted_run(*, db_factory, owner, run_id, policy, transport,
                  deadline_seconds=180, max_calls=16, authorize=None, pre_reserved=False, warm_pool=None):
     scope=ComputerScope("personal",owner,str(run_id))
     admission=ComputerAdmission(db_factory,scope=scope,run_id=run_id,policy=policy)
+    operation_factory=None
+    if getattr(transport, 'personal_files', False) is True:
+        warm_pool=None
+        if not pre_reserved:
+            operation_factory=lambda operation_scope,operation_id: ComputerAdmission(
+                db_factory,scope=operation_scope,run_id=operation_id,policy=policy)
     return ComputerRun(transport,ComputerRunGrant(scope,max_calls=max_calls,
-                       deadline_seconds=deadline_seconds),admission=admission,authorize=authorize,pre_reserved=pre_reserved,warm_pool=warm_pool)
+                       deadline_seconds=deadline_seconds),admission=admission,authorize=authorize,pre_reserved=pre_reserved,warm_pool=warm_pool,
+                       operation_admission_factory=operation_factory)

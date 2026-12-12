@@ -222,6 +222,7 @@ class ScopedComputerTransport(ComputerTransport):
             raise ValueError("Namespace runner requires a pinned private Railway service")
         super().__init__(base_url=base_url, token=token, signing_key=signing_key)
         self.backend = backend
+        self.personal_files = (backend.startswith("namespace:") and os.getenv("DRAGONZPYDER_COMPUTER_PERSISTENT_FILES_ENABLED") == "1")
 
     @classmethod
     def from_environment(cls):
@@ -267,10 +268,13 @@ class ScopedComputerTransport(ComputerTransport):
             raise ValueError("Invalid scoped computer allocation")
         result = await self._call("POST", "/v2/computer/sessions",
             {"scope": scope.wire(), "profile": profile, "networkPolicy": "off",
-             "ttlSeconds": ttl_seconds}, timeout=120)
+             "ttlSeconds": ttl_seconds, **({"personalFiles": True} if self.personal_files else {})}, timeout=120)
         if (self.backend != "railway_vm" and (result.get("id") != namespace_allocation_id(scope, self.backend)
                 or result.get("provider") != "railway-service" or result.get("isolation") != "railway_linux_namespace_v1")):
             raise RuntimeError("Namespace provider receipt mismatch")
+        if (self.personal_files and result.get("personal_files") is not True
+                or not self.personal_files and result.get("personal_files") is True):
+            raise RuntimeError("Personal filesystem mode unconfirmed")
         if (not isinstance(result.get("id"), str) or not _SAFE_ID.fullmatch(result["id"])
                 or result.get("state") != "active" or result.get("private_network") is not False
                 or result.get("network_policy") != "off"):
@@ -317,6 +321,23 @@ class ScopedComputerTransport(ComputerTransport):
             raise ValueError("Invalid computer tool deadline")
         return await self._call("POST", f"/v2/computer/sessions/{sandbox_id}/tools/{tool_id}",
                                 {"scope": scope.wire(), "arguments": args}, timeout=90)
+
+    async def run_personal_process(self, *, scope: ComputerScope, tool_id: str, args: dict) -> dict:
+        """One signed call: execute a process on the existing personal disk."""
+        if (not self.personal_files or not isinstance(scope, ComputerScope)
+                or scope.kind != "personal" or tool_id not in SCOPED_TOOLS
+                or type(args) is not dict or "background" in args or "env" in args):
+            raise ValueError("Invalid personal Computer process")
+        deadline=args.get("timeout_seconds",30)
+        if type(deadline) is not int or not 1<=deadline<=60:
+            raise ValueError("Invalid computer tool deadline")
+        result=await self._call("POST","/v2/computer/process",
+            {"scope":scope.wire(),"tool":tool_id,"arguments":args},timeout=120)
+        if (result.get("id")!=namespace_allocation_id(scope,self.backend)
+                or result.get("destroyed") is not True or result.get("personal_files") is not True
+                or not isinstance(result.get("output"),dict)):
+            raise RuntimeError("Personal process receipt unconfirmed")
+        return result["output"]
 
     async def destroy_authorized(self, sandbox_id: str, *, scope: ComputerScope) -> dict:
         self._session(sandbox_id, scope)

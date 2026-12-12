@@ -1,8 +1,9 @@
 // Railway-native namespace executor. No Docker socket/daemon, no nested VM,
-// no writable host bind mounts. One live invocation per service replica.
-// Controller holds bounded workspace snapshots, not persistent guest processes.
+// no writable host bind mounts. Bounded independent invocations per service replica.
+// Personal processes bind only the authenticated owner's durable disk. Legacy snapshot mode is rollback-only.
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
+import path from "node:path";
 import {spawn} from "node:child_process";
 import {parseCreate,parseScope,parseToolArguments,SCOPED_TOOLS} from "./scope.mjs";
 import {coordinationScopeHash} from "./coordination.mjs";
@@ -14,7 +15,8 @@ export function namespaceId(host,rawScope){
   if(!HOST.test(host||""))throw fail("Invalid namespace service identity");
   return "ns-"+host+"-"+coordinationScopeHash(parseScope(rawScope));
 }
-export function namespaceArgs(){
+export function namespaceArgs(ownerDisk=null){
+  if(ownerDisk!==null&&(typeof ownerDisk!=="string"||!/^\/dz-computer-data\/owners\/[0-9a-f]{64}\/work$/.test(ownerDisk)))throw fail("Invalid personal disk mount");
   // Only image-owned application paths are visible. Never bind /, /app,
   // /run, host /proc, the service environment, sockets or secret directories.
   return ["--unshare-user","--unshare-pid","--unshare-net","--unshare-ipc","--unshare-uts",
@@ -35,7 +37,9 @@ export function namespaceArgs(){
     "--setenv","PATH","/usr/bin:/bin","--setenv","HOME","/workspace/work",
     "--setenv","LANG","C.UTF-8","--setenv","OPENBLAS_NUM_THREADS","1",
     "--setenv","OMP_NUM_THREADS","1","--setenv","MKL_NUM_THREADS","1",
-    "--setenv","NUMEXPR_NUM_THREADS","1","--remount-ro","/","--chdir","/workspace",
+    "--setenv","NUMEXPR_NUM_THREADS","1",
+    ...(ownerDisk?["--dir","/workspace/work","--bind",ownerDisk,"/workspace/work"]:[]),
+    "--remount-ro","/","--chdir","/workspace",
     "--","/usr/bin/python3","-I","-B","-S","/opt/dz-namespace-guest.py"];
 }
 export function validateSnapshot(entries){
@@ -55,14 +59,15 @@ export function validateSnapshot(entries){
   }
   return entries;
 }
-export async function runNamespace(input,{timeoutSeconds=90}={}){
+export async function runNamespace(input,{timeoutSeconds=90,ownerDisk=null}={}){
+  if(Boolean(ownerDisk)!==(input?.persistent===true))throw fail("Namespace disk mode mismatch");
   const raw=Buffer.from(JSON.stringify(input));
   if(raw.length>MAX_PACKET)throw fail("Namespace request exceeds bound");
   if(!Number.isInteger(timeoutSeconds)||timeoutSeconds<10||timeoutSeconds>95)throw fail("Invalid namespace deadline");
   return new Promise((resolve,reject)=>{
     // GNU timeout is a separate watchdog. bwrap ties guest PID 1 to its
     // parent's lifetime. Closing the PID namespace kills all descendants.
-    const child=spawn("/usr/bin/python3",["-I","-B","-S","/opt/dz-namespace-launch.py",String(process.pid),String(timeoutSeconds),...namespaceArgs()],
+    const child=spawn("/usr/bin/python3",["-I","-B","-S","/opt/dz-namespace-launch.py",String(process.pid),String(timeoutSeconds),...namespaceArgs(ownerDisk)],
       {uid:10001,gid:10001,detached:true,shell:false,stdio:["pipe","pipe","pipe"],
        env:{PATH:"/usr/bin:/bin",LANG:"C.UTF-8"}});
     let chunks=[],bytes=0,stderr=0,overflow=false;
@@ -100,35 +105,146 @@ export async function qualifyNamespace(execute=runNamespace){
   if(restored.packet?.result?.stdout?.trim()!=="restored"||restored.packet?.result?.exit_code!==0)throw fail("Workspace handoff qualification failed");
   console.log("DZ_NAMESPACE_QUALIFIED python=pass cross_user=pass descendant_cleanup=pass workspace=pass");
 }
+// Personal filesystem identity deliberately excludes conversation/run/worker IDs.
+export function personalFilesIdentity(scope,key){
+  const parsed=parseScope(scope);
+  if(parsed.scopeKind!=="personal"||!Buffer.isBuffer(key)||key.length!==32)throw fail("Personal filesystem authority unavailable");
+  return crypto.createHmac("sha256",crypto.createHmac("sha256",key).update("dz-personal-files-identity-v1").digest()).update(parsed.principalId).digest("hex");
+}
+// Only the controller prepares the root-owned directory chain. It never
+// walks, parses or extracts guest files inside the writable work directory.
+// One fixed mount path avoids accidental use of the ephemeral container disk.
+const DISK_ROOT="/dz-computer-data", OWNERS=DISK_ROOT+"/owners";
+async function trustedDirectory(dir,{create=false,uid=0,mode=0o711}={}){
+  if(create){
+    try{await fs.mkdir(dir,{mode});}catch(error){if(error.code!=="EEXIST")throw error;}
+  }
+  const info=await fs.lstat(dir);
+  if(!info.isDirectory()||info.isSymbolicLink()||info.uid!==uid||(info.mode&0o022))throw fail("Personal disk directory authority invalid");
+  return info;
+}
+export async function qualifyPersonalDisk(key){
+  // A Railway volume must actually be mounted at the exact path.
+  const mounts=(await fs.readFile("/proc/self/mountinfo","utf8")).split("\n");
+  if(!mounts.some(line=>line.split(" ")[4]===DISK_ROOT))throw fail("Persistent Computer volume is not mounted");
+  await trustedDirectory(DISK_ROOT);
+  await fs.chmod(DISK_ROOT,0o711);
+  await trustedDirectory(OWNERS,{create:true});
+  const fingerprint=crypto.createHmac("sha256",key).update("dz-personal-disk-key-check-v1").digest("hex");
+  const marker=DISK_ROOT+"/.identity";
+  try{
+    const f=await fs.open(marker,"wx",0o600);
+    try{await f.writeFile(fingerprint);await f.sync();}finally{await f.close();}
+  }catch(error){if(error.code!=="EEXIST")throw error;}
+  const info=await fs.lstat(marker);
+  if(!info.isFile()||info.isSymbolicLink()||info.uid!==0||(info.mode&0o077)||info.nlink!==1||info.size!==64||
+      await fs.readFile(marker,"utf8")!==fingerprint)throw fail("Personal disk identity key mismatch");
+}
+export async function preparePersonalDisk(ownerKey){
+  if(!/^[0-9a-f]{64}$/.test(ownerKey))throw fail("Invalid personal disk identity");
+  const parent=path.join(OWNERS,ownerKey),work=path.join(parent,"work");
+  await trustedDirectory(parent,{create:true});
+  // The parent is root-owned and not writable by the guest. In particular
+  // the guest cannot replace its own mount source with a symlink.
+  try{
+    await fs.mkdir(work,{mode:0o700});
+  }catch(error){if(error.code!=="EEXIST")throw error;}
+  // The root-owned parent prevents replacement during initialization.
+  // Concurrent first-use calls can safely finish the same directory setup.
+  const before=await fs.lstat(work);
+  if(!before.isDirectory()||before.isSymbolicLink())throw fail("Personal disk mount source invalid");
+  if(before.uid===0&&before.gid===0)await fs.chown(work,10001,10001);
+  const info=await fs.lstat(work);
+  if(!info.isDirectory()||info.isSymbolicLink()||info.uid!==10001||info.gid!==10001)throw fail("Personal disk mount source invalid");
+  return work;
+}
+
 export class NamespaceComputerBackend{
-  constructor({host,coordination,execute=runNamespace}={}){
-    if(!HOST.test(host||"")||!coordination)throw fail("Namespace service configuration unavailable");
-    this.host=host;this.db=coordination;this.executeNamespace=execute;this.boot=crypto.randomUUID();this.session=null;this.busy=false;
+  constructor({host,coordination,execute=runNamespace,maxSessions=1,personalFilesKey=null,prepareDisk=preparePersonalDisk}={}){
+    if(!HOST.test(host||"")||!coordination||!Number.isInteger(maxSessions)||maxSessions<1||maxSessions>8)throw fail("Namespace service configuration unavailable");
+    this.host=host;this.db=coordination;this.executeNamespace=execute;this.boot=crypto.randomUUID();
+    if(personalFilesKey!==null&&(!Buffer.isBuffer(personalFilesKey)||personalFilesKey.length!==32))throw fail("Personal filesystem key unavailable");
+    this.personalFilesKey=personalFilesKey;this.prepareDisk=prepareDisk;
+    this.maxSessions=maxSessions;this.sessions=new Map();this.busy=new Set();this.creating=new Set();
   }
   expected(scope){return namespaceId(this.host,scope);}
   identity(id,rawScope){const scope=parseScope(rawScope);if(id!==this.expected(scope))throw fail("Namespace scope rejected",403);return coordinationScopeHash(scope);}
   receipt(id,row,state){return {id,session_id:id,state,expired:new Date(row.expires_at).getTime()<=Date.now(),expires_at:new Date(row.expires_at).toISOString(),
-    isolation:"railway_linux_namespace_v1",provider:"railway-service",profile:row.profile,network_policy:"off",private_network:false,tools:SCOPED_TOOLS};}
+    isolation:"railway_linux_namespace_v1",provider:"railway-service",profile:row.profile,network_policy:"off",private_network:false,personal_files:!!this.personalFilesKey,tools:SCOPED_TOOLS};}
   async init(){
     const bwrap=await fs.stat("/usr/bin/bwrap");
     if(process.getuid?.()!==0||!bwrap.isFile()||bwrap.uid!==0||(bwrap.mode&0o6022))throw fail("Unprivileged namespace launcher policy unavailable");
     await qualifyNamespace(this.executeNamespace);
+    if(this.personalFilesKey){
+      await qualifyPersonalDisk(this.personalFilesKey);
+      // Fixed synthetic qualification, not a user workload. Never inspect
+      // guest files on the host. Test direct sharing and owner separation.
+      const ids=[crypto.randomBytes(32).toString("hex"),crypto.randomBytes(32).toString("hex")];
+      const disks=await Promise.all(ids.map(id=>this.prepareDisk(id)));
+      const run=(disk,code)=>this.executeNamespace({tool:"python.exec",arguments:{code,timeout_seconds:15},persistent:true},{ownerDisk:disk,timeoutSeconds:40});
+      const verifyOutput=(result,expected)=>{
+        if(result?.persistent!==true||result.cleanup!==true||result.packet?.ok!==true||
+           result.packet.result?.exit_code!==0||result.packet.result.stdout.trim()!==expected)
+          throw fail("Personal disk qualification failed");
+      };
+      verifyOutput(await run(disks[0],"from pathlib import Path; Path('probe.txt').write_text('dz-persistent-probe'); print('written')"),"written");
+      const peerA=()=>run(disks[0],"from pathlib import Path; assert Path('probe.txt').read_text()=='dz-persistent-probe'; Path('peer-a.txt').write_text('a'); print('shared')");
+      const peerB=()=>run(disks[0],"from pathlib import Path; assert Path('probe.txt').read_text()=='dz-persistent-probe'; Path('peer-b.txt').write_text('b'); print('shared')");
+      const peers=this.maxSessions>1?await Promise.all([peerA(),peerB()]):[await peerA(),await peerB()];
+      for(const result of peers)verifyOutput(result,"shared");
+      verifyOutput(await run(disks[1],"from pathlib import Path; assert not Path('probe.txt').exists(); assert not Path('/dz-computer-data').exists(); print('isolated')"),"isolated");
+      verifyOutput(await run(disks[0],"from pathlib import Path; assert Path('peer-a.txt').read_text()=='a' and Path('peer-b.txt').read_text()=='b'; [Path(n).unlink() for n in ('probe.txt','peer-a.txt','peer-b.txt')]; print('verified')"),"verified");
+      // No recursive root deletion of guest-controlled content. Only empty
+      // synthetic mount directories can be removed after confirmed exit.
+      for(const disk of disks){await fs.rmdir(disk);await fs.rmdir(path.dirname(disk));}
+      console.info("DZ_PERSONAL_DISK_QUALIFIED shared=pass isolation=pass");
+    }
+    // Qualify independent, simultaneous guests before enabling a larger host.
+    if(this.maxSessions>1){
+      await Promise.all(Array.from({length:this.maxSessions},(_,i)=>
+        this.executeNamespace({tool:"python.exec",arguments:{code:"from pathlib import Path; p=Path('session-probe'); assert not p.exists(); p.write_text('"+i+"'); print(p.read_text())",timeout_seconds:15},workspace:[]},{timeoutSeconds:40})
+          .then(result=>{
+            if(result?.cleanup!==true||result.packet?.ok!==true||result.packet?.result?.exit_code!==0||result.packet.result.stdout.trim()!==String(i))throw fail("Concurrent namespace qualification failed");
+            validateSnapshot(result.workspace);
+          })));
+    }
   }
   async create(payload){
     const req=parseCreate(payload),id=this.expected(req.scope),hash=this.identity(id,req.scope);
-    if(this.busy||this.session)throw Object.assign(fail("Computer service capacity occupied",409),{allocationId:id});
-    this.busy=true;
+    if(Boolean(req.personalFiles)!==Boolean(this.personalFilesKey)||req.personalFiles&&req.scope.scopeKind!=="personal")throw fail("Personal filesystem mode mismatch",409);
+    if(this.busy.has(id)||this.sessions.has(id)||this.creating.has(id)||this.sessions.size+this.creating.size>=this.maxSessions)
+      throw Object.assign(fail("Computer service capacity occupied",409),{allocationId:id});
+    this.creating.add(id);this.busy.add(id);
     try{
-      const row=await this.db.createNamespace(id,hash,this.boot,req.profile,req.ttlSeconds);
-      this.session={id,hash,workspace:[]};
+      const row=await this.db.createNamespace(id,hash,this.boot,req.profile,req.ttlSeconds,this.maxSessions);
+      this.sessions.set(id,{id,hash,workspace:[],ownerKey:this.personalFilesKey?personalFilesIdentity(req.scope,this.personalFilesKey):null});
       return this.receipt(id,row,"active");
     }catch{throw Object.assign(fail("Namespace allocation unconfirmed"),{allocationId:id});}
-    finally{this.busy=false;}
+    finally{this.creating.delete(id);this.busy.delete(id);}
+  }
+  async runPersonalProcess(payload){
+    if(!this.personalFilesKey||!payload||typeof payload!=="object"||Array.isArray(payload)||
+       Object.keys(payload).some(k=>!["scope","tool","arguments"].includes(k)))throw fail("Personal process request rejected",422);
+    const scope=parseScope(payload.scope),tool=payload.tool;
+    if(scope.scopeKind!=="personal")throw fail("Personal process scope rejected",403);
+    const args=parseToolArguments(tool,payload.arguments);
+    // The signed per-operation scope is an execution lease, not a computer.
+    // Existing durable claims enforce the physical slot and no replay.
+    const allocation=await this.create({scope,profile:"coding",ttlSeconds:180,personalFiles:true});
+    let output;
+    try{
+      output=await this.execute(allocation.id,scope,tool,args);
+    }finally{
+      // A failed or ambiguous cleanup must not turn into a successful receipt.
+      const ended=await this.destroy(allocation.id,scope);
+      if(ended.destroyed!==true)throw fail("Personal process cleanup unconfirmed");
+    }
+    return {id:allocation.id,destroyed:true,personal_files:true,output};
   }
   async status(id,scope){
     const hash=this.identity(id,scope),row=await this.db.namespaceStatus(id,hash);
     if(!row)throw fail("Namespace absent",410);
-    const active=this.session?.id===id&&row.boot_id===this.boot&&row.state==="idle"&&new Date(row.expires_at).getTime()>Date.now();
+    const active=this.sessions.has(id)&&row.boot_id===this.boot&&row.state==="idle"&&new Date(row.expires_at).getTime()>Date.now();
     return this.receipt(id,row,active?"active":row.state==="destroyed"?"stopped":"expired");
   }
   async find(scope){
@@ -137,44 +253,68 @@ export class NamespaceComputerBackend{
   }
   async absent(id,scope){
     const hash=this.identity(id,scope);
-    // Tombstone an absent exact ID before returning absence. A late create
-    // for that deterministic ID can never start after the signed receipt.
-    const absent=await this.db.namespaceAbsent(id,hash,this.boot);
-    if(absent&&this.session?.id===id)this.session=null;
-    return absent;
+    if(this.busy.has(id))return false;
+    this.busy.add(id);
+    try{
+      const absent=await this.db.namespaceAbsent(id,hash,this.boot);
+      if(absent)this.sessions.delete(id);
+      return absent;
+    }finally{this.busy.delete(id);}
   }
   async destroy(id,scope){
     const hash=this.identity(id,scope);
-    if(this.busy&&this.session?.id===id)throw fail("Namespace operation busy",409);
-    if(!await this.db.destroyNamespace(id,hash,this.boot))throw fail("Namespace termination unconfirmed",409);
-    if(this.session?.id===id)this.session=null;
-    return {id,state:"stopped",destroyed:true};
+    if(this.busy.has(id))throw fail("Namespace operation busy",409);
+    this.busy.add(id);
+    try{
+      if(!await this.db.destroyNamespace(id,hash,this.boot))throw fail("Namespace termination unconfirmed",409);
+      this.sessions.delete(id);
+      return {id,state:"stopped",destroyed:true};
+    }finally{this.busy.delete(id);}
   }
   async execute(id,scope,tool,rawArgs){
-    const hash=this.identity(id,scope),args=parseToolArguments(tool,rawArgs);
-    if(this.busy||this.session?.id!==id||this.session.hash!==hash)throw fail("Namespace operation unavailable",409);
-    this.busy=true;let token=null,exited=false;
+    const hash=this.identity(id,scope),args=parseToolArguments(tool,rawArgs),session=this.sessions.get(id);
+    if(this.busy.has(id)||!session||session.hash!==hash)throw fail("Namespace operation unavailable",409);
+    this.busy.add(id);let token=null,exited=false;
     try{
       token=await this.db.beginNamespaceTool(id,hash,this.boot);
-      const result=await this.executeNamespace({tool,arguments:args,workspace:this.session.workspace});
+      const started=performance.now();
+      let result;
+      if(session.ownerKey){
+        const ownerDisk=await this.prepareDisk(session.ownerKey);
+        // No owner-wide lock, filesystem snapshot, or restore/capture cycle.
+        // Each invocation has its own PID namespace and private temporary state.
+        result=await this.executeNamespace({tool,arguments:args,persistent:true},{ownerDisk});
+      }else{
+        result=await this.executeNamespace({tool,arguments:args,workspace:session.workspace});
+      }
       exited=true;
-      if(result?.cleanup!==true||typeof result.packet?.ok!=="boolean")throw fail("Invalid tool receipt");
-      const snapshot=validateSnapshot(result.workspace),packet=result.packet;
+      if(result?.cleanup!==true||typeof result.packet?.ok!=="boolean"||
+          result.packet.ok&&(!result.packet.result||typeof result.packet.result!=="object"||Array.isArray(result.packet.result)))throw fail("Invalid tool receipt");
+      if(session.ownerKey){
+        if(result.persistent!==true||"workspace" in result)throw fail("Direct disk receipt missing");
+      }else session.workspace=validateSnapshot(result.workspace);
+      const packet=result.packet;
       await this.db.finishNamespaceTool(id,hash,this.boot,token,true);
-      token=null;this.session.workspace=snapshot;
+      token=null;
+      console.info("DZ_COMPUTER_OPERATION_MS="+Math.round(performance.now()-started)+" persistent="+Boolean(session.ownerKey));
       if(!packet.ok)return {runtime_state:"active",ok:false,error:String(packet.error||"Computer tool failed").slice(0,2000),error_type:String(packet.error_type||"ToolError").slice(0,100)};
       if(!packet.result||typeof packet.result!=="object"||Array.isArray(packet.result))throw fail("Invalid tool result");
       return {...packet.result,runtime_state:"active",ok:true};
     }catch(error){
       if(token&&(exited||error?.exited===true)){try{await this.db.finishNamespaceTool(id,hash,this.boot,token,false);}catch{}}
-      this.session=null;
+      this.sessions.delete(id);
       throw error;
-    }finally{this.busy=false;}
+    }finally{this.busy.delete(id);}
   }
   async reap(){
-    if(this.busy||!this.session)return;
-    const row=await this.db.namespaceStatus(this.session.id,this.session.hash);
-    if(!row||row.state==="destroyed"){this.session=null;return;}
-    if(new Date(row.expires_at).getTime()<=Date.now()&&await this.db.destroyNamespace(this.session.id,this.session.hash,this.boot))this.session=null;
+    for(const [id,session] of this.sessions){
+      if(this.busy.has(id))continue;
+      this.busy.add(id);
+      try{
+        const row=await this.db.namespaceStatus(id,session.hash);
+        if(!row||row.state==="destroyed"){this.sessions.delete(id);continue;}
+        if(new Date(row.expires_at).getTime()<=Date.now()&&await this.db.destroyNamespace(id,session.hash,this.boot))this.sessions.delete(id);
+      }finally{this.busy.delete(id);}
+    }
   }
 }

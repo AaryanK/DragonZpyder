@@ -32,14 +32,15 @@ export function verifyScope(metadata, supplied, {allowExpired=false, now=Date.no
 }
 export function parseCreate(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) fail("Computer request is required");
-  if (Object.keys(value).some(k => !["scope","profile","networkPolicy","ttlSeconds"].includes(k))) fail("Unknown create field");
+  if (Object.keys(value).some(k => !["scope","profile","networkPolicy","ttlSeconds","personalFiles"].includes(k))) fail("Unknown create field");
   const scope = parseScope(value.scope);
   const profile = value.profile ?? "general";
   if (!["general","coding","data"].includes(profile)) fail("Invalid computer profile");
   if ((value.networkPolicy ?? "off") !== "off") fail("Network-enabled scoped sessions are not approved");
   const ttlSeconds = value.ttlSeconds ?? 900;
   if (!Number.isInteger(ttlSeconds) || ttlSeconds < 60 || ttlSeconds > 1800) fail("Invalid computer TTL");
-  return {scope, profile, networkPolicy:"off", ttlSeconds};
+  if(value.personalFiles!==undefined&&typeof value.personalFiles!=="boolean")fail("Invalid personal filesystem mode");
+  return {scope, profile, networkPolicy:"off", ttlSeconds,...(value.personalFiles===true?{personalFiles:true}:{})};
 }
 export function parseToolArguments(tool, value) {
   if (!allowed.has(tool)) fail("Tool not approved in scoped runner",404);

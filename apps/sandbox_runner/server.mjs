@@ -38,8 +38,11 @@ const coordination = coordinationDsn ? openCoordination(coordinationDsn) : null;
 const runnerMode=process.env.DRAGONZPYDER_RUNNER_BACKEND||"railway_vm";
 if(!["railway_vm","namespace"].includes(runnerMode))throw new Error("Invalid runner backend");
 let mcpExecutionReady=false;
+const personalFilesEnabled=process.env.DRAGONZPYDER_COMPUTER_PERSISTENT_FILES_ENABLED==="1";
+const personalFilesKey=process.env.DRAGONZPYDER_COMPUTER_WORKSPACE_KEY||"";
+if(personalFilesEnabled&&(runnerMode!=="namespace"||!/^[0-9a-fA-F]{64}$/.test(personalFilesKey)))throw new Error("Personal filesystem configuration invalid");
 const namespaceRuntime=runnerMode==="namespace"?new NamespaceComputerBackend({
-  host:process.env.DRAGONZPYDER_NAMESPACE_HOST_ID,coordination}):null;
+  host:process.env.DRAGONZPYDER_NAMESPACE_HOST_ID,coordination,maxSessions:Number(process.env.DRAGONZPYDER_NAMESPACE_MAX_SESSIONS??"1"),personalFilesKey:personalFilesEnabled?Buffer.from(personalFilesKey,"hex"):null}):null;
 
 let cachedTemplate = null;
 let templateWarmPromise = null;
@@ -529,7 +532,7 @@ const server = http.createServer(async (req, res) => {
       mcp_execution_ready: mcpExecutionReady,
       legacy_vm_create_enabled: !namespaceRuntime && process.env.DRAGONZPYDER_RUNNER_VM_CREATE_ENABLED === "1",
       isolation: namespaceRuntime?"railway-linux-namespace":"railway-sandbox",
-      ...(namespaceRuntime?{namespace_host_id:namespaceRuntime.host,max_active_sessions:1}:{}),
+      ...(namespaceRuntime?{namespace_host_id:namespaceRuntime.host,max_active_sessions:namespaceRuntime.maxSessions,personal_files:personalFilesEnabled}:{}),
       private_network_default: false,
       replay_protection: true,
       coordination: coordination ? "postgres" : "single-process",
@@ -579,6 +582,10 @@ const server = http.createServer(async (req, res) => {
       if (req.method !== "POST" || !namespaceRuntime || !coordination || !mcpExecutionReady || process.env.DRAGONZPYDER_MCP_EXECUTION_HOST_ENABLED !== "1")
         return sendJson(res,503,{detail:"Restricted MCP execution host disabled"});
       return sendJson(res,200,await runMcpOperation(payload,res));
+    }
+    if (pathname === "/v2/computer/process" && req.method === "POST") {
+      if(!namespaceRuntime||!personalFilesEnabled)return sendJson(res,503,{detail:"Personal Computer unavailable"});
+      return sendJson(res,200,await namespaceRuntime.runPersonalProcess(payload));
     }
     if (pathname === "/v2/computer/sessions" && req.method === "POST") {
       if(namespaceRuntime)return sendJson(res,201,await namespaceRuntime.create(payload));

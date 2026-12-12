@@ -37,9 +37,10 @@ export function openCoordination(dsn) {
           updated_at timestamptz NOT NULL DEFAULT clock_timestamp())`;
       });
     },
-    async createNamespace(id,scopeHash,boot,profile,ttl) {
-      // Single live logical workspace per Railway Computer service, even if a
-      // deployment overlaps. An expired idle session has no guest processes.
+    async createNamespace(id,scopeHash,boot,profile,ttl,maxSessions=1) {
+      // Shared host capacity across overlapping boots. Idle expired sessions
+      // have no guest processes. Never reclaim running or uncertain work.
+      if(!Number.isInteger(maxSessions)||maxSessions<1||maxSessions>8)throw unavailable();
       const hostPrefix=id.slice(0,36)+"%";
       return sql.begin(async tx=>{
         await tx`SELECT pg_advisory_xact_lock(hashtextextended(${hostPrefix},0))`;
@@ -47,7 +48,7 @@ export function openCoordination(dsn) {
           WHERE id LIKE ${hostPrefix} AND state='idle' AND expires_at<=clock_timestamp()`;
         const [capacity]=await tx`SELECT count(*)::int AS count FROM dz_namespace_session
           WHERE id LIKE ${hostPrefix} AND state<>'destroyed'`;
-        if(capacity.count>=1)throw conflict();
+        if(capacity.count>=maxSessions)throw conflict();
         const rows=await tx`INSERT INTO dz_namespace_session(id,scope_hash,boot_id,profile,state,expires_at)
           VALUES(${id},${scopeHash},${boot},${profile},'idle',clock_timestamp()+${ttl}*interval '1 second')
           ON CONFLICT DO NOTHING RETURNING *`;
