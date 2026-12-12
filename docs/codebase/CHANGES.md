@@ -2945,3 +2945,16 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `api/tests/test_first_party_chat.py`: bounded unique receipt metadata projection and raw payload exclusion regression.
 - `api/tests/test_native_harness_extensions.py`: verify native-only receipt and streaming guidance.
 - Fresh CI and live authenticated acceptance pending. Existing streaming transport and privacy contract unchanged. No arbitrary connector result exposure, direct new tool execution, dynamic subscriptions, or deployment.
+
+## 2026-12-12 — Configuration-only MCP onboarding (PR #358)
+
+- `api/agent_platform/mcp_connections.py`: Allow validated per-provider OAuth configuration and metadata-only grants without a predefined read tool.
+- `api/agent_platform/mcp_broker.py`: Permit empty capability sets exclusively for metadata-only validation; preserve executable grant validation.
+- `api/agent_platform/mcp_host.py`: Use metadata-only validation when opening the SDK session for advertised catalogs.
+- `api/agent_platform/mcp_network_boundary.py`: Restrict empty grants to signed catalog operations across the isolated host boundary.
+- `api/agent_platform/mcp_managed_catalog.py`: Bind live-discovered actions for providers without reviewed reads and rank advertised descriptions.
+- `api/agent_platform/tool_relevance.py`: Include optional advertised capability descriptions in app search relevance.
+- `api/main.py`: Add admin-only provider configuration validation and running registry metadata.
+- `web/main.py`: Add CSRF-guarded provider-specific Railway desired configuration registration.
+- `web/frontend/src/admin.jsx`: Add provider registration form and running registry in admin Configuration.
+- `api/tests/test_dynamic_mcp_onboarding.py`: Cover configuration-only provider registration, empty metadata grant and discovery authorization.
