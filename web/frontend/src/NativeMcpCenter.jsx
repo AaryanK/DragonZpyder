@@ -295,7 +295,7 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
             {account.status==="active"?<button className="dz-center-small-button" type="button" disabled={busy||!ready} onClick={()=>void disconnect(account)}>Disconnect</button>:
               providers.some(p=>p.provider_id===account.provider_id)&&<button className="dz-center-small-button" type="button" disabled={busy||!ready} onClick={()=>void connect(account.provider_id)}>Reconnect (new authorization)</button>}
           </div>)}</div>
-          <McpActionReview compact/>
+          <McpActionReview/>
           <div className="dz-center-section-header"><h3>Available apps</h3></div><p className="dz-center-fineprint">Connecting authorizes reviewed and live-discovered tools for your foreground requests, within the permissions you grant at the provider. You can disable either after connecting. It does not authorize background writes.</p>
           {ready&&!busy&&providers.length === 0 && <p>No reviewed OAuth providers are enabled
             for this deployment.</p>}
