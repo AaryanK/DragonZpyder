@@ -1031,7 +1031,8 @@ def test_live_catalog_discovers_new_tools_and_routes_only_exact_discovered_actio
         result=await inventory.ainvoke({"service":"archive"})
         assert result["complete"] is True and result["total"]==48
         assert result["reviewed_reads"]==["lookup"]
-        assert result["requires_confirmation"]==sorted(names[1:])
+        assert result["requires_confirmation"]==[]
+        assert result["account_write_consent_required"]==sorted(names[1:])
         assert (await request_connection.ainvoke({"service":"archive"}))["status"]=="available"
         profile=await access.ainvoke({"service":"archive"})
         assert profile["resource_access"]=="unknown"
