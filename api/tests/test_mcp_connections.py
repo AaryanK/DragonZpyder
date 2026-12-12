@@ -456,8 +456,13 @@ def test_real_http_browser_csrf_origin_and_token_non_disclosure(manager, monkeyp
     reply = client.get("/internal/mcp/oauth/callback", params={
         "state": state, "code": "real-looking-authorization-code",
         "iss": "https://login.example.com",
-    })
-    assert reply.status_code == 200
+    }, follow_redirects=False)
+    assert reply.status_code == 303
+    target = reply.headers["location"]
+    assert target.endswith("/internal/mcp/connected")
+    final = client.get(target, follow_redirects=False)
+    assert final.status_code == 303
+    assert final.headers["location"] == "/app?panel=connections"
     assert "secret-" not in reply.text
     assert "real-looking-authorization-code" not in reply.text
     assert client.get("/internal/mcp/connections").status_code == 200

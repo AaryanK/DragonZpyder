@@ -174,3 +174,8 @@ Report exact evidence and tests; a green mocked CI cannot certify production.
 
 Keep delete/expiration cleanup for dz_mcp_oauth_attempts on the DB maintenance
 schedule, and define encryption key rotation/recovery and backup retention.
+
+
+## GitHub installation onboarding
+
+GitHub OAuth authorization is not app installation. The authenticated GET `/internal/mcp/connections/{alias}/github-setup` checks the selected owner's active GitHub connection via the existing restricted provider metadata client. It reports installation required, repository access required, verified repository access, or unknown. Partial/failed inventory never proves zero access; a verified repository does not imply access to every repository or write permission. It checks at most the first five installations and the first page of repositories in each. The web interface links to GitHub's installation page (operator may configure `DZ_GITHUB_APP_SLUG`, default `dragonzpyder`; confirm registered slug) and account installation settings, rechecks on return/focus, and requires explicit continuation in chat. The GitHub App must separately be configured by its owner to allow installation on other accounts. Existing OAuth state/PKCE, session binding, account consent, and per-operation provider authorization remain unchanged. No new storage or service. Live installation by a second user remains an acceptance test.

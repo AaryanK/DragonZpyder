@@ -146,8 +146,15 @@ async def callback(request: Request, state: str = "", code: str = "",
                    iss: str | None = None, error: str | None = None):
     _enabled()
     if error:
-        return HTMLResponse("<h1>Connection not completed</h1>", status_code=400,
-                            headers={"Cache-Control": "no-store"})
+        return HTMLResponse(
+            '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+            '<title>Connection not completed · DragonZpyder</title>'
+            '<style>body{font:16px system-ui;background:#19181b;color:#f5f2ed;display:grid;place-items:center;min-height:100vh;margin:0}'
+            'main{max-width:420px;padding:28px}a{color:#ffac84}p{line-height:1.5}strong{color:#ff9463}</style>'
+            '<main><strong>DZ · DragonZpyder</strong><h1>Connection not completed</h1>'
+            '<p>Authorization was cancelled or declined by the provider. No new access was confirmed.</p>'
+            '<p><a href="/app?panel=connections">Return to Apps and try again</a></p></main></html>',
+            status_code=400, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
     if native_mcp_enabled():
         try:
             if await _manager(request).stage_native_callback(state=state,code=code,issuer_response=iss):
@@ -179,9 +186,12 @@ async def callback(request: Request, state: str = "", code: str = "",
 async def connected(request: Request):
     _enabled()
     await _session(request, changing=False)
-    return HTMLResponse("<h1>Connection saved</h1><p><a href=\"/app\">Return to DragonZpyder chat</a> to continue your request. You may close this tab if you opened it separately.</p>",
-                        headers={"Cache-Control": "no-store",
-                                 "Referrer-Policy": "no-referrer"})
+    # Both same-tab and popup flows return to the native Apps surface. The
+    # initiating chat already polls the owner-bound connection and closes its
+    # popup; direct navigation remains a normal signed-in workspace view.
+    return RedirectResponse("/app?panel=connections", status_code=303,
+                            headers={"Cache-Control": "no-store",
+                                     "Referrer-Policy": "no-referrer"})
 
 
 @router.get("/connections")
@@ -189,6 +199,60 @@ async def list_connections(request: Request):
     _enabled()
     owner, _ = await _session(request, changing=False)
     return {"connections": await _manager(request).list_connections(owner)}
+
+
+async def _github_setup_status(manager, owner: str, alias: str) -> dict:
+    """Bounded, owner-scoped GitHub installation and repository readiness check.
+
+    A partial/denied provider inventory is unknown, never proof of zero access.
+    This is onboarding metadata only; GitHub still authorizes each invocation.
+    """
+    rows = await manager.list_connections(owner)
+    if not any(r["connection_id"] == alias and r["provider_id"] == "github"
+               and r["status"] == "active" for r in rows):
+        raise ConnectionDenied("Unknown active GitHub account")
+    base = {"provider_id": "github", "connection_id": alias}
+    args = {"owner": owner, "alias": alias, "authorized": True}
+    first = await manager.inspect_provider_access(**args)
+    if first.get("status") != "live" or first.get("resource_access") != "installation_inventory":
+        return {**base, "status": "unknown"}
+    installations = first.get("installations", [])
+    total = first.get("total_count")
+    if not installations:
+        return {**base, "status": "installation_required" if total == 0 and first.get("next_page") is None else "unknown", "installation_count": total}
+    complete = first.get("next_page") is None and (total is None or total == len(installations))
+    # The existing provider metadata method bounds each page to five entries.
+    for installation in installations[:5]:
+        if installation.get("suspended"):
+            continue
+        page = await manager.inspect_provider_access(**args, installation_id=installation["installation_id"])
+        if page.get("status") != "live":
+            complete = False
+            continue
+        if page.get("repositories"):
+            return {**base, "status": "ready", "installation_count": total}
+        if page.get("total_count") != 0 or page.get("next_page") is not None:
+            complete = False
+    return {**base, "status": "repository_access_required" if complete else "unknown", "installation_count": total}
+
+
+@router.get("/connections/{alias}/github-setup")
+async def github_setup(alias: str, request: Request):
+    _enabled()
+    owner, _ = await _session(request, changing=False)
+    if not re.fullmatch(r"c[a-f0-9]{30}", alias):
+        raise HTTPException(404, "Unknown connection")
+    try:
+        result = await _github_setup_status(_manager(request), owner, alias)
+        # No provider credentials or provider-supplied URLs enter the browser.
+        slug = os.getenv("DZ_GITHUB_APP_SLUG", "dragonzpyder")
+        if re.fullmatch(r"[a-z0-9][a-z0-9-]{0,99}", slug):
+            result["installation_url"] = "https://github.com/apps/" + slug + "/installations/new"
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
+    except ConnectionDenied:
+        raise HTTPException(404, "Unknown active GitHub connection") from None
+    except (BoundaryDenied, TimeoutError):
+        raise HTTPException(503, "GitHub access check unavailable") from None
 
 
 class AutomaticChatConsent(BaseModel):

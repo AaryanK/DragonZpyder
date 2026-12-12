@@ -2965,3 +2965,24 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `api/identity/schema_verified_google_import_activation.sql`: Install narrowly scoped schema-owner activation function without broadening direct account updates or generic approval grants.
 - `api/tests/test_identity_provider_http.py`: Exercise automatic activation, legacy migration fallback, and denied activation without issuing a session.
 - `api/tests/test_identity_activation_postgres.py`: Exercise real PostgreSQL receipt constraints, repeated activation, blocked accounts and restricted role permissions.
+
+
+## GitHub installation onboarding
+
+- `api/agent_platform/mcp_connection_http.py`: Add session- and owner-scoped GitHub setup readiness endpoint backed by bounded existing provider metadata, no-store responses and fixed GitHub installation URL; distinguish confirmed empty from unknown access. No expanded provider authority.
+- `api/agent_platform/mcp_managed_catalog.py`: Return setup guidance when the existing provider inspection confirms no visible installations; retain live provider permission semantics and direct users to Connected Apps.
+- `web/frontend/src/NativeMcpCenter.jsx`: Display GitHub installation/repository readiness, safe provider links and rechecks on focus or user request; require verified access and explicit inline continuation in the originating conversation.
+- `api/tests/test_mcp_github_boundary.py`: Add readiness and owner/revocation regression cases, including empty, partial, denied and positive provider inventories.
+- `web/frontend/tests/native-routing.spec.js`: Exercise installed-versus-authorized state and explicit continuation without replay after repository verification. CI and second-user live acceptance pending.
+
+
+## Native composer discovery and OAuth return UX
+
+- `web/frontend/src/WorkspaceControls.jsx`: Show searchable live provider catalog and owner-scoped connected-account status in composer; select an existing eligible opaque alias or open the relevant app setup; retain attachment and task controls without automatic OAuth or permission grants.
+- `web/frontend/src/PersonalTemplate.jsx`: Route composer setup through the native Apps surface, carrying selected provider focus without creating another overlay; keep legacy fallback and existing selection indicator.
+- `web/frontend/src/NativeMcpCenter.jsx`: Focus requested app and avoid duplicate connect buttons for active providers; keep independent account authorization controls and exact approval reviewer.
+- `web/workspace.css`: Bound and compact composer discovery scrolling and app search across viewports without changing authorization.
+- `web/frontend/src/McpActionReview.jsx`: Separate actual pending records from collapsed recent terminal/executing history; preserve exact argument review, state guards and explicit one-shot decisions.
+- `api/agent_platform/mcp_connection_http.py`: Redirect successful browser OAuth's clean authenticated landing to the native Apps page instead of returning raw HTML; existing state, PKCE, session checks and native completion remain intact.
+- `api/tests/test_mcp_connections.py`: Assert callback redirect chain and clean native Apps destination without token exposure.
+- `web/frontend/tests/native-routing.spec.js`: Verify connected and available app discovery/filtering and collapsed historical action review; retain existing permission and continuation tests. CI and live acceptance pending.

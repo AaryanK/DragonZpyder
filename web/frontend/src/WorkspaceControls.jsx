@@ -1,7 +1,7 @@
 import { UiIcon } from "./UiIcon.jsx";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useWorkspaceState, workspaceState } from "./runtime.jsx";
+import { useWorkspaceState, workspaceState, requestJson, setMcpSelection } from "./runtime.jsx";
 
 // Progressive disclosure for the existing Personal chat. Controls call existing
 // production adapters; they never bypass permission checks or create new APIs.
@@ -293,8 +293,36 @@ export function ScreenCapture() {
   </>;
 }
 
-export function QuickAddMenu({ camera }) {
-  const [open, setOpen] = useState(false);
+export function QuickAddMenu({ camera, navigateCenter=openCenter }) {
+  const state=useWorkspaceState(),session=state.session;
+  const [open, setOpen] = useState(false),[query,setQuery]=useState(""),[inventory,setInventory]=useState(null),[loading,setLoading]=useState(false);
+  const eligible=Boolean(state.firstParty&&session&&!state.archiveSelected);
+  useEffect(()=>{
+    setInventory(null);setQuery("");
+    if(!open||!eligible)return;
+    const controller=new AbortController();setLoading(true);
+    const current=()=>!controller.signal.aborted&&workspaceState.session===session;
+    Promise.all([requestJson("/dz/internal/mcp/providers",{signal:controller.signal}),requestJson("/dz/internal/mcp/connections",{signal:controller.signal})]).then(([p,c])=>{
+      if(!Array.isArray(p?.providers)||!Array.isArray(c?.connections))throw Error("Invalid app inventory");
+      if(current())setInventory({session,providers:p.providers.filter(x=>/^[a-z][a-z0-9_-]{1,30}$/.test(x?.provider_id)),connections:c.connections.filter(x=>x?.status==="active"&&typeof x.connection_id==="string"&&/^c[a-f0-9]{30}$/.test(x.connection_id))});
+    }).catch(()=>{if(current())setInventory(null);}).finally(()=>{if(current())setLoading(false);});
+    return ()=>controller.abort();
+  },[open,eligible,session]);
+  const providers=inventory?.session===session?inventory.providers:[];
+  const accounts=inventory?.session===session?inventory.connections:[];
+  const nameOf=id=>id==="github"?"GitHub":id.split(/[-_]/).map(v=>v.charAt(0).toUpperCase()+v.slice(1)).join(" ");
+  const visible=providers.filter(p=>(nameOf(p.provider_id)+" "+(p.description||"")).toLowerCase().includes(query.trim().toLowerCase()));
+  const choose=p=>{
+    if(workspaceState.session!==session||!eligible)return;
+    const matching=accounts.filter(x=>x.provider_id===p.provider_id);
+    setOpen(false);
+    if(matching.length===1){
+      const id=matching[0].connection_id,selected=workspaceState.selectedMcpConnections;
+      if(selected.includes(id)){setMcpSelection(selected.filter(x=>x!==id));return;}
+      if(selected.length<10){setMcpSelection([...selected,id]);document.getElementById("message-input")?.focus();return;}
+    }
+    navigateCenter("connections",p.provider_id);
+  };
   const parent = useRef(null);
   useEffect(() => {
     if (!open) return;
@@ -317,12 +345,22 @@ export function QuickAddMenu({ camera }) {
           accept="image/png,image/jpeg,image/webp,.pdf,.docx,.xlsx,.pptx,.txt,.md,.csv,.json,.py,.log,audio/*"
           aria-label="Choose files to attach" onChange={() => setOpen(false)}/>
       </label>
-      <button type="button" className="dz-menu-action" onClick={()=>{setOpen(false);openCenter("library");}}><span aria-hidden="true"><UiIcon name="file"/></span><span><strong>Add from Library</strong><small>Reuse existing files</small></span></button>
+      <button type="button" className="dz-menu-action" onClick={()=>{setOpen(false);navigateCenter("library");}}><span aria-hidden="true"><UiIcon name="file"/></span><span><strong>Add from Library</strong><small>Reuse existing files</small></span></button>
       {camera}
       <ScreenCapture />
-      <button type="button" className="dz-menu-action" onClick={() => { setOpen(false); openCenter("connections"); }}>
-        <span aria-hidden="true">◈</span><span><strong>Connections &amp; tools</strong><small>Manage connected capabilities</small></span>
-      </button>
+      {eligible&&<>
+        <button type="button" className="dz-menu-action" onClick={()=>{setOpen(false);navigateCenter("tasks");}}><span aria-hidden="true"><UiIcon name="tasks"/></span><span><strong>Tasks &amp; workflows</strong><small>Manage scheduled and background work</small></span></button>
+        <div className="dz-menu-label">Apps</div>
+        <input className="dz-menu-search" type="search" aria-label="Search apps and tools" placeholder="Search apps" value={query} onChange={e=>setQuery(e.target.value)}/>
+        {loading?<small className="dz-menu-message" role="status">Loading available apps…</small>:!inventory?<small className="dz-menu-message" role="status">App catalog unavailable. Open Apps to retry.</small>:visible.length===0?<small className="dz-menu-message">No matching apps</small>:visible.map(p=>{
+          const matches=accounts.filter(x=>x.provider_id===p.provider_id);
+          const selected=matches.length===1&&state.selectedMcpConnections.includes(matches[0].connection_id);
+          return <button type="button" key={p.provider_id} className="dz-menu-action dz-provider-option" aria-pressed={matches.length===1?selected:undefined} onClick={()=>choose(p)}>
+            <span aria-hidden="true"><UiIcon name={selected?"check":"plug"}/></span><span><strong>{nameOf(p.provider_id)}</strong><small>{typeof p.description==="string"?p.description.slice(0,160):"External app"}</small><small className="dz-provider-state">{selected?"Selected for chat":matches.length?"Connected · "+(matches.length>1?"Choose account":"select for chat"):"Connect to use"}</small></span>
+          </button>;
+        })}
+        <button type="button" className="dz-menu-action" onClick={()=>{setOpen(false);navigateCenter("connections");}}><span aria-hidden="true"><UiIcon name="settings"/></span><span><strong>Manage apps</strong><small>Account access and permissions</small></span></button>
+      </>}
 
     </div>
   </div>;

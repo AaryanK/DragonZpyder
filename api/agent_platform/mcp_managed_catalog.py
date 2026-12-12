@@ -838,8 +838,15 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
                 return {"service":pid,"status":"choose_account" if len(eligible)>1 or len(active)>1 else
                         "enable_chat_access" if active else "connection_required","resource_access":"unknown"}
             alias=eligible[0]["connection_id"]
-            return await manager.inspect_provider_access(owner=owner,alias=alias,authorized=True,
+            result = await manager.inspect_provider_access(owner=owner,alias=alias,authorized=True,
                 automatic_chat=alias in automatic,installation_id=installation_id,page=page)
+            if pid == "github":
+                result["manage_url"] = "https://dragonzpyder.xyz/app?panel=connections&provider=github"
+                if (installation_id is None and page == 1 and result.get("status") == "live"
+                        and result.get("total_count") == 0 and result.get("installations") == []):
+                    result["setup_status"] = "installation_required"
+                    result["setup_note"] = "OAuth is connected but this GitHub user has no visible app installation. Open Connected Apps to install or configure the app for that GitHub account. This is not a count of all repositories the GitHub user owns."
+            return result
         except Exception:
             raise ToolException("Provider authorization metadata unavailable; do not assume broader access") from None
 

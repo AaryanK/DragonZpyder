@@ -93,6 +93,9 @@ export function McpActionReview({inline=false,origin,targetActionId=null,inbox=f
   },[available,s.session,origin?.conversationId,origin?.selectionVersion,inline,targetActionId,refresh]);
   const view=available&&snapshot&&snapshot.session===s.session&&(!inline||snapshot.conversationId===s.conversationId&&snapshot.selectionVersion===s.selectionVersion)?snapshot:null;
   const visibleActions=view?.actions.filter(a=>targetActionId===null||a.action_id===targetActionId)||[];
+  const pending=visibleActions.filter(a=>a.state==="pending");
+  const recent=visibleActions.filter(a=>a.state!=="pending");
+  const grouped=!inline&&targetActionId===null;
   const decide=async(action,decision,answers)=>{
     const start=latest.current,g=generation.current;
     if(!sameContext(start,workspaceState)||!view?.enabled||busy||loading||inFlight.has(action.action_id)||!["approve","cancel"].includes(decision)||!visibleActions.includes(action)||action.state!=="pending"||!validAction(action))return;
@@ -122,7 +125,7 @@ export function McpActionReview({inline=false,origin,targetActionId=null,inbox=f
   };
   if(!inbox&&!inline&&!view?.enabled&&!error&&!loading)return null;
   return <section className="dz-center-stack" aria-label="External action approvals">
-    <div className="dz-center-section-header"><h3>Pending actions</h3>{available&&<button type="button" disabled={busy||loading} onClick={()=>void refresh()}>{inline&&!view&&!error?"Load action reviews":"Refresh actions"}</button>}</div>
+    <div className="dz-center-section-header"><h3>{grouped?"Pending actions"+(view?.enabled?" ("+pending.length+")":""):"Action review"}</h3>{available&&<button type="button" disabled={busy||loading} onClick={()=>void refresh()}>{inline&&!view&&!error?"Load action reviews":"Refresh actions"}</button>}</div>
     {inline&&<p className="v4-generated-caption">{targetActionId?"Review the exact action referenced by the recorded conversation receipt.":"Account-wide external action review. Only real recorded approvals can be executed. Review every argument; this panel is not limited to the current conversation."}</p>}
     {inbox&&<p>Review each exact provider operation. Up to 25 recent account records are returned; this is not an exhaustive historical list.</p>}
     {!available&&<p role="status">Action review is unavailable in this view.</p>}
@@ -130,11 +133,12 @@ export function McpActionReview({inline=false,origin,targetActionId=null,inbox=f
     {error&&<p role="alert">{error}</p>}
     {view&&!view.enabled&&<p>External action approvals are unavailable.</p>}
     {view?.enabled&&!visibleActions.length&&<p>{targetActionId?"The exact action was not returned. Check the Approvals workspace.":"No external action requests returned."}</p>}
-    {view?.enabled&&visibleActions.map(action=><section className="dz-center-row" key={action.action_id}>
+    {view?.enabled&&grouped&&pending.length===0&&<p>No pending approvals.</p>}
+    {view?.enabled&&(grouped?pending:visibleActions).map(action=><section className="dz-center-row" key={action.action_id}>
       <div className="dz-center-row-body">
         <strong>{escapeControls(action.provider_id)} · {escapeControls(action.tool_name)}</strong>
         <small>{escapeControls(action.account_label)} · {escapeControls(action.connection_id)} · {action.state} · expires {new Date(action.expires_at).toLocaleString()}</small>
-        <p>Review every argument before approving. Approval applies to this exact operation only.</p>
+        {action.state==="pending"&&<p>Review every argument before approving. Approval applies to this exact operation only.</p>}
         <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{escapeControls(JSON.stringify(action.arguments,null,2))}</pre>
         <small>Required scopes: {action.required_scopes.map(escapeControls).join(", ")}</small>
         {action.state==="completed"&&<p>Provider response received. External effect not independently verified.</p>}
@@ -146,5 +150,6 @@ export function McpActionReview({inline=false,origin,targetActionId=null,inbox=f
         </div>}
       </div>
     </section>)}
+    {view?.enabled&&grouped&&recent.length>0&&<details className="dz-action-history"><summary>Recent action history ({recent.length})</summary>{recent.map(action=><details key={action.action_id}><summary>{escapeControls(action.provider_id)} · {escapeControls(action.tool_name)} <small>{action.state} · expires {new Date(action.expires_at).toLocaleString()}</small></summary><small>{escapeControls(action.account_label)}</small>{action.state==="completed"&&<p>Provider response received. External effect not independently verified.</p>}{["uncertain","unconfirmed"].includes(action.state)&&<p>Outcome uncertain. Inspect the provider before requesting another action.</p>}<pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{escapeControls(JSON.stringify(action.arguments,null,2))}</pre></details>)}</details>}
   </section>;
 }

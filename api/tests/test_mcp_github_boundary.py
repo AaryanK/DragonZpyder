@@ -336,3 +336,44 @@ def test_provider_access_projects_only_permission_metadata(monkeypatch):
         assert obj.grant_catalog.call_args.kwargs["owner"]=="owner-one"
         assert len(calls)==2
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("first,repository,expected", [
+    ({"status":"live","resource_access":"installation_inventory","installations":[],"total_count":0,"next_page":None}, None, "installation_required"),
+    ({"status":"resource_discovery_denied_or_unavailable"}, None, "unknown"),
+    ({"status":"live","resource_access":"installation_inventory","installations":[],"total_count":None,"next_page":None}, None, "unknown"),
+    ({"status":"live","resource_access":"installation_inventory","installations":[{"installation_id":42}],"total_count":1,"next_page":None},
+     {"status":"live","repositories":[{"repository":"example/repo"}],"total_count":1,"next_page":None}, "ready"),
+    ({"status":"live","resource_access":"installation_inventory","installations":[{"installation_id":42}],"total_count":1,"next_page":None},
+     {"status":"live","repositories":[],"total_count":0,"next_page":None}, "repository_access_required"),
+    ({"status":"live","resource_access":"installation_inventory","installations":[{"installation_id":42}],"total_count":6,"next_page":2},
+     {"status":"live","repositories":[],"total_count":0,"next_page":None}, "unknown"),
+    ({"status":"live","resource_access":"installation_inventory","installations":[{"installation_id":42}],"total_count":1,"next_page":None},
+     {"status":"resource_discovery_unavailable"}, "unknown"),
+])
+def test_github_setup_readiness(first, repository, expected):
+    from unittest.mock import AsyncMock
+    from types import SimpleNamespace
+    from agent_platform.mcp_connection_http import _github_setup_status
+    alias = "c" + "a"*30
+    manager = SimpleNamespace(
+        list_connections=AsyncMock(return_value=[{"connection_id":alias,"provider_id":"github","status":"active"}]),
+        inspect_provider_access=AsyncMock(side_effect=[first] if repository is None else [first,repository]))
+    result = asyncio.run(_github_setup_status(manager, "owner-one", alias))
+    assert result["status"] == expected
+    assert result["connection_id"] == alias
+    assert all(call.kwargs["owner"] == "owner-one" and call.kwargs["alias"] == alias
+               for call in manager.inspect_provider_access.call_args_list)
+
+
+def test_github_setup_rejects_foreign_or_revoked_account():
+    from unittest.mock import AsyncMock
+    from types import SimpleNamespace
+    from agent_platform.mcp_connection_http import _github_setup_status
+    alias = "c" + "a"*30
+    manager = SimpleNamespace(
+        list_connections=AsyncMock(return_value=[{"connection_id":alias,"provider_id":"github","status":"revoked"}]),
+        inspect_provider_access=AsyncMock())
+    with pytest.raises(c.ConnectionDenied):
+        asyncio.run(_github_setup_status(manager, "owner-one", alias))
+    manager.inspect_provider_access.assert_not_awaited()
