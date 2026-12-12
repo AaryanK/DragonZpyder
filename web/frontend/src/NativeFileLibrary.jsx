@@ -154,7 +154,7 @@ function HtmlArtifactPreview({file,text,html,truncated}){
     </div>
     {mode==="source"?<><pre className="dz-preview-text">{text}</pre>{truncated&&<p>First 64 KiB shown. Download the complete source.</p>}</>:<>
       <p className="dz-center-fineprint">{mode==="run"?"Interactive preview runs the file's inline scripts in an isolated browser frame. Do not enter secrets. The file can navigate within its own frame. Switch to Visual preview to stop the script.":"Scripts are disabled in visual preview. External resources are not loaded."}</p>
-      <iframe key={mode} title={file.filename+" preview"} sandbox={mode==="run"?"allow-scripts":""} referrerPolicy="no-referrer" srcDoc={document} style={{display:"block",width:"100%",height:"min(60vh,560px)",minHeight:220,border:"1px solid currentColor",borderRadius:8,background:"#fff"}}/>
+      <iframe key={mode} title={file.filename+" preview"} sandbox={mode==="run"?"allow-scripts":""} credentialless="" allow="camera 'none'; microphone 'none'; geolocation 'none'; display-capture 'none'; clipboard-read 'none'; clipboard-write 'none'; payment 'none'; usb 'none'; serial 'none'; fullscreen 'none'" referrerPolicy="no-referrer" srcDoc={document} style={{display:"block",width:"100%",height:"min(60vh,560px)",minHeight:220,border:"1px solid currentColor",borderRadius:8,background:"#fff"}}/>
     </>}
   </section>;
 }

@@ -1,5 +1,16 @@
 # Codebase change records
 
+## 2026-12-12 — Composable Web exploration widgets and frame hardening
+
+- `web/frontend/src/GenerativeUI.jsx`: Add validated nested tabs, searchable sortable local grids and same-unit multi-series charts; bound recursive cost and keep exact source values available.
+- `web/frontend/src/design-tokens.css`: Style tab navigation, local grid controls and distinct chart series legends.
+- `api/agent_platform/harness.py`: Expose exact new component schemas and resource accounting in existing Web Surface discovery.
+- `web/frontend/src/NativeFileLibrary.jsx`: Deny powerful browser feature delegation and request credentialless frame behavior where supported, retaining opaque-origin sandbox, CSP and explicit script activation.
+- `web/frontend/tests/native-routing.spec.js`: Cover keyboard tab navigation, grid sorting/filtering, exact multi-series values, invalid tab fallback and frame permission attributes; accurately name the font-load fixture.
+
+The frame can still navigate itself; this is defense in depth, not full network isolation or a host action bridge. Inactive tab content unmounts; session-remembered widget values follow existing behavior. CI and live qualification pending.
+
+
 ## 2026-12-12 — Curated, self-hosted Web fonts
 
 - `api/agent_platform/product_appearance.py`: Extend the existing bounded persisted font vocabulary with curated Web families, retaining older IDs and validation.

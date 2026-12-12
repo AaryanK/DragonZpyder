@@ -1853,6 +1853,8 @@ test("HTML artifact visual and interactive previews isolate scripts from the cha
   await expect(frame.getByRole("button",{name:"Count 0"})).toBeVisible();
   await preview.getByRole("button",{name:"Run scripts",exact:true}).click();
   await expect(preview.locator("iframe")).toHaveAttribute("sandbox","allow-scripts");
+  await expect(preview.locator("iframe")).toHaveAttribute("credentialless","");
+  await expect(preview.locator("iframe")).toHaveAttribute("allow",/camera 'none'/);
   await frame.getByRole("button",{name:"Count 0"}).click();
   await expect(frame.getByRole("button",{name:"Count 1"})).toBeVisible();
   await expect(frame.getByText("Parent isolated",{exact:true})).toBeVisible();
@@ -1973,7 +1975,7 @@ test("restored execution shows recorded provider outcomes and time without dispa
 });
 
 
-test("curated font selection loads local bytes, previews, and saves the canonical ID",async({page})=>{
+test("curated account font loads local bytes without preloading the catalog",async({page})=>{
  const id="font-fixture-account",cid="00000000-0000-4000-8000-000000000195";
  const prefs={theme:"light",accent:null,ambient:null,glow:100,font:"google_ebgaramond",fontScale:100,density:"comfortable",navPosition:"auto",sidebarWidth:265,cornerRadius:20,glassBlur:18,messageWidth:800,navLabels:true};
  const loaded=[],external=[];page.on("request",r=>{if(r.resourceType()==="font")loaded.push(r.url());if(/fonts\.googleapis\.com|fonts\.gstatic\.com/.test(r.url()))external.push(r.url());});
@@ -1992,4 +1994,40 @@ test("curated font selection loads local bytes, previews, and saves the canonica
  expect(loaded.some(url=>/\/assets\/ebgaramond-.*\.ttf/.test(url))).toBe(true);
  expect(loaded.filter(url=>/\/assets\/(?:manrope|firacode|cinzel)-/.test(url))).toHaveLength(0);
  expect(external).toHaveLength(0);
+});
+
+
+test("GenUI nested tabs and local grid controls render validated native data",async({page})=>{
+  const cid="00000000-0000-4000-8000-000000000197";
+  const grid={version:7,type:"data_grid",title:"Recorded values",columns:["Item","Value"],rows:[["Gamma",30],["Alpha",10],["Beta",20]]};
+  const lines={version:7,type:"multi_line",title:"Comparison chart",labels:["Jan","Feb","Mar"],unit:"units",series:[{label:"First",values:[2,4,6]},{label:"Second",values:[1,3,5]}]};
+  const tabs={version:7,type:"tabs",title:"Research view",tabs:[{label:"Table",child:grid},{label:"Chart",child:lines}]};
+  const malformed={...tabs,title:"Invalid tabs",tabs:[{label:"Duplicate",child:grid},{label:"Duplicate",child:lines}]};
+  const fence=d=>["\x60\x60\x60dz-ui",JSON.stringify(d),"\x60\x60\x60"].join("\n");
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Grid fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Grid fixture"}]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:fence(tabs)+"\n\n"+fence(malformed)}]}}));
+  await page.goto("/app");
+  const panel=page.getByRole("region",{name:"Research view",exact:true});
+  await expect(panel).toBeVisible();
+  const table=panel.getByRole("region",{name:"Recorded values",exact:true});
+  await table.getByRole("button",{name:"Value",exact:true}).click();
+  await expect(table.getByRole("row").nth(1)).toContainText("Alpha");
+  await expect(table.getByRole("columnheader",{name:/Value/})).toHaveAttribute("aria-sort","ascending");
+  await table.getByRole("searchbox",{name:"Filter rows"}).fill("beta");
+  await expect(table.getByRole("row")).toHaveCount(2);
+  await expect(table.getByRole("status")).toHaveText("1 of 3 rows");
+  await panel.getByRole("tab",{name:"Table",exact:true}).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(panel.getByRole("tab",{name:"Chart",exact:true})).toHaveAttribute("aria-selected","true");
+  const chart=panel.getByRole("region",{name:"Comparison chart",exact:true});
+  await expect(chart.getByRole("img")).toBeVisible();
+  await chart.getByText("View data values",{exact:true}).click();
+  await expect(chart.getByRole("row").nth(3).getByRole("cell").nth(1)).toHaveText("6");
+  await expect(chart.getByRole("row").nth(3).getByRole("cell").nth(2)).toHaveText("5");
+  await expect(page.getByRole("region",{name:"Invalid tabs",exact:true})).toHaveCount(0);
 });

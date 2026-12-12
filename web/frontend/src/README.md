@@ -192,3 +192,6 @@ The Web request adapters explicitly mark Web chat; sharing a proxy does not impl
 
 ## Curated typography
 The Web font catalog accepts bounded account preference IDs and supplies the same font stack to the picker and Web rendering. `fonts/README.md` lists pinned upstream blobs and notices. Font files are emitted by Vite and loaded on selection, not preloaded. Search and previews do not persist changes; existing revision-checked appearance save remains authoritative. Font styling may synthesize unavailable styles; Android requires its own rendering implementation.
+
+## Web exploration widgets
+Version 7 adds nested tabs, same-unit multi-series charts and local sortable/filterable data grids. All validate exact keys and consume the existing rendering budget. Keyboard tab navigation is supported; inactive panels unmount. Authored HTML frames request credentialless behavior where supported and deny camera, microphone, location and other delegated browser features; self-navigation remains possible and no tool or account authority is granted.

@@ -596,3 +596,16 @@ html[data-v4-font^="google_"] #app-shell.dz-luminous-v4 :is(pre,code,kbd,samp){f
 .dz-font-sample{border:1px solid currentColor;border-radius:10px;padding:10px;overflow-wrap:anywhere}
 .dz-font-sample p{margin:5px 0;font-size:16px;line-height:1.5}
 .dz-font-license{white-space:pre-wrap;overflow-wrap:anywhere;max-height:200px;overflow:auto;font-size:11px}
+
+/* Native generated tabbed layouts and data exploration. */
+.v4-widget-tabs [role="tablist"]{display:flex;gap:4px;overflow-x:auto;border-bottom:1px solid var(--v4-line);margin-bottom:10px}
+.v4-widget-tabs [role="tab"]{white-space:nowrap;padding:9px 12px;border:0;border-bottom:2px solid transparent;background:transparent;color:inherit;cursor:pointer;font:inherit}
+.v4-widget-tabs [role="tab"][aria-selected="true"]{border-bottom-color:var(--v4-accent);font-weight:650}
+.v4-widget-tabs [role="tabpanel"][hidden]{display:none}
+.v4-data-grid{display:grid;gap:8px}
+.v4-data-grid label{display:grid;gap:4px;min-width:0}
+.v4-data-grid input{min-width:0;width:100%;box-sizing:border-box;color:inherit;background:var(--v4-panel);border:1px solid var(--v4-line);border-radius:8px;padding:8px;font:inherit}
+.v4-data-grid th button{border:0;background:transparent;color:inherit;font:inherit;cursor:pointer;text-align:left;min-height:32px}
+.v4-data-grid>button{justify-self:start}
+.v4-multi-line-legend{display:flex;flex-wrap:wrap;gap:8px 14px;margin:8px 0}
+.v4-multi-line-legend span{display:inline-flex;align-items:center;gap:5px}
