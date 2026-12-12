@@ -18,7 +18,7 @@ NATIVE_CONTROL = frozenset({"schedule_workflow", "inspect_workflow", "stop_workf
                             "prepare_event_workflow", "confirm_event_workflow",
                             "inspect_image", "transcribe_audio", "generate_image", "generate_speech",
                             "select_capabilities", "discover_workflow_tools", "describe_workflow_engine",
-                            "prepare_mcp_action", "request_app_connection",
+                            "prepare_mcp_action", "request_app_connection", "inspect_app_access",
                             "inspect_attachment", "create_text_artifact", "create_document_artifact",
                             "create_spreadsheet_artifact"})
 
