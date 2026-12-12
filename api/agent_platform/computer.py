@@ -222,6 +222,7 @@ class ScopedComputerTransport(ComputerTransport):
             raise ValueError("Namespace runner requires a pinned private Railway service")
         super().__init__(base_url=base_url, token=token, signing_key=signing_key)
         self.backend = backend
+        self.personal_files = (backend.startswith("namespace:") and os.getenv("DRAGONZPYDER_COMPUTER_PERSISTENT_FILES_ENABLED") == "1")
 
     @classmethod
     def from_environment(cls):
@@ -267,10 +268,13 @@ class ScopedComputerTransport(ComputerTransport):
             raise ValueError("Invalid scoped computer allocation")
         result = await self._call("POST", "/v2/computer/sessions",
             {"scope": scope.wire(), "profile": profile, "networkPolicy": "off",
-             "ttlSeconds": ttl_seconds}, timeout=120)
+             "ttlSeconds": ttl_seconds, **({"personalFiles": True} if self.personal_files else {})}, timeout=120)
         if (self.backend != "railway_vm" and (result.get("id") != namespace_allocation_id(scope, self.backend)
                 or result.get("provider") != "railway-service" or result.get("isolation") != "railway_linux_namespace_v1")):
             raise RuntimeError("Namespace provider receipt mismatch")
+        if (self.personal_files and result.get("personal_files") is not True
+                or not self.personal_files and result.get("personal_files") is True):
+            raise RuntimeError("Personal filesystem mode unconfirmed")
         if (not isinstance(result.get("id"), str) or not _SAFE_ID.fullmatch(result["id"])
                 or result.get("state") != "active" or result.get("private_network") is not False
                 or result.get("network_policy") != "off"):
