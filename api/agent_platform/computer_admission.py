@@ -414,5 +414,12 @@ def admitted_run(*, db_factory, owner, run_id, policy, transport,
                  deadline_seconds=180, max_calls=16, authorize=None, pre_reserved=False, warm_pool=None):
     scope=ComputerScope("personal",owner,str(run_id))
     admission=ComputerAdmission(db_factory,scope=scope,run_id=run_id,policy=policy)
+    operation_factory=None
+    if getattr(transport, 'personal_files', False):
+        warm_pool=None
+        if not pre_reserved:
+            operation_factory=lambda operation_scope,operation_id: ComputerAdmission(
+                db_factory,scope=operation_scope,run_id=operation_id,policy=policy)
     return ComputerRun(transport,ComputerRunGrant(scope,max_calls=max_calls,
-                       deadline_seconds=deadline_seconds),admission=admission,authorize=authorize,pre_reserved=pre_reserved,warm_pool=warm_pool)
+                       deadline_seconds=deadline_seconds),admission=admission,authorize=authorize,pre_reserved=pre_reserved,warm_pool=warm_pool,
+                       operation_admission_factory=operation_factory)
