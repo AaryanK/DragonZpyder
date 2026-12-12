@@ -72,7 +72,7 @@ class ComputerRun:
     def __init__(self, transport: ScopedComputerTransport, grant: ComputerRunGrant, *, admission=None, authorize=None, pre_reserved=False, warm_pool=None, operation_admission_factory=None):
         if warm_pool is not None and (admission is None or not callable(authorize) or pre_reserved):
             raise ValueError("Warm reuse requires fresh trusted Personal admission and authority")
-        if operation_admission_factory is not None and (not callable(operation_admission_factory) or not callable(authorize) or pre_reserved or warm_pool is not None or not getattr(transport, 'personal_files', False)):
+        if operation_admission_factory is not None and (not callable(operation_admission_factory) or not callable(authorize) or pre_reserved or warm_pool is not None or getattr(transport, 'personal_files', False) is not True):
             raise ValueError("Trusted persistent computer operation admission required")
         self._operation_admission_factory = operation_admission_factory
         self._operation_cleanup_confirmed = True
@@ -108,7 +108,7 @@ class ComputerRun:
 
     @property
     def persistent_files_enabled(self):
-        return bool(getattr(self._transport, 'personal_files', False))
+        return getattr(self._transport, 'personal_files', False) is True
 
     @property
     def warm_reuse_enabled(self):
@@ -255,7 +255,7 @@ class ComputerRun:
             admission=admission,authorize=self._authorize)
         child.telemetry=self.telemetry
         try:
-            return await asyncio.wait_for(child.execute(tool_id,args),timeout=self._time_left())
+            return await asyncio.wait_for(child._execute(tool_id,args),timeout=self._time_left())
         except BaseException:
             self.failure_code=child.failure_code or 'computer_operation_unconfirmed'
             self._blocked=True
@@ -477,6 +477,8 @@ def computer_tools(run: ComputerRun) -> list:
     for item in bound:
         if enabled():
             item.description = TOOL_DESCRIPTIONS[item.name]
+        if run.persistent_files_enabled:
+            item.description += " In this configuration files belong to the authenticated user and persist across conversations. Inspect existing files and use distinct paths for unrelated work; execution processes do not persist between calls."
         item.handle_tool_error = True
         item.handle_validation_error = "Invalid computer arguments; inspect the tool schema."
     return bound
