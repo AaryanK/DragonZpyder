@@ -151,7 +151,7 @@ export class NamespaceComputerBackend{
   }
   async create(payload){
     const req=parseCreate(payload),id=this.expected(req.scope),hash=this.identity(id,req.scope);
-    if(req.personalFiles!==Boolean(this.personalFilesKey)||req.personalFiles&&req.scope.scopeKind!=="personal")throw fail("Personal filesystem mode mismatch",409);
+    if(Boolean(req.personalFiles)!==Boolean(this.personalFilesKey)||req.personalFiles&&req.scope.scopeKind!=="personal")throw fail("Personal filesystem mode mismatch",409);
     if(this.busy.has(id)||this.sessions.has(id)||this.creating.has(id)||this.sessions.size+this.creating.size>=this.maxSessions)
       throw Object.assign(fail("Computer service capacity occupied",409),{allocationId:id});
     this.creating.add(id);this.busy.add(id);
