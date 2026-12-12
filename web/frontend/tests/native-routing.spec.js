@@ -444,7 +444,7 @@ test("execution progress displays only real tool and artifact events with automa
   await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
   await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
   const artifact={id,filename:"report.pdf",size:1234};
-  await page.route("**/dz/v2/personal/chat/stream",r=>{const body=r.request().postDataJSON();expect(body.automatic_tools).toBe(true);expect(body.allow_computer).toBeUndefined();expect(body.allow_media).toBeUndefined();return r.fulfill({contentType:"text/event-stream",body:[
+  await page.route("**/dz/v2/personal/chat/stream",r=>{const body=r.request().postDataJSON();expect(r.request().headers()["x-dz-client-surface"]).toBe("web");expect(body.automatic_tools).toBe(true);expect(body.allow_computer).toBeUndefined();expect(body.allow_media).toBeUndefined();return r.fulfill({contentType:"text/event-stream",body:[
     {type:"phase",message:"Executing request"},
     {type:"plan_status",sequence:1,items:[{id:"0",title:"Prepare the report",status:"in_progress"}]},
     {type:"tool_status",id:"call-1",name:"create_document_artifact",status:"dispatched"},
@@ -1855,4 +1855,33 @@ test("HTML artifact visual and interactive previews isolate scripts from the cha
   await preview.getByRole("button",{name:"Source",exact:true}).click();
   await expect(preview.locator("iframe")).toHaveCount(0);
   await expect(preview.locator("pre")).toContainText("document.querySelector");
+});
+
+test("execution progress presents actual external operation and provider outcome, not hashed aliases",async({page})=>{
+  const id="00000000-0000-4000-8000-000000000177";
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,agent_stream_enabled:true,automatic_tools_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Evidence fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id,title:"Provider evidence"}]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/conversations/"+id+"/messages",r=>r.fulfill({json:{messages:[]}}));
+  await page.route("**/dz/v2/personal/chat/stream",r=>r.fulfill({contentType:"text/event-stream",body:[
+    {type:"tool_status",id:"external",name:"prepare_mcp_action",status:"dispatched"},
+    {type:"tool_status",id:"external",name:"prepare_mcp_action",status:"returned",operation:"merge_pull_request",outcome:"provider_response",elapsed_ms:250},
+    {type:"tool_status",id:"next",name:"request_app_connection",status:"returned",outcome:"authorization_required"},
+    {type:"done",response:{dispatch:"dragonzpyder_first_party",conversation_id:id,status:"incomplete",message:"External response received; another authorization is needed."}}
+  ].map(e=>"data: "+JSON.stringify(e)+"\n\n").join("")}));
+  await page.goto("/app");
+  await page.getByRole("button",{name:"Provider evidence",exact:true}).click();
+  await page.locator("#message-input").fill("Check the provider operation");
+  await page.locator("#composer").evaluate(form=>form.requestSubmit());
+  const panel=page.getByRole("region",{name:"Execution progress"});
+  await expect(panel.getByText("merge pull request",{exact:true})).toBeVisible();
+  await expect(panel.getByText(/Provider response received · 0.3s/)).toBeVisible();
+  await expect(panel.getByText("Waiting for authorization",{exact:true})).toBeVisible();
+  await expect(panel.getByText("prepare_mcp_action",{exact:true})).not.toBeVisible();
+  await panel.getByText("Technical tool names",{exact:true}).click();
+  await expect(panel.getByText("prepare_mcp_action",{exact:true})).toBeVisible();
 });

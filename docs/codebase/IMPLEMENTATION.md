@@ -652,3 +652,6 @@ The native Web chat proxy stamps a presentation-only marker; authenticated ordin
 
 ## Web artifact preview and source evidence
 The existing owner-scoped file preview can render bounded HTML in a sandboxed iframe; the default is sanitized and non-executing, while explicit Run scripts enables inline script execution without parent privileges, forms, popups or an action bridge. CSP blocks external subresources/connections; this is not full network isolation and self-navigation remains possible. Download and source revisions use existing artifact IDs. The transcript lists only observed retrieval links and leaves ordinary links in prose. CI/live verification pending.
+
+## Explicit surface routing and public execution outcomes
+Web chat explicitly marks its surface; the gateway forwards recognized markers only on canonical chat paths. Android and unmarked callers do not get Web capabilities by sharing that gateway. Root tool lifecycle retains transport status while projecting a separate conservative outcome and validated operation name from server-owned MCP envelopes. Provider response does not verify external effect. The Web transcript and GenUI share labels; raw aliases are available behind disclosure. No raw tool arguments/results or account identifiers are projected.

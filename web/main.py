@@ -102,10 +102,13 @@ async def secure_headers(request: Request, call_next):
 async def proxy(request: Request, destination: str, rewrite_origin=False, upstream_path=None, *, proof_only=False):
     # Fixed trusted service origins; never proxy to a host provided by the browser.
     headers = {k: v for k, v in request.headers.items() if k.lower() not in HOP_HEADERS}
-    # Surface context selects presentation only, never account authority.
-    headers.pop("x-dz-client-surface", None)
-    if destination == API and upstream_path in ("/v2/personal/chat", "/v2/personal/chat/stream") and not proof_only:
-        headers["x-dz-client-surface"] = "web"
+    # Android also uses this proxy. Forward only explicit recognized
+    # presentation context on chat routes; never infer Web from the route.
+    # This marker is not authentication or a permission grant.
+    client_surface = headers.pop("x-dz-client-surface", None)
+    if (destination == API and upstream_path in ("/v2/personal/chat", "/v2/personal/chat/stream")
+            and not proof_only and client_surface in ("web", "android")):
+        headers["x-dz-client-surface"] = client_surface
     if proof_only:
         # The migration verifier receives only its own challenge. Never relay
         # Operly credentials, active identity sessions, or bearer headers.

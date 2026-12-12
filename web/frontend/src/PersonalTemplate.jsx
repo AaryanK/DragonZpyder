@@ -15,7 +15,7 @@ import {AppearanceEditor} from "./AppearanceSettings.jsx";
 import {LuminousShell,LuminousWelcome,LuminousContextPanel} from "./LuminousShell.jsx";
 import {extractGenerativeUI,GenerativeUI} from "./GenerativeUI.jsx";
 import {McpActionReview} from "./McpActionReview.jsx";
-import {validArtifact,subscribeTranscript,getTranscriptSnapshot,getInitialTranscriptSnapshot} from "./transcript-store.js";
+import {validArtifact,subscribeTranscript,getTranscriptSnapshot,getInitialTranscriptSnapshot,executionStepLabel,executionStepStatus} from "./transcript-store.js";
 import {requestJson} from "./runtime.jsx";
 
 
@@ -358,13 +358,14 @@ function ExecutionCard({store,compact=false,collapseCompleted=false,receipt}){
     <strong>{snapshot.finished?"Recorded execution":"Execution in progress"}</strong><p className="dz-execution-status" role="status">{snapshot.phase} · {Math.floor(elapsed/60)}m {String(elapsed%60).padStart(2,"0")}s elapsed</p>
     {snapshot.model&&<details className="dz-execution-evidence"><summary>Model routing details</summary><small>Reported routing tier: {snapshot.model}</small></details>}
     {!!snapshot.plan.length&&<div className="dz-execution-plan"><strong>Agent task plan (reported, not independently verified)</strong>{snapshot.plan.map((item,index)=><div className="dz-execution-row" key={index}><span>{item.title}</span><small>{{pending:"Pending",in_progress:"In progress",completed:"Reported complete"}[item.status]}</small></div>)}</div>}
-    {!!snapshot.steps.length&&<ol className="dz-execution-tools" aria-label="Recorded tool activity">{snapshot.steps.map(item=><li key={item.id}><span>{item.name}</span><small>{{dispatched:"Dispatched",returned:"Returned",failed:"Failed",unconfirmed:"Unconfirmed"}[item.status]}{Number.isFinite(item.elapsed_ms)?" · "+(item.elapsed_ms/1000).toFixed(1)+"s":""}</small></li>)}</ol>}
+    {!!snapshot.steps.length&&<ol className="dz-execution-tools" aria-label="Recorded tool activity">{snapshot.steps.map(item=><li key={item.id}><span>{executionStepLabel(item)}</span><small>{executionStepStatus(item)}{Number.isFinite(item.elapsed_ms)?" · "+(item.elapsed_ms/1000).toFixed(1)+"s":""}</small></li>)}</ol>}
+    {!!snapshot.steps.some(step=>step.operation||executionStepLabel(step)!==step.name)&&<details className="dz-execution-evidence"><summary>Technical tool names</summary><ul>{snapshot.steps.map(step=><li key={step.id}>{step.name}</li>)}</ul></details>}
     {snapshot.files.map(({info,verified})=>compact?<p key={info.id}><a href={"/dz/v2/personal/files/"+encodeURIComponent(info.id)} download={info.filename}>{info.filename}</a><small> · {verified?"Integrity verified":"Integrity unconfirmed"}</small></p>:<ArtifactCard key={info.id} info={info} verified={verified}/>)}
   </section>;
   // Routine completed activity is evidence, not generated answer content.
   // Retain live, incomplete, failed, planned and artifact-bearing execution
   // in the full presentation; never hide an uncertain outcome.
-  const routine=collapseCompleted&&snapshot.finished&&snapshot.phase==="Execution returned"&&!snapshot.files.length&&!snapshot.plan.length&&snapshot.steps.every(step=>step.status==="returned")&&!receiptFailureCount(receipt)&&receipt?.status!=="incomplete";
+  const routine=collapseCompleted&&snapshot.finished&&snapshot.phase==="Execution returned"&&!snapshot.files.length&&!snapshot.plan.length&&snapshot.steps.every(step=>step.status==="returned"&&(!step.outcome||["returned","provider_response"].includes(step.outcome)))&&!receiptFailureCount(receipt)&&receipt?.status!=="incomplete";
   if(routine){
     if(!snapshot.steps.length&&!receipt)return null;
     return <details className="dz-execution-evidence"><summary>Tool execution · View receipts</summary>{card}<ReceiptEvidence receipt={receipt} inline/></details>;

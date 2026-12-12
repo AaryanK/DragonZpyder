@@ -44,7 +44,13 @@ def test_native_proxy_is_not_a_general_internal_gateway(monkeypatch):
             assert ok.status_code == 200
             assert len(calls) == 1
             method, url, origin, cookie, surface = calls[0]
-            assert surface == "web"
+            assert surface == "android"
+            for claimed, expected in (("web", "web"), ("unsupported", None), (None, None)):
+                headers = {"origin":"https://www.dragonzpyder.xyz","x-dz-csrf":"csrf"}
+                if claimed is not None:
+                    headers["x-dz-client-surface"] = claimed
+                assert client.post("/dz/v2/personal/chat",headers=headers,json={"message":"hello"}).status_code == 200
+                assert calls[-1][-1] == expected
             assert method == "POST"
             assert url == "https://api.dragonzpyder.xyz/v2/personal/chat"
             assert origin == "https://api.dragonzpyder.xyz"

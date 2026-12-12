@@ -57,3 +57,5 @@ The scoped sandbox runner's optional shared PostgreSQL coordination lives in [co
 
 ### Web Surface tools
 The canonical chat path and capability hub bind `surface_web_describe` for Web text requests. See [Web renderer](web/frontend/src/GenerativeUI.jsx) and [frontend guide](web/frontend/src/README.md). No new runtime or permission.
+
+Web Surface discovery is selected by explicit client context, not the shared proxy path. Public execution status uses additive server outcome and operation labels; see the existing implementation and frontend guides.

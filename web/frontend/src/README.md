@@ -186,3 +186,6 @@ The same renderer accepts v7 text, scatter with exact accessible values, measure
 
 ## HTML previews and evidence presentation
 `NativeFileLibrary.jsx` reuses verified owner-scoped artifact bytes for bounded HTML visual, source and explicit interactive previews. No same-origin or parent action privileges; CSP limits resource loads, but the frame can navigate itself. `PersonalTemplate.jsx` normalizes known file links, shows recorded retrieval evidence only, explains empty tool receipts and places model routing details behind disclosure. Browser regressions and CI qualification pending.
+
+## Explicit surface and tool outcome presentation
+The Web request adapters explicitly mark Web chat; sharing a proxy does not imply Web. Transcript state stores the additive server-projected operation/outcome fields, and both execution cards and GenUI use the same labels. A provider response is not independent effect verification; waiting authorization and uncertainty remain distinct. CI/live qualification pending.

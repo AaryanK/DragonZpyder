@@ -580,7 +580,7 @@ async function streamNativeRequest(body,requestId,onEvent,session){
     if(!csrf)throw new ApiError("Sign in again.",{status:401});
     const response=await fetch("/dz/v2/personal/chat/stream",{
       method:"POST",credentials:"same-origin",redirect:"error",
-      headers:{"Content-Type":"application/json","Accept":"text/event-stream","X-DZ-CSRF":csrf},
+      headers:{"Content-Type":"application/json","Accept":"text/event-stream","X-DZ-CSRF":csrf,"X-DZ-Client-Surface":"web"},
       body:JSON.stringify(body)
     });
     if(!response.ok){

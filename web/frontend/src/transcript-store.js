@@ -1,6 +1,17 @@
 // Framework-independent native transcript and public execution evidence store.
 // Controller and React consume the same store; transport does not import presentation.
 export const validArtifact=f=>f&&typeof f.id==="string"&&/^[a-f0-9-]{36}$/i.test(f.id)&&typeof f.filename==="string";
+const publicOutcomes=new Set(["returned","failed","uncertain","approval_required","authorization_required","provider_response"]);
+export function executionStepLabel(step){
+  if(typeof step.operation==="string"&&/^[A-Za-z0-9_.:-]{1,80}$/.test(step.operation))return step.operation.replace(/[_]+/g," ");
+  if(typeof step.name!=="string")return "Tool operation";
+  if(step.name==="invoke_tool"||step.name.startsWith("mcp_read_"))return "External read";
+  if(step.name==="prepare_mcp_action")return "External action";
+  return step.name;
+}
+export function executionStepStatus(step){
+  return ({provider_response:"Provider response received",authorization_required:"Waiting for authorization",approval_required:"Waiting for approval",uncertain:"Outcome uncertain",failed:"Failed",returned:"Returned"})[step.outcome]||({dispatched:"Executing",returned:"Returned",failed:"Failed",unconfirmed:"Outcome uncertain"})[step.status]||"Unknown";
+}
 
 export function createExecutionProgress(prompt){
   const listeners=new Set(),files=new Map(),steps=new Map();
@@ -14,7 +25,10 @@ export function createExecutionProgress(prompt){
       if(Number.isInteger(event.sequence)){if(event.sequence<=sequence)return;sequence=event.sequence;}
       if(event.type==="phase"&&typeof event.message==="string")publish({phase:event.message.slice(0,180)});
       else if(event.type==="plan_status"&&Array.isArray(event.items))publish({plan:event.items.filter(x=>x&&typeof x.title==="string"&&["pending","in_progress","completed"].includes(x.status)).slice(0,40)});
-      else if(event.type==="tool_status"&&typeof event.id==="string"&&typeof event.name==="string"&&["dispatched","returned","failed"].includes(event.status)&&(steps.has(event.id)||steps.size<200)){steps.set(event.id,event);publish({});}
+      else if(event.type==="tool_status"&&typeof event.id==="string"&&typeof event.name==="string"&&["dispatched","returned","failed"].includes(event.status)&&(steps.has(event.id)||steps.size<200)){const {id,name,status,operation,outcome,elapsed_ms}=event;steps.set(id,{id,name,status,
+        ...(typeof operation==="string"&&/^[A-Za-z0-9_.:-]{1,80}$/.test(operation)?{operation}:{}),
+        ...(publicOutcomes.has(outcome)?{outcome}:{}),
+        ...(Number.isFinite(elapsed_ms)&&elapsed_ms>=0?{elapsed_ms}:{})});publish({});}
       else if(event.type==="artifact_status"&&event.status==="integrity_verified"){file(event.artifact,true);publish({});}
       else if(event.type==="artifact_status"&&event.status==="readback_unconfirmed")publish({phase:"File readback not confirmed"});
     },

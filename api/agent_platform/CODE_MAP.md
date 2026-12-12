@@ -214,3 +214,5 @@ The capability hub also assembles all trusted root tool families and rejects col
 `execution_contract.py` owns single-dispatch bounded graph execution, cancellation/authority polling and exact-turn checkpoint readback; callers retain their specific admission and resource cleanup.
 
 Web Surface schema discovery uses the existing harness and capability hub; `surface_web_describe` is a read-only guide for Web text chat only. Native product/account tools are unchanged.
+
+First-party chat accepts explicit Web or Android presentation context on ordinary authenticated chat, without changing authority. Public tool lifecycle projects conservative outcomes and bounded operation names from trusted MCP wrappers; transport status is retained for older consumers.

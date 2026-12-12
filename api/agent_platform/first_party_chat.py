@@ -1452,6 +1452,51 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
             _failure_capture.reset(capture_token)
 
 
+def _public_tool_result(name, message):
+    """Project current tool outcome, not raw input/output or independent proof.
+
+    Only server-owned MCP envelopes can supply a public operation name.
+    The original transport status remains backward compatible with clients
+    that do not yet understand the additive outcome field.
+    """
+    import re
+    from .tool_outcomes import tool_outcome
+    normalized = message.model_copy(update={"name":name}) if getattr(message,"name",None) != name else message
+    classification = tool_outcome(normalized)
+    status = "failed" if classification == "failed" else "returned"
+    outcome = {"unknown":"uncertain","approval_required":"approval_required"}.get(classification,classification)
+    result = {"status":status, "outcome":outcome}
+    if name not in ("invoke_tool","prepare_mcp_action","request_app_connection","get_mcp_action_status") and not name.startswith("mcp_read_"):
+        return result
+    payload = getattr(message,"content",None)
+    if isinstance(payload,str) and len(payload)<=100000:
+        try:
+            payload=json.loads(payload)
+        except ValueError:
+            return result
+    if not isinstance(payload,dict):
+        return result
+    if payload.get("state")=="connection_authorization_required" and payload.get("status")=="connection_required":
+        result["outcome"]="authorization_required"
+        return result
+    if classification=="failed":
+        return result
+    receipt=payload.get("receipt")
+    if name in ("prepare_mcp_action","get_mcp_action_status"):
+        operation=payload.get("tool_name")
+        if payload.get("state")=="completed" and payload.get("provider_response_observed") is True:
+            result["outcome"]="provider_response"
+    else:
+        operation=receipt.get("capability_id") if isinstance(receipt,dict) else None
+        if (isinstance(receipt,dict) and receipt.get("status")=="completed"
+                and all(isinstance(receipt.get(key),str) and re.fullmatch(r"[a-f0-9]{64}",receipt[key])
+                        for key in ("arguments_sha256","result_sha256"))):
+            result["outcome"]="provider_response"
+    if isinstance(operation,str) and re.fullmatch(r"[A-Za-z0-9_.:-]{1,80}",operation):
+        result["operation"]=operation
+    return result
+
+
 async def _stream_agent(agent, inputs, config, emit):
     # Public root text and bounded current-turn tool lifecycle metadata only.
     # Never stream arguments, tool results, reasoning or subordinate state.
@@ -1491,10 +1536,10 @@ async def _stream_agent(agent, inputs, config, emit):
                         if cid in calls and cid not in settled:
                             settled.add(cid)
                             name, started = calls[cid]
-                            status = "failed" if getattr(msg, "status", None) == "error" else "returned"
-                            if name == "write_todos" and status == "returned":
+                            public = _public_tool_result(name, msg)
+                            if name == "write_todos" and public["outcome"] == "returned":
                                 plan_written = True
-                            emit({"type": "tool_status", "id": cid, "name": name, "status": status,
+                            emit({"type": "tool_status", "id": cid, "name": name, **public,
                                   "elapsed_ms": max(0, round((monotonic()-started)*1000))})
                 # Deep Agents' explicit task list is a plan, not a proof of
                 # completion. Ignore inherited lists until this turn writes one.
@@ -1938,7 +1983,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 **({"memory_tools":memory_tools} if memory_tools else {}),
                 **({"product_tools":product_tools} if product_tools else {}),
                 # Presentation context is not an authorization or capability grant.
-                **({"client_surface":"web"} if authority is None and request.headers.get("x-dz-client-surface") == "web" else {}),
+                **({"client_surface":request.headers.get("x-dz-client-surface")} if authority is None and request.headers.get("x-dz-client-surface") in ("web","android") else {}),
                 delegated_tools=tools if tools else None,
                 **({"interaction_modality":"voice"} if payload.interaction_modality == "voice" else {}),
                 **({"artifact_tools":artifact_tools} if artifact_tools else {}),

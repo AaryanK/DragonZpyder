@@ -1,5 +1,20 @@
 # Codebase change records
 
+## 2026-12-12 — Explicit surface routing and provider execution outcomes
+
+- `web/main.py`: Preserve explicit recognized presentation marker on chat routes; Android shares gateway and must not be inferred Web.
+- `web/frontend/src/runtime.jsx`: Mark Web JSON chat requests.
+- `web/frontend/src/workspace-controller.js`: Mark Web streaming chat requests.
+- `web/tests/test_native_first_party_proxy.py`: Regression for Web, Android, unsupported and absent presentation markers.
+- `api/agent_platform/first_party_chat.py`: Bind only explicit presentation context. Project structured current tool outcomes and validated operation names from server-owned MCP envelopes; preserve existing transport status and never expose account IDs, raw inputs/results or independent verification claims.
+- `api/tests/test_first_party_agent_stream.py`: Test real outcome projection for provider response, authorization wait, uncertainty, failed Computer and non-broker payload.
+- `web/frontend/src/transcript-store.js`: Validate additive operation/outcome fields and provide shared presentation labels; no new execution state.
+- `web/frontend/src/PersonalTemplate.jsx`: Display provider operation and outcome, keep technical aliases behind disclosure.
+- `web/frontend/src/GenerativeUI.jsx`: Use same labels in execution-record widgets.
+- `web/frontend/tests/native-routing.spec.js`: Regression for Web marker and provider-response/authorization state UI.
+
+CI/live verification pending. No changes to authorization, dispatch, Computer capacity, or durable resume; no native Android implementation claim.
+
 ## 2026-12-12 — Web artifact visual preview and evidence UX
 
 - `web/frontend/src/NativeFileLibrary.jsx`: Reuse authenticated artifact bytes for sanitized HTML visual preview, source and explicit opaque-origin inline-script execution. Retain 64 KiB source revision bound; HTML preview is limited to 1 MiB. No same-origin access, forms, popups, top-navigation or parent action bridge. CSP blocks external subresources and connections; self-navigation remains possible, not equivalent to network-isolated Computer.
