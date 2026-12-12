@@ -1002,19 +1002,17 @@ def test_persistent_computer_releases_physical_lease_between_calls():
         events=[]
         class Transport:
             personal_files=True
-            async def create(self, *, scope, **kwargs):
-                events.append(("allocate", scope.client_session_id))
-                return {"id":"sandbox-"+scope.client_session_id}
-            async def execute_authorized(self, *, sandbox_id, scope, tool_id, args):
-                events.append(("execute", scope.client_session_id))
+            backend="namespace:"+"a"*32
+            async def run_personal_process(self, *, scope, tool_id, args):
+                events.append(("process",scope.client_session_id))
                 return {"ok":True,"stdout":"done"}
-            async def destroy_authorized(self, sandbox_id, *, scope):
-                events.append(("destroy",scope.client_session_id))
-                return {"destroyed":True}
+            async def create(self, **kwargs): raise AssertionError("extra allocation request")
+            async def destroy_authorized(self, *args, **kwargs): raise AssertionError("extra cleanup request")
         class Admission:
-            async def reserve(self): pass
-            async def allocated(self, sandbox_id): pass
-            async def finish(self, **kwargs): assert kwargs["confirmed"]
+            async def reserve(self): events.append(("reserve",None))
+            async def finish(self, **kwargs):
+                assert kwargs["confirmed"]
+                events.append(("release",None))
         async def authorize(): pass
         def factory(scope,operation_id):
             assert scope.principal_id=="test-owner"
@@ -1023,9 +1021,9 @@ def test_persistent_computer_releases_physical_lease_between_calls():
         run=ComputerRun(Transport(),ComputerRunGrant(ComputerScope("personal","test-owner","test-request"),max_calls=2),authorize=authorize,operation_admission_factory=factory)
         assert run.persistent_files_enabled
         assert (await run.execute("python.exec",{}))["ok"]
-        assert [e[0] for e in events]==["allocate","execute","destroy"]
+        assert [e[0] for e in events]==["reserve","process","release"]
         assert (await run.execute("python.exec",{}))["ok"]
-        assert [e[0] for e in events]==["allocate","execute","destroy"]*2
-        assert events[0][1]!=events[3][1]
+        assert [e[0] for e in events]==["reserve","process","release"]*2
+        assert events[1][1]!=events[4][1]
         assert await run.close()
     asyncio.run(scenario())
