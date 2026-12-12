@@ -939,3 +939,7 @@ Expand historic and recent HTTP analytics to selected public services in both Dr
 | [`api/auth/dependencies.py`](../../api/auth/dependencies.py) | Canonical cookie, Origin and CSRF resolution | CI pending |
 | [`api/auth/principal.py`](../../api/auth/principal.py) | Immutable authenticated subject | CI pending |
 | [`api/tests/test_identity_request_dependencies.py`](../../api/tests/test_identity_request_dependencies.py) | Browser principal regression tests | CI pending |
+
+### Configuration-only MCP onboarding
+- [`api/tests/test_dynamic_mcp_onboarding.py`](../../api/tests/test_dynamic_mcp_onboarding.py) — offline provider configuration, metadata-grant and discovery regression tests.
+- [`docs/codebase/MCP_CONFIGURATION_ONBOARDING.md`](../../docs/codebase/MCP_CONFIGURATION_ONBOARDING.md) — configuration and rollout contract, limitations and qualification requirements.
