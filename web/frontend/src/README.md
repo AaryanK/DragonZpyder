@@ -195,3 +195,5 @@ The Web font catalog accepts bounded account preference IDs and supplies the sam
 
 ## Web exploration widgets
 Version 7 adds nested tabs, same-unit multi-series charts and local sortable/filterable data grids. All validate exact keys and consume the existing rendering budget. Keyboard tab navigation is supported; inactive panels unmount. Authored HTML frames request credentialless behavior where supported and deny camera, microphone, location and other delegated browser features; self-navigation remains possible and no tool or account authority is granted.
+
+The Web schema guide is maintained in `api/agent_platform/surfaces/web.py`, registered through the server-owned Surface registry. The generic harness consumes only the selected surface's tools and guidance; transport adapters must explicitly identify the client.

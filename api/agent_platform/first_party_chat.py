@@ -28,6 +28,7 @@ from identity.http_bridge import _identity_db, _issuer, _enabled as _identity_en
 from identity.sessions import resolve_browser_session
 from auth.dependencies import resolve_browser_principal
 from .execution_contract import graph_superstep_limit
+from .surfaces import SURFACES
 from .gateway_protocol import MAX_AGENT_RESPONSE_TEXT
 from .product_appearance import AppearanceInput, get_appearance, update_appearance, appearance_tools
 from .user_context import UserContext, user_context_tools, ConversationTitleInput, rename_conversation
@@ -2093,7 +2094,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 **({"memory_tools":memory_tools} if memory_tools else {}),
                 **({"product_tools":product_tools} if product_tools else {}),
                 # Presentation context is not an authorization or capability grant.
-                **({"client_surface":request.headers.get("x-dz-client-surface")} if authority is None and request.headers.get("x-dz-client-surface") in ("web","android") else {}),
+                **({"client_surface":request.headers.get("x-dz-client-surface")} if authority is None and SURFACES.recognizes("dragonzpyder", request.headers.get("x-dz-client-surface")) else {}),
                 delegated_tools=tools if tools else None,
                 **({"interaction_modality":"voice"} if payload.interaction_modality == "voice" else {}),
                 **({"artifact_tools":artifact_tools} if artifact_tools else {}),
