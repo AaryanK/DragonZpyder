@@ -705,7 +705,41 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
             return denied(401, "Admin service authentication required")
         if request.method != "GET":
             return denied(405, "Method not allowed")
-        return JSONResponse(admin_runtime_config(request), headers={"cache-control": "no-store"})
+        report = admin_runtime_config(request)
+        try:
+            from agent_platform.mcp_connections import reviewed_providers
+            report["mcp_provider_registry"] = {"state": "available", "providers": [
+                {"provider_id": p.provider_id, "description": p.description,
+                 "registration": p.registration, "sdk_mode": p.sdk_mode,
+                 "configured_reads": len(p.readonly_tools)}
+                for p in sorted(reviewed_providers().values(), key=lambda item: item.provider_id)
+            ]}
+        except Exception:
+            report["mcp_provider_registry"] = {"state": "unavailable", "providers": []}
+        return JSONResponse(report, headers={"cache-control": "no-store"})
+
+    if path == "/internal/admin/mcp-provider/validate":
+        if not admin_authorized(request):
+            return denied(401, "Admin service authentication required")
+        if request.method != "POST":
+            return denied(405, "POST required")
+        from agent_platform.mcp_connections import dynamic_provider_config, reviewed_providers, ConnectionDenied
+        try:
+            raw = bytearray()
+            async for chunk in request.stream():
+                raw.extend(chunk)
+                if len(raw) > 8192:
+                    return denied(413, "Provider configuration too large")
+            variable, config = dynamic_provider_config(json.loads(raw))
+            if config["provider_id"] in reviewed_providers():
+                return denied(409, "Provider ID already registered; existing providers are not overwritten")
+            secret_name = config.get("client_secret_env")
+            if secret_name and not os.getenv(secret_name):
+                return denied(409, "Configure the dedicated provider client-secret variable on the API first")
+        except (ValueError, TypeError, KeyError, ConnectionDenied):
+            return denied(400, "Invalid MCP provider configuration")
+        return JSONResponse({"variable": variable, "config": config},
+                            headers={"cache-control": "no-store"})
 
     if path == "/internal/admin/evidence":
         if not admin_authorized(request):
