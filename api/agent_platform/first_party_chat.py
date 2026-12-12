@@ -1937,6 +1937,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 selected_model, runtime._checkpointer, telemetry=run_telemetry,
                 **({"memory_tools":memory_tools} if memory_tools else {}),
                 **({"product_tools":product_tools} if product_tools else {}),
+                # Presentation context is not an authorization or capability grant.
+                **({"client_surface":"web"} if authority is None and request.headers.get("x-dz-client-surface") == "web" else {}),
                 delegated_tools=tools if tools else None,
                 **({"interaction_modality":"voice"} if payload.interaction_modality == "voice" else {}),
                 **({"artifact_tools":artifact_tools} if artifact_tools else {}),

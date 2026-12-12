@@ -326,7 +326,7 @@ def bounded_inference_recovery(telemetry=None):
     return retry_provider_failure
 
 
-def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthetic_tools=None, delegated_tools=None, computer_run=None, computer_artifacts=None, artifact_tools=None, media_run=None, workflow_tools=None, memory_tools=None, product_tools=None, product_surface="dragonzpyder", interaction_modality="text", telemetry=None):
+def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthetic_tools=None, delegated_tools=None, computer_run=None, computer_artifacts=None, artifact_tools=None, media_run=None, workflow_tools=None, memory_tools=None, product_tools=None, product_surface="dragonzpyder", interaction_modality="text", telemetry=None, client_surface=None):
     """Compose real LangChain primitives without making a provider request."""
     virtual_state = StateBackend()
     # Explicit staging/test injection only. Never enable synthetic business tools
@@ -345,6 +345,8 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
     if product_surface not in ("dragonzpyder", "operly"):
         raise ValueError("Unknown agent product surface")
     prompt = SUPERVISOR_PROMPT + current_research_context()
+    if client_surface not in (None, "web", "android") or (client_surface is not None and product_surface != "dragonzpyder"):
+        raise ValueError("Unknown or incompatible client surface")
     if interaction_modality not in ("text", "voice"):
         raise ValueError("Unknown interaction modality")
     if interaction_modality == "voice":
@@ -683,14 +685,16 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             ),
         ]
     capability_middleware=[]
-    if product_surface == "dragonzpyder" and interaction_modality == "text":
-        prompt += (
+    surface_tools=[]
+    if client_surface == "web" and interaction_modality == "text":
+        from langchain_core.tools import tool
+        web_ui_guide = (
             "\nOPTIONAL GENERATIVE UI: choose the smallest helpful component by semantic intent, "
             "not a keyword or fixed tool routing rule. Ordinary prose, Markdown tables, lists "
             "and code are the default; do not add a widget just for decoration. Keep the answer "
             "useful in plain text. Choose from this version-2 catalog; version 1 metrics/bar/checklist "
-            "remain compatible. At most three complete top-level dz-ui fenced JSON objects per answer; "
-            "one widget usually suffices. All objects have version:2, type and title, plus exactly "
+            "remain compatible. Use helpful top-level dz-ui objects within the weighted 64-unit renderer budget and per-block byte bounds. "
+            "All objects have version:2, type and title, plus exactly "
             "the fields listed below. Text labels <=120 characters, titles <=120, numbers finite "
             "with absolute value <=1e12. Use known or clearly labeled hypothetical values, never "
             "invent evidence. Prefer a table for exact mixed-unit comparisons. Do not use a chart "
@@ -788,6 +792,11 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             "during streaming; the final authoritative response may replace or remove them. "
             "All interactive, source-backed and action components wait for the final response. "
             "Do not emit speculative values as factual or rely on provisional previews.\n"
+            "Version 7 adds text (body: string up to 1600), scatter (xLabel, yLabel, points=[{x,y,label}], 2–100 finite numeric points with label <=120), "
+            "and progress (value, maximum: finite numbers, 0<=value<=maximum, maximum>0, unit: string <=32). Never invent execution progress. "
+            "Version-7 layout allows 1–2 columns, 1–8 children and nested layouts to depth three. "
+            "All v7 objects include version:7, type and title; only exact documented keys are accepted. "
+            "The response rendering budget is 64 units: one per widget plus one per eight data items, recursively for layouts. "
             "Example: {\"version\":2,\"type\":\"metrics\",\"title\":\"Summary\",\"items\":"
             "[{\"label\":\"Total\",\"value\":\"12 files\"}]}. Put JSON on its own line between "
             "three backticks followed by dz-ui and three closing backticks on their own line. "
@@ -798,6 +807,17 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             "visual as independent verification. Avoid widgets for code-only, writing, translations "
             "and brief factual answers unless the user specifically wants an appropriate visualization."
         )
+        @tool
+        async def surface_web_describe() -> dict:
+            """Discover Web GenUI schemas and constraints for the current request.
+            A schema guide is not a rendering or execution receipt.
+            """
+            return {"surface": "web", "schema_version": 7, "guidance": web_ui_guide}
+
+        surface_tools.append(surface_web_describe)
+        prompt += ("\nOPTIONAL GENERATIVE UI — surface.web: use semantic intent to choose useful presentation. "
+                   "Discover exact schemas with surface_web_describe before generating rich UI. "
+                   "Emit supported dz-ui blocks in the written response. Keep prose useful and never claim a client rendered anything without evidence.")
     if first_party_selection:
         # Keep the common foreground tools (including public web search and
         # virtual workspace) direct. Let the model choose optional families.
@@ -811,6 +831,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             "external_apps":delegated_tools,
             "memory":memory_tools,
             "account":product_tools,
+            "surface":surface_tools,
         }, telemetry=telemetry)
         workflow_docs_tools.append(selector)
         capability_middleware.append(exposure)
@@ -833,6 +854,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         "workflow_docs": workflow_docs_tools,
         "memory": memory_tools,
         "account": product_tools,
+        "surface": surface_tools,
         "verification": [check_quadratic_gradient_step, check_trilinear_interpolation],
     })
     return create_deep_agent(

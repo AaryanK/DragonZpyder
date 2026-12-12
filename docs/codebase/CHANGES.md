@@ -1,5 +1,19 @@
 # Codebase change records
 
+## 2026-12-12 — Web Surface and composable GenUI v7
+
+- `api/agent_platform/harness.py`: Scope Web UI schema discovery to Web text chat; preserve the canonical harness.
+- `api/agent_platform/capability_hub.py`: Register the Surface family in existing capability selection.
+- `api/agent_platform/first_party_chat.py`: Bind presentation-only Web context on authenticated ordinary chat; no delegated authority changes.
+- `web/main.py`: Stamp Web context on canonical chat proxy paths; strip caller-supplied marker.
+- `web/frontend/src/GenerativeUI.jsx`: Add v7 text, scatter, measured progress, nested layouts and weighted render budget; retain validated legacy formats.
+- `web/frontend/src/WidgetState.jsx`: Extend bounded widget-state paths within existing session memory.
+- `api/tests/test_native_harness_extensions.py`: Test schema discovery and absence on other surfaces.
+- `web/tests/test_native_first_party_proxy.py`: Test proxy surface marker replacement.
+- `web/frontend/tests/native-routing.spec.js`: Test nested rendering, fourth streamed widget and malformed/budget fallbacks.
+
+CI and live qualification pending. No production deployment, new permission, durable continuation or custom application runtime. Local checkout/index generation unavailable in connector environment.
+
 ## 2026-12-12 — Google Workspace onboarding preparation
 
 - `api/agent_platform/MCP_HOST_ARCHITECTURE.md`: record official remote MCP endpoints, multi-user agent OAuth setup, provider-specific endpoint policy qualification, offline access, scope/resource discovery and provider-driven form elicitation prerequisites. No live connector enabled.

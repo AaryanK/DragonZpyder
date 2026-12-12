@@ -181,3 +181,5 @@ Native browser voice uses the canonical session contract exclusively; ordinary t
 
 `transcript-store.js` owns native transcript and execution evidence independent of React. Native Approvals and trusted inline receipt review reuse the exact-action reviewer with explicit load and digest-backed decisions. Context Execution displays existing selected-transcript evidence; no speculative state. CI/live acceptance pending.
 
+## Web Surface and GenUI v7
+The same renderer accepts v7 text, scatter with exact accessible values, measured progress and layouts nested to depth three. The response budget charges one unit per widget plus one per eight data items, recursively for layouts, capped at 64. Existing byte limits and fallback behavior remain. Widget session memory accepts bounded nested paths. The Web chat harness discovers schemas with `surface_web_describe`. No custom JS runtime or Android renderer claim.

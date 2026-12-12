@@ -646,3 +646,6 @@ Backend architecture retirement and frontend capability stack are integrated on 
 ### MCP fixed execution substrate
 
 API-owned reviewed grants and OAuth operations may dispatch via the existing private, nonce-signed namespace execution host (`ScopedComputerTransport.mcp_operation`). The host invokes only `mcp_network_boundary --runner` under separate uid 10002, which uses the same per-operation isolated relay and SDK as the local transport. No Computer lease, user shell, or model authority crosses this route. The explicit host/API flags default off; production preflight and account lifecycle qualification are required.
+
+## Web Surface discovery and composition
+The native Web chat proxy stamps a presentation-only marker; authenticated ordinary chat binds `surface_web_describe` in the existing capability hub. The tool gives Web renderer schemas on demand, not a rendering receipt. Native, MCP and Computer authority is unchanged. Direct, delegated and Android calls do not inherit the Web tool. GenUI v7 adds text, XY scatter, measured progress and depth-bounded layouts; a weighted 64-unit response budget replaces three-block admission. CI/live qualification pending.

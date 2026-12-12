@@ -1329,13 +1329,13 @@ test("Streaming GenUI previews only complete presentation blocks and reconciles 
   await emit({type:"delta",text:"Context sentence. ".repeat(1100)+"\n\n"+preview.slice(0,-3)});
   await expect(metric).toHaveCount(0);
   await expect(page.getByText("Preparing visual preview…",{exact:true})).toBeVisible();
-  const excess=fence({version:2,type:"metrics",title:"Fourth preview must stay literal",items:[{label:"Count",value:"8"}]});
+  const excess=fence({version:2,type:"metrics",title:"Fourth preview is supported",items:[{label:"Count",value:"8"}]});
   await emit({type:"delta",text:preview.slice(-3)+"\n\n"+action+"\n\n"+receipt+"\n\n"+excess});
   await expect(metric.getByText("7",{exact:true})).toBeVisible();
   await expect(page.getByText(/Provisional visual preview/)).toBeVisible();
   await expect(page.getByRole("region",{name:"Deferred approval",exact:true})).toHaveCount(0);
   await expect(page.getByRole("region",{name:"Recorded execution",exact:true})).toHaveCount(0);
-  await expect(page.getByRole("region",{name:"Fourth preview must stay literal",exact:true})).toHaveCount(0);
+  await expect(page.getByRole("region",{name:"Fourth preview is supported",exact:true}).getByText("8",{exact:true})).toBeVisible();
   await expect(page.getByText("Interactive or recorded panel will appear with the final response.",{exact:true})).toHaveCount(2);
   expect(approvalReads).toBe(0);
   await emit({type:"reset"});
@@ -1790,4 +1790,36 @@ test("four independent conversations are not rejected by a browser concurrency c
     releases[chats[3].id]();
     await expect(page.getByText("Answer "+chats[3].id,{exact:true})).toBeVisible();
   }finally{for(const release of Object.values(releases))release();}
+});
+
+test("Web GenUI v7 composes nested plots and measured progress within a render budget",async({page})=>{
+  const id="00000000-0000-4000-8000-000000000171";
+  const fence=d=>["```dz-ui",JSON.stringify(d),"```"].join("\n");
+  const text=(title,body)=>({version:7,type:"text",title,body});
+  const layout=(title,children)=>({version:7,type:"layout",title,columns:1,children});
+  const scatter={version:7,type:"scatter",title:"Measured coordinates",xLabel:"Distance",yLabel:"Height",points:[{x:-2,y:3,label:"A"},{x:5,y:8,label:"B"}]};
+  const progress={version:7,type:"progress",title:"Measured quota",value:4,maximum:10,unit:"files"};
+  const invalid={...scatter,title:"Invalid plot",points:[{x:"no",y:3,label:"A"},{x:5,y:8,label:"B"}]};
+  const deep=layout("Too deep",[layout("B",[layout("C",[layout("D",[text("E","hidden")])])])]);
+  const message=[fence(layout("Research workspace",[text("Context","Measured values"),layout("Plots",[scatter,progress])])),fence(invalid),fence(deep),...Array.from({length:70},(_,i)=>fence(text("Budget "+i,"Value")))].join("\n\n");
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"GenUI fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id,title:"GenUI composition"}]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/conversations/"+id+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:message}]}}));
+  await page.goto("/app");
+  await page.locator("#sidebar").getByRole("button",{name:"GenUI composition",exact:true}).click();
+  const workspace=page.getByRole("region",{name:"Research workspace",exact:true});
+  await expect(workspace.getByText("Measured values",{exact:true})).toBeVisible();
+  const plot=workspace.getByRole("region",{name:"Measured coordinates",exact:true});
+  await expect(plot.getByRole("img")).toBeVisible();
+  await plot.getByText("View data values").click();
+  await expect(plot.getByRole("cell",{name:"-2",exact:true})).toBeVisible();
+  await expect(workspace.getByRole("progressbar",{name:"Measured quota"})).toHaveAttribute("value","4");
+  await expect(page.getByRole("region",{name:"Invalid plot",exact:true})).toHaveCount(0);
+  await expect(page.getByRole("region",{name:"Too deep",exact:true})).toHaveCount(0);
+  await expect(page.getByRole("region",{name:"Budget 3",exact:true})).toBeVisible();
+  await expect(page.getByRole("region",{name:"Budget 69",exact:true})).toHaveCount(0);
 });

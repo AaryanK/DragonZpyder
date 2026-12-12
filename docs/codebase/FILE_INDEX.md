@@ -939,3 +939,6 @@ Expand historic and recent HTTP analytics to selected public services in both Dr
 | [`api/auth/dependencies.py`](../../api/auth/dependencies.py) | Canonical cookie, Origin and CSRF resolution | CI pending |
 | [`api/auth/principal.py`](../../api/auth/principal.py) | Immutable authenticated subject | CI pending |
 | [`api/tests/test_identity_request_dependencies.py`](../../api/tests/test_identity_request_dependencies.py) | Browser principal regression tests | CI pending |
+
+### Web Surface / GenUI v7 responsibility update
+Existing paths (no tracked-file additions): `api/agent_platform/harness.py`, `api/agent_platform/capability_hub.py`, `api/agent_platform/first_party_chat.py`, `web/main.py`, `web/frontend/src/GenerativeUI.jsx`, `web/frontend/src/WidgetState.jsx` implement scoped schema discovery and bounded composition. Existing harness, proxy and Playwright regressions cover scope/rendering; CI pending.

@@ -212,3 +212,5 @@ Shared typed inference failure classification and public execution receipt proje
 The capability hub also assembles all trusted root tool families and rejects collisions before graph creation. Provider execution grants remain separate.
 
 `execution_contract.py` owns single-dispatch bounded graph execution, cancellation/authority polling and exact-turn checkpoint readback; callers retain their specific admission and resource cleanup.
+
+Web Surface schema discovery uses the existing harness and capability hub; `surface_web_describe` is a read-only guide for Web text chat only. Native product/account tools are unchanged.

@@ -934,8 +934,12 @@ def test_rich_ui_component_selection_guidance_only_native_text(monkeypatch):
     monkeypatch.setenv("DRAGONZPYDER_AGENT_QUICKJS_ENABLED", "0")
     monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", "staging")
     model = FakeMessagesListChatModel(responses=[AIMessage(content="unused")])
-    native = harness.build_frontier_agent(model, MemorySaver())
-    prompt = native["system_prompt"]
+    import asyncio
+    native = harness.build_frontier_agent(model, MemorySaver(), client_surface="web")
+    surface = next(t for t in native["tools"] if t.name == "surface_web_describe")
+    guide = asyncio.run(surface.ainvoke({}))
+    assert guide["surface"] == "web" and guide["schema_version"] == 7
+    prompt = guide["guidance"]
     assert "choose the smallest helpful component by semantic intent" in prompt
     assert "do not add a widget just for decoration" in prompt
     for kind in ("metrics", "bar", "line", "donut", "table", "timeline", "cards",
@@ -961,7 +965,14 @@ def test_rich_ui_component_selection_guidance_only_native_text(monkeypatch):
     operly = harness.build_frontier_agent(model, MemorySaver(), product_surface="operly")
     assert "OPTIONAL GENERATIVE UI" not in voice["system_prompt"]
     assert "OPTIONAL GENERATIVE UI" not in operly["system_prompt"]
-    assert {t.name for t in native["tools"]} == {t.name for t in voice["tools"]}
+    assert "surface_web_describe" not in {t.name for t in voice["tools"]}
+    direct = harness.build_frontier_agent(model, MemorySaver())
+    android = harness.build_frontier_agent(model, MemorySaver(), client_surface="android")
+    for result in (direct, android, operly):
+        assert "surface_web_describe" not in {t.name for t in result["tools"]}
+        assert "OPTIONAL GENERATIVE UI" not in result["system_prompt"]
+    assert "Version 7 adds text" in prompt
+    assert {t.name for t in native["tools"]} - {"surface_web_describe"} == {t.name for t in voice["tools"]}
 
 
 def test_production_computer_grant_accepts_hundreds_of_tool_calls():
