@@ -3,7 +3,7 @@ import {marked} from "marked";
 import {LiveRecords,validLiveSource} from "./LiveRecords.jsx";
 import {useRememberedWidget,RememberWidget} from "./WidgetState.jsx";
 import {McpActionReview} from "./McpActionReview.jsx";
-import {ReadOnlyArtifactPreview,supportsArtifactPreview} from "./NativeFileLibrary.jsx";
+import {ReadOnlyArtifactPreview,ArtifactPreviewWorkspace,supportsArtifactPreview} from "./NativeFileLibrary.jsx";
 import {executionStepLabel,executionStepStatus} from "./transcript-store.js";
 
 // Only complete top-level, explicitly labeled code fences are candidates.
@@ -279,10 +279,10 @@ function ExecutionRecords({store,receipt}){
   </div>;
 }
 function ArtifactPreviewWidget({data,artifacts}){
-  const [open,setOpen]=React.useState(false);
+  const [open,setOpen]=React.useState(false),[expanded,setExpanded]=React.useState(false);
   const file=Array.isArray(artifacts)?artifacts.find(f=>f&&f.id===data.artifact_id):null;
   if(!file||!supportsArtifactPreview(file))return <p>Preview is not associated with a supported artifact from this response.</p>;
-  return <div><p>{file.filename}</p><button type="button" aria-expanded={open} onClick={()=>setOpen(v=>!v)}>{open?"Close artifact preview":"Open artifact preview"}</button>{open&&<ReadOnlyArtifactPreview file={file}/>}</div>;
+  return <div><p>{file.filename}</p><button type="button" aria-expanded={open} onClick={()=>setOpen(v=>!v)}>{open?"Close artifact preview":"Open artifact preview"}</button>{open&&<><button type="button" onClick={()=>setExpanded(true)}>Expand preview</button>{!expanded&&<ReadOnlyArtifactPreview file={file}/>}</>}{expanded&&<ArtifactPreviewWorkspace file={file} onClose={()=>setExpanded(false)}/>}</div>;
 }
 const renderers={artifact_preview:(d,onStage,origin,onNavigate,path,evidence)=><ArtifactPreviewWidget data={d} artifacts={evidence?.artifacts}/>,text:d=><p>{d.body}</p>,scatter:d=><Scatter data={d}/>,progress:d=><DataProgress data={d}/>,metrics:d=><Metrics items={d.items}/>,bar:d=><Bars items={d.items}/>,checklist:(d,onStage,origin,onNavigate,path)=><Checklist data={d} origin={origin} path={path}/>,table:d=><DataTable columns={d.columns} rows={d.rows}/>,line:d=><Line items={d.items}/>,donut:d=><Donut items={d.items}/>,timeline:d=><Timeline items={d.items}/>,cards:d=><Cards items={d.items}/>,accordion:d=><Accordion items={d.items}/>,form:(d,onStage,origin,onNavigate,path)=><LocalForm data={d} origin={origin} path={path}/>,reply_form:(d,onStage,origin,onNavigate,path)=><LocalForm data={d} onStage={onStage} origin={origin} path={path}/>,reply_choices:(d,onStage,origin,onNavigate,path)=><ReplyChoices data={d} onStage={onStage} origin={origin} path={path}/>,reply_checklist:(d,onStage,origin,onNavigate,path)=><ReplyChecklist data={d} onStage={onStage} origin={origin} path={path}/>,calculator:(d,onStage,origin,onNavigate,path)=><Calculator data={d} origin={origin} path={path}/>,live_records:(d,onStage,origin,onNavigate)=><LiveRecords source={d.source} origin={origin} onNavigate={onNavigate}/>,action_review:(d,onStage,origin)=><McpActionReview inline origin={origin}/>,execution_records:(d,onStage,origin,onNavigate,path,evidence)=><ExecutionRecords store={evidence?.store} receipt={evidence?.receipt}/>,layout:(d,onStage,origin,onNavigate,path,evidence)=><div className={"v4-generated-layout v4-generated-cols-"+d.columns}>{d.children.map((child,i)=><GenerativeUI key={i} data={child} nested onStage={onStage} origin={origin} onNavigate={onNavigate} path={path+"."+i} evidence={evidence}/>)}</div>};
 export function GenerativeUI({data,nested=false,onStage,origin,onNavigate,path="0",evidence}){

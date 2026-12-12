@@ -1,5 +1,16 @@
 # Codebase change records
 
+## 2026-12-12 — Shared expandable artifact workspace
+
+- `web/frontend/src/NativeFileLibrary.jsx`: Add native modal read-only workspace using the existing owner-scoped preview reader, with download, Escape and focus restoration; Library can expand a non-editing preview.
+- `web/frontend/src/PersonalTemplate.jsx`: Expand chat artifact previews without retaining a second active interactive frame.
+- `web/frontend/src/GenerativeUI.jsx`: Reuse the same workspace for response-bound artifact widgets.
+- `web/frontend/src/design-tokens.css`: Responsive expanded preview, accessible controls and modal presentation.
+- `web/frontend/tests/native-routing.spec.js`: Verify expanded HTML starts non-executing, exactly one frame exists and Escape returns focus.
+ 
+Expansion does not grant network isolation, create a new file editor, or preserve live script state; scripts require explicit activation in each preview.
+
+
 ## 2026-12-12 — Filtered inference export
 
 - `api/usage_ledger.py`: Add validated fixed UTC bounds and keyset paging to existing read-only observation projection, preserve existing caller defaults.

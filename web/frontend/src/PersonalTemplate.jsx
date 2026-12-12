@@ -6,7 +6,7 @@ import {readUiPreferences,saveUiPreferences} from "./ui-preferences.js";
 import { CommandPalette, QuickAddMenu, WorkspaceHub, SidebarToggle, ModeSwitchConfirm, useModalFocus } from "./WorkspaceControls.jsx";
 import { WorkspaceCenter } from "./WorkspaceCenter.jsx";
 import { NativeMcpCenter, McpConnectionInline } from "./NativeMcpCenter.jsx";
-import { ReadOnlyArtifactPreview, supportsArtifactPreview } from "./NativeFileLibrary.jsx";
+import { ReadOnlyArtifactPreview, ArtifactPreviewWorkspace, supportsArtifactPreview } from "./NativeFileLibrary.jsx";
 import { VoiceOrb } from "./VoiceOrb.jsx";
 import "./workspace-center.css";
 import { UiIcon } from "./UiIcon.jsx";
@@ -485,10 +485,10 @@ function MessageCopy({text}){
   return <div className="dz-message-actions"><button type="button" className="dz-message-copy" aria-label="Copy assistant response" title={label} onClick={copy}><UiIcon name={label==="Copied"?"check":"copy"} size={16}/> {label}</button></div>;
 }
 function ArtifactCard({info,verified}){
-  const [open,setOpen]=React.useState(false);
+  const [open,setOpen]=React.useState(false),[expanded,setExpanded]=React.useState(false);
   const ext=info.filename.includes(".")?info.filename.split(".").pop().toLowerCase():"file";
   const url="/dz/v2/personal/files/"+encodeURIComponent(info.id);
-  return <div className="dz-artifact-shell"><div className="dz-artifact-card"><span className="dz-artifact-kind" aria-hidden="true"><UiIcon name="file" size={22}/><small>{ext.slice(0,5).toUpperCase()}</small></span><div className="dz-artifact-details"><strong>{info.filename}</strong><small>{fileSize(info.size)}{verified===undefined?"":verified?" · Readback checked":" · Readback unconfirmed"}</small></div>{supportsArtifactPreview(info)&&<button type="button" className="dz-artifact-download" aria-label={"Preview "+info.filename} aria-expanded={open} onClick={()=>setOpen(!open)}>{open?"Close preview":"Preview"}</button>}<a className="dz-artifact-download" href={url} download={info.filename} aria-label={"Download "+info.filename}>Download</a></div>{open&&<div className="dz-artifact-preview"><ReadOnlyArtifactPreview file={info}/></div>}</div>;
+  return <div className="dz-artifact-shell"><div className="dz-artifact-card"><span className="dz-artifact-kind" aria-hidden="true"><UiIcon name="file" size={22}/><small>{ext.slice(0,5).toUpperCase()}</small></span><div className="dz-artifact-details"><strong>{info.filename}</strong><small>{fileSize(info.size)}{verified===undefined?"":verified?" · Readback checked":" · Readback unconfirmed"}</small></div>{supportsArtifactPreview(info)&&<button type="button" className="dz-artifact-download" aria-label={"Preview "+info.filename} aria-expanded={open} onClick={()=>setOpen(!open)}>{open?"Close preview":"Preview"}</button>}<a className="dz-artifact-download" href={url} download={info.filename} aria-label={"Download "+info.filename}>Download</a></div>{open&&<div className="dz-artifact-preview"><button type="button" className="dz-artifact-download" onClick={()=>setExpanded(true)}>Expand preview</button>{!expanded&&<ReadOnlyArtifactPreview file={info}/>}</div>}{expanded&&<ArtifactPreviewWorkspace file={info} onClose={()=>setExpanded(false)}/>}</div>;
 }
 function ArtifactLinks({files}){
   return files.filter(validArtifact).slice(0,100).map(info=><ArtifactCard key={info.id} info={info} verified={info.integrity_verified}/>);

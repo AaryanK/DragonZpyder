@@ -1860,6 +1860,15 @@ test("HTML artifact visual and interactive previews isolate scripts from the cha
   await preview.getByRole("button",{name:"Source",exact:true}).click();
   await expect(preview.locator("iframe")).toHaveCount(0);
   await expect(preview.locator("pre")).toContainText("document.querySelector");
+  await page.getByRole("button",{name:"Expand preview",exact:true}).click();
+  const dialog=page.getByRole("dialog",{name:"Expanded preview: dashboard.html"});
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator("iframe")).toHaveAttribute("sandbox","");
+  await expect(dialog.frameLocator("iframe").getByRole("button",{name:"Count 0"})).toBeVisible();
+  await expect(page.locator("iframe[title=\"dashboard.html preview\"]")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("button",{name:"Expand preview",exact:true})).toBeFocused();
 });
 
 test("execution progress presents actual external operation and provider outcome, not hashed aliases",async({page})=>{
