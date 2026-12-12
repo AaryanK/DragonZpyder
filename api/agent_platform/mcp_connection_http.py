@@ -179,9 +179,12 @@ async def callback(request: Request, state: str = "", code: str = "",
 async def connected(request: Request):
     _enabled()
     await _session(request, changing=False)
-    return HTMLResponse("<h1>Connection saved</h1><p><a href=\"/app\">Return to DragonZpyder chat</a> to continue your request, or <a href=\"/app?panel=connections\">review Connected Apps and repository access</a>. You may close this tab if you opened it separately.</p>",
-                        headers={"Cache-Control": "no-store",
-                                 "Referrer-Policy": "no-referrer"})
+    # Both same-tab and popup flows return to the native Apps surface. The
+    # initiating chat already polls the owner-bound connection and closes its
+    # popup; direct navigation remains a normal signed-in workspace view.
+    return RedirectResponse("/app?panel=connections", status_code=303,
+                            headers={"Cache-Control": "no-store",
+                                     "Referrer-Policy": "no-referrer"})
 
 
 @router.get("/connections")
