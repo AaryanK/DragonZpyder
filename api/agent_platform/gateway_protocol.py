@@ -14,6 +14,7 @@ from typing import Any
 OUTPUT_LIMIT_CODE = "agent_output_limit_reached"
 INVALID_TOOL_ARGUMENTS_CODE = "agent_invalid_tool_arguments"
 PAYMENT_REQUIRED_CODE = "agent_provider_payment_required"
+PROVIDER_ACCESS_DENIED_CODE = "agent_provider_access_denied"
 MAX_AGENT_OUTPUT_TOKENS = 128_000
 MAX_AGENT_REQUEST_BYTES = 2 * 1024 * 1024
 MAX_AGENT_TOOL_ARGUMENTS = 512_000

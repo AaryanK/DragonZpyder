@@ -962,3 +962,12 @@ def test_rich_ui_component_selection_guidance_only_native_text(monkeypatch):
     assert "OPTIONAL GENERATIVE UI" not in voice["system_prompt"]
     assert "OPTIONAL GENERATIVE UI" not in operly["system_prompt"]
     assert {t.name for t in native["tools"]} == {t.name for t in voice["tools"]}
+
+
+def test_production_computer_grant_accepts_hundreds_of_tool_calls():
+    from agent_platform.computer import ComputerScope
+    from agent_platform.computer_run import ComputerRunGrant
+    grant=ComputerRunGrant(ComputerScope("personal","owner","session-123"),max_calls=256,deadline_seconds=600)
+    assert grant.max_calls==256
+    with pytest.raises(ValueError):
+        ComputerRunGrant(grant.scope,max_calls=257,deadline_seconds=600)

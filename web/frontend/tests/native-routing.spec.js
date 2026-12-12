@@ -1755,3 +1755,39 @@ test("inline MCP account consent continues the same conversation without replayi
   expect(requests[1].message).toContain("do not replay completed or uncertain operations");
   expect(requests[1].request_id).not.toBe(requests[0].request_id);
 });
+
+
+test("four independent conversations are not rejected by a browser concurrency ceiling",async({page})=>{
+  const chats=Array.from({length:4},(_,i)=>({id:"00000000-0000-4000-8000-00000000019"+i,title:"Capacity chat "+i}));
+  const releases={},requests=[];
+  const gates=Object.fromEntries(chats.map(chat=>[chat.id,new Promise(resolve=>releases[chat.id]=resolve)]));
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,agent_stream_enabled:true,automatic_tools_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Capacity fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:chats}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  for(const chat of chats){
+    await page.route("**/dz/v2/personal/conversations/"+chat.id+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"History "+chat.title}]}}));
+    await page.route("**/dz/v2/personal/conversations/"+chat.id+"/workflow-results",r=>r.fulfill({json:{workflow_results:[],mcp_action_updates:[]}}));
+  }
+  await page.route("**/dz/v2/personal/chat/stream",async r=>{
+    const body=r.request().postDataJSON();requests.push(body);
+    await gates[body.conversation_id];
+    await r.fulfill({contentType:"text/event-stream",body:"data: "+JSON.stringify({type:"done",response:{conversation_id:body.conversation_id,message:"Answer "+body.conversation_id,status:"completed"}})+"\n\n"});
+  });
+  await page.goto("/app");
+  try{
+    for(const chat of chats){
+      await page.getByRole("button",{name:chat.title,exact:true}).click();
+      await expect(page.getByText("History "+chat.title,{exact:true})).toBeVisible();
+      await page.locator("#message-input").fill("Task "+chat.title);
+      await page.locator("#composer").evaluate(form=>form.requestSubmit());
+      await expect.poll(()=>requests.some(r=>r.conversation_id===chat.id)).toBe(true);
+    }
+    expect(new Set(requests.map(r=>r.request_id)).size).toBe(4);
+    releases[chats[3].id]();
+    await expect(page.getByText("Answer "+chats[3].id,{exact:true})).toBeVisible();
+  }finally{for(const release of Object.values(releases))release();}
+});

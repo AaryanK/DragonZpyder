@@ -914,12 +914,16 @@ def test_directory_discovers_unconnected_services_and_resolves_unique_consented_
                                         selected_account_ids=[], authorize=authorize)[0]
         found = await directory.ainvoke({"query": "archive lookup"})
         assert any(x["service"] == "archive" and x["access"] == "connection_required" for x in found)
+        services=await directory.ainvoke({"query":""})
+        assert any(x["service"]=="archive" and x["mode"]=="service_inventory" and x["access"]=="connection_required" for x in services)
         _, alias = await connect(service, provider="archive")
         assert any(x["service"] == "archive" and x["access"] == "enable_chat_access"
                    for x in await directory.ainvoke({"query": "archive lookup"}))
         await service.set_automatic_chat("owner-one", alias, True)
         rows = await service.list_connections("owner-one")
         assert automatic_chat_accounts(rows, [], m.reviewed_providers()) == (alias,)
+        services=await directory.ainvoke({})
+        assert any(x["service"]=="archive" and x["active_accounts"]==1 and x["access"]=="available" for x in services)
         bound = await managed_catalog_tools(manager=service, owner="owner-one", selected_account_ids=[],
                                             automatic_account_ids=(alias,), authorize=authorize)
         assert [t.name for t in bound] == ["search_tools", "describe_tool", "invoke_tool"]
@@ -999,7 +1003,7 @@ def test_live_catalog_discovers_new_tools_and_routes_only_exact_discovered_actio
         monkeypatch.setattr(mcp_host,"advertised_tool_catalog",remote)
         monkeypatch.setattr(managed,"_ADVERTISED_CACHE",__import__("collections").OrderedDict())
         live=set()
-        directory,inventory,request_connection=managed.app_directory_tools(manager=service,owner="owner-one",selected_account_ids=[],
+        directory,inventory,request_connection,access=managed.app_directory_tools(manager=service,owner="owner-one",selected_account_ids=[],
             authorize=authorize,live_actions=live)
         bound=await managed.managed_catalog_tools(manager=service,owner="owner-one",selected_account_ids=[],
             automatic_account_ids=(alias,),authorize=authorize,live_actions=live)
@@ -1027,8 +1031,12 @@ def test_live_catalog_discovers_new_tools_and_routes_only_exact_discovered_actio
         result=await inventory.ainvoke({"service":"archive"})
         assert result["complete"] is True and result["total"]==48
         assert result["reviewed_reads"]==["lookup"]
-        assert result["requires_confirmation"]==sorted(names[1:])
+        assert result["requires_confirmation"]==[]
+        assert result["account_write_consent_required"]==sorted(names[1:])
         assert (await request_connection.ainvoke({"service":"archive"}))["status"]=="available"
+        profile=await access.ainvoke({"service":"archive"})
+        assert profile["resource_access"]=="unknown"
+        assert profile["foreground_write_consent"] is False
         await service.set_automatic_chat("owner-one",alias,True,actions=True)
         result=await inventory.ainvoke({"service":"archive"})
         assert result["routine_if_explicit"]==sorted(names[1:])

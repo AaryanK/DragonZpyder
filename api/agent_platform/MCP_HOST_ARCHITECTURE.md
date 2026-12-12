@@ -105,3 +105,31 @@ Event adapters translate approved MCP resource notifications, webhook deliveries
 7. Connect actual Google Workspace and GitHub providers through this framework. Provider OAuth registration, privacy disclosures, Google verification/app review, provider scopes and live credentials are deliberately deferred until the host is qualified.
 
 Acceptance requires adversarial endpoints (redirects, DNS/IP bypass, oversized data, duplicate/schema changes, malicious instructions, unexpected callbacks), two owners and two providers with identical tool names, credential refresh/revocation, exact approval, retry/cancel/restart handling and verified event-driven cross-provider workflows. No production claim based only on mocked calls or a successful OAuth sign-in.
+
+
+## Next provider qualification: Google Workspace (2026-12-12)
+
+GitHub production write qualification succeeded with branch, code, tests and open PR. The current reliability pass adds model-facing provider authorization inspection. Use that same account-bound discovery contract for Google; the provider, not DragonZpyder, determines scopes and effective resource access. Existing architecture text describing the original read-only increment is historical, not the current feature inventory.
+
+Official Google Workspace remote MCP services (Streamable HTTP):
+- Drive: https://drivemcp.googleapis.com/mcp/v1
+- Docs: https://docsmcp.googleapis.com/mcp/v1
+- Sheets: https://sheetsmcp.googleapis.com/mcp/v1
+- Slides: https://slidesmcp.googleapis.com/mcp/v1
+- Gmail: https://gmailmcp.googleapis.com/mcp/v1
+- Calendar: https://calendarmcp.googleapis.com/mcp/v1
+- People: https://people.googleapis.com/mcp/v1
+- Chat: https://chatmcp.googleapis.com/mcp/v1
+- Tasks: https://tasksmcp.googleapis.com/mcp/v1
+
+Implementation sequence: qualify Drive read access first, then Docs/Sheets/Slides, Gmail, Calendar/People; Chat/Tasks remain candidates. Register the exact official endpoints in the existing reviewed provider registry and use the existing encrypted account store, registry, broker, and native connection UX. Discover live tools and their actual scope requirements rather than duplicate them in a separate static integration. Do not imply that a Google identity login grants Workspace access.
+
+Prerequisites and observed compatibility gaps:
+- A Google Cloud project must enable the chosen product APIs and MCP services, with a multi-user web OAuth client configured for AI-powered agents and the existing DragonZpyder callback registered. Consent-screen, verification and administrator requirements depend on the requested scopes and audience. Personal-mode credentials are not a multi-user deployment.
+- Google OAuth authorization and token endpoints may use different provider-owned origins. The existing same-origin issuer rule in mcp_connections.py and mcp_network_boundary.py needs a narrowly pinned provider-specific endpoint policy, not a general cross-origin relaxation. Confirm official discovery, offline refresh, token exchange resource semantics and revocation in a real qualification before registration.
+- Google /mcp/v1 can require provider-driven form elicitation for sensitive operations. Reuse the existing interactive action path and qualify Google's actual continuation protocol, including UI, explicit decisions, cancellation and duplicate protection. Do not bypass provider review or introduce blanket per-action approvals for operations the provider permits. The /mcp/v1self fallback exposes a reduced surface and is not full qualification.
+- The current connection manager is service-specific. Determine whether Google can support shared account consent across its servers without requesting excess scopes; retain independent service grants and incremental consent where the provider requires them. Never assume a Drive token grants Gmail access.
+
+Acceptance: live account consent, refresh/revoke, service-specific scope reporting, selected resource restrictions where discoverable, read-only inventory, synthetic write-and-readback, provider-required approval/denial/resume, and multi-service orchestration. No credentials, provider registry flag, or production deployment enabled by this record.
+
+Sources: https://developers.google.com/workspace/guides/configure-mcp-servers ; https://developers.google.com/workspace/guides/mcp-server-tools ; https://developers.google.com/workspace/guides/mcp-elicitation .

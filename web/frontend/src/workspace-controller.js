@@ -12,7 +12,7 @@ const listen=(target,type,fn,options={})=>target.addEventListener(type,fn,{...op
 const $=id=>document.getElementById(id);
 const messages=$("messages"),chatMain=$("chat-main"),messageInput=$("message-input");
 const composerWrap=document.querySelector(".composer-wrap");
-const MAX_RUNNING=3,MAX_RETAINED=12,MAX_RECOVERED=128;
+const MAX_RECOVERED=128; // local recovery index, never a submission limit
 const runs=new Map(),recovered=new Map(),drafts=new Map();
 let legacyBusy=false,legacyRequestId=null,draftScope="new:0",recoveryView=null,historyLoadingVersion=null;
 const validRequestId=id=>typeof id==="string"&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id);
@@ -23,7 +23,7 @@ const selectedRun=()=>[...runs.values()].find(viewingRun);
 const selectedRecovery=()=>[...recovered.values()].find(item=>item.session===state.session&&((item.conversationId&&!state.archiveSelected&&state.conversationId===item.conversationId)||recoveryView?.id===item.id&&recoveryView.version===state.selectionVersion));
 function syncRunIndicator(){
   const active=liveRuns(),selected=selectedRun(),recovery=selectedRecovery();
-  const limited=active.length>=MAX_RUNNING||runs.size>=MAX_RETAINED||(!parallelAvailable()&&active.length>0);
+  const limited=!parallelAvailable()&&active.length>0;
   patchWorkspace({
     runningRequests:[...runs.values()].filter(run=>run.session===state.session).map(run=>({id:run.id,conversationId:run.conversationId,title:run.title,viewing:viewingRun(run),finished:run.finished===true})),
     recoveredRequests:[...recovered.values()].filter(item=>item.session===state.session).map(item=>({id:item.id,title:item.title,status:item.status})),
@@ -352,7 +352,7 @@ async function openConversation(id, { archived = false } = {}) {
     for (const row of Array.isArray(history) ? history : []) {
       if (row.role !== "user" && row.role !== "assistant") continue;
       if(typeof row.content!=="string"||!row.content.trim())continue;
-      appendMessage(row.role === "user" ? "user" : "assistant", row.content, { restoring: true, sourceHashes:state.firstParty?row.source_hashes:undefined,widgetRequestId:state.firstParty&&validRequestId(row.widget_request_id)?row.widget_request_id:undefined,receipts:state.firstParty?row.execution_receipts:undefined,mcpConnectionRequest:state.firstParty?row.mcp_connection_request:undefined });
+      appendMessage(row.role === "user" ? "user" : "assistant", row.content, { restoring: true, sourceHashes:state.firstParty?row.source_hashes:undefined,widgetRequestId:state.firstParty&&validRequestId(row.widget_request_id)?row.widget_request_id:undefined,receipts:state.firstParty?row.execution_receipts:undefined,mcpConnectionRequest:state.firstParty?row.mcp_connection_request:undefined,recoveredResponse:state.firstParty&&row.recovered_response===true });
     }
     if(state.firstParty&&Array.isArray(rows.artifacts)&&rows.artifacts.length){
       setTranscriptFiles(rows.artifacts);
@@ -658,7 +658,7 @@ async function sendMessage(message, { companion = false, fromComposer = false } 
   const allowNavigation=state.firstParty&&!companion;
   if(state.sending||state.runLimitReached||legacyBusy||(!allowNavigation&&liveRuns().length)||(!parallelAvailable()&&liveRuns().length)){
     if(companion)throw Error("Personal agent is busy");
-    showToast("This conversation or the concurrent request limit is busy.");return;
+    showToast("This conversation is busy or parallel execution is unavailable.");return;
   }
   if (!state.session) { showAuth(); if (companion) throw Error("Sign in first"); return; }
 

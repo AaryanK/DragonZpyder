@@ -285,7 +285,7 @@ def test_remote_repository_file_is_not_a_download_obligation():
     assert explicit_artifact_requirements("Create a file called report.txt.") == [{"filename":"report.txt"}]
 
 
-@pytest.mark.parametrize("code", ["agent_output_limit_reached", "agent_invalid_tool_arguments", "agent_provider_payment_required"])
+@pytest.mark.parametrize("code", ["agent_output_limit_reached", "agent_invalid_tool_arguments", "agent_provider_payment_required", "agent_provider_access_denied"])
 def test_typed_inference_repair_is_bounded_and_never_replays_actions(code):
     from agent_platform.harness import bounded_inference_recovery
     from agent_platform.execution_contract import inference_failure_code
@@ -298,7 +298,8 @@ def test_typed_inference_repair_is_bounded_and_never_replays_actions(code):
     error=ProviderError()
     expected={"agent_output_limit_reached":"INFERENCE_OUTPUT_LIMIT_REACHED",
               "agent_invalid_tool_arguments":"INFERENCE_INVALID_TOOL_ARGUMENTS",
-              "agent_provider_payment_required":"INFERENCE_PAYMENT_REQUIRED"}[code]
+              "agent_provider_payment_required":"INFERENCE_PAYMENT_REQUIRED",
+              "agent_provider_access_denied":"INFERENCE_PROVIDER_ACCESS_DENIED"}[code]
     assert inference_failure_code(error)==expected
     original=[HumanMessage(content="Create the file")]
     request=SimpleNamespace(messages=original)
@@ -311,7 +312,7 @@ def test_typed_inference_repair_is_bounded_and_never_replays_actions(code):
     with pytest.raises(ProviderError):
         asyncio.run(middleware.awrap_model_call(request,handler))
     assert calls[0] is request
-    if code=="agent_provider_payment_required":
+    if code in ("agent_provider_payment_required","agent_provider_access_denied"):
         assert len(calls)==1
     else:
         assert len(calls)==2

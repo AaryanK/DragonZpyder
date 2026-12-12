@@ -636,14 +636,14 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
     from .tool_relevance import rank_candidates, terms
 
     @tool("search_apps")
-    async def search_apps(query: str, limit: int = 10, offset: int = 0) -> list[dict]:
+    async def search_apps(query: str = "", limit: int = 10, offset: int = 0) -> list[dict]:
         """Find installed/reviewed external app capabilities by task or service name.
 
         For connected accounts, discover live advertised tools on demand, including newly added tools.
-        Search never invokes tools or grants access. Unknown tools require exact approval.
+        Search never invokes tools or grants access. Use an empty query to list registered services and connection status without keyword matching. Then list_app_tools for connected services.
         Use offset to page through results. Unconnected apps show configured capabilities.
         """
-        if not isinstance(query, str) or not 1 <= len(query.strip()) <= 300 or type(limit) is not int or not 1 <= limit <= 20 or type(offset) is not int or not 0 <= offset <= 10000:
+        if not isinstance(query, str) or len(query.strip()) > 300 or type(limit) is not int or not 1 <= limit <= 20 or type(offset) is not int or not 0 <= offset <= 10000:
             raise ToolException("Provide a bounded app search query")
         try:
             await authorize()
@@ -652,6 +652,16 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
             active = [r for r in rows if r["status"] == "active"]
             selected = set(selected_account_ids)
             automatic = set(automatic_chat_accounts(rows, selected, reviewed))
+            if not query.strip():
+                services=[]
+                for p in sorted(reviewed.values(),key=lambda p:p.provider_id):
+                    accounts=[r for r in active if r["provider_id"]==p.provider_id]
+                    eligible=[r for r in accounts if r["connection_id"] in selected|automatic]
+                    access=("available" if len(eligible)==1 else "choose_account" if len(eligible)>1 or len(accounts)>1 else "enable_chat_access" if accounts else "connection_required")
+                    services.append({"service":p.provider_id,"mode":"service_inventory","access":access,
+                        "active_accounts":len(accounts),"foreground_write_authorized":len(eligible)==1 and eligible[0].get("automatic_actions") is True,
+                        "manage_url":"https://dragonzpyder.xyz/app?panel=connections&provider="+p.provider_id})
+                return services[offset:offset+limit]
             from .mcp_actions import action_enabled
             from .mcp_host import sdk_auto_ready
             entries = []
@@ -777,17 +787,49 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
                     live_actions.update((alias,name) for name in names-p.readonly_tools-set(dict(p.approval_tools)))
             from .mcp_actions import action_enabled
             reads=names&p.readonly_tools
-            routine=names&p.routine_action_tools if action_enabled() else set()
-            if action_enabled() and p.sdk_mode=="sdk_auto" and pid!="operly" and eligible[0].get("automatic_actions") is True:
-                routine.update(names-reads-set(dict(p.approval_tools)))
-            confirmation=names-reads-routine if action_enabled() and p.sdk_mode=="sdk_auto" and pid!="operly" else set()
+            routine_candidates=names&p.routine_action_tools if action_enabled() else set()
+            if action_enabled() and p.sdk_mode=="sdk_auto" and pid!="operly":
+                routine_candidates.update(names-reads-set(dict(p.approval_tools)))
+            write_consent=eligible[0].get("automatic_actions") is True
+            routine=routine_candidates if write_consent else set()
+            missing_consent=set() if write_consent else routine_candidates
+            confirmation=names-reads-routine_candidates if action_enabled() and p.sdk_mode=="sdk_auto" and pid!="operly" else set()
             return {"service":pid,"status":"live","complete":True,"total":len(names),
                     "provider_id":alias,"reviewed_reads":sorted(reads),
-                    "routine_if_explicit":sorted(routine),"requires_confirmation":sorted(confirmation),
-                    "runtime_unavailable":sorted(names-reads-routine-confirmation),
-                    "note":"Complete advertised tool-name inventory; no further pages. Provider permissions are enforced on invocation."}
+                    "routine_if_explicit":sorted(routine),"account_write_consent_required":sorted(missing_consent),
+                    "requires_confirmation":sorted(confirmation),
+                    "runtime_unavailable":sorted(names-reads-routine_candidates-confirmation),
+                    "note":"Complete advertised tool-name inventory, classified by local runtime policy, not effective resource access. Use inspect_app_access for provider authorization metadata. Provider permissions are enforced on invocation."}
         except Exception:
             raise ToolException("App inventory temporarily unavailable") from None
+
+    @tool("inspect_app_access")
+    async def inspect_app_access(service: str, installation_id: int | None = None, page: int = 1) -> dict:
+        """Discover the current provider-granted access boundaries of one connected account.
+        For GitHub, omit installation_id to enumerate app installations and repository selection,
+        then pass an installation_id to list accessible repositories and reported user permissions.
+        Follow next_page until exhausted. This is a read-only metadata operation, not a write test.
+        Other providers return available OAuth scopes and explicit unknown resource boundaries.
+        """
+        try:
+            await authorize()
+            pid=service.lower()
+            reviewed=reviewed_providers()
+            if pid not in reviewed:
+                return {"service":pid,"status":"unknown_service"}
+            rows=await manager.list_connections(owner)
+            active=[r for r in rows if r["status"]=="active" and r["provider_id"]==pid]
+            selected=set(selected_account_ids)
+            automatic=set(automatic_chat_accounts(rows,selected,reviewed))
+            eligible=[r for r in active if r["connection_id"] in selected|automatic]
+            if len(eligible)!=1:
+                return {"service":pid,"status":"choose_account" if len(eligible)>1 or len(active)>1 else
+                        "enable_chat_access" if active else "connection_required","resource_access":"unknown"}
+            alias=eligible[0]["connection_id"]
+            return await manager.inspect_provider_access(owner=owner,alias=alias,authorized=True,
+                automatic_chat=alias in automatic,installation_id=installation_id,page=page)
+        except Exception:
+            raise ToolException("Provider authorization metadata unavailable; do not assume broader access") from None
 
     @tool("request_app_connection")
     async def request_app_connection(service: str) -> dict:
@@ -818,4 +860,5 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
     search_apps.handle_tool_error = True
     list_app_tools.handle_tool_error = True
     request_app_connection.handle_tool_error = True
-    return [search_apps,list_app_tools,request_app_connection] if live_actions is not None else [search_apps]
+    inspect_app_access.handle_tool_error = True
+    return [search_apps,list_app_tools,request_app_connection,inspect_app_access] if live_actions is not None else [search_apps]

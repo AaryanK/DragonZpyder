@@ -182,3 +182,22 @@ def test_widget_execution_receipts_restore_only_bounded_unique_metadata():
         "tool_names":["mcp_fixture_read"],"failed_tool_names":["read_file"],
         "failed_tool_count":1,"status":"incomplete","objective_verified":False}
     assert all("execution_receipts" not in row for row in rows[1:])
+
+
+def test_history_restores_committed_recovery_without_replaying_or_guessing_turn():
+    first,second,third=map(str,(uuid4(),uuid4(),uuid4()))
+    rid1,rid2,legacy=uuid4(),uuid4(),uuid4()
+    rows=[{"role":"user","content":"first","_history_turn_id":first},
+          {"role":"assistant","content":"unfinished draft","_history_turn_id":first},
+          {"role":"user","content":"second","_history_turn_id":second},
+          {"role":"user","content":"third","_history_turn_id":third},
+          {"role":"assistant","content":"normal","_history_turn_id":third}]
+    receipts=[{"request_id":rid1,"history_turn_id":first,"message":"Final first","response_status":"completed"},
+              {"request_id":rid2,"history_turn_id":second,"message":"Provider unavailable","response_status":"incomplete"},
+              {"request_id":legacy,"message":"Legacy recovered","response_status":"incomplete"}]
+    restored=native._restore_ledger_answers(rows,receipts)
+    assert [row["content"] for row in restored]==["first","Final first","second","Provider unavailable","third","normal","Legacy recovered"]
+    assert restored[1]["widget_request_id"]==str(rid1)
+    assert restored[3]["widget_request_id"]==str(rid2)
+    assert restored[-1]["recovered_response"] is True
+    assert restored[-1]["widget_request_id"]==str(legacy)

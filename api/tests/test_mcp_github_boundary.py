@@ -278,3 +278,61 @@ def test_child_failure_categories_are_sanitized():
         assert b.launcher_failure(b"DZ_MCP_CHILD_CATEGORY=" + category.encode() + b"\nDZ_MCP_CHILD_DENIED\n") == category
     assert b.child_failure(McpHostUnavailable("secret provider content")) == "child_rejected"
     assert b.launcher_failure(b"DZ_MCP_CHILD_CATEGORY=secret\nDZ_MCP_CHILD_DENIED\n") == "child_rejected"
+
+
+def test_installation_metadata_routes_are_exact_read_only():
+    policy=b.oauth_policy(provider())
+    root="https://api.github.com/user/installations"
+    for url in (root+"?per_page=5&page=1",root+"/42/repositories?per_page=5&page=2"):
+        b._oauth_target("GET",url,policy)
+        with pytest.raises(b.BoundaryDenied):
+            b._oauth_target("POST",url,policy)
+    for url in (root+"?per_page=100&page=1",root+"?per_page=5&page=0",
+                root+"?per_page=5&page=1&extra=1",root+"/42/access_tokens?per_page=5&page=1",
+                "https://api.github.com.evil.example/user/installations?per_page=5&page=1",
+                root+"?per_page=5&page=1#fragment"):
+        with pytest.raises(b.BoundaryDenied):
+            b._oauth_target("GET",url,policy)
+    with pytest.raises(b.BoundaryDenied):
+        b._oauth_target("GET",root+"?per_page=5&page=1",{**policy,"provider_id":"other"})
+
+
+def test_provider_access_projects_only_permission_metadata(monkeypatch):
+    from unittest.mock import AsyncMock
+    from types import SimpleNamespace
+    alias="c"+"a"*30
+    monkeypatch.setenv("DRAGONZPYDER_MCP_NAMESPACE_ENABLED","1")
+    monkeypatch.setattr(c,"reviewed_providers",lambda:{"github":provider()})
+    calls=[]
+    async def get(url,headers):
+        calls.append(url)
+        assert headers["Authorization"]=="Bearer synthetic-test-only"
+        if "/repositories?" not in url:
+            return httpx.Response(200,json={"total_count":1,"installations":[{
+                "id":42,"account":{"login":"example"},"repository_selection":"selected",
+                "permissions":{"contents":"write","metadata":"read"},"secret":"never return"}]})
+        return httpx.Response(200,json={"total_count":6,"repositories":[{
+            "full_name":"example/allowed","private":True,"permissions":{"push":True,"admin":False},
+            "temp_clone_token":"never return"}]})
+    obj=SimpleNamespace(grant_catalog=AsyncMock(return_value=grant()),
+        list_connections=AsyncMock(return_value=[{"connection_id":alias,"status":"active",
+            "provider_id":"github","scopes":[],"automatic_chat":True,"automatic_actions":True}]),
+        http=object(),_http=lambda p:SimpleNamespace(get=get))
+    async def run():
+        # Invoke the actual manager method using a synthetic authorized account.
+        cls=next(v for v in vars(c).values() if isinstance(v,type) and
+                 "inspect_provider_access" in v.__dict__)
+        args={"owner":"owner-one","alias":alias,"authorized":True,"automatic_chat":True}
+        first=await cls.inspect_provider_access(obj,**args)
+        assert first["installations"][0]["repository_selection"]=="selected"
+        assert first["installations"][0]["installation_permissions"]=={"contents":"write","metadata":"read"}
+        assert "never return" not in json.dumps(first)
+        assert first["next_page"] is None
+        second=await cls.inspect_provider_access(obj,**args,installation_id=42)
+        assert second["repositories"][0]["repository"]=="example/allowed"
+        assert second["repositories"][0]["user_permissions"]=={"push":True,"admin":False}
+        assert second["next_page"]==2
+        assert "never return" not in json.dumps(second)
+        assert obj.grant_catalog.call_args.kwargs["owner"]=="owner-one"
+        assert len(calls)==2
+    asyncio.run(run())

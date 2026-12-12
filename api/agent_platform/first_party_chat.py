@@ -526,6 +526,7 @@ async def messages(conversation_id: UUID, request: Request):
     rows = []
     from .tool_outcomes import mcp_connection_request, unresolved_external_control
     turn_messages=[]
+    history_turn_id=None
     for item in (state.values or {}).get("messages", [])[-200:]:
         # Background outputs are projected directly from their durable receipts.
         if str(getattr(item, "id", "")).startswith(("workflow-result:","mcp-action-status:")):
@@ -534,6 +535,7 @@ async def messages(conversation_id: UUID, request: Request):
         content = getattr(item, "content", None)
         if role == "human":
             turn_messages=[]
+            history_turn_id=str(getattr(item,"id","") or "")
             role = "user"
         elif role == "ai":
             role = "assistant"
@@ -552,7 +554,7 @@ async def messages(conversation_id: UUID, request: Request):
                 content="An external action requires approval; review the pending action."
             elif role=="assistant" and content.startswith("DRAGONZPYDER_INCOMPLETE: external_outcome_unconfirmed;"):
                 content="An external action has an unconfirmed outcome; reconcile before retrying."
-            rows.append({"role": role, "content": content[:MAX_AGENT_RESPONSE_TEXT], **({"mcp_connection_request":connection} if connection else {})})
+            rows.append({"role": role, "content": content[:MAX_AGENT_RESPONSE_TEXT], "_history_turn_id":history_turn_id, **({"mcp_connection_request":connection} if connection else {})})
     # Restore ready outputs using committed owner-scoped ledger evidence,
     # never model-written URLs or arbitrary checkpoint data.
     outputs = []
@@ -585,19 +587,82 @@ async def messages(conversation_id: UUID, request: Request):
             async with _conversation_db() as db:
                 evidence_rows = await db.fetch("""SELECT request_id,response->>'message' AS message,
                         response->'research_evidence'->'answer_source_hashes' AS source_hashes,
-                        response->'execution_receipts' AS execution_receipts
+                        response->'execution_receipts' AS execution_receipts,
+                        response->>'history_turn_id' AS history_turn_id,
+                        response->>'status' AS response_status,
+                        response->'mcp_connection_request' AS mcp_connection_request
                     FROM dz_first_party_chat_requests
                     WHERE owner_id=$1 AND conversation_id=$2 AND status='completed'
                     ORDER BY updated_at DESC LIMIT 200""", user, conversation_id)
+            rows = _restore_ledger_answers(rows, evidence_rows)
             _attach_history_source_evidence(rows, evidence_rows)
         except (asyncpg.UndefinedTableError, asyncpg.UndefinedColumnError):
             pass
+    for row in rows:
+        row.pop("_history_turn_id",None)
     from .workflow_conversation import results as workflow_results
     async with _conversation_db() as db:
         background = await workflow_results(db, user, conversation_id)
     return {"messages": rows, "artifacts": outputs,
             "artifacts_available": outputs_available, "workflow_results": background,
             "mcp_action_updates":await _conversation_mcp_updates(request,user,conversation_id)}
+
+
+def _restore_ledger_answers(rows, evidence_rows):
+    """Use the committed user-visible result for exact checkpoint turn IDs.
+
+    Older receipts without turn identity may be displayed as separately
+    recovered incomplete answers, never attributed to a guessed user turn.
+    """
+    from collections import Counter
+    by_turn={}
+    counts=Counter(row.get("history_turn_id") for row in evidence_rows if row.get("history_turn_id"))
+    for receipt in evidence_rows:
+        tid=receipt.get("history_turn_id")
+        if tid and counts[tid]==1 and isinstance(receipt.get("request_id"),UUID) and isinstance(receipt.get("message"),str) and receipt["message"].strip():
+            by_turn[tid]=receipt
+    def answer(receipt,tid=None,recovered=False):
+        row={"role":"assistant","content":receipt["message"][:MAX_AGENT_RESPONSE_TEXT],
+             "widget_request_id":str(receipt["request_id"])}
+        if tid:
+            row["_history_turn_id"]=tid
+        if recovered:
+            row["recovered_response"]=True
+        # This control was projected by the trusted server and persisted
+        # in this owner's committed request; never infer it from prose.
+        connection=receipt.get("mcp_connection_request")
+        if isinstance(connection,str):
+            try:
+                connection=json.loads(connection)
+            except (ValueError,TypeError):
+                connection=None
+        if isinstance(connection,dict) and connection.get("mode") in ("connect","enable"):
+            row["mcp_connection_request"]=connection
+        return row
+    restored=[]
+    present=set()
+    for row in rows:
+        tid=row.get("_history_turn_id")
+        if row["role"]=="user" and tid in by_turn:
+            restored.extend([row,answer(by_turn[tid],tid)])
+            present.add(tid)
+        elif row["role"]=="assistant" and tid in present:
+            continue
+        else:
+            restored.append(row)
+    # Legacy recovery messages may not exist in the graph at all.
+    # Keep them visible without inventing their position among old turns.
+    existing=Counter(row["content"] for row in restored if row["role"]=="assistant")
+    legacy=[r for r in evidence_rows if not r.get("history_turn_id")
+            and r.get("response_status")=="incomplete" and isinstance(r.get("request_id"),UUID)
+            and isinstance(r.get("message"),str) and r["message"].strip()]
+    for receipt in reversed(legacy):
+        message=receipt["message"][:MAX_AGENT_RESPONSE_TEXT]
+        if existing[message]:
+            existing[message]-=1
+        else:
+            restored.append(answer(receipt,recovered=True))
+    return restored
 
 
 def _attach_history_source_evidence(rows, evidence_rows):
@@ -1551,6 +1616,7 @@ async def _run_checkpointed_turn(agent, prompt, config, db, user, request_id, em
         # Remove any unfinished streamed text before sending the durable result.
         emit({"type": "reset"})
         emit({"type": "phase", "message": "Execution stopped; recovering checkpoint"})
+    report["history_turn_id"]=turn_id
     return report
 
 
@@ -1639,7 +1705,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 run_id=payload.request_id,policy=policy,
                 transport=ScopedComputerTransport.from_environment(),authorize=authorize_computer,
                 **({"warm_pool":warm_pool} if warm_pool is not None else {}),
-                deadline_seconds=600 if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else 180)
+                deadline_seconds=600 if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else 180,
+                max_calls=256 if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else 16)
             computer_run.telemetry=run_telemetry
             computer_artifacts=ComputerArtifacts(run=computer_run,db_factory=_conversation_db,
                 owner=user,run_id=artifact_run,allowed_ids=payload.attachment_ids)
@@ -2155,6 +2222,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         "mcp_connection_request": report.get("mcp_connection_request"),
         "execution_receipts": execution_receipt_report(report),
         "thread_checkpointed": True,
+        "history_turn_id": report.get("history_turn_id"),
         "objective_verified": False,
     }
 

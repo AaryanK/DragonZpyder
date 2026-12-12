@@ -1,5 +1,46 @@
 # Codebase change records
 
+## 2026-12-12 — Google Workspace onboarding preparation
+
+- `api/agent_platform/MCP_HOST_ARCHITECTURE.md`: record official remote MCP endpoints, multi-user agent OAuth setup, provider-specific endpoint policy qualification, offline access, scope/resource discovery and provider-driven form elicitation prerequisites. No live connector enabled.
+
+## 2026-12-12 — Provider-defined authorization discovery
+
+- `api/agent_platform/mcp_network_boundary.py`: add exact read-only GitHub App installation metadata routes through the existing signed restricted OAuth transport; bounded pagination and no arbitrary URL or redirect support.
+- `api/agent_platform/mcp_connections.py`: owner-bound live authorization inspection, current credential refresh, granted OAuth scopes and foreground consent; project only GitHub installation IDs, repository selection, reported installation/user permissions and accessible repository metadata. Unknown resource permissions remain explicit; actual invocations still enforce provider authority.
+- `api/agent_platform/mcp_managed_catalog.py`: add model-discoverable inspect_app_access tool and distinguish account-level write consent from exact action confirmation and advertised tool availability.
+- `api/agent_platform/harness.py`: instruct model to inspect provider authority and page inventories where relevant, never infer full access from tool availability or test a mutation to discover permissions.
+- `api/agent_platform/tool_outcomes.py`: classify the authorization inspection operation as metadata.
+- `api/tests/test_mcp_connections.py`: cover model-facing authorization profile and consent classification.
+- `api/tests/test_mcp_github_boundary.py`: cover exact read-only endpoint allowlist, denial of unrelated URL/method/query, projected metadata, pagination and credential non-disclosure.
+
+GitHub reference: https://docs.github.com/en/rest/apps/installations . No new credentials, scope, provider integration or runtime service. Live selected-repository vs all-repositories qualification is pending. Other providers expose known scopes and unknown resource boundaries until a supported introspection mechanism is qualified.
+
+## 2026-12-11 — Production request restoration and execution admission
+
+- `api/agent_platform/computer_run.py`: Expand metered foreground grant call count and capacity wait while preserving cleanup and isolation.
+- `api/agent_platform/execution_contract.py`: Recognize typed provider access denial as nontransient.
+- `api/agent_platform/gateway_protocol.py`: Define the provider access-denied protocol code.
+- `api/agent_platform/harness.py`: Guide the model to unfiltered service inventory and paged discovery.
+- `api/agent_platform/mcp_managed_catalog.py`: Return registered-service inventory with account status when the query is empty.
+- `api/agent_platform/run_telemetry.py`: Recognize provider access denial in execution telemetry.
+- `api/agent_platform/runtime.py`: Render actionable provider failure responses.
+- `api/main.py`: Translate upstream 401/403 into a typed sanitized gateway denial.
+- `api/tests/test_mcp_connections.py`: Test unfiltered service inventory and persisted authorization.
+
+- `api/agent_platform/first_party_chat.py`: store the server-generated checkpoint turn identity in the committed request response; reconstruct the user-visible final answer from that exact identity even when checkpoint evidence is incomplete. Recover unmatched legacy incomplete responses separately, without guessing their original turn.
+- `api/tests/test_first_party_chat.py`: verify stable turn association, replacement of incomplete checkpoint prose, and legacy recovery.
+- `web/frontend/src/workspace-controller.js`: remove the arbitrary three-running and twelve-retained conversation admission ceilings; retain same-conversation serialization and backend admission, bounded recovery index and session checks.
+- `web/frontend/src/PersonalTemplate.jsx`: label legacy recovered responses and exclude them from current-task continuation controls.
+- `web/frontend/tests/native-routing.spec.js`: exercise four concurrent independent chat submissions.
+- `api/agent_platform/gateway_protocol.py`, `api/main.py`, `api/agent_platform/execution_contract.py`, `api/agent_platform/runtime.py`, `api/agent_platform/run_telemetry.py`: preserve upstream authorization denials as a typed nontransient inference failure; no retry or raw provider error exposure. Present actionable access/budget guidance without guessing the exact cause of a 403.
+- `api/tests/test_first_party_agent_stream.py`: verify the provider access denial does not trigger regeneration.
+- `api/agent_platform/computer_run.py`, `api/agent_platform/first_party_chat.py`: permit up to 256 Computer calls in the existing metered 600-second production foreground grant; wait longer on definitive capacity pressure within that grant rather than the old 30-second admission window. Keep current owner isolation, spend reservations, operation deadlines and cleanup checks.
+- `api/tests/test_native_harness_extensions.py`: test the expanded grant boundary.
+- `api/agent_platform/mcp_managed_catalog.py`, `api/agent_platform/harness.py`, `api/tests/test_mcp_connections.py`: enable unfiltered paged registered-service inventory and guide model to live per-service tool inventory.
+
+No new provider scopes, migrations, services or production resource settings. The namespace host still supports one active logical session; bounded waiting and a larger per-run call allowance are not a durable queue or proof of hundred-user/hundred-request physical capacity. Dedicated multi-session scheduling and isolation qualification, MCP result-bound/error propagation, durable graph resume, tool receipt detail, and content-level artifact verification remain follow-up work.
+
 ## 2026-12-11 — Empty MCP search result compatibility
 
 - `api/agent_platform/gateway_protocol.py`: normalize only empty tool content lists to the JSON string `[]` before existing validation; preserve role, outstanding call ID, and nontext restrictions.

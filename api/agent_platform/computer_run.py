@@ -46,7 +46,7 @@ class ComputerRunGrant:
 
     def __post_init__(self):
         if (not isinstance(self.scope, ComputerScope)
-                or type(self.max_calls) is not int or not 1 <= self.max_calls <= 24
+                or type(self.max_calls) is not int or not 1 <= self.max_calls <= 256
                 or type(self.deadline_seconds) is not int or not 60 <= self.deadline_seconds <= 600):
             raise ValueError("Invalid computer run grant")
 
@@ -174,8 +174,13 @@ class ComputerRun:
         This bounded in-request wait is not a durable Hatchet queue.
         """
         self._reservation_attempted = True
+        # Long foreground grants should wait for real capacity rather than
+        # fail at an unrelated 30-second pilot ceiling. Preserve the execution
+        # deadline and headroom; this is bounded waiting, not durable queuing.
+        wait_budget = (self._grant.deadline_seconds - 60
+                       if self._grant.deadline_seconds == 600 else _ADMISSION_WAIT_SECONDS)
         wait_until = monotonic() + max(0, min(
-            _ADMISSION_WAIT_SECONDS,
+            wait_budget,
             self._time_left() - _ADMISSION_EXECUTION_HEADROOM_SECONDS,
         ))
         delay = _ADMISSION_RETRY_INITIAL_SECONDS

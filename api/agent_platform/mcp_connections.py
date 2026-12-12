@@ -886,6 +886,89 @@ class OAuthConnectionManager:
         return await self._grant(owner=owner,alias=alias,capability=None,authorized=authorized,
                                  automatic_chat=automatic_chat,catalog=True)
 
+    async def inspect_provider_access(self, *, owner, alias, authorized,
+                                      automatic_chat=False, installation_id=None, page=1):
+        """Read provider-supplied authority, not a local permission decision.
+
+        The live account grant is owner-bound and refreshes credentials. For
+        providers lacking resource introspection, retain explicit unknowns.
+        Never return raw credentials or arbitrary provider response fields.
+        """
+        if type(page) is not int or not 1 <= page <= 999999 or (
+                installation_id is not None and (type(installation_id) is not int
+                or not 1 <= installation_id <= 9999999999999999999)):
+            raise ConnectionDenied("Invalid access inventory page")
+        grant=await self.grant_catalog(owner=owner,alias=alias,authorized=authorized,
+                                       automatic_chat=automatic_chat)
+        rows=await self.list_connections(owner)
+        account=next((r for r in rows if r["connection_id"]==alias and r["status"]=="active"),None)
+        if account is None:
+            raise ConnectionDenied("Account no longer active")
+        result={"service":account["provider_id"],"connection_id":alias,
+                "granted_oauth_scopes":account["scopes"],
+                "foreground_read_consent":account["automatic_chat"],
+                "foreground_write_consent":account["automatic_actions"],
+                "resource_access":"unknown",
+                "note":"Scopes and advertised tools alone do not establish effective resource permissions. The provider enforces each invocation."}
+        if account["provider_id"]!="github":
+            return result
+        from .mcp_network_boundary import enabled
+        provider=reviewed_providers().get("github")
+        if not enabled() or not grant.isolated or not provider:
+            return {**result,"status":"resource_discovery_unavailable"}
+        path="/user/installations" if installation_id is None else f"/user/installations/{installation_id}/repositories"
+        url=f"https://api.github.com{path}?per_page=5&page={page}"
+        http=self._http(provider)
+        try:
+            response=await http.get(url,headers={"Authorization":grant.headers["Authorization"],
+                "Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"})
+            if response.status_code != 200:
+                return {**result,"status":"resource_discovery_denied_or_unavailable","provider_status":response.status_code}
+            raw=response.json()
+        except (ValueError,httpx.HTTPError,RuntimeError):
+            return {**result,"status":"resource_discovery_unavailable"}
+        finally:
+            if self.http is None:
+                await http.aclose()
+        key="installations" if installation_id is None else "repositories"
+        if not isinstance(raw,dict) or not isinstance(raw.get(key),list) or len(raw[key])>5:
+            return {**result,"status":"resource_discovery_unavailable"}
+        def text_field(value):
+            return value[:256] if isinstance(value,str) else None
+        def permissions(value, *, app=False):
+            if not isinstance(value,dict):
+                return {}
+            return {k:v for k,v in value.items() if isinstance(k,str)
+                    and re.fullmatch(r"[a-z_]{1,64}",k)
+                    and (v in ("read","write","admin") if app else type(v) is bool)}
+        items=[]
+        for item in raw[key]:
+            if not isinstance(item,dict):
+                return {**result,"status":"resource_discovery_unavailable"}
+            if installation_id is None:
+                ident=item.get("id")
+                if type(ident) is not int or ident<=0:
+                    return {**result,"status":"resource_discovery_unavailable"}
+                owner_info=item.get("account") or {}
+                items.append({"installation_id":ident,"account":text_field(owner_info.get("login")) if isinstance(owner_info,dict) else None,
+                    "repository_selection":item.get("repository_selection") if item.get("repository_selection") in ("all","selected") else "unknown",
+                    "installation_permissions":permissions(item.get("permissions"),app=True),
+                    "suspended":bool(item.get("suspended_at"))})
+            else:
+                name=text_field(item.get("full_name"))
+                if not name:
+                    return {**result,"status":"resource_discovery_unavailable"}
+                items.append({"repository":name,"private":item.get("private") if type(item.get("private")) is bool else None,
+                    "user_permissions":permissions(item.get("permissions")),
+                    "archived":item.get("archived") if type(item.get("archived")) is bool else None})
+        total=raw.get("total_count")
+        total=total if type(total) is int and total>=0 else None
+        more=(page*5<total) if total is not None else len(items)==5
+        return {**result,"status":"live","resource_access":"installation_inventory",
+                "source":"github_app_user_token","page":page,"next_page":page+1 if more and page<999999 else None,
+                "total_count":total, key:items,
+                "note":"Installation permissions, selected repositories and reported user permissions are separate facts. Public reads and branch rules may differ; absence from this page is not denial. Provider enforces effective access."}
+
     async def grant_dynamic_action(self,*,owner,alias,capability,authorized,automatic_chat=False,foreground_action=False):
         """Action service only: live-discovered exact schema and current account consent."""
         from .mcp_actions import require_action_gate
