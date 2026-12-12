@@ -69,11 +69,14 @@ class ComputerRun:
     A failed allocation can leave an orphan until provider TTL; no cleanup
     claim is made without a signed destroy receipt.
     """
-    def __init__(self, transport: ScopedComputerTransport, grant: ComputerRunGrant, *, admission=None, authorize=None, pre_reserved=False, warm_pool=None, operation_admission_factory=None):
+    def __init__(self, transport: ScopedComputerTransport, grant: ComputerRunGrant, *, admission=None, authorize=None, pre_reserved=False, warm_pool=None, operation_admission_factory=None, direct_process=False):
         if warm_pool is not None and (admission is None or not callable(authorize) or pre_reserved):
             raise ValueError("Warm reuse requires fresh trusted Personal admission and authority")
         if operation_admission_factory is not None and (not callable(operation_admission_factory) or not callable(authorize) or pre_reserved or warm_pool is not None or getattr(transport, 'personal_files', False) is not True):
             raise ValueError("Trusted persistent computer operation admission required")
+        if direct_process and (getattr(transport,'personal_files',False) is not True or not callable(authorize) or admission is None or warm_pool is not None or pre_reserved):
+            raise ValueError("Trusted direct process execution required")
+        self._direct_process=direct_process
         self._operation_admission_factory = operation_admission_factory
         self._operation_cleanup_confirmed = True
         self._warm_pool = warm_pool
@@ -245,14 +248,14 @@ class ComputerRun:
 
     async def _execute_personal_operation(self, tool_id, args):
         # A request is not a computer. Reserve resources for each operation,
-        # commit its owner filesystem revision, then release the physical slot.
+        # access its existing owner filesystem, then release the physical slot.
         # No worker slot is held while the model reasons between calls.
         operation_id=uuid4()
         scope=ComputerScope('personal',self.scope.principal_id,str(operation_id))
         admission=self._operation_admission_factory(scope,operation_id)
         child=ComputerRun(self._transport,ComputerRunGrant(scope,max_calls=1,
             deadline_seconds=max(60,min(600,int(self._time_left())))),
-            admission=admission,authorize=self._authorize)
+            admission=admission,authorize=self._authorize,direct_process=True)
         child.telemetry=self.telemetry
         try:
             return await asyncio.wait_for(child._execute(tool_id,args),timeout=self._time_left())
@@ -295,6 +298,16 @@ class ComputerRun:
                         await asyncio.wait_for(self._admission.mark_dispatched(),timeout=self._time_left())
                     remaining = self._time_left()
                     self._allocation_attempted = True
+                    if self._direct_process:
+                        from .computer import namespace_allocation_id
+                        self._sandbox_id=namespace_allocation_id(self.scope,self._transport.backend)
+                        output=await asyncio.wait_for(self._transport.run_personal_process(
+                            scope=self.scope,tool_id=tool_id,args=args),timeout=remaining)
+                        # Only the signed completed-and-destroyed receipt permits
+                        # releasing the hold without a second runner round trip.
+                        self._allocation_cleanup_confirmed=True
+                        self._sandbox_id=None
+                        return output
                     allocated = await self._observe("computer_allocate",asyncio.wait_for(
                         self._transport.create(scope=self._grant.scope, profile="coding",
                             ttl_seconds=max(60, min(1800, self._grant.deadline_seconds + 120))),
@@ -478,7 +491,7 @@ def computer_tools(run: ComputerRun) -> list:
         if enabled():
             item.description = TOOL_DESCRIPTIONS[item.name]
         if run.persistent_files_enabled:
-            item.description += " In this configuration files belong to the authenticated user and persist across conversations. Inspect existing files and use distinct paths for unrelated work; execution processes do not persist between calls."
+            item.description += " In this configuration files belong to the authenticated user and persist across conversations. Inspect existing files and use distinct paths for unrelated work; each call executes an independent process; background processes are not yet supported."
         item.handle_tool_error = True
         item.handle_validation_error = "Invalid computer arguments; inspect the tool schema."
     return bound
