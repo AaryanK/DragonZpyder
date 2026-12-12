@@ -34,10 +34,46 @@ function ScopeDetails({scopes,requested=false}){
   return <details><summary>{requested?"Requested scopes":"Granted scopes"}</summary>{scopes.length?<ul>{scopes.map((scope,i)=><li key={i}>{scope}</li>)}</ul>:<p>No scope strings were reported. This does not imply unrestricted or absent access.</p>}</details>;
 }
 
+/** Provider-owned installation selection is separate from our stored OAuth consent. */
+function GitHubSetup({accountId,session,onReady}){
+  const [status,setStatus]=useState(null),[checking,setChecking]=useState(true);
+  const current=useRef(null);
+  const refresh=useCallback(async()=>{
+    current.current?.abort();
+    const controller=new AbortController();current.current=controller;
+    setChecking(true);
+    const live=()=>current.current===controller&&!controller.signal.aborted&&workspaceState.session===session;
+    try{
+      const result=await nativeRequest("/dz/internal/mcp/connections/"+encodeURIComponent(accountId)+"/github-setup",{signal:controller.signal});
+      if(!live())return;
+      if(result.connection_id!==accountId||result.provider_id!=="github"||!["ready","installation_required","repository_access_required","unknown"].includes(result.status))throw Error("Invalid GitHub setup status");
+      let installUrl=null;
+      try{const u=new URL(result.installation_url);if(u.origin==="https://github.com"&&!u.username&&!u.password&&!u.search&&!u.hash&&/^\/apps\/[a-z0-9-]+\/installations\/new$/.test(u.pathname))installUrl=u.href;}catch{}
+      setStatus({...result,installation_url:installUrl});
+    }catch(e){if(live())setStatus({status:"unknown"});}
+    finally{if(live())setChecking(false);}
+  },[accountId,session]);
+  useEffect(()=>{
+    setStatus(null);void refresh();
+    const focus=()=>void refresh();
+    window.addEventListener("focus",focus);
+    return ()=>{window.removeEventListener("focus",focus);current.current?.abort();current.current=null;};
+  },[refresh]);
+  const value=status?.status;
+  return <section aria-label="GitHub repository access" className="dz-center-row-body">
+    <small role="status">{checking?"Checking GitHub repository access…":value==="ready"?"Repository access verified":value==="installation_required"?"GitHub authorized — app installation required":value==="repository_access_required"?"GitHub installed — repository access required":"GitHub repository access unverified"}</small>
+    {!checking&&value!=="ready"&&<><p>GitHub controls which repositories this account may access. Install the app or configure repository access on GitHub, then return here.</p>
+      {status?.installation_url&&value==="installation_required"&&<a href={status.installation_url} target="_blank" rel="noopener noreferrer">Install GitHub App</a>}
+      <a href="https://github.com/settings/installations" target="_blank" rel="noopener noreferrer">Manage GitHub installations and repositories</a></>}
+    <button type="button" disabled={checking} onClick={()=>void refresh()}>Check repository access</button>
+    {!checking&&value==="ready"&&onReady&&<button type="button" onClick={onReady}>Continue in chat</button>}
+  </section>;
+}
+
 // Inline control receives only a server-projected connector requirement.
 export function McpConnectionInline({request,origin}){
   const s=useWorkspaceState();
-  const [busy,setBusy]=useState(false),[note,setNote]=useState("");
+  const [busy,setBusy]=useState(false),[note,setNote]=useState(""),[githubAlias,setGithubAlias]=useState(null);
   const guard=useRef(null);
   const provider=request?.provider_id,mode=request?.mode,alias=request?.connection_id;
   const valid=providerValid(provider)&&(mode==="connect"&&!alias||mode==="enable"&&aliasValid(alias));
@@ -82,6 +118,13 @@ export function McpConnectionInline({request,origin}){
         if(!connected)throw Error("Connection not confirmed. Check Connected Apps before trying again.");
       }
       if(!live())return;
+      if(provider==="github"){
+        const id=mode==="enable"?alias:accounts[0]?.connection_id;
+        if(!aliasValid(id))throw Error("GitHub account not confirmed.");
+        setGithubAlias(id);
+        setNote("GitHub account saved. Verify repository access before continuing.");
+        return;
+      }
       // The original objective and previous receipts remain in the same
       // conversation. Start a fresh authorized turn; do not replay the old request.
       if(popup)try{popup.close();}catch{}
@@ -102,10 +145,13 @@ export function McpConnectionInline({request,origin}){
     <p>Authorize this account once for requested foreground reads and writes, including live-discovered tools within provider permissions. You can revoke access in Connected Apps. Explicit provider review requirements still apply.</p>
     <button type="button" className="approve-btn" disabled={busy||s.sending||s.recoveryLocked} onClick={()=>void connect()}>{busy?"Checking connection…":mode==="connect"?"Connect and continue":"Enable and continue"}</button>
     {note&&<p role="status">{note}</p>}
+    {githubAlias&&current()&&<GitHubSetup key={githubAlias} accountId={githubAlias} session={origin.session} onReady={()=>{
+      if(current()&&typeof workspaceState.prompt==="function"&&!workspaceState.sending&&!workspaceState.recoveryLocked&&!workspaceState.runLimitReached)workspaceState.prompt("My GitHub repository access is verified. Continue my previous task from recorded results; retain the original constraints and do not replay completed or uncertain operations.");
+    }}/>}
   </section>;
 }
 
-export function NativeMcpCenter({ onClose, page = "connections", embedded=false }) {
+export function NativeMcpCenter({ onClose, page = "connections", embedded=false, initialProvider="" }) {
   const [activePage,setActivePage]=useState(["tasks","library","activity"].includes(page)?page:"connections");
   const dialogRef=useRef(null);
   useModalFocus(dialogRef,!embedded);
@@ -115,7 +161,7 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false 
   const providers=catalog?.providers||[],connections=catalog?.connections||[];
   const selection=workspace.selectedMcpConnections;
   const [busy,setBusy]=useState(false),[localError,setError]=useState(""),[success,setSuccess]=useState("");
-  const [appQuery,setAppQuery]=useState(()=>{const p=new URLSearchParams(location.search).get("provider");return providerValid(p)?p:"";});
+  const [appQuery,setAppQuery]=useState(()=>{const p=initialProvider||new URLSearchParams(location.search).get("provider");return providerValid(p)?p:"";});
   const read=useRef(null),mounted=useRef(false);
   const live=()=>Boolean(session&&workspaceState.session===session&&workspaceState.firstParty);
   const ready=catalog?.status==="ready";
@@ -243,16 +289,17 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false 
               {account.status==="active"&&<label><input type="checkbox" aria-label={"Allow automatic chat reads for "+(account.label||account.provider_id)} checked={account.automatic_chat} disabled={busy||!ready} onChange={e=>void setAutomatic(account,e.target.checked)}/> Allow automatic chat reads</label>}
               {account.status==="active"&&<label><input type="checkbox" aria-label={"Allow foreground writes for "+(account.label||account.provider_id)} checked={account.automatic_actions} disabled={busy||!ready} onChange={e=>void setAutomatic(account,e.target.checked||account.automatic_chat,e.target.checked)}/> Allow foreground writes for requested operations</label>}
               <ScopeDetails scopes={account.scopes}/>
+              {ready&&account.status==="active"&&account.provider_id==="github"&&<GitHubSetup key={session+":"+account.connection_id} accountId={account.connection_id} session={session}/> }
               {account.expires_at&&<small>Recorded access-token expiry: {new Date(account.expires_at).toLocaleString()}</small>}
             </div>
             {account.status==="active"?<button className="dz-center-small-button" type="button" disabled={busy||!ready} onClick={()=>void disconnect(account)}>Disconnect</button>:
               providers.some(p=>p.provider_id===account.provider_id)&&<button className="dz-center-small-button" type="button" disabled={busy||!ready} onClick={()=>void connect(account.provider_id)}>Reconnect (new authorization)</button>}
           </div>)}</div>
           <McpActionReview/>
-          <div className="dz-center-section-header"><h3>Add a provider</h3></div><p className="dz-center-fineprint">Connecting authorizes reviewed and live-discovered tools for your foreground requests, within the permissions you grant at the provider. You can disable either after connecting. It does not authorize background writes.</p>
+          <div className="dz-center-section-header"><h3>Available apps</h3></div><p className="dz-center-fineprint">Connecting authorizes reviewed and live-discovered tools for your foreground requests, within the permissions you grant at the provider. You can disable either after connecting. It does not authorize background writes.</p>
           {ready&&!busy&&providers.length === 0 && <p>No reviewed OAuth providers are enabled
             for this deployment.</p>}
-          <div className={embedded?"v4-app-grid":"dz-center-list"}>{providers.filter(p=>!embedded||appMatch(p.provider_id,p.description)).map(p => <div className={"dz-center-row"+(embedded?" v4-app-card":"")} key={p.provider_id}>
+          <div className={embedded?"v4-app-grid":"dz-center-list"}>{providers.filter(p=>(!embedded||appMatch(p.provider_id,p.description))&&!connections.some(a=>a.provider_id===p.provider_id&&a.status==="active")).map(p => <div className={"dz-center-row"+(embedded?" v4-app-card":"")} key={p.provider_id}>
             {embedded&&<div className="v4-app-symbol"><UiIcon name="plug"/><span>Provider</span></div>}
             <div className="dz-center-row-body"><strong>{p.provider_id}</strong>
               <small>{p.description || "MCP provider"}</small><ScopeDetails scopes={p.requested_scopes} requested/></div>

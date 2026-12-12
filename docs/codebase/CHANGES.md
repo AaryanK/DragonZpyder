@@ -1,5 +1,39 @@
 # Codebase change records
 
+## 2026-12-12 — Computer tool schema regression fix
+
+- `api/agent_platform/computer_run.py`: preserve unbound tool-schema introspection without dereferencing a missing Computer run; persistent-workspace guidance remains conditional on a bound run.
+
+## 2026-12-12 — Persistent Personal Computer disk and concurrent process dispatch
+
+- `apps/sandbox_runner/namespace_backend.mjs`: retire undeployed owner-wide snapshot serialization; mount only the authenticated owner's stable persistent disk into independent offline processes, qualify same-owner shared writes and cross-owner isolation, add one signed process dispatch with confirmed cleanup.
+- `apps/sandbox_runner/namespace_guest.py`: execute against the direct mounted workspace without snapshot restore/capture, preserving private temporary state and descendant cleanup.
+- `apps/sandbox_runner/coordination.mjs`: retain existing shared physical capacity and operation claims; remove undeployed encrypted snapshot table and owner-wide transaction.
+- `apps/sandbox_runner/scope.mjs`: validate optional signed persistence mode without changing the default legacy request projection.
+- `apps/sandbox_runner/server.mjs`: require explicit persistent mode and stable owner-identity key; route private signed direct process execution.
+- `api/agent_platform/computer.py`: verify signed process identity and cleanup in one runner call.
+- `api/agent_platform/computer_run.py`: release foreground physical capacity after each operation without creating a conversation-owned computer; preserve uncertain-outcome reconciliation.
+- `api/agent_platform/computer_admission.py`: use existing admission ledger for physical execution leases rather than temporary conversation warm reuse.
+- `api/agent_platform/harness.py`: describe shared personal disk and ordinary concurrent file semantics in configured mode.
+- `apps/sandbox_runner/namespace_backend.test.mjs`: owner identity, mount path restrictions, overlapping same-owner operations, cross-owner isolation and direct dispatch tests.
+- `api/tests/test_native_harness_extensions.py`: verify one runner dispatch and release per foreground tool call.
+- `apps/sandbox_runner/README.md`: document the actual mounted-volume requirement and production qualification gates.
+
+Default remains disabled. Actual volume and kernel qualification, storage quotas/retention/deletion, persistent background processes, durable capacity scheduling and multi-replica resource management are outstanding. No production rollout or sub-two-second result is claimed.
+
+## 2026-12-12 — Computer multi-session qualification increment
+
+- `apps/sandbox_runner/namespace_backend.mjs`: replace global session and busy flag with bounded session map and per-ID lifecycle locks, qualify concurrent synthetic guests at configured capacity, keep cleanup and snapshot isolation.
+- `apps/sandbox_runner/coordination.mjs`: atomically fence configured shared host capacity across overlapping boots; retain running/uncertain claims and tombstones.
+- `apps/sandbox_runner/server.mjs`: read and report namespace capacity in existing private runner service.
+- `api/agent_platform/computer_admission.py`: accept namespace capacities 1–8 and align same-owner physical admission to effective global capacity without a lower independent owner slot limit; preserve spend and legacy VM policy.
+- `apps/sandbox_runner/namespace_backend.test.mjs`: exercise overlapping same-owner operations, scoped snapshots, failure isolation, per-session serialization and cross-boot database capacity.
+- `api/tests/test_native_harness_extensions.py`: verify physical capacity configuration and bounds.
+- `apps/sandbox_runner/README.md`: document rollout and matching capacity settings; single replica retained.
+
+Default remains one session. No production setting changes, durable queue, persistent workspace migration or multi-replica routing in this increment. Further qualification required before raising capacity.
+
+
 ## 2026-12-12 — Composable Web exploration widgets and frame hardening
 
 - `web/frontend/src/GenerativeUI.jsx`: Add validated nested tabs, searchable sortable local grids and same-unit multi-series charts; bound recursive cost and keep exact source values available.
@@ -3113,3 +3147,44 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `api/tests/test_first_party_chat.py`: bounded unique receipt metadata projection and raw payload exclusion regression.
 - `api/tests/test_native_harness_extensions.py`: verify native-only receipt and streaming guidance.
 - Fresh CI and live authenticated acceptance pending. Existing streaming transport and privacy contract unchanged. No arbitrary connector result exposure, direct new tool execution, dynamic subscriptions, or deployment.
+
+## 2026-12-12 — Configuration-only MCP onboarding (PR #358)
+
+- `api/agent_platform/mcp_connections.py`: Allow validated per-provider OAuth configuration and metadata-only grants without a predefined read tool.
+- `api/agent_platform/mcp_broker.py`: Permit empty capability sets exclusively for metadata-only validation; preserve executable grant validation.
+- `api/agent_platform/mcp_host.py`: Use metadata-only validation when opening the SDK session for advertised catalogs.
+- `api/agent_platform/mcp_network_boundary.py`: Restrict empty grants to signed catalog operations across the isolated host boundary.
+- `api/agent_platform/mcp_managed_catalog.py`: Bind live-discovered actions for providers without reviewed reads and rank advertised descriptions.
+- `api/agent_platform/tool_relevance.py`: Include optional advertised capability descriptions in app search relevance.
+- `api/main.py`: Add admin-only provider configuration validation and running registry metadata.
+- `web/main.py`: Add CSRF-guarded provider-specific Railway desired configuration registration.
+- `web/frontend/src/admin.jsx`: Add provider registration form and running registry in admin Configuration.
+- `api/tests/test_dynamic_mcp_onboarding.py`: Cover configuration-only provider registration, empty metadata grant and discovery authorization.
+
+## Verified Google import sign-in
+
+- `api/identity/provider_http.py`: Resolve eligible pending imported accounts through a fresh exact Google proof and a receipted activation transaction before session creation.
+- `api/identity/schema_verified_google_import_activation.sql`: Install narrowly scoped schema-owner activation function without broadening direct account updates or generic approval grants.
+- `api/tests/test_identity_provider_http.py`: Exercise automatic activation, legacy migration fallback, and denied activation without issuing a session.
+- `api/tests/test_identity_activation_postgres.py`: Exercise real PostgreSQL receipt constraints, repeated activation, blocked accounts and restricted role permissions.
+
+
+## GitHub installation onboarding
+
+- `api/agent_platform/mcp_connection_http.py`: Add session- and owner-scoped GitHub setup readiness endpoint backed by bounded existing provider metadata, no-store responses and fixed GitHub installation URL; distinguish confirmed empty from unknown access. No expanded provider authority.
+- `api/agent_platform/mcp_managed_catalog.py`: Return setup guidance when the existing provider inspection confirms no visible installations; retain live provider permission semantics and direct users to Connected Apps.
+- `web/frontend/src/NativeMcpCenter.jsx`: Display GitHub installation/repository readiness, safe provider links and rechecks on focus or user request; require verified access and explicit inline continuation in the originating conversation.
+- `api/tests/test_mcp_github_boundary.py`: Add readiness and owner/revocation regression cases, including empty, partial, denied and positive provider inventories.
+- `web/frontend/tests/native-routing.spec.js`: Exercise installed-versus-authorized state and explicit continuation without replay after repository verification. CI and second-user live acceptance pending.
+
+
+## Native composer discovery and OAuth return UX
+
+- `web/frontend/src/WorkspaceControls.jsx`: Show searchable live provider catalog and owner-scoped connected-account status in composer; select an existing eligible opaque alias or open the relevant app setup; retain attachment and task controls without automatic OAuth or permission grants.
+- `web/frontend/src/PersonalTemplate.jsx`: Route composer setup through the native Apps surface, carrying selected provider focus without creating another overlay; keep legacy fallback and existing selection indicator.
+- `web/frontend/src/NativeMcpCenter.jsx`: Focus requested app and avoid duplicate connect buttons for active providers; keep independent account authorization controls and exact approval reviewer.
+- `web/workspace.css`: Bound and compact composer discovery scrolling and app search across viewports without changing authorization.
+- `web/frontend/src/McpActionReview.jsx`: Separate actual pending records from collapsed recent terminal/executing history; preserve exact argument review, state guards and explicit one-shot decisions.
+- `api/agent_platform/mcp_connection_http.py`: Redirect successful browser OAuth's clean authenticated landing to the native Apps page instead of returning raw HTML; existing state, PKCE, session checks and native completion remain intact.
+- `api/tests/test_mcp_connections.py`: Assert callback redirect chain and clean native Apps destination without token exposure.
+- `web/frontend/tests/native-routing.spec.js`: Verify connected and available app discovery/filtering and collapsed historical action review; retain existing permission and continuation tests. CI and live acceptance pending.

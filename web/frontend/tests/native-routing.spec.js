@@ -1294,6 +1294,7 @@ test("Generated action review uses real approval records and exact one-shot prov
   await expect(review.getByRole("region",{name:"Provider question"})).toBeVisible();
   await review.getByRole("button",{name:"Stop continuation"}).click();
   await expect.poll(()=>cancelled).toBe(1);
+  await review.getByText("Recent action history (1)",{exact:true}).click();
   await expect(review.getByText(/cancelled · expires/)).toBeVisible();
   expect(posts).toHaveLength(2);
 });
@@ -1435,9 +1436,16 @@ test("Connected apps preserve selections on failed refresh and expose inactive l
   await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Apps fixture"}}));
   await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
   await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
-  await page.route("**/dz/internal/mcp/providers",r=>r.fulfill({json:{providers:[{provider_id:"fixture",description:"Fixture provider",requested_scopes:["read:repo"]}]}}));
+  await page.route("**/dz/internal/mcp/providers",r=>r.fulfill({json:{providers:[{provider_id:"fixture",description:"Fixture provider",requested_scopes:["read:repo"]},{provider_id:"other",description:"Other provider",requested_scopes:[]}]}}));
   await page.route("**/dz/internal/mcp/connections",r=>unavailable?r.fulfill({status:503,json:{detail:"Unavailable"}}):r.fulfill({json:{connections:[{connection_id:alias,status:"active",provider_id:"fixture",label:"Active fixture",scopes:["read:repo"]},{connection_id:expired,status:"expired",provider_id:"fixture",label:"Expired fixture",scopes:[]}]}}));
   await page.goto("/app");
+  await page.getByRole("button",{name:"Open attachment and input menu"}).click();
+  const menu=page.getByRole("group",{name:"Input options"});
+  await expect(menu.getByRole("button",{name:/Fixture provider/})).toContainText("Connected");
+  await expect(menu.getByRole("button",{name:/Other provider/})).toContainText("Connect to use");
+  await menu.getByRole("searchbox",{name:"Search apps and tools"}).fill("other");
+  await expect(menu.getByRole("button",{name:/Fixture provider/})).toHaveCount(0);
+  await page.keyboard.press("Escape");
   await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Apps",exact:true}).click();
   const apps=page.getByRole("region",{name:"DragonZpyder MCP connections"});
   const active=apps.getByRole("checkbox",{name:"Active fixture",exact:true});
@@ -1725,7 +1733,7 @@ test("MCP selection survives Account to Chat navigation and refresh, but not ide
 
 test("inline MCP account consent continues the same conversation without replaying the original prompt",async({page})=>{
   const cid="00000000-0000-4000-8000-000000000197",alias="c"+"a".repeat(30);
-  const requests=[];let enabled=false,consentCalls=0;
+  const requests=[];let enabled=false,consentCalls=0,installed=false;
   await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
   await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
   await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,agent_stream_enabled:true,automatic_tools_enabled:true}}));
@@ -1737,6 +1745,7 @@ test("inline MCP account consent continues the same conversation without replayi
   await page.route("**/dz/v2/personal/conversations/"+cid+"/workflow-results",r=>r.fulfill({json:{workflow_results:[],mcp_action_updates:[]}}));
   await page.route("**/dz/internal/mcp/providers",r=>r.fulfill({json:{providers:[{provider_id:"github",description:"GitHub",requested_scopes:[]}]}}));
   await page.route("**/dz/internal/mcp/connections",r=>r.fulfill({json:{connections:[{connection_id:alias,provider_id:"github",label:"Fixture",status:"active",automatic_chat:true,automatic_actions:enabled,scopes:[]}]}}));
+  await page.route("**/dz/internal/mcp/connections/"+alias+"/github-setup",r=>r.fulfill({json:{provider_id:"github",connection_id:alias,status:installed?"ready":"installation_required",installation_url:"https://github.com/apps/dragonzpyder/installations/new"}}));
   await page.route("**/dz/internal/mcp/connections/"+alias+"/automatic-chat",r=>{
     expect(r.request().postDataJSON()).toEqual({enabled:true,actions:true});consentCalls++;enabled=true;
     return r.fulfill({json:{automatic_chat:true,automatic_actions:true}});
@@ -1754,6 +1763,13 @@ test("inline MCP account consent continues the same conversation without replayi
   await expect(card).toBeVisible();
   expect(consentCalls).toBe(0);
   await card.getByRole("button",{name:"Enable and continue"}).click();
+  await expect(card.getByText("GitHub authorized — app installation required")).toBeVisible();
+  await expect(card.getByRole("link",{name:"Install GitHub App"})).toHaveAttribute("href","https://github.com/apps/dragonzpyder/installations/new");
+  expect(requests).toHaveLength(1);
+  installed=true;
+  await card.getByRole("button",{name:"Check repository access"}).click();
+  await expect(card.getByText("Repository access verified")).toBeVisible();
+  await card.getByRole("button",{name:"Continue in chat"}).click();
   await expect(page.getByText("Continuation returned",{exact:true})).toBeVisible();
   expect(consentCalls).toBe(1);
   expect(requests).toHaveLength(2);

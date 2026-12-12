@@ -1,8 +1,8 @@
 """Trusted PID-1 worker inside a fresh, unprivileged Linux namespace.
 
-Only a bounded JSON workspace snapshot crosses the namespace boundary.
-Never extract user-controlled files on the service filesystem. The worker
-has no credentials, network access, host mount, or other user's workspace.
+Legacy mode transfers bounded snapshots. Personal mode directly mounts only
+its own durable workspace. Neither mode receives service credentials, network
+access or other users' files.
 """
 from __future__ import annotations
 
@@ -178,9 +178,16 @@ def main():
         print(json.dumps({"probe": True, "pid": 1, "uid": os.getuid(), "cleanup": True,
                           "namespaces": {n: os.readlink("/proc/self/ns/"+n) for n in ("pid","mnt","net","ipc","user","uts")}}))
         return
-    if not isinstance(packet, dict) or set(packet) != {"tool", "arguments", "workspace"}:
+    persistent = isinstance(packet, dict) and packet.get("persistent") is True
+    if not isinstance(packet, dict) or set(packet) != ({"tool", "arguments", "persistent"} if persistent else {"tool", "arguments", "workspace"}):
         raise ValueError("Invalid namespace request")
-    restore(packet["workspace"])
+    if persistent:
+        # Exact mount is established by the trusted host, never by the model.
+        mounts = Path("/proc/self/mountinfo").read_text().splitlines()
+        if not any(row.split(" ")[4] == str(ROOT) for row in mounts):
+            raise RuntimeError("Persistent workspace mount unavailable")
+    else:
+        restore(packet["workspace"])
     request = STATE / "request.json"
     request.write_text(json.dumps(packet["arguments"]), encoding="utf-8")
     os.chmod(request, 0o400)
@@ -192,7 +199,8 @@ def main():
         raise RuntimeError("Tool receipt unavailable")
     if (code == 0) != result["ok"]:
         raise RuntimeError("Tool receipt exit mismatch")
-    print(json.dumps({"packet": result, "workspace": capture(), "cleanup": True},
+    storage = {"persistent": True} if persistent else {"workspace": capture()}
+    print(json.dumps({"packet": result, **storage, "cleanup": True},
                      separators=(",", ":"), ensure_ascii=True))
 
 

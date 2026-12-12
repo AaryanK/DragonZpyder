@@ -128,8 +128,8 @@ class ReviewedProvider:
                 raise ConnectionDenied("Operly MCP issuer or OAuth client is not pinned")
         url = _safe_https(row["mcp_url"])
         issuer = _safe_https(row["issuer"])
-        tools = row["readonly_tools"]
-        if (not isinstance(tools, list) or not 1 <= len(tools) <= 40
+        tools = row.get("readonly_tools", [])
+        if (not isinstance(tools, list) or len(tools) > 40
                 or any(not isinstance(t, str) or not _TOOL.fullmatch(t) for t in tools)
                 or len(tools) != len(set(tools))):
             raise ConnectionDenied("Provider tools require independent read-only review")
@@ -162,7 +162,9 @@ class ReviewedProvider:
         if not isinstance(description, str) or len(description) > 500:
             raise ConnectionDenied("Invalid provider description")
         from .mcp_host import SDK_MODES,LEGACY,MODERN,valid_primitive_id
-        sdk_mode=row.get("sdk_mode",LEGACY)
+        sdk_mode=row.get("sdk_mode",MODERN if not tools else LEGACY)
+        if not tools and (sdk_mode != MODERN or provider_id in {"github", "operly"}):
+            raise ConnectionDenied("Discovery-only onboarding requires the modern third-party SDK")
         if not isinstance(sdk_mode,str) or sdk_mode not in SDK_MODES:
             raise ConnectionDenied("Unsupported MCP SDK mode")
         primitives=[]
@@ -263,6 +265,48 @@ def _oauth_transport_kwargs(provider, oauth_client_class=None):
     return {"transport": CompatibleTransport()}
 
 
+DYNAMIC_PROVIDER_ENV_PREFIX = "DRAGONZPYDER_MCP_PROVIDER_"
+
+
+def dynamic_provider_config(row: dict) -> tuple[str, dict]:
+    """Validate operator-managed configuration-only OAuth providers.
+
+    Only dedicated client-secret references are allowed; no unattended or
+    implicitly trusted read permissions are created by registration.
+    """
+    allowed = {"provider_id", "mcp_url", "issuer", "description", "registration",
+               "client_id", "client_secret_env", "token_endpoint_auth_method",
+               "client_id_metadata_url", "requested_scopes"}
+    if not isinstance(row, dict) or set(row) - allowed:
+        raise ConnectionDenied("Invalid dynamic provider configuration")
+    pid = row.get("provider_id")
+    if not isinstance(pid, str) or not re.fullmatch(r"[a-z][a-z0-9]{1,30}", pid) or pid in {"github", "operly"}:
+        raise ConnectionDenied("Invalid or reserved dynamic provider ID")
+    description = row.get("description")
+    if not isinstance(description, str) or not description.strip():
+        raise ConnectionDenied("Provider description required")
+    expected_secret = "DZ_MCP_PROVIDER_" + pid.upper() + "_CLIENT_SECRET"
+    secret_env = row.get("client_secret_env", "")
+    if secret_env not in ("", expected_secret):
+        raise ConnectionDenied("Only provider-specific client secrets may be referenced")
+    mode = row.get("registration", "pre_registered")
+    if (mode != "pre_registered" and (row.get("client_id") or secret_env)
+            or mode != "client_id_metadata" and row.get("client_id_metadata_url")):
+        raise ConnectionDenied("Incompatible OAuth registration fields")
+    if not isinstance(row.get("requested_scopes", []), list):
+        raise ConnectionDenied("Requested scopes must be a list")
+    auth = row.get("token_endpoint_auth_method", "client_secret_basic" if secret_env else "none")
+    if (secret_env and auth == "none") or (not secret_env and auth != "none"):
+        raise ConnectionDenied("OAuth client authentication and credential reference must agree")
+    normalized = dict(row)
+    normalized["registration"] = mode
+    normalized["token_endpoint_auth_method"] = auth
+    parsed = ReviewedProvider.parse({**normalized, "sdk_mode": "sdk_auto"})
+    if urlsplit(parsed.mcp_url).path in ("", "/"):
+        raise ConnectionDenied("An exact MCP endpoint path is required")
+    return DYNAMIC_PROVIDER_ENV_PREFIX + pid.upper() + "_JSON", normalized
+
+
 def reviewed_providers() -> dict[str, ReviewedProvider]:
     """Admin-controlled only. User/model input cannot register server URLs."""
     raw = os.getenv("DRAGONZPYDER_MCP_OAUTH_PROVIDERS_JSON", "[]")
@@ -270,6 +314,17 @@ def reviewed_providers() -> dict[str, ReviewedProvider]:
         raise ConnectionDenied("Provider registry exceeds limit")
     rows = json.loads(raw)
     if not isinstance(rows, list) or len(rows) > 100:
+        raise ConnectionDenied("Invalid operator registry")
+    # Each provider has a separate variable; never rewrite the shared manifest.
+    for key, value in sorted(os.environ.items()):
+        if key.startswith(DYNAMIC_PROVIDER_ENV_PREFIX) and key.endswith("_JSON"):
+            if len(value.encode()) > 8192:
+                raise ConnectionDenied("Dynamic provider configuration exceeds limit")
+            expected, config = dynamic_provider_config(json.loads(value))
+            if key != expected:
+                raise ConnectionDenied("Dynamic provider identity does not match configuration key")
+            rows.append({**config, "sdk_mode": "sdk_auto"})
+    if len(rows) > 100:
         raise ConnectionDenied("Invalid operator registry")
     # GitHub App user tokens carry installation/repository permissions, not
     # OAuth scopes. Expose independently reviewed foreground read operations.
@@ -1002,7 +1057,10 @@ class OAuthConnectionManager:
                     if not namespace_enabled() or provider.provider_id=="operly":
                         raise ConnectionDenied("Live third-party catalog unavailable")
                     if catalog:
-                        capability=sorted(provider.readonly_tools)[0]
+                        # A metadata request must never manufacture an executable tool grant.
+                        # Keep the existing anchor for reviewed providers; new discovery-only
+                        # providers carry an empty, catalog-only capability set.
+                        capability=next(iter(sorted(provider.readonly_tools)), None)
                     elif (provider.sdk_mode!="sdk_auto" or not isinstance(capability,str)
                             or not _TOOL.fullmatch(capability)
                             or capability in provider.readonly_tools or capability in dict(provider.approval_tools)):
@@ -1010,7 +1068,7 @@ class OAuthConnectionManager:
                 approved=(dict(provider.approval_tools) if action else provider.readonly_tools if primitive_kind is None else
                           provider.resource_uris if primitive_kind=="resource" else
                           provider.prompt_names if primitive_kind=="prompt" else frozenset())
-                if (not dynamic_action and capability not in approved) or ((primitive_kind or action) and provider.sdk_mode!="sdk_auto"):
+                if (not (dynamic_action or catalog) and capability not in approved) or ((primitive_kind or action) and provider.sdk_mode!="sdk_auto"):
                     raise ConnectionDenied("MCP capability no longer approved")
                 required=set(dict(provider.approval_tools).get(capability,())) if action else set()
                 app_required=dict(provider.app_permissions).get(capability) if action else None
@@ -1035,7 +1093,7 @@ class OAuthConnectionManager:
             provider_id=alias, url=provider.mcp_url,
             allowed_hosts=frozenset({urlsplit(provider.mcp_url).hostname}),
             headers={"Authorization": "Bearer " + tokens["access_token"]},
-            capability_ids=frozenset({capability}) if primitive_kind is None else frozenset(),
+            capability_ids=frozenset({capability}) if primitive_kind is None and capability is not None else frozenset(),
             sdk_mode=provider.sdk_mode,primitive_kind=primitive_kind,
             primitive_id=capability if primitive_kind is not None else None,
             isolated=namespace_enabled(),

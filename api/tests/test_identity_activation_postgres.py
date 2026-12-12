@@ -112,8 +112,41 @@ async def test_activation_receipt_fence(monkeypatch):
                 await conn.execute("SELECT public.approve_imported_identity($1,$2)",a,receipt)
             assert await conn.fetchval("SELECT count(*) FROM public.identity_import_activation_receipts") == 1
             assert await conn.fetchval("SELECT count(*) FROM public.identity_accounts WHERE status='pending'") == 2
+            # Owner installs the narrow automatic Google path without changing
+            # existing account state or giving the API generic approval authority.
+            await conn.execute((ROOT / "schema_verified_google_import_activation.sql").read_text())
+            assert await conn.fetchval("SELECT count(*) FROM public.identity_import_activation_receipts") == 1
+            await conn.execute("INSERT INTO public.identity_provider_links(subject,provider,provider_subject,source,login_eligible) VALUES($1,'google','source-inactive','auth',TRUE)",c)
+            d, e = [str(uuid4()) for _ in range(2)]
+            for subject, email, state, link, eligible in [
+                (d,"d@example.test","disabled","disabled-google",True),
+                (e,"e@example.test","pending","ineligible-google",False),
+            ]:
+                await conn.execute("""
+                    INSERT INTO public.identity_accounts
+                    (subject,source_operly_user_id,email,display_name,source_active,status,email_verified_at)
+                    VALUES($1,$1,$2,'Synthetic',TRUE,$3,now())
+                """,subject,email,state)
+                await conn.execute("INSERT INTO public.identity_provider_links(subject,provider,provider_subject,source,login_eligible) VALUES($1,'google',$2,'auth',$3)",subject,link,eligible)
+            await conn.execute("SET SESSION AUTHORIZATION dz_identity_api")
+            try:
+                await _restricted_identity_role(conn)
+                assert not await conn.fetchval("SELECT has_function_privilege(current_user,'public.approve_imported_identity(text,uuid)','EXECUTE')")
+                for rejected in ("source-inactive","disabled-google","ineligible-google","unknown","a@example.test",""):
+                    assert await conn.fetchval("SELECT public.activate_verified_google_import($1::text)",rejected) is None
+                assert await conn.fetchval("SELECT public.activate_verified_google_import($1::text)","synthetic-google") == b
+                # Repeated logins reuse the original account, not another receipt.
+                assert await conn.fetchval("SELECT public.activate_verified_google_import($1::text)","synthetic-google") == b
+            finally:
+                await conn.execute("RESET SESSION AUTHORIZATION")
+            assert await conn.fetchval("SELECT status FROM public.identity_accounts WHERE subject=$1",b) == "active"
+            assert await conn.fetchval("SELECT count(*) FROM public.identity_import_activation_receipts") == 2
+            assert await conn.fetchval("SELECT count(*) FROM public.identity_import_activation_receipts WHERE subject=$1 AND proof_method='google'",b) == 1
+            assert await conn.fetchval("SELECT count(*) FROM public.identity_accounts WHERE subject IN ($1,$2,$3) AND status='active'",c,d,e) == 0
+
         finally:
             await conn.execute("""
+                DROP FUNCTION IF EXISTS public.activate_verified_google_import(text);
                 DROP FUNCTION IF EXISTS public.approve_imported_identity(text,uuid);
                 DROP TABLE IF EXISTS public.identity_import_activation_receipts, public.identity_import_proofs,
                   public.identity_authorization_interactions, public.identity_provider_challenges,
