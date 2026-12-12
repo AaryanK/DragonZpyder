@@ -189,3 +189,6 @@ The same renderer accepts v7 text, scatter with exact accessible values, measure
 
 ## Explicit surface and tool outcome presentation
 The Web request adapters explicitly mark Web chat; sharing a proxy does not imply Web. Transcript state stores the additive server-projected operation/outcome fields, and both execution cards and GenUI use the same labels. A provider response is not independent effect verification; waiting authorization and uncertainty remain distinct. CI/live qualification pending.
+
+## Curated typography
+The Web font catalog accepts bounded account preference IDs and supplies the same font stack to the picker and Web rendering. `fonts/README.md` lists pinned upstream blobs and notices. Font files are emitted by Vite and loaded on selection, not preloaded. Search and previews do not persist changes; existing revision-checked appearance save remains authoritative. Font styling may synthesize unavailable styles; Android requires its own rendering implementation.

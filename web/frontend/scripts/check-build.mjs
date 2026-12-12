@@ -85,3 +85,15 @@ for (const id of ["login-form","mode-tabs","signup-panel","reset-panel",
 }
 assert.ok(readdirSync(resolve(dist, "assets")).some(name => name.endsWith(".js")));
 console.log("React JSX pages, prerendered SEO, legacy controller IDs and styles verified");
+
+// Verify the curated font catalog and backend vocabulary agree, and every
+// font is emitted by Vite rather than fetched from a third-party service.
+const catalog=readFileSync(resolve(import.meta.dirname,'../src/FontCatalog.js'),'utf8');
+const appearance=readFileSync(resolve(import.meta.dirname,'../../../api/agent_platform/product_appearance.py'),'utf8');
+const curated=[...catalog.matchAll(/id:"(google_[a-z0-9]+)"/g)].map(m=>m[1]);
+assert.equal(curated.length,19);
+assert.equal(new Set(curated).size,curated.length);
+const fontEnum=appearance.match(/font: Literal\[(.*?)\]/)?.[1]||'';
+assert.deepEqual([...fontEnum.matchAll(/"(google_[a-z0-9]+)"/g)].map(m=>m[1]).sort(),curated.slice().sort());
+const assets=readdirSync(resolve(dist,'assets'));
+for(const id of curated){const stem=id.slice(7);assert.ok(assets.some(name=>name.startsWith(stem+'-')&&name.endsWith('.ttf')),id+': bundled asset missing');assert.match(catalog,new RegExp(stem+'-OFL\\.txt'));}

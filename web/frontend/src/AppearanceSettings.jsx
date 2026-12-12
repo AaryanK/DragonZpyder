@@ -2,6 +2,16 @@ import React,{useEffect,useState} from "react";
 import {defaultUiPreferences,readUiPreferences,saveUiPreferences,normalizeUiPreferences} from "./ui-preferences.js";
 import {defaultAppearance,useProductAppearance} from "./ProductAppearance.jsx";
 import {UiIcon} from "./UiIcon.jsx";
+import {fontCatalog,fontChoice} from "./FontCatalog.js";
+
+function TypographyPicker({font,onChange}){
+ const [query,setQuery]=useState("");
+ const selected=fontChoice(font);
+ const matches=fontCatalog.filter(f=>f.id===font||(`${f.label} ${f.group}`).toLowerCase().includes(query.trim().toLowerCase()));
+ const groups=[...new Set(matches.map(f=>f.group))];
+ return <div className="dz-font-picker"><label>Find a font<input type="search" value={query} placeholder="Search fonts or categories" onChange={e=>setQuery(e.target.value)}/></label><label>Typography<select value={font} onChange={e=>onChange(e.target.value)}>{groups.map(group=><optgroup key={group} label={group}>{matches.filter(f=>f.group===group).map(f=><option key={f.id} value={f.id}>{f.label}</option>)}</optgroup>)}</select></label><div className="dz-font-sample" aria-label="Typography preview" style={{fontFamily:selected.stack}}><strong>{selected.label}</strong><p>The quick brown fox jumps over the lazy dog.</p><p>0123456789 · Aa Bb Cc</p>{font==="google_notosansdevanagari"&&<p lang="ne">नमस्ते, यो अक्षरको नमुना हो।</p>}</div><small>{matches.length} matching choices · preview only until saved.</small>{selected.license&&<details><summary>Font license (SIL OFL)</summary><pre className="dz-font-license">{selected.license}</pre></details>}</div>;
+}
+
 
 export function AppearanceSettings({ownerId}){
  const account=useProductAppearance(ownerId||null);
@@ -27,7 +37,7 @@ export function AppearanceEditor({ownerId,account}){
  {select("Theme","theme",[["light","Light"],["dark","Dark"],["system","System"]])}
  {color("Accent","accent","#f47731")}{color("Background glow","ambient","#ffaf72")}
  {slider("Glow intensity","glow",0,150)}
- {select("Typography","font",[["system","System"],["editorial","Editorial"],["humanist","Humanist"],["mono","Monospace"],["times_new_roman","Times New Roman"],["arial","Arial"],["georgia","Georgia"],["verdana","Verdana"],["courier_new","Courier New"]])}
+ <TypographyPicker font={draft.font} onChange={font=>setDraft(p=>({...p,font}))}/>
  {slider("Font size","fontScale",85,125)}
  {select("Navigation","navPosition",[["auto","Automatic"],["left","Left"],["top","Top"],["bottom","Bottom"]])}
  {select("Density","density",[["comfortable","Comfortable"],["compact","Compact"],["spacious","Spacious"]])}

@@ -948,3 +948,46 @@ Existing paths (no tracked-file additions): `api/agent_platform/harness.py`, `ap
 
 ### Explicit surface and execution outcome update
 Existing paths: `web/main.py`, `web/frontend/src/runtime.jsx`, `web/frontend/src/workspace-controller.js`, `api/agent_platform/first_party_chat.py`, `web/frontend/src/transcript-store.js`, `web/frontend/src/PersonalTemplate.jsx`, `web/frontend/src/GenerativeUI.jsx`, and existing API/Web/Playwright tests implement explicit surface routing and public outcome projection. No new files or runtime service.
+
+### Self-hosted Web typography
+
+- [`web/frontend/src/fonts/inter.ttf`](../../web/frontend/src/fonts/inter.ttf) — Bundled upstream licensed font.
+- [`web/frontend/src/fonts/inter-OFL.txt`](../../web/frontend/src/fonts/inter-OFL.txt) — Original font license notice.
+- [`web/frontend/src/fonts/manrope.ttf`](../../web/frontend/src/fonts/manrope.ttf) — Bundled upstream licensed font.
+- [`web/frontend/src/fonts/manrope-OFL.txt`](../../web/frontend/src/fonts/manrope-OFL.txt) — Original font license notice.
+- [`web/frontend/src/fonts/dmsans.ttf`](../../web/frontend/src/fonts/dmsans.ttf) — Bundled upstream licensed font.
+- [`web/frontend/src/fonts/dmsans-OFL.txt`](../../web/frontend/src/fonts/dmsans-OFL.txt) — Original font license notice.
+- [`web/frontend/src/fonts/outfit.ttf`](../../web/frontend/src/fonts/outfit.ttf) — Bundled upstream licensed font.
+- [`web/frontend/src/fonts/outfit-OFL.txt`](../../web/frontend/src/fonts/outfit-OFL.txt) — Original font license notice.
+- [`web/frontend/src/fonts/roboto.ttf`](../../web/frontend/src/fonts/roboto.ttf) — Bundled upstream licensed font.
+- [`web/frontend/src/fonts/roboto-OFL.txt`](../../web/frontend/src/fonts/roboto-OFL.txt) — Original font license notice.
+- [`web/frontend/src/fonts/opensans.ttf`](../../web/frontend/src/fonts/opensans.ttf) — Bundled upstream licensed font.
+- [`web/frontend/src/fonts/opensans-OFL.txt`](../../web/frontend/src/fonts/opensans-OFL.txt) — Original font license notice.
+- [`web/frontend/src/fonts/ibmplexsans.ttf`](../../web/frontend/src/fonts/ibmplexsans.ttf) — Bundled upstream licensed font.
+- [`web/frontend/src/fonts/ibmplexsans-OFL.txt`](../../web/frontend/src/fonts/ibmplexsans-OFL.txt) — Original font license notice.
+- [`web/frontend/src/fonts/lato.ttf`](../../web/frontend/src/fonts/lato.ttf) — Bundled upstream licensed font.
+- [`web/frontend/src/fonts/lato-OFL.txt`](../../web/frontend/src/fonts/lato-OFL.txt) — Original font license notice.
+- [`web/frontend/src/fonts/lora.ttf`](../../web/frontend/src/fonts/lora.ttf) — Bundled upstream licensed font.
+- [`web/frontend/src/fonts/lora-OFL.txt`](../../web/frontend/src/fonts/lora-OFL.txt) — Original font license notice.
+- [`web/frontend/src/fonts/ebgaramond.ttf`](../../web/frontend/src/fonts/ebgaramond.ttf) — Bundled upstream licensed font.
+- [`web/frontend/src/fonts/ebgaramond-OFL.txt`](../../web/frontend/src/fonts/ebgaramond-OFL.txt) — Original font license notice.
+- [`web/frontend/src/fonts/cinzel.ttf`](../../web/frontend/src/fonts/cinzel.ttf) — Bundled upstream licensed font.
+- [`web/frontend/src/fonts/cinzel-OFL.txt`](../../web/frontend/src/fonts/cinzel-OFL.txt) — Original font license notice.
+- [`web/frontend/src/fonts/jost.ttf`](../../web/frontend/src/fonts/jost.ttf) — Bundled upstream licensed font.
+- [`web/frontend/src/fonts/jost-OFL.txt`](../../web/frontend/src/fonts/jost-OFL.txt) — Original font license notice.
+- [`web/frontend/src/fonts/urbanist.ttf`](../../web/frontend/src/fonts/urbanist.ttf) — Bundled upstream licensed font.
+- [`web/frontend/src/fonts/urbanist-OFL.txt`](../../web/frontend/src/fonts/urbanist-OFL.txt) — Original font license notice.
+- [`web/frontend/src/fonts/plusjakartasans.ttf`](../../web/frontend/src/fonts/plusjakartasans.ttf) — Bundled upstream licensed font.
+- [`web/frontend/src/fonts/plusjakartasans-OFL.txt`](../../web/frontend/src/fonts/plusjakartasans-OFL.txt) — Original font license notice.
+- [`web/frontend/src/fonts/jetbrainsmono.ttf`](../../web/frontend/src/fonts/jetbrainsmono.ttf) — Bundled upstream licensed font.
+- [`web/frontend/src/fonts/jetbrainsmono-OFL.txt`](../../web/frontend/src/fonts/jetbrainsmono-OFL.txt) — Original font license notice.
+- [`web/frontend/src/fonts/firacode.ttf`](../../web/frontend/src/fonts/firacode.ttf) — Bundled upstream licensed font.
+- [`web/frontend/src/fonts/firacode-OFL.txt`](../../web/frontend/src/fonts/firacode-OFL.txt) — Original font license notice.
+- [`web/frontend/src/fonts/sourcecodepro.ttf`](../../web/frontend/src/fonts/sourcecodepro.ttf) — Bundled upstream licensed font.
+- [`web/frontend/src/fonts/sourcecodepro-OFL.txt`](../../web/frontend/src/fonts/sourcecodepro-OFL.txt) — Original font license notice.
+- [`web/frontend/src/fonts/notosans.ttf`](../../web/frontend/src/fonts/notosans.ttf) — Bundled upstream licensed font.
+- [`web/frontend/src/fonts/notosans-OFL.txt`](../../web/frontend/src/fonts/notosans-OFL.txt) — Original font license notice.
+- [`web/frontend/src/fonts/notosansdevanagari.ttf`](../../web/frontend/src/fonts/notosansdevanagari.ttf) — Bundled upstream licensed font.
+- [`web/frontend/src/fonts/notosansdevanagari-OFL.txt`](../../web/frontend/src/fonts/notosansdevanagari-OFL.txt) — Original font license notice.
+- [`web/frontend/src/FontCatalog.js`](../../web/frontend/src/FontCatalog.js) — Web font catalog and provenance documentation.
+- [`web/frontend/src/fonts/README.md`](../../web/frontend/src/fonts/README.md) — Web font catalog and provenance documentation.

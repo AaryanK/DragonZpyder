@@ -1,5 +1,57 @@
 # Codebase change records
 
+## 2026-12-12 — Curated, self-hosted Web fonts
+
+- `api/agent_platform/product_appearance.py`: Extend the existing bounded persisted font vocabulary with curated Web families, retaining older IDs and validation.
+- `api/tests/test_product_appearance.py`: Verify all newly accepted IDs and rejection of arbitrary font names or CSS.
+- `web/frontend/src/ProductAppearance.jsx`: Apply the validated catalog and remove account font state on sign-out.
+- `web/frontend/src/AppearanceSettings.jsx`: Search grouped typography choices, preview selection before save, and show the bundled license.
+- `web/frontend/src/design-tokens.css`: Serve locally bundled fonts on demand using font-display swap, with fallback and monospace code preservation.
+- `web/frontend/scripts/check-build.mjs`: Verify the catalog matches API identifiers and all font assets are emitted by Vite.
+- `web/frontend/tests/native-routing.spec.js`: Check same-origin font loading, account font application and lazy loading.
+- `web/frontend/src/FontCatalog.js`: Canonical Web catalog mapping bounded font IDs to preview stacks, groups and exact OFL notices.
+- `web/frontend/src/fonts/inter.ttf`: Unmodified licensed Inter font, imported from verified Google Fonts blob 047c92f6e2212473dc436020afed689527076d44.
+- `web/frontend/src/fonts/inter-OFL.txt`: Original Inter copyright and SIL Open Font License notice retained with bundled font.
+- `web/frontend/src/fonts/manrope.ttf`: Unmodified licensed Manrope font, imported from verified Google Fonts blob 75274da58537d6123b14f2cd0c355ad4681fc2b3.
+- `web/frontend/src/fonts/manrope-OFL.txt`: Original Manrope copyright and SIL Open Font License notice retained with bundled font.
+- `web/frontend/src/fonts/dmsans.ttf`: Unmodified licensed DM Sans font, imported from verified Google Fonts blob c672f98060af9b2c85fca704ebd5ad9a8717c1df.
+- `web/frontend/src/fonts/dmsans-OFL.txt`: Original DM Sans copyright and SIL Open Font License notice retained with bundled font.
+- `web/frontend/src/fonts/outfit.ttf`: Unmodified licensed Outfit font, imported from verified Google Fonts blob 466d6245f9582df39bf73da91a8b3c938fd061cd.
+- `web/frontend/src/fonts/outfit-OFL.txt`: Original Outfit copyright and SIL Open Font License notice retained with bundled font.
+- `web/frontend/src/fonts/roboto.ttf`: Unmodified licensed Roboto font, imported from verified Google Fonts blob 5522a368d9072fd88c299916e61fcff369949061.
+- `web/frontend/src/fonts/roboto-OFL.txt`: Original Roboto copyright and SIL Open Font License notice retained with bundled font.
+- `web/frontend/src/fonts/opensans.ttf`: Unmodified licensed Open Sans font, imported from verified Google Fonts blob 9db85693b027f3b05f6d77471d215f20707127c1.
+- `web/frontend/src/fonts/opensans-OFL.txt`: Original Open Sans copyright and SIL Open Font License notice retained with bundled font.
+- `web/frontend/src/fonts/ibmplexsans.ttf`: Unmodified licensed IBM Plex Sans font, imported from verified Google Fonts blob 30f837e8b02e8ecddce6cbebc425b1f422392515.
+- `web/frontend/src/fonts/ibmplexsans-OFL.txt`: Original IBM Plex Sans copyright and SIL Open Font License notice retained with bundled font.
+- `web/frontend/src/fonts/lato.ttf`: Unmodified licensed Lato font, imported from verified Google Fonts blob 0f3d0f837d24834b9b5b0a6b735459c56f5e75c3.
+- `web/frontend/src/fonts/lato-OFL.txt`: Original Lato copyright and SIL Open Font License notice retained with bundled font.
+- `web/frontend/src/fonts/lora.ttf`: Unmodified licensed Lora font, imported from verified Google Fonts blob ee1914c3746140523de2940d267ec2215bd85d5b.
+- `web/frontend/src/fonts/lora-OFL.txt`: Original Lora copyright and SIL Open Font License notice retained with bundled font.
+- `web/frontend/src/fonts/ebgaramond.ttf`: Unmodified licensed EB Garamond font, imported from verified Google Fonts blob 52d34b86ec20977f222ce37e8158e6b3002c0a31.
+- `web/frontend/src/fonts/ebgaramond-OFL.txt`: Original EB Garamond copyright and SIL Open Font License notice retained with bundled font.
+- `web/frontend/src/fonts/cinzel.ttf`: Unmodified licensed Cinzel font, imported from verified Google Fonts blob d218a0b9c8879fd5a708872cc0ef357e507b35ca.
+- `web/frontend/src/fonts/cinzel-OFL.txt`: Original Cinzel copyright and SIL Open Font License notice retained with bundled font.
+- `web/frontend/src/fonts/jost.ttf`: Unmodified licensed Jost font, imported from verified Google Fonts blob cdf8630280e37a7e8040dd5a32e3c13a9794e6d4.
+- `web/frontend/src/fonts/jost-OFL.txt`: Original Jost copyright and SIL Open Font License notice retained with bundled font.
+- `web/frontend/src/fonts/urbanist.ttf`: Unmodified licensed Urbanist font, imported from verified Google Fonts blob a867bdd9cbfb5a0cd30a7c5a06f0d71c3db62192.
+- `web/frontend/src/fonts/urbanist-OFL.txt`: Original Urbanist copyright and SIL Open Font License notice retained with bundled font.
+- `web/frontend/src/fonts/plusjakartasans.ttf`: Unmodified licensed Plus Jakarta Sans font, imported from verified Google Fonts blob 0cb13a998ed525ba226d911b10d6c4c4f923a961.
+- `web/frontend/src/fonts/plusjakartasans-OFL.txt`: Original Plus Jakarta Sans copyright and SIL Open Font License notice retained with bundled font.
+- `web/frontend/src/fonts/jetbrainsmono.ttf`: Unmodified licensed JetBrains Mono font, imported from verified Google Fonts blob aa310be8b717fe3774f9444dd89d5f4101cc6d10.
+- `web/frontend/src/fonts/jetbrainsmono-OFL.txt`: Original JetBrains Mono copyright and SIL Open Font License notice retained with bundled font.
+- `web/frontend/src/fonts/firacode.ttf`: Unmodified licensed Fira Code font, imported from verified Google Fonts blob 83f2b3875f734f135154f18bb4f13d4075186927.
+- `web/frontend/src/fonts/firacode-OFL.txt`: Original Fira Code copyright and SIL Open Font License notice retained with bundled font.
+- `web/frontend/src/fonts/sourcecodepro.ttf`: Unmodified licensed Source Code Pro font, imported from verified Google Fonts blob 4d668281b3b2c6d699b5569e49bd60121152125f.
+- `web/frontend/src/fonts/sourcecodepro-OFL.txt`: Original Source Code Pro copyright and SIL Open Font License notice retained with bundled font.
+- `web/frontend/src/fonts/notosans.ttf`: Unmodified licensed Noto Sans font, imported from verified Google Fonts blob 75575046c015ff623a848096a15779867ba71453.
+- `web/frontend/src/fonts/notosans-OFL.txt`: Original Noto Sans copyright and SIL Open Font License notice retained with bundled font.
+- `web/frontend/src/fonts/notosansdevanagari.ttf`: Unmodified licensed Noto Sans Devanagari font, imported from verified Google Fonts blob 163f04bddc5a96fc523e4080466cac5c588f6594.
+- `web/frontend/src/fonts/notosansdevanagari-OFL.txt`: Original Noto Sans Devanagari copyright and SIL Open Font License notice retained with bundled font.
+
+No third-party browser font API or new dependency. Web catalog only; native Android rendering is separate. Exact-head CI pending.
+
+
 ## 2026-12-12 — Shared expandable artifact workspace
 
 - `web/frontend/src/NativeFileLibrary.jsx`: Add native modal read-only workspace using the existing owner-scoped preview reader, with download, Escape and focus restoration; Library can expand a non-editing preview.

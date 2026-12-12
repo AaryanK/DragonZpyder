@@ -1971,3 +1971,25 @@ test("restored execution shows recorded provider outcomes and time without dispa
   await expect(panel.getByText("Earlier execution events were not retained.")).toBeVisible();
   expect(dispatches).toBe(0);
 });
+
+
+test("curated font selection loads local bytes, previews, and saves the canonical ID",async({page})=>{
+ const id="font-fixture-account",cid="00000000-0000-4000-8000-000000000195";
+ const prefs={theme:"light",accent:null,ambient:null,glow:100,font:"google_ebgaramond",fontScale:100,density:"comfortable",navPosition:"auto",sidebarWidth:265,cornerRadius:20,glassBlur:18,messageWidth:800,navLabels:true};
+ const loaded=[],external=[];page.on("request",r=>{if(r.resourceType()==="font")loaded.push(r.url());if(/fonts\.googleapis\.com|fonts\.gstatic\.com/.test(r.url()))external.push(r.url());});
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id,display_name:"Font fixture"}}));
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Font test"}]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"A sample in EB Garamond."}]}}));
+ await page.route("**/dz/v2/personal/appearance",r=>r.fulfill({json:{revision:1,preferences:prefs}}));
+ await page.goto("/app");
+ await expect(page.locator("html")).toHaveAttribute("data-v4-font","google_ebgaramond");
+ await expect(page.getByText("A sample in EB Garamond.",{exact:true})).toHaveCSS("font-family",/DZ EB Garamond/);
+ await expect.poll(()=>page.evaluate(async()=>{const f=await document.fonts.load('16px "DZ EB Garamond"');return f.length>0&&f.every(face=>face.status==="loaded");})).toBe(true);
+ expect(loaded.some(url=>/\/assets\/ebgaramond-.*\.ttf/.test(url))).toBe(true);
+ expect(loaded.filter(url=>/\/assets\/(?:manrope|firacode|cinzel)-/.test(url))).toHaveLength(0);
+ expect(external).toHaveLength(0);
+});

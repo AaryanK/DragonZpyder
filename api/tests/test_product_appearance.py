@@ -93,3 +93,13 @@ def test_project_inputs_and_owner_guard():
 def test_named_font_preference(font):
     assert AppearancePatch(font=font).changes()=={"font":font}
 
+
+
+@pytest.mark.parametrize('font',["google_inter","google_manrope","google_dmsans","google_outfit","google_roboto","google_opensans","google_ibmplexsans","google_lato","google_lora","google_ebgaramond","google_cinzel","google_jost","google_urbanist","google_plusjakartasans","google_jetbrainsmono","google_firacode","google_sourcecodepro","google_notosans","google_notosansdevanagari"])
+def test_curated_bundled_font_preferences(font):
+    assert AppearancePatch(font=font).changes()=={'font':font}
+
+@pytest.mark.parametrize('font',['url(https://example.test/font)','google_not_supported','Inter','<script>'])
+def test_unregistered_font_rejected(font):
+    with pytest.raises(ValidationError):
+        AppearancePatch(font=font)

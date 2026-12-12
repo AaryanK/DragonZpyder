@@ -565,3 +565,34 @@ html:is([data-v4-font="times_new_roman"],[data-v4-font="arial"],[data-v4-font="g
 .dz-artifact-workspace-body .dz-preview-text{max-height:none}
 .dz-artifact-workspace-body iframe{height:calc(90dvh - 190px)!important;min-height:250px}
 @media(max-width:600px){.dz-artifact-workspace{width:100vw;height:100dvh;border:0;border-radius:0}.dz-artifact-workspace-body{padding:10px}.dz-artifact-workspace-body iframe{height:calc(100dvh - 210px)!important}}
+
+/* Bundled OFL Google Fonts. No external font API, no eager preload. */
+@font-face{font-family:"DZ Inter";src:url("./fonts/inter.ttf") format("truetype");font-style:normal;font-weight:100 900;font-display:swap}
+@font-face{font-family:"DZ Manrope";src:url("./fonts/manrope.ttf") format("truetype");font-style:normal;font-weight:200 800;font-display:swap}
+@font-face{font-family:"DZ DM Sans";src:url("./fonts/dmsans.ttf") format("truetype");font-style:normal;font-weight:100 1000;font-display:swap}
+@font-face{font-family:"DZ Outfit";src:url("./fonts/outfit.ttf") format("truetype");font-style:normal;font-weight:100 900;font-display:swap}
+@font-face{font-family:"DZ Roboto";src:url("./fonts/roboto.ttf") format("truetype");font-style:normal;font-weight:100 900;font-display:swap}
+@font-face{font-family:"DZ Open Sans";src:url("./fonts/opensans.ttf") format("truetype");font-style:normal;font-weight:300 800;font-display:swap}
+@font-face{font-family:"DZ IBM Plex Sans";src:url("./fonts/ibmplexsans.ttf") format("truetype");font-style:normal;font-weight:100 700;font-display:swap}
+@font-face{font-family:"DZ Lato";src:url("./fonts/lato.ttf") format("truetype");font-style:normal;font-weight:400;font-display:swap}
+@font-face{font-family:"DZ Lora";src:url("./fonts/lora.ttf") format("truetype");font-style:normal;font-weight:400 700;font-display:swap}
+@font-face{font-family:"DZ EB Garamond";src:url("./fonts/ebgaramond.ttf") format("truetype");font-style:normal;font-weight:400 800;font-display:swap}
+@font-face{font-family:"DZ Cinzel";src:url("./fonts/cinzel.ttf") format("truetype");font-style:normal;font-weight:400 900;font-display:swap}
+@font-face{font-family:"DZ Jost";src:url("./fonts/jost.ttf") format("truetype");font-style:normal;font-weight:100 900;font-display:swap}
+@font-face{font-family:"DZ Urbanist";src:url("./fonts/urbanist.ttf") format("truetype");font-style:normal;font-weight:100 900;font-display:swap}
+@font-face{font-family:"DZ Plus Jakarta Sans";src:url("./fonts/plusjakartasans.ttf") format("truetype");font-style:normal;font-weight:200 800;font-display:swap}
+@font-face{font-family:"DZ JetBrains Mono";src:url("./fonts/jetbrainsmono.ttf") format("truetype");font-style:normal;font-weight:100 800;font-display:swap}
+@font-face{font-family:"DZ Fira Code";src:url("./fonts/firacode.ttf") format("truetype");font-style:normal;font-weight:300 700;font-display:swap}
+@font-face{font-family:"DZ Source Code Pro";src:url("./fonts/sourcecodepro.ttf") format("truetype");font-style:normal;font-weight:200 900;font-display:swap}
+@font-face{font-family:"DZ Noto Sans";src:url("./fonts/notosans.ttf") format("truetype");font-style:normal;font-weight:100 900;font-display:swap}
+@font-face{font-family:"DZ Noto Sans Devanagari";src:url("./fonts/notosansdevanagari.ttf") format("truetype");font-style:normal;font-weight:100 900;font-display:swap}
+html[data-v4-appearance="true"]{--dz-font:var(--dz-account-font,system-ui,sans-serif)}
+html[data-v4-appearance="true"] #app-shell.dz-luminous-v4{font-family:var(--dz-font)}
+html[data-v4-font^="google_"] #app-shell.dz-luminous-v4 :is(.message-content,.workspace-breadcrumb strong,.v4-chats-title,#message-input,.v4-generated-ui){font-family:var(--dz-font)}
+html[data-v4-font^="google_"] #app-shell.dz-luminous-v4 :is(pre,code,kbd,samp){font-family:ui-monospace,monospace}
+.dz-font-picker{display:grid;gap:8px;min-width:0}
+.dz-font-picker label{display:grid;gap:4px;min-width:0}
+.dz-font-picker :is(input,select){width:100%;min-width:0}
+.dz-font-sample{border:1px solid currentColor;border-radius:10px;padding:10px;overflow-wrap:anywhere}
+.dz-font-sample p{margin:5px 0;font-size:16px;line-height:1.5}
+.dz-font-license{white-space:pre-wrap;overflow-wrap:anywhere;max-height:200px;overflow:auto;font-size:11px}
