@@ -998,3 +998,11 @@ Existing paths: `web/main.py`, `web/frontend/src/runtime.jsx`, `web/frontend/src
 - [`web/frontend/src/fonts/notosansdevanagari-OFL.txt`](../../web/frontend/src/fonts/notosansdevanagari-OFL.txt) — Original font license notice.
 - [`web/frontend/src/FontCatalog.js`](../../web/frontend/src/FontCatalog.js) — Web font catalog and provenance documentation.
 - [`web/frontend/src/fonts/README.md`](../../web/frontend/src/fonts/README.md) — Web font catalog and provenance documentation.
+
+### Surface registry
+
+- [`api/agent_platform/surfaces/registry.py`](../../api/agent_platform/surfaces/registry.py) — Server-owned Surface declarations and scoped discovery.
+- [`api/agent_platform/surfaces/web.py`](../../api/agent_platform/surfaces/web.py) — Server-owned Surface declarations and scoped discovery.
+- [`api/tests/test_surface_registry.py`](../../api/tests/test_surface_registry.py) — Surface binding and lazy dependency regression tests.
+- [`api/agent_platform/surfaces/__init__.py`](../../api/agent_platform/surfaces/__init__.py) — Server-owned Surface declarations and scoped discovery.
+- [`api/agent_platform/surfaces/README.md`](../../api/agent_platform/surfaces/README.md) — Surface directory guide and dependency boundary.

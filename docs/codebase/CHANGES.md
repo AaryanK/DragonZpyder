@@ -1,5 +1,16 @@
 # Codebase change records
 
+## 2026-12-12 — Surface reconciliation and production UI fixes
+
+- `api/agent_platform/surfaces/registry.py`: Validate surface factories and bind model tools lazily for the selected client.
+- `api/agent_platform/surfaces/web.py`: Keep Web GenUI schema discovery isolated and defer LangChain imports until harness binding.
+- `api/agent_platform/surfaces/__init__.py`: Register Web and Android independently of identity and transport authorization.
+- `api/tests/test_surface_registry.py`: Verify scoped binding, deferred dependency imports and factory invocation boundaries.
+- `web/frontend/src/transcript-store.js`: Group routine recorded calls and present semantic activity without inventing outcomes.
+- `web/frontend/src/PersonalTemplate.jsx`: Render bounded live activity with complete expandable technical receipts.
+- `web/frontend/src/design-tokens.css`: Remove the redundant accent-colored inner user message container.
+- `web/frontend/tests/native-routing.spec.js`: Add cross-accent message styling and long execution presentation regressions.
+
 ## 2026-12-12 — Computer tool schema regression fix
 
 - `api/agent_platform/computer_run.py`: preserve unbound tool-schema introspection without dereferencing a missing Computer run; persistent-workspace guidance remains conditional on a bound run.

@@ -1,5 +1,4 @@
 """Web presentation schema and model guidance; no execution authority."""
-from langchain_core.tools import tool
 from .registry import SurfaceDefinition
 
 WEB_UI_GUIDE = (
@@ -129,19 +128,26 @@ WEB_UI_GUIDE = (
 )
 
 
-@tool
-async def surface_web_describe() -> dict:
-    """Discover Web GenUI schemas and constraints for the current request.
-    A schema guide is not a rendering or execution receipt.
-    """
-    return {"surface": "web", "schema_version": 7, "guidance": WEB_UI_GUIDE}
+def build_web_surface_tools() -> tuple:
+    # Identity and HTTP ingress can recognize a surface without loading the
+    # optional agent runtime. Only the selected harness constructs its tools.
+    from langchain_core.tools import tool
+
+    @tool
+    async def surface_web_describe() -> dict:
+        """Discover Web GenUI schemas and constraints for the current request.
+        A schema guide is not a rendering or execution receipt.
+        """
+        return {"surface": "web", "schema_version": 7, "guidance": WEB_UI_GUIDE}
+
+    return (surface_web_describe,)
 
 
 WEB_SURFACE = SurfaceDefinition(
     name="web",
     product="dragonzpyder",
     modalities=frozenset({"text"}),
-    tools=(surface_web_describe,),
+    tool_factory=build_web_surface_tools,
     guidance=(
         "\nOPTIONAL GENERATIVE UI — surface.web: use semantic intent to choose useful presentation. "
         "Discover exact schemas with surface_web_describe before generating rich UI. "
