@@ -1873,6 +1873,8 @@ test("execution progress presents actual external operation and provider outcome
   await page.route("**/dz/v2/personal/chat/stream",r=>r.fulfill({contentType:"text/event-stream",body:[
     {type:"tool_status",id:"external",name:"prepare_mcp_action",status:"dispatched"},
     {type:"tool_status",id:"external",name:"prepare_mcp_action",status:"returned",operation:"merge_pull_request",outcome:"provider_response",elapsed_ms:250},
+    {type:"tool_status",id:"read1",name:"web_search",status:"returned",elapsed_ms:100},
+    {type:"tool_status",id:"read2",name:"web_search",status:"returned",elapsed_ms:200},
     {type:"tool_status",id:"next",name:"request_app_connection",status:"returned",outcome:"authorization_required"},
     {type:"done",response:{dispatch:"dragonzpyder_first_party",conversation_id:id,status:"incomplete",message:"External response received; another authorization is needed."}}
   ].map(e=>"data: "+JSON.stringify(e)+"\n\n").join("")}));
@@ -1884,6 +1886,8 @@ test("execution progress presents actual external operation and provider outcome
   await expect(panel.getByText("merge pull request",{exact:true})).toBeVisible();
   await expect(panel.getByText(/Provider response received · 0.3s/)).toBeVisible();
   await expect(panel.getByText("Waiting for authorization",{exact:true})).toBeVisible();
+  await expect(panel.getByText("web_search × 2",{exact:true})).toBeVisible();
+  await expect(panel.getByText(/0.3s summed tool time/)).toBeVisible();
   await expect(panel.getByText("prepare_mcp_action",{exact:true})).not.toBeVisible();
   await panel.getByText("Technical tool names",{exact:true}).click();
   await expect(panel.getByText("prepare_mcp_action",{exact:true})).toBeVisible();

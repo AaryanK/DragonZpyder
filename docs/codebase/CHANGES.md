@@ -1,5 +1,12 @@
 # Codebase change records
 
+## 2026-12-12 — Compact execution grouping
+
+- `web/frontend/src/transcript-store.js`: Group contiguous recorded returned calls without collapsing external action, failed, waiting or uncertain outcomes; summed duration is not elapsed wall time.
+- `web/frontend/src/PersonalTemplate.jsx`: Show repeat counts and summed tool durations, with individual calls retained in technical disclosure.
+- `web/frontend/tests/native-routing.spec.js`: Assert repeated calls group while the provider and authorization outcomes remain distinct.
+
+
 ## 2026-12-12 — Response-bound reusable artifact presentation
 
 - `api/agent_platform/first_party_chat.py`: Restore per-response ready artifacts using exact committed request identity and the existing owner-scoped ready output projection, never inferred names or URLs.

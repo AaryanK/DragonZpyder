@@ -13,6 +13,21 @@ export function executionStepStatus(step){
   return ({provider_response:"Provider response received",authorization_required:"Waiting for authorization",approval_required:"Waiting for approval",uncertain:"Outcome uncertain",failed:"Failed",returned:"Returned"})[step.outcome]||({dispatched:"Executing",returned:"Returned",failed:"Failed",unconfirmed:"Outcome uncertain"})[step.status]||"Unknown";
 }
 
+// Collapse only contiguous returned calls; do not group dispatch, failed,
+ // authorization, uncertainty or external action outcomes.
+export function groupExecutionSteps(steps){
+  const groups=[];
+  for(const step of steps){
+    const canGroup=step.status==="returned"&&(!step.outcome||step.outcome==="returned")&&step.name!=="prepare_mcp_action"&&step.name!=="request_app_connection";
+    const prev=groups.at(-1);
+    if(canGroup&&prev?.canGroup&&prev.name===step.name&&prev.operation===step.operation){
+      prev.count++;prev.calls.push(step);
+      prev.elapsed_ms=Number.isFinite(prev.elapsed_ms)&&Number.isFinite(step.elapsed_ms)?prev.elapsed_ms+step.elapsed_ms:undefined;
+    }else groups.push({...step,count:1,canGroup,calls:[step]});
+  }
+  return groups;
+}
+
 export function createExecutionProgress(prompt){
   const listeners=new Set(),files=new Map(),steps=new Map();
   let state={started:performance.now(),phase:"Waiting for execution",finished:false,files:[],steps:[],plan:[],model:""},sequence=0;
