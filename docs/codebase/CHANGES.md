@@ -2,6 +2,16 @@
 
 ## 2026-12-11 — Production request restoration and execution admission
 
+- `api/agent_platform/computer_run.py`: Expand metered foreground grant call count and capacity wait while preserving cleanup and isolation.
+- `api/agent_platform/execution_contract.py`: Recognize typed provider access denial as nontransient.
+- `api/agent_platform/gateway_protocol.py`: Define the provider access-denied protocol code.
+- `api/agent_platform/harness.py`: Guide the model to unfiltered service inventory and paged discovery.
+- `api/agent_platform/mcp_managed_catalog.py`: Return registered-service inventory with account status when the query is empty.
+- `api/agent_platform/run_telemetry.py`: Recognize provider access denial in execution telemetry.
+- `api/agent_platform/runtime.py`: Render actionable provider failure responses.
+- `api/main.py`: Translate upstream 401/403 into a typed sanitized gateway denial.
+- `api/tests/test_mcp_connections.py`: Test unfiltered service inventory and persisted authorization.
+
 - `api/agent_platform/first_party_chat.py`: store the server-generated checkpoint turn identity in the committed request response; reconstruct the user-visible final answer from that exact identity even when checkpoint evidence is incomplete. Recover unmatched legacy incomplete responses separately, without guessing their original turn.
 - `api/tests/test_first_party_chat.py`: verify stable turn association, replacement of incomplete checkpoint prose, and legacy recovery.
 - `web/frontend/src/workspace-controller.js`: remove the arbitrary three-running and twelve-retained conversation admission ceilings; retain same-conversation serialization and backend admission, bounded recovery index and session checks.
