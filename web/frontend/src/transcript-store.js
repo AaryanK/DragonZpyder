@@ -2,30 +2,75 @@
 // Controller and React consume the same store; transport does not import presentation.
 export const validArtifact=f=>f&&typeof f.id==="string"&&/^[a-f0-9-]{36}$/i.test(f.id)&&typeof f.filename==="string";
 const publicOutcomes=new Set(["returned","failed","uncertain","approval_required","authorization_required","provider_response"]);
-export function executionStepLabel(step){
-  if(typeof step.operation==="string"&&/^[A-Za-z0-9_.:-]{1,80}$/.test(step.operation))return step.operation.replace(/[_]+/g," ");
-  if(typeof step.name!=="string")return "Tool operation";
-  if(step.name==="invoke_tool"||step.name.startsWith("mcp_read_"))return "External read";
-  if(step.name==="prepare_mcp_action")return "External action";
-  return step.name;
+// UI vocabulary maps recorded tool names, never assistant prose or guessed results.
+const activityLabels = Object.freeze({
+  write_todos:["Planning the task","plan"], task:["Delegating work","tasks"],
+  search_tools:["Finding tools","search"], describe_tool:["Reading tool capabilities","tools"],
+  search_apps:["Finding connected apps","search"], list_app_tools:["Listing app tools","plug"],
+  discover_mcp_actions:["Discovering connected app tools","plug"], describe_mcp_action:["Reading app capabilities","plug"],
+  invoke_tool:["Using connected app","plug"], prepare_mcp_action:["Preparing external action","shield"],
+  get_mcp_action_status:["Checking external action","shield"], request_app_connection:["Connecting an app","plug"],
+  web_search:["Searching the web","globe"], web_fetch:["Reading a web source","globe"],
+  computer_shell:["Running a computer command","computer"], computer_python:["Running Python","computer"],
+  computer_read_file:["Reading a workspace file","file"], computer_write_file:["Writing a workspace file","file"],
+  computer_list_files:["Listing workspace files","folder"], computer_search_files:["Searching workspace files","search"],
+  computer_import_attachment:["Importing an attachment","file"], computer_inspect_attachment:["Inspecting an attachment","file"],
+  computer_read_pdf_page:["Reading a PDF page","file"], computer_publish_file:["Publishing a file","file"],
+  inspect_attachment:["Inspecting an attachment","file"], create_document_artifact:["Creating a document","file"],
+  create_spreadsheet_artifact:["Creating a spreadsheet","file"], create_text_artifact:["Creating a file","file"],
+  read_file:["Reading a file","file"], write_file:["Writing a file","file"], edit_file:["Editing a file","edit"],
+  ls:["Listing files","folder"], glob:["Finding files","search"], grep:["Searching file contents","search"],
+  eval:["Running a calculation","activity"], appearance_get:["Reading appearance settings","settings"],
+  appearance_update:["Updating appearance","settings"], memory_search:["Searching memory","search"],
+  user_chat_rename:["Renaming the conversation","edit"], surface_web_describe:["Preparing interactive presentation","panel"]
+});
+export function executionStepPresentation(step){
+  const name=typeof step.name==="string"?step.name:"";
+  const mapped=Object.hasOwn(activityLabels,name)?activityLabels[name]:null;
+  const external=name.startsWith("mcp_read_")||["invoke_tool","prepare_mcp_action","get_mcp_action_status"].includes(name);
+  const icon=mapped?.[1]||(external?"plug":name.startsWith("workflow_")?"tasks":"tools");
+  // Operation names come from validated server receipts. Do not display opaque alias suffixes.
+  if(typeof step.operation==="string"&&/^[A-Za-z0-9_.:-]{1,80}$/.test(step.operation)&&!/^mcp_read_/.test(step.operation)){
+    return {label:step.operation.replace(/[_]+/g," "),icon};
+  }
+  if(mapped)return {label:mapped[0],icon};
+  if(name.startsWith("mcp_read_"))return {label:"Reading from connected app",icon};
+  if(name.startsWith("workflow_"))return {label:"Working with a workflow",icon};
+  return {label:"Using a tool",icon};
 }
+export function executionStepLabel(step){return executionStepPresentation(step).label;}
 export function executionStepStatus(step){
   return ({provider_response:"Provider response received",authorization_required:"Waiting for authorization",approval_required:"Waiting for approval",uncertain:"Outcome uncertain",failed:"Failed",returned:"Returned"})[step.outcome]||({dispatched:"Executing",returned:"Returned",failed:"Failed",unconfirmed:"Outcome uncertain"})[step.status]||"Unknown";
 }
-
-// Collapse only contiguous returned calls; do not group dispatch, failed,
- // authorization, uncertainty or external action outcomes.
+export function executionStepNeedsAttention(step){
+  return step.status==="failed"||step.status==="unconfirmed"||["failed","uncertain","approval_required","authorization_required"].includes(step.outcome);
+}
+// Aggregate successful routine calls by exact recorded identity across intervening calls.
+// Preserve separate actions, provider responses, failures, authorizations and in-flight steps.
 export function groupExecutionSteps(steps){
-  const groups=[];
+  const groups=[],byKey=new Map();
   for(const step of steps){
-    const canGroup=step.status==="returned"&&(!step.outcome||step.outcome==="returned")&&step.name!=="prepare_mcp_action"&&step.name!=="request_app_connection";
-    const prev=groups.at(-1);
-    if(canGroup&&prev?.canGroup&&prev.name===step.name&&prev.operation===step.operation){
+    const canGroup=step.status==="returned"&&(!step.outcome||step.outcome==="returned")&&!["prepare_mcp_action","request_app_connection","get_mcp_action_status"].includes(step.name);
+    const key=JSON.stringify([step.name,step.operation??null]);
+    const prev=canGroup?byKey.get(key):null;
+    if(prev){
       prev.count++;prev.calls.push(step);
       prev.elapsed_ms=Number.isFinite(prev.elapsed_ms)&&Number.isFinite(step.elapsed_ms)?prev.elapsed_ms+step.elapsed_ms:undefined;
-    }else groups.push({...step,count:1,canGroup,calls:[step]});
+    }else{
+      const item={...step,count:1,canGroup,calls:[step]};
+      groups.push(item);if(canGroup)byKey.set(key,item);
+    }
   }
   return groups;
+}
+export function summarizeExecutionSteps(steps,limit=6){
+  const groups=groupExecutionSteps(steps);
+  const attention=steps.filter(executionStepNeedsAttention).length;
+  const running=steps.filter(step=>step.status==="dispatched").length;
+  const priority=groups.filter(step=>executionStepNeedsAttention(step)||step.status==="dispatched");
+  const routine=groups.filter(step=>!priority.includes(step));
+  const shown=new Set([...priority,...routine.slice().reverse()].slice(0,limit));
+  return {groups,visible:groups.filter(step=>shown.has(step)),hidden:groups.length-shown.size,attention,running};
 }
 
 export function createExecutionProgress(prompt,{recorded=false,elapsedMs=null,truncated=false}={}){

@@ -465,7 +465,7 @@ test("execution progress displays only real tool and artifact events with automa
   await expect(panel.getByText("In progress",{exact:true})).toBeVisible();
   await expect(panel.getByText("JSON dataset",{exact:true})).toHaveCount(0);
   await expect(panel.getByText("CSV dataset",{exact:true})).toHaveCount(0);
-  await expect(panel.getByText("create_document_artifact",{exact:true})).toBeVisible();
+  await expect(panel.getByText("Creating a document",{exact:true})).toBeVisible();
   await expect(deliverables.getByRole("link",{name:"Download report.pdf"})).toHaveCount(1);
   await expect(panel.getByRole("link",{name:"Download report.pdf"})).toHaveCount(0);
   await expect(panel.getByText(/Execution incomplete/)).toBeVisible();
@@ -486,7 +486,7 @@ test("refresh recovers accepted execution metadata without resubmission",async({
   await page.route("**/dz/v2/personal/requests/"+id,r=>r.fulfill({json:{request_id:id,status:"accepted",progress_available:true,progress_events:[{type:"tool_status",sequence:1,id:"call-1",name:"create_document_artifact",status:"returned",elapsed_ms:100}]}}));
   await page.goto("/app");
   const panel=page.getByRole("region",{name:"Execution progress"});
-  await expect(panel.getByText("create_document_artifact",{exact:true})).toBeVisible();
+  await expect(panel.getByText("Creating a document",{exact:true})).toBeVisible();
   await expect(page.getByRole("button",{name:"Check request status",exact:true})).toBeVisible();
   expect(sends).toBe(0);
   await page.locator("#message-input").fill("An independent question");
@@ -1680,7 +1680,7 @@ test("routine appearance execution stays behind one receipt disclosure after the
   const emit=event=>page.evaluate(e=>window.__appearanceStream(e),event);
   await emit({type:"tool_status",sequence:1,id:"get",name:"appearance_get",status:"returned",elapsed_ms:100});
   await emit({type:"tool_status",sequence:2,id:"update",name:"appearance_update",status:"returned",elapsed_ms:100});
-  await expect(page.getByRole("region",{name:"Execution progress"}).getByText("appearance_update",{exact:true})).toBeVisible();
+  await expect(page.getByRole("region",{name:"Execution progress"}).getByText("Updating appearance",{exact:true})).toBeVisible();
   await emit({type:"done",response:{dispatch:"dragonzpyder_first_party",conversation_id:id,status:"completed",model_route:"default",message:"Your appearance was updated.\n\n"+fence,execution_receipts:{status:"completed",objective_verified:false,tool_names:["appearance_get","appearance_update"],failed_tool_count:0}}});
   const answer=page.locator("article.message.assistant").filter({hasText:"Your appearance was updated."});
   await expect(answer.getByRole("region",{name:"Appearance summary",exact:true})).toBeVisible();
@@ -1915,7 +1915,7 @@ test("execution progress presents actual external operation and provider outcome
   await expect(panel.getByText("merge pull request",{exact:true})).toBeVisible();
   await expect(panel.getByText(/Provider response received · 0.3s/)).toBeVisible();
   await expect(panel.getByText("Waiting for authorization",{exact:true})).toBeVisible();
-  await expect(panel.getByText("web_search × 2",{exact:true})).toBeVisible();
+  await expect(panel.getByText("Searching the web × 2",{exact:true})).toBeVisible();
   await expect(panel.getByText(/0.3s summed tool time/)).toBeVisible();
   await expect(panel.getByText("prepare_mcp_action",{exact:true})).not.toBeVisible();
   await panel.getByText("Technical tool names",{exact:true}).click();
@@ -2046,4 +2046,54 @@ test("GenUI nested tabs and local grid controls render validated native data",as
   await expect(chart.getByRole("row").nth(3).getByRole("cell").nth(1)).toHaveText("6");
   await expect(chart.getByRole("row").nth(3).getByRole("cell").nth(2)).toHaveText("5");
   await expect(page.getByRole("region",{name:"Invalid tabs",exact:true})).toHaveCount(0);
+});
+
+
+test("submitted user text stays neutral across accent changes in both themes",async({page})=>{
+  const id="00000000-0000-4000-8000-000000000201";
+  const account="neutral-bubble-fixture";
+  const prefs={theme:"dark",accent:"#008000",ambient:null,glow:100,font:"system",fontScale:100,density:"comfortable",navPosition:"auto",sidebarWidth:265,cornerRadius:20,glassBlur:18,messageWidth:800,navLabels:true};
+  let revision=1;
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:account,display_name:"Bubble fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id,title:"Neutral text"}]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/conversations/"+id+"/messages",r=>r.fulfill({json:{messages:[{role:"user",content:"My text should remain neutral."}]}}));
+  await page.route("**/dz/v2/personal/appearance",r=>r.fulfill({json:{revision,preferences:prefs}}));
+  for(const theme of ["dark","light"])for(const accent of ["#008000","#6096ef","#ed7a3c"]){
+    prefs.theme=theme;prefs.accent=accent;revision++;
+    await page.goto("/app");
+    await expect.poll(()=>page.locator("html").evaluate(el=>el.style.getPropertyValue("--v4-pref-accent"))).toBe(accent);
+    await expect(page.locator("html")).toHaveAttribute("data-workspace-theme",theme);
+    const content=page.locator(".message.user .message-content");
+    await expect(content).toHaveText("My text should remain neutral.");
+    await expect(content).toHaveCSS("background-color","rgba(0, 0, 0, 0)");
+    await expect(content).toHaveCSS("border-top-width","0px");
+  }
+});
+
+test("long execution exposes bounded semantic activity and preserves every technical outcome",async({page})=>{
+  const id="00000000-0000-4000-8000-000000000202";
+  const calls=[];
+  const add=(name,status="returned",outcome)=>calls.push({type:"tool_status",sequence:calls.length+1,id:"call-"+calls.length,name,status,outcome,elapsed_ms:100});
+  add("web_search");add("computer_read_file");add("web_search");add("describe_tool");add("computer_python");add("create_document_artifact");add("computer_write_file");add("mcp_read_search_repositories_abcd1234");add("invoke_tool","failed","failed");add("request_app_connection","returned","authorization_required");
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Activity fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id,title:"Long recorded activity"}]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/conversations/"+id+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"Incomplete request.",recorded_progress:{status:"incomplete",events:calls}}]}}));
+  await page.goto("/app");
+  const panel=page.getByRole("region",{name:"Execution progress"});
+  await expect(panel.getByText("10 recorded calls · 2 need attention")).toBeVisible();
+  await expect(panel.getByRole("list",{name:"Recorded tool activity"}).locator("li")).toHaveCount(6);
+  await expect(panel.getByText("Waiting for authorization",{exact:true}).first()).toBeVisible();
+  await expect(panel.getByText("mcp_read_search_repositories_abcd1234",{exact:true})).not.toBeVisible();
+  await panel.getByText("All activity · 9 operations",{exact:true}).click();
+  await expect(panel.getByRole("list",{name:"All recorded operations"}).getByText("Searching the web × 2",{exact:true})).toBeVisible();
+  await panel.getByText("Technical tool names",{exact:true}).click();
+  await expect(panel.getByText("mcp_read_search_repositories_abcd1234",{exact:true})).toBeVisible();
 });

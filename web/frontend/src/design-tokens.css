@@ -130,7 +130,7 @@ html[data-workspace-theme] #app-shell.dz-luminous-v4{--v4-rail:78px;--v4-side:26
 #app-shell.dz-luminous-v4 .chat-main{flex:1;min-height:0;overflow:auto;max-width:none}
 #app-shell.dz-luminous-v4 .messages{max-width:800px;margin-inline:auto;padding-inline:clamp(12px,3vw,28px)}
 #app-shell.dz-luminous-v4 .message-content{color:var(--v4-ink);line-height:1.65}
-#app-shell.dz-luminous-v4 .message.user .message-content{background:var(--v4-fill);border:1px solid var(--v4-line);border-radius:18px 18px 5px 18px}
+#app-shell.dz-luminous-v4 .message.user .message-content{background:transparent;border:0;border-radius:0}
 #app-shell.dz-luminous-v4 .composer-wrap{position:relative;inset:auto;flex:none;width:100%;max-width:none;box-sizing:border-box;padding:6px 12px 12px}
 #app-shell.dz-luminous-v4 .composer-wrap .composer{background:var(--v4-panel);border:1px solid var(--v4-accent);border-radius:21px;box-shadow:0 6px 22px var(--v4-fill);margin:auto;max-width:800px}
 #app-shell.dz-luminous-v4 .v4-context{grid-column:4;grid-row:2;overflow:auto;padding:16px}
@@ -609,3 +609,10 @@ html[data-v4-font^="google_"] #app-shell.dz-luminous-v4 :is(pre,code,kbd,samp){f
 .v4-data-grid>button{justify-self:start}
 .v4-multi-line-legend{display:flex;flex-wrap:wrap;gap:8px 14px;margin:8px 0}
 .v4-multi-line-legend span{display:inline-flex;align-items:center;gap:5px}
+
+/* Native activity projection: use recorded status and semantic glyphs, never fake progress. */
+#app-shell.dz-luminous-v4 .dz-activity-label{display:flex;align-items:center;gap:8px;min-width:0;overflow-wrap:anywhere}
+#app-shell.dz-luminous-v4 .dz-activity-label svg{flex:none;color:var(--v4-muted)}
+#app-shell.dz-luminous-v4 .dz-activity-summary{font-size:12px;color:var(--v4-muted);margin:8px 0}
+#app-shell.dz-luminous-v4 .dz-activity-preview li{gap:12px;flex-wrap:wrap}
+#app-shell.dz-luminous-v4 .dz-execution-tools li:is([data-status="failed"],[data-status="unconfirmed"],[data-outcome="uncertain"],[data-outcome="authorization_required"],[data-outcome="approval_required"]) small{font-weight:650}
