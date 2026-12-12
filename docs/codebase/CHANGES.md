@@ -1,5 +1,17 @@
 # Codebase change records
 
+## 2026-12-12 — Provider-defined authorization discovery
+
+- `api/agent_platform/mcp_network_boundary.py`: add exact read-only GitHub App installation metadata routes through the existing signed restricted OAuth transport; bounded pagination and no arbitrary URL or redirect support.
+- `api/agent_platform/mcp_connections.py`: owner-bound live authorization inspection, current credential refresh, granted OAuth scopes and foreground consent; project only GitHub installation IDs, repository selection, reported installation/user permissions and accessible repository metadata. Unknown resource permissions remain explicit; actual invocations still enforce provider authority.
+- `api/agent_platform/mcp_managed_catalog.py`: add model-discoverable inspect_app_access tool and distinguish account-level write consent from exact action confirmation and advertised tool availability.
+- `api/agent_platform/harness.py`: instruct model to inspect provider authority and page inventories where relevant, never infer full access from tool availability or test a mutation to discover permissions.
+- `api/agent_platform/tool_outcomes.py`: classify the authorization inspection operation as metadata.
+- `api/tests/test_mcp_connections.py`: cover model-facing authorization profile and consent classification.
+- `api/tests/test_mcp_github_boundary.py`: cover exact read-only endpoint allowlist, denial of unrelated URL/method/query, projected metadata, pagination and credential non-disclosure.
+
+GitHub reference: https://docs.github.com/en/rest/apps/installations . No new credentials, scope, provider integration or runtime service. Live selected-repository vs all-repositories qualification is pending. Other providers expose known scopes and unknown resource boundaries until a supported introspection mechanism is qualified.
+
 ## 2026-12-11 — Production request restoration and execution admission
 
 - `api/agent_platform/computer_run.py`: Expand metered foreground grant call count and capacity wait while preserving cleanup and isolation.
