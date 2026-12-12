@@ -265,6 +265,48 @@ def _oauth_transport_kwargs(provider, oauth_client_class=None):
     return {"transport": CompatibleTransport()}
 
 
+DYNAMIC_PROVIDER_ENV_PREFIX = "DRAGONZPYDER_MCP_PROVIDER_"
+
+
+def dynamic_provider_config(row: dict) -> tuple[str, dict]:
+    """Validate operator-managed configuration-only OAuth providers.
+
+    Only dedicated client-secret references are allowed; no unattended or
+    implicitly trusted read permissions are created by registration.
+    """
+    allowed = {"provider_id", "mcp_url", "issuer", "description", "registration",
+               "client_id", "client_secret_env", "token_endpoint_auth_method",
+               "client_id_metadata_url", "requested_scopes"}
+    if not isinstance(row, dict) or set(row) - allowed:
+        raise ConnectionDenied("Invalid dynamic provider configuration")
+    pid = row.get("provider_id")
+    if not isinstance(pid, str) or not re.fullmatch(r"[a-z][a-z0-9]{1,30}", pid) or pid in {"github", "operly"}:
+        raise ConnectionDenied("Invalid or reserved dynamic provider ID")
+    description = row.get("description")
+    if not isinstance(description, str) or not description.strip():
+        raise ConnectionDenied("Provider description required")
+    expected_secret = "DZ_MCP_PROVIDER_" + pid.upper() + "_CLIENT_SECRET"
+    secret_env = row.get("client_secret_env", "")
+    if secret_env not in ("", expected_secret):
+        raise ConnectionDenied("Only provider-specific client secrets may be referenced")
+    mode = row.get("registration", "pre_registered")
+    if (mode != "pre_registered" and (row.get("client_id") or secret_env)
+            or mode != "client_id_metadata" and row.get("client_id_metadata_url")):
+        raise ConnectionDenied("Incompatible OAuth registration fields")
+    if not isinstance(row.get("requested_scopes", []), list):
+        raise ConnectionDenied("Requested scopes must be a list")
+    auth = row.get("token_endpoint_auth_method", "client_secret_basic" if secret_env else "none")
+    if (secret_env and auth == "none") or (not secret_env and auth != "none"):
+        raise ConnectionDenied("OAuth client authentication and credential reference must agree")
+    normalized = dict(row)
+    normalized["registration"] = mode
+    normalized["token_endpoint_auth_method"] = auth
+    parsed = ReviewedProvider.parse({**normalized, "sdk_mode": "sdk_auto"})
+    if urlsplit(parsed.mcp_url).path in ("", "/"):
+        raise ConnectionDenied("An exact MCP endpoint path is required")
+    return DYNAMIC_PROVIDER_ENV_PREFIX + pid.upper() + "_JSON", normalized
+
+
 def reviewed_providers() -> dict[str, ReviewedProvider]:
     """Admin-controlled only. User/model input cannot register server URLs."""
     raw = os.getenv("DRAGONZPYDER_MCP_OAUTH_PROVIDERS_JSON", "[]")
@@ -272,6 +314,17 @@ def reviewed_providers() -> dict[str, ReviewedProvider]:
         raise ConnectionDenied("Provider registry exceeds limit")
     rows = json.loads(raw)
     if not isinstance(rows, list) or len(rows) > 100:
+        raise ConnectionDenied("Invalid operator registry")
+    # Each provider has a separate variable; never rewrite the shared manifest.
+    for key, value in sorted(os.environ.items()):
+        if key.startswith(DYNAMIC_PROVIDER_ENV_PREFIX) and key.endswith("_JSON"):
+            if len(value.encode()) > 8192:
+                raise ConnectionDenied("Dynamic provider configuration exceeds limit")
+            expected, config = dynamic_provider_config(json.loads(value))
+            if key != expected:
+                raise ConnectionDenied("Dynamic provider identity does not match configuration key")
+            rows.append({**config, "sdk_mode": "sdk_auto"})
+    if len(rows) > 100:
         raise ConnectionDenied("Invalid operator registry")
     # GitHub App user tokens carry installation/repository permissions, not
     # OAuth scopes. Expose independently reviewed foreground read operations.
