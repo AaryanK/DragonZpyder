@@ -104,12 +104,12 @@ export async function qualifyNamespace(execute=runNamespace){
 export function personalFilesIdentity(scope,key){
   const parsed=parseScope(scope);
   if(parsed.scopeKind!=="personal"||!Buffer.isBuffer(key)||key.length!==32)throw fail("Personal filesystem authority unavailable");
-  return crypto.createHmac("sha256",key).update("dz-personal-files-v1:"+parsed.principalId).digest("hex");
+  return crypto.createHmac("sha256",crypto.createHmac("sha256",key).update("dz-personal-files-identity-v1").digest()).update(parsed.principalId).digest("hex");
 }
 export function sealPersonalFiles(snapshot,key,ownerKey){
   const raw=Buffer.from(JSON.stringify(validateSnapshot(snapshot)));
   if(raw.length>MAX_PACKET)throw fail("Personal filesystem exceeds storage bound");
-  const nonce=crypto.randomBytes(12),cipher=crypto.createCipheriv("aes-256-gcm",key,nonce);
+  const nonce=crypto.randomBytes(12),cipher=crypto.createCipheriv("aes-256-gcm",crypto.createHmac("sha256",key).update("dz-personal-files-encryption-v1").digest(),nonce);
   cipher.setAAD(Buffer.from("dz-personal-files-v1:"+ownerKey));
   const body=Buffer.concat([cipher.update(raw),cipher.final()]);
   return Buffer.concat([nonce,cipher.getAuthTag(),body]);
@@ -117,7 +117,7 @@ export function sealPersonalFiles(snapshot,key,ownerKey){
 export function openPersonalFiles(blob,key,ownerKey){
   if(blob===null)return [];
   if(!Buffer.isBuffer(blob)||blob.length<28||blob.length>MAX_PACKET+28)throw fail("Personal filesystem record invalid");
-  const decipher=crypto.createDecipheriv("aes-256-gcm",key,blob.subarray(0,12));
+  const decipher=crypto.createDecipheriv("aes-256-gcm",crypto.createHmac("sha256",key).update("dz-personal-files-encryption-v1").digest(),blob.subarray(0,12));
   decipher.setAAD(Buffer.from("dz-personal-files-v1:"+ownerKey));decipher.setAuthTag(blob.subarray(12,28));
   return validateSnapshot(JSON.parse(Buffer.concat([decipher.update(blob.subarray(28)),decipher.final()]).toString("utf8")));
 }
@@ -138,7 +138,7 @@ export class NamespaceComputerBackend{
     const bwrap=await fs.stat("/usr/bin/bwrap");
     if(process.getuid?.()!==0||!bwrap.isFile()||bwrap.uid!==0||(bwrap.mode&0o6022))throw fail("Unprivileged namespace launcher policy unavailable");
     await qualifyNamespace(this.executeNamespace);
-    if(this.personalFilesKey)await this.db.initPersonalFiles();
+    if(this.personalFilesKey)await this.db.initPersonalFiles(crypto.createHmac('sha256',this.personalFilesKey).update('dz-personal-files-key-check-v1').digest('hex'));
     // Qualify independent, simultaneous guests before enabling a larger host.
     if(this.maxSessions>1){
       await Promise.all(Array.from({length:this.maxSessions},(_,i)=>
