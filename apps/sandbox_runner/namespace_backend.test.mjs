@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import {namespaceArgs,namespaceId,validateSnapshot,NamespaceComputerBackend} from "./namespace_backend.mjs";
+import {namespaceArgs,namespaceId,validateSnapshot,NamespaceComputerBackend,personalFilesIdentity,sealPersonalFiles,openPersonalFiles} from "./namespace_backend.mjs";
 import {openCoordination,coordinationScopeHash} from "./coordination.mjs";
 import {parseScope} from "./scope.mjs";
 const host="0123456789abcdef0123456789abcdef";
@@ -111,5 +111,53 @@ test("shared database admits two namespaces but fences a third across boots",{sk
     await db.createNamespace(ids[2],hashes[2],boots[2],"coding",120,2);
     await db.finishNamespaceTool(ids[1],hashes[1],boots[1],tokens[1],true);
     for(const i of [1,2])assert.equal(await db.destroyNamespace(ids[i],hashes[i],boots[i]),true);
+  }finally{await db.close();}
+});
+
+
+test("personal filesystem identity is stable across conversations and isolated by owner",()=>{
+  const key=Buffer.alloc(32,42),next={...a,clientSessionId:"run-999"};
+  const identity=personalFilesIdentity(a,key);
+  assert.equal(identity,personalFilesIdentity(next,key));
+  assert.notEqual(identity,personalFilesIdentity(b,key));
+  const data=[{path:"notes.txt",kind:"file",data:"YQ==",executable:false}];
+  const sealed=sealPersonalFiles(data,key,identity);
+  assert.deepEqual(openPersonalFiles(sealed,key,identity),data);
+  assert.notDeepEqual(sealed,sealPersonalFiles(data,key,identity));
+  assert.throws(()=>openPersonalFiles(sealed,key,personalFilesIdentity(b,key)));
+  assert.throws(()=>openPersonalFiles(sealed,Buffer.alloc(32,43),identity));
+  sealed[sealed.length-1]^=1;
+  assert.throws(()=>openPersonalFiles(sealed,key,identity));
+});
+
+test("encrypted personal files survive separate allocations and runner boots",{skip:!process.env.DZ_RUNNER_TEST_DSN},async()=>{
+  const db=openCoordination(process.env.DZ_RUNNER_TEST_DSN),generation=crypto.randomBytes(16).toString("hex"),key=Buffer.alloc(32,42);
+  const first={...a,principalId:"alice-"+generation},second={...first,clientSessionId:"run-456"},outsider={...b,principalId:"bob-"+generation};
+  const executor=async ({arguments:args,workspace})=>{
+    if(args.code==="write")return {cleanup:true,packet:{ok:true,result:{stdout:"saved"}},workspace:[{path:"notes.txt",kind:"file",data:"YQ==",executable:false}]};
+    if(args.code==="fail")throw Object.assign(new Error("synthetic failure"),{exited:true});
+    return {cleanup:true,packet:{ok:true,result:{stdout:workspace.length?workspace[0].data:"empty"}},workspace};
+  };
+  try{
+    await db.init();await db.initNamespace();
+    const fingerprint=crypto.createHmac("sha256",key).update("dz-personal-files-key-check-v1").digest("hex");
+    await db.initPersonalFiles(fingerprint);
+    await assert.rejects(db.initPersonalFiles("0".repeat(64)));
+    const old=new NamespaceComputerBackend({host:generation,coordination:db,execute:executor,personalFilesKey:key});
+    await assert.rejects(old.create({scope:first}),{statusCode:409});
+    const one=await old.create({scope:first,personalFiles:true});
+    assert.equal(one.personal_files,true);
+    assert.equal((await old.execute(one.id,first,"python.exec",{code:"write"})).stdout,"saved");
+    await old.destroy(one.id,first);
+    const restarted=new NamespaceComputerBackend({host:generation,coordination:db,execute:executor,personalFilesKey:key});
+    const two=await restarted.create({scope:second,personalFiles:true});
+    assert.equal((await restarted.execute(two.id,second,"python.exec",{code:"read"})).stdout,"YQ==");
+    await assert.rejects(restarted.execute(two.id,second,"python.exec",{code:"fail"}));
+    const third={...first,clientSessionId:"run-789"},three=await restarted.create({scope:third,personalFiles:true});
+    assert.equal((await restarted.execute(three.id,third,"python.exec",{code:"read"})).stdout,"YQ==");
+    await restarted.destroy(three.id,third);
+    const stranger=await restarted.create({scope:outsider,personalFiles:true});
+    assert.equal((await restarted.execute(stranger.id,outsider,"python.exec",{code:"read"})).stdout,"empty");
+    await restarted.destroy(stranger.id,outsider);
   }finally{await db.close();}
 });
