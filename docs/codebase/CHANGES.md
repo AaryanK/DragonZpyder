@@ -2958,3 +2958,10 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `web/main.py`: Add CSRF-guarded provider-specific Railway desired configuration registration.
 - `web/frontend/src/admin.jsx`: Add provider registration form and running registry in admin Configuration.
 - `api/tests/test_dynamic_mcp_onboarding.py`: Cover configuration-only provider registration, empty metadata grant and discovery authorization.
+
+## Verified Google import sign-in
+
+- `api/identity/provider_http.py`: Resolve eligible pending imported accounts through a fresh exact Google proof and a receipted activation transaction before session creation.
+- `api/identity/schema_verified_google_import_activation.sql`: Install narrowly scoped schema-owner activation function without broadening direct account updates or generic approval grants.
+- `api/tests/test_identity_provider_http.py`: Exercise automatic activation, legacy migration fallback, and denied activation without issuing a session.
+- `api/tests/test_identity_activation_postgres.py`: Exercise real PostgreSQL receipt constraints, repeated activation, blocked accounts and restricted role permissions.
