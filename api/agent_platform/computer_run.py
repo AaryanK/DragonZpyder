@@ -15,6 +15,7 @@ from time import monotonic
 from typing import Any
 import logging
 import random
+from uuid import uuid4
 
 log = logging.getLogger(__name__)
 
@@ -68,9 +69,13 @@ class ComputerRun:
     A failed allocation can leave an orphan until provider TTL; no cleanup
     claim is made without a signed destroy receipt.
     """
-    def __init__(self, transport: ScopedComputerTransport, grant: ComputerRunGrant, *, admission=None, authorize=None, pre_reserved=False, warm_pool=None):
+    def __init__(self, transport: ScopedComputerTransport, grant: ComputerRunGrant, *, admission=None, authorize=None, pre_reserved=False, warm_pool=None, operation_admission_factory=None):
         if warm_pool is not None and (admission is None or not callable(authorize) or pre_reserved):
             raise ValueError("Warm reuse requires fresh trusted Personal admission and authority")
+        if operation_admission_factory is not None and (not callable(operation_admission_factory) or not callable(authorize) or pre_reserved or warm_pool is not None or not getattr(transport, 'personal_files', False)):
+            raise ValueError("Trusted persistent computer operation admission required")
+        self._operation_admission_factory = operation_admission_factory
+        self._operation_cleanup_confirmed = True
         self._warm_pool = warm_pool
         self._warm_expires_at = None
         self._warm_healthy = True
@@ -100,6 +105,10 @@ class ComputerRun:
     @property
     def scope(self) -> ComputerScope:
         return self._grant.scope
+
+    @property
+    def persistent_files_enabled(self):
+        return bool(getattr(self._transport, 'personal_files', False))
 
     @property
     def warm_reuse_enabled(self):
@@ -234,6 +243,30 @@ class ComputerRun:
             classify=lambda r: "returned" if isinstance(r,dict) and r.get("ok") is True
             and r.get("timed_out") is not True and r.get("exit_code",0)==0 else "failed")
 
+    async def _execute_personal_operation(self, tool_id, args):
+        # A request is not a computer. Reserve resources for each operation,
+        # commit its owner filesystem revision, then release the physical slot.
+        # No worker slot is held while the model reasons between calls.
+        operation_id=uuid4()
+        scope=ComputerScope('personal',self.scope.principal_id,str(operation_id))
+        admission=self._operation_admission_factory(scope,operation_id)
+        child=ComputerRun(self._transport,ComputerRunGrant(scope,max_calls=1,
+            deadline_seconds=max(60,min(600,int(self._time_left())))),
+            admission=admission,authorize=self._authorize)
+        child.telemetry=self.telemetry
+        try:
+            return await asyncio.wait_for(child.execute(tool_id,args),timeout=self._time_left())
+        except BaseException:
+            self.failure_code=child.failure_code or 'computer_operation_unconfirmed'
+            self._blocked=True
+            raise
+        finally:
+            confirmed=await child.close()
+            self._operation_cleanup_confirmed &= confirmed
+            if not confirmed:
+                self.failure_code=self.failure_code or 'computer_cleanup_unconfirmed'
+                self._blocked=True
+
     async def _execute(self, tool_id: str, args: dict) -> dict:
         async with self._lock:
             if self._closed or self._blocked or self._remaining <= 0:
@@ -242,6 +275,8 @@ class ComputerRun:
                 raise RuntimeError("Computer run stopped or budget exhausted")
             self._time_left()
             self._remaining -= 1
+            if self._operation_admission_factory is not None:
+                return await self._execute_personal_operation(tool_id,args)
             try:
                 if self._authorize is not None:
                     await asyncio.wait_for(self._authorize(),timeout=self._time_left())
@@ -321,6 +356,9 @@ class ComputerRun:
             if self._closed:
                 return self.cleanup_confirmed is True
             self._closed = True
+            if self._operation_admission_factory is not None:
+                self.cleanup_confirmed=self._operation_cleanup_confirmed
+                return self.cleanup_confirmed
             if (keep_warm and self._warm_pool is not None and self._warm_healthy
                     and not self._blocked and self._sandbox_id is not None
                     and self._warm_expires_at is not None):
