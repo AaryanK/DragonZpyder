@@ -561,7 +561,7 @@ async def _managed_catalog_tools(
             await verify_connector(manager,owner,scoped[alias])
             names=frozenset(scoped[alias]["tool_names"])
         if not names:
-            if alias in automatic:
+            if alias in automatic or (not scheduled and alias in live_aliases):
                 continue
             raise ConnectionDenied("No separately approved unattended capabilities")
         entries.append(CatalogGrant(
@@ -570,7 +570,7 @@ async def _managed_catalog_tools(
                      {}, frozenset(names), provider.sdk_mode),
             frozenset(names), provider.provider_id + " " + provider.description,
         ))
-    if not entries:
+    if not entries and not live_aliases:
         return []
     catalog = ManagedMcpRunCatalog(
         entries, owner=owner, manager=manager, scheduled=scheduled, authorize=authorize,durable_grant=durable_grant,
@@ -678,7 +678,7 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
                 if not matching and len(eligible_by_provider)==1:
                     matching=list(eligible_by_provider)
                 if not matching:
-                    ranked_providers=rank_candidates(query,((p.provider_id,p.description,p.readonly_tools|frozenset(dict(p.approval_tools))) for p in reviewed.values() if p.provider_id in eligible_by_provider))
+                    ranked_providers=rank_candidates(query,((p.provider_id,p.description,(p.readonly_tools|frozenset(dict(p.approval_tools))) or {p.provider_id}) for p in reviewed.values() if p.provider_id in eligible_by_provider))
                     matching=list(dict.fromkeys(x.provider_id for x in ranked_providers))[:2]
                 for pid in matching[:2]:
                     alias=eligible_by_provider[pid]
@@ -715,7 +715,7 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
                         names.add(key)
                         categories[(p.provider_id, key)] = (kind, identifier)
                 entries.append((p.provider_id, p.description, names))
-            ranked = rank_candidates(query, entries)
+            ranked = rank_candidates(query, entries, capability_descriptions=descriptions)
             result = []
             for candidate in ranked[offset:offset+limit]:
                 p = reviewed[candidate.provider_id]
@@ -745,6 +745,18 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
                     if item["mode"]=="routine_if_explicit_else_approval" and eligible[0].get("automatic_actions") is not True:
                         item["mode"]="account_write_consent_required"
                 result.append(item)
+            # A newly registered authenticated server may have no tool metadata
+            # until the user connects. Return its service identity, never a
+            # fabricated tool name, when the provider matches the objective.
+            if not ranked and offset == 0:
+                candidates=[p for p in reviewed.values() if not p.readonly_tools and not p.approval_tools]
+                matches=[p for p in candidates if terms(p.provider_id+" "+p.description)&terms(query)]
+                for p in (matches or candidates)[:limit]:
+                    accounts=[r for r in active if r["provider_id"]==p.provider_id]
+                    eligible=[r for r in accounts if r["connection_id"] in selected|automatic]
+                    access=("available" if len(eligible)==1 else "choose_account" if len(eligible)>1 or len(accounts)>1 else "enable_chat_access" if accounts else "connection_required")
+                    result.append({"service":p.provider_id,"description":p.description,"mode":"service_inventory","access":access,
+                        "manage_url":"https://dragonzpyder.xyz/app?panel=connections&provider="+p.provider_id})
             return result
         except Exception:
             raise ToolException("App directory temporarily unavailable") from None
