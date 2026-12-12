@@ -1719,7 +1719,7 @@ test("MCP selection survives Account to Chat navigation and refresh, but not ide
 
 test("inline MCP account consent continues the same conversation without replaying the original prompt",async({page})=>{
   const cid="00000000-0000-4000-8000-000000000197",alias="c"+"a".repeat(30);
-  const requests=[];let enabled=false,consentCalls=0;
+  const requests=[];let enabled=false,consentCalls=0,installed=false;
   await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
   await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
   await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,agent_stream_enabled:true,automatic_tools_enabled:true}}));
@@ -1731,6 +1731,7 @@ test("inline MCP account consent continues the same conversation without replayi
   await page.route("**/dz/v2/personal/conversations/"+cid+"/workflow-results",r=>r.fulfill({json:{workflow_results:[],mcp_action_updates:[]}}));
   await page.route("**/dz/internal/mcp/providers",r=>r.fulfill({json:{providers:[{provider_id:"github",description:"GitHub",requested_scopes:[]}]}}));
   await page.route("**/dz/internal/mcp/connections",r=>r.fulfill({json:{connections:[{connection_id:alias,provider_id:"github",label:"Fixture",status:"active",automatic_chat:true,automatic_actions:enabled,scopes:[]}]}}));
+  await page.route("**/dz/internal/mcp/connections/"+alias+"/github-setup",r=>r.fulfill({json:{provider_id:"github",connection_id:alias,status:installed?"ready":"installation_required",installation_url:"https://github.com/apps/dragonzpyder/installations/new"}}));
   await page.route("**/dz/internal/mcp/connections/"+alias+"/automatic-chat",r=>{
     expect(r.request().postDataJSON()).toEqual({enabled:true,actions:true});consentCalls++;enabled=true;
     return r.fulfill({json:{automatic_chat:true,automatic_actions:true}});
@@ -1748,6 +1749,13 @@ test("inline MCP account consent continues the same conversation without replayi
   await expect(card).toBeVisible();
   expect(consentCalls).toBe(0);
   await card.getByRole("button",{name:"Enable and continue"}).click();
+  await expect(card.getByText("GitHub authorized — app installation required")).toBeVisible();
+  await expect(card.getByRole("link",{name:"Install GitHub App"})).toHaveAttribute("href","https://github.com/apps/dragonzpyder/installations/new");
+  expect(requests).toHaveLength(1);
+  installed=true;
+  await card.getByRole("button",{name:"Check repository access"}).click();
+  await expect(card.getByText("Repository access verified")).toBeVisible();
+  await card.getByRole("button",{name:"Continue in chat"}).click();
   await expect(page.getByText("Continuation returned",{exact:true})).toBeVisible();
   expect(consentCalls).toBe(1);
   expect(requests).toHaveLength(2);
