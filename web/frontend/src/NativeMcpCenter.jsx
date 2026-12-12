@@ -151,7 +151,7 @@ export function McpConnectionInline({request,origin}){
   </section>;
 }
 
-export function NativeMcpCenter({ onClose, page = "connections", embedded=false }) {
+export function NativeMcpCenter({ onClose, page = "connections", embedded=false, initialProvider="" }) {
   const [activePage,setActivePage]=useState(["tasks","library","activity"].includes(page)?page:"connections");
   const dialogRef=useRef(null);
   useModalFocus(dialogRef,!embedded);
@@ -161,7 +161,7 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false 
   const providers=catalog?.providers||[],connections=catalog?.connections||[];
   const selection=workspace.selectedMcpConnections;
   const [busy,setBusy]=useState(false),[localError,setError]=useState(""),[success,setSuccess]=useState("");
-  const [appQuery,setAppQuery]=useState(()=>{const p=new URLSearchParams(location.search).get("provider");return providerValid(p)?p:"";});
+  const [appQuery,setAppQuery]=useState(()=>{const p=initialProvider||new URLSearchParams(location.search).get("provider");return providerValid(p)?p:"";});
   const read=useRef(null),mounted=useRef(false);
   const live=()=>Boolean(session&&workspaceState.session===session&&workspaceState.firstParty);
   const ready=catalog?.status==="ready";
@@ -295,11 +295,11 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false 
             {account.status==="active"?<button className="dz-center-small-button" type="button" disabled={busy||!ready} onClick={()=>void disconnect(account)}>Disconnect</button>:
               providers.some(p=>p.provider_id===account.provider_id)&&<button className="dz-center-small-button" type="button" disabled={busy||!ready} onClick={()=>void connect(account.provider_id)}>Reconnect (new authorization)</button>}
           </div>)}</div>
-          <McpActionReview/>
-          <div className="dz-center-section-header"><h3>Add a provider</h3></div><p className="dz-center-fineprint">Connecting authorizes reviewed and live-discovered tools for your foreground requests, within the permissions you grant at the provider. You can disable either after connecting. It does not authorize background writes.</p>
+          <McpActionReview compact/>
+          <div className="dz-center-section-header"><h3>Available apps</h3></div><p className="dz-center-fineprint">Connecting authorizes reviewed and live-discovered tools for your foreground requests, within the permissions you grant at the provider. You can disable either after connecting. It does not authorize background writes.</p>
           {ready&&!busy&&providers.length === 0 && <p>No reviewed OAuth providers are enabled
             for this deployment.</p>}
-          <div className={embedded?"v4-app-grid":"dz-center-list"}>{providers.filter(p=>!embedded||appMatch(p.provider_id,p.description)).map(p => <div className={"dz-center-row"+(embedded?" v4-app-card":"")} key={p.provider_id}>
+          <div className={embedded?"v4-app-grid":"dz-center-list"}>{providers.filter(p=>(!embedded||appMatch(p.provider_id,p.description))&&!connections.some(a=>a.provider_id===p.provider_id&&a.status==="active")).map(p => <div className={"dz-center-row"+(embedded?" v4-app-card":"")} key={p.provider_id}>
             {embedded&&<div className="v4-app-symbol"><UiIcon name="plug"/><span>Provider</span></div>}
             <div className="dz-center-row-body"><strong>{p.provider_id}</strong>
               <small>{p.description || "MCP provider"}</small><ScopeDetails scopes={p.requested_scopes} requested/></div>
