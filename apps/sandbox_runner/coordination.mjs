@@ -37,41 +37,6 @@ export function openCoordination(dsn) {
           updated_at timestamptz NOT NULL DEFAULT clock_timestamp())`;
       });
     },
-    async initPersonalFiles(keyFingerprint) {
-      if(!/^[0-9a-f]{64}$/.test(keyFingerprint))throw unavailable();
-      await sql.begin(async tx=>{
-        await tx`SELECT pg_advisory_xact_lock(739184524::bigint)`;
-        await tx`CREATE TABLE IF NOT EXISTS dz_personal_computer_files (
-          owner_key text PRIMARY KEY, encrypted_snapshot bytea NOT NULL,
-          updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-          CHECK(octet_length(encrypted_snapshot)<=83886108))`;
-        await tx`CREATE TABLE IF NOT EXISTS dz_personal_computer_key (singleton boolean PRIMARY KEY CHECK(singleton), fingerprint text NOT NULL)`;
-        await tx`INSERT INTO dz_personal_computer_key(singleton,fingerprint) VALUES(true,${keyFingerprint}) ON CONFLICT DO NOTHING`;
-        const [key]=await tx`SELECT fingerprint FROM dz_personal_computer_key WHERE singleton=true`;
-        if(key?.fingerprint!==keyFingerprint)throw unavailable();
-      });
-    },
-    async withPersonalFiles(ownerKey,operation) {
-      if(!/^[0-9a-f]{64}$/.test(ownerKey)||typeof operation!=="function")throw unavailable();
-      // One atomic filesystem revision at a time for this owner, across boots.
-      // Never expose DB credentials or plaintext files to other namespaces.
-      // The transaction rolls back on invalid guest receipts or interrupted work.
-      return sql.begin(async tx=>{
-        await tx`SET LOCAL lock_timeout='15s'`;
-        await tx`SET LOCAL statement_timeout='16s'`;
-        await tx`SELECT pg_advisory_xact_lock(hashtextextended(${"dz-personal-files:"+ownerKey},0))`;
-        await tx`SET LOCAL statement_timeout='5s'`;
-        const [row]=await tx`SELECT encrypted_snapshot FROM dz_personal_computer_files WHERE owner_key=${ownerKey}`;
-        const {snapshot,result}=await operation(row?.encrypted_snapshot??null);
-        if(snapshot!==null){
-          if(!Buffer.isBuffer(snapshot)||snapshot.length>83886108)throw unavailable();
-          await tx`INSERT INTO dz_personal_computer_files(owner_key,encrypted_snapshot)
-            VALUES(${ownerKey},${snapshot}) ON CONFLICT(owner_key) DO UPDATE
-            SET encrypted_snapshot=excluded.encrypted_snapshot,updated_at=clock_timestamp()`;
-        }
-        return result;
-      });
-    },
     async createNamespace(id,scopeHash,boot,profile,ttl,maxSessions=1) {
       // Shared host capacity across overlapping boots. Idle expired sessions
       // have no guest processes. Never reclaim running or uncertain work.
