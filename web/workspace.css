@@ -670,3 +670,12 @@ html[data-workspace-theme="light"] .dz-menu-foot{border-top-color:#eee1d8;color:
  html[data-workspace-theme="dark"] .empty-state{padding-top:38px;padding-bottom:290px}
  html[data-workspace-theme="light"] .empty-state{padding-top:38px;padding-bottom:290px}
 }
+
+/* Composer app discovery: bounded scrolling, compact readable rows, no new modal. */
+.dz-add-menu{width:min(440px,calc(100vw - 32px));max-height:min(560px,65dvh);overflow-y:auto;overscroll-behavior:contain}
+.dz-add-menu .dz-menu-action,.dz-add-menu .camera-button{min-height:44px;padding:7px 9px;gap:9px}
+.dz-add-menu .dz-menu-action>span:first-child{width:26px;height:26px;flex-basis:26px}
+.dz-menu-search{margin:2px 8px 6px;padding:8px 10px;border:1px solid currentColor;border-radius:8px;background:transparent;color:inherit;min-width:0}
+.dz-menu-message{padding:7px 10px;opacity:.8}
+.dz-provider-option .dz-provider-state{opacity:1;font-size:11px}
+.dz-provider-option[aria-pressed="true"]{border-color:currentColor}
