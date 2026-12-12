@@ -6,7 +6,7 @@ import {readUiPreferences,saveUiPreferences} from "./ui-preferences.js";
 import { CommandPalette, QuickAddMenu, WorkspaceHub, SidebarToggle, ModeSwitchConfirm, useModalFocus } from "./WorkspaceControls.jsx";
 import { WorkspaceCenter } from "./WorkspaceCenter.jsx";
 import { NativeMcpCenter, McpConnectionInline } from "./NativeMcpCenter.jsx";
-import { ReadOnlyArtifactPreview, supportsArtifactPreview } from "./NativeFileLibrary.jsx";
+import { ReadOnlyArtifactPreview, ArtifactPreviewWorkspace, supportsArtifactPreview } from "./NativeFileLibrary.jsx";
 import { VoiceOrb } from "./VoiceOrb.jsx";
 import "./workspace-center.css";
 import { UiIcon } from "./UiIcon.jsx";
@@ -15,7 +15,7 @@ import {AppearanceEditor} from "./AppearanceSettings.jsx";
 import {LuminousShell,LuminousWelcome,LuminousContextPanel} from "./LuminousShell.jsx";
 import {extractGenerativeUI,GenerativeUI} from "./GenerativeUI.jsx";
 import {McpActionReview} from "./McpActionReview.jsx";
-import {validArtifact,subscribeTranscript,getTranscriptSnapshot,getInitialTranscriptSnapshot} from "./transcript-store.js";
+import {validArtifact,subscribeTranscript,getTranscriptSnapshot,getInitialTranscriptSnapshot,groupExecutionSteps,executionStepLabel,executionStepStatus} from "./transcript-store.js";
 import {requestJson} from "./runtime.jsx";
 
 
@@ -238,7 +238,7 @@ export function PersonalTemplate() {
       </div>}
       {v4&&state.firstParty&&state.session&&surface==="chat"&&<V4SidebarProjects key={state.profile?.id||"authenticated"} state={state} onManage={()=>navigateV4("projects")}/> }
       <div className="sidebar-label">{v4?"Recent conversations":"Chats"}</div>
-      {state.runningRequests.map(run=><button key={run.id} type="button" className="dz-running-chat-link" data-finished={run.finished} aria-label={(run.finished?"Previous request":"Running conversation")+(state.runningRequests.length>1?": "+run.title:"")} onClick={()=>state.returnToRunning?.(run.id)}><span aria-hidden="true" className="dz-running-chat-dot"/><span><strong>{run.finished?"Previous request":"Running"}</strong><small>{run.title}</small></span></button>)}
+      {state.runningRequests.filter(run=>!v4||!run.conversationId||!state.conversations.some(c=>!c.archived&&c.id===run.conversationId)).map(run=><button key={run.id} type="button" className="dz-running-chat-link" data-finished={run.finished} aria-label={(run.finished?"Previous request":"Running conversation")+(state.runningRequests.length>1?": "+run.title:"")} onClick={()=>state.returnToRunning?.(run.id)}><span aria-hidden="true" className="dz-running-chat-dot"/><span><strong>{run.finished?"Previous request":"Running"}</strong><small>{run.title}</small></span></button>)}
       {state.recoveredRequests.map(item=><button key={item.id} type="button" className="dz-running-chat-link" onClick={()=>state.openRecoveredRequest?.(item.id)}><span aria-hidden="true" className="dz-recovery-dot"/>{item.title}</button>)}
       <ConversationList v4={v4}/>
       <div className="sidebar-spacer"></div>
@@ -251,7 +251,7 @@ export function PersonalTemplate() {
       <header className="workspace-head">
         <button className="icon-btn mobile-only" id="open-sidebar" onClick={()=>patchWorkspace({sidebarOpen:true})} aria-label="Open sidebar"><UiIcon name="menu"/></button>
         <SidebarToggle />
-        <div className="workspace-heading"><div className="workspace-breadcrumb"><strong>{v4?chatTitle:"Personal"}</strong></div><div className="runtime-status"><span id="status-dot" data-state={state.runtime.mode||undefined} className={"status-dot "+(state.runtime.mode||"")}></span><span id="status-text">{state.runtime.text}</span></div></div>
+        <div className="workspace-heading"><div className="workspace-breadcrumb">{v4&&state.firstParty&&state.session&&!state.archiveSelected&&state.conversationId&&typeof state.renameCurrentConversation==="function"?<ConversationTitleEditor key={state.conversationId} id={state.conversationId} title={chatTitle} rename={state.renameCurrentConversation}/>:<strong>{v4?chatTitle:"Personal"}</strong>}</div><div className="runtime-status"><span id="status-dot" data-state={state.runtime.mode||undefined} className={"status-dot "+(state.runtime.mode||"")}></span><span id="status-text">{state.runtime.text}</span></div></div>
         <div className="head-actions">{v4&&<button type="button" className="v4-panel-toggle" aria-expanded={contextOpen} aria-controls="v4-context" aria-label="Toggle assistant panel" onClick={()=>setContextOpen(x=>!x)}><UiIcon name="panel"/></button>}<button type="button" className="dz-command-trigger" id="dz-command-trigger" title="Search commands · Ctrl/⌘ K" aria-label="Open command palette" onClick={() => window.dispatchEvent(new Event("dragonzpyder:command-open"))}><UiIcon name="search"/></button><button className="theme-toggle" id="workspace-theme-toggle" type="button" onClick={toggleTheme} aria-pressed={theme==="dark"} aria-label={theme==="light"?"Switch to dark appearance":"Switch to light appearance"} title="Toggle appearance"><span id="workspace-theme-icon" aria-hidden="true"><UiIcon name="moon" className="dz-theme-moon"/><UiIcon name="sun" className="dz-theme-sun"/></span></button> <button className="ghost-btn" id="approvals-top" onClick={()=>state.openApprovals?.()}>Approvals</button><button type="button" className="dz-mobile-new" aria-label="New conversation" onClick={() => document.getElementById("new-chat")?.click()}><UiIcon name="edit"/></button><button className="profile-btn" id="profile-button" onClick={()=>patchWorkspace({profileMenuOpen:!state.profileMenuOpen})} aria-label="Account menu" aria-expanded={Boolean(state.profileMenuOpen)}><span id="profile-initial" aria-hidden="true" hidden={avatar}>{state.session?initials:<UiIcon name="user"/>}</span><img id="profile-avatar" alt="" src={avatar?"/dz/identity/v1/avatar":undefined} hidden={!avatar} onError={()=>setAvatarFailed(true)} referrerPolicy="no-referrer"/></button></div>
       </header>
       <main className="chat-main" id="chat-main">
@@ -346,25 +346,27 @@ function receiptFailureCount(receipt){
 function ReceiptEvidence({receipt,inline=false}){
   if(!receipt)return null;
   const names=receiptToolNames(receipt),failures=receiptFailureCount(receipt);
-  const body=<>{!!names.length&&<ul>{names.map((name,i)=><li key={i}>{name}</li>)}</ul>}<p>Backend-reported tool activity only. The overall objective has not been independently verified.</p></>;
+  const body=<>{!!names.length&&<ul>{names.map((name,i)=><li key={i}>{name}</li>)}</ul>}{failures>0&&<p>{failures} reported failed tool {failures===1?"call":"calls"}.</p>}{!names.length&&failures===0&&<p>No successful or failed tool names were recorded in this receipt.</p>}<p>Backend-reported tool activity only. The overall objective has not been independently verified.</p></>;
   return inline?body:<details className="dz-execution-evidence"><summary>{failures?"Tool execution · "+failures+" failed":"Tool execution · View receipts"}</summary>{body}</details>;
 }
-function ExecutionCard({store,compact=false,collapseCompleted=false,receipt}){
+function ExecutionCard({store,compact=false,collapseCompleted=false,receipt,showFiles=true}){
   const snapshot=React.useSyncExternalStore(store.subscribe,store.snapshot);
   const [now,setNow]=React.useState(()=>performance.now());
   React.useEffect(()=>{if(snapshot.finished)return;const timer=setInterval(()=>setNow(performance.now()),1000);return()=>clearInterval(timer);},[snapshot.finished]);
-  const elapsed=Math.max(0,Math.floor(((snapshot.endedAt??now)-snapshot.started)/1000));
+  const elapsed=snapshot.recorded?(Number.isFinite(snapshot.elapsedMs)?Math.floor(snapshot.elapsedMs/1000):null):Math.max(0,Math.floor(((snapshot.endedAt??now)-snapshot.started)/1000));
+  const routine=collapseCompleted&&snapshot.finished&&snapshot.phase==="Execution returned"&&!snapshot.files.length&&!snapshot.plan.length&&snapshot.steps.every(step=>step.status==="returned"&&(!step.outcome||["returned","provider_response"].includes(step.outcome)))&&!receiptFailureCount(receipt)&&receipt?.status!=="incomplete";
+  const groups=groupExecutionSteps(snapshot.steps);
   const card=<section className={"dz-live-execution"+(compact?" v4-context-execution":"")} aria-label={compact?"Selected response execution":"Execution progress"}>
-    <strong>{snapshot.finished?"Recorded execution":"Working on your request"}</strong><p className="dz-execution-status" role="status">{snapshot.phase} · {Math.floor(elapsed/60)}m {String(elapsed%60).padStart(2,"0")}s elapsed</p>
-    {snapshot.model&&<small>Reported routing tier: {snapshot.model}</small>}
-    {!!snapshot.plan.length&&<div className="dz-execution-plan"><strong>Agent task plan (reported, not independently verified)</strong>{snapshot.plan.map((item,index)=><div className="dz-execution-row" key={index}><span>{item.title}</span><small>{{pending:"Pending",in_progress:"In progress",completed:"Reported complete"}[item.status]}</small></div>)}</div>}
-    {!!snapshot.steps.length&&<ol className="dz-execution-tools" aria-label="Recorded tool activity">{snapshot.steps.map(item=><li key={item.id}><span>{item.name}</span><small>{{dispatched:"Dispatched",returned:"Returned",failed:"Failed",unconfirmed:"Unconfirmed"}[item.status]}{Number.isFinite(item.elapsed_ms)?" · "+(item.elapsed_ms/1000).toFixed(1)+"s":""}</small></li>)}</ol>}
-    {snapshot.files.map(({info,verified})=>compact?<p key={info.id}><a href={"/dz/v2/personal/files/"+encodeURIComponent(info.id)} download={info.filename}>{info.filename}</a><small> · {verified?"Integrity verified":"Integrity unconfirmed"}</small></p>:<ArtifactCard key={info.id} info={info} verified={verified}/>)}
+    <strong>{snapshot.finished?"Recorded execution":"Execution in progress"}</strong><p className="dz-execution-status" role="status">{snapshot.phase}{elapsed===null?" · Recorded duration unavailable":" · "+Math.floor(elapsed/60)+"m "+String(elapsed%60).padStart(2,"0")+"s "+(snapshot.recorded?"recorded execution":"elapsed")}</p>{snapshot.truncated&&<p className="v4-generated-caption">Earlier execution events were not retained.</p>}
+    {snapshot.model&&(routine?<small>Reported routing tier: {snapshot.model}</small>:<details className="v4-generated-details"><summary>Model routing details</summary><small>Reported routing tier: {snapshot.model}</small></details>)}
+    {!!snapshot.plan.length&&<div className="dz-execution-plan"><strong>Agent task plan (reported, not independently verified)</strong>{snapshot.plan.map((item,index)=><div className="dz-execution-row" data-status={item.status} key={index}><span>{item.title}</span><small>{{pending:"Pending",in_progress:"In progress",completed:"Reported complete"}[item.status]}</small></div>)}</div>}
+    {!!snapshot.steps.length&&<ol className="dz-execution-tools" aria-label="Recorded tool activity">{groups.map(item=><li key={item.id} data-status={item.status}><span>{executionStepLabel(item)}{item.count>1?" × "+item.count:""}</span><small>{executionStepStatus(item)}{Number.isFinite(item.elapsed_ms)?" · "+(item.elapsed_ms/1000).toFixed(1)+"s"+(item.count>1?" summed tool time":""):""}</small></li>)}</ol>}
+    {(groups.some(g=>g.count>1)||snapshot.steps.some(step=>step.operation||executionStepLabel(step)!==step.name))&&<details className="v4-generated-details"><summary>Technical tool names</summary><ul>{snapshot.steps.map(step=><li key={step.id}><span>{step.name}</span>{Number.isFinite(step.elapsed_ms)?<small> · {(step.elapsed_ms/1000).toFixed(1)}s</small>:null}</li>)}</ul></details>}
+    {showFiles&&snapshot.files.map(({info,verified})=>compact?<p key={info.id}><a href={"/dz/v2/personal/files/"+encodeURIComponent(info.id)} download={info.filename}>{info.filename}</a><small> · {verified?"Integrity verified":"Integrity unconfirmed"}</small></p>:<ArtifactCard key={info.id} info={info} verified={verified}/>)}
   </section>;
   // Routine completed activity is evidence, not generated answer content.
   // Retain live, incomplete, failed, planned and artifact-bearing execution
   // in the full presentation; never hide an uncertain outcome.
-  const routine=collapseCompleted&&snapshot.finished&&snapshot.phase==="Execution returned"&&!snapshot.files.length&&!snapshot.plan.length&&snapshot.steps.every(step=>step.status==="returned")&&!receiptFailureCount(receipt)&&receipt?.status!=="incomplete";
   if(routine){
     if(!snapshot.steps.length&&!receipt)return null;
     return <details className="dz-execution-evidence"><summary>Tool execution · View receipts</summary>{card}<ReceiptEvidence receipt={receipt} inline/></details>;
@@ -392,6 +394,20 @@ function ConversationExecutionPanel(){
   </section>;
 }
 
+function ConversationTitleEditor({id,title,rename}){
+  const [editing,setEditing]=React.useState(false),[draft,setDraft]=React.useState(title),[busy,setBusy]=React.useState(false),[error,setError]=React.useState("");
+  const saving=React.useRef(false);
+  async function save(e){
+    e.preventDefault();
+    if(saving.current||!draft.trim())return;
+    saving.current=true;setBusy(true);setError("");
+    try{await rename(id,draft.trim());setEditing(false);}
+    catch(e){setError(e.message||"Rename not confirmed.");}
+    finally{saving.current=false;setBusy(false);}
+  }
+  return editing?<form className="dz-chat-title-editor" onSubmit={save}><input autoFocus aria-label="Conversation title" maxLength={80} required value={draft} disabled={busy} onChange={e=>setDraft(e.target.value)}/><button disabled={busy||!draft.trim()}>Save</button><button type="button" disabled={busy} onClick={()=>setEditing(false)}>Cancel</button>{error&&<small role="alert">{error}</small>}</form>:<span className="dz-chat-title-editor"><strong>{title}</strong><button type="button" aria-label="Rename conversation" title="Rename conversation" onClick={()=>{setDraft(title);setError("");setEditing(true);}}><UiIcon name="edit" size={15}/></button></span>;
+}
+
 function ConversationList({v4=false}){
   const state=useWorkspaceState();
   const data={items:state.conversations,selected:state.conversationId,archived:state.archiveSelected,status:state.historyState,open:state.openConversation};
@@ -403,12 +419,13 @@ function ConversationList({v4=false}){
     const days=Math.round((today-new Date(date.getFullYear(),date.getMonth(),date.getDate()))/86400000);
     return days<=0?"Today":days===1?"Yesterday":days<7?"Previous 7 days":"Earlier";
   }
+  const requestState=item=>{if(item.archived)return undefined;const run=state.runningRequests.find(r=>r.conversationId===item.id);return run?(run.finished?"finished":"running"):undefined;};
   const empty=!data.items.length?({unavailable:"Conversation history is unavailable while the runtime is offline.",error:"Could not load conversations. Try refreshing.",loading:"Loading conversations…"}[data.status]||"No conversations yet"):!filtered.length?"No matching conversations":"";
   return <nav className="conversation-list" id="conversation-list" aria-label="Recent conversations">
     {empty&&<p className="conversation-empty" role="status">{empty}</p>}
     {filtered.map((item,i)=><React.Fragment key={(item.archived?"archive:":"native:")+item.id}>
       {(i===0||group(filtered[i-1])!==group(item))&&<div className="dz-conversation-group">{group(item)}</div>}
-      <button type="button" className={"conversation-button"+(item.id===data.selected&&Boolean(item.archived)===data.archived?" active":"")} aria-current={item.id===data.selected&&Boolean(item.archived)===data.archived?"page":undefined} title={(item.archived?"Archive · ":"")+(item.title||"Conversation")} onClick={()=>data.open?.(item.id,{archived:Boolean(item.archived)})}>{v4?<><UiIcon name="chat" size={16}/><span className="v4-history-title">{item.archived?"Archive · ":""}{item.title||"Conversation"}</span></>:<>{item.archived?"Archive · ":""}{item.title||"Conversation"}</>}{!item.archived&&state.runningRequests.some(run=>run.conversationId===item.id&&!run.finished)&&<span aria-hidden="true" className="dz-running-chat-dot dz-conversation-running-dot"/>}</button>
+      <button type="button" className={"conversation-button"+(item.id===data.selected&&Boolean(item.archived)===data.archived?" active":"")} aria-current={item.id===data.selected&&Boolean(item.archived)===data.archived?"page":undefined} data-request-state={v4?requestState(item):undefined} aria-description={v4&&requestState(item)?(requestState(item)==="running"?"Request running":"Request result ready"):undefined} title={(item.archived?"Archive · ":"")+(item.title||"Conversation")} onClick={()=>data.open?.(item.id,{archived:Boolean(item.archived)})}>{v4?<><UiIcon name="chat" size={16}/><span className="v4-history-title">{item.archived?"Archive · ":""}{item.title||"Conversation"}</span></>:<>{item.archived?"Archive · ":""}{item.title||"Conversation"}</>}{requestState(item)&&(v4||requestState(item)==="running")&&<span aria-hidden="true" className={"dz-running-chat-dot dz-conversation-running-dot"+(requestState(item)==="finished"?" dz-conversation-ready-dot":"")} title={requestState(item)==="running"?"Request running":"Result ready"}/> }</button>
     </React.Fragment>)}
   </nav>;
 }
@@ -438,7 +455,7 @@ function MarkdownBody({text,plain,streaming,error,files=[],sourceHashes,allowUI=
         }catch{}
       }
     }
-    const list=[...unique.values()];setLinks(list);
+    const list=[...unique.values()];setLinks([]);
     if(sourceHashes&&typeof sourceHashes==="object"&&crypto.subtle){
       Promise.all(list.map(async link=>{
         for(const value of new Set([link.raw,link.url])){
@@ -448,7 +465,7 @@ function MarkdownBody({text,plain,streaming,error,files=[],sourceHashes,allowUI=
           if(kind==="direct_read"||kind==="search_result")return {...link,evidence:kind};
         }
         return link;
-      })).then(resolved=>{if(!cancelled)setLinks(resolved);}).catch(()=>{});
+      })).then(resolved=>{if(!cancelled)setLinks(resolved.filter(link=>link.evidence));}).catch(()=>{});
     }
     return()=>{cancelled=true;};
   },[presentation,plain,streaming,files,sourceHashes]);
@@ -458,7 +475,7 @@ function MarkdownBody({text,plain,streaming,error,files=[],sourceHashes,allowUI=
       <div key={"markdown:"+i} ref={node=>{if(node)markdownNodes.current.set(i,node);else markdownNodes.current.delete(i);}} className={"message-content"+(error?" error":"")} style={plain||streaming?{whiteSpace:"pre-wrap"}:undefined}>{plain||streaming?part.text:null}</div>:
       part.kind==="pending"?<p key={"pending:"+i} className="v4-generated-caption" role="status">{part.text}</p>:
       <GenerativeUI key={(streaming?"preview:":"final:")+part.index+":"+JSON.stringify(part.data)} data={part.data} onStage={streaming?undefined:onStage} origin={streaming?undefined:origin} onNavigate={streaming?undefined:onNavigate} path={String(part.index)} evidence={streaming?undefined:evidence}/>)}
-    {links.length>0&&!streaming&&!plain&&<details className="dz-response-links"><summary><UiIcon name="globe" size={16}/> {links.some(link=>link.evidence)?"Sources and links":"Links in response"} <small>{links.length}</small></summary><p>Retrieval labels come from recorded search or page-read receipts. They do not independently verify claims.</p>{links.map(link=><a key={link.url} href={link.url} target="_blank" rel="noopener noreferrer nofollow"><span className="dz-source-mark" aria-hidden="true">{link.host.replace(/^www\./,"").slice(0,1).toUpperCase()}</span><span>{link.title}<small>{link.host} · {link.evidence==="direct_read"?"Page read":link.evidence==="search_result"?"Search result":"Retrieval unconfirmed"}</small></span></a>)}</details>}
+    {links.length>0&&!streaming&&!plain&&<details className="dz-response-links"><summary><UiIcon name="globe" size={16}/> Recorded sources <small>{links.length}</small></summary><p>Retrieval labels come from recorded search or page-read receipts. They do not independently verify claims.</p>{links.map(link=><a key={link.url} href={link.url} target="_blank" rel="noopener noreferrer nofollow"><span className="dz-source-mark" aria-hidden="true">{link.host.replace(/^www\./,"").slice(0,1).toUpperCase()}</span><span>{link.title}<small>{link.host} · {link.evidence==="direct_read"?"Page read":"Search result"}</small></span></a>)}</details>}
   </>;
 }
 function MessageCopy({text}){
@@ -468,13 +485,13 @@ function MessageCopy({text}){
   return <div className="dz-message-actions"><button type="button" className="dz-message-copy" aria-label="Copy assistant response" title={label} onClick={copy}><UiIcon name={label==="Copied"?"check":"copy"} size={16}/> {label}</button></div>;
 }
 function ArtifactCard({info,verified}){
-  const [open,setOpen]=React.useState(false);
+  const [open,setOpen]=React.useState(false),[expanded,setExpanded]=React.useState(false);
   const ext=info.filename.includes(".")?info.filename.split(".").pop().toLowerCase():"file";
   const url="/dz/v2/personal/files/"+encodeURIComponent(info.id);
-  return <div className="dz-artifact-shell"><div className="dz-artifact-card"><span className="dz-artifact-kind" aria-hidden="true"><UiIcon name="file" size={22}/><small>{ext.slice(0,5).toUpperCase()}</small></span><div className="dz-artifact-details"><strong>{info.filename}</strong><small>{fileSize(info.size)}{verified===undefined?"":verified?" · Readback checked":" · Readback unconfirmed"}</small></div>{supportsArtifactPreview(info)&&<button type="button" className="dz-artifact-download" aria-label={"Preview "+info.filename} aria-expanded={open} onClick={()=>setOpen(!open)}>{open?"Close preview":"Preview"}</button>}<a className="dz-artifact-download" href={url} download={info.filename} aria-label={"Download "+info.filename}>Download</a></div>{open&&<div className="dz-artifact-preview"><ReadOnlyArtifactPreview file={info}/></div>}</div>;
+  return <div className="dz-artifact-shell"><div className="dz-artifact-card"><span className="dz-artifact-kind" aria-hidden="true"><UiIcon name="file" size={22}/><small>{ext.slice(0,5).toUpperCase()}</small></span><div className="dz-artifact-details"><strong>{info.filename}</strong><small>{fileSize(info.size)}{verified===undefined?"":verified?" · Readback checked":" · Readback unconfirmed"}</small></div>{supportsArtifactPreview(info)&&<button type="button" className="dz-artifact-download" aria-label={"Preview "+info.filename} aria-expanded={open} onClick={()=>setOpen(!open)}>{open?"Close preview":"Preview"}</button>}<a className="dz-artifact-download" href={url} download={info.filename} aria-label={"Download "+info.filename}>Download</a></div>{open&&<div className="dz-artifact-preview"><button type="button" className="dz-artifact-download" onClick={()=>setExpanded(true)}>Expand preview</button>{!expanded&&<ReadOnlyArtifactPreview file={info}/>}</div>}{expanded&&<ArtifactPreviewWorkspace file={info} onClose={()=>setExpanded(false)}/>}</div>;
 }
 function ArtifactLinks({files}){
-  return files.filter(validArtifact).slice(0,100).map(info=><ArtifactCard key={info.id} info={info}/>);
+  return files.filter(validArtifact).slice(0,100).map(info=><ArtifactCard key={info.id} info={info} verified={info.integrity_verified}/>);
 }
 function RecoveryActions({check}){
   const [busy,setBusy]=React.useState(false),[note,setNote]=React.useState(""),[dismissed,setDismissed]=React.useState(false);
@@ -482,18 +499,19 @@ function RecoveryActions({check}){
   return <div className="dz-message-actions"><button type="button" disabled={busy} onClick={async()=>{setBusy(true);try{setNote(await check());}catch{setNote("Status unavailable. Do not automatically resend.");}finally{setBusy(false);}}}>Check request status</button><button type="button" onClick={()=>setDismissed(true)}>Dismiss notice</button><small role="status">{note}</small></div>;
 }
 function resolveArtifactLinks(text,files){
-  return text.replace(/\]\((?:sandbox:)?\/mnt\/data\/([^\s)]+)\)/g,(match,encoded)=>{try{const name=decodeURIComponent(encoded);const matches=files.filter(f=>validArtifact(f)&&f.filename===name);return matches.length===1?"](/dz/v2/personal/files/"+encodeURIComponent(matches[0].id)+")":match;}catch{return match;}});
+  const normalized=text.replace(/\]\(\/v2\/personal\/files\/([0-9a-f-]{36})\)/gi,(match,id)=>files.some(f=>validArtifact(f)&&f.id===id)?"](/dz/v2/personal/files/"+encodeURIComponent(id)+")":match);
+  return normalized.replace(/\]\((?:sandbox:)?\/mnt\/data\/([^\s)]+)\)/g,(match,encoded)=>{try{const name=decodeURIComponent(encoded);const matches=files.filter(f=>validArtifact(f)&&f.filename===name);return matches.length===1?"](/dz/v2/personal/files/"+encodeURIComponent(matches[0].id)+")":match;}catch{return match;}});
 }
 function TranscriptRow({row,files,inlineFiles=[],v4=false,onStage,origin,onNavigate,latestTask=false,continueApproval=false}){
   const isUser=row.role==="user",pending=row.pending===true;
-  return <article className={"message "+(isUser?"user":"assistant")+(pending?" dz-running":"")}><div className="message-avatar" aria-hidden={v4?true:undefined}>{isUser?(v4?<UiIcon name="user" size={17}/>:"You"):<img className="dz-assistant-mark" src="/brand-icon.png" alt=""/>}</div><div className="message-body"><div className="message-role">{isUser?"You":"DragonZpyder"}{v4&&pending&&<span className="v4-message-status">Working</span>}{v4&&row.workflowResultId&&<span className="v4-message-status">Background workflow</span>}</div>
+  return <article className={"message "+(isUser?"user":"assistant")+(pending?" dz-running":"")}><div className="message-avatar" aria-hidden={v4?true:undefined}>{isUser?(v4?<UiIcon name="user" size={17}/>:"You"):<img className="dz-assistant-mark" src="/brand-icon.png" alt=""/>}</div><div className="message-body"><div className="message-role">{isUser?"You":"DragonZpyder"}{v4&&pending&&!row.progress&&<span className="v4-message-status">Working</span>}{v4&&row.workflowResultId&&<span className="v4-message-status">Background workflow</span>}</div>
     {row.progress&&pending&&<ExecutionCard store={row.progress.store}/> }
-    {pending&&!row.content?<div className="message-content"><span className="thinking"><i/><i/><i/></span></div>:<MarkdownBody text={row.content} plain={isUser||row.plain||row.error} streaming={pending} error={row.error} files={Array.isArray(row.artifacts)&&row.artifacts.length?row.artifacts:files} sourceHashes={row.sourceHashes} allowUI={v4&&!isUser} onStage={!isUser&&!pending&&!row.error?onStage:undefined} origin={!isUser&&!pending&&!row.error&&origin?{...origin,requestId:row.widgetRequestId}:undefined} onNavigate={onNavigate} evidence={!isUser&&!row.error?{store:row.progress?.store,receipt:row.receipts}:undefined}/>}
+    {pending&&!row.content?<div className="message-content"><span className="thinking"><i/><i/><i/></span></div>:<MarkdownBody text={row.content} plain={isUser||row.plain||row.error} streaming={pending} error={row.error} files={Array.isArray(row.artifacts)&&row.artifacts.length?row.artifacts:files} sourceHashes={row.sourceHashes} allowUI={v4&&!isUser} onStage={!isUser&&!pending&&!row.error?onStage:undefined} origin={!isUser&&!pending&&!row.error&&origin?{...origin,requestId:row.widgetRequestId}:undefined} onNavigate={onNavigate} evidence={!isUser&&!row.error?{store:row.progress?.store,receipt:row.receipts,artifacts:row.artifacts}:undefined}/>}
     {inlineFiles.length>0&&<section className="v4-message-artifacts" aria-label="Files from this response"><h3>Files from this response</h3><ArtifactLinks files={inlineFiles}/></section>}
     {!isUser&&!pending&&<MessageCopy text={row.content}/>}
     {row.recoveredResponse&&<div className="message-meta">Recovered response · original position unavailable</div>}
     {row.meta&&<div className="message-meta">{row.meta}</div>}
-    {!pending&&row.progress?<ExecutionCard store={row.progress.store} collapseCompleted receipt={row.receipts}/>:<ReceiptEvidence receipt={row.receipts}/>}
+    {!pending&&row.progress?<ExecutionCard store={row.progress.store} collapseCompleted receipt={row.receipts} showFiles={!v4}/>:<ReceiptEvidence receipt={row.receipts}/>}
     {row.approval&&<div className="approval-inline"><b>Approval required</b><p>Review the exact action before allowing execution.</p><button type="button" className="approve-btn" onClick={row.approval}>Review approval</button></div>}
     {v4&&origin&&row.mcpActionState==="pending"&&row.mcpActionId&&<McpActionReview key={row.mcpActionId} inline origin={origin} targetActionId={row.mcpActionId} continueTask={continueApproval}/>}
     {v4&&origin&&latestTask&&!pending&&row.mcpConnectionRequest&&<McpConnectionInline request={row.mcpConnectionRequest} origin={origin}/>}
@@ -505,14 +523,17 @@ function NativeTranscript({v4=false,active=true,onNavigate}){
   const state=useWorkspaceState();
   const origin=v4&&active&&data.visible&&!data.mesh&&!data.archived&&state.firstParty&&state.session&&state.conversationId&&!state.archiveSelected?{session:state.session,conversationId:state.conversationId,selectionVersion:state.selectionVersion}:undefined;
   const onStage=origin&&typeof state.stageWidgetReply==="function"?message=>state.stageWidgetReply(message,origin):undefined;
-  // Associate only explicit, validated row artifacts. Never infer provenance
-  // from filenames, response text or conversation-wide outputs. Progress cards
-  // already show their own files, so do not introduce another copy there.
+  // Deliverables stay attached to their response, separate from execution logs.
+  // Only explicit response metadata or recorded artifact events are eligible.
   const inlineByRow=new Map(),seen=new Set();
   if(v4)for(const row of data.rows){
-    if(row.role!=="assistant"||row.pending||row.progress||!Array.isArray(row.artifacts))continue;
-    const files=[];for(const f of row.artifacts.filter(validArtifact).slice(0,100)){if(!seen.has(f.id)){seen.add(f.id);files.push(f);}}
-    if(files.length)inlineByRow.set(row.id,files);
+    if(row.role!=="assistant")continue;
+    const byId=new Map();
+    for(const f of (Array.isArray(row.artifacts)?row.artifacts:[]).filter(validArtifact).slice(0,100))byId.set(f.id,f);
+    for(const {info,verified} of row.progress?.store.snapshot().files||[])if(validArtifact(info))byId.set(info.id,{...byId.get(info.id),...info,integrity_verified:verified===true||byId.get(info.id)?.integrity_verified===true});
+    const files=[];
+    for(const f of byId.values())if(!seen.has(f.id)){seen.add(f.id);files.push(f);}
+    if(!row.pending&&files.length)inlineByRow.set(row.id,files);
   }
   const remaining=data.files.filter(f=>!seen.has(f.id));
   const latestTaskRow=data.rows.filter(x=>!x.workflowResultId&&!x.mcpActionId&&!x.recoveredResponse).at(-1);

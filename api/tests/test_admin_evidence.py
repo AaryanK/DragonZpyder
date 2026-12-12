@@ -811,3 +811,50 @@ def test_delayed_workflow_span_links_original_schedule_without_reparenting(monke
         pass
     assert not exporter.get_finished_spans()[-1].links
     provider.shutdown()
+
+
+def test_recent_filters_validate_utc_dates_and_conversation():
+    import pytest
+    from admin_evidence import recent_filters, FILTERED_RECENT
+    cid = uuid4()
+    start,end,conversation,offset = recent_filters({"start":"2026-12-01","end":"2026-12-11","conversation_id":str(cid),"offset":"100"})
+    assert start.isoformat()=="2026-12-01T00:00:00+00:00"
+    assert end.isoformat()=="2026-12-12T00:00:00+00:00"
+    assert conversation==cid and offset==100
+    assert "conversation_id=$3" in FILTERED_RECENT and "OFFSET $4" in FILTERED_RECENT
+    for params in ({"start":"2026-12-01"},{"start":"2026-01-01","end":"2026-12-11"},{"start":"2026-12-12","end":"2026-12-11"},{"conversation_id":"not-uuid"},{"offset":"1"},{"offset":"100100"}):
+        with pytest.raises(ValueError):
+            recent_filters(params)
+
+
+def test_admin_observation_filters_and_keyset_page():
+    import pytest
+    from contextlib import asynccontextmanager
+    from usage_ledger import observation_filters, UsageLedger
+    from decimal import Decimal
+    rid=uuid4()
+    first={"start":"2026-12-01","end":"2026-12-11","app":"personal-core","request_id":str(rid)}
+    filters=observation_filters(first)
+    assert filters["request_id"]==rid and filters["app_id"]=="personal-core"
+    lower,upper=filters["bounds"]
+    assert lower.isoformat()=="2026-12-01T00:00:00+00:00" and upper.isoformat()=="2026-12-12T00:00:00+00:00"
+    aid,bid=uuid4(),uuid4()
+    class DB:
+        async def fetch(self,sql,*args):
+            assert "(occurred_at,request_id) < ($8,$9::uuid)" in sql
+            assert args[5:7]==(lower,upper)
+            return [{"request_id":i,"occurred_at":lower,"provider_cost_usd":Decimal("0.1"),"total_tokens":10} for i in (aid,bid)]
+    class Pool:
+        @asynccontextmanager
+        async def acquire(self):
+            yield DB()
+    ledger=UsageLedger()
+    ledger.pool=Pool()
+    result=asyncio.run(ledger.observations(limit=1,**filters))
+    assert result["recorded_calls"]==1 and result["truncated"] is True
+    cursor=result["pagination"]["next_cursor"]
+    assert cursor=={"before_at":lower.isoformat(),"before_id":str(aid)}
+    assert observation_filters({**first,**cursor})["before"]==(lower,aid)
+    for bad in ({"start":"2026-12-01"},{"start":"2026-01-01","end":"2026-12-11"},{"app":"bad/app"},{"before_id":str(aid)},{"before_id":str(aid),"before_at":"2026-12-01T00:00:00"}):
+        with pytest.raises(ValueError):
+            observation_filters(bad)

@@ -30,7 +30,7 @@ from auth.dependencies import resolve_browser_principal
 from .execution_contract import graph_superstep_limit
 from .gateway_protocol import MAX_AGENT_RESPONSE_TEXT
 from .product_appearance import AppearanceInput, get_appearance, update_appearance, appearance_tools
-from .user_context import UserContext, user_context_tools
+from .user_context import UserContext, user_context_tools, ConversationTitleInput, rename_conversation
 
 router = APIRouter(prefix="/v2/personal", tags=["first-party-personal"])
 
@@ -483,6 +483,13 @@ async def conversations(request: Request):
     ]}
 
 
+@router.patch("/conversations/{conversation_id}")
+async def change_conversation_title(conversation_id: UUID, payload: ConversationTitleInput, request: Request):
+    user = await _owner(request, changing=True)
+    async with _conversation_db() as db:
+        return await rename_conversation(db,owner=user,conversation_id=conversation_id,title=payload.title)
+
+
 async def _conversation_mcp_updates(request,owner,conversation_id):
     from .mcp_actions import action_enabled,conversation_updates
     manager=getattr(request.app.state,"mcp_connections",None)
@@ -588,6 +595,9 @@ async def messages(conversation_id: UUID, request: Request):
                 evidence_rows = await db.fetch("""SELECT request_id,response->>'message' AS message,
                         response->'research_evidence'->'answer_source_hashes' AS source_hashes,
                         response->'execution_receipts' AS execution_receipts,
+                        response->'artifacts' AS response_artifacts,
+                        response->'progress_events' AS response_progress,
+                        response->'stream_metrics' AS response_stream_metrics,
                         response->>'history_turn_id' AS history_turn_id,
                         response->>'status' AS response_status,
                         response->'mcp_connection_request' AS mcp_connection_request
@@ -596,6 +606,8 @@ async def messages(conversation_id: UUID, request: Request):
                     ORDER BY updated_at DESC LIMIT 200""", user, conversation_id)
             rows = _restore_ledger_answers(rows, evidence_rows)
             _attach_history_source_evidence(rows, evidence_rows)
+            _attach_history_artifacts(rows, evidence_rows, outputs)
+            _attach_history_progress(rows, evidence_rows)
         except (asyncpg.UndefinedTableError, asyncpg.UndefinedColumnError):
             pass
     for row in rows:
@@ -663,6 +675,104 @@ def _restore_ledger_answers(rows, evidence_rows):
         else:
             restored.append(answer(receipt,recovered=True))
     return restored
+
+
+def _attach_history_progress(rows, evidence_rows):
+    """Restore bounded server-recorded lifecycle metadata, not raw tool I/O."""
+    from collections import Counter
+    import math
+    import re
+    def decode(value):
+        if isinstance(value,str):
+            try:
+                return json.loads(value)
+            except (ValueError,RecursionError):
+                return None
+        return value
+    def duration(value):
+        return value if type(value) in (int,float) and math.isfinite(value) and 0<=value<=86400000 else None
+    counts=Counter(str(row.get("request_id")) for row in evidence_rows)
+    projections={}
+    for receipt in evidence_rows:
+        rid=str(receipt.get("request_id"))
+        if counts[rid]!=1 or not isinstance(receipt.get("request_id"),UUID):
+            continue
+        raw=decode(receipt.get("response_progress"))
+        status=receipt.get("response_status")
+        if not isinstance(raw,list) or status not in ("completed","incomplete"):
+            continue
+        events=[]
+        seq=0
+        for event in raw[-512:]:
+            if not isinstance(event,dict):
+                continue
+            n=event.get("sequence")
+            if type(n) is not int or n<=seq or n>1000000:
+                continue
+            kind=event.get("type")
+            projected={"type":kind,"sequence":n}
+            if kind=="tool_status":
+                cid,name,state=event.get("id"),event.get("name"),event.get("status")
+                if (not isinstance(cid,str) or not 1<=len(cid)<=200 or
+                    not isinstance(name,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}",name) or
+                    state not in ("dispatched","returned","failed")):
+                    continue
+                projected.update(id=cid,name=name,status=state)
+                outcome=event.get("outcome")
+                if outcome in ("returned","failed","uncertain","approval_required","authorization_required","provider_response"):
+                    projected["outcome"]=outcome
+                operation=event.get("operation")
+                if isinstance(operation,str) and re.fullmatch(r"[A-Za-z0-9_.:-]{1,80}",operation):
+                    projected["operation"]=operation
+                elapsed=duration(event.get("elapsed_ms"))
+                if elapsed is not None:
+                    projected["elapsed_ms"]=elapsed
+            elif kind=="plan_status" and isinstance(event.get("items"),list):
+                projected["items"]=[{"title":item["title"][:240],"status":item["status"]} for item in event["items"][:40]
+                    if isinstance(item,dict) and isinstance(item.get("title"),str) and item.get("status") in ("pending","in_progress","completed")]
+            else:
+                # Artifacts use the separate owner-scoped ready-file projection.
+                continue
+            seq=n
+            events.append(projected)
+        if not events:
+            continue
+        metrics=decode(receipt.get("response_stream_metrics"))
+        elapsed=duration(metrics.get("collector_to_stop_ms")) if isinstance(metrics,dict) else None
+        projections[rid]={"events":events,"status":status,"elapsed_ms":elapsed,
+                          "truncated":bool(raw and isinstance(raw[0],dict) and type(raw[0].get("sequence")) is int and raw[0]["sequence"]>1)}
+    row_counts=Counter(row.get("widget_request_id") for row in rows if row["role"]=="assistant")
+    for row in rows:
+        rid=row.get("widget_request_id")
+        if row["role"]=="assistant" and row_counts[rid]==1 and rid in projections:
+            row["recorded_progress"]=projections[rid]
+
+
+def _attach_history_artifacts(rows, evidence_rows, outputs):
+    """Attach ready owner-scoped artifacts only to an exact committed request."""
+    from collections import Counter
+    allowed = {str(item["id"]):item for item in outputs}
+    counts = Counter(str(row.get("request_id")) for row in evidence_rows)
+    by_request = {}
+    for receipt in evidence_rows:
+        rid = str(receipt.get("request_id"))
+        if counts[rid] != 1 or not isinstance(receipt.get("request_id"), UUID):
+            continue
+        values = receipt.get("response_artifacts")
+        if isinstance(values,str):
+            try:
+                values = json.loads(values)
+            except (ValueError,RecursionError):
+                continue
+        if not isinstance(values,list):
+            continue
+        ids = dict.fromkeys(str(item.get("id")) for item in values[:100] if isinstance(item,dict))
+        by_request[rid] = [allowed[aid] for aid in ids if aid in allowed]
+    row_counts = Counter(row.get("widget_request_id") for row in rows if row["role"]=="assistant")
+    for row in rows:
+        rid = row.get("widget_request_id")
+        if row["role"]=="assistant" and row_counts[rid]==1 and by_request.get(rid):
+            row["artifacts"] = by_request[rid]
 
 
 def _attach_history_source_evidence(rows, evidence_rows):
@@ -1452,6 +1562,51 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
             _failure_capture.reset(capture_token)
 
 
+def _public_tool_result(name, message):
+    """Project current tool outcome, not raw input/output or independent proof.
+
+    Only server-owned MCP envelopes can supply a public operation name.
+    The original transport status remains backward compatible with clients
+    that do not yet understand the additive outcome field.
+    """
+    import re
+    from .tool_outcomes import tool_outcome
+    normalized = message.model_copy(update={"name":name}) if getattr(message,"name",None) != name else message
+    classification = tool_outcome(normalized)
+    status = "failed" if classification == "failed" else "returned"
+    outcome = {"unknown":"uncertain","approval_required":"approval_required"}.get(classification,classification)
+    result = {"status":status, "outcome":outcome}
+    if name not in ("invoke_tool","prepare_mcp_action","request_app_connection","get_mcp_action_status") and not name.startswith("mcp_read_"):
+        return result
+    payload = getattr(message,"content",None)
+    if isinstance(payload,str) and len(payload)<=100000:
+        try:
+            payload=json.loads(payload)
+        except ValueError:
+            return result
+    if not isinstance(payload,dict):
+        return result
+    if payload.get("state")=="connection_authorization_required" and payload.get("status")=="connection_required":
+        result["outcome"]="authorization_required"
+        return result
+    if classification=="failed":
+        return result
+    receipt=payload.get("receipt")
+    if name in ("prepare_mcp_action","get_mcp_action_status"):
+        operation=payload.get("tool_name")
+        if payload.get("state")=="completed" and payload.get("provider_response_observed") is True:
+            result["outcome"]="provider_response"
+    else:
+        operation=receipt.get("capability_id") if isinstance(receipt,dict) else None
+        if (isinstance(receipt,dict) and receipt.get("status")=="completed"
+                and all(isinstance(receipt.get(key),str) and re.fullmatch(r"[a-f0-9]{64}",receipt[key])
+                        for key in ("arguments_sha256","result_sha256"))):
+            result["outcome"]="provider_response"
+    if isinstance(operation,str) and re.fullmatch(r"[A-Za-z0-9_.:-]{1,80}",operation):
+        result["operation"]=operation
+    return result
+
+
 async def _stream_agent(agent, inputs, config, emit):
     # Public root text and bounded current-turn tool lifecycle metadata only.
     # Never stream arguments, tool results, reasoning or subordinate state.
@@ -1491,10 +1646,10 @@ async def _stream_agent(agent, inputs, config, emit):
                         if cid in calls and cid not in settled:
                             settled.add(cid)
                             name, started = calls[cid]
-                            status = "failed" if getattr(msg, "status", None) == "error" else "returned"
-                            if name == "write_todos" and status == "returned":
+                            public = _public_tool_result(name, msg)
+                            if name == "write_todos" and public["outcome"] == "returned":
                                 plan_written = True
-                            emit({"type": "tool_status", "id": cid, "name": name, "status": status,
+                            emit({"type": "tool_status", "id": cid, "name": name, **public,
                                   "elapsed_ms": max(0, round((monotonic()-started)*1000))})
                 # Deep Agents' explicit task list is a plan, not a proof of
                 # completion. Ignore inherited lists until this turn writes one.
@@ -1937,6 +2092,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 selected_model, runtime._checkpointer, telemetry=run_telemetry,
                 **({"memory_tools":memory_tools} if memory_tools else {}),
                 **({"product_tools":product_tools} if product_tools else {}),
+                # Presentation context is not an authorization or capability grant.
+                **({"client_surface":request.headers.get("x-dz-client-surface")} if authority is None and request.headers.get("x-dz-client-surface") in ("web","android") else {}),
                 delegated_tools=tools if tools else None,
                 **({"interaction_modality":"voice"} if payload.interaction_modality == "voice" else {}),
                 **({"artifact_tools":artifact_tools} if artifact_tools else {}),

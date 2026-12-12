@@ -939,3 +939,12 @@ Expand historic and recent HTTP analytics to selected public services in both Dr
 | [`api/auth/dependencies.py`](../../api/auth/dependencies.py) | Canonical cookie, Origin and CSRF resolution | CI pending |
 | [`api/auth/principal.py`](../../api/auth/principal.py) | Immutable authenticated subject | CI pending |
 | [`api/tests/test_identity_request_dependencies.py`](../../api/tests/test_identity_request_dependencies.py) | Browser principal regression tests | CI pending |
+
+### Web Surface / GenUI v7 responsibility update
+Existing paths (no tracked-file additions): `api/agent_platform/harness.py`, `api/agent_platform/capability_hub.py`, `api/agent_platform/first_party_chat.py`, `web/main.py`, `web/frontend/src/GenerativeUI.jsx`, `web/frontend/src/WidgetState.jsx` implement scoped schema discovery and bounded composition. Existing harness, proxy and Playwright regressions cover scope/rendering; CI pending.
+
+### Web artifact and evidence presentation update
+`web/frontend/src/NativeFileLibrary.jsx`, `web/frontend/src/PersonalTemplate.jsx`, `web/frontend/tests/native-routing.spec.js`, `.github/workflows/web.yml`: HTML preview, evidence labels, owner-known file link normalization and Linux/Windows browser qualification; no new tracked paths. See change records for security boundaries and pending acceptance.
+
+### Explicit surface and execution outcome update
+Existing paths: `web/main.py`, `web/frontend/src/runtime.jsx`, `web/frontend/src/workspace-controller.js`, `api/agent_platform/first_party_chat.py`, `web/frontend/src/transcript-store.js`, `web/frontend/src/PersonalTemplate.jsx`, `web/frontend/src/GenerativeUI.jsx`, and existing API/Web/Playwright tests implement explicit surface routing and public outcome projection. No new files or runtime service.

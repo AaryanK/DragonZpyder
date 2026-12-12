@@ -102,6 +102,13 @@ async def secure_headers(request: Request, call_next):
 async def proxy(request: Request, destination: str, rewrite_origin=False, upstream_path=None, *, proof_only=False):
     # Fixed trusted service origins; never proxy to a host provided by the browser.
     headers = {k: v for k, v in request.headers.items() if k.lower() not in HOP_HEADERS}
+    # Android also uses this proxy. Forward only explicit recognized
+    # presentation context on chat routes; never infer Web from the route.
+    # This marker is not authentication or a permission grant.
+    client_surface = headers.pop("x-dz-client-surface", None)
+    if (destination == API and upstream_path in ("/v2/personal/chat", "/v2/personal/chat/stream")
+            and not proof_only and client_surface in ("web", "android")):
+        headers["x-dz-client-surface"] = client_surface
     if proof_only:
         # The migration verifier receives only its own challenge. Never relay
         # Operly credentials, active identity sessions, or bearer headers.
@@ -1014,6 +1021,13 @@ async def admin_route(request: Request):
                 forwarded["request_id"] = str(UUID(params.get("request_id", "")))
             except ValueError:
                 return JSONResponse({"detail": "Invalid request UUID"}, status_code=400)
+        if view == "recent":
+            for key in ("start", "end", "conversation_id", "offset"):
+                value = params.get(key)
+                if value:
+                    if len(value)>36:
+                        return JSONResponse({"detail":"Invalid recent request filter"},status_code=400)
+                    forwarded[key] = value
         actor = sha256(request.state.admin_subject.encode()).hexdigest()[:24]
         logging.getLogger("dragonzpyder.admin").info("Operational evidence read view=%s actor=%s", view, actor)
         try:
@@ -1031,13 +1045,17 @@ async def admin_route(request: Request):
                         headers={"cache-control": "no-store"})
 
     if request.url.path=="/admin/api/observations":
-        request_id=params.get("request_id","")
-        if request_id and not re.fullmatch(r"[a-f0-9-]{36}",request_id):
-            return JSONResponse({"detail":"Invalid origin request ID"},status_code=400)
+        forwarded={}
+        for key in ("request_id","start","end","app","before_at","before_id"):
+            value=params.get(key)
+            if value:
+                if len(value)>80:
+                    return JSONResponse({"detail":"Invalid observation filter"},status_code=400)
+                forwarded[key]=value
         try:
             upstream=await request.app.state.http.get(API+"/internal/admin/observations",
-                params={"request_id":request_id} if request_id else {},
-                headers={"authorization":"Bearer "+secret},timeout=20)
+                params=forwarded,
+                headers={"authorization":"Bearer "+secret,"cookie":""},timeout=20,follow_redirects=False)
         except httpx.HTTPError:
             return JSONResponse({"detail":"Observation service unavailable"},status_code=502)
         return Response(content=upstream.content,status_code=upstream.status_code,

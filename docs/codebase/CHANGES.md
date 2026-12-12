@@ -1,5 +1,143 @@
 # Codebase change records
 
+## 2026-12-12 — Shared expandable artifact workspace
+
+- `web/frontend/src/NativeFileLibrary.jsx`: Add native modal read-only workspace using the existing owner-scoped preview reader, with download, Escape and focus restoration; Library can expand a non-editing preview.
+- `web/frontend/src/PersonalTemplate.jsx`: Expand chat artifact previews without retaining a second active interactive frame.
+- `web/frontend/src/GenerativeUI.jsx`: Reuse the same workspace for response-bound artifact widgets.
+- `web/frontend/src/design-tokens.css`: Responsive expanded preview, accessible controls and modal presentation.
+- `web/frontend/tests/native-routing.spec.js`: Verify expanded HTML starts non-executing, exactly one frame exists and Escape returns focus.
+ 
+Expansion does not grant network isolation, create a new file editor, or preserve live script state; scripts require explicit activation in each preview.
+
+
+## 2026-12-12 — Filtered inference export
+
+- `api/usage_ledger.py`: Add validated fixed UTC bounds and keyset paging to existing read-only observation projection, preserve existing caller defaults.
+- `api/main.py`: Admin-only observation route accepts validated date, application, origin and cursor filters; returns pages of 500.
+- `api/api_reference.py`: Document the observation filter and cursor parameters.
+- `api/tests/test_admin_evidence.py`: Verify validation, typed SQL cursor parameters and next cursor projection.
+- `web/main.py`: Forward allowlisted bounded parameters under existing admin verification.
+- `web/frontend/src/admin.jsx`: Filter and page ledger records, export matching pages with cancellation, deduplication, explicit completion manifest and memory/record bounds. Not an atomic snapshot or cross-store archive.
+
+
+## 2026-12-12 — Restore detailed execution and separate deliverables
+
+- `api/agent_platform/first_party_chat.py`: Project bounded persisted root tool and plan events from exact owner-scoped committed request records; retain server-recorded duration and truncation; no raw arguments, results or replay.
+- `api/tests/test_first_party_chat.py`: Verify exact request matching, truncation, safe projection and ambiguity refusal.
+- `web/frontend/src/transcript-store.js`: Reconstruct a finished, read-only execution view from recorded metadata, preserving unknown time.
+- `web/frontend/src/workspace-controller.js`: Restore detailed execution in conversation history and remove redundant raw tool-name footer from native replies.
+- `web/frontend/src/PersonalTemplate.jsx`: Separate completed deliverables from tool logs, retain verified early artifact receipts, show recorded rather than reconstructed time.
+- `web/frontend/tests/native-routing.spec.js`: Verify restored recorded provider operations, no dispatch, and separate artifact cards.
+
+
+## 2026-12-12 — Native title control and named typography
+
+- `api/agent_platform/user_context.py`: Shared owner-scoped title mutation and current-conversation-bound agent tool. No model-supplied target identity.
+- `api/agent_platform/first_party_chat.py`: Authenticated native PATCH conversation title endpoint, reusing the same mutation.
+- `api/agent_platform/harness.py`: Accept the trusted current-chat title binding alongside existing account tools, preserving older bindings.
+- `api/tests/test_user_context.py`: Verify title-only schema, owner isolation, invalid input and revocation.
+- `api/agent_platform/product_appearance.py`: Add named local font preferences with fallback semantics; retain existing revisions.
+- `api/tests/test_product_appearance.py`: Validate named font options.
+- `web/frontend/src/ProductAppearance.jsx`: Accept the same bounded font vocabulary.
+- `web/frontend/src/AppearanceSettings.jsx`: Expose named typography options.
+- `web/frontend/src/design-tokens.css`: Use explicit named system-font stacks for existing conversation typography and style title editor.
+- `web/frontend/src/PersonalTemplate.jsx`: Editable current native conversation title, no archive mutation.
+- `web/frontend/src/workspace-controller.js`: Persist title through canonical endpoint and refresh conversation list with session guard.
+- `web/frontend/tests/native-routing.spec.js`: Browser regression for title persistence and retained conversation content.
+ 
+Named fonts depend on device availability; this does not distribute proprietary fonts or establish Android rendering. Exact-commit CI and authenticated acceptance pending.
+
+
+## 2026-12-12 — Technical call disclosure labels
+
+- `web/frontend/src/PersonalTemplate.jsx`: Keep the operation name separately readable from its measured duration in the expanded call list.
+
+
+## 2026-12-12 — Compact execution grouping
+
+- `web/frontend/src/transcript-store.js`: Group contiguous recorded returned calls without collapsing external action, failed, waiting or uncertain outcomes; summed duration is not elapsed wall time.
+- `web/frontend/src/PersonalTemplate.jsx`: Show repeat counts and summed tool durations, with individual calls retained in technical disclosure.
+- `web/frontend/tests/native-routing.spec.js`: Assert repeated calls group while the provider and authorization outcomes remain distinct.
+
+
+## 2026-12-12 — Response-bound reusable artifact presentation
+
+- `api/agent_platform/first_party_chat.py`: Restore per-response ready artifacts using exact committed request identity and the existing owner-scoped ready output projection, never inferred names or URLs.
+- `api/tests/test_first_party_chat.py`: Verify unknown IDs and ambiguous responses cannot acquire artifact associations.
+- `api/agent_platform/harness.py`: Describe artifact-backed GenUI and the existing authorized HTML artifact path for bespoke interactive UI.
+- `web/frontend/src/workspace-controller.js`: Retain explicitly restored per-response artifact metadata.
+- `web/frontend/src/PersonalTemplate.jsx`: Bind GenUI only to the current response artifact list.
+- `web/frontend/src/GenerativeUI.jsx`: Add version-7 artifact preview component with exact response binding, explicit opening and the existing canonical preview reader.
+- `web/frontend/tests/native-routing.spec.js`: Exercise restored artifact association, on-demand read and rejection of a conversation-wide but unbound artifact ID.
+
+
+## 2026-12-12 — Conversation navigation de-duplication
+
+- `web/frontend/src/PersonalTemplate.jsx`: Use the canonical conversation row for known running and completed request handles; retain temporary entries for runs without a listed conversation and recovery entries that need explicit inspection.
+- `web/frontend/src/design-tokens.css`: Distinguish a ready result from a running conversation without fabricated activity.
+- `web/frontend/tests/native-routing.spec.js`: Verify running and finished chat A are reached through the same row and independent concurrent results remain isolated.
+
+
+## 2026-12-12 — Execution indicator lifecycle alignment
+
+- `web/frontend/src/design-tokens.css`: Match the active animation to the canonical dispatched tool state.
+
+
+## 2026-12-12 — Admin evidence filters and bounded export
+
+- `api/admin_evidence.py`: Validate UTC dates and conversation UUID, filter and page the existing read-only recent-request projection, disclose bounds.
+- `api/main.py`: Apply admin-only recent filters without changing request correlation or authentication.
+- `api/api_reference.py`: Document UTC date, exact conversation and page offset parameters.
+- `api/tests/test_admin_evidence.py`: Cover UTC intervals, exact conversation filtering and invalid page/date inputs.
+- `web/main.py`: Forward only recognized bounded filter values after native admin authorization.
+- `web/frontend/src/admin.jsx`: Add recent date/conversation filters, pagination and JSONL export of returned evidence with source availability and truncation metadata. This is not a complete cross-store archive.
+
+
+## 2026-12-12 — Consolidated execution disclosure
+
+- `web/frontend/src/PersonalTemplate.jsx`: Keep routine routing metadata inside the single completed receipt; distinguish nested technical disclosure from the receipt; expose recorded status to styling.
+- `web/frontend/src/design-tokens.css`: Add activity indicators tied to recorded in-progress states and honor reduced motion.
+
+
+## 2026-12-12 — Explicit surface routing and provider execution outcomes
+
+- `web/main.py`: Preserve explicit recognized presentation marker on chat routes; Android shares gateway and must not be inferred Web.
+- `web/frontend/src/runtime.jsx`: Mark Web JSON chat requests.
+- `web/frontend/src/workspace-controller.js`: Mark Web streaming chat requests.
+- `web/tests/test_native_first_party_proxy.py`: Regression for Web, Android, unsupported and absent presentation markers.
+- `api/agent_platform/first_party_chat.py`: Bind only explicit presentation context. Project structured current tool outcomes and validated operation names from server-owned MCP envelopes; preserve existing transport status and never expose account IDs, raw inputs/results or independent verification claims.
+- `api/tests/test_first_party_agent_stream.py`: Test real outcome projection for provider response, authorization wait, uncertainty, failed Computer and non-broker payload.
+- `web/frontend/src/transcript-store.js`: Validate additive operation/outcome fields and provide shared presentation labels; no new execution state.
+- `web/frontend/src/PersonalTemplate.jsx`: Display provider operation and outcome, keep technical aliases behind disclosure.
+- `web/frontend/src/GenerativeUI.jsx`: Use same labels in execution-record widgets.
+- `web/frontend/tests/native-routing.spec.js`: Regression for Web marker and provider-response/authorization state UI.
+
+CI/live verification pending. No changes to authorization, dispatch, Computer capacity, or durable resume; no native Android implementation claim.
+
+## 2026-12-12 — Web artifact visual preview and evidence UX
+
+- `web/frontend/src/NativeFileLibrary.jsx`: Reuse authenticated artifact bytes for sanitized HTML visual preview, source and explicit opaque-origin inline-script execution. Retain 64 KiB source revision bound; HTML preview is limited to 1 MiB. No same-origin access, forms, popups, top-navigation or parent action bridge. CSP blocks external subresources and connections; self-navigation remains possible, not equivalent to network-isolated Computer.
+- `web/frontend/src/PersonalTemplate.jsx`: Normalize owner-known artifact IDs to Web download route, keep only observed retrieval links in source panel, avoid empty receipt counts and hide routing tier by default.
+- `web/frontend/tests/native-routing.spec.js`: Update old widget-budget assertion; test actual sandboxed HTML preview, local script interaction and parent isolation, source switch and canonical links. Preserve invalid-schema assertions.
+- `.github/workflows/web.yml`: Remove only unrelated optional Microsoft apt feed on disposable Linux browser CI runner; retain Chromium dependency install and full browser tests.
+
+Prior CI: API/core/AI Mesh/documentation and React build passed; Windows 86 passed/1 old widget assertion failed; Linux apt install failed on Microsoft HTTP 403. New CI and authenticated production qualification pending. No new backend execution or authority.
+
+## 2026-12-12 — Web Surface and composable GenUI v7
+
+- `api/agent_platform/harness.py`: Scope Web UI schema discovery to Web text chat; preserve the canonical harness.
+- `api/agent_platform/capability_hub.py`: Register the Surface family in existing capability selection.
+- `api/agent_platform/first_party_chat.py`: Bind presentation-only Web context on authenticated ordinary chat; no delegated authority changes.
+- `web/main.py`: Stamp Web context on canonical chat proxy paths; strip caller-supplied marker.
+- `web/frontend/src/GenerativeUI.jsx`: Add v7 text, scatter, measured progress, nested layouts and weighted render budget; retain validated legacy formats.
+- `web/frontend/src/WidgetState.jsx`: Extend bounded widget-state paths within existing session memory.
+- `api/tests/test_native_harness_extensions.py`: Test schema discovery and absence on other surfaces.
+- `web/tests/test_native_first_party_proxy.py`: Test proxy surface marker replacement.
+- `web/frontend/tests/native-routing.spec.js`: Test nested rendering, fourth streamed widget and malformed/budget fallbacks.
+
+CI and live qualification pending. No production deployment, new permission, durable continuation or custom application runtime. Local checkout/index generation unavailable in connector environment.
+
 ## 2026-12-12 — Google Workspace onboarding preparation
 
 - `api/agent_platform/MCP_HOST_ARCHITECTURE.md`: record official remote MCP endpoints, multi-user agent OAuth setup, provider-specific endpoint policy qualification, offline access, scope/resource discovery and provider-driven form elicitation prerequisites. No live connector enabled.

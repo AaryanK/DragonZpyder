@@ -1,10 +1,36 @@
 // Framework-independent native transcript and public execution evidence store.
 // Controller and React consume the same store; transport does not import presentation.
 export const validArtifact=f=>f&&typeof f.id==="string"&&/^[a-f0-9-]{36}$/i.test(f.id)&&typeof f.filename==="string";
+const publicOutcomes=new Set(["returned","failed","uncertain","approval_required","authorization_required","provider_response"]);
+export function executionStepLabel(step){
+  if(typeof step.operation==="string"&&/^[A-Za-z0-9_.:-]{1,80}$/.test(step.operation))return step.operation.replace(/[_]+/g," ");
+  if(typeof step.name!=="string")return "Tool operation";
+  if(step.name==="invoke_tool"||step.name.startsWith("mcp_read_"))return "External read";
+  if(step.name==="prepare_mcp_action")return "External action";
+  return step.name;
+}
+export function executionStepStatus(step){
+  return ({provider_response:"Provider response received",authorization_required:"Waiting for authorization",approval_required:"Waiting for approval",uncertain:"Outcome uncertain",failed:"Failed",returned:"Returned"})[step.outcome]||({dispatched:"Executing",returned:"Returned",failed:"Failed",unconfirmed:"Outcome uncertain"})[step.status]||"Unknown";
+}
 
-export function createExecutionProgress(prompt){
+// Collapse only contiguous returned calls; do not group dispatch, failed,
+ // authorization, uncertainty or external action outcomes.
+export function groupExecutionSteps(steps){
+  const groups=[];
+  for(const step of steps){
+    const canGroup=step.status==="returned"&&(!step.outcome||step.outcome==="returned")&&step.name!=="prepare_mcp_action"&&step.name!=="request_app_connection";
+    const prev=groups.at(-1);
+    if(canGroup&&prev?.canGroup&&prev.name===step.name&&prev.operation===step.operation){
+      prev.count++;prev.calls.push(step);
+      prev.elapsed_ms=Number.isFinite(prev.elapsed_ms)&&Number.isFinite(step.elapsed_ms)?prev.elapsed_ms+step.elapsed_ms:undefined;
+    }else groups.push({...step,count:1,canGroup,calls:[step]});
+  }
+  return groups;
+}
+
+export function createExecutionProgress(prompt,{recorded=false,elapsedMs=null,truncated=false}={}){
   const listeners=new Set(),files=new Map(),steps=new Map();
-  let state={started:performance.now(),phase:"Waiting for execution",finished:false,files:[],steps:[],plan:[],model:""},sequence=0;
+  let state={started:performance.now(),phase:"Waiting for execution",finished:false,files:[],steps:[],plan:[],model:"",recorded,elapsedMs,truncated},sequence=0;
   const store={snapshot:()=>state,subscribe:fn=>{listeners.add(fn);return()=>listeners.delete(fn);}};
   const publish=patch=>{state={...state,...patch,files:[...files.values()],steps:[...steps.values()]};listeners.forEach(fn=>fn());};
   const file=(info,verified=false)=>{if(validArtifact(info))files.set(info.id,{info,verified:verified||files.get(info.id)?.verified===true});};
@@ -14,7 +40,10 @@ export function createExecutionProgress(prompt){
       if(Number.isInteger(event.sequence)){if(event.sequence<=sequence)return;sequence=event.sequence;}
       if(event.type==="phase"&&typeof event.message==="string")publish({phase:event.message.slice(0,180)});
       else if(event.type==="plan_status"&&Array.isArray(event.items))publish({plan:event.items.filter(x=>x&&typeof x.title==="string"&&["pending","in_progress","completed"].includes(x.status)).slice(0,40)});
-      else if(event.type==="tool_status"&&typeof event.id==="string"&&typeof event.name==="string"&&["dispatched","returned","failed"].includes(event.status)&&(steps.has(event.id)||steps.size<200)){steps.set(event.id,event);publish({});}
+      else if(event.type==="tool_status"&&typeof event.id==="string"&&typeof event.name==="string"&&["dispatched","returned","failed"].includes(event.status)&&(steps.has(event.id)||steps.size<200)){const {id,name,status,operation,outcome,elapsed_ms}=event;steps.set(id,{id,name,status,
+        ...(typeof operation==="string"&&/^[A-Za-z0-9_.:-]{1,80}$/.test(operation)?{operation}:{}),
+        ...(publicOutcomes.has(outcome)?{outcome}:{}),
+        ...(Number.isFinite(elapsed_ms)&&elapsed_ms>=0?{elapsed_ms}:{})});publish({});}
       else if(event.type==="artifact_status"&&event.status==="integrity_verified"){file(event.artifact,true);publish({});}
       else if(event.type==="artifact_status"&&event.status==="readback_unconfirmed")publish({phase:"File readback not confirmed"});
     },
@@ -28,6 +57,14 @@ export function createExecutionProgress(prompt){
 }
 
 
+
+export function restoreExecutionProgress(record){
+  if(!record||!Array.isArray(record.events)||!["completed","incomplete"].includes(record.status)||record.events.length>512)return undefined;
+  const progress=createExecutionProgress("",{recorded:true,elapsedMs:Number.isFinite(record.elapsed_ms)&&record.elapsed_ms>=0?record.elapsed_ms:null,truncated:record.truncated===true});
+  for(const event of record.events)if(event&&["tool_status","plan_status"].includes(event.type))progress.event(event);
+  progress.finish({status:record.status});
+  return progress;
+}
 
 export const initialTranscript={rows:[],visible:false,mesh:false,archived:false,files:[],notice:""};
 let transcript=initialTranscript,transcriptSequence=0;

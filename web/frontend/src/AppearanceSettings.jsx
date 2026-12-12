@@ -27,7 +27,7 @@ export function AppearanceEditor({ownerId,account}){
  {select("Theme","theme",[["light","Light"],["dark","Dark"],["system","System"]])}
  {color("Accent","accent","#f47731")}{color("Background glow","ambient","#ffaf72")}
  {slider("Glow intensity","glow",0,150)}
- {select("Typography","font",[["system","System"],["editorial","Editorial"],["humanist","Humanist"],["mono","Monospace"]])}
+ {select("Typography","font",[["system","System"],["editorial","Editorial"],["humanist","Humanist"],["mono","Monospace"],["times_new_roman","Times New Roman"],["arial","Arial"],["georgia","Georgia"],["verdana","Verdana"],["courier_new","Courier New"]])}
  {slider("Font size","fontScale",85,125)}
  {select("Navigation","navPosition",[["auto","Automatic"],["left","Left"],["top","Top"],["bottom","Bottom"]])}
  {select("Density","density",[["comfortable","Comfortable"],["compact","Compact"],["spacious","Spacious"]])}
