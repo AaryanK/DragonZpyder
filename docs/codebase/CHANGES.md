@@ -1,5 +1,21 @@
 # Codebase change records
 
+## 2026-12-12 — Persistent Personal Computer storage foundation
+
+- `apps/sandbox_runner/coordination.mjs`: add encrypted owner filesystem records, key fingerprint fencing, and transaction-scoped revision serialization.
+- `apps/sandbox_runner/namespace_backend.mjs`: stable authenticated owner identity, encrypted snapshot read/commit, explicit signed mode and operation latency measurement; retain offline process isolation.
+- `apps/sandbox_runner/scope.mjs`: validate optional signed persistence mode without changing default legacy request projection.
+- `apps/sandbox_runner/server.mjs`: require matching explicit mode and dedicated runner key; report configured persistence.
+- `api/agent_platform/computer.py`: verify persistence mode on signed allocation response.
+- `api/agent_platform/computer_run.py`: release foreground physical capacity after each operation; retain original authorized request scope and receipt/cleanup handling.
+- `api/agent_platform/computer_admission.py`: use existing admission ledger for operation leases rather than temporary conversation warm reuse.
+- `api/agent_platform/harness.py`: expose persistent owner filesystem semantics only in the configured mode.
+- `apps/sandbox_runner/namespace_backend.test.mjs`: encryption, owner identity, cross-boot persistence, failed-operation rollback and owner isolation tests.
+- `api/tests/test_native_harness_extensions.py`: verify release between foreground tool calls.
+- `apps/sandbox_runner/README.md`: document test-only mode, key management and pending production gates.
+
+The default is unchanged. Current snapshot bounds, serialized owner revisions, short-lived processes and bounded admission waiting remain; durable queued dispatch, full-scale user disks, sharing and retention/deletion are not implemented. No production rollout or sub-two-second result is claimed.
+
 ## 2026-12-12 — Computer multi-session qualification increment
 
 - `apps/sandbox_runner/namespace_backend.mjs`: replace global session and busy flag with bounded session map and per-ID lifecycle locks, qualify concurrent synthetic guests at configured capacity, keep cleanup and snapshot isolation.
