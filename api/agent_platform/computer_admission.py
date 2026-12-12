@@ -415,7 +415,7 @@ def admitted_run(*, db_factory, owner, run_id, policy, transport,
     scope=ComputerScope("personal",owner,str(run_id))
     admission=ComputerAdmission(db_factory,scope=scope,run_id=run_id,policy=policy)
     operation_factory=None
-    if getattr(transport, 'personal_files', False):
+    if getattr(transport, 'personal_files', False) is True:
         warm_pool=None
         if not pre_reserved:
             operation_factory=lambda operation_scope,operation_id: ComputerAdmission(
