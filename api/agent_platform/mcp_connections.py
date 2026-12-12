@@ -128,8 +128,8 @@ class ReviewedProvider:
                 raise ConnectionDenied("Operly MCP issuer or OAuth client is not pinned")
         url = _safe_https(row["mcp_url"])
         issuer = _safe_https(row["issuer"])
-        tools = row["readonly_tools"]
-        if (not isinstance(tools, list) or not 1 <= len(tools) <= 40
+        tools = row.get("readonly_tools", [])
+        if (not isinstance(tools, list) or len(tools) > 40
                 or any(not isinstance(t, str) or not _TOOL.fullmatch(t) for t in tools)
                 or len(tools) != len(set(tools))):
             raise ConnectionDenied("Provider tools require independent read-only review")
@@ -162,7 +162,9 @@ class ReviewedProvider:
         if not isinstance(description, str) or len(description) > 500:
             raise ConnectionDenied("Invalid provider description")
         from .mcp_host import SDK_MODES,LEGACY,MODERN,valid_primitive_id
-        sdk_mode=row.get("sdk_mode",LEGACY)
+        sdk_mode=row.get("sdk_mode",MODERN if not tools else LEGACY)
+        if not tools and (sdk_mode != MODERN or provider_id in {"github", "operly"}):
+            raise ConnectionDenied("Discovery-only onboarding requires the modern third-party SDK")
         if not isinstance(sdk_mode,str) or sdk_mode not in SDK_MODES:
             raise ConnectionDenied("Unsupported MCP SDK mode")
         primitives=[]
@@ -1002,7 +1004,10 @@ class OAuthConnectionManager:
                     if not namespace_enabled() or provider.provider_id=="operly":
                         raise ConnectionDenied("Live third-party catalog unavailable")
                     if catalog:
-                        capability=sorted(provider.readonly_tools)[0]
+                        # A metadata request must never manufacture an executable tool grant.
+                        # Keep the existing anchor for reviewed providers; new discovery-only
+                        # providers carry an empty, catalog-only capability set.
+                        capability=next(iter(sorted(provider.readonly_tools)), None)
                     elif (provider.sdk_mode!="sdk_auto" or not isinstance(capability,str)
                             or not _TOOL.fullmatch(capability)
                             or capability in provider.readonly_tools or capability in dict(provider.approval_tools)):
@@ -1010,7 +1015,7 @@ class OAuthConnectionManager:
                 approved=(dict(provider.approval_tools) if action else provider.readonly_tools if primitive_kind is None else
                           provider.resource_uris if primitive_kind=="resource" else
                           provider.prompt_names if primitive_kind=="prompt" else frozenset())
-                if (not dynamic_action and capability not in approved) or ((primitive_kind or action) and provider.sdk_mode!="sdk_auto"):
+                if (not (dynamic_action or catalog) and capability not in approved) or ((primitive_kind or action) and provider.sdk_mode!="sdk_auto"):
                     raise ConnectionDenied("MCP capability no longer approved")
                 required=set(dict(provider.approval_tools).get(capability,())) if action else set()
                 app_required=dict(provider.app_permissions).get(capability) if action else None
@@ -1035,7 +1040,7 @@ class OAuthConnectionManager:
             provider_id=alias, url=provider.mcp_url,
             allowed_hosts=frozenset({urlsplit(provider.mcp_url).hostname}),
             headers={"Authorization": "Bearer " + tokens["access_token"]},
-            capability_ids=frozenset({capability}) if primitive_kind is None else frozenset(),
+            capability_ids=frozenset({capability}) if primitive_kind is None and capability is not None else frozenset(),
             sdk_mode=provider.sdk_mode,primitive_kind=primitive_kind,
             primitive_id=capability if primitive_kind is not None else None,
             isolated=namespace_enabled(),
