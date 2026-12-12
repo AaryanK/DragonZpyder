@@ -100,20 +100,45 @@ export async function qualifyNamespace(execute=runNamespace){
   if(restored.packet?.result?.stdout?.trim()!=="restored"||restored.packet?.result?.exit_code!==0)throw fail("Workspace handoff qualification failed");
   console.log("DZ_NAMESPACE_QUALIFIED python=pass cross_user=pass descendant_cleanup=pass workspace=pass");
 }
+// Personal filesystem identity deliberately excludes conversation/run/worker IDs.
+export function personalFilesIdentity(scope,key){
+  const parsed=parseScope(scope);
+  if(parsed.scopeKind!=="personal"||!Buffer.isBuffer(key)||key.length!==32)throw fail("Personal filesystem authority unavailable");
+  return crypto.createHmac("sha256",key).update("dz-personal-files-v1:"+parsed.principalId).digest("hex");
+}
+export function sealPersonalFiles(snapshot,key,ownerKey){
+  const raw=Buffer.from(JSON.stringify(validateSnapshot(snapshot)));
+  if(raw.length>MAX_PACKET)throw fail("Personal filesystem exceeds storage bound");
+  const nonce=crypto.randomBytes(12),cipher=crypto.createCipheriv("aes-256-gcm",key,nonce);
+  cipher.setAAD(Buffer.from("dz-personal-files-v1:"+ownerKey));
+  const body=Buffer.concat([cipher.update(raw),cipher.final()]);
+  return Buffer.concat([nonce,cipher.getAuthTag(),body]);
+}
+export function openPersonalFiles(blob,key,ownerKey){
+  if(blob===null)return [];
+  if(!Buffer.isBuffer(blob)||blob.length<28||blob.length>MAX_PACKET+28)throw fail("Personal filesystem record invalid");
+  const decipher=crypto.createDecipheriv("aes-256-gcm",key,blob.subarray(0,12));
+  decipher.setAAD(Buffer.from("dz-personal-files-v1:"+ownerKey));decipher.setAuthTag(blob.subarray(12,28));
+  return validateSnapshot(JSON.parse(Buffer.concat([decipher.update(blob.subarray(28)),decipher.final()]).toString("utf8")));
+}
+
 export class NamespaceComputerBackend{
-  constructor({host,coordination,execute=runNamespace,maxSessions=1}={}){
+  constructor({host,coordination,execute=runNamespace,maxSessions=1,personalFilesKey=null}={}){
     if(!HOST.test(host||"")||!coordination||!Number.isInteger(maxSessions)||maxSessions<1||maxSessions>8)throw fail("Namespace service configuration unavailable");
     this.host=host;this.db=coordination;this.executeNamespace=execute;this.boot=crypto.randomUUID();
+    if(personalFilesKey!==null&&(!Buffer.isBuffer(personalFilesKey)||personalFilesKey.length!==32))throw fail("Personal filesystem key unavailable");
+    this.personalFilesKey=personalFilesKey;
     this.maxSessions=maxSessions;this.sessions=new Map();this.busy=new Set();this.creating=new Set();
   }
   expected(scope){return namespaceId(this.host,scope);}
   identity(id,rawScope){const scope=parseScope(rawScope);if(id!==this.expected(scope))throw fail("Namespace scope rejected",403);return coordinationScopeHash(scope);}
   receipt(id,row,state){return {id,session_id:id,state,expired:new Date(row.expires_at).getTime()<=Date.now(),expires_at:new Date(row.expires_at).toISOString(),
-    isolation:"railway_linux_namespace_v1",provider:"railway-service",profile:row.profile,network_policy:"off",private_network:false,tools:SCOPED_TOOLS};}
+    isolation:"railway_linux_namespace_v1",provider:"railway-service",profile:row.profile,network_policy:"off",private_network:false,personal_files:!!this.personalFilesKey,tools:SCOPED_TOOLS};}
   async init(){
     const bwrap=await fs.stat("/usr/bin/bwrap");
     if(process.getuid?.()!==0||!bwrap.isFile()||bwrap.uid!==0||(bwrap.mode&0o6022))throw fail("Unprivileged namespace launcher policy unavailable");
     await qualifyNamespace(this.executeNamespace);
+    if(this.personalFilesKey)await this.db.initPersonalFiles();
     // Qualify independent, simultaneous guests before enabling a larger host.
     if(this.maxSessions>1){
       await Promise.all(Array.from({length:this.maxSessions},(_,i)=>
@@ -126,12 +151,13 @@ export class NamespaceComputerBackend{
   }
   async create(payload){
     const req=parseCreate(payload),id=this.expected(req.scope),hash=this.identity(id,req.scope);
+    if(req.personalFiles!==Boolean(this.personalFilesKey)||req.personalFiles&&req.scope.scopeKind!=="personal")throw fail("Personal filesystem mode mismatch",409);
     if(this.busy.has(id)||this.sessions.has(id)||this.creating.has(id)||this.sessions.size+this.creating.size>=this.maxSessions)
       throw Object.assign(fail("Computer service capacity occupied",409),{allocationId:id});
     this.creating.add(id);this.busy.add(id);
     try{
       const row=await this.db.createNamespace(id,hash,this.boot,req.profile,req.ttlSeconds,this.maxSessions);
-      this.sessions.set(id,{id,hash,workspace:[]});
+      this.sessions.set(id,{id,hash,workspace:[],ownerKey:this.personalFilesKey?personalFilesIdentity(req.scope,this.personalFilesKey):null});
       return this.receipt(id,row,"active");
     }catch{throw Object.assign(fail("Namespace allocation unconfirmed"),{allocationId:id});}
     finally{this.creating.delete(id);this.busy.delete(id);}
@@ -172,12 +198,29 @@ export class NamespaceComputerBackend{
     this.busy.add(id);let token=null,exited=false;
     try{
       token=await this.db.beginNamespaceTool(id,hash,this.boot);
-      const result=await this.executeNamespace({tool,arguments:args,workspace:session.workspace});
-      exited=true;
-      if(result?.cleanup!==true||typeof result.packet?.ok!=="boolean")throw fail("Invalid tool receipt");
-      const snapshot=validateSnapshot(result.workspace),packet=result.packet;
+      const run=async workspace=>{
+        const result=await this.executeNamespace({tool,arguments:args,workspace});
+        exited=true;
+        if(result?.cleanup!==true||typeof result.packet?.ok!=="boolean"||
+          result.packet.ok&&(!result.packet.result||typeof result.packet.result!=="object"||Array.isArray(result.packet.result)))throw fail("Invalid tool receipt");
+        return {snapshot:validateSnapshot(result.workspace),packet:result.packet};
+      };
+      const started=performance.now();
+      let packet;
+      if(session.ownerKey){
+        packet=await this.db.withPersonalFiles(session.ownerKey,async blob=>{
+          const workspace=openPersonalFiles(blob,this.personalFilesKey,session.ownerKey);
+          const result=await run(workspace);
+          // Avoid rewriting an unchanged filesystem on reads or computations.
+          const changed=JSON.stringify(workspace)!==JSON.stringify(result.snapshot);
+          return {snapshot:changed?sealPersonalFiles(result.snapshot,this.personalFilesKey,session.ownerKey):null,result:result.packet};
+        });
+      }else{
+        const result=await run(session.workspace);packet=result.packet;session.workspace=result.snapshot;
+      }
       await this.db.finishNamespaceTool(id,hash,this.boot,token,true);
-      token=null;session.workspace=snapshot;
+      token=null;
+      console.info("DZ_COMPUTER_OPERATION_MS="+Math.round(performance.now()-started)+" persistent="+Boolean(session.ownerKey));
       if(!packet.ok)return {runtime_state:"active",ok:false,error:String(packet.error||"Computer tool failed").slice(0,2000),error_type:String(packet.error_type||"ToolError").slice(0,100)};
       if(!packet.result||typeof packet.result!=="object"||Array.isArray(packet.result))throw fail("Invalid tool result");
       return {...packet.result,runtime_state:"active",ok:true};
