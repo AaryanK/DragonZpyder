@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-12-12 — Computer tool schema regression fix
+
+- `api/agent_platform/computer_run.py`: preserve unbound tool-schema introspection without dereferencing a missing Computer run; persistent-workspace guidance remains conditional on a bound run.
+
 ## 2026-12-12 — Persistent Personal Computer disk and concurrent process dispatch
 
 - `apps/sandbox_runner/namespace_backend.mjs`: retire undeployed owner-wide snapshot serialization; mount only the authenticated owner's stable persistent disk into independent offline processes, qualify same-owner shared writes and cross-owner isolation, add one signed process dispatch with confirmed cleanup.
