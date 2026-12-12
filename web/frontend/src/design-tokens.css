@@ -533,3 +533,8 @@ body:has(.v4-settings-shell){background:radial-gradient(ellipse at 16% 0%,color-
 #app-shell.dz-luminous-v4 :is(button,a,input,select,textarea,summary,[tabindex]):focus-visible{outline:2px solid var(--v4-accent);outline-offset:3px}
 #app-shell.dz-luminous-v4 .v4-secondary-page:focus{outline:none}
 @media(prefers-reduced-motion:reduce){#app-shell.dz-luminous-v4 *,#app-shell.dz-luminous-v4 *::before,#app-shell.dz-luminous-v4 *::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
+
+/* Activity indicators reflect only recorded execution state, never fabricated progress. */
+#app-shell.dz-luminous-v4 :is(.dz-execution-row,.dz-execution-tools li)[data-status="in_progress"] small::before,#app-shell.dz-luminous-v4 .dz-execution-tools li[data-status="started"] small::before{content:"";display:inline-block;width:.45rem;height:.45rem;margin-inline-end:.4rem;border-radius:50%;background:currentColor;animation:dz-recorded-activity 1.4s ease-in-out infinite}
+@keyframes dz-recorded-activity{50%{opacity:.35}}
+@media(prefers-reduced-motion:reduce){#app-shell.dz-luminous-v4 :is(.dz-execution-row,.dz-execution-tools li) small::before{animation:none!important}}

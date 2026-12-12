@@ -1,5 +1,11 @@
 # Codebase change records
 
+## 2026-12-12 — Consolidated execution disclosure
+
+- `web/frontend/src/PersonalTemplate.jsx`: Keep routine routing metadata inside the single completed receipt; distinguish nested technical disclosure from the receipt; expose recorded status to styling.
+- `web/frontend/src/design-tokens.css`: Add activity indicators tied to recorded in-progress states and honor reduced motion.
+
+
 ## 2026-12-12 — Explicit surface routing and provider execution outcomes
 
 - `web/main.py`: Preserve explicit recognized presentation marker on chat routes; Android shares gateway and must not be inferred Web.
