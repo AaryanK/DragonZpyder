@@ -799,6 +799,34 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
         except Exception:
             raise ToolException("App inventory temporarily unavailable") from None
 
+    @tool("inspect_app_access")
+    async def inspect_app_access(service: str, installation_id: int | None = None, page: int = 1) -> dict:
+        """Discover the current provider-granted access boundaries of one connected account.
+        For GitHub, omit installation_id to enumerate app installations and repository selection,
+        then pass an installation_id to list accessible repositories and reported user permissions.
+        Follow next_page until exhausted. This is a read-only metadata operation, not a write test.
+        Other providers return available OAuth scopes and explicit unknown resource boundaries.
+        """
+        try:
+            await authorize()
+            pid=service.lower()
+            reviewed=reviewed_providers()
+            if pid not in reviewed:
+                return {"service":pid,"status":"unknown_service"}
+            rows=await manager.list_connections(owner)
+            active=[r for r in rows if r["status"]=="active" and r["provider_id"]==pid]
+            selected=set(selected_account_ids)
+            automatic=set(automatic_chat_accounts(rows,selected,reviewed))
+            eligible=[r for r in active if r["connection_id"] in selected|automatic]
+            if len(eligible)!=1:
+                return {"service":pid,"status":"choose_account" if len(eligible)>1 or len(active)>1 else
+                        "enable_chat_access" if active else "connection_required","resource_access":"unknown"}
+            alias=eligible[0]["connection_id"]
+            return await manager.inspect_provider_access(owner=owner,alias=alias,authorized=True,
+                automatic_chat=alias in automatic,installation_id=installation_id,page=page)
+        except Exception:
+            raise ToolException("Provider authorization metadata unavailable; do not assume broader access") from None
+
     @tool("request_app_connection")
     async def request_app_connection(service: str) -> dict:
         """Ask the user to connect an exact registered service when needed for their task.
@@ -828,4 +856,5 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
     search_apps.handle_tool_error = True
     list_app_tools.handle_tool_error = True
     request_app_connection.handle_tool_error = True
-    return [search_apps,list_app_tools,request_app_connection] if live_actions is not None else [search_apps]
+    inspect_app_access.handle_tool_error = True
+    return [search_apps,list_app_tools,request_app_connection,inspect_app_access] if live_actions is not None else [search_apps]
