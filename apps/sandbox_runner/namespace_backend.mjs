@@ -1,5 +1,5 @@
 // Railway-native namespace executor. No Docker socket/daemon, no nested VM,
-// no writable host bind mounts. One live invocation per service replica.
+// no writable host bind mounts. Bounded independent invocations per service replica.
 // Controller holds bounded workspace snapshots, not persistent guest processes.
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
@@ -101,9 +101,10 @@ export async function qualifyNamespace(execute=runNamespace){
   console.log("DZ_NAMESPACE_QUALIFIED python=pass cross_user=pass descendant_cleanup=pass workspace=pass");
 }
 export class NamespaceComputerBackend{
-  constructor({host,coordination,execute=runNamespace}={}){
-    if(!HOST.test(host||"")||!coordination)throw fail("Namespace service configuration unavailable");
-    this.host=host;this.db=coordination;this.executeNamespace=execute;this.boot=crypto.randomUUID();this.session=null;this.busy=false;
+  constructor({host,coordination,execute=runNamespace,maxSessions=1}={}){
+    if(!HOST.test(host||"")||!coordination||!Number.isInteger(maxSessions)||maxSessions<1||maxSessions>8)throw fail("Namespace service configuration unavailable");
+    this.host=host;this.db=coordination;this.executeNamespace=execute;this.boot=crypto.randomUUID();
+    this.maxSessions=maxSessions;this.sessions=new Map();this.busy=new Set();this.creating=new Set();
   }
   expected(scope){return namespaceId(this.host,scope);}
   identity(id,rawScope){const scope=parseScope(rawScope);if(id!==this.expected(scope))throw fail("Namespace scope rejected",403);return coordinationScopeHash(scope);}
@@ -113,22 +114,32 @@ export class NamespaceComputerBackend{
     const bwrap=await fs.stat("/usr/bin/bwrap");
     if(process.getuid?.()!==0||!bwrap.isFile()||bwrap.uid!==0||(bwrap.mode&0o6022))throw fail("Unprivileged namespace launcher policy unavailable");
     await qualifyNamespace(this.executeNamespace);
+    // Qualify independent, simultaneous guests before enabling a larger host.
+    if(this.maxSessions>1){
+      await Promise.all(Array.from({length:this.maxSessions},(_,i)=>
+        this.executeNamespace({tool:"python.exec",arguments:{code:"from pathlib import Path; p=Path('session-probe'); assert not p.exists(); p.write_text('"+i+"'); print(p.read_text())",timeout_seconds:15},workspace:[]},{timeoutSeconds:40})
+          .then(result=>{
+            if(result?.cleanup!==true||result.packet?.ok!==true||result.packet?.result?.exit_code!==0||result.packet.result.stdout.trim()!==String(i))throw fail("Concurrent namespace qualification failed");
+            validateSnapshot(result.workspace);
+          })));
+    }
   }
   async create(payload){
     const req=parseCreate(payload),id=this.expected(req.scope),hash=this.identity(id,req.scope);
-    if(this.busy||this.session)throw Object.assign(fail("Computer service capacity occupied",409),{allocationId:id});
-    this.busy=true;
+    if(this.busy.has(id)||this.sessions.has(id)||this.creating.has(id)||this.sessions.size+this.creating.size>=this.maxSessions)
+      throw Object.assign(fail("Computer service capacity occupied",409),{allocationId:id});
+    this.creating.add(id);this.busy.add(id);
     try{
-      const row=await this.db.createNamespace(id,hash,this.boot,req.profile,req.ttlSeconds);
-      this.session={id,hash,workspace:[]};
+      const row=await this.db.createNamespace(id,hash,this.boot,req.profile,req.ttlSeconds,this.maxSessions);
+      this.sessions.set(id,{id,hash,workspace:[]});
       return this.receipt(id,row,"active");
     }catch{throw Object.assign(fail("Namespace allocation unconfirmed"),{allocationId:id});}
-    finally{this.busy=false;}
+    finally{this.creating.delete(id);this.busy.delete(id);}
   }
   async status(id,scope){
     const hash=this.identity(id,scope),row=await this.db.namespaceStatus(id,hash);
     if(!row)throw fail("Namespace absent",410);
-    const active=this.session?.id===id&&row.boot_id===this.boot&&row.state==="idle"&&new Date(row.expires_at).getTime()>Date.now();
+    const active=this.sessions.has(id)&&row.boot_id===this.boot&&row.state==="idle"&&new Date(row.expires_at).getTime()>Date.now();
     return this.receipt(id,row,active?"active":row.state==="destroyed"?"stopped":"expired");
   }
   async find(scope){
@@ -137,44 +148,54 @@ export class NamespaceComputerBackend{
   }
   async absent(id,scope){
     const hash=this.identity(id,scope);
-    // Tombstone an absent exact ID before returning absence. A late create
-    // for that deterministic ID can never start after the signed receipt.
-    const absent=await this.db.namespaceAbsent(id,hash,this.boot);
-    if(absent&&this.session?.id===id)this.session=null;
-    return absent;
+    if(this.busy.has(id))return false;
+    this.busy.add(id);
+    try{
+      const absent=await this.db.namespaceAbsent(id,hash,this.boot);
+      if(absent)this.sessions.delete(id);
+      return absent;
+    }finally{this.busy.delete(id);}
   }
   async destroy(id,scope){
     const hash=this.identity(id,scope);
-    if(this.busy&&this.session?.id===id)throw fail("Namespace operation busy",409);
-    if(!await this.db.destroyNamespace(id,hash,this.boot))throw fail("Namespace termination unconfirmed",409);
-    if(this.session?.id===id)this.session=null;
-    return {id,state:"stopped",destroyed:true};
+    if(this.busy.has(id))throw fail("Namespace operation busy",409);
+    this.busy.add(id);
+    try{
+      if(!await this.db.destroyNamespace(id,hash,this.boot))throw fail("Namespace termination unconfirmed",409);
+      this.sessions.delete(id);
+      return {id,state:"stopped",destroyed:true};
+    }finally{this.busy.delete(id);}
   }
   async execute(id,scope,tool,rawArgs){
-    const hash=this.identity(id,scope),args=parseToolArguments(tool,rawArgs);
-    if(this.busy||this.session?.id!==id||this.session.hash!==hash)throw fail("Namespace operation unavailable",409);
-    this.busy=true;let token=null,exited=false;
+    const hash=this.identity(id,scope),args=parseToolArguments(tool,rawArgs),session=this.sessions.get(id);
+    if(this.busy.has(id)||!session||session.hash!==hash)throw fail("Namespace operation unavailable",409);
+    this.busy.add(id);let token=null,exited=false;
     try{
       token=await this.db.beginNamespaceTool(id,hash,this.boot);
-      const result=await this.executeNamespace({tool,arguments:args,workspace:this.session.workspace});
+      const result=await this.executeNamespace({tool,arguments:args,workspace:session.workspace});
       exited=true;
       if(result?.cleanup!==true||typeof result.packet?.ok!=="boolean")throw fail("Invalid tool receipt");
       const snapshot=validateSnapshot(result.workspace),packet=result.packet;
       await this.db.finishNamespaceTool(id,hash,this.boot,token,true);
-      token=null;this.session.workspace=snapshot;
+      token=null;session.workspace=snapshot;
       if(!packet.ok)return {runtime_state:"active",ok:false,error:String(packet.error||"Computer tool failed").slice(0,2000),error_type:String(packet.error_type||"ToolError").slice(0,100)};
       if(!packet.result||typeof packet.result!=="object"||Array.isArray(packet.result))throw fail("Invalid tool result");
       return {...packet.result,runtime_state:"active",ok:true};
     }catch(error){
       if(token&&(exited||error?.exited===true)){try{await this.db.finishNamespaceTool(id,hash,this.boot,token,false);}catch{}}
-      this.session=null;
+      this.sessions.delete(id);
       throw error;
-    }finally{this.busy=false;}
+    }finally{this.busy.delete(id);}
   }
   async reap(){
-    if(this.busy||!this.session)return;
-    const row=await this.db.namespaceStatus(this.session.id,this.session.hash);
-    if(!row||row.state==="destroyed"){this.session=null;return;}
-    if(new Date(row.expires_at).getTime()<=Date.now()&&await this.db.destroyNamespace(this.session.id,this.session.hash,this.boot))this.session=null;
+    for(const [id,session] of this.sessions){
+      if(this.busy.has(id))continue;
+      this.busy.add(id);
+      try{
+        const row=await this.db.namespaceStatus(id,session.hash);
+        if(!row||row.state==="destroyed"){this.sessions.delete(id);continue;}
+        if(new Date(row.expires_at).getTime()<=Date.now()&&await this.db.destroyNamespace(id,session.hash,this.boot))this.sessions.delete(id);
+      }finally{this.busy.delete(id);}
+    }
   }
 }
