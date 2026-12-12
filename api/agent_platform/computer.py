@@ -322,6 +322,23 @@ class ScopedComputerTransport(ComputerTransport):
         return await self._call("POST", f"/v2/computer/sessions/{sandbox_id}/tools/{tool_id}",
                                 {"scope": scope.wire(), "arguments": args}, timeout=90)
 
+    async def run_personal_process(self, *, scope: ComputerScope, tool_id: str, args: dict) -> dict:
+        """One signed call: execute a process on the existing personal disk."""
+        if (not self.personal_files or not isinstance(scope, ComputerScope)
+                or scope.kind != "personal" or tool_id not in SCOPED_TOOLS
+                or type(args) is not dict or "background" in args or "env" in args):
+            raise ValueError("Invalid personal Computer process")
+        deadline=args.get("timeout_seconds",30)
+        if type(deadline) is not int or not 1<=deadline<=60:
+            raise ValueError("Invalid computer tool deadline")
+        result=await self._call("POST","/v2/computer/process",
+            {"scope":scope.wire(),"tool":tool_id,"arguments":args},timeout=120)
+        if (result.get("id")!=namespace_allocation_id(scope,self.backend)
+                or result.get("destroyed") is not True or result.get("personal_files") is not True
+                or not isinstance(result.get("output"),dict)):
+            raise RuntimeError("Personal process receipt unconfirmed")
+        return result["output"]
+
     async def destroy_authorized(self, sandbox_id: str, *, scope: ComputerScope) -> dict:
         self._session(sandbox_id, scope)
         return await self._call("POST", f"/v2/computer/sessions/{sandbox_id}/destroy",
