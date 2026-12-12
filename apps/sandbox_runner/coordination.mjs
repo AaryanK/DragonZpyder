@@ -37,13 +37,18 @@ export function openCoordination(dsn) {
           updated_at timestamptz NOT NULL DEFAULT clock_timestamp())`;
       });
     },
-    async initPersonalFiles() {
+    async initPersonalFiles(keyFingerprint) {
+      if(!/^[0-9a-f]{64}$/.test(keyFingerprint))throw unavailable();
       await sql.begin(async tx=>{
         await tx`SELECT pg_advisory_xact_lock(739184524::bigint)`;
         await tx`CREATE TABLE IF NOT EXISTS dz_personal_computer_files (
           owner_key text PRIMARY KEY, encrypted_snapshot bytea NOT NULL,
           updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
           CHECK(octet_length(encrypted_snapshot)<=83886108))`;
+        await tx`CREATE TABLE IF NOT EXISTS dz_personal_computer_key (singleton boolean PRIMARY KEY CHECK(singleton), fingerprint text NOT NULL)`;
+        await tx`INSERT INTO dz_personal_computer_key(singleton,fingerprint) VALUES(true,${keyFingerprint}) ON CONFLICT DO NOTHING`;
+        const [key]=await tx`SELECT fingerprint FROM dz_personal_computer_key WHERE singleton=true`;
+        if(key?.fingerprint!==keyFingerprint)throw unavailable();
       });
     },
     async withPersonalFiles(ownerKey,operation) {
