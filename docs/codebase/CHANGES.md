@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-12 — Web artifact visual preview and evidence UX
+
+- `web/frontend/src/NativeFileLibrary.jsx`: Reuse authenticated artifact bytes for sanitized HTML visual preview, source and explicit opaque-origin inline-script execution. Retain 64 KiB source revision bound; HTML preview is limited to 1 MiB. No same-origin access, forms, popups, top-navigation or parent action bridge. CSP blocks external subresources and connections; self-navigation remains possible, not equivalent to network-isolated Computer.
+- `web/frontend/src/PersonalTemplate.jsx`: Normalize owner-known artifact IDs to Web download route, keep only observed retrieval links in source panel, avoid empty receipt counts and hide routing tier by default.
+- `web/frontend/tests/native-routing.spec.js`: Update old widget-budget assertion; test actual sandboxed HTML preview, local script interaction and parent isolation, source switch and canonical links. Preserve invalid-schema assertions.
+- `.github/workflows/web.yml`: Remove only unrelated optional Microsoft apt feed on disposable Linux browser CI runner; retain Chromium dependency install and full browser tests.
+
+Prior CI: API/core/AI Mesh/documentation and React build passed; Windows 86 passed/1 old widget assertion failed; Linux apt install failed on Microsoft HTTP 403. New CI and authenticated production qualification pending. No new backend execution or authority.
+
 ## 2026-12-12 — Web Surface and composable GenUI v7
 
 - `api/agent_platform/harness.py`: Scope Web UI schema discovery to Web text chat; preserve the canonical harness.

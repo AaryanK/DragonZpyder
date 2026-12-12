@@ -649,3 +649,6 @@ API-owned reviewed grants and OAuth operations may dispatch via the existing pri
 
 ## Web Surface discovery and composition
 The native Web chat proxy stamps a presentation-only marker; authenticated ordinary chat binds `surface_web_describe` in the existing capability hub. The tool gives Web renderer schemas on demand, not a rendering receipt. Native, MCP and Computer authority is unchanged. Direct, delegated and Android calls do not inherit the Web tool. GenUI v7 adds text, XY scatter, measured progress and depth-bounded layouts; a weighted 64-unit response budget replaces three-block admission. CI/live qualification pending.
+
+## Web artifact preview and source evidence
+The existing owner-scoped file preview can render bounded HTML in a sandboxed iframe; the default is sanitized and non-executing, while explicit Run scripts enables inline script execution without parent privileges, forms, popups or an action bridge. CSP blocks external subresources/connections; this is not full network isolation and self-navigation remains possible. Download and source revisions use existing artifact IDs. The transcript lists only observed retrieval links and leaves ordinary links in prose. CI/live verification pending.

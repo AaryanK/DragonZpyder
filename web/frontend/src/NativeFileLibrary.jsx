@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { UiIcon } from "./UiIcon.jsx";
+import DOMPurify from "dompurify";
 import { BinaryArtifactPreview } from "./BinaryArtifactPreview.jsx";
 import { useWorkspaceState,workspaceState,requestJson } from "./runtime.jsx";
 
@@ -29,8 +30,10 @@ function StructuredDocumentEditor({kind,spec,onChange,disabled}){
 }
 
 // Read-only previews use the same authenticated file IDs as the Library editor.
-// No uploaded HTML, SVG, PDF JavaScript, Office macros or arbitrary URL is executed.
+// HTML runs only inside an opaque-origin sandbox on explicit user activation.
+// Office macros and PDF JavaScript are not executed.
 const previewLimit=10*1024*1024;
+const htmlPreviewLimit=1024*1024;
 const safeFileId=id=>typeof id==="string"&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id);
 const extension=file=>String(file.filename||"").split(".").pop().toLowerCase();
 const mediaTypes={png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg",webp:"image/webp",gif:"image/gif",mp4:"video/mp4",webm:"video/webm",mp3:"audio/mpeg",wav:"audio/wav",ogg:"audio/ogg"};
@@ -87,7 +90,8 @@ async function readArtifactPreview(file,signal,{preferSource=false}={}){
   }
   const truncated=bytes.byteLength>65536;
   const text=new TextDecoder("utf-8",{fatal:!truncated}).decode(bytes.slice(0,65536));
-  return {file,text,truncated};
+  const html=ext==="html"&&bytes.byteLength<=htmlPreviewLimit?new TextDecoder("utf-8",{fatal:true}).decode(bytes):null;
+  return {file,text,truncated,html};
 }
 function OriginalFilePreview({file}){
   const [open,setOpen]=useState(false);
@@ -121,7 +125,41 @@ function csvRows(text){
 function PreviewTable({rows}){
   return <div className="dz-preview-table" tabIndex={0} role="region" aria-label="Data preview"><table><tbody>{rows.map((row,i)=><tr key={i}><th scope="row">{i+1}</th>{row.slice(0,40).map((cell,j)=><td key={j}>{cell==null?"":typeof cell==="object"?JSON.stringify(cell):String(cell)}</td>)}</tr>)}</tbody></table></div>;
 }
-function TextFilePreview({file,text,truncated}){
+// Separate generated document execution from the trusted application DOM.
+function HtmlArtifactPreview({file,text,html,truncated}){
+  const [mode,setMode]=useState("visual");
+  useEffect(()=>setMode("visual"),[file.id,html]);
+  const staticDocument=React.useMemo(()=>{
+    const purifier=DOMPurify.sanitize?DOMPurify:DOMPurify(window);
+    return purifier.sanitize(html,{
+      WHOLE_DOCUMENT:true,
+      USE_PROFILES:{html:true,svg:true,svgFilters:true},
+      FORBID_TAGS:["script","meta","base","link","iframe","frame","frameset","object","embed","form","portal"],
+      FORBID_ATTR:["href","xlink:href","action","formaction","ping","srcset"],
+      ALLOW_DATA_ATTR:false,
+    });
+  },[html]);
+  // srcdoc inherits no application privileges: never allow same-origin, forms,
+  // popups, top navigation, downloads, or a parent message/action bridge.
+  // CSP blocks external subresources and connections; sandboxed documents can
+  // still navigate their own frame, so this is not a network-isolated Computer.
+  const scriptPolicy=mode==="run"?"script-src 'unsafe-inline'":"script-src 'none'";
+  const policy="default-src 'none'; "+scriptPolicy+"; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; worker-src 'none'";
+  const document='<!doctype html><meta http-equiv="Content-Security-Policy" content="'+policy+'"><meta name="referrer" content="no-referrer">'+(mode==="run"?html:staticDocument);
+  return <section aria-label="HTML artifact preview">
+    <div className="dz-center-row-actions" role="group" aria-label="HTML preview mode">
+      <button type="button" aria-pressed={mode==="visual"} onClick={()=>setMode("visual")}>Visual preview</button>
+      <button type="button" aria-pressed={mode==="source"} onClick={()=>setMode("source")}>Source</button>
+      <button type="button" aria-pressed={mode==="run"} onClick={()=>setMode("run")}>Run scripts</button>
+    </div>
+    {mode==="source"?<><pre className="dz-preview-text">{text}</pre>{truncated&&<p>First 64 KiB shown. Download the complete source.</p>}</>:<>
+      <p className="dz-center-fineprint">{mode==="run"?"Interactive preview runs the file's inline scripts in an isolated browser frame. Do not enter secrets. The file can navigate within its own frame. Switch to Visual preview to stop the script.":"Scripts are disabled in visual preview. External resources are not loaded."}</p>
+      <iframe key={mode} title={file.filename+" preview"} sandbox={mode==="run"?"allow-scripts":""} referrerPolicy="no-referrer" srcDoc={document} style={{display:"block",width:"100%",height:"min(60vh,560px)",minHeight:220,border:"1px solid currentColor",borderRadius:8,background:"#fff"}}/>
+    </>}
+  </section>;
+}
+function TextFilePreview({file,text,truncated,html}){
+  if(extension(file)==="html"&&typeof html==="string")return <HtmlArtifactPreview file={file} text={text} html={html} truncated={truncated}/>;
   return <>{extension(file)==="csv"?<><PreviewTable rows={csvRows(text)}/><small>Up to 100 rows and 40 columns. Download for the complete data.</small></>:<pre className="dz-preview-text">{text}</pre>}{truncated&&<p>First 64 KiB shown. Download the complete file.</p>}</>;
 }
 function DocumentSourcePreview({document:source}){
@@ -149,7 +187,7 @@ export function ReadOnlyArtifactPreview({file}){
   if(value.url)return <MediaPreview url={value.url} file={file}/>;
   if(value.document)return <DocumentSourcePreview document={value.document}/>;
   if(value.binary)return <BinaryArtifactPreview bytes={value.binary} kind={value.kind}/>;
-  return <TextFilePreview file={file} text={value.text} truncated={value.truncated}/>;
+  return <TextFilePreview file={file} text={value.text} truncated={value.truncated} html={value.html}/>;
 }
 
 // The library uses the same encrypted, owner-scoped artifact store as chat.
@@ -252,7 +290,7 @@ function LibrarySession({onClose,dashboard=false,session}){
     {uncertain&&<section className="dz-center-info" aria-label="Unconfirmed revision"><strong>Copy outcome unconfirmed</strong><p>{uncertain.filename}</p><p>{files.some(f=>f.filename===uncertain.filename&&f.parent_artifact_id===uncertain.parentId)?"Matching linked file returned. Inspect it; the original integrity receipt was not confirmed.":"No matching file in the returned listing. This does not establish failure."}</p><button type="button" disabled={loading} onClick={()=>void refresh()}>Check library records</button><button type="button" disabled={loading} onClick={()=>{setUncertain(null);closePreview();}}>Close this edit without retrying</button></section>}
     {!loading&&!error&&!shown.length&&<div className="dz-center-empty"><strong>{files.length?"No matching files":"Your library is empty"}</strong><p>{files.length?"Try another search or filter.":"Generated files and uploads will appear here."}</p></div>}
     {!!shown.length&&<div className={"dz-center-list"+(dashboard&&layout==="grid"?" v4-file-grid":"")}>{shown.slice(currentPage*pageSize,(currentPage+1)*pageSize).map(f=><article className={"dz-center-row"+(dashboard&&layout==="grid"?" v4-file-card":"")} key={f.id}>{dashboard&&layout==="grid"?<div className="v4-file-thumb" aria-hidden="true"><UiIcon name="file" size={36}/><small>{(extension(f)||"file").slice(0,8).toUpperCase()}</small></div>:<span className="dz-center-provider"><UiIcon name="file"/></span>}<div className="dz-center-row-body"><strong>{f.filename}</strong><small>{f.direction==="generated"?"Generated":"Uploaded"} · {size(f.size)}</small>{f.parent_artifact_id&&<small>Revision of {files.find(parent=>parent.id===f.parent_artifact_id)?.filename||"earlier file"}</small>}{f.editable_source&&<small>Editable structured document</small>}</div><div className="dz-center-row-actions">{canAttach&&<button type="button" disabled={workspace.agentFiles.some(file=>file.artifactId===f.id)||workspace.agentFiles.length>=5} onClick={()=>{if(window.dragonzpyderQueueLibraryFile?.(f))onClose?.();}}>Attach to chat</button>}{supportsArtifactPreview(f)&&<button type="button" aria-expanded={previewId===f.id} onClick={()=>void previewFile(f)}>Preview</button>}<a className="dz-center-small-button" aria-label={"Download "+f.filename} href={"/dz/v2/personal/files/"+encodeURIComponent(f.id)} download={f.filename}>Download</a></div></article>)}</div>}
-    {preview&&<section ref={previewPanel} className="dz-center-detail" aria-label="File preview"><div className="dz-center-section-header"><h3>{preview.file.filename}</h3><button type="button" disabled={saving} onClick={closePreview}>Close preview</button></div>{preview.loading&&<p role="status">Reading file…</p>}{previewError&&<p role="alert">{previewError}</p>}{preview.document&&<><p>Structured source preview. Saving renders a new {preview.document.kind.toUpperCase()} file; the original is retained.</p>{editing?<StructuredDocumentEditor key={preview.file.id} kind={preview.document.kind} spec={documentDraft||preview.document.specification} disabled={saving} onChange={setDocumentDraft}/>:<DocumentSourcePreview key={preview.file.id} document={preview.document}/>}<div className="dz-center-row-actions">{editing?<><button type="button" disabled={saving||Boolean(uncertain)} onClick={()=>void saveCopy()}>Save edited document</button><button type="button" disabled={saving} onClick={()=>{setDocumentDraft(preview.document.specification);setEditing(false);}}>Cancel edit</button></>:<button type="button" onClick={()=>{setDocumentDraft(preview.document.specification);setEditing(true);setSaveNotice("");}}>Edit document</button>}</div>{saveNotice&&<p role="status">{saveNotice}</p>}</>}{preview.binary&&<BinaryArtifactPreview key={preview.file.id} bytes={preview.binary} kind={preview.kind}/>}{preview.document&&!editing&&<details className="dz-original-preview"><summary>Preview original binary file</summary><OriginalFilePreview file={preview.file}/></details>}{preview.url&&<MediaPreview url={preview.url} file={preview.file}/>}{typeof preview.text==="string"&&<>{editing?<textarea aria-label="Edit text copy" rows={12} value={draft} disabled={saving} onChange={e=>setDraft(e.target.value)} style={{width:"100%",boxSizing:"border-box"}}/>:<TextFilePreview file={preview.file} text={preview.text} truncated={false}/>}{preview.truncated?<p>First 64 KiB shown. Download the complete file.</p>:<div className="dz-center-row-actions">{editing?<><button type="button" disabled={saving||Boolean(uncertain)} onClick={()=>void saveCopy()}>Save edited copy</button><button type="button" disabled={saving} onClick={()=>setEditing(false)}>Cancel edit</button></>:<button type="button" onClick={()=>{setDraft(preview.text);setEditing(true);setSaveNotice("");}}>Edit a copy</button>}</div>}{saveNotice&&<p role="status">{saveNotice}</p>}</>}</section>}
+    {preview&&<section ref={previewPanel} className="dz-center-detail" aria-label="File preview"><div className="dz-center-section-header"><h3>{preview.file.filename}</h3><button type="button" disabled={saving} onClick={closePreview}>Close preview</button></div>{preview.loading&&<p role="status">Reading file…</p>}{previewError&&<p role="alert">{previewError}</p>}{preview.document&&<><p>Structured source preview. Saving renders a new {preview.document.kind.toUpperCase()} file; the original is retained.</p>{editing?<StructuredDocumentEditor key={preview.file.id} kind={preview.document.kind} spec={documentDraft||preview.document.specification} disabled={saving} onChange={setDocumentDraft}/>:<DocumentSourcePreview key={preview.file.id} document={preview.document}/>}<div className="dz-center-row-actions">{editing?<><button type="button" disabled={saving||Boolean(uncertain)} onClick={()=>void saveCopy()}>Save edited document</button><button type="button" disabled={saving} onClick={()=>{setDocumentDraft(preview.document.specification);setEditing(false);}}>Cancel edit</button></>:<button type="button" onClick={()=>{setDocumentDraft(preview.document.specification);setEditing(true);setSaveNotice("");}}>Edit document</button>}</div>{saveNotice&&<p role="status">{saveNotice}</p>}</>}{preview.binary&&<BinaryArtifactPreview key={preview.file.id} bytes={preview.binary} kind={preview.kind}/>}{preview.document&&!editing&&<details className="dz-original-preview"><summary>Preview original binary file</summary><OriginalFilePreview file={preview.file}/></details>}{preview.url&&<MediaPreview url={preview.url} file={preview.file}/>}{typeof preview.text==="string"&&<>{editing?<textarea aria-label="Edit text copy" rows={12} value={draft} disabled={saving} onChange={e=>setDraft(e.target.value)} style={{width:"100%",boxSizing:"border-box"}}/>:<TextFilePreview key={preview.file.id} file={preview.file} text={preview.text} truncated={preview.truncated} html={preview.html}/>}{preview.truncated?<p>First 64 KiB shown. Download the complete file.</p>:<div className="dz-center-row-actions">{editing?<><button type="button" disabled={saving||Boolean(uncertain)} onClick={()=>void saveCopy()}>Save edited copy</button><button type="button" disabled={saving} onClick={()=>setEditing(false)}>Cancel edit</button></>:<button type="button" onClick={()=>{setDraft(preview.text);setEditing(true);setSaveNotice("");}}>Edit a copy</button>}</div>}{saveNotice&&<p role="status">{saveNotice}</p>}</>}</section>}
     {preview&&<RevisionHistory file={preview.file} files={files} onPreview={previewFile} disabled={saving||editing||Boolean(uncertain)}/>}
     {shown.length>pageSize&&<div className="dz-center-row-actions" aria-label="File pages"><button type="button" disabled={currentPage===0} onClick={()=>setPageIndex(currentPage-1)}>Previous</button><span role="status">Page {currentPage+1} of {lastPage+1}</span><button type="button" disabled={currentPage===lastPage} onClick={()=>setPageIndex(currentPage+1)}>Next</button></div>}
   </div>;

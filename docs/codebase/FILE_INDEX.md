@@ -942,3 +942,6 @@ Expand historic and recent HTTP analytics to selected public services in both Dr
 
 ### Web Surface / GenUI v7 responsibility update
 Existing paths (no tracked-file additions): `api/agent_platform/harness.py`, `api/agent_platform/capability_hub.py`, `api/agent_platform/first_party_chat.py`, `web/main.py`, `web/frontend/src/GenerativeUI.jsx`, `web/frontend/src/WidgetState.jsx` implement scoped schema discovery and bounded composition. Existing harness, proxy and Playwright regressions cover scope/rendering; CI pending.
+
+### Web artifact and evidence presentation update
+`web/frontend/src/NativeFileLibrary.jsx`, `web/frontend/src/PersonalTemplate.jsx`, `web/frontend/tests/native-routing.spec.js`, `.github/workflows/web.yml`: HTML preview, evidence labels, owner-known file link normalization and Linux/Windows browser qualification; no new tracked paths. See change records for security boundaries and pending acceptance.

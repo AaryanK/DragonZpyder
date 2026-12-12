@@ -689,7 +689,8 @@ test("restored response differentiates observed source from unconfirmed hyperlin
   await page.getByRole("button",{name:"Sources test",exact:true}).click();
   await page.locator(".dz-response-links summary").click();
   await expect(page.locator(".dz-response-links").getByText("example.org · Page read",{exact:true})).toBeVisible();
-  await expect(page.locator(".dz-response-links").getByText("example.org · Retrieval unconfirmed",{exact:true})).toBeVisible();
+  await expect(page.locator(".dz-response-links").getByText(/Retrieval unconfirmed/)).toHaveCount(0);
+  await expect(page.locator(".message-content").getByRole("link",{name:"Other",exact:true})).toHaveAttribute("href","https://example.org/other");
 });
 
 test("automatic workflow-capable shell does not require manual tool toggles",async({page})=>{
@@ -952,7 +953,7 @@ test("V4 declarative response widgets are bounded, local and safely fall back",a
   const checklist={version:1,type:"checklist",title:"Review checklist",items:[{label:"Read the report"},{label:"Check the source"}]};
   const bad={version:1,type:"checklist",title:"Rejected widget",items:[{label:"Not an action",url:"https://example.invalid/"}]};
   const bar={version:1,type:"bar",title:"Recorded quantities",items:[{label:"First",value:4},{label:"Second",value:8}]};
-  const content=["Useful explanation.",fence(bad),fence(metrics),fence(checklist),fence(bar),fence({...metrics,title:"Over widget limit"})].join("\n\n");
+  const content=["Useful explanation.",fence(bad),fence(metrics),fence(checklist),fence(bar),fence({...metrics,title:"Fourth widget"})].join("\n\n");
   await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
   await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
   await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"UI test"}}));
@@ -967,7 +968,7 @@ test("V4 declarative response widgets are bounded, local and safely fall back",a
   await list.getByRole("checkbox",{name:"Read the report"}).check();
   await expect(list.getByText("1 of 2 checked · local to this view")).toBeVisible();
   await expect(page.getByRole("region",{name:"Recorded quantities"}).locator("meter")).toHaveCount(2);
-  await expect(page.getByRole("region",{name:"Over widget limit"})).toHaveCount(0);
+  await expect(page.getByRole("region",{name:"Fourth widget"}).getByText("12 files")).toBeVisible();
   await expect(page.getByRole("region",{name:"Rejected widget"})).toHaveCount(0);
   await expect(page.locator(".message-content").getByText(/Rejected widget/)).toBeVisible();
   await expect(page.locator(".v4-generated-ui a")).toHaveCount(0);
@@ -1822,4 +1823,36 @@ test("Web GenUI v7 composes nested plots and measured progress within a render b
   await expect(page.getByRole("region",{name:"Too deep",exact:true})).toHaveCount(0);
   await expect(page.getByRole("region",{name:"Budget 3",exact:true})).toBeVisible();
   await expect(page.getByRole("region",{name:"Budget 69",exact:true})).toHaveCount(0);
+});
+
+test("HTML artifact visual and interactive previews isolate scripts from the chat",async({page})=>{
+  const id="00000000-0000-4000-8000-000000000175",file="00000000-0000-4000-8000-000000000176";
+  const html='<html><head><style>h1 {color: green}</style></head><body><h1>Dashboard fixture</h1><button id="counter">Count 0</button><p id="isolation">Not run</p><script>let n=0;document.querySelector("#counter").onclick=()=>{document.querySelector("#counter").textContent="Count "+(++n);try{parent.document.body.dataset.previewLeak="yes";document.querySelector("#isolation").textContent="Parent accessible"}catch(e){document.querySelector("#isolation").textContent="Parent isolated"}};</script></body></html>';
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{artifacts_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Preview fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id,title:"HTML fixture"}]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/conversations/"+id+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"[Dashboard](/v2/personal/files/"+file+")"}],artifacts:[{id:file,filename:"dashboard.html",size:html.length}]}}));
+  await page.route("**/dz/v2/personal/files/"+file,r=>r.fulfill({contentType:"text/html",body:html}));
+  await page.goto("/app");
+  await page.locator("#sidebar").getByRole("button",{name:"HTML fixture",exact:true}).click();
+  await expect(page.locator(".message-content").getByRole("link",{name:"Dashboard",exact:true})).toHaveAttribute("href","/dz/v2/personal/files/"+file);
+  await page.getByRole("button",{name:"Preview dashboard.html"}).click();
+  const preview=page.getByRole("region",{name:"HTML artifact preview"});
+  const frame=preview.frameLocator("iframe");
+  await expect(frame.getByRole("heading",{name:"Dashboard fixture"})).toBeVisible();
+  await expect(preview.locator("iframe")).toHaveAttribute("sandbox","");
+  await frame.getByRole("button",{name:"Count 0"}).click();
+  await expect(frame.getByRole("button",{name:"Count 0"})).toBeVisible();
+  await preview.getByRole("button",{name:"Run scripts",exact:true}).click();
+  await expect(preview.locator("iframe")).toHaveAttribute("sandbox","allow-scripts");
+  await frame.getByRole("button",{name:"Count 0"}).click();
+  await expect(frame.getByRole("button",{name:"Count 1"})).toBeVisible();
+  await expect(frame.getByText("Parent isolated",{exact:true})).toBeVisible();
+  await expect(page.locator("body")).not.toHaveAttribute("data-preview-leak","yes");
+  await preview.getByRole("button",{name:"Source",exact:true}).click();
+  await expect(preview.locator("iframe")).toHaveCount(0);
+  await expect(preview.locator("pre")).toContainText("document.querySelector");
 });
