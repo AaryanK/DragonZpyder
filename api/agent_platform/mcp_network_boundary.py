@@ -389,8 +389,15 @@ def oauth_policy(provider):
 
 def _oauth_target(method, url, policy):
     from .mcp_connections import _issuer_metadata_urls, _resource_metadata_urls, _same_origin
-    _public_host(url)
     issuer, resource = policy["issuer"], policy["resource"]
+    # Fixed, read-only GitHub App user-token introspection endpoints.
+    # No arbitrary URL, query parameters, repo content or redirects.
+    if (method == "GET" and policy["provider_id"] == "github"
+            and issuer == "https://github.com/login/oauth" and resource == GITHUB_URL
+            and re.fullmatch(r"https://api\.github\.com/user/installations(?:/[1-9][0-9]{0,18}/repositories)?\?per_page=5&page=[1-9][0-9]{0,5}",url)):
+        _public_host(url.split("?",1)[0])
+        return
+    _public_host(url)
     _public_host(issuer)
     _public_host(resource)
     if method == "GET" and url in (*_issuer_metadata_urls(issuer), *_resource_metadata_urls(resource)):
