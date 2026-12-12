@@ -787,15 +787,19 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
                     live_actions.update((alias,name) for name in names-p.readonly_tools-set(dict(p.approval_tools)))
             from .mcp_actions import action_enabled
             reads=names&p.readonly_tools
-            routine=names&p.routine_action_tools if action_enabled() else set()
-            if action_enabled() and p.sdk_mode=="sdk_auto" and pid!="operly" and eligible[0].get("automatic_actions") is True:
-                routine.update(names-reads-set(dict(p.approval_tools)))
-            confirmation=names-reads-routine if action_enabled() and p.sdk_mode=="sdk_auto" and pid!="operly" else set()
+            routine_candidates=names&p.routine_action_tools if action_enabled() else set()
+            if action_enabled() and p.sdk_mode=="sdk_auto" and pid!="operly":
+                routine_candidates.update(names-reads-set(dict(p.approval_tools)))
+            write_consent=eligible[0].get("automatic_actions") is True
+            routine=routine_candidates if write_consent else set()
+            missing_consent=set() if write_consent else routine_candidates
+            confirmation=names-reads-routine_candidates if action_enabled() and p.sdk_mode=="sdk_auto" and pid!="operly" else set()
             return {"service":pid,"status":"live","complete":True,"total":len(names),
                     "provider_id":alias,"reviewed_reads":sorted(reads),
-                    "routine_if_explicit":sorted(routine),"requires_confirmation":sorted(confirmation),
-                    "runtime_unavailable":sorted(names-reads-routine-confirmation),
-                    "note":"Complete advertised tool-name inventory; no further pages. Provider permissions are enforced on invocation."}
+                    "routine_if_explicit":sorted(routine),"account_write_consent_required":sorted(missing_consent),
+                    "requires_confirmation":sorted(confirmation),
+                    "runtime_unavailable":sorted(names-reads-routine_candidates-confirmation),
+                    "note":"Complete advertised tool-name inventory, classified by local runtime policy, not effective resource access. Use inspect_app_access for provider authorization metadata. Provider permissions are enforced on invocation."}
         except Exception:
             raise ToolException("App inventory temporarily unavailable") from None
 
