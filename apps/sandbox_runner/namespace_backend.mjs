@@ -182,25 +182,21 @@ export class NamespaceComputerBackend{
       const ids=[crypto.randomBytes(32).toString("hex"),crypto.randomBytes(32).toString("hex")];
       const disks=await Promise.all(ids.map(id=>this.prepareDisk(id)));
       const run=(disk,code)=>this.executeNamespace({tool:"python.exec",arguments:{code,timeout_seconds:15},persistent:true},{ownerDisk:disk,timeoutSeconds:40});
-      try{
-        const write=await run(disks[0],"from pathlib import Path; Path('probe.txt').write_text('dz-persistent-probe'); print('written')");
-        if(write?.persistent!==true||write.packet?.ok!==true||write.packet.result?.exit_code!==0)throw fail("Personal disk write qualification failed");
-        const results=await Promise.all([
-          run(disks[0],"from pathlib import Path; assert Path('probe.txt').read_text()=='dz-persistent-probe'; Path('peer-a.txt').write_text('a'); print('shared')"),
-          run(disks[0],"from pathlib import Path; assert Path('probe.txt').read_text()=='dz-persistent-probe'; Path('peer-b.txt').write_text('b'); print('shared')"),
-          run(disks[1],"from pathlib import Path; assert not Path('probe.txt').exists(); assert not Path('/dz-computer-data').exists(); print('isolated')")
-        ]);
-        for(let i=0;i<results.length;i++){
-          const result=results[i];
-          if(result?.persistent!==true||result.cleanup!==true||result.packet?.ok!==true||result.packet.result?.exit_code!==0||result.packet.result.stdout.trim()!==(i===2?"isolated":"shared"))throw fail("Personal disk concurrency qualification failed");
-        }
-        const verify=await run(disks[0],"from pathlib import Path; assert Path('peer-a.txt').read_text()=='a' and Path('peer-b.txt').read_text()=='b'; print('verified')");
-        if(verify.packet?.result?.exit_code!==0||verify.packet?.result?.stdout.trim()!=="verified")throw fail("Personal disk shared writes unconfirmed");
-      }finally{
-        // Remove only trusted synthetic probe directories after all calls
-        // settle; production owner data is never traversed or removed here.
-        // Leave failed probe storage for diagnosis rather than unsafe cleanup.
-      }
+      const verifyOutput=(result,expected)=>{
+        if(result?.persistent!==true||result.cleanup!==true||result.packet?.ok!==true||
+           result.packet.result?.exit_code!==0||result.packet.result.stdout.trim()!==expected)
+          throw fail("Personal disk qualification failed");
+      };
+      verifyOutput(await run(disks[0],"from pathlib import Path; Path('probe.txt').write_text('dz-persistent-probe'); print('written')"),"written");
+      const peerA=()=>run(disks[0],"from pathlib import Path; assert Path('probe.txt').read_text()=='dz-persistent-probe'; Path('peer-a.txt').write_text('a'); print('shared')");
+      const peerB=()=>run(disks[0],"from pathlib import Path; assert Path('probe.txt').read_text()=='dz-persistent-probe'; Path('peer-b.txt').write_text('b'); print('shared')");
+      const peers=this.maxSessions>1?await Promise.all([peerA(),peerB()]):[await peerA(),await peerB()];
+      for(const result of peers)verifyOutput(result,"shared");
+      verifyOutput(await run(disks[1],"from pathlib import Path; assert not Path('probe.txt').exists(); assert not Path('/dz-computer-data').exists(); print('isolated')"),"isolated");
+      verifyOutput(await run(disks[0],"from pathlib import Path; assert Path('peer-a.txt').read_text()=='a' and Path('peer-b.txt').read_text()=='b'; [Path(n).unlink() for n in ('probe.txt','peer-a.txt','peer-b.txt')]; print('verified')"),"verified");
+      // No recursive root deletion of guest-controlled content. Only empty
+      // synthetic mount directories can be removed after confirmed exit.
+      for(const disk of disks){await fs.rmdir(disk);await fs.rmdir(path.dirname(disk));}
       console.info("DZ_PERSONAL_DISK_QUALIFIED shared=pass isolation=pass");
     }
     // Qualify independent, simultaneous guests before enabling a larger host.
