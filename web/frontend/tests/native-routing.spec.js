@@ -1288,6 +1288,7 @@ test("Generated action review uses real approval records and exact one-shot prov
   await expect(review.getByRole("region",{name:"Provider question"})).toBeVisible();
   await review.getByRole("button",{name:"Stop continuation"}).click();
   await expect.poll(()=>cancelled).toBe(1);
+  await review.getByText("Recent action history (1)",{exact:true}).click();
   await expect(review.getByText(/cancelled · expires/)).toBeVisible();
   expect(posts).toHaveLength(2);
 });
@@ -1429,9 +1430,16 @@ test("Connected apps preserve selections on failed refresh and expose inactive l
   await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Apps fixture"}}));
   await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
   await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
-  await page.route("**/dz/internal/mcp/providers",r=>r.fulfill({json:{providers:[{provider_id:"fixture",description:"Fixture provider",requested_scopes:["read:repo"]}]}}));
+  await page.route("**/dz/internal/mcp/providers",r=>r.fulfill({json:{providers:[{provider_id:"fixture",description:"Fixture provider",requested_scopes:["read:repo"]},{provider_id:"other",description:"Other provider",requested_scopes:[]}]}}));
   await page.route("**/dz/internal/mcp/connections",r=>unavailable?r.fulfill({status:503,json:{detail:"Unavailable"}}):r.fulfill({json:{connections:[{connection_id:alias,status:"active",provider_id:"fixture",label:"Active fixture",scopes:["read:repo"]},{connection_id:expired,status:"expired",provider_id:"fixture",label:"Expired fixture",scopes:[]}]}}));
   await page.goto("/app");
+  await page.getByRole("button",{name:"Open attachment and input menu"}).click();
+  const menu=page.getByRole("group",{name:"Input options"});
+  await expect(menu.getByRole("button",{name:/Fixture provider/})).toContainText("Connected");
+  await expect(menu.getByRole("button",{name:/Other provider/})).toContainText("Connect to use");
+  await menu.getByRole("searchbox",{name:"Search apps and tools"}).fill("other");
+  await expect(menu.getByRole("button",{name:/Fixture provider/})).toHaveCount(0);
+  await page.keyboard.press("Escape");
   await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Apps",exact:true}).click();
   const apps=page.getByRole("region",{name:"DragonZpyder MCP connections"});
   const active=apps.getByRole("checkbox",{name:"Active fixture",exact:true});
