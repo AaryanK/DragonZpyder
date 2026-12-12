@@ -179,7 +179,7 @@ async def callback(request: Request, state: str = "", code: str = "",
 async def connected(request: Request):
     _enabled()
     await _session(request, changing=False)
-    return HTMLResponse("<h1>Connection saved</h1><p><a href=\"/app\">Return to DragonZpyder chat</a> to continue your request. You may close this tab if you opened it separately.</p>",
+    return HTMLResponse("<h1>Connection saved</h1><p><a href=\"/app\">Return to DragonZpyder chat</a> to continue your request, or <a href=\"/app?panel=connections\">review Connected Apps and repository access</a>. You may close this tab if you opened it separately.</p>",
                         headers={"Cache-Control": "no-store",
                                  "Referrer-Policy": "no-referrer"})
 
