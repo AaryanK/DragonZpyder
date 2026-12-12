@@ -1,5 +1,12 @@
 # Codebase change records
 
+## 2026-12-12 — Conversation navigation de-duplication
+
+- `web/frontend/src/PersonalTemplate.jsx`: Use the canonical conversation row for known running and completed request handles; retain temporary entries for runs without a listed conversation and recovery entries that need explicit inspection.
+- `web/frontend/src/design-tokens.css`: Distinguish a ready result from a running conversation without fabricated activity.
+- `web/frontend/tests/native-routing.spec.js`: Verify running and finished chat A are reached through the same row and independent concurrent results remain isolated.
+
+
 ## 2026-12-12 — Execution indicator lifecycle alignment
 
 - `web/frontend/src/design-tokens.css`: Match the active animation to the canonical dispatched tool state.

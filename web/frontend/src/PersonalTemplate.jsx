@@ -238,7 +238,7 @@ export function PersonalTemplate() {
       </div>}
       {v4&&state.firstParty&&state.session&&surface==="chat"&&<V4SidebarProjects key={state.profile?.id||"authenticated"} state={state} onManage={()=>navigateV4("projects")}/> }
       <div className="sidebar-label">{v4?"Recent conversations":"Chats"}</div>
-      {state.runningRequests.map(run=><button key={run.id} type="button" className="dz-running-chat-link" data-finished={run.finished} aria-label={(run.finished?"Previous request":"Running conversation")+(state.runningRequests.length>1?": "+run.title:"")} onClick={()=>state.returnToRunning?.(run.id)}><span aria-hidden="true" className="dz-running-chat-dot"/><span><strong>{run.finished?"Previous request":"Running"}</strong><small>{run.title}</small></span></button>)}
+      {state.runningRequests.filter(run=>!v4||!run.conversationId||!state.conversations.some(c=>!c.archived&&c.id===run.conversationId)).map(run=><button key={run.id} type="button" className="dz-running-chat-link" data-finished={run.finished} aria-label={(run.finished?"Previous request":"Running conversation")+(state.runningRequests.length>1?": "+run.title:"")} onClick={()=>state.returnToRunning?.(run.id)}><span aria-hidden="true" className="dz-running-chat-dot"/><span><strong>{run.finished?"Previous request":"Running"}</strong><small>{run.title}</small></span></button>)}
       {state.recoveredRequests.map(item=><button key={item.id} type="button" className="dz-running-chat-link" onClick={()=>state.openRecoveredRequest?.(item.id)}><span aria-hidden="true" className="dz-recovery-dot"/>{item.title}</button>)}
       <ConversationList v4={v4}/>
       <div className="sidebar-spacer"></div>
@@ -404,12 +404,13 @@ function ConversationList({v4=false}){
     const days=Math.round((today-new Date(date.getFullYear(),date.getMonth(),date.getDate()))/86400000);
     return days<=0?"Today":days===1?"Yesterday":days<7?"Previous 7 days":"Earlier";
   }
+  const requestState=item=>{if(item.archived)return undefined;const run=state.runningRequests.find(r=>r.conversationId===item.id);return run?(run.finished?"finished":"running"):undefined;};
   const empty=!data.items.length?({unavailable:"Conversation history is unavailable while the runtime is offline.",error:"Could not load conversations. Try refreshing.",loading:"Loading conversations…"}[data.status]||"No conversations yet"):!filtered.length?"No matching conversations":"";
   return <nav className="conversation-list" id="conversation-list" aria-label="Recent conversations">
     {empty&&<p className="conversation-empty" role="status">{empty}</p>}
     {filtered.map((item,i)=><React.Fragment key={(item.archived?"archive:":"native:")+item.id}>
       {(i===0||group(filtered[i-1])!==group(item))&&<div className="dz-conversation-group">{group(item)}</div>}
-      <button type="button" className={"conversation-button"+(item.id===data.selected&&Boolean(item.archived)===data.archived?" active":"")} aria-current={item.id===data.selected&&Boolean(item.archived)===data.archived?"page":undefined} title={(item.archived?"Archive · ":"")+(item.title||"Conversation")} onClick={()=>data.open?.(item.id,{archived:Boolean(item.archived)})}>{v4?<><UiIcon name="chat" size={16}/><span className="v4-history-title">{item.archived?"Archive · ":""}{item.title||"Conversation"}</span></>:<>{item.archived?"Archive · ":""}{item.title||"Conversation"}</>}{!item.archived&&state.runningRequests.some(run=>run.conversationId===item.id&&!run.finished)&&<span aria-hidden="true" className="dz-running-chat-dot dz-conversation-running-dot"/>}</button>
+      <button type="button" className={"conversation-button"+(item.id===data.selected&&Boolean(item.archived)===data.archived?" active":"")} aria-current={item.id===data.selected&&Boolean(item.archived)===data.archived?"page":undefined} data-request-state={v4?requestState(item):undefined} aria-description={v4&&requestState(item)?(requestState(item)==="running"?"Request running":"Request result ready"):undefined} title={(item.archived?"Archive · ":"")+(item.title||"Conversation")} onClick={()=>data.open?.(item.id,{archived:Boolean(item.archived)})}>{v4?<><UiIcon name="chat" size={16}/><span className="v4-history-title">{item.archived?"Archive · ":""}{item.title||"Conversation"}</span></>:<>{item.archived?"Archive · ":""}{item.title||"Conversation"}</>}{requestState(item)&&(v4||requestState(item)==="running")&&<span aria-hidden="true" className={"dz-running-chat-dot dz-conversation-running-dot"+(requestState(item)==="finished"?" dz-conversation-ready-dot":"")} title={requestState(item)==="running"?"Request running":"Result ready"}/> }</button>
     </React.Fragment>)}
   </nav>;
 }

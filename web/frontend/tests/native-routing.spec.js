@@ -661,17 +661,20 @@ test("native request survives navigation without writing into a different conver
     await expect.poll(()=>received).toBe(true);
     await page.getByRole("button",{name:"Chat B",exact:true}).click();
     await expect(page.getByText("Original B",{exact:true})).toBeVisible();
-    await page.getByRole("button",{name:"Running conversation",exact:true}).click();
+    await expect(page.getByRole("button",{name:"Chat A",exact:true})).toHaveAttribute("data-request-state","running");
+    await expect(page.getByRole("button",{name:"Running conversation",exact:true})).toHaveCount(0);
+    await page.getByRole("button",{name:"Chat A",exact:true}).click();
     await expect(page.getByRole("region",{name:"Execution progress"})).toBeVisible();
     await page.getByRole("button",{name:"New chat",exact:true}).click();
     await page.locator("#message-input").fill("New draft");
     await page.getByRole("button",{name:"Chat B",exact:true}).click();
     await expect(page.getByText("Original B",{exact:true})).toBeVisible();
   }finally{finish();}
-  await expect(page.getByRole("button",{name:"Previous request",exact:true})).toBeVisible();
+  await expect(page.getByRole("button",{name:"Chat A",exact:true})).toHaveAttribute("data-request-state","finished");
+  await expect(page.getByRole("button",{name:"Previous request",exact:true})).toHaveCount(0);
   await expect(page.getByText("Original B",{exact:true})).toBeVisible();
   await expect(page.getByText("Result belongs to A",{exact:true})).toHaveCount(0);
-  await page.getByRole("button",{name:"Previous request",exact:true}).click();
+  await page.getByRole("button",{name:"Chat A",exact:true}).click();
   await expect(page.getByText("Result belongs to A",{exact:true})).toBeVisible();
 });
 
@@ -797,11 +800,11 @@ test("two independent native chats can execute concurrently with isolated result
     await page.getByRole("button",{name:"Stop running request"}).click();
     await expect.poll(()=>cancelled).toBe(ids[b]);
     releases[a]();
-    await expect(page.getByRole("button",{name:"Previous request: First chat"})).toBeVisible();
+    await expect(page.getByRole("button",{name:"First chat",exact:true})).toHaveAttribute("data-request-state","finished");
     await expect(page.getByText("Answer A",{exact:true})).toHaveCount(0);
     releases[b]();
     await expect(page.getByText("Answer B",{exact:true})).toBeVisible();
-    await page.getByRole("button",{name:"Previous request",exact:true}).click();
+    await page.getByRole("button",{name:"First chat",exact:true}).click();
     await expect(page.getByText("Answer A",{exact:true})).toBeVisible();
     await expect(page.getByText("Answer B",{exact:true})).toHaveCount(0);
   }finally{releases[a]();releases[b]();}
