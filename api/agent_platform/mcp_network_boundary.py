@@ -459,9 +459,12 @@ async def _oauth(operation):
                     "body":_b64(data)}
 
 
-def _grant_payload(grant):
+def _grant_payload(grant, *, metadata_only=False):
     from .mcp_broker import _connection
-    _connection(grant)
+    if metadata_only:
+        _connection(grant, metadata_only=True)
+    else:
+        _connection(grant)
     host = _public_host(grant.url)
     headers=set(grant.headers)
     delegated=grant.provider_id=="operly" and host=="operly.dragonzpyder.xyz"
@@ -511,7 +514,7 @@ def as_langchain_tool(tool):
 
 
 async def advertised_catalog(grant):
-    return await run_operation({"op":"catalog","grant":_grant_payload(grant)})
+    return await run_operation({"op":"catalog","grant":_grant_payload(grant, metadata_only=True)})
 
 
 async def probe(grant):
@@ -535,7 +538,7 @@ async def _mcp(operation):
     grant=McpGrant(raw["provider_id"], raw["url"], frozenset({_public_host(raw["url"])}),
                    raw["headers"], frozenset(raw["capabilities"]), raw["sdk_mode"],
                    raw["primitive_kind"], raw["primitive_id"])
-    _grant_payload(grant)
+    _grant_payload(grant, metadata_only=operation["op"]=="catalog")
     # No inherited proxy or gate flags. The official legacy adapter uses
     # HTTPX proxy environment; no direct-connect fallback is reachable.
     os.environ.update(HTTPS_PROXY=PROXY, HTTP_PROXY=PROXY, NO_PROXY="")

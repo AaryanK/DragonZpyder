@@ -45,13 +45,15 @@ class Candidate:
     substantive_overlap: int
 
 
-def rank_candidates(query: str, entries: Iterable[tuple[str, str, Iterable[str]]]) -> list[Candidate]:
+def rank_candidates(query: str, entries: Iterable[tuple[str, str, Iterable[str]]], *, capability_descriptions=None) -> list[Candidate]:
     query_terms = terms(query)
     ranked = []
     for provider_id, description, capabilities in entries:
         provider_words = terms(provider_id + " " + description[:500])
         for capability in capabilities:
             words = terms(capability)
+            if capability_descriptions is not None:
+                words |= terms(capability_descriptions.get((provider_id, capability), "")[:300])
             overlap = words & query_terms
             substantive = len(overlap - _GENERIC)
             score = 5 * substantive + 2 * len(overlap & _GENERIC) + len(provider_words & query_terms)
