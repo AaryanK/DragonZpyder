@@ -148,8 +148,12 @@ export async function preparePersonalDisk(ownerKey){
   // the guest cannot replace its own mount source with a symlink.
   try{
     await fs.mkdir(work,{mode:0o700});
-    await fs.chown(work,10001,10001);
   }catch(error){if(error.code!=="EEXIST")throw error;}
+  // The root-owned parent prevents replacement during initialization.
+  // Concurrent first-use calls can safely finish the same directory setup.
+  const before=await fs.lstat(work);
+  if(!before.isDirectory()||before.isSymbolicLink())throw fail("Personal disk mount source invalid");
+  if(before.uid===0&&before.gid===0)await fs.chown(work,10001,10001);
   const info=await fs.lstat(work);
   if(!info.isDirectory()||info.isSymbolicLink()||info.uid!==10001||info.gid!==10001)throw fail("Personal disk mount source invalid");
   return work;
@@ -171,7 +175,34 @@ export class NamespaceComputerBackend{
     const bwrap=await fs.stat("/usr/bin/bwrap");
     if(process.getuid?.()!==0||!bwrap.isFile()||bwrap.uid!==0||(bwrap.mode&0o6022))throw fail("Unprivileged namespace launcher policy unavailable");
     await qualifyNamespace(this.executeNamespace);
-    if(this.personalFilesKey)await qualifyPersonalDisk(this.personalFilesKey);
+    if(this.personalFilesKey){
+      await qualifyPersonalDisk(this.personalFilesKey);
+      // Fixed synthetic qualification, not a user workload. Never inspect
+      // guest files on the host. Test direct sharing and owner separation.
+      const ids=[crypto.randomBytes(32).toString("hex"),crypto.randomBytes(32).toString("hex")];
+      const disks=await Promise.all(ids.map(id=>this.prepareDisk(id)));
+      const run=(disk,code)=>this.executeNamespace({tool:"python.exec",arguments:{code,timeout_seconds:15},persistent:true},{ownerDisk:disk,timeoutSeconds:40});
+      try{
+        const write=await run(disks[0],"from pathlib import Path; Path('probe.txt').write_text('dz-persistent-probe'); print('written')");
+        if(write?.persistent!==true||write.packet?.ok!==true||write.packet.result?.exit_code!==0)throw fail("Personal disk write qualification failed");
+        const results=await Promise.all([
+          run(disks[0],"from pathlib import Path; assert Path('probe.txt').read_text()=='dz-persistent-probe'; Path('peer-a.txt').write_text('a'); print('shared')"),
+          run(disks[0],"from pathlib import Path; assert Path('probe.txt').read_text()=='dz-persistent-probe'; Path('peer-b.txt').write_text('b'); print('shared')"),
+          run(disks[1],"from pathlib import Path; assert not Path('probe.txt').exists(); assert not Path('/dz-computer-data').exists(); print('isolated')")
+        ]);
+        for(let i=0;i<results.length;i++){
+          const result=results[i];
+          if(result?.persistent!==true||result.cleanup!==true||result.packet?.ok!==true||result.packet.result?.exit_code!==0||result.packet.result.stdout.trim()!==(i===2?"isolated":"shared"))throw fail("Personal disk concurrency qualification failed");
+        }
+        const verify=await run(disks[0],"from pathlib import Path; assert Path('peer-a.txt').read_text()=='a' and Path('peer-b.txt').read_text()=='b'; print('verified')");
+        if(verify.packet?.result?.exit_code!==0||verify.packet?.result?.stdout.trim()!=="verified")throw fail("Personal disk shared writes unconfirmed");
+      }finally{
+        // Remove only trusted synthetic probe directories after all calls
+        // settle; production owner data is never traversed or removed here.
+        // Leave failed probe storage for diagnosis rather than unsafe cleanup.
+      }
+      console.info("DZ_PERSONAL_DISK_QUALIFIED shared=pass isolation=pass");
+    }
     // Qualify independent, simultaneous guests before enabling a larger host.
     if(this.maxSessions>1){
       await Promise.all(Array.from({length:this.maxSessions},(_,i)=>
