@@ -40,7 +40,7 @@ export function parseCreate(value) {
   const ttlSeconds = value.ttlSeconds ?? 900;
   if (!Number.isInteger(ttlSeconds) || ttlSeconds < 60 || ttlSeconds > 1800) fail("Invalid computer TTL");
   if(value.personalFiles!==undefined&&typeof value.personalFiles!=="boolean")fail("Invalid personal filesystem mode");
-  return {scope, profile, networkPolicy:"off", ttlSeconds, personalFiles:value.personalFiles===true};
+  return {scope, profile, networkPolicy:"off", ttlSeconds,...(value.personalFiles===true?{personalFiles:true}:{})};
 }
 export function parseToolArguments(tool, value) {
   if (!allowed.has(tool)) fail("Tool not approved in scoped runner",404);
