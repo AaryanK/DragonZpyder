@@ -175,7 +175,7 @@ def test_discord_browser_uses_same_origin_callback_and_isolated_cookie(monkeypat
 
 
 @pytest.mark.parametrize("endpoint", ["complete", "signup"])
-@pytest.mark.parametrize("account", ["active", "new", "pending", "disabled", "email_conflict"])
+@pytest.mark.parametrize("account", ["active", "new", "pending", "pending_legacy", "pending_denied", "disabled", "email_conflict"])
 def test_unified_google_resolution_preserves_identity_boundaries(monkeypatch, endpoint, account):
     monkeypatch.setenv("DRAGONZPYDER_IDENTITY_HTTP_ENABLED", "1")
     monkeypatch.setenv("DRAGONZPYDER_NATIVE_GOOGLE_SIGNUP_ENABLED", "1")
@@ -185,13 +185,21 @@ def test_unified_google_resolution_preserves_identity_boundaries(monkeypatch, en
     calls = []
     class DB:
         async def fetchval(self, sql, *args):
+            if "to_regprocedure" in sql:
+                assert not args
+                calls.append("activation_ready")
+                return account != "pending_legacy"
+            if "SELECT public.activate_verified_google_import" in sql:
+                assert args == ("verified-sub",)
+                calls.append("activate")
+                return "original-id" if account == "pending" else None
             assert args == ("verified-sub",)
             for predicate in ("p.source='auth'", "p.login_eligible", "a.status='pending'",
                               "a.source_active", "a.identity_origin='operly_import'",
                               "a.source_operly_user_id=a.subject"):
                 assert predicate in sql
             calls.append("pending_lookup")
-            return account == "pending"
+            return account in ("pending", "pending_legacy", "pending_denied")
     @asynccontextmanager
     async def database():
         yield DB()
@@ -240,9 +248,17 @@ def test_unified_google_resolution_preserves_identity_boundaries(monkeypatch, en
         assert response.status_code == 200 and response.json() == {"authenticated":True}
         assert calls == ["verify","login","pending_lookup","register",("session","new-id")]
     elif account == "pending":
+        assert response.status_code == 200 and response.json() == {"authenticated":True}
+        assert calls == ["verify","login","pending_lookup","activation_ready","activate",("session","original-id")]
+        assert "__Host-dz_identity=" in response.headers.get("set-cookie","")
+    elif account == "pending_legacy":
         assert response.status_code == 200
         assert response.json() == {"authenticated":False,"status":"migration_required"}
-        assert calls == ["verify","login","pending_lookup"]
+        assert calls == ["verify","login","pending_lookup","activation_ready"]
+        assert "__Host-dz_identity=" not in response.headers.get("set-cookie","")
+    elif account == "pending_denied":
+        assert response.status_code == 401
+        assert calls == ["verify","login","pending_lookup","activation_ready","activate"]
         assert "__Host-dz_identity=" not in response.headers.get("set-cookie","")
     else:
         assert response.status_code == 401

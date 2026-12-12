@@ -260,6 +260,7 @@ First-party identity HTTP handlers, auth/session/token primitives, account migra
 | [`schema_export_role_manual.sql`](../../api/identity/schema_export_role_manual.sql) | SQL named for schema export role manual; inspect statements, transaction requirements and target database before use. | Indexed |
 | [`schema_first_party_clients_staging.sql`](../../api/identity/schema_first_party_clients_staging.sql) | SQL named for schema first party clients staging; inspect statements, transaction requirements and target database before use. | Indexed |
 | [`schema_import_activation_review.sql`](../../api/identity/schema_import_activation_review.sql) | SQL named for schema import activation review; inspect statements, transaction requirements and target database before use. | Indexed |
+| [`schema_verified_google_import_activation.sql`](../../api/identity/schema_verified_google_import_activation.sql) | Owner-installed receipt-preserving Google import activation primitive. | Reviewed |
 | [`schema_login_staging.sql`](../../api/identity/schema_login_staging.sql) | SQL named for schema login staging; inspect statements, transaction requirements and target database before use. | Indexed |
 | [`schema_migration_role_manual.sql`](../../api/identity/schema_migration_role_manual.sql) | SQL named for schema migration role manual; inspect statements, transaction requirements and target database before use. | Indexed |
 | [`schema_mobile_provider_manual.sql`](../../api/identity/schema_mobile_provider_manual.sql) | SQL named for schema mobile provider manual; inspect statements, transaction requirements and target database before use. | Indexed |
@@ -405,6 +406,7 @@ Canonical architecture, ownership, identity phases, migration and security docum
 | --- | --- | --- |
 | [`MERGE_READINESS_2026-11-19.md`](../../docs/MERGE_READINESS_2026-11-19.md) | Documentation: MERGE READINESS 2026 11 19; check date and canonical status. | Indexed |
 | [`identity-import-checkpoint-2026-11-25.md`](../../docs/identity-import-checkpoint-2026-11-25.md) | Documentation: identity import checkpoint 2026 11 25; check date and canonical status. | Indexed |
+| [`identity-verified-google-import-activation.md`](../../docs/identity-verified-google-import-activation.md) | Verified Google import activation rollout and rollback runbook. | Reviewed |
 | [`identity-migration-plan.md`](../../docs/identity-migration-plan.md) | Documentation: identity migration plan; check date and canonical status. | Indexed |
 | [`identity-offline-transfer.md`](../../docs/identity-offline-transfer.md) | Documentation: identity offline transfer; check date and canonical status. | Indexed |
 | [`identity-phase-b.md`](../../docs/identity-phase-b.md) | Documentation: identity phase b; check date and canonical status. | Indexed |

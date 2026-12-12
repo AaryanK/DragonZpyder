@@ -1,7 +1,7 @@
 """Feature-gated Google/Discord access with explicit Google registration consent.
 
 Legacy login/signup remain strict; opt-in Google access resolves exact provider
-subjects, routes eligible pending imports to separate verification, and never
+subjects, activates eligible pending imports with a fresh receipt, and never
 merges accounts by email. Login challenges are persisted, browser bound
 and consumed once. Google requires signed ID token and nonce; Discord requires
 server-to-server OAuth code exchange and state-bound browser callback.
@@ -84,7 +84,7 @@ class GoogleComplete(BaseModel):
 
 
 async def _resolve_google_access(conn, proof):
-    """Resolve only a verified exact Google subject; never auto-activate imports."""
+    """Resolve verified exact Google subjects, with receipted activation of eligible imports."""
     try:
         return await find_login_account(conn, proof)
     except ProviderProofDenied:
@@ -99,9 +99,19 @@ async def _resolve_google_access(conn, proof):
           AND a.source_active AND a.identity_origin='operly_import'
           AND a.source_operly_user_id=a.subject)""", proof.provider_subject)
     if pending is True:
-        # A fresh, purpose-bound migration challenge is still required. No
-        # session, approval receipt or state mutation is made on this path.
-        return None
+        # The owner-installed primitive records fresh proof and the existing
+        # individual activation receipt atomically. Until installed, retain
+        # the migration route rather than grant unreceipted access.
+        installed = await conn.fetchval(
+            "SELECT to_regprocedure('public.activate_verified_google_import(text)') IS NOT NULL")
+        if not installed:
+            return None
+        subject = await conn.fetchval(
+            "SELECT public.activate_verified_google_import($1::text)",
+            proof.provider_subject)
+        if not subject:
+            raise ProviderProofDenied("Provider authentication rejected")
+        return subject
     # Existing disabled/ineligible links and verified-email collisions fail
     # closed inside the existing transactional signup uniqueness checks.
     return await register_native_google_account(conn, proof)
