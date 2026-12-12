@@ -629,11 +629,13 @@ async def admin_config_change(request):
         raw = bytearray()
         async for chunk in request.stream():
             raw.extend(chunk)
-            if len(raw) > 1024:
+            if len(raw) > 8192:
                 return fail("Request too large", 413)
         item = json.loads(raw)
     except (ValueError, TypeError):
         return fail("Invalid JSON", 400)
+    if isinstance(item, dict) and set(item) == {"provider", "confirm"} and item["confirm"] is True:
+        return await _admin_register_mcp_provider(request, item["provider"], headers)
     if (not isinstance(item, dict) or set(item) != {"service", "flag", "expected", "enabled", "confirm"}
             or not isinstance(item["service"], str) or not isinstance(item["flag"], str)
             or item["flag"] not in ADMIN_MUTABLE.get(item["service"], set())
@@ -663,6 +665,65 @@ async def admin_config_change(request):
         return fail("Railway integration is not configured", 503)
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
         return fail("Railway outcome unknown; inspect configuration before retrying", 502)
+
+
+async def _admin_register_mcp_provider(request, provider, headers):
+    """Add one provider-specific Railway variable, not an arbitrary variable editor.
+
+    API validates using the same registry parser. Registration changes desired
+    deployment state, not live readiness. Secret values never enter this form.
+    """
+    import json
+    import logging
+    import re
+    from hashlib import sha256
+
+    def fail(message, status):
+        return JSONResponse({"detail": message}, status_code=status, headers=headers)
+
+    token = os.getenv("DRAGONZPYDER_ADMIN_TOKEN", "")
+    if len(token) < 40:
+        return fail("Admin API integration unavailable", 503)
+    client = request.app.state.http
+    try:
+        validation = await client.post(API + "/internal/admin/mcp-provider/validate",
+            json=provider, headers={"authorization": "Bearer " + token, "cookie": ""},
+            timeout=8, follow_redirects=False)
+        if validation.status_code == 409:
+            return fail("Provider already registered or dedicated credential missing", 409)
+        if validation.status_code == 400:
+            return fail("Invalid provider configuration", 400)
+        validation.raise_for_status()
+        validated = validation.json()
+        variable, config = validated["variable"], validated["config"]
+        if (not isinstance(variable, str)
+                or not re.fullmatch(r"DRAGONZPYDER_MCP_PROVIDER_[A-Z][A-Z0-9]{1,30}_JSON", variable)
+                or not isinstance(config, dict)
+                or variable != "DRAGONZPYDER_MCP_PROVIDER_" + config["provider_id"].upper() + "_JSON"):
+            return fail("API validation response unavailable", 502)
+        ids = _admin_variable_ids("API")
+        raw = await _admin_railway(client, "DragonZpyder", ADMIN_VARIABLE_QUERY, ids)
+        variables = raw.get("variables")
+        if not isinstance(variables, dict):
+            return fail("Desired configuration unavailable", 503)
+        legacy = json.loads(variables.get("DRAGONZPYDER_MCP_OAUTH_PROVIDERS_JSON", "[]"))
+        if not isinstance(legacy, list) or any(not isinstance(row, dict) for row in legacy):
+            return fail("Existing provider registry cannot be verified", 409)
+        if variable in variables or any(row.get("provider_id") == config["provider_id"] for row in legacy):
+            return fail("Provider already present in desired configuration", 409)
+        result = await _admin_railway(client, "DragonZpyder", ADMIN_VARIABLE_CHANGE,
+            {"input": {**ids, "name": variable, "value": json.dumps(config, separators=(",", ":"))}})
+        if result.get("variableUpsert") is not True:
+            return fail("Railway did not confirm provider registration", 502)
+        actor = sha256(request.state.admin_subject.encode()).hexdigest()[:24]
+        logging.getLogger("dragonzpyder.admin").warning(
+            "MCP provider registration accepted actor=%s provider=%s", actor, config["provider_id"])
+        return JSONResponse({"state": "accepted",
+            "message": "Railway accepted provider registration; API rollout and authenticated live discovery are pending."}, headers=headers)
+    except RuntimeError:
+        return fail("Railway integration is not configured", 503)
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+        return fail("Registration outcome unavailable; inspect desired configuration before retrying", 502)
 
 
 def _admin_git_headers():

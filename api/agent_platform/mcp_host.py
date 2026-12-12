@@ -131,7 +131,7 @@ def _single_host_failure(error):
 
 
 @asynccontextmanager
-async def open_sdk_client(grant,*,interactive_form=False):
+async def open_sdk_client(grant,*,interactive_form=False,metadata_only=False):
     """Use SDK negotiation on an already reviewed, authorized HTTPS endpoint.
 
     The production egress firewall remains mandatory; application-origin
@@ -141,7 +141,10 @@ async def open_sdk_client(grant,*,interactive_form=False):
     if grant.isolated or not sdk_auto_ready() or sdk_version()!=MODERN_SDK_VERSION:
         raise McpHostUnavailable("Modern MCP SDK or egress qualification unavailable")
     from .mcp_broker import _connection
-    _connection(grant)
+    if metadata_only:
+        _connection(grant, metadata_only=True)
+    else:
+        _connection(grant)
     origin=_approved_origin(grant.url)
     try:
         import httpx2 as httpx
@@ -330,7 +333,7 @@ async def advertised_tool_catalog(grant):
         return await advertised_catalog(grant)
     if grant.sdk_mode==MODERN:
         async with asyncio.timeout(MAX_OPERATION_SECONDS):
-            async with open_sdk_client(grant) as client:
+            async with open_sdk_client(grant, metadata_only=True) as client:
                 if not profile(client.protocol_version,client.server_capabilities,backend=MODERN)["advertised"]["tools"]:
                     return []
                 tools=await list_approved(client,None)

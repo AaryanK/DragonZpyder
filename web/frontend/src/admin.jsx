@@ -98,6 +98,53 @@ function Activity({report}) {
   </>;
 }
 
+function McpProviderRegistry({registry,onRefresh}) {
+  const initial={provider_id:"",description:"",mcp_url:"",issuer:"",registration:"dynamic",client_id:"",client_id_metadata_url:"",scopes:"",secret:false,auth_method:"client_secret_basic"};
+  const [form,setForm]=useState(initial),[busy,setBusy]=useState(false),[message,setMessage]=useState("");
+  const field=(name,value)=>setForm(old=>({...old,[name]:value}));
+  const secretName="DZ_MCP_PROVIDER_"+form.provider_id.toUpperCase()+"_CLIENT_SECRET";
+  async function register(event) {
+    event.preventDefault();
+    if(!window.confirm("Register this MCP provider in production configuration? Railway may redeploy the API. Live connection and discovery are not yet verified.")) return;
+    const provider={provider_id:form.provider_id,description:form.description,mcp_url:form.mcp_url,issuer:form.issuer,registration:form.registration,
+      requested_scopes:form.scopes.trim().split(/\s+/).filter(Boolean)};
+    if(form.registration==="pre_registered") {
+      provider.client_id=form.client_id;
+      if(form.secret){provider.client_secret_env=secretName;provider.token_endpoint_auth_method=form.auth_method;}
+    }
+    if(form.registration==="client_id_metadata") provider.client_id_metadata_url=form.client_id_metadata_url;
+    const csrf=document.cookie.split("; ").find(x=>x.startsWith("__Host-dz_csrf="))?.split("=").slice(1).join("=")||"";
+    setBusy(true);setMessage("");
+    try {
+      const r=await fetch("/admin/api/config",{method:"POST",credentials:"same-origin",cache:"no-store",
+        headers:{"content-type":"application/json","x-dz-csrf":csrf},body:JSON.stringify({provider,confirm:true})});
+      const data=await r.json();if(!r.ok)throw Error(data.detail||"Registration unavailable");
+      setMessage(data.message);setForm(initial);onRefresh();
+    } catch(e){setMessage(e.message);} finally {setBusy(false);}
+  }
+  return <section className="table-box"><h2>MCP provider registry</h2>
+    <p className="data-note">Running API registry: {registry?.state||"unavailable"}. Add a standard OAuth Streamable HTTP provider without defining its tools. Tools are discovered after the user connects; registration is not a live connectivity test.</p>
+    <OpsTable title="Running providers" rows={registry?.providers||[]} columns={[["provider_id","Provider"],["description","Description"],["registration","OAuth registration"],["sdk_mode","SDK"],["configured_reads","Reviewed reads"]]}/>
+    <form onSubmit={register} className="toolbar" style={{display:"grid",gap:"8px",maxWidth:"640px"}}>
+      <label>Provider ID <input required pattern="[a-z][a-z0-9]{1,30}" value={form.provider_id} onChange={e=>field("provider_id",e.target.value)}/></label>
+      <label>Description <input required maxLength={500} value={form.description} onChange={e=>field("description",e.target.value)}/></label>
+      <label>MCP endpoint <input required type="url" value={form.mcp_url} onChange={e=>field("mcp_url",e.target.value)}/></label>
+      <label>OAuth issuer <input required type="url" value={form.issuer} onChange={e=>field("issuer",e.target.value)}/></label>
+      <label>OAuth registration <select value={form.registration} onChange={e=>field("registration",e.target.value)}><option value="dynamic">Dynamic client registration</option><option value="pre_registered">Pre-registered client</option><option value="client_id_metadata">Client ID metadata document</option></select></label>
+      {form.registration==="pre_registered"&&<>
+        <label>Client ID <input required maxLength={512} value={form.client_id} onChange={e=>field("client_id",e.target.value)}/></label>
+        <label><input type="checkbox" checked={form.secret} onChange={e=>field("secret",e.target.checked)}/> Confidential client</label>
+        {form.secret&&<><p className="data-note">Set {secretName} in the API environment before registration. Secret values are never entered here.</p>
+        <label>Client authentication <select value={form.auth_method} onChange={e=>field("auth_method",e.target.value)}><option value="client_secret_basic">HTTP Basic</option><option value="client_secret_post">POST body</option></select></label></>}
+      </>}
+      {form.registration==="client_id_metadata"&&<label>Client ID metadata URL <input required type="url" value={form.client_id_metadata_url} onChange={e=>field("client_id_metadata_url",e.target.value)}/></label>}
+      <label>Requested OAuth scopes (space-separated) <input value={form.scopes} onChange={e=>field("scopes",e.target.value)}/></label>
+      <button type="submit" disabled={busy}>{busy?"Registering…":"Validate configuration and register"}</button>
+    </form>
+    {message&&<p role="status">{message}</p>}
+  </section>;
+}
+
 function Configuration({report,onRefresh}) {
   const [message,setMessage]=useState(""), [busy,setBusy]=useState(false);
   const [service,setService]=useState("API");
@@ -118,6 +165,7 @@ function Configuration({report,onRefresh}) {
   }
   return <><p className="data-note">Source-reviewed configuration gates. Live values come from the running process; desired values come from Railway. An enabled gate is not a passed capability test. Worker live values are not instrumented. Changes affect new deployments, not existing data.</p>
     <OpsTable title="Railway integrations" rows={Object.entries(report.integration||{}).map(([project,present])=>({project,status:present?"Credential present; provider access not proven":"Missing project token"}))} columns={[["project","Project"],["status","Configuration"]]}/>
+    <McpProviderRegistry registry={report.api_runtime?.mcp_provider_registry} onRefresh={onRefresh}/>
     <label className="data-note">Service <select value={service} onChange={e=>setService(e.target.value)}>{["API","Web","Worker"].map(s=><option key={s}>{s}</option>)}</select></label>
     <p className="data-note">Running commit: {live?.deployed_sha||"Unknown"} · Railway desired state: {desired?.state||"unavailable"}</p>
     {message&&<p role="status">{message}</p>}

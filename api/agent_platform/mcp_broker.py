@@ -79,7 +79,7 @@ def tool_alias(provider_id: str, capability_id: str) -> str:
     return provider_id.replace("-", "_") + "_mcp_" + digest
 
 
-def _connection(grant: McpGrant) -> dict:
+def _connection(grant: McpGrant, *, metadata_only: bool = False) -> dict:
     from .mcp_host import SDK_MODES
     if grant.sdk_mode not in SDK_MODES:
         raise ValueError("Unreviewed MCP SDK backend")
@@ -98,7 +98,8 @@ def _connection(grant: McpGrant) -> dict:
             or p.query or p.fragment):
         raise ValueError("MCP endpoint is not explicitly approved")
     if grant.primitive_kind is None:
-        if (grant.primitive_id is not None or not 1 <= len(grant.capability_ids) <= 40
+        minimum = 0 if metadata_only and grant.sdk_mode == "sdk_auto" else 1
+        if (grant.primitive_id is not None or not minimum <= len(grant.capability_ids) <= 40
                 or any(not _CAPABILITY.fullmatch(x) for x in grant.capability_ids)):
             raise ValueError("Invalid MCP capability grant")
     else:
