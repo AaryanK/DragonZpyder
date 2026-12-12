@@ -583,6 +583,10 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res,503,{detail:"Restricted MCP execution host disabled"});
       return sendJson(res,200,await runMcpOperation(payload,res));
     }
+    if (pathname === "/v2/computer/process" && req.method === "POST") {
+      if(!namespaceRuntime||!personalFilesEnabled)return sendJson(res,503,{detail:"Personal Computer unavailable"});
+      return sendJson(res,200,await namespaceRuntime.runPersonalProcess(payload));
+    }
     if (pathname === "/v2/computer/sessions" && req.method === "POST") {
       if(namespaceRuntime)return sendJson(res,201,await namespaceRuntime.create(payload));
       // Legacy VM retirement: new allocations explicitly disabled by default.
