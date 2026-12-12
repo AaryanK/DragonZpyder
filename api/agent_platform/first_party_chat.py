@@ -30,7 +30,7 @@ from auth.dependencies import resolve_browser_principal
 from .execution_contract import graph_superstep_limit
 from .gateway_protocol import MAX_AGENT_RESPONSE_TEXT
 from .product_appearance import AppearanceInput, get_appearance, update_appearance, appearance_tools
-from .user_context import UserContext, user_context_tools
+from .user_context import UserContext, user_context_tools, ConversationTitleInput, rename_conversation
 
 router = APIRouter(prefix="/v2/personal", tags=["first-party-personal"])
 
@@ -481,6 +481,13 @@ async def conversations(request: Request):
         {"id": str(row["id"]), "title": row["title"],
          "updated_at": row["updated_at"].isoformat()} for row in rows
     ]}
+
+
+@router.patch("/conversations/{conversation_id}")
+async def change_conversation_title(conversation_id: UUID, payload: ConversationTitleInput, request: Request):
+    user = await _owner(request, changing=True)
+    async with _conversation_db() as db:
+        return await rename_conversation(db,owner=user,conversation_id=conversation_id,title=payload.title)
 
 
 async def _conversation_mcp_updates(request,owner,conversation_id):

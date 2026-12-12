@@ -251,7 +251,7 @@ export function PersonalTemplate() {
       <header className="workspace-head">
         <button className="icon-btn mobile-only" id="open-sidebar" onClick={()=>patchWorkspace({sidebarOpen:true})} aria-label="Open sidebar"><UiIcon name="menu"/></button>
         <SidebarToggle />
-        <div className="workspace-heading"><div className="workspace-breadcrumb"><strong>{v4?chatTitle:"Personal"}</strong></div><div className="runtime-status"><span id="status-dot" data-state={state.runtime.mode||undefined} className={"status-dot "+(state.runtime.mode||"")}></span><span id="status-text">{state.runtime.text}</span></div></div>
+        <div className="workspace-heading"><div className="workspace-breadcrumb">{v4&&state.firstParty&&state.session&&!state.archiveSelected&&state.conversationId&&typeof state.renameCurrentConversation==="function"?<ConversationTitleEditor key={state.conversationId} id={state.conversationId} title={chatTitle} rename={state.renameCurrentConversation}/>:<strong>{v4?chatTitle:"Personal"}</strong>}</div><div className="runtime-status"><span id="status-dot" data-state={state.runtime.mode||undefined} className={"status-dot "+(state.runtime.mode||"")}></span><span id="status-text">{state.runtime.text}</span></div></div>
         <div className="head-actions">{v4&&<button type="button" className="v4-panel-toggle" aria-expanded={contextOpen} aria-controls="v4-context" aria-label="Toggle assistant panel" onClick={()=>setContextOpen(x=>!x)}><UiIcon name="panel"/></button>}<button type="button" className="dz-command-trigger" id="dz-command-trigger" title="Search commands · Ctrl/⌘ K" aria-label="Open command palette" onClick={() => window.dispatchEvent(new Event("dragonzpyder:command-open"))}><UiIcon name="search"/></button><button className="theme-toggle" id="workspace-theme-toggle" type="button" onClick={toggleTheme} aria-pressed={theme==="dark"} aria-label={theme==="light"?"Switch to dark appearance":"Switch to light appearance"} title="Toggle appearance"><span id="workspace-theme-icon" aria-hidden="true"><UiIcon name="moon" className="dz-theme-moon"/><UiIcon name="sun" className="dz-theme-sun"/></span></button> <button className="ghost-btn" id="approvals-top" onClick={()=>state.openApprovals?.()}>Approvals</button><button type="button" className="dz-mobile-new" aria-label="New conversation" onClick={() => document.getElementById("new-chat")?.click()}><UiIcon name="edit"/></button><button className="profile-btn" id="profile-button" onClick={()=>patchWorkspace({profileMenuOpen:!state.profileMenuOpen})} aria-label="Account menu" aria-expanded={Boolean(state.profileMenuOpen)}><span id="profile-initial" aria-hidden="true" hidden={avatar}>{state.session?initials:<UiIcon name="user"/>}</span><img id="profile-avatar" alt="" src={avatar?"/dz/identity/v1/avatar":undefined} hidden={!avatar} onError={()=>setAvatarFailed(true)} referrerPolicy="no-referrer"/></button></div>
       </header>
       <main className="chat-main" id="chat-main">
@@ -392,6 +392,20 @@ function ConversationExecutionPanel(){
     </>}
     {!!data.files.length&&<><h3>Conversation files</h3><ul className="v4-context-file-list">{data.files.filter(validArtifact).map(f=><li key={f.id}><a href={"/dz/v2/personal/files/"+encodeURIComponent(f.id)} download={f.filename}>{f.filename}</a></li>)}</ul></>}
   </section>;
+}
+
+function ConversationTitleEditor({id,title,rename}){
+  const [editing,setEditing]=React.useState(false),[draft,setDraft]=React.useState(title),[busy,setBusy]=React.useState(false),[error,setError]=React.useState("");
+  const saving=React.useRef(false);
+  async function save(e){
+    e.preventDefault();
+    if(saving.current||!draft.trim())return;
+    saving.current=true;setBusy(true);setError("");
+    try{await rename(id,draft.trim());setEditing(false);}
+    catch(e){setError(e.message||"Rename not confirmed.");}
+    finally{saving.current=false;setBusy(false);}
+  }
+  return editing?<form className="dz-chat-title-editor" onSubmit={save}><input autoFocus aria-label="Conversation title" maxLength={80} required value={draft} disabled={busy} onChange={e=>setDraft(e.target.value)}/><button disabled={busy||!draft.trim()}>Save</button><button type="button" disabled={busy} onClick={()=>setEditing(false)}>Cancel</button>{error&&<small role="alert">{error}</small>}</form>:<span className="dz-chat-title-editor"><strong>{title}</strong><button type="button" aria-label="Rename conversation" title="Rename conversation" onClick={()=>{setDraft(title);setError("");setEditing(true);}}><UiIcon name="edit" size={15}/></button></span>;
 }
 
 function ConversationList({v4=false}){

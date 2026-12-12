@@ -1,5 +1,23 @@
 # Codebase change records
 
+## 2026-12-12 — Native title control and named typography
+
+- `api/agent_platform/user_context.py`: Shared owner-scoped title mutation and current-conversation-bound agent tool. No model-supplied target identity.
+- `api/agent_platform/first_party_chat.py`: Authenticated native PATCH conversation title endpoint, reusing the same mutation.
+- `api/agent_platform/harness.py`: Accept the trusted current-chat title binding alongside existing account tools, preserving older bindings.
+- `api/tests/test_user_context.py`: Verify title-only schema, owner isolation, invalid input and revocation.
+- `api/agent_platform/product_appearance.py`: Add named local font preferences with fallback semantics; retain existing revisions.
+- `api/tests/test_product_appearance.py`: Validate named font options.
+- `web/frontend/src/ProductAppearance.jsx`: Accept the same bounded font vocabulary.
+- `web/frontend/src/AppearanceSettings.jsx`: Expose named typography options.
+- `web/frontend/src/design-tokens.css`: Use explicit named system-font stacks for existing conversation typography and style title editor.
+- `web/frontend/src/PersonalTemplate.jsx`: Editable current native conversation title, no archive mutation.
+- `web/frontend/src/workspace-controller.js`: Persist title through canonical endpoint and refresh conversation list with session guard.
+- `web/frontend/tests/native-routing.spec.js`: Browser regression for title persistence and retained conversation content.
+ 
+Named fonts depend on device availability; this does not distribute proprietary fonts or establish Android rendering. Exact-commit CI and authenticated acceptance pending.
+
+
 ## 2026-12-12 — Technical call disclosure labels
 
 - `web/frontend/src/PersonalTemplate.jsx`: Keep the operation name separately readable from its measured duration in the expanded call list.

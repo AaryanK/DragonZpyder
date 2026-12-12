@@ -606,7 +606,8 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         names={getattr(t,"name","") for t in product_tools}
         context_names={"user_context_get","user_chats_search"}
         appearance_names={"appearance_get","appearance_update"}
-        if product_surface!="dragonzpyder" or names not in (context_names,appearance_names,context_names|appearance_names) or len(names)!=len(product_tools):
+        context_with_rename=context_names|{"user_chat_rename"}
+        if product_surface!="dragonzpyder" or names not in (context_names,context_with_rename,appearance_names,context_names|appearance_names,context_with_rename|appearance_names) or len(names)!=len(product_tools):
             raise ValueError("Trusted Personal product binding required")
         if context_names <= names:
             from .user_context import GUIDANCE as context_guidance

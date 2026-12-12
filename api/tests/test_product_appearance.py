@@ -87,3 +87,9 @@ def test_project_inputs_and_owner_guard():
         assert exc.value.status_code==404
         assert db.fetchval.await_args.args[1:]==("owner-a",pid)
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("font",["times_new_roman","arial","georgia","verdana","courier_new"])
+def test_named_font_preference(font):
+    assert AppearancePatch(font=font).changes()=={"font":font}
+

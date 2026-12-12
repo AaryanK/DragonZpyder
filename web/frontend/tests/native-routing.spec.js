@@ -1915,3 +1915,27 @@ test("artifact-backed GenUI restores only an artifact attached to the exact resp
   await owned.getByRole("button",{name:"Open artifact preview"}).click();
   await expect(owned.getByText("hello",{exact:true})).toBeVisible();expect(reads).toBe(1);
 });
+
+
+test("native title editor saves an owner-scoped rename and refreshes the canonical conversation list",async({page})=>{
+  const id="00000000-0000-4000-8000-000000000191";
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+  let title="Old title",writes=0;
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,agent_stream_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Title fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id,title}]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/conversations/"+id+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"Original content"}]}}));
+  await page.route("**/dz/v2/personal/conversations/"+id,r=>{expect(r.request().method()).toBe("PATCH");expect(r.request().postDataJSON()).toEqual({title:"Paycheck Totals"});writes++;title="Paycheck Totals";return r.fulfill({json:{id,title}});});
+  await page.goto("/app");
+  await page.getByRole("button",{name:"Old title",exact:true}).click();
+  await page.getByRole("button",{name:"Rename conversation",exact:true}).click();
+  await page.getByRole("textbox",{name:"Conversation title"}).fill("Paycheck Totals");
+  await page.locator(".dz-chat-title-editor").getByRole("button",{name:"Save",exact:true}).click();
+  await expect(page.getByRole("button",{name:"Paycheck Totals",exact:true})).toBeVisible();
+  await expect(page.locator(".workspace-breadcrumb strong")).toHaveText("Paycheck Totals");
+  await expect(page.getByText("Original content",{exact:true})).toBeVisible();
+  expect(writes).toBe(1);
+});

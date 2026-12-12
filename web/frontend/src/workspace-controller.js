@@ -260,6 +260,18 @@ function setArchiveMode(active) {
 }
 
 let historyLoadVersion=0;
+async function renameCurrentConversation(id,title){
+  const session=state.session;
+  if(!state.firstParty||!session||state.archiveSelected||state.conversationId!==id)throw Error("Conversation changed.");
+  const receipt=await api("/dz/v2/personal/conversations/"+encodeURIComponent(id),{method:"PATCH",body:{title}});
+  if(receipt?.id!==id||typeof receipt.title!=="string")throw Error("Rename outcome not confirmed.");
+  if(state.session===session){
+    patchWorkspace({conversations:state.conversations.map(c=>!c.archived&&c.id===id?{...c,title:receipt.title}:c)});
+    await loadConversations();
+  }
+  return receipt;
+}
+
 async function loadConversations({ restoreLatest = false } = {}) {
   const session = state.session,loadVersion=++historyLoadVersion;
   patchWorkspace({historyState:"loading"});
@@ -1006,7 +1018,7 @@ listen(window,"online", () => {
 });
 listen(window,"offline", () => setRuntimeStatus("error", "Offline"));
 
-patchWorkspace({retryWorkflowSync:()=>void refreshConversationWorkflowResults(state.session),jumpLatest:()=>scrollToBottom(true),openConversation,removeAttachment,newChat:clearConversationSelection,returnToRunning,openRecoveredRequest,openApprovals,refreshApprovals,approve:approveAction,reject:rejectAction,logout,submitDraft,stageWidgetReply,prompt:usePrompt,stopRequest:()=>{if(state.sending)void inspectHarnessRequest(true);}});
+patchWorkspace({retryWorkflowSync:()=>void refreshConversationWorkflowResults(state.session),jumpLatest:()=>scrollToBottom(true),openConversation,renameCurrentConversation,removeAttachment,newChat:clearConversationSelection,returnToRunning,openRecoveredRequest,openApprovals,refreshApprovals,approve:approveAction,reject:rejectAction,logout,submitDraft,stageWidgetReply,prompt:usePrompt,stopRequest:()=>{if(state.sending)void inspectHarnessRequest(true);}});
 autoSizeInput();
 void bootstrapAuth();
 

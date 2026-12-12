@@ -540,3 +540,15 @@ body:has(.v4-settings-shell){background:radial-gradient(ellipse at 16% 0%,color-
 @media(prefers-reduced-motion:reduce){#app-shell.dz-luminous-v4 :is(.dz-execution-row,.dz-execution-tools li) small::before{animation:none!important}}
 
 #app-shell.dz-luminous-v4 .dz-conversation-ready-dot{animation:none;background:currentColor;opacity:.65}
+
+/* Named local fonts fall back to the corresponding family when not installed. */
+html[data-v4-font="times_new_roman"] #app-shell.dz-luminous-v4{--dz-named-font:"Times New Roman",Times,serif}
+html[data-v4-font="arial"] #app-shell.dz-luminous-v4{--dz-named-font:Arial,Helvetica,sans-serif}
+html[data-v4-font="georgia"] #app-shell.dz-luminous-v4{--dz-named-font:Georgia,serif}
+html[data-v4-font="verdana"] #app-shell.dz-luminous-v4{--dz-named-font:Verdana,sans-serif}
+html[data-v4-font="courier_new"] #app-shell.dz-luminous-v4{--dz-named-font:"Courier New",Courier,monospace}
+html:is([data-v4-font="times_new_roman"],[data-v4-font="arial"],[data-v4-font="georgia"],[data-v4-font="verdana"],[data-v4-font="courier_new"]) #app-shell.dz-luminous-v4 :is(.message-content,.workspace-breadcrumb strong,.v4-chats-title){font-family:var(--dz-named-font)}
+.dz-chat-title-editor{display:flex;align-items:center;gap:6px;min-width:0}
+.dz-chat-title-editor input{min-width:0;max-width:100%;font:inherit;background:var(--v4-panel);color:inherit;border:1px solid var(--v4-line);border-radius:6px;padding:4px}
+.dz-chat-title-editor button{font:inherit;color:inherit;cursor:pointer;background:transparent;border:1px solid var(--v4-line);border-radius:6px;padding:4px}
+.dz-chat-title-editor [role="alert"]{font-size:12px;max-width:180px;overflow-wrap:anywhere}

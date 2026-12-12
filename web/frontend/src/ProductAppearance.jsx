@@ -5,7 +5,7 @@ import {applyUiPreferences,readUiPreferences} from "./ui-preferences.js";
 // Authoritative account snapshots are never stored in the device-wide localStorage.
 // The only style values accepted here are enumerations, bounded numbers and hex colors.
 export const defaultAppearance=Object.freeze({theme:"light",accent:null,ambient:null,glow:100,font:"system",fontScale:100,density:"comfortable",navPosition:"auto",sidebarWidth:265,cornerRadius:20,glassBlur:18,messageWidth:800,navLabels:true});
-const enums={theme:["light","dark","system"],font:["system","editorial","humanist","mono"],density:["comfortable","compact","spacious"],navPosition:["auto","left","top","bottom"]};
+const enums={theme:["light","dark","system"],font:["system","editorial","humanist","mono","times_new_roman","arial","georgia","verdana","courier_new"],density:["comfortable","compact","spacious"],navPosition:["auto","left","top","bottom"]};
 const limits={glow:[0,150],fontScale:[85,125],sidebarWidth:[210,340],cornerRadius:[12,32],glassBlur:[0,32],messageWidth:[600,1100]};
 export function validateSnapshot(raw){
  if(!raw||!Number.isSafeInteger(raw.revision)||raw.revision<0||!raw.preferences||typeof raw.preferences!=="object"||Array.isArray(raw.preferences))throw Error("Invalid appearance receipt");
