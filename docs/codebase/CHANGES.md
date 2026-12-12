@@ -1,5 +1,15 @@
 # Codebase change records
 
+## 2026-12-12 — Restore detailed execution and separate deliverables
+
+- `api/agent_platform/first_party_chat.py`: Project bounded persisted root tool and plan events from exact owner-scoped committed request records; retain server-recorded duration and truncation; no raw arguments, results or replay.
+- `api/tests/test_first_party_chat.py`: Verify exact request matching, truncation, safe projection and ambiguity refusal.
+- `web/frontend/src/transcript-store.js`: Reconstruct a finished, read-only execution view from recorded metadata, preserving unknown time.
+- `web/frontend/src/workspace-controller.js`: Restore detailed execution in conversation history and remove redundant raw tool-name footer from native replies.
+- `web/frontend/src/PersonalTemplate.jsx`: Separate completed deliverables from tool logs, retain verified early artifact receipts, show recorded rather than reconstructed time.
+- `web/frontend/tests/native-routing.spec.js`: Verify restored recorded provider operations, no dispatch, and separate artifact cards.
+
+
 ## 2026-12-12 — Native title control and named typography
 
 - `api/agent_platform/user_context.py`: Shared owner-scoped title mutation and current-conversation-bound agent tool. No model-supplied target identity.

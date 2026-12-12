@@ -459,13 +459,15 @@ test("execution progress displays only real tool and artifact events with automa
   await page.locator("#message-input").fill("Create a PDF report and CSV dataset about JSON validation");
   await page.locator("#composer").evaluate(form=>form.requestSubmit());
   const panel=page.getByRole("region",{name:"Execution progress"});
-  await expect(panel.getByText(/Readback checked/)).toBeVisible();
+  const deliverables=page.getByRole("region",{name:"Files from this response"});
+  await expect(deliverables.getByText(/Readback checked/)).toBeVisible();
   await expect(panel.getByText("Prepare the report",{exact:true})).toBeVisible();
   await expect(panel.getByText("In progress",{exact:true})).toBeVisible();
   await expect(panel.getByText("JSON dataset",{exact:true})).toHaveCount(0);
   await expect(panel.getByText("CSV dataset",{exact:true})).toHaveCount(0);
   await expect(panel.getByText("create_document_artifact",{exact:true})).toBeVisible();
-  await expect(panel.getByRole("link",{name:"Download report.pdf"})).toHaveCount(1);
+  await expect(deliverables.getByRole("link",{name:"Download report.pdf"})).toHaveCount(1);
+  await expect(panel.getByRole("link",{name:"Download report.pdf"})).toHaveCount(0);
   await expect(panel.getByText(/Execution incomplete/)).toBeVisible();
 });
 
@@ -1938,4 +1940,25 @@ test("native title editor saves an owner-scoped rename and refreshes the canonic
   await expect(page.locator(".workspace-breadcrumb strong")).toHaveText("Paycheck Totals");
   await expect(page.getByText("Original content",{exact:true})).toBeVisible();
   expect(writes).toBe(1);
+});
+
+
+test("restored execution shows recorded provider outcomes and time without dispatch",async({page})=>{
+  const cid="00000000-0000-4000-8000-000000000194";
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,agent_stream_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"History fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Recorded execution"}]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"External task waiting for access.",recorded_progress:{status:"incomplete",elapsed_ms:64000,truncated:true,events:[{type:"tool_status",sequence:3,id:"one",name:"invoke_tool",status:"returned",operation:"get_pull_request",outcome:"provider_response"},{type:"tool_status",sequence:4,id:"two",name:"request_app_connection",status:"returned",outcome:"authorization_required"}]}}]}}));
+  let dispatches=0;
+  await page.route("**/dz/v2/personal/chat*",r=>{dispatches++;return r.fulfill({status:500});});
+  await page.goto("/app");
+  const panel=page.getByRole("region",{name:"Execution progress"});
+  await expect(panel.getByText("get pull request",{exact:true})).toBeVisible();
+  await expect(panel.getByText("Waiting for authorization",{exact:true})).toBeVisible();
+  await expect(panel.getByText(/1m 04s recorded execution/)).toBeVisible();
+  await expect(panel.getByText("Earlier execution events were not retained.")).toBeVisible();
+  expect(dispatches).toBe(0);
 });

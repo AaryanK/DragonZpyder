@@ -349,20 +349,20 @@ function ReceiptEvidence({receipt,inline=false}){
   const body=<>{!!names.length&&<ul>{names.map((name,i)=><li key={i}>{name}</li>)}</ul>}{failures>0&&<p>{failures} reported failed tool {failures===1?"call":"calls"}.</p>}{!names.length&&failures===0&&<p>No successful or failed tool names were recorded in this receipt.</p>}<p>Backend-reported tool activity only. The overall objective has not been independently verified.</p></>;
   return inline?body:<details className="dz-execution-evidence"><summary>{failures?"Tool execution · "+failures+" failed":"Tool execution · View receipts"}</summary>{body}</details>;
 }
-function ExecutionCard({store,compact=false,collapseCompleted=false,receipt}){
+function ExecutionCard({store,compact=false,collapseCompleted=false,receipt,showFiles=true}){
   const snapshot=React.useSyncExternalStore(store.subscribe,store.snapshot);
   const [now,setNow]=React.useState(()=>performance.now());
   React.useEffect(()=>{if(snapshot.finished)return;const timer=setInterval(()=>setNow(performance.now()),1000);return()=>clearInterval(timer);},[snapshot.finished]);
-  const elapsed=Math.max(0,Math.floor(((snapshot.endedAt??now)-snapshot.started)/1000));
+  const elapsed=snapshot.recorded?(Number.isFinite(snapshot.elapsedMs)?Math.floor(snapshot.elapsedMs/1000):null):Math.max(0,Math.floor(((snapshot.endedAt??now)-snapshot.started)/1000));
   const routine=collapseCompleted&&snapshot.finished&&snapshot.phase==="Execution returned"&&!snapshot.files.length&&!snapshot.plan.length&&snapshot.steps.every(step=>step.status==="returned"&&(!step.outcome||["returned","provider_response"].includes(step.outcome)))&&!receiptFailureCount(receipt)&&receipt?.status!=="incomplete";
   const groups=groupExecutionSteps(snapshot.steps);
   const card=<section className={"dz-live-execution"+(compact?" v4-context-execution":"")} aria-label={compact?"Selected response execution":"Execution progress"}>
-    <strong>{snapshot.finished?"Recorded execution":"Execution in progress"}</strong><p className="dz-execution-status" role="status">{snapshot.phase} · {Math.floor(elapsed/60)}m {String(elapsed%60).padStart(2,"0")}s elapsed</p>
+    <strong>{snapshot.finished?"Recorded execution":"Execution in progress"}</strong><p className="dz-execution-status" role="status">{snapshot.phase}{elapsed===null?" · Recorded duration unavailable":" · "+Math.floor(elapsed/60)+"m "+String(elapsed%60).padStart(2,"0")+"s "+(snapshot.recorded?"recorded execution":"elapsed")}</p>{snapshot.truncated&&<p className="v4-generated-caption">Earlier execution events were not retained.</p>}
     {snapshot.model&&(routine?<small>Reported routing tier: {snapshot.model}</small>:<details className="v4-generated-details"><summary>Model routing details</summary><small>Reported routing tier: {snapshot.model}</small></details>)}
     {!!snapshot.plan.length&&<div className="dz-execution-plan"><strong>Agent task plan (reported, not independently verified)</strong>{snapshot.plan.map((item,index)=><div className="dz-execution-row" data-status={item.status} key={index}><span>{item.title}</span><small>{{pending:"Pending",in_progress:"In progress",completed:"Reported complete"}[item.status]}</small></div>)}</div>}
     {!!snapshot.steps.length&&<ol className="dz-execution-tools" aria-label="Recorded tool activity">{groups.map(item=><li key={item.id} data-status={item.status}><span>{executionStepLabel(item)}{item.count>1?" × "+item.count:""}</span><small>{executionStepStatus(item)}{Number.isFinite(item.elapsed_ms)?" · "+(item.elapsed_ms/1000).toFixed(1)+"s"+(item.count>1?" summed tool time":""):""}</small></li>)}</ol>}
     {(groups.some(g=>g.count>1)||snapshot.steps.some(step=>step.operation||executionStepLabel(step)!==step.name))&&<details className="v4-generated-details"><summary>Technical tool names</summary><ul>{snapshot.steps.map(step=><li key={step.id}><span>{step.name}</span>{Number.isFinite(step.elapsed_ms)?<small> · {(step.elapsed_ms/1000).toFixed(1)}s</small>:null}</li>)}</ul></details>}
-    {snapshot.files.map(({info,verified})=>compact?<p key={info.id}><a href={"/dz/v2/personal/files/"+encodeURIComponent(info.id)} download={info.filename}>{info.filename}</a><small> · {verified?"Integrity verified":"Integrity unconfirmed"}</small></p>:<ArtifactCard key={info.id} info={info} verified={verified}/>)}
+    {showFiles&&snapshot.files.map(({info,verified})=>compact?<p key={info.id}><a href={"/dz/v2/personal/files/"+encodeURIComponent(info.id)} download={info.filename}>{info.filename}</a><small> · {verified?"Integrity verified":"Integrity unconfirmed"}</small></p>:<ArtifactCard key={info.id} info={info} verified={verified}/>)}
   </section>;
   // Routine completed activity is evidence, not generated answer content.
   // Retain live, incomplete, failed, planned and artifact-bearing execution
@@ -491,7 +491,7 @@ function ArtifactCard({info,verified}){
   return <div className="dz-artifact-shell"><div className="dz-artifact-card"><span className="dz-artifact-kind" aria-hidden="true"><UiIcon name="file" size={22}/><small>{ext.slice(0,5).toUpperCase()}</small></span><div className="dz-artifact-details"><strong>{info.filename}</strong><small>{fileSize(info.size)}{verified===undefined?"":verified?" · Readback checked":" · Readback unconfirmed"}</small></div>{supportsArtifactPreview(info)&&<button type="button" className="dz-artifact-download" aria-label={"Preview "+info.filename} aria-expanded={open} onClick={()=>setOpen(!open)}>{open?"Close preview":"Preview"}</button>}<a className="dz-artifact-download" href={url} download={info.filename} aria-label={"Download "+info.filename}>Download</a></div>{open&&<div className="dz-artifact-preview"><ReadOnlyArtifactPreview file={info}/></div>}</div>;
 }
 function ArtifactLinks({files}){
-  return files.filter(validArtifact).slice(0,100).map(info=><ArtifactCard key={info.id} info={info}/>);
+  return files.filter(validArtifact).slice(0,100).map(info=><ArtifactCard key={info.id} info={info} verified={info.integrity_verified}/>);
 }
 function RecoveryActions({check}){
   const [busy,setBusy]=React.useState(false),[note,setNote]=React.useState(""),[dismissed,setDismissed]=React.useState(false);
@@ -511,7 +511,7 @@ function TranscriptRow({row,files,inlineFiles=[],v4=false,onStage,origin,onNavig
     {!isUser&&!pending&&<MessageCopy text={row.content}/>}
     {row.recoveredResponse&&<div className="message-meta">Recovered response · original position unavailable</div>}
     {row.meta&&<div className="message-meta">{row.meta}</div>}
-    {!pending&&row.progress?<ExecutionCard store={row.progress.store} collapseCompleted receipt={row.receipts}/>:<ReceiptEvidence receipt={row.receipts}/>}
+    {!pending&&row.progress?<ExecutionCard store={row.progress.store} collapseCompleted receipt={row.receipts} showFiles={!v4}/>:<ReceiptEvidence receipt={row.receipts}/>}
     {row.approval&&<div className="approval-inline"><b>Approval required</b><p>Review the exact action before allowing execution.</p><button type="button" className="approve-btn" onClick={row.approval}>Review approval</button></div>}
     {v4&&origin&&row.mcpActionState==="pending"&&row.mcpActionId&&<McpActionReview key={row.mcpActionId} inline origin={origin} targetActionId={row.mcpActionId} continueTask={continueApproval}/>}
     {v4&&origin&&latestTask&&!pending&&row.mcpConnectionRequest&&<McpConnectionInline request={row.mcpConnectionRequest} origin={origin}/>}
@@ -523,14 +523,17 @@ function NativeTranscript({v4=false,active=true,onNavigate}){
   const state=useWorkspaceState();
   const origin=v4&&active&&data.visible&&!data.mesh&&!data.archived&&state.firstParty&&state.session&&state.conversationId&&!state.archiveSelected?{session:state.session,conversationId:state.conversationId,selectionVersion:state.selectionVersion}:undefined;
   const onStage=origin&&typeof state.stageWidgetReply==="function"?message=>state.stageWidgetReply(message,origin):undefined;
-  // Associate only explicit, validated row artifacts. Never infer provenance
-  // from filenames, response text or conversation-wide outputs. Progress cards
-  // already show their own files, so do not introduce another copy there.
+  // Deliverables stay attached to their response, separate from execution logs.
+  // Only explicit response metadata or recorded artifact events are eligible.
   const inlineByRow=new Map(),seen=new Set();
   if(v4)for(const row of data.rows){
-    if(row.role!=="assistant"||row.pending||row.progress||!Array.isArray(row.artifacts))continue;
-    const files=[];for(const f of row.artifacts.filter(validArtifact).slice(0,100)){if(!seen.has(f.id)){seen.add(f.id);files.push(f);}}
-    if(files.length)inlineByRow.set(row.id,files);
+    if(row.role!=="assistant")continue;
+    const byId=new Map();
+    for(const f of (Array.isArray(row.artifacts)?row.artifacts:[]).filter(validArtifact).slice(0,100))byId.set(f.id,f);
+    for(const {info,verified} of row.progress?.store.snapshot().files||[])if(validArtifact(info))byId.set(info.id,{...byId.get(info.id),...info,integrity_verified:verified===true||byId.get(info.id)?.integrity_verified===true});
+    const files=[];
+    for(const f of byId.values())if(!seen.has(f.id)){seen.add(f.id);files.push(f);}
+    if(!row.pending&&files.length)inlineByRow.set(row.id,files);
   }
   const remaining=data.files.filter(f=>!seen.has(f.id));
   const latestTaskRow=data.rows.filter(x=>!x.workflowResultId&&!x.mcpActionId&&!x.recoveredResponse).at(-1);

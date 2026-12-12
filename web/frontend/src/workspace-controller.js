@@ -1,6 +1,6 @@
 import {ApiError,getCookie,errorDetail,requestJson,workspaceState as state,patchWorkspace,setWorkspaceDraft,clearWorkspaceConsent,readMcpSelection,clearMcpSelection} from "./runtime.jsx";
 import {clearRememberedWidgets} from "./WidgetState.jsx";
-import { createExecutionProgress, clearTranscript, setTranscriptVisibility, setTranscriptFiles, setTranscriptNotice, addTranscriptRow, appendWorkflowResults, applyMcpActionUpdates, retainTranscript, restoreTranscript, releaseTranscript } from "./transcript-store.js";
+import { createExecutionProgress, restoreExecutionProgress, clearTranscript, setTranscriptVisibility, setTranscriptFiles, setTranscriptNotice, addTranscriptRow, appendWorkflowResults, applyMcpActionUpdates, retainTranscript, restoreTranscript, releaseTranscript } from "./transcript-store.js";
 
 // Browser transport orchestration. React owns the workspace presentation.
 // Initialize only after the workspace has mounted, never during prerender.
@@ -364,7 +364,7 @@ async function openConversation(id, { archived = false } = {}) {
     for (const row of Array.isArray(history) ? history : []) {
       if (row.role !== "user" && row.role !== "assistant") continue;
       if(typeof row.content!=="string"||!row.content.trim())continue;
-      appendMessage(row.role === "user" ? "user" : "assistant", row.content, { restoring: true, sourceHashes:state.firstParty?row.source_hashes:undefined,widgetRequestId:state.firstParty&&validRequestId(row.widget_request_id)?row.widget_request_id:undefined,receipts:state.firstParty?row.execution_receipts:undefined,artifacts:state.firstParty&&Array.isArray(row.artifacts)?row.artifacts:[],mcpConnectionRequest:state.firstParty?row.mcp_connection_request:undefined,recoveredResponse:state.firstParty&&row.recovered_response===true });
+      appendMessage(row.role === "user" ? "user" : "assistant", row.content, { restoring: true, sourceHashes:state.firstParty?row.source_hashes:undefined,widgetRequestId:state.firstParty&&validRequestId(row.widget_request_id)?row.widget_request_id:undefined,receipts:state.firstParty?row.execution_receipts:undefined,progress:state.firstParty&&row.role==="assistant"?restoreExecutionProgress(row.recorded_progress):undefined,artifacts:state.firstParty&&Array.isArray(row.artifacts)?row.artifacts:[],mcpConnectionRequest:state.firstParty?row.mcp_connection_request:undefined,recoveredResponse:state.firstParty&&row.recovered_response===true });
     }
     if(state.firstParty&&Array.isArray(rows.artifacts)&&rows.artifacts.length){
       setTranscriptFiles(rows.artifacts);
@@ -732,8 +732,8 @@ async function sendMessage(message, { companion = false, fromComposer = false } 
     clearTrackedExecution(requestId);
     let meta="";
     const trusted=result.dispatch==="dragonzpyder_personal_mcp"||result.dispatch==="dragonzpyder_first_party";
-    if(trusted){
-      const raw=result.dispatch==="dragonzpyder_first_party"?result.execution_receipts?.tool_names:result.capability_calls;
+    if(trusted&&result.dispatch!=="dragonzpyder_first_party"){
+      const raw=result.capability_calls;
       const tools=Array.isArray(raw)?raw.filter(name=>typeof name==="string"&&/^[A-Za-z_][A-Za-z0-9_-]{0,79}$/.test(name)).slice(0,20):[];
       meta="DragonZpyder harness · "+(tools.length?"Reported tools: "+tools.join(", "):"No reported tool calls")+(result.run_id?" · Run: "+String(result.run_id).slice(0,90):"");
     }

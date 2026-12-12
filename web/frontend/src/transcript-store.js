@@ -28,9 +28,9 @@ export function groupExecutionSteps(steps){
   return groups;
 }
 
-export function createExecutionProgress(prompt){
+export function createExecutionProgress(prompt,{recorded=false,elapsedMs=null,truncated=false}={}){
   const listeners=new Set(),files=new Map(),steps=new Map();
-  let state={started:performance.now(),phase:"Waiting for execution",finished:false,files:[],steps:[],plan:[],model:""},sequence=0;
+  let state={started:performance.now(),phase:"Waiting for execution",finished:false,files:[],steps:[],plan:[],model:"",recorded,elapsedMs,truncated},sequence=0;
   const store={snapshot:()=>state,subscribe:fn=>{listeners.add(fn);return()=>listeners.delete(fn);}};
   const publish=patch=>{state={...state,...patch,files:[...files.values()],steps:[...steps.values()]};listeners.forEach(fn=>fn());};
   const file=(info,verified=false)=>{if(validArtifact(info))files.set(info.id,{info,verified:verified||files.get(info.id)?.verified===true});};
@@ -57,6 +57,14 @@ export function createExecutionProgress(prompt){
 }
 
 
+
+export function restoreExecutionProgress(record){
+  if(!record||!Array.isArray(record.events)||!["completed","incomplete"].includes(record.status)||record.events.length>512)return undefined;
+  const progress=createExecutionProgress("",{recorded:true,elapsedMs:Number.isFinite(record.elapsed_ms)&&record.elapsed_ms>=0?record.elapsed_ms:null,truncated:record.truncated===true});
+  for(const event of record.events)if(event&&["tool_status","plan_status"].includes(event.type))progress.event(event);
+  progress.finish({status:record.status});
+  return progress;
+}
 
 export const initialTranscript={rows:[],visible:false,mesh:false,archived:false,files:[],notice:""};
 let transcript=initialTranscript,transcriptSequence=0;

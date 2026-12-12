@@ -596,6 +596,8 @@ async def messages(conversation_id: UUID, request: Request):
                         response->'research_evidence'->'answer_source_hashes' AS source_hashes,
                         response->'execution_receipts' AS execution_receipts,
                         response->'artifacts' AS response_artifacts,
+                        response->'progress_events' AS response_progress,
+                        response->'stream_metrics' AS response_stream_metrics,
                         response->>'history_turn_id' AS history_turn_id,
                         response->>'status' AS response_status,
                         response->'mcp_connection_request' AS mcp_connection_request
@@ -605,6 +607,7 @@ async def messages(conversation_id: UUID, request: Request):
             rows = _restore_ledger_answers(rows, evidence_rows)
             _attach_history_source_evidence(rows, evidence_rows)
             _attach_history_artifacts(rows, evidence_rows, outputs)
+            _attach_history_progress(rows, evidence_rows)
         except (asyncpg.UndefinedTableError, asyncpg.UndefinedColumnError):
             pass
     for row in rows:
@@ -672,6 +675,77 @@ def _restore_ledger_answers(rows, evidence_rows):
         else:
             restored.append(answer(receipt,recovered=True))
     return restored
+
+
+def _attach_history_progress(rows, evidence_rows):
+    """Restore bounded server-recorded lifecycle metadata, not raw tool I/O."""
+    from collections import Counter
+    import math
+    import re
+    def decode(value):
+        if isinstance(value,str):
+            try:
+                return json.loads(value)
+            except (ValueError,RecursionError):
+                return None
+        return value
+    def duration(value):
+        return value if type(value) in (int,float) and math.isfinite(value) and 0<=value<=86400000 else None
+    counts=Counter(str(row.get("request_id")) for row in evidence_rows)
+    projections={}
+    for receipt in evidence_rows:
+        rid=str(receipt.get("request_id"))
+        if counts[rid]!=1 or not isinstance(receipt.get("request_id"),UUID):
+            continue
+        raw=decode(receipt.get("response_progress"))
+        status=receipt.get("response_status")
+        if not isinstance(raw,list) or status not in ("completed","incomplete"):
+            continue
+        events=[]
+        seq=0
+        for event in raw[-512:]:
+            if not isinstance(event,dict):
+                continue
+            n=event.get("sequence")
+            if type(n) is not int or n<=seq or n>1000000:
+                continue
+            kind=event.get("type")
+            projected={"type":kind,"sequence":n}
+            if kind=="tool_status":
+                cid,name,state=event.get("id"),event.get("name"),event.get("status")
+                if (not isinstance(cid,str) or not 1<=len(cid)<=200 or
+                    not isinstance(name,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}",name) or
+                    state not in ("dispatched","returned","failed")):
+                    continue
+                projected.update(id=cid,name=name,status=state)
+                outcome=event.get("outcome")
+                if outcome in ("returned","failed","uncertain","approval_required","authorization_required","provider_response"):
+                    projected["outcome"]=outcome
+                operation=event.get("operation")
+                if isinstance(operation,str) and re.fullmatch(r"[A-Za-z0-9_.:-]{1,80}",operation):
+                    projected["operation"]=operation
+                elapsed=duration(event.get("elapsed_ms"))
+                if elapsed is not None:
+                    projected["elapsed_ms"]=elapsed
+            elif kind=="plan_status" and isinstance(event.get("items"),list):
+                projected["items"]=[{"title":item["title"][:240],"status":item["status"]} for item in event["items"][:40]
+                    if isinstance(item,dict) and isinstance(item.get("title"),str) and item.get("status") in ("pending","in_progress","completed")]
+            else:
+                # Artifacts use the separate owner-scoped ready-file projection.
+                continue
+            seq=n
+            events.append(projected)
+        if not events:
+            continue
+        metrics=decode(receipt.get("response_stream_metrics"))
+        elapsed=duration(metrics.get("collector_to_stop_ms")) if isinstance(metrics,dict) else None
+        projections[rid]={"events":events,"status":status,"elapsed_ms":elapsed,
+                          "truncated":bool(raw and isinstance(raw[0],dict) and type(raw[0].get("sequence")) is int and raw[0]["sequence"]>1)}
+    row_counts=Counter(row.get("widget_request_id") for row in rows if row["role"]=="assistant")
+    for row in rows:
+        rid=row.get("widget_request_id")
+        if row["role"]=="assistant" and row_counts[rid]==1 and rid in projections:
+            row["recorded_progress"]=projections[rid]
 
 
 def _attach_history_artifacts(rows, evidence_rows, outputs):
