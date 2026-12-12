@@ -1,5 +1,10 @@
 # Codebase change records
 
+## 2026-12-12 — Technical call disclosure labels
+
+- `web/frontend/src/PersonalTemplate.jsx`: Keep the operation name separately readable from its measured duration in the expanded call list.
+
+
 ## 2026-12-12 — Compact execution grouping
 
 - `web/frontend/src/transcript-store.js`: Group contiguous recorded returned calls without collapsing external action, failed, waiting or uncertain outcomes; summed duration is not elapsed wall time.
