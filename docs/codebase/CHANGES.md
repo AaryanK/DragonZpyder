@@ -1,20 +1,21 @@
 # Codebase change records
 
-## 2026-12-12 — Persistent Personal Computer storage foundation
+## 2026-12-12 — Persistent Personal Computer disk and concurrent process dispatch
 
-- `apps/sandbox_runner/coordination.mjs`: add encrypted owner filesystem records, key fingerprint fencing, and transaction-scoped revision serialization.
-- `apps/sandbox_runner/namespace_backend.mjs`: stable authenticated owner identity, encrypted snapshot read/commit, explicit signed mode and operation latency measurement; retain offline process isolation.
-- `apps/sandbox_runner/scope.mjs`: validate optional signed persistence mode without changing default legacy request projection.
-- `apps/sandbox_runner/server.mjs`: require matching explicit mode and dedicated runner key; report configured persistence.
-- `api/agent_platform/computer.py`: verify persistence mode on signed allocation response.
-- `api/agent_platform/computer_run.py`: release foreground physical capacity after each operation; retain original authorized request scope and receipt/cleanup handling.
-- `api/agent_platform/computer_admission.py`: use existing admission ledger for operation leases rather than temporary conversation warm reuse.
-- `api/agent_platform/harness.py`: expose persistent owner filesystem semantics only in the configured mode.
-- `apps/sandbox_runner/namespace_backend.test.mjs`: encryption, owner identity, cross-boot persistence, failed-operation rollback and owner isolation tests.
-- `api/tests/test_native_harness_extensions.py`: verify release between foreground tool calls.
-- `apps/sandbox_runner/README.md`: document test-only mode, key management and pending production gates.
+- `apps/sandbox_runner/namespace_backend.mjs`: retire undeployed owner-wide snapshot serialization; mount only the authenticated owner's stable persistent disk into independent offline processes, qualify same-owner shared writes and cross-owner isolation, add one signed process dispatch with confirmed cleanup.
+- `apps/sandbox_runner/namespace_guest.py`: execute against the direct mounted workspace without snapshot restore/capture, preserving private temporary state and descendant cleanup.
+- `apps/sandbox_runner/coordination.mjs`: retain existing shared physical capacity and operation claims; remove undeployed encrypted snapshot table and owner-wide transaction.
+- `apps/sandbox_runner/scope.mjs`: validate optional signed persistence mode without changing the default legacy request projection.
+- `apps/sandbox_runner/server.mjs`: require explicit persistent mode and stable owner-identity key; route private signed direct process execution.
+- `api/agent_platform/computer.py`: verify signed process identity and cleanup in one runner call.
+- `api/agent_platform/computer_run.py`: release foreground physical capacity after each operation without creating a conversation-owned computer; preserve uncertain-outcome reconciliation.
+- `api/agent_platform/computer_admission.py`: use existing admission ledger for physical execution leases rather than temporary conversation warm reuse.
+- `api/agent_platform/harness.py`: describe shared personal disk and ordinary concurrent file semantics in configured mode.
+- `apps/sandbox_runner/namespace_backend.test.mjs`: owner identity, mount path restrictions, overlapping same-owner operations, cross-owner isolation and direct dispatch tests.
+- `api/tests/test_native_harness_extensions.py`: verify one runner dispatch and release per foreground tool call.
+- `apps/sandbox_runner/README.md`: document the actual mounted-volume requirement and production qualification gates.
 
-The default is unchanged. Current snapshot bounds, serialized owner revisions, short-lived processes and bounded admission waiting remain; durable queued dispatch, full-scale user disks, sharing and retention/deletion are not implemented. No production rollout or sub-two-second result is claimed.
+Default remains disabled. Actual volume and kernel qualification, storage quotas/retention/deletion, persistent background processes, durable capacity scheduling and multi-replica resource management are outstanding. No production rollout or sub-two-second result is claimed.
 
 ## 2026-12-12 — Computer multi-session qualification increment
 
