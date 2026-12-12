@@ -501,8 +501,8 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         if computer_run.persistent_files_enabled:
             prompt += ("\nComputer uses one persistent file workspace for the authenticated user across conversations. "
                        "Use relative paths, inspect existing files, and avoid overwriting unrelated user data. "
-                       "Physical execution is temporary and processes do not survive calls yet. "
-                       "The current bounded storage implementation is not a full desktop or general network environment. "
+                       "Independent calls can use the same disk concurrently; use distinct output paths and application-level file locks for shared mutable data. Background processes do not survive calls yet. "
+                       "The persistent disk is not a network-enabled desktop. "
                        "Publish files when downloadable delivery is requested.")
         if computer_run.warm_reuse_enabled:
             prompt += ("\nThis authorized browser conversation may reuse a recent "
