@@ -1,5 +1,10 @@
 # Codebase change records
 
+## 2026-12-12 — Browser qualification corrections
+
+- `web/frontend/src/voice-orb.css`: remove the external Google Fonts stylesheet and use the existing locally bundled DM Sans fallback for voice typography.
+- `web/frontend/tests/native-routing.spec.js`: explicitly verify visible semantic status, native disclosure and detailed receipts without ambiguous descendant selectors.
+
 ## 2026-12-12 — Surface reconciliation and production UI fixes
 
 - `api/agent_platform/surfaces/registry.py`: Validate surface factories and bind model tools lazily for the selected client.

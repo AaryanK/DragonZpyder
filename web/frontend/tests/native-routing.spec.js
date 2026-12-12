@@ -1689,8 +1689,8 @@ test("routine appearance execution stays behind one receipt disclosure after the
   await expect(disclosure).not.toHaveAttribute("open","");
   await expect(answer.getByText("Recorded execution",{exact:true})).toBeHidden();
   expect(await disclosure.evaluate(el=>Boolean(el.closest("article").querySelector(".v4-generated-ui").compareDocumentPosition(el)&Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
-  await disclosure.locator("summary").click();
-  await expect(disclosure.getByText("appearance_update",{exact:true}).first()).toBeVisible();
+  await disclosure.locator(":scope > summary").click();
+  await expect(disclosure.locator(":scope > ul").getByText("appearance_update",{exact:true})).toBeVisible();
   await expect(disclosure.getByText(/overall objective has not been independently verified/)).toBeVisible();
 });
 
@@ -1912,11 +1912,12 @@ test("execution progress presents actual external operation and provider outcome
   await page.locator("#message-input").fill("Check the provider operation");
   await page.locator("#composer").evaluate(form=>form.requestSubmit());
   const panel=page.getByRole("region",{name:"Execution progress"});
-  await expect(panel.getByText("merge pull request",{exact:true})).toBeVisible();
-  await expect(panel.getByText(/Provider response received · 0.3s/)).toBeVisible();
-  await expect(panel.getByText("Waiting for authorization",{exact:true})).toBeVisible();
-  await expect(panel.getByText("Searching the web × 2",{exact:true})).toBeVisible();
-  await expect(panel.getByText(/0.3s summed tool time/)).toBeVisible();
+  const visible=panel.getByRole("list",{name:"Recorded tool activity"});
+  await expect(visible.getByText("merge pull request",{exact:true})).toBeVisible();
+  await expect(visible.getByText(/Provider response received · 0.3s/)).toBeVisible();
+  await expect(visible.getByText("Waiting for authorization",{exact:true})).toBeVisible();
+  await expect(visible.getByText("Searching the web × 2",{exact:true})).toBeVisible();
+  await expect(visible.getByText(/0.3s summed tool time/)).toBeVisible();
   await expect(panel.getByText("prepare_mcp_action",{exact:true})).not.toBeVisible();
   await panel.getByText("Technical tool names",{exact:true}).click();
   await expect(panel.getByText("prepare_mcp_action",{exact:true})).toBeVisible();
@@ -2090,7 +2091,7 @@ test("long execution exposes bounded semantic activity and preserves every techn
   const panel=page.getByRole("region",{name:"Execution progress"});
   await expect(panel.getByText("10 recorded calls · 2 need attention")).toBeVisible();
   await expect(panel.getByRole("list",{name:"Recorded tool activity"}).locator("li")).toHaveCount(6);
-  await expect(panel.getByText("Waiting for authorization",{exact:true}).first()).toBeVisible();
+  await expect(panel.getByRole("list",{name:"Recorded tool activity"}).getByText(/^Waiting for authorization · 0\.1s$/)).toBeVisible();
   await expect(panel.getByText("mcp_read_search_repositories_abcd1234",{exact:true})).not.toBeVisible();
   await panel.getByText("All activity · 9 operations",{exact:true}).click();
   await expect(panel.getByRole("list",{name:"All recorded operations"}).getByText("Searching the web × 2",{exact:true})).toBeVisible();
