@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-12-12 — Google Workspace onboarding preparation
+
+- `api/agent_platform/MCP_HOST_ARCHITECTURE.md`: record official remote MCP endpoints, multi-user agent OAuth setup, provider-specific endpoint policy qualification, offline access, scope/resource discovery and provider-driven form elicitation prerequisites. No live connector enabled.
+
 ## 2026-12-12 — Provider-defined authorization discovery
 
 - `api/agent_platform/mcp_network_boundary.py`: add exact read-only GitHub App installation metadata routes through the existing signed restricted OAuth transport; bounded pagination and no arbitrary URL or redirect support.
