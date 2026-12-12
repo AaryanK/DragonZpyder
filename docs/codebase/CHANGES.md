@@ -2965,3 +2965,12 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `api/identity/schema_verified_google_import_activation.sql`: Install narrowly scoped schema-owner activation function without broadening direct account updates or generic approval grants.
 - `api/tests/test_identity_provider_http.py`: Exercise automatic activation, legacy migration fallback, and denied activation without issuing a session.
 - `api/tests/test_identity_activation_postgres.py`: Exercise real PostgreSQL receipt constraints, repeated activation, blocked accounts and restricted role permissions.
+
+
+## GitHub installation onboarding
+
+- `api/agent_platform/mcp_connection_http.py`: Add session- and owner-scoped GitHub setup readiness endpoint backed by bounded existing provider metadata, no-store responses and fixed GitHub installation URL; distinguish confirmed empty from unknown access. No expanded provider authority.
+- `api/agent_platform/mcp_managed_catalog.py`: Return setup guidance when the existing provider inspection confirms no visible installations; retain live provider permission semantics and direct users to Connected Apps.
+- `web/frontend/src/NativeMcpCenter.jsx`: Display GitHub installation/repository readiness, safe provider links and rechecks on focus or user request; require verified access and explicit inline continuation in the originating conversation.
+- `api/tests/test_mcp_github_boundary.py`: Add readiness and owner/revocation regression cases, including empty, partial, denied and positive provider inventories.
+- `web/frontend/tests/native-routing.spec.js`: Exercise installed-versus-authorized state and explicit continuation without replay after repository verification. CI and second-user live acceptance pending.
