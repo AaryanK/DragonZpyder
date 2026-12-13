@@ -2219,7 +2219,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         and os.getenv("DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED","1")=="1"))
                 product_tools=user_context_tools(user_context)
                 if user_context.appearance_ready:
-                    product_tools.extend(appearance_tools(owner=user,db_factory=_conversation_db,authorize=authorize_product_context))
+                    product_tools.extend(appearance_tools(owner=user,db_factory=_conversation_db,authorize=authorize_product_context,foreground_message=payload.message))
             if computer_run is not None and (memory_tools or product_tools) and getattr(computer_run, 'warm_reuse_enabled', False):
                 computer_run.disable_warm_reuse()
             agent = build_agent(

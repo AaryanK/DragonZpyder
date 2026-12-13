@@ -177,3 +177,27 @@ def test_workspace_preset_is_a_revision_checked_account_preference():
         with pytest.raises(ValidationError):
             AppearancePatch(workspacePreset="custom-js")
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("message", [
+    "For this conversation only, put the spreadsheet on the left.",
+    "Transform this conversation into a document-writing workspace.",
+    "Research companies and arrange my workspace.",
+    "Do not change my account-wide workspace layout.",
+    "Set my default workspace without changing my account preferences.",
+])
+def test_task_layout_cannot_write_account_default(message):
+    async def run():
+        db_factory=AsyncMock()
+        tool=appearance_tools(owner="a",db_factory=db_factory,authorize=AsyncMock(),foreground_message=message)[1]
+        result=await tool.ainvoke({"expected_revision":0,"patch":{"workspacePreset":"research"}})
+        assert result["error"]=="workspace_scope_mismatch"
+        db_factory.assert_not_called()
+    asyncio.run(run())
+
+
+def test_explicit_account_default_request_is_distinct():
+    from agent_platform.product_appearance import explicit_account_workspace_request
+    assert explicit_account_workspace_request("Set my default workspace to research")
+    assert explicit_account_workspace_request("Change the layout for all conversations")
+    assert not explicit_account_workspace_request("What is my default workspace?")

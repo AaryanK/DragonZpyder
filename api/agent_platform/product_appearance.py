@@ -4,6 +4,7 @@ No inference, external transport, arbitrary CSS, or execution authority here.
 from __future__ import annotations
 
 import json
+import re
 from typing import Annotated, Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -26,7 +27,7 @@ CREATE TABLE IF NOT EXISTS dz_personal_appearance (
 GUIDANCE = ("Use appearance_get to inspect the signed-in user's current design. "
             "Only when the user explicitly asks to personalize their own interface, use "
             "appearance_update with the current expected revision and the minimum requested fields. "
-            "workspacePreset sets the account default on Web, not a project layout. Only use the registered presets. "
+            "workspacePreset is an account-wide default, never a task layout. For a current conversation or project use the Web workspace layout proposal instead; never change theme or other account preferences to arrange a task. Only set a default workspace when the user expressly requests an account default across conversations. "
             "Use six-digit hexadecimal colors or null to restore the default color. "
              "Named local fonts depend on device availability. google_* identifiers select licensed, bundled Web font families; other clients can use a fallback until they support the same family. Do not assert device rendering. "
             "A successful persisted receipt means preferences were saved; do not claim device rendering was verified. "
@@ -124,7 +125,19 @@ APPEARANCE_WORKFLOW_CONTRACTS = {
 }
 
 
-def appearance_tools(*, owner, db_factory, authorize):
+def explicit_account_workspace_request(message):
+    """Conservative foreground scope fence; the explicit Customize UI remains available."""
+    if not isinstance(message, str):
+        return False
+    text = " ".join(message.casefold().split())
+    if re.search(r"\b(?:do not|don't|never|without)\b.{0,80}\b(?:account|global|default|all chats|all conversations)\b", text):
+        return False
+    if re.search(r"\b(?:this|current) (?:chat|conversation|project|task) only\b|\bfor this (?:chat|conversation|project|task)\b", text):
+        return False
+    return bool(re.search(r"\b(?:set|change|reset|restore|switch|make|use)\b.{0,80}\b(?:default workspace|account[- ]wide (?:workspace|layout)|global (?:workspace|layout)|(?:workspace|layout) (?:for|across|in) all (?:chats|conversations))\b", text))
+
+
+def appearance_tools(*, owner, db_factory, authorize, foreground_message=None):
     """Bind to a trusted owner-scoped run; recheck live authority each call."""
     from langchain_core.tools import tool
 
@@ -137,8 +150,10 @@ def appearance_tools(*, owner, db_factory, authorize):
 
     @tool("appearance_update")
     async def change(expected_revision: Revision, patch: AppearancePatch) -> dict:
-        """Persist explicitly requested interface preferences using the revision returned by appearance_get."""
+        """Persist explicitly requested ACCOUNT preferences. For task layouts use workspace_layout, not workspacePreset."""
         await authorize()
+        if foreground_message is not None and "workspacePreset" in patch.model_fields_set and not explicit_account_workspace_request(foreground_message):
+            return {"error": "workspace_scope_mismatch", "message": "Use a conversation workspace proposal for task layout. To change the account default explicitly request the default workspace or use Customize."}
         async with db_factory() as db:
             try:
                 return await update_appearance(db, owner=owner, payload=AppearanceInput(expected_revision=expected_revision,patch=patch))
