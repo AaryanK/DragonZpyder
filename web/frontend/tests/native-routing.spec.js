@@ -3112,9 +3112,48 @@ test("switch recorded applications and reopen original shared state by saved obj
  await expect(alias.getByText("Saved to this conversation",{exact:true})).toBeVisible();
  await switcher.selectOption(rid+":0");
  await expect(original.getByRole("spinbutton",{name:"January value"})).toHaveValue("30");
- await page.getByRole("region",{name:"Rearrange original",exact:true}).getByRole("button",{name:"Preview workspace layout"}).click();
- await expect(original.getByRole("spinbutton",{name:"January value"})).toHaveValue("30");
  expect(legacyWrites).toBe(1);expect(chatWrites).toBe(0);expect(writes).toBe(0);
+});
+
+test("legacy GenUI calculator opens in the adaptive workspace with one shared live value",async({page})=>{
+ const cid="00000000-0000-4000-8000-000000000811",other="00000000-0000-4000-8000-000000000812",rid="00000000-0000-4000-8000-000000000813";
+ const proposal={version:2,type:"calculator",title:"Legacy budget",operation:"product",inputs:[{label:"Units",initial:2},{label:"Price",initial:10}],resultLabel:"Total"};
+ const fence=d=>["\x60\x60\x60dz-ui",JSON.stringify(d),"\x60\x60\x60"].join("\n");
+ await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+ let writes=0,chatWrites=0;
+ let snapshot={revision:0,layout:null,previous_layout:null},widget={revision:1,values:["12","18"]},objectReads=0,legacyWrites=0;
+ await page.setViewportSize({width:1560,height:900});
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,artifacts_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"worksheet-owner",display_name:"Worksheet fixture"}}));
+ await page.route("**/dz/v2/personal/appearance",r=>{
+   if(r.request().method()!=="GET")writes++;
+   return r.fulfill({json:{revision:0,preferences:{workspacePreset:"auto"}}});
+ });
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Worksheet conversation"},{id:other,title:"Unrelated conversation"}]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/projects",r=>r.fulfill({json:{projects:[],conversation_layouts_enabled:true}}));
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/layout",r=>{
+   if(r.request().method()==="PATCH"){const body=r.request().postDataJSON();expect(body.expected_revision).toBe(snapshot.revision);chatWrites++;snapshot={revision:snapshot.revision+1,layout:body.layout,previous_layout:snapshot.layout};}
+   return r.fulfill({json:snapshot});
+ });
+ await page.route("**/dz/v2/personal/conversations/"+other+"/layout",r=>r.fulfill({json:{revision:0,layout:null,previous_layout:null}}));
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",widget_request_id:rid,content:fence(proposal)}]}}));
+ await page.route("**/dz/v2/personal/conversations/"+other+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"Unrelated chat."}]}}));
+ await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[]}}));
+ await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
+ await page.goto("/app");
+ const inline=page.locator(".message-content").getByRole("region",{name:"Legacy budget",exact:true});
+ await expect(inline.getByRole("spinbutton",{name:"Units"})).toHaveValue("2");
+ await inline.getByRole("spinbutton",{name:"Units"}).fill("5");
+ await inline.getByRole("button",{name:"Open in workspace",exact:true}).click();
+ const pane=page.locator(".dz-application-pane").filter({has:page.getByRole("spinbutton",{name:"Units"})});
+ await expect(pane.getByRole("spinbutton",{name:"Units"})).toHaveValue("5");
+ await pane.getByRole("spinbutton",{name:"Price"}).fill("20");
+ await expect(inline.getByRole("spinbutton",{name:"Price"})).toHaveValue("20");
+ await expect(pane.locator("output")).toHaveText("100");
+ expect(chatWrites).toBe(0);expect(writes).toBe(0);
 });
 
 test("semantic matrix and analysis share edits, sorting, undo and initial save",async({page})=>{

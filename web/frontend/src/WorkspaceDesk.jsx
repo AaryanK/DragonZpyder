@@ -2,7 +2,7 @@ import React from "react";
 import {marked} from "marked";
 import {requestJson,workspaceState} from "./runtime.jsx";
 import {subscribeTranscript,getTranscriptSnapshot,getInitialTranscriptSnapshot,validMcpAppResults} from "./transcript-store.js";
-import {extractGenerativeUI,GenerativeUI,ApplicationPane,bindApplicationLayout} from "./GenerativeUI.jsx";
+import {extractGenerativeUI,GenerativeUI,ApplicationPane,bindApplicationLayout,resolveWorkspaceApplication} from "./GenerativeUI.jsx";
 import {McpWorkspaceApps} from "./McpAppHost.jsx";
 import {NativeFileLibrary} from "./NativeFileLibrary.jsx";
 import {WorkspaceResultCards,validWorkspaceCards} from "./WorkspaceResultCards.jsx";
@@ -288,7 +288,7 @@ export function WorkspaceDesk({desk,enabled,children,activity,renderFiles}){
    // Restored authenticated history is selectable explicitly, never auto-opened.
    const rows=data.rows.filter(r=>r.role==="assistant"&&uuid(r.widgetRequestId)&&!r.pending&&!r.error&&!r.plain&&!r.recoveredResponse);
    const counts=new Map();for(const r of rows)counts.set(r.widgetRequestId,(counts.get(r.widgetRequestId)||0)+1);
-   return rows.slice().reverse().filter(r=>counts.get(r.widgetRequestId)===1).flatMap(r=>extractGenerativeUI(r.content).parts.filter(p=>p.kind==="widget"&&["workspace_application","workspace_application_auto"].includes(p.data.type)).flatMap(p=>{
+   return rows.slice().reverse().filter(r=>counts.get(r.widgetRequestId)===1).flatMap(r=>extractGenerativeUI(r.content).parts.filter(p=>p.kind==="widget").flatMap(p=>{
       const value=bindApplicationLayout(p.data,p.index,r.widgetRequestId);
       return value?[{key:r.widgetRequestId+":"+p.index,title:p.data.title,layout:value}]:[];
    })).slice(0,24);
@@ -296,7 +296,8 @@ export function WorkspaceDesk({desk,enabled,children,activity,renderFiles}){
  const selectedApp=binding?binding.request_id+":"+binding.widget_index:"";
  const matches=binding&&visible&&data.visible&&!data.mesh&&!data.archived?data.rows.filter(r=>r.role==="assistant"&&r.widgetRequestId===binding.request_id&&!r.pending&&!r.error&&!r.plain):[];
  const appRow=matches.length===1?matches[0]:null;
- const appSpec=appRow?extractGenerativeUI(appRow.content).parts.find(p=>p.kind==="widget"&&p.index===binding.widget_index&&["workspace_application","workspace_application_auto"].includes(p.data.type))?.data:null;
+ const appPart=appRow?extractGenerativeUI(appRow.content).parts.find(p=>p.kind==="widget"&&p.index===binding.widget_index):null;
+ const appSpec=appPart?resolveWorkspaceApplication(appPart.data):null;
  const componentIds=layout.panels.map(p=>p.id).filter(id=>id.startsWith("c_"));
  const app=appSpec&&componentIds.length===appSpec.components.length&&componentIds.every(id=>appSpec.components.some(c=>c.id===id))?appSpec:null;
  const panelName=id=>names[id]||app?.components.find(c=>c.id===id)?.title||"Unavailable component";

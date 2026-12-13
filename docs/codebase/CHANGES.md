@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-12-13 — Assimilate standalone GenUI into adaptive workspace
+
+- `web/frontend/src/GenerativeUI.jsx`: Resolve validated standalone GenUI as native response-bound application projections, retaining renderer, original state path and evidence; allow explicit workspace opening and existing-app rearrangement.
+- `web/frontend/src/WorkspaceDesk.jsx`: Use the same application resolution for historical selection and workspace rendering, including standalone widgets.
+- `web/frontend/src/WidgetState.jsx`: Share eligible non-text legacy widget values between concurrently mounted views of the exact response; preserve explicit remember semantics across navigation and no automatic server save.
+- `api/agent_platform/surfaces/web.py`: Describe assimilated standalone widget capabilities without broadening tool authority.
+- `web/frontend/tests/native-routing.spec.js`: Add legacy calculator promotion and shared-edit acceptance; isolate the historical switching fixture from the extra rearrangement operation that caused a flaky combined browser test.
+
 ## 2026-12-13 — Existing application rearrangement and accessible device controls
 
 - `web/frontend/src/GenerativeUI.jsx`: Resolve a rearrangement proposal to the exact existing application response, preserving shared objects and rejecting mismatched component sets.

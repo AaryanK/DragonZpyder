@@ -722,3 +722,7 @@ The incremental implementation retains the canonical tool registry, conversation
 - AUI17: the candidate `fd5b29216083416f364ca32be26aee72a79146cb` passed all four CI workflows after fixing manual selection of restored applications; 13 isolated JS cases passed in the source-evaluation fixture. Later commits add existing-app rearrangement, accessibility and mesh fallback coverage and require their own exact-head verification. No merge, deployment or authenticated live acceptance is claimed.
 
 Release gates: actual graphics/gesture and CAD-kernel qualification, real provider read/action interoperability, live scheduled/event workflow execution, development/scientific/education/accessibility scenario acceptance, performance and security review, plus exact-head CI. Do not mark the full AUI roadmap complete on the basis of mocked fixtures.
+
+
+### Unified AUI presentation model
+Existing GenUI is the component renderer, not a parallel product. Validated standalone blocks can be projected into an ordinary response-bound workspace using their original widget index and schema. Local non-text interactive state is shared between mounted transcript and workspace views; explicit remember behavior remains independent of server-backed typed datasets. Reply and account/action review widgets keep their dedicated semantics. This is not a separate execution runtime or an unrestricted extension loader. Full independent multi-object composition, extension and live qualification remain release gates.

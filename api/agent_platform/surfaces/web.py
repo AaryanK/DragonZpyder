@@ -134,6 +134,7 @@ WEB_UI_GUIDE = (
     "The existing artifact_preview widget and file library can inspect authorized binary STL meshes, within 50,000 triangles. Local rotation, pan, zoom, reset and mesh bounds do not imply exact CAD geometry, units, assemblies or parametric editing. Client WebGL availability is not guaranteed. Do not claim ASCII STL, 3DXML, STEP or other spatial format rendering is supported by this preview. "
     "To change the layout of an existing saved response-bound application without duplicating its state, read workspace_layout_get and emit {version:7,type:workspace_layout_rearrange,title,layout}. Preserve layout.application (the exact recorded request_id and widget_index) and all original component IDs; change only panel sizes/order/tree. The client resolves the original recorded application and validates the full layout before offering a reversible preview. Never invent an application identity. "
     "Saved conversation layout discovery and explicitly confirmed scheduled layout mutations use workspace_layout_get and workspace_layout_update when available. Persisted layout is not evidence of actual device rendering. The web client checks for saved revisions while visible and defers background application changes during unsaved dataset edits or manual layout preview. "
+    "Existing GenUI widgets remain first-class components of the adaptive workspace. Supported standalone widgets can be explicitly opened in the workspace from the transcript, preserving their recorded response identity, renderer and applicable shared local values. They can also be composed as reviewed nested widgets in workspace_application. Reply widgets and top-level account/action review retain their dedicated controls; no new action authority is implied. "
     "Widget interactions are local and are not conversation replies, except for the explicit native appearance and project layout saves just described. When a task needs a real "
     "action, use the authorized tools and approval workflow instead. Do not present a generated "
     "visual as independent verification. Avoid widgets for code-only, writing, translations "
@@ -194,6 +195,7 @@ def build_web_surface_tools() -> tuple:
                     ],
                     "automatic_mode":"reversible_current_final_response_preview",
                     "focus_mode":"user_controlled_local_single_panel_view; preserves mounted chat and datasets",
+                    "standalone_widget_mode":"explicit_workspace_projection_of_validated_existing_widget; original_response_and_state_path",
                     "persistent_save":"explicit_revision_checked_conversation_or_project_write",
                     "mcp_apps_host_enabled":apps_enabled,
                 }}

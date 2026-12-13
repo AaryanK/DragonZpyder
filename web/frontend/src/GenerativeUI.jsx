@@ -57,9 +57,20 @@ function validApplication(x){
   return !!d&&(d.kind==="tasks"?["board","progress"]:d.kind==="text"?["editor","records"]:d.kind==="toggle"?["checklist","progress"]:["grid","line","bar","total"]).includes(c.view);
  });
 }
+// Adapt an already validated standalone GenUI block into the same native
+// workspace. This is a client projection, not a second serialized schema.
+// The widget keeps the original response index and nested state paths.
+const dockableTypes=new Set(["metrics","bar","checklist","table","line","donut","timeline","cards","accordion","form","calculator","layout","tabs","data_grid","multi_line","text","scatter","progress","artifact_preview","app_result","workspace_sheet","workspace_object","live_records","execution_records"]);
+export function resolveWorkspaceApplication(data){
+ if(!validGenerativeUI(data))return null;
+ if(applicationTypes.includes(data.type))return data;
+ if(!dockableTypes.has(data.type)||!validGenerativeUI(data,true,0))return null;
+ return {version:7,type:"workspace_application",title:data.title,layout:{panels:[{id:"chat",size:2},{id:"c_widget",size:3}]},datasets:[],components:[{id:"c_widget",title:data.title,widget:data}],originalWidget:true};
+}
 export function bindApplicationLayout(data,index,requestId){
- if(!applicationTypes.includes(data?.type)||!validGenerativeUI(data)||!Number.isInteger(index)||index<0||index>63||typeof requestId!=="string"||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(requestId))return null;
- const layout={...data.layout,application:{request_id:requestId,widget_index:index}};
+ const app=resolveWorkspaceApplication(data);
+ if(!app||!Number.isInteger(index)||index<0||index>63||typeof requestId!=="string"||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(requestId))return null;
+ const layout={...app.layout,application:{request_id:requestId,widget_index:index}};
  return validDeskLayout(layout)?layout:null;
 }
 export function validGenerativeUI(x,nested=false,depth=nested?1:0){
@@ -522,7 +533,7 @@ function DerivedDatasetView({application,component,origin,index}){
 export function ApplicationPane({application,component,origin,index,evidence}){
  const dataset=application.datasets.find(d=>d.id===component.dataset);
  const ci=application.components.indexOf(component),di=application.datasets.indexOf(dataset);
- return <section className="dz-application-pane" aria-label={component.title}><h3>{component.title}</h3>{component.widget?<GenerativeUI data={component.widget} nested origin={origin} path={index+"."+ci} evidence={evidence}/>:component.view==="matrix"?<MatrixView application={application} component={component} origin={origin} index={index}/>:component.view==="analysis"?<AnalysisView application={application} component={component} origin={origin} index={index}/>:component.view==="compare"?<DerivedDatasetView application={application} component={component} origin={origin} index={index}/>:<BoundDatasetView dataset={dataset} view={component.view} origin={origin} path={index+"."+di} binding={component} evidence={evidence}/>}</section>;
+ return <section className="dz-application-pane" aria-label={component.title}><h3>{component.title}</h3>{component.widget?<GenerativeUI data={component.widget} nested origin={origin} path={application.originalWidget?String(index):index+"."+ci} evidence={evidence}/>:component.view==="matrix"?<MatrixView application={application} component={component} origin={origin} index={index}/>:component.view==="analysis"?<AnalysisView application={application} component={component} origin={origin} index={index}/>:component.view==="compare"?<DerivedDatasetView application={application} component={component} origin={origin} index={index}/>:<BoundDatasetView dataset={dataset} view={component.view} origin={origin} path={index+"."+di} binding={component} evidence={evidence}/>}</section>;
 }
 function LayoutThumbnail({node,titleFor=id=>DESK_COMPONENTS[id]?.title||id}){
  if(node.type==="panel")return <div className="dz-layout-thumb-leaf">{titleFor(node.id)}</div>;
@@ -535,7 +546,8 @@ function resolveExistingLayout(layout){
  if(!binding||!transcript.visible||transcript.mesh||transcript.archived)return null;
  const matches=transcript.rows.filter(r=>r.role==="assistant"&&r.widgetRequestId===binding.request_id&&!r.pending&&!r.error&&!r.plain&&!r.recoveredResponse);
  if(matches.length!==1)return null;
- const app=extractGenerativeUI(matches[0].content).parts.find(p=>p.kind==="widget"&&p.index===binding.widget_index&&applicationTypes.includes(p.data.type))?.data;
+ const part=extractGenerativeUI(matches[0].content).parts.find(p=>p.kind==="widget"&&p.index===binding.widget_index);
+ const app=part&&resolveWorkspaceApplication(part.data);
  if(!app)return null;
  const {application,...presentation}=layout;
  return validApplicationLayout(presentation,app.components.map(c=>c.id))?app:null;
@@ -551,9 +563,12 @@ function WorkspaceLayoutWidget({data,origin,onPreview,path}){
 }
 const renderers={workspace_application:(d,onStage,origin,onNavigate,path,evidence)=><WorkspaceLayoutWidget data={d} origin={origin} path={path} onPreview={evidence?.onLayoutPreview}/>,workspace_application_auto:(d,onStage,origin,onNavigate,path,evidence)=><WorkspaceLayoutWidget data={d} origin={origin} path={path} onPreview={evidence?.onLayoutPreview}/>,app_result:(d,onStage,origin,onNavigate,path,evidence)=><AppResultWidget data={d} origin={origin} evidence={evidence}/>,workspace_object:(d,onStage,origin)=><SavedObjectView data={d} origin={origin}/>,workspace_sheet:(d,onStage,origin,onNavigate,path)=><WorkspaceSheet data={d} origin={origin} path={path}/>,workspace_layout_rearrange:(d,onStage,origin,onNavigate,path,evidence)=><WorkspaceLayoutWidget data={d} origin={origin} onPreview={evidence?.onLayoutPreview}/>,workspace_layout_auto:(d,onStage,origin,onNavigate,path,evidence)=><WorkspaceLayoutWidget data={d} origin={origin} onPreview={evidence?.onLayoutPreview}/>,workspace_layout:(d,onStage,origin,onNavigate,path,evidence)=><WorkspaceLayoutWidget data={d} origin={origin} onPreview={evidence?.onLayoutPreview}/>,appearance_editor:(d,onStage,origin,onNavigate,path,evidence)=><AppearanceEditorWidget origin={origin} account={evidence?.appearance} onNavigate={onNavigate}/>,tabs:(d,onStage,origin,onNavigate,path,evidence)=><WidgetTabs data={d} onStage={onStage} origin={origin} onNavigate={onNavigate} path={path} evidence={evidence}/>,data_grid:d=><DataGrid data={d}/>,multi_line:d=><MultiLine data={d}/>,artifact_preview:(d,onStage,origin,onNavigate,path,evidence)=><ArtifactPreviewWidget data={d} artifacts={evidence?.artifacts} origin={origin}/>,text:d=><p>{d.body}</p>,scatter:d=><Scatter data={d}/>,progress:d=><DataProgress data={d}/>,metrics:d=><Metrics items={d.items}/>,bar:d=><Bars items={d.items}/>,checklist:(d,onStage,origin,onNavigate,path)=><Checklist data={d} origin={origin} path={path}/>,table:d=><DataTable columns={d.columns} rows={d.rows}/>,line:d=><Line items={d.items}/>,donut:d=><Donut items={d.items}/>,timeline:d=><Timeline items={d.items}/>,cards:d=><Cards items={d.items}/>,accordion:d=><Accordion items={d.items}/>,form:(d,onStage,origin,onNavigate,path)=><LocalForm data={d} origin={origin} path={path}/>,reply_form:(d,onStage,origin,onNavigate,path)=><LocalForm data={d} onStage={onStage} origin={origin} path={path}/>,reply_choices:(d,onStage,origin,onNavigate,path)=><ReplyChoices data={d} onStage={onStage} origin={origin} path={path}/>,reply_checklist:(d,onStage,origin,onNavigate,path)=><ReplyChecklist data={d} onStage={onStage} origin={origin} path={path}/>,calculator:(d,onStage,origin,onNavigate,path)=><Calculator data={d} origin={origin} path={path}/>,live_records:(d,onStage,origin,onNavigate)=><LiveRecords source={d.source} origin={origin} onNavigate={onNavigate}/>,action_review:(d,onStage,origin)=><McpActionReview inline origin={origin}/>,execution_records:(d,onStage,origin,onNavigate,path,evidence)=><ExecutionRecords store={evidence?.store} receipt={evidence?.receipt}/>,layout:(d,onStage,origin,onNavigate,path,evidence)=><div className={"v4-generated-layout v4-generated-cols-"+d.columns}>{d.children.map((child,i)=><GenerativeUI key={i} data={child} nested onStage={onStage} origin={origin} onNavigate={onNavigate} path={path+"."+i} evidence={evidence}/>)}</div>};
 export function GenerativeUI({data,nested=false,onStage,origin,onNavigate,path="0",evidence}){
+  const state=useWorkspaceState();
   if(!validGenerativeUI(data,nested))return null;
+  const promote=!nested&&dockableTypes.has(data.type)&&typeof evidence?.onLayoutPreview==="function"&&origin&&state.firstParty&&state.session===origin.session&&state.conversationId===origin.conversationId&&state.selectionVersion===origin.selectionVersion&&!state.archiveSelected?bindApplicationLayout(data,Number(path),origin.requestId):null;
   return <section className={"v4-generated-ui"+(nested?" v4-generated-nested":"")} aria-label={data.title}>
     <h3>{data.title}</h3>{!nested&&<p className="v4-generated-caption">{["workspace_layout","workspace_layout_auto","workspace_layout_rearrange",...applicationTypes].includes(data.type)?"Workspace layout proposal · reversible preview":data.type==="appearance_editor"?"Native account editor · explicit save required":data.type==="workspace_object"?"Existing saved application object · shared values":data.type==="live_records"?"Source-backed panel · user-initiated read":data.type==="action_review"?"Backend-owned approval records · explicit review required":data.type==="execution_records"?"Backend-reported current-response receipt":"Assistant-generated presentation · generated values are not independently verified."}</p>}
     {renderers[data.type](data,onStage,origin,onNavigate,path,evidence)}
+    {promote&&<button type="button" className="dz-widget-open-workspace" onClick={()=>{const s=workspaceState;if(s.firstParty&&s.session===origin.session&&s.conversationId===origin.conversationId&&s.selectionVersion===origin.selectionVersion&&!s.archiveSelected)evidence.onLayoutPreview(promote);}}>Open in workspace</button>}
   </section>;
 }
