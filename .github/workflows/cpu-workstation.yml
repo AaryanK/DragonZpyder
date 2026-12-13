@@ -62,7 +62,13 @@ jobs:
           docker run --rm --network none --entrypoint /opt/dz-manimgl/bin/python dz-workstation-ci -m pip check
           docker image inspect dz-workstation-ci --format '{{.Size}}'
       - name: Existing isolation and real namespace software qualification
+        # Docker's outer default seccomp/AppArmor policy can deny nested user
+        # namespaces before bwrap starts. This disposable, credential-free CI
+        # container has no network, host volumes, Docker socket or privileged flag.
+        # The guest still uses the unchanged bwrap/seccomp isolation.
         run: |
-          docker run --rm --network none -e DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 dz-workstation-ci
-          docker run --rm --network none -e DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 --entrypoint node dz-workstation-ci workstation_qualification.mjs
-          docker run --rm --network none -e DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 --entrypoint node dz-workstation-ci workstation_extended_qualification.mjs
+          flags=(--rm --network none --security-opt seccomp=unconfined --security-opt apparmor=unconfined)
+          docker run "${flags[@]}" --entrypoint /bin/sh dz-workstation-ci -c 'runuser -u operly -- unshare --user --map-root-user true'
+          docker run "${flags[@]}" -e DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 dz-workstation-ci
+          docker run "${flags[@]}" -e DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 --entrypoint node dz-workstation-ci workstation_qualification.mjs
+          docker run "${flags[@]}" -e DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 --entrypoint node dz-workstation-ci workstation_extended_qualification.mjs
