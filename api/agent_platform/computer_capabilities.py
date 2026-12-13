@@ -79,6 +79,16 @@ Computer capability manifest (declared sandbox template; not live verification):
   videos, captions, audio/video compositions and validate actual streams.
 - Development: Git, build tools, ripgrep (rg), jq, file, zip/unzip.
   Chromium/Playwright are declared dependencies, not a grant of live browsing.
+- Expanded CPU namespace image (availability depends on deployed image; verify first):
+  sympy, scikit-learn (sklearn), scikit-image (skimage), opencv-python-headless
+  (cv2), seaborn, plotly, networkx, trimesh, moviepy, pydub, xlsxwriter.
+  Manim Community (manim), Cairo renderer, LaTeX, dvisvgm, ImageMagick and Pandoc.
+  Use computer_python to probe imports and importlib.metadata for installed
+  versions; use command -v for native binaries. Prefer the requested engine;
+  never silently substitute Manim Community for ManimGL (manimlib).
+  For substantial renders, validate video dimensions, duration, decoding and
+  actual visible frames before claiming completion. Headless CPU only; no
+  GPU or graphical desktop entitlement. Online package installs remain unavailable.
 - Check required imports/commands as needed; report missing dependencies honestly.
   Do not claim engines not listed are installed, or bypass offline restrictions.
 - The same task-scoped workspace is shared by computer tools within this run.
