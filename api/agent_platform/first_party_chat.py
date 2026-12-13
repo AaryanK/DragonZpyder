@@ -1196,7 +1196,8 @@ def _ledger_response(row, fingerprint: str | None = None):
               "cancel_requested": bool(row.get("cancel_requested", False))}
     if row["status"] == "completed":
         value = row["response"]
-        result["response"] = json.loads(value) if isinstance(value, str) else value
+        decoded = json.loads(value) if isinstance(value, str) else value
+        result["response"] = {k:v for k,v in decoded.items() if k!="connection_resume"} if isinstance(decoded,dict) else decoded
     return result
 
 
@@ -1594,6 +1595,19 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
             raise HTTPException(409,"Connection continuation unavailable")
         saved=json.loads(row["response"]) if isinstance(row["response"],str) else row["response"]
         payload,resume_root=_resume_payload(payload,saved or {})
+        requirement=saved["mcp_connection_request"]
+        manager=getattr(request.app.state,"mcp_connections",None)
+        if manager is None:
+            raise HTTPException(503,"Connection service unavailable")
+        try:
+            accounts=await manager.list_connections(user)
+        except Exception:
+            raise HTTPException(503,"Connection status unavailable") from None
+        matches=[a for a in accounts if a.get("provider_id")==requirement.get("provider_id")
+            and a.get("status")=="active" and a.get("automatic_chat") is True
+            and (requirement.get("mode")!="enable" or a.get("connection_id")==requirement.get("connection_id"))]
+        if len(matches)!=1:
+            raise HTTPException(409,"Required account access is not confirmed")
     if payload.attachment_ids:
         if len(set(payload.attachment_ids)) != len(payload.attachment_ids):
             raise HTTPException(422, "Duplicate attachment IDs")
@@ -1627,6 +1641,16 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
     async with _conversation_db() as db:
         if payload.conversation_id is not None:
             await _require_conversation(db, user=user, conversation_id=conversation_id)
+        if payload.resume_request_id is not None:
+            # A later independent turn supersedes the old connection prompt.
+            # The stable child request ID remains recoverable through the ledger.
+            newer=await db.fetchval("""SELECT EXISTS(SELECT 1 FROM dz_first_party_chat_requests child
+                JOIN dz_first_party_chat_requests parent ON parent.owner_id=child.owner_id
+                WHERE parent.owner_id=$1 AND parent.request_id=$2 AND child.conversation_id=$3
+                AND child.request_id<>$4 AND child.created_at>parent.created_at)""",
+                user,payload.resume_request_id,conversation_id,request_id)
+            if newer:
+                raise HTTPException(409,"This task has advanced; review the current conversation")
         inserted = await db.fetchval(
             """INSERT INTO dz_first_party_chat_requests
                (owner_id, request_id, fingerprint, conversation_id, status)
@@ -1704,7 +1728,7 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
                        WHERE owner_id=$1 AND request_id=$2 AND status='accepted'""",
                     user, request_id, json.dumps(result))
         journal_outcome = "scope_returned"
-        return result
+        return {k:v for k,v in result.items() if k!="connection_resume"}
     except BaseException as exc:
         journal_outcome = "scope_cancelled" if isinstance(exc,asyncio.CancelledError) else "scope_raised"
         if isinstance(progress, ExecutionProgress) and progress.active:
