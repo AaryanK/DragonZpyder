@@ -562,8 +562,12 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         if os.getenv("DRAGONZPYDER_NATIVE_DURABLE_WORKFLOWS_ENABLED")!="1":
             raise ValueError("Durable workflow tools disabled")
         from .workflow_chains import discovery_tool, REFERENCE_HELP
-        workflow_tools.append(discovery_tool([*search_tools,*native_computer_tools,*artifact_tools],
-            agent_tools=[*search_tools,*native_computer_tools,*artifact_tools,*delegated_tools]))
+        # One candidate inventory, including families whose durable binding is
+        # not yet implemented. Discovery alone does not grant future authority.
+        workflow_candidates=[*search_tools,*native_computer_tools,*artifact_tools,*delegated_tools,
+                             *native_media_tools,*(memory_tools or []),*(product_tools or []),
+                             *surface_binding.tools,*(synthetic_tools or [])]
+        workflow_tools.append(discovery_tool(workflow_candidates,agent_tools=workflow_candidates))
         if any(getattr(t,"name","")=="prepare_event_workflow" for t in workflow_tools):
             prompt += ("\nFor an explicit user request to automate an application event, call discover_events, then prepare_event_workflow using the actual schema and typed filters. "
                        "For PDF uploads, filter content_type == application/pdf and pdf_header == true. "

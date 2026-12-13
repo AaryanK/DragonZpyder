@@ -15,6 +15,8 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .capability_hub import WorkflowContract, resolve_workflow_bindings
+
 # Output contracts and permitted data bindings are reviewed explicitly.
 CONTRACTS = {
     "workflow_clock": ("Actual UTC timestamp: utc", "pure", ()),
@@ -165,18 +167,24 @@ def validate_step_reference(ref, previous_steps, *, require_boolean=False):
         raise ChainRejected("chain_condition_not_boolean")
 
 
-def validate_chain(chain: ToolChain, *, dependencies, allow_computer, available=None):
+def validate_chain(chain: ToolChain, *, dependencies, allow_computer, available=None, contracts=None):
+    if contracts is None:
+        contracts = {
+            name: WorkflowContract(output, risk, tuple(dynamic),
+                                   requires_computer=name.startswith("computer_"))
+            for name, (output, risk, dynamic) in CONTRACTS.items()
+        }
     seen={"origin",*("phase:"+name for name in dependencies)}
     previous_steps={}
     for step in chain.steps:
-        if step.id in seen or step.tool not in CONTRACTS or (available is not None and step.tool not in available):
+        if step.id in seen or step.tool not in contracts or (available is not None and step.tool not in available):
             raise ChainRejected("chain_tool_or_id_unavailable")
-        _,risk,dynamic=CONTRACTS[step.tool]
-        if step.tool.startswith("computer_") and not allow_computer:
+        contract=contracts[step.tool]
+        if contract.requires_computer and not allow_computer:
             raise ChainRejected("chain_computer_not_authorized")
-        if set(step.arguments)&set(step.bindings) or not set(step.bindings)<=set(dynamic):
+        if set(step.arguments)&set(step.bindings) or not set(step.bindings)<=set(contract.bindable_arguments):
             raise ChainRejected("chain_argument_binding_denied")
-        if step.on_error=="continue" and risk not in {"pure","read"}:
+        if step.on_error=="continue" and not contract.can_continue_on_error:
             raise ChainRejected("chain_unsafe_failure_continuation")
         for ref in [*step.bindings.values(),*([step.when] if step.when else [])]:
             if ref.source not in seen:
@@ -242,26 +250,36 @@ def pure_tools():
         return {"value":True}
     return [workflow_clock,workflow_value,workflow_compare,workflow_sum,workflow_assert]
 
+def workflow_bindings(tools):
+    return resolve_workflow_bindings({"workflow_primitives": pure_tools(), "bound": tools},
+                                     legacy_contracts=CONTRACTS)
+
+
 def reviewed_registry(tools):
-    return {t.name:t for t in [*pure_tools(),*tools] if t.name in CONTRACTS}
+    # Compatibility projection for callers inspecting the existing registry.
+    return {name: binding.tool for name, binding in workflow_bindings(tools).items()}
+
 
 def discovery_tool(tools, *, agent_tools=()):
     from langchain_core.tools import tool
-    registry=reviewed_registry(tools)
+    registry=workflow_bindings(tools)
     @tool
     def discover_workflow_tools(query:str="")->dict:
         """Discover reviewed deterministic workflow tools, actual input schemas, output contracts and error policies. Does not grant permission."""
         q=query.casefold().strip()
         matches=[]
-        for name,t in registry.items():
-            output,risk,bindings=CONTRACTS[name]
+        for name,binding in registry.items():
+            t=binding.tool
+            contract=binding.contract
+            output=contract.output_contract
             if q and not any(word in (name+" "+t.description+" "+output).casefold() for word in q.split()):
                 continue
             matches.append({"name":name,"description":t.description,"input_schema":t.args_schema.model_json_schema(),
                             "output_contract":output,"output_schema":step_output_schema(name),
                             "reference_examples":reference_examples(name),
-                            "effect":risk,"bindable_arguments":list(bindings),
-                            "on_error":["stop","continue"] if risk in {"pure","read"} else ["stop"]})
+                            "effect":contract.effect,"bindable_arguments":list(contract.bindable_arguments),
+                            "requires_computer":contract.requires_computer,
+                            "on_error":["stop","continue"] if contract.can_continue_on_error else ["stop"]})
         # A foreground binding is only a candidate for a future authorized agent phase;
         # it is not a reviewed deterministic step or a durable connector grant.
         agent_candidates=[{"name":t.name,"description":t.description,
@@ -279,8 +297,10 @@ async def execute_chain(chain:ToolChain,*,tools,dependencies,origin,authorize,al
     from langchain_core.tools import ToolException
     from pydantic import ValidationError
     from .tool_outcomes import tool_outcome
-    registry=reviewed_registry(tools)
-    validate_chain(chain,dependencies=dependencies,allow_computer=allow_computer,available=registry)
+    registry=workflow_bindings(tools)
+    contracts={name: binding.contract for name,binding in registry.items()}
+    validate_chain(chain,dependencies=dependencies,allow_computer=allow_computer,
+                   available=registry,contracts=contracts)
     outputs={"origin":origin,**{"phase:"+name:value for name,value in dependencies.items()}}
     messages=[]
     successful=[]
@@ -299,13 +319,15 @@ async def execute_chain(chain:ToolChain,*,tools,dependencies,origin,authorize,al
             packed(args)
         except ChainFailure as exc:
             raise ChainFailure(str(exc),step_id=step.id,tool_name=step.tool) from exc
-        actual=registry[step.tool].model_copy(update={"handle_tool_error":False,"handle_validation_error":False})
+        binding=registry[step.tool]
+        contract=binding.contract
+        actual=binding.tool.model_copy(update={"handle_tool_error":False,"handle_validation_error":False})
         # Validate before dispatch. Do not interpret a validation exception raised
         # inside a dispatched tool as proof that it had no side effect.
         try:
             actual.get_input_schema().model_validate(args)
         except ValidationError as exc:
-            if step.on_error=="continue" and CONTRACTS[step.tool][1] in {"pure","read"}:
+            if step.on_error=="continue" and contract.can_continue_on_error:
                 failed+=1
                 outputs[step.id]={"ok":False,"error":"tool_failed"}
                 continue
@@ -331,14 +353,14 @@ async def execute_chain(chain:ToolChain,*,tools,dependencies,origin,authorize,al
                       or isinstance(status,str) and status in {"error","failed","denied","blocked","timeout","unknown","uncertain","requires_isolated_computer","requires_format_identification","specialized_processing_required"}
                       or result.get("timed_out") is True or ("exit_code" in result and result["exit_code"]!=0))
             if rejected:
-                if CONTRACTS[step.tool][1] not in {"pure","read"}:
+                if not contract.can_continue_on_error:
                     raise ChainOutcomeUnconfirmed("chain_effect_outcome_unconfirmed",step_id=step.id,tool_name=step.tool)
                 raise ChainFailure("chain_tool_rejected")
             messages.append(receipt)
             successful.append(step.tool)
             outputs[step.id]={"ok":True,"result":result}
         except (ChainFailure,ToolException) as exc:
-            if CONTRACTS[step.tool][1] not in {"pure","read"}:
+            if not contract.can_continue_on_error:
                 raise ChainOutcomeUnconfirmed("chain_effect_outcome_unconfirmed",step_id=step.id,tool_name=step.tool) from exc
             failed+=1
             messages.append(ToolMessage(content="Known tool contract failure",name=step.tool,tool_call_id=call_id,status="error"))

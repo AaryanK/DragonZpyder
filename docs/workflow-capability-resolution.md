@@ -1,0 +1,28 @@
+# Provider-neutral workflow capability resolution
+
+This is the first migration increment. The existing capability hub now resolves
+deterministic contracts from already-authorized tool bindings. Native and
+external providers use the same contract abstraction. No application-specific
+provider is introduced.
+
+A trusted adapter can attach a WorkflowContract using with_workflow_contract.
+It must classify effects, allowed data-reference arguments and resource
+requirements. Remote tool descriptions or metadata dictionaries do not grant
+durable execution authority. Legacy reviewed contracts remain authoritative
+during migration. The deterministic executor uses the live bound contract for
+validation, invocation and failure policy.
+
+This increment does not broaden the persisted workflow admission policy or
+worker bindings. In particular, attaching a contract does not yet make an
+arbitrary tool schedulable through the public API. That requires plan-time
+resolution, stable capability identifiers, immutable approved scope, and
+worker-time reconstruction using the same resolver. It also requires verified
+effect receipts for state changes and a provider-neutral external callback
+contract. The existing scheduler, plan digest and authorization gates are
+unchanged.
+
+Next: unify trusted foreground/worker provider binding, persist references
+rather than tool objects or credentials, and extend admission for declared
+capabilities. Keep application-specific integrations outside the core; external
+applications may contribute tools through the generic API. Existing integration
+removal requires consumer migration and dependency audit.

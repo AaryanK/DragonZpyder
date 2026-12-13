@@ -106,6 +106,81 @@ def collect_authorized_tools(groups):
     return list(bound.values())
 
 
+# Only trusted provider adapters attach these objects. A remote schema or
+# model-supplied metadata dict is not a durable execution contract.
+_WORKFLOW_CONTRACT_KEY = "dz_workflow_contract"
+
+
+@dataclass(frozen=True)
+class WorkflowContract:
+    """Deterministic execution requirements for a bound capability.
+
+    A declaration is not authorization: the provider must bind the actual
+    tool again in the execution context, including its invocation guards.
+    """
+    output_contract: str
+    effect: str
+    bindable_arguments: tuple[str, ...] = ()
+    requires_computer: bool = False
+
+    def __post_init__(self):
+        if self.effect not in {"pure", "read", "publish", "computer", "write", "unknown"}:
+            raise CapabilityHubError("Invalid workflow effect")
+        if not isinstance(self.output_contract, str) or not self.output_contract:
+            raise CapabilityHubError("Missing workflow output contract")
+        if (not isinstance(self.bindable_arguments, tuple)
+                or any(not isinstance(arg, str) or not arg for arg in self.bindable_arguments)
+                or len(set(self.bindable_arguments)) != len(self.bindable_arguments)):
+            raise CapabilityHubError("Invalid workflow argument contract")
+        if type(self.requires_computer) is not bool:
+            raise CapabilityHubError("Invalid workflow resource requirement")
+
+    @property
+    def can_continue_on_error(self):
+        return self.effect in {"pure", "read"}
+
+
+@dataclass(frozen=True)
+class WorkflowBinding:
+    tool: Any
+    contract: WorkflowContract
+
+
+def with_workflow_contract(tool, contract: WorkflowContract):
+    """Attach a trusted contract without altering a tool's invocation guard."""
+    if not isinstance(contract, WorkflowContract):
+        raise CapabilityHubError("Invalid workflow contract")
+    return tool.model_copy(update={
+        "metadata": {**(getattr(tool, "metadata", None) or {}),
+                     _WORKFLOW_CONTRACT_KEY: contract},
+    })
+
+
+def resolve_workflow_bindings(groups, *, legacy_contracts):
+    """Project already-authorized bindings into deterministic capabilities.
+
+    The legacy contracts preserve existing workflows during migration. New
+    provider tools can declare their own contracts without editing the chain
+    executor. Unclassified tools remain candidates, not executable steps.
+    """
+    bindings = {}
+    for tool in collect_authorized_tools(groups):
+        name = _capability_name(tool)
+        contract = (getattr(tool, "metadata", None) or {}).get(_WORKFLOW_CONTRACT_KEY)
+        legacy = legacy_contracts.get(name)
+        if legacy is not None:
+            output, effect, arguments = legacy
+            # Existing reviewed semantics may not be weakened by metadata.
+            contract = WorkflowContract(output, effect, tuple(arguments),
+                                        requires_computer=name.startswith("computer_"))
+        elif not isinstance(contract, WorkflowContract):
+            continue
+        if not callable(getattr(tool, "ainvoke", None)):
+            raise CapabilityHubError("Workflow capability must support asynchronous invocation")
+        bindings[name] = WorkflowBinding(tool, contract)
+    return bindings
+
+
 def capability_family_catalog(groups):
     """Project trusted, already-bound tools into their model-facing families.
 
