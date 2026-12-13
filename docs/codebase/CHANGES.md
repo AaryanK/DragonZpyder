@@ -2,7 +2,7 @@
 
 ## 2026-12-13 — UI integration reconciliation with durable capability registry
 
-- Reconcile develop's external workflow delegation, live MCP discovery and safe wire diagnostics with result-bound Apps, native workspace layouts, and editor changes. Retain existing finite-only appearance changes, literal patch validation, exact plan confirmation and live Personal session checks; use the shared durable registry for binding. No production qualification inferred from reconciliation.
+- Reconcile develop's external workflow delegation, live MCP discovery and safe wire diagnostics with result-bound Apps, native workspace layouts, and editor changes. Retain literal appearance patch validation, exact finite-plan confirmation and live Personal session checks; allow upstream's explicitly approved bounded deterministic recurring/event appearance changes, and use the shared durable registry for binding. No production qualification inferred from reconciliation.
 
 ## 2026-12-13 — UI12 real-session workspace acceptance runner
 

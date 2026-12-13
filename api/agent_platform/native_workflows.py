@@ -339,8 +339,6 @@ def trigger_scope(plan, *, dispatched=False):
     an open-ended agent phase renewable write access. Existing native agent
     research schedules remain supported.
     """
-    if any(p.tool_chain and any(s.tool=="appearance_update" for s in p.tool_chain.steps) for p in plan.phases):
-        raise WorkflowPlanRejected("appearance_change_finite_only")
     if plan.allow_media or plan.allow_computer or plan.workspace_snapshot:
         raise WorkflowPlanRejected("trigger_resource_scope_unsupported")
     if not dispatched and (plan.attachment_ids or plan.origin_artifacts):
