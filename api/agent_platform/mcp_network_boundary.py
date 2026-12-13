@@ -352,6 +352,21 @@ async def _stderr_category(stream):
     return launcher_failure(bytes(prefix))
 
 
+def _log_remote_failure(operation, category, stage):
+    # Use only reviewed Workspace identifiers and locally classified values.
+    # Never record arguments, credentials, URLs, or arbitrary provider text.
+    from .google_workspace_mcp import SERVICES
+    from observability import outbound_trace_headers
+    raw = operation.get("grant") or {}
+    provider = raw.get("provider_id")
+    if provider not in {"google" + service for service in SERVICES}:
+        provider = "other"
+    parent = outbound_trace_headers().get("traceparent", "")
+    trace_id = parent.split("-")[1] if len(parent.split("-")) == 4 else "none"
+    log.warning("MCP signed execution host operation failed op=%s category=%s stage=%s provider=%s trace_id=%s",
+                operation["op"], category, stage, provider, trace_id)
+
+
 async def run_operation(operation):
     """No retry/fallback. Secrets enter the child only through its private stdin."""
     if not enabled():
@@ -388,11 +403,14 @@ async def run_operation(operation):
                 raise BoundaryDenied("Remote namespace response exceeds bound")
             return receipt["value"]
         except ProviderOperationFailure as exc:
-            log.warning("MCP signed execution host operation failed op=%s category=%s",operation["op"],exc.category)
+            _log_remote_failure(operation, exc.category, "provider_receipt")
             raise
-        except Exception:
-            log.warning("MCP signed execution host operation failed op=%s category=connection_failure",operation["op"])
-            raise BoundaryDenied("Restricted provider operation failed") from None
+        except Exception as exc:
+            category = child_failure(exc)
+            if category == "child_rejected":
+                category = "connection_failure"
+            _log_remote_failure(operation, category, "signed_host_transport")
+            raise ProviderOperationFailure(category) from None
     async with asyncio.timeout(48):
         async with _slots:
             with tempfile.TemporaryDirectory(prefix="dz-mcp-") as relay_dir:
