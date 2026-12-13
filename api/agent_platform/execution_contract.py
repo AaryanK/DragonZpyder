@@ -219,14 +219,13 @@ def explicit_native_structure(prompt: str, requirements: list[dict]) -> dict:
     kinds = {req.get("format") or req.get("filename", "").rsplit(".", 1)[-1].lower()
              for req in requirements}
     text = prompt[:16000]
-    if re.search(r"\b(?:no|without|exclude|do not include)\s+(?:a\s+|any\s+)?(?:tables?|charts?|slides?)\b",text,re.I):
-        return {}
+    exclude_document_structure=bool(re.search(r"\b(?:no|without|exclude|do not include)\s+(?:a\s+|any\s+)?(?:tables?|charts?|slides?)\b",text,re.I))
     result = {}
     for kind in kinds & {"video","mp4","webm","mov","mkv","avi","m4v"}:
         metrics={"decode_checked":True}
         if (re.search(r"\b(?:narrated|narration|spoken audio|voiceover|voice-over|with audio|with sound)\b",text,re.I)
                 and not re.search(r"\b(?:no|without|exclude)\s+(?:audio|sound|narration)\b",text,re.I)):
-            metrics["audio_stream"]=True
+            metrics.update(audio_stream=True,audio_signal=True)
         span=re.search(r"\b(\d{1,2})\s*(?:-|–|to)\s*(\d{1,2})\s*(minutes?|mins?|seconds?|secs?)\b",text,re.I)
         if span:
             lo,hi=map(int,span.groups()[:2])
@@ -234,6 +233,8 @@ def explicit_native_structure(prompt: str, requirements: list[dict]) -> dict:
             if 0<lo<=hi and hi*unit<=600000:
                 metrics.update(min_duration_ms=lo*unit,max_duration_ms=hi*unit)
         result[kind]=metrics
+    if exclude_document_structure:
+        return result
     for kind in kinds & {"pdf","docx"}:
         if re.search(r"\b(?:include|use|with|containing)\b[^.!?\n]{0,120}\b(?:real |numeric |native |structured )?tables?\b",text,re.I):
             result[kind] = {"table_sections_requested" if kind=="pdf" else "tables":1}
