@@ -27,6 +27,9 @@ export function namespaceArgs(ownerDisk=null){
     "--ro-bind","/etc/passwd","/etc/passwd","--ro-bind","/etc/group","/etc/group",
     "--ro-bind","/etc/ld.so.cache","/etc/ld.so.cache","--ro-bind-try","/etc/fonts","/etc/fonts",
     "--ro-bind-try","/etc/alternatives","/etc/alternatives",
+    // TeX formats and configuration are image-owned and read-only. No generic /etc or /var bind.
+    "--ro-bind-try","/etc/texmf","/etc/texmf",
+    "--ro-bind-try","/var/lib/texmf","/var/lib/texmf",
     "--ro-bind","/opt/operly-py","/opt/operly-py",
     "--ro-bind","/opt/operly-computer-tool.py","/opt/operly-computer-tool.py",
     "--ro-bind","/opt/dz-namespace-guest.py","/opt/dz-namespace-guest.py",
