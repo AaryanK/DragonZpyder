@@ -1047,3 +1047,37 @@ def test_persistent_computer_releases_physical_lease_between_calls():
         assert events[1][1]!=events[4][1]
         assert await run.close()
     asyncio.run(scenario())
+
+
+def test_failed_optional_publication_preserves_independent_native_chart():
+    from agent_platform.runtime import summarize_agent_result, preserve_independent_presentation
+    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+    import json
+    chart={"version":2,"type":"bar","title":"Investment (NPR billion)",
+           "items":[{"label":"2023/24","value":8.5},{"label":"2024/25","value":12}]}
+    active={"version":5,"type":"action_review","title":"Approve action"}
+    def fence(data):
+        return "```dz-ui\n"+json.dumps(data)+"\n```"
+    model_output="Successfully published!\n\n"+fence(chart)+"\n\n"+fence(active)
+    report=summarize_agent_result({"messages":[HumanMessage(content="Make a chart"),
+        ToolMessage(content="Unconfirmed",tool_call_id="test",name="computer_publish_file",status="error"),
+        AIMessage(content=model_output)]})
+    assert report["status"]=="incomplete"
+    assert report["termination_reason"]=="artifact_not_delivered"
+    assert "Investment (NPR billion)" in report["answer"]
+    assert "Successfully published!" not in report["answer"]
+    assert "action_review" not in report["answer"]
+    final=preserve_independent_presentation(report["answer"],"Computer execution unconfirmed")
+    assert "Investment (NPR billion)" in final
+    assert final.count("```dz-ui")==1
+    assert "not evidence of successful execution" in final
+    assert preserve_independent_presentation(fence(active),"Failed")=="Failed"
+    assert preserve_independent_presentation("```dz-ui\n{bad json}\n```","Failed")=="Failed"
+
+def test_web_core_presentation_available_without_discovery():
+    from agent_platform.surfaces.web import WEB_SURFACE
+    prompt=WEB_SURFACE.guidance
+    assert "use supported native UI first" in prompt
+    assert "core schemas need no discovery call" in prompt
+    assert "Do not allocate a computer" in prompt
+    assert "surface_web_describe" in prompt
