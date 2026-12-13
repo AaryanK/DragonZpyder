@@ -52,3 +52,40 @@ test("mobile admin home has no page-wide horizontal overflow",async({page})=>{
   await expect(page.getByRole("heading",{name:"What do you want to do?"})).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBe(true);
 });
+
+
+test("admin assistant queries the authorized endpoint and opens recorded supporting requests",async({page})=>{
+  await mockAdmin(page);
+  const questions=[];
+  await page.route("**/admin/api/assistant",route=>{
+    questions.push(route.request().postDataJSON());
+    return route.fulfill({json:{answer:"A recorded tool failed. Its external effect is not confirmed.",status:"completed",admin_reads:2,sources:[{label:"Request evidence",route:"#evidence/request/"+id}]}});
+  });
+  await page.goto("/admin.html");
+  await page.getByRole("button",{name:/Ask the AI to investigate/}).click();
+  await page.getByRole("button",{name:"What went wrong in recent requests? →"}).click();
+  await expect(page.getByText("A recorded tool failed. Its external effect is not confirmed.",{exact:true})).toBeVisible();
+  expect(questions[0]).toEqual({question:"What went wrong in recent requests?",history:[]});
+  await page.getByRole("button",{name:"Request evidence ↗"}).click();
+  await expect(page.getByRole("heading",{name:"Request at a glance"})).toBeVisible();
+  await expect(page.getByRole("heading",{name:"Recorded tool timeline"})).toBeVisible();
+  await page.getByRole("button",{name:"Ask the AI about this request →"}).click();
+  await expect(page.getByLabel("Your question")).toHaveValue(new RegExp(id));
+  await expect(page.getByText("A recorded tool failed. Its external effect is not confirmed.",{exact:true})).toBeVisible();
+  await page.getByRole("button",{name:"Ask DragonZpyder",exact:true}).click();
+  await expect.poll(()=>questions.length).toBe(2);
+  expect(questions[1].question).toContain(id);
+  expect(questions[1].history).toHaveLength(2);
+});
+
+test("admin assistant does not retry or present success after an unavailable investigation",async({page})=>{
+  await mockAdmin(page);
+  let requests=0;
+  await page.route("**/admin/api/assistant",route=>{requests++;return route.fulfill({status:503,json:{detail:"Unavailable"}})});
+  await page.goto("/admin.html#assistant");
+  await page.getByLabel("Your question").fill("Check recent activity");
+  await page.getByRole("button",{name:"Ask DragonZpyder",exact:true}).click();
+  await expect(page.getByRole("alert")).toContainText("No automatic retry");
+  await expect(page.getByLabel("Your question")).toHaveValue("Check recent activity");
+  expect(requests).toBe(1);
+});
