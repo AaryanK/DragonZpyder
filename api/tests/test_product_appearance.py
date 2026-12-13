@@ -110,8 +110,11 @@ def test_desk_layout_validation_revision_and_owner_scope():
     from uuid import uuid4
     cid=uuid4()
     layout={"panels":[{"id":"chat","size":2},{"id":"work","size":3},{"id":"sources","size":1}]}
+    assert DeskLayoutPatch(conversation_id=cid,expected_revision=0,layout={"panels":[{"id":"chat","size":2},{"id":"files","size":2},{"id":"activity","size":1}]}).layout is not None
     for invalid in [
         {"panels":[{"id":"chat","size":2}]*3},
+        {"panels":[{"id":"work","size":2},{"id":"sources","size":1}]},
+        {"panels":[{"id":"chat","size":2},{"id":"unregistered","size":1}]},
         {"panels":[{"id":"chat","size":9},{"id":"work","size":3},{"id":"sources","size":1}]},
         {**layout,"css":"bad"},
     ]:
