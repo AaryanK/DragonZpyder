@@ -115,12 +115,12 @@ def capture():
     return entries
 
 
-def resource_limits():
+def resource_limits(cpu_seconds=75):
     # Railway caps aggregate service CPU/RAM. One invocation at a time; the
     # additional per-process limits are not misrepresented as task cgroups.
     for kind, value in ((resource.RLIMIT_AS, 1024**3), (resource.RLIMIT_NPROC, 96),
                         (resource.RLIMIT_NOFILE, 256), (resource.RLIMIT_FSIZE, 32 * 1024**2),
-                        (resource.RLIMIT_CPU, 75), (resource.RLIMIT_CORE, 0)):
+                        (resource.RLIMIT_CPU, cpu_seconds), (resource.RLIMIT_CORE, 0)):
         resource.setrlimit(kind, (value, value))
 
 
@@ -149,12 +149,12 @@ def drain_children():
     raise RuntimeError("Namespace descendant cleanup unconfirmed")
 
 
-def call_helper(argv, timeout):
+def call_helper(argv, timeout, cpu_seconds=75):
     with tempfile.TemporaryFile(dir=STATE) as out, tempfile.TemporaryFile(dir=STATE) as err:
         try:
             child = subprocess.Popen(["/usr/bin/python3", "-I", "-B", "-S", HELPER, *argv],
                                      stdin=subprocess.DEVNULL, stdout=out, stderr=err,
-                                     cwd=ROOT, preexec_fn=resource_limits)
+                                     cwd=ROOT, preexec_fn=lambda: resource_limits(cpu_seconds))
             code = child.wait(timeout=timeout)
         finally:
             drain_children()
@@ -193,7 +193,10 @@ def main():
     os.chmod(request, 0o400)
     # The trusted supervisor is nondumpable and PID 1. User code is launched
     # only by the existing helper, which installs inherited seccomp first.
-    code, data = call_helper([packet["tool"], str(request)], 80)
+    requested = packet["arguments"].get("timeout_seconds", 30)
+    if type(requested) is not int or not 1 <= requested <= 120:
+        raise ValueError("Invalid guest deadline")
+    code, data = call_helper([packet["tool"], str(request)], max(80, requested+15), max(75, requested+10))
     result = json.loads(data)
     if code not in (0, 1) or not isinstance(result, dict) or type(result.get("ok")) is not bool:
         raise RuntimeError("Tool receipt unavailable")
