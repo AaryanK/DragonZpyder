@@ -1,7 +1,7 @@
 import {evaluateWorkbook} from "../src/workbook-calc.js";
 import test from "node:test";
 import assert from "node:assert/strict";
-import {projectRecordedDataset,validDeskLayout,deskGrid,dockDesk,editDesk,DEFAULT_DESK} from "../src/workspace-layout.js";
+import {deriveNumericDataset,projectRecordedDataset,validDeskLayout,deskGrid,dockDesk,editDesk,DEFAULT_DESK} from "../src/workspace-layout.js";
 test("recursive layouts, tabs, docking and legacy compatibility",()=>{
  const tree={panels:DEFAULT_DESK.panels,tree:{type:"split",axis:"horizontal",children:[{type:"split",axis:"vertical",children:[{type:"panel",id:"work"},{type:"panel",id:"sources"}]},{type:"panel",id:"chat"}]}};
  assert.ok(validDeskLayout(DEFAULT_DESK));assert.ok(validDeskLayout(tree));
@@ -36,3 +36,14 @@ test("MCP projection accepts only the exact recorded result and complete typed l
  record.result.structuredContent.data.rows[1].name="B";
  assert.equal(projectRecordedDataset(record,binding,dataset),null);
 });
+
+test("cross dataset comparison matches labels and rejects incompatible inputs",()=>{
+ const left={kind:"numeric",items:[{label:"A",value:0},{label:"B",value:0}]};
+ const right={kind:"numeric",items:[{label:"B",value:0},{label:"A",value:0}]};
+ assert.deepEqual(deriveNumericDataset(left,right,["12","7"],["3","2"],"difference"),[{label:"A",value:10},{label:"B",value:4}]);
+ assert.deepEqual(deriveNumericDataset(left,right,["12","7"],["3","2"],"sum"),[{label:"A",value:14},{label:"B",value:10}]);
+ assert.equal(deriveNumericDataset(left,right,["12","7"],["0","2"],"ratio"),null);
+ assert.equal(deriveNumericDataset(left,right,["NaN","7"],["3","2"],"sum"),null);
+ assert.equal(deriveNumericDataset(left,{...right,kind:"text"},["12","7"],["3","2"],"sum"),null);
+});
+
