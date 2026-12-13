@@ -3326,3 +3326,15 @@ Source-grounded discovery only, not native interactive GenUI or signed APK accep
 - `api/agent_platform/surfaces/web.py`: machine-readable available workspace components and bounds; honest disabled MCP Apps host flag, in the existing Surface tool.
 - `api/tests/test_surface_registry.py`: verify exact trusted component inventory and disabled host flag.
 - `web/frontend/tests/native-routing.spec.js`: mocked fresh-response native stream fixture for automatic layout activation and cancellation lock without explicit preview click; no live provider claim.
+
+
+## 2026-12-13 — Official MCP Apps browser host and isolated read integration
+- `web/frontend/package.json` and `package-lock.json`: pin ext-apps 2.1.0 using actual npm resolution in read-only CI (probe run 49078648751), verify official AppBridge exports.
+- `api/agent_platform/mcp_host.py`: separate host-only UI association discovery and app-audience reviewed read invocation through existing exact schema/receipt broker.
+- `api/agent_platform/mcp_network_boundary.py`, `api/agent_platform/computer.py`, `apps/sandbox_runner/mcp_runner.mjs`: extend existing signed isolated transport allowlists for app catalog/resource/read only; no new execution host.
+- `api/agent_platform/mcp_connection_http.py`: gated browser-only view discovery/open/read, fresh owner/account/resource checks, expiring session-bound view token, CSRF and existing review policy.
+- `web/frontend/src/McpAppHost.jsx`: official AppBridge, two opaque sandboxed frames, bounded source-checked relay, deny-by-default offline CSP, reviewed read actions, independent view lifecycle and account selection.
+- `web/frontend/src/NativeMcpCenter.jsx`, `WorkspaceDesk.jsx`, `workspace-layout.js`, `design-tokens.css`: compose interactive app views alongside native and GenUI panels.
+- `api/agent_platform/first_party_chat.py`, `surfaces/web.py`: include sixth trusted apps panel with conditional host discovery; presentation persistence only.
+- `api/tests/test_mcp_host.py`, `test_mcp_connections.py`, `test_surface_registry.py`, `test_product_appearance.py`: app visibility, session/account/revocation, read grant and panel policy regression.
+- `web/frontend/tests/native-routing.spec.js`: official SDK App-to-AppBridge browser fixture, nested-frame isolation, reviewed read and denied operation. Synthetic provider data; CI and live provider acceptance pending.
