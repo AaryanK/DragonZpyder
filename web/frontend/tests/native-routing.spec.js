@@ -387,7 +387,19 @@ test("Activity presents native workflow receipts and distinguishes requested can
   await activity.getByRole("button",{name:"Stop workflow"}).click();
   await expect(activity.getByRole("button",{name:"Confirm stop"})).toBeVisible();
   await activity.getByRole("button",{name:"Keep workflow"}).click();
-  await page.getByRole("button",{name:"New task in chat"}).click();
+  await activity.getByRole("button",{name:"Create revised workflow"}).click();
+  const builder=page.getByRole("region",{name:"Workflow graph editor"});
+  await expect(builder.getByLabel("Workflow objective")).toHaveValue("Prepare report");
+  await builder.getByRole("button",{name:"Cancel edits"}).click();
+  await page.getByRole("button",{name:"Build workflow",exact:true}).click();
+  await builder.getByLabel("Workflow objective").fill("Create a report");
+  await builder.getByLabel("Phase instructions").fill("Collect sources");
+  await builder.getByLabel("Trigger type").selectOption("recurring");
+  await builder.getByLabel("Schedule or timing").fill("Mondays at 8 AM");
+  await builder.getByRole("button",{name:"Prepare revised proposal in chat"}).click();
+  await expect(page.locator("#message-input")).toHaveValue(/Create a report/);
+  await expect(page.locator("#message-input")).toHaveValue(/Mondays at 8 AM/);
+  await page.locator("#message-input").fill("");
   await expect(page.getByRole("textbox",{name:"Message DragonZpyder"})).toBeFocused();
 });
 
@@ -2796,6 +2808,7 @@ test("FE15 responsive visual review matrix",async({page},testInfo)=>{
     for(const [label,selector] of [["Apps",".fe15-app-name"],["Files",".fe15-file-visual"],["Tasks",".v4-task-card"],["Computer",".v4-computer-page"],["Customize",".fe15-appearance-layout"]]){
       await nav.getByRole("button",{name:label,exact:true}).click();
       await expect(page.locator(selector).first()).toBeVisible();
+      if(label==="Apps"){const logo=page.locator('img[data-provider-brand="googlegmail"]').first();await expect(logo).toBeVisible();await expect.poll(()=>logo.evaluate(el=>el.complete&&el.naturalWidth>0)).toBe(true);}
       await capture(label.toLowerCase(),viewport.width);
     }
     await page.goto("/account");
