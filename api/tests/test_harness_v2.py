@@ -530,3 +530,17 @@ def test_pure_discovery_coalesces_only_successful_graph_local_reads():
 
     asyncio.run(exercise())
 
+def test_structure_verification_requires_affirmative_receipts():
+    from agent_platform.execution_contract import objective_checks,native_structure_evidence
+    req={"format":"docx"}
+    files=[{"id":"artifact","filename":"report.docx"}]
+    prompt="Create a Word document with a native table."
+    delivery={"expected":[req],"verified":[req]}
+    for receipt in ({}, {"artifact":{"tables":1}}, {"artifact":{"structural_readback":True,"tables":0}}):
+        structure=native_structure_evidence(prompt,[req],files,receipt)
+        checks=objective_checks({**delivery,"structure":structure},{"expected":[],"observed":[]})
+        assert [c["status"] for c in checks]==["verified","unconfirmed"]
+    structure=native_structure_evidence(prompt,[req],files,{"artifact":{"structural_readback":True,"tables":1}})
+    assert [c["status"] for c in objective_checks({**delivery,"structure":structure},{})]==["verified","verified"]
+    assert [c["status"] for c in objective_checks({**delivery,"structure":{"expected":{"docx":{"tables":1}}}},{})]==["verified","unconfirmed"]
+
