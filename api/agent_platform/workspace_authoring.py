@@ -12,7 +12,7 @@ import re
 
 
 def _wire(value):
-    return json.dumps(value, sort_keys=True, ensure_ascii=False, allow_nan=False,
+    return json.dumps(value, sort_keys=True, ensure_ascii=True, allow_nan=False,
                       separators=(",", ":")).encode()
 
 
@@ -163,7 +163,7 @@ def spreadsheet(spec):
         raise ValueError("Invalid sheet count")
     req, names=[],set()
     for i,sheet in enumerate(sheets):
-        if not isinstance(sheet,dict) or set(sheet)-{"name","rows","formats","charts"}:
+        if not isinstance(sheet,dict) or set(sheet)-{"name","rows","formats","charts","inputs","conditional_formats"}:
             raise ValueError("Invalid sheet specification")
         name=_text(sheet.get("name"),80)
         if name.casefold() in names: raise ValueError("Duplicate sheet name")
@@ -175,15 +175,22 @@ def spreadsheet(spec):
         # The native blank workbook normally contains sheetId=0; the first
         # sheet is renamed rather than adding an unused default tab.
         sid=0 if i==0 else 1000+i
-        props={"sheetId":sid,"title":name,"gridProperties":{"rowCount":max(len(rows)+5,20),
+        charts=sheet.get("charts",[])
+        if not isinstance(charts,list) or len(charts)>4: raise ValueError("Invalid charts")
+        props={"sheetId":sid,"title":name,"gridProperties":{"rowCount":max(len(rows)+5+len(charts)*18,20),
               "columnCount":max(cols,5),"frozenRowCount":1}}
         if i==0:
             req.append({"updateSheetProperties":{"properties":props,"fields":"title,gridProperties"}})
         else:
             req.append({"addSheet":{"properties":props}})
         formats=sheet.get("formats",{})
-        if not isinstance(formats,dict) or any(not k.isdigit() or not 0<=int(k)<cols or v not in ("NUMBER","CURRENCY","PERCENT","DATE") for k,v in formats.items()):
+        if not isinstance(formats,dict) or any(not isinstance(k,str) or not k.isdigit() or not 0<=int(k)<cols or v not in ("NUMBER","CURRENCY","PERCENT","DATE") for k,v in formats.items()):
             raise ValueError("Invalid number formats")
+        inputs=sheet.get("inputs",[])
+        if not isinstance(inputs,list) or any(not isinstance(c,list) or len(c)!=2 or any(type(v) is not int for v in c)
+                                               or not 1<=c[0]<len(rows) or not 0<=c[1]<len(rows[c[0]]) for c in inputs):
+            raise ValueError("Invalid input cells")
+        editable={tuple(c) for c in inputs}
         for ri,row in enumerate(rows):
             values=[]
             for ci,value in enumerate(row):
@@ -202,13 +209,25 @@ def spreadsheet(spec):
                         "textFormat":{"bold":True,"foregroundColor":_rgb(1,1,1)},"wrapStrategy":"WRAP"}
                 elif str(ci) in formats:
                     cell["userEnteredFormat"]={"numberFormat":{"type":formats[str(ci)]}}
+                if (ri,ci) in editable:
+                    if "formulaValue" in entered:raise ValueError("Formula cannot be an input cell")
+                    cell.setdefault("userEnteredFormat",{}).update({"backgroundColor":_rgb(.90,.95,1),
+                         "textFormat":{"foregroundColor":_rgb(.04,.26,.60)}})
                 values.append(cell)
             req.append({"updateCells":{"start":{"sheetId":sid,"rowIndex":ri,"columnIndex":0},
                         "rows":[{"values":values}],"fields":"userEnteredValue,userEnteredFormat"}})
         req.append({"updateDimensionProperties":{"range":{"sheetId":sid,"dimension":"COLUMNS","startIndex":0,"endIndex":cols},
                     "properties":{"pixelSize":145},"fields":"pixelSize"}})
-        charts=sheet.get("charts",[])
-        if not isinstance(charts,list) or len(charts)>4: raise ValueError("Invalid charts")
+        conditional=sheet.get("conditional_formats",[])
+        if not isinstance(conditional,list) or len(conditional)>12:raise ValueError("Invalid conditional formats")
+        for j,rule in enumerate(conditional):
+            if not isinstance(rule,dict) or set(rule)!={"column","operator","threshold"} or rule["operator"] not in ("NUMBER_LESS","NUMBER_GREATER") or type(rule["column"]) is not int or not 0<=rule["column"]<cols or type(rule["threshold"]) not in (int,float) or not math.isfinite(rule["threshold"]):
+                raise ValueError("Invalid conditional format rule")
+            col=rule["column"]
+            req.append({"addConditionalFormatRule":{"index":j,"rule":{"ranges":[{"sheetId":sid,
+                "startRowIndex":1,"endRowIndex":len(rows),"startColumnIndex":col,"endColumnIndex":col+1}],
+                "booleanRule":{"condition":{"type":rule["operator"],"values":[{"userEnteredValue":str(rule["threshold"])}]},
+                "format":{"backgroundColor":_rgb(1,.87,.87),"textFormat":{"foregroundColor":_rgb(.55,.08,.12)}}}}}})
         for j,chart in enumerate(charts):
             if not isinstance(chart,dict) or set(chart)!={"title","kind","category","values"} or chart["kind"] not in ("LINE","COLUMN"):
                 raise ValueError("Invalid chart")

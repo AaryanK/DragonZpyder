@@ -1,4 +1,7 @@
 """Regression fixtures for native Workspace verification."""
+from pathlib import Path
+import sys
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from agent_platform.workspace_quality import inspect, requirements, read_arguments
 
 
@@ -83,3 +86,29 @@ def test_numeric_checks_detect_wrong_but_valid_formula():
     data={"sheets":[{"properties":{"title":"Forecast"},"data":[{"startRow":5,"startColumn":2,"rowData":[{"values":[{"userEnteredValue":{"formulaValue":"=B3+B4-B5"},"effectiveValue":{"numberValue":142.6}}]}]}]}]}
     assert compare_checks(data,checks)["status"]=="needs_repair"
     assert compare_checks({"sheets":[]},checks)["status"]=="incomplete"
+
+
+def test_unicode_batch_bound_matches_action_encoder():
+    requests=[{"insertText":{"text":"🚀"*900}} for _ in range(2)]
+    batches=partition({"requests":requests},"documentId",allow_multiple=True)
+    assert len(batches)==2
+
+
+def test_native_input_and_conditional_format_and_chart_grid():
+    result=compile_authoring("sheets",{"sheets":[{"name":"Plan","rows":[["Month","Revenue"],["Jan",10]],
+        "inputs":[[1,1]],"conditional_formats":[{"column":1,"operator":"NUMBER_LESS","threshold":0}],
+        "charts":[{"title":"Revenue","kind":"LINE","category":0,"values":[1]}]}]})
+    assert any("addConditionalFormatRule" in r for r in result["requests"])
+    rows=result["requests"][0]["updateSheetProperties"]["properties"]["gridProperties"]["rowCount"]
+    assert rows>=25
+
+
+def test_bounded_workbook_readback_merge():
+    from agent_platform.workspace_quality import merge_sheet_readbacks, authoring_ranges
+    inventory={"spreadsheetId":"book","sheets":[{"properties":{"sheetId":0,"title":"Plan"},"charts":[{"chartId":1}]}]}
+    part={"spreadsheetId":"book","sheets":[{"properties":{"sheetId":0},"data":[{"rowData":[{"values":[{"userEnteredValue":{"numberValue":1}}]}]}]}]}
+    out=merge_sheet_readbacks("book",inventory,[part])
+    assert inspect("sheets","book",out,{"charts":1})["status"]=="structural_pass"
+    assert authoring_ranges({"sheets":[{"name":"A'B","rows":[[1,2],[3,4]]}]})==["'A''B'!A1:B2"]
+    with pytest.raises(ValueError):
+        merge_sheet_readbacks("book",inventory,[{"spreadsheetId":"wrong"}])

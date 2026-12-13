@@ -12,7 +12,7 @@ IDS = {"docs": "documentId", "sheets": "spreadsheetId", "slides": "presentationI
 LIMITS = {
     "docs": {"headings", "tables", "images"},
     "sheets": {"sheets", "formulas", "charts", "conditional_formats"},
-    "slides": {"slides", "visual_slides"},
+    "slides": {"slides", "visual_slides", "native_shapes"},
 }
 MASKS = {
     "docs": "documentId,body(content(paragraph(elements(textRun(content),inlineObjectElement),paragraphStyle(namedStyleType)),table,tableOfContents)),inlineObjects,tabs",
@@ -77,7 +77,7 @@ def inspect(kind, ident, data, minima, *, truncated=False):
     def issue(code, **detail):
         if len(issues) < 50:
             issues.append({"code": code, **detail})
-    if truncated or not isinstance(data, dict):
+    if truncated or not isinstance(data, dict) or data.get("isError") is True or "error" in data:
         return {"status": "incomplete", "counts": counts, "issues": [{"code": "readback_unavailable"}]}
     if data.get(IDS[kind]) != ident:
         return {"status": "incomplete", "counts": counts, "issues": [{"code": "resource_identity_unconfirmed"}]}
@@ -146,7 +146,7 @@ def inspect(kind, ident, data, minima, *, truncated=False):
             issue("empty_workbook")
     else:
         slides = objects(data.get("slides"))
-        counts.update(slides=len(slides), visual_slides=0, blank_slides=0)
+        counts.update(slides=len(slides), visual_slides=0, blank_slides=0, native_shapes=0)
         if not slides:
             issue("empty_presentation")
         def elements(rows, depth=0):
@@ -156,7 +156,10 @@ def inspect(kind, ident, data, minima, *, truncated=False):
                 if any(k in item for k in ("image", "table", "video", "sheetsChart")):
                     content = visual = True
                 shape = item.get("shape", {})
-                if isinstance(shape, dict):
+                if isinstance(shape, dict) and "shape" in item:
+                    counts["native_shapes"] += 1
+                    if shape.get("shapeType") not in (None,"TEXT_BOX") and shape.get("shapeProperties",{}).get("shapeBackgroundFill",{}).get("solidFill"):
+                        content = visual = True
                     runs = objects(shape.get("text", {}).get("textElements"))
                     content |= bool("".join(str(r.get("textRun", {}).get("content", "")) for r in runs).strip())
                 group = item.get("elementGroup", {})
@@ -177,3 +180,47 @@ def inspect(kind, ident, data, minima, *, truncated=False):
     status = "incomplete" if incomplete else "needs_repair" if issues else "structural_pass"
     return {"status": status, "counts": counts, "issues": issues,
             "visual_verified": False, "semantic_verified": False}
+
+def merge_sheet_readbacks(ident, inventory, parts):
+    """Merge disjoint grid readbacks while keeping the authoritative inventory."""
+    if not isinstance(inventory,dict) or inventory.get("spreadsheetId")!=ident:
+        raise ValueError("Workbook identity unavailable")
+    result={"spreadsheetId":ident,"sheets":[]}
+    by_id={}
+    for sheet in objects(inventory.get("sheets")):
+        sid=sheet.get("properties",{}).get("sheetId")
+        if type(sid) is not int or sid in by_id:raise ValueError("Invalid workbook inventory")
+        row={**sheet,"data":[]}
+        by_id[sid]=row
+        result["sheets"].append(row)
+    for part in parts:
+        if not isinstance(part,dict) or part.get("spreadsheetId")!=ident:raise ValueError("Workbook readback identity mismatch")
+        for sheet in objects(part.get("sheets")):
+            sid=sheet.get("properties",{}).get("sheetId")
+            if sid not in by_id:raise ValueError("Workbook inventory changed")
+            grids=objects(sheet.get("data"))
+            if not grids:raise ValueError("Grid data unavailable")
+            by_id[sid]["data"].extend(grids)
+    return result
+
+
+def authoring_ranges(spec):
+    """Bounded non-overlapping row stripes for a structured workbook."""
+    def column(n):
+        out=""
+        while n:
+            n,r=divmod(n-1,26)
+            out=chr(65+r)+out
+        return out
+    result=[]
+    for sheet in spec["sheets"]:
+        name="'"+sheet["name"].replace("'","''")+"'!"
+        rows=sheet["rows"]
+        end=column(max(map(len,rows)))
+        # Small stripes to keep formulas and effective values under the
+        # existing 32 KB transport cap, not just raw cell counts.
+        step=max(1,min(12,120//max(map(len,rows))))
+        for i in range(0,len(rows),step):
+            result.append(name+"A"+str(i+1)+":"+end+str(min(len(rows),i+step)))
+    if len(result)>120:raise ValueError("Workbook requires excessive verification reads")
+    return result

@@ -530,7 +530,7 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
         Preserve existing file IDs on partial failure; never replay uncertain writes.
         """
         from .workspace_results import result_object,failure
-        from .workspace_quality import inspect, requirements, read_arguments
+        from .workspace_quality import inspect, requirements, read_arguments, authoring_ranges, merge_sheet_readbacks
         from .workspace_authoring import compile_authoring, partition, plan_digest
         from .workspace_cell_checks import validate_checks, compare_checks
         from .google_workspace_mcp import endpoint
@@ -553,6 +553,8 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
                 or not isinstance(updates.get("requests"),list) or not updates["requests"]):
                 raise ValueError("Invalid creation plan")
             minima=requirements(kind,quality_requirements,updates)
+            if creation.get("contentMimeType")!=expected:
+                raise ValueError("Workspace creation MIME type mismatch")
             # Match the actual action admission bound before creating an empty file.
             if len(mcp_actions.canonical(creation))>16000:
                 return {"status":"failed","stage":"preflight","error_code":"workspace_plan_exceeds_action_bound",
@@ -603,6 +605,8 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
                     "message":"Drive returned a response but the expected native file identity was not confirmed.",
                     "do_not_retry":True,"action_id":created.get("action_id")}
         ident=file["id"]
+        if not re.fullmatch(r"[A-Za-z0-9_-]{5,200}",ident):
+            return {"status":"failed","stage":"create_result","do_not_retry":True,"error_code":"workspace_invalid_resource_identity"}
         completed_batches=0
         for index,batch in enumerate(batches):
             key="workspace-populate" if index==0 else "workspace-populate-"+str(index)
@@ -628,7 +632,29 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
         if checked.get("status") in ("approval_required","unknown","failed"):
             return {**checked,"stage":"readback","file_id":ident}
         data=result_object(checked.get("result"))
-        quality=inspect(kind,ident,data,minima,truncated=bool(checked.get("result_truncated")))
+        truncated=bool(checked.get("result_truncated"))
+        # Native Sheets readback may exceed the provider result projection.
+        # Use schema-advertised range reads for a structured authoring plan;
+        # never count a partial or truncated range as a complete verification.
+        properties=read_info.get("input_schema",{}).get("properties",{})
+        if kind=="sheets" and authoring is not None and properties.get("ranges",{}).get("type")=="array" and properties.get("fields",{}).get("type")=="string" and (truncated or data is None or any(not s.get("data") for s in data.get("sheets",[]))):
+            try:
+                inventory_args={id_key:ident,"fields":"spreadsheetId,sheets(properties(sheetId,title),charts(chartId),conditionalFormats)"}
+                inventory_result=await catalog.invoke(editor_account,read,inventory_args,read_info["schema_sha256"])
+                if inventory_result.get("result_truncated"):raise ValueError("Inventory truncated")
+                inventory=result_object(inventory_result.get("result"))
+                parts=[]
+                for span in authoring_ranges(authoring):
+                    args={**read_arguments(kind,ident,read_info["input_schema"]),"ranges":[span]}
+                    part=await catalog.invoke(editor_account,read,args,read_info["schema_sha256"])
+                    if part.get("result_truncated") or part.get("status") in ("unknown","failed","approval_required"):
+                        raise ValueError("Range read incomplete")
+                    parts.append(result_object(part.get("result")))
+                data=merge_sheet_readbacks(ident,inventory,parts)
+                truncated=False
+            except Exception:
+                truncated=True
+        quality=inspect(kind,ident,data,minima,truncated=truncated)
         assertions=compare_checks(data,checks) if quality["status"]!="incomplete" else {"status":"incomplete","checked":0,"issues":[]}
         quality["expected_cells"]=assertions
         if assertions["status"] in ("needs_repair","incomplete") and quality["status"]=="structural_pass":
@@ -647,6 +673,42 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
     from .mcp_interactive import enabled as interactive_enabled
     if interactive_enabled() and getattr(catalog,"_routine_request",None) and getattr(catalog,"conversation_id",None):
         bound.append(create_workspace_document)
+        @tool
+        async def verify_workspace_document(editor_account:str,kind:str,file_id:str,
+                                            quality_requirements:dict|None=None,expected_cells:list[dict]|None=None)->dict:
+            """Read and verify an existing native Google Workspace file after creation or editing.
+            This never mutates a resource. Use the exact connected account and resource ID.
+            Reports structural checks and optional numeric expected-cell assertions, not visual approval.
+            """
+            from .workspace_quality import IDS, inspect, requirements, read_arguments
+            from .workspace_cell_checks import validate_checks, compare_checks
+            from .workspace_results import result_object, failure
+            from .google_workspace_mcp import endpoint
+            names={"docs":"read_doc","sheets":"get_spreadsheet","slides":"read_presentation"}
+            try:
+                if kind not in names or not re.fullmatch(r"[A-Za-z0-9_-]{5,200}",file_id):
+                    raise ValueError("Invalid Workspace resource")
+                minima=requirements(kind,quality_requirements,{"requests":[]})
+                checks=validate_checks(expected_cells)
+                if checks and kind!="sheets":raise ValueError("Cell checks require a spreadsheet")
+                await catalog._authorize()
+                grant,_=await catalog._resolve(editor_account,names[kind])
+                if grant.url!=endpoint(kind):raise ConnectionDenied("Workspace service mismatch")
+                info=await catalog.describe(editor_account,names[kind])
+                result=await catalog.invoke(editor_account,names[kind],read_arguments(kind,file_id,info.get("input_schema",{})),info["schema_sha256"])
+                if result.get("status") in ("unknown","failed","approval_required"):
+                    return {**result,"file_id":file_id}
+                data=result_object(result.get("result"))
+                report=inspect(kind,file_id,data,minima,truncated=bool(result.get("result_truncated")))
+                if report["status"]!="incomplete":
+                    report["expected_cells"]=compare_checks(data,checks)
+                    if report["status"]=="structural_pass" and report["expected_cells"]["status"] in ("needs_repair","incomplete"):
+                        report["status"]=report["expected_cells"]["status"]
+                return {"status":"completed" if report["status"]=="structural_pass" else "failed",
+                        "file_id":file_id,"quality":report,"objective_verified":False}
+            except Exception as exc:
+                return {**failure(exc,read=True),"file_id":file_id}
+        bound.append(verify_workspace_document)
     if getattr(catalog,"conversation_id",None) is not None:
         allowed_actions=frozenset(entries) | frozenset((alias,name) for alias,entry in getattr(catalog,"_entries",{}).items() if alias not in getattr(catalog,"_public_ids",()) for name in entry.readonly_ids)
         @tool
