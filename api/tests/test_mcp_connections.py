@@ -1109,13 +1109,13 @@ def test_app_views_route_binds_session_account_and_current_resource(monkeypatch)
     from unittest.mock import AsyncMock
     from fastapi import FastAPI, HTTPException
     from fastapi.testclient import TestClient
-    from agent_platform import mcp_connection_http as routes, mcp_host
+    from agent_platform import mcp_connection_http as routes, mcp_host, mcp_actions
     alias="c"+"a"*30
     uri="ui://archive/view.html"
     html="<html>fixture</html>"
     account={"connection_id":alias,"provider_id":"archive","status":"active"}
     provider=SimpleNamespace(provider_id="archive",sdk_mode="sdk_auto",
-        resource_uris=frozenset({uri}),readonly_tools=frozenset({"lookup"}))
+        resource_uris=frozenset({uri}),readonly_tools=frozenset({"lookup"}),approval_tools=(("update",("write",)),),interactive_action_tools=frozenset())
     isolated=SimpleNamespace(isolated=True)
     manager=SimpleNamespace(list_connections=AsyncMock(return_value=[account]),
         grant_catalog=AsyncMock(return_value=isolated),
@@ -1154,7 +1154,19 @@ def test_app_views_route_binds_session_account_and_current_resource(monkeypatch)
     assert client.post(base+"/read",headers=headers,json={**payload,"owner_id":"other"}).status_code==422
     assert client.post(base+"/read",headers=headers,json=payload).status_code==200
     assert invoke.await_count==1
+    prepare=AsyncMock(return_value={"state":"pending"})
+    monkeypatch.setattr(mcp_actions,"prepare",prepare)
+    write={**payload,"tool_name":"update"}
+    assert client.post(base+"/action",json=write).status_code==403
+    assert client.post(base+"/action",headers={**headers,"x-fixture-session":"other"},json=write).status_code==403
+    assert client.post(base+"/action",headers=headers,json={**write,"tool_name":"delete"}).status_code==403
+    assert client.post(base+"/action",headers=headers,json=write).json()=={"state":"pending"}
+    assert prepare.await_count==1
+    assert prepare.await_args.kwargs["app_view"]=={"tool":"dashboard","resource_sha256":hashlib.sha256(uri.encode()).hexdigest()}
+    assert "routine_request" not in prepare.await_args.kwargs
     account["status"]="revoked"
+    assert client.post(base+"/action",headers=headers,json=write).status_code==403
+    assert prepare.await_count==1
     assert client.post(base+"/read",headers=headers,json=payload).status_code==403
     assert invoke.await_count==1
     monkeypatch.setattr(routes,"app_views_enabled",lambda:False)

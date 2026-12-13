@@ -386,3 +386,42 @@ def test_connection_control_only_accepts_native_tool_envelopes():
     assert mcp_connection_request([ToolMessage(name="invoke_tool",tool_call_id="test",content=json.dumps(data))]) is None
     bad=ToolMessage(name="request_app_connection",tool_call_id="test",content=json.dumps({**data,"provider_id":"../bad"}))
     assert mcp_connection_request([bad]) is None
+
+
+@pytest.mark.skipif(not os.getenv("MCP_TEST_DATABASE_URL"),reason="requires isolated MCP PostgreSQL CI")
+def test_app_action_uses_exact_review_and_returns_result_once(monkeypatch):
+    import asyncpg
+    from uuid import UUID
+    monkeypatch.setattr(actions,"require_action_gate",lambda:None)
+    alias="c"+"d"*30
+    app_view={"tool":"dashboard","resource_sha256":"a"*64}
+    policy={**actions.policy_identity(connections.ReviewedProvider.parse(manifest()),"update"),"app_view":app_view}
+    tool=SimpleNamespace(name=broker.tool_alias(alias,"update"),args_schema={"type":"object"},description="Update")
+    tool.ainvoke=AsyncMock(return_value={"content":[{"type":"text","text":"updated"}]})
+    grant=broker.McpGrant(alias,"https://example.com/mcp",frozenset({"example.com"}),{"Authorization":"Bearer fixture-secret"},frozenset({"update"}),"sdk_auto")
+    resolve=AsyncMock(return_value=({"label":"Example"},policy,grant,tool))
+    monkeypatch.setattr(actions,"resolve",resolve)
+    async def exercise():
+        pool=await asyncpg.create_pool(os.environ["MCP_TEST_DATABASE_URL"],min_size=1,max_size=4)
+        try:
+            async with pool.acquire() as db:
+                await db.execute((Path(__file__).resolve().parents[1]/"agent_platform/migrations/20261205_mcp_action_approvals.sql").read_text())
+            manager=SimpleNamespace(pool=pool,cipher=connections.CredentialCipher(Fernet.generate_key().decode()))
+            owner=str(uuid4())
+            draft=await actions.prepare(manager,owner=owner,alias=alias,capability="update",arguments={},app_view=app_view)
+            assert draft["state"]=="pending" and tool.ainvoke.await_count==0
+            params=dict(owner=owner,aid=UUID(draft["action_id"]),approval_digest=draft["approval_digest"],authorize=AsyncMock())
+            with pytest.raises(connections.ConnectionDenied):
+                await actions.approve(manager,**params,routine_request=(uuid4(),"update"))
+            result={}
+            receipt=await actions.approve(manager,**params,result_sink=result)
+            assert receipt["state"]=="completed" and tool.ainvoke.await_count==1
+            assert resolve.await_args.kwargs["app_view"]==app_view
+            assert result["result"]=={"content":[{"type":"text","text":"updated"}]}
+            assert result["result_truncated"] is False
+            with pytest.raises(connections.ConnectionDenied):
+                await actions.approve(manager,**params,result_sink={})
+            assert tool.ainvoke.await_count==1
+        finally:
+            await pool.close()
+    asyncio.run(exercise())

@@ -3394,3 +3394,8 @@ Source-grounded discovery only, not native interactive GenUI or signed APK accep
 - `api/agent_platform/mcp_connection_http.py`: authenticated view-bound action preparation into existing one-shot ledger and result delivery from existing approve route.
 - `web/frontend/src/McpActionReview.jsx`: reuse exact review UI in embedded host, single explicit approval and result callback.
 - `web/frontend/src/McpAppHost.jsx`: route reviewed app action requests to visible host review; bounded waiting, return confirmed provider response or uncertainty, never auto-replay.
+
+- `web/frontend/src/McpAppHost.jsx`: retain action review lock after SDK timeout; distinguish reviewed writes from reads and deny sensitive iframe permissions.
+- `web/frontend/src/WorkspaceDesk.jsx`: do not apply account layout without an active conversation scope.
+- `api/tests/test_mcp_connections.py`: verify app action route binds exact resource/session, denies arbitrary writes and revocation, and only prepares review.
+- `api/tests/test_mcp_actions.py`: PostgreSQL test of app-origin one-shot approval, bound resource identity and sanitized result delivery.

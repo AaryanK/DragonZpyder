@@ -6,7 +6,7 @@ import {McpActionReview} from "./McpActionReview.jsx";
 const aliasValid=v=>typeof v==="string"&&/^c[a-f0-9]{30}$/.test(v);
 const toolValid=v=>typeof v==="string"&&/^[A-Za-z0-9_.:-]{1,160}$/.test(v);
 const route=alias=>"/dz/internal/mcp/connections/"+encodeURIComponent(alias)+"/app-views";
-const errorResult=()=>({isError:true,content:[{type:"text",text:"This app read is unavailable, denied or unconfirmed. Do not replay automatically."}]});
+const errorResult=()=>({isError:true,content:[{type:"text",text:"This app operation is unavailable, denied or unconfirmed. Do not replay automatically."}]});
 const bytes=v=>new TextEncoder().encode(v).length;
 
 // Trusted outer relay. Both frames have opaque origins. The outer CSP also
@@ -34,7 +34,7 @@ async function verifyView(v,tool){
 export function McpAppFrame({view,alias,session,scope,onClose,initialResult=null}){
  const iframe=React.useRef(null),pendingAction=React.useRef(null);
  const [review,setReview]=React.useState(null);
- const finishAction=React.useCallback(result=>{const pending=pendingAction.current;if(!pending||pending.id!==result.action_id)return;clearTimeout(pending.timer);pendingAction.current=null;const out=result.app_result?.result;const valid=result.state==="completed"&&result.app_result?.result_truncated===false&&out&&Array.isArray(out.content)&&out.content.every(x=>x?.type==="text"&&typeof x.text==="string");pending.resolve(valid?{content:out.content.map(x=>({type:"text",text:x.text})),...(out.structuredContent&&typeof out.structuredContent==="object"&&!Array.isArray(out.structuredContent)?{structuredContent:out.structuredContent}:{})}:errorResult());},[]);
+ const finishAction=React.useCallback(result=>{const pending=pendingAction.current;if(!pending||pending.id!==result.action_id)return;clearTimeout(pending.timer);pendingAction.current=null;const out=result.app_result?.result;const valid=result.state==="completed"&&result.app_result?.result_truncated===false&&out&&Array.isArray(out.content)&&out.content.every(x=>x?.type==="text"&&typeof x.text==="string");pending.resolve?.(valid?{content:out.content.map(x=>({type:"text",text:x.text})),...(out.structuredContent&&typeof out.structuredContent==="object"&&!Array.isArray(out.structuredContent)?{structuredContent:out.structuredContent}:{})}:errorResult());},[]);
  const [status,setStatus]=React.useState("Starting isolated app"),[height,setHeight]=React.useState(340),[reads,setReads]=React.useState(0);
  React.useEffect(()=>{
    const node=iframe.current,controller=new AbortController();let active=true,initialized=false,loaded=false,remaining=12,inflight=0;
@@ -42,7 +42,7 @@ export function McpAppFrame({view,alias,session,scope,onClose,initialResult=null
    const bridge=new AppBridge(null,{name:"DragonZpyder",version:"1.0.0"},{serverTools:{}},{hostContext:{theme:document.documentElement.dataset.theme==="dark"?"dark":"light",displayMode:"inline",availableDisplayModes:["inline"]}});
    const fail=()=>{if(current())setStatus("App connection unavailable. Close and reopen to try again.");};
    bridge.onsandboxready=()=>{if(current()&&!loaded){loaded=true;void bridge.sendSandboxResourceReady({html:view.html,sandbox:"allow-scripts"}).catch(fail);}};
-   bridge.oninitialized=()=>{if(current()&&!initialized){initialized=true;clearTimeout(timer);setStatus("Connected · reviewed reads only");if(initialResult){void bridge.sendToolInput({arguments:initialResult.arguments}).then(()=>current()?bridge.sendToolResult(initialResult.result):undefined).then(()=>{if(current())setStatus("Connected · recorded result loaded");}).catch(fail);}}};
+   bridge.oninitialized=()=>{if(current()&&!initialized){initialized=true;clearTimeout(timer);setStatus(view.action_tools?.length?"Connected · reviewed reads and actions":"Connected · reviewed reads only");if(initialResult){void bridge.sendToolInput({arguments:initialResult.arguments}).then(()=>current()?bridge.sendToolResult(initialResult.result):undefined).then(()=>{if(current())setStatus("Connected · recorded result loaded");}).catch(fail);}}};
    bridge.onsizechange=({height:h})=>{if(current()&&Number.isFinite(h))setHeight(Math.max(220,Math.min(720,Math.round(h))));};
    bridge.oncalltool=async params=>{
      const isRead=view.read_tools.includes(params.name),isAction=(view.action_tools||[]).includes(params.name);
@@ -58,7 +58,7 @@ export function McpAppFrame({view,alias,session,scope,onClose,initialResult=null
          const action=await requestJson(route(alias)+"/action",{method:"POST",body:{view_token:view.view_token,tool_name:params.name,arguments:args,...(scope?{conversation_id:scope}:{})},signal:controller.signal});
          if(!current()||action?.state!=="pending"||action.connection_id!==alias||action.tool_name!==params.name||!/^[-a-f0-9]{36}$/i.test(action.action_id)){pendingAction.current=null;return errorResult();}
          return await new Promise(resolve=>{
-           const timer=setTimeout(()=>{if(pendingAction.current?.id===action.action_id){pendingAction.current=null;resolve(errorResult());}},45000);
+           const timer=setTimeout(()=>{if(pendingAction.current?.id===action.action_id){pendingAction.current={id:action.action_id,resolve:null,timer:null};resolve(errorResult());}},45000);
            pendingAction.current={id:action.action_id,resolve,timer};setReview(action.action_id);
          });
        }
@@ -79,7 +79,7 @@ export function McpAppFrame({view,alias,session,scope,onClose,initialResult=null
  return <section className="dz-app-frame" aria-label={"Interactive app "+view.tool_name}>
    <div className="dz-app-frame-head"><strong>{view.tool_name}</strong><small role="status">{status}{reads>0?" · "+reads+" confirmed reads":""}</small><button type="button" onClick={onClose}>Close view</button></div>
    {review&&<McpActionReview key={review} targetActionId={review} embeddedApp onDecision={finishAction}/>}
-   <iframe ref={iframe} sandbox="allow-scripts" title={"MCP App sandbox: "+view.tool_name} referrerPolicy="no-referrer" style={{height,width:"100%",border:0}}/>
+   <iframe ref={iframe} credentialless="" allow="camera 'none'; microphone 'none'; geolocation 'none'; payment 'none'; clipboard-read 'none'; clipboard-write 'none'" sandbox="allow-scripts" title={"MCP App sandbox: "+view.tool_name} referrerPolicy="no-referrer" style={{height,width:"100%",border:0}}/>
  </section>;
 }
 

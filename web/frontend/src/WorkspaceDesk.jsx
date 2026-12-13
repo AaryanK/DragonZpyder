@@ -23,7 +23,7 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto"){
  const receipt=scoped(loaded)?loaded:null,preview=scoped(draft)?draft:null;
  const chatEntry=local?.session===session?local.chats.get(cid):undefined;
  const chatLayout=chatEntry?.layout;
- const personal=Object.hasOwn(DESK_PRESETS,accountPreset)?DESK_PRESETS[accountPreset]:null;
+ const personal=session&&Object.hasOwn(DESK_PRESETS,accountPreset)?DESK_PRESETS[accountPreset]:null;
  const projectLayout=receipt?.snapshot?.layout??null;
  const saved=chatLayout!==undefined?chatLayout:projectLayout??personal;
  const layout=preview?.layout??saved;
