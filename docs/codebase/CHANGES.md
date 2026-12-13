@@ -3268,3 +3268,10 @@ Source-grounded discovery only, not native interactive GenUI or signed APK accep
 - `web/frontend/src/admin.jsx`: validate correlation identifiers and date range locally before submitting read-only evidence requests.
 - `web/frontend/scripts/live-acceptance.mjs`: opt-in staging-only frontend case for returning login, draft reload, local appearance edits, revision readback, cross-owner isolation and cleanup.
 - `web/frontend/tests/native-routing.spec.js`: regression that prevents replaying uncertain workflow stop and requires refreshed records.
+
+
+## 2026-12-13 — MCP Apps discovery and independent catalog concurrency
+- `api/agent_platform/mcp_host.py`: modern SDK discovery validates MCP Apps visibility and reports a bounded UI presence flag without exposing raw resource identifiers or granting render/execution authority; app-only tools excluded from model discovery and modern invocation recheck.
+- `api/agent_platform/mcp_managed_catalog.py`: carry live presence flags through the existing authorized catalog/cache, mark renderer unavailable, and overlap at most two independent metadata-only provider lookups with per-provider failure isolation.
+- `api/tests/test_mcp_host.py`: synthetic app metadata, visibility, malformed URI and compatibility regression tests.
+- `api/tests/test_dynamic_mcp_onboarding.py`: synthetic catalog presence flag and actual overlap/partial failure tests; no production or live provider evidence.
