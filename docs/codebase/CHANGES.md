@@ -1,5 +1,10 @@
 # Codebase change records
 
+## 2026-12-13 — Slide layout accessibility
+
+- `web/frontend/src/NativeFileLibrary.jsx`: Give the slide layout selector an explicit accessible name independent of its option text.
+- `web/frontend/tests/native-routing.spec.js`: Select the slide layout by its named combobox in the browser acceptance fixture; preserve the shape and export assertions.
+
 ## 2026-12-13 — Native workspace response routing and safe shorthand
 
 - `web/frontend/src/workspace-layout.js`: Normalize tree-only presentation proposals using the existing bounded validator and calculate reactive profit margins.

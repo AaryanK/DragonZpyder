@@ -2984,7 +2984,7 @@ test("native slide canvas exports editable shape composition",async({page})=>{
  await page.getByRole("button",{name:"Open editor for slides.pptx",exact:true}).click();
  const dialog=page.getByRole("dialog",{name:"Edit workspace: slides.pptx"});
  await dialog.getByRole("button",{name:"Edit document",exact:true}).click();
- await dialog.getByLabel("Layout",{exact:true}).selectOption("blank");
+ await dialog.getByRole("combobox",{name:"Slide layout",exact:true}).selectOption("blank");
  await dialog.getByRole("button",{name:"Add rectangle",exact:true}).click();
  await dialog.getByLabel("Text",{exact:true}).fill("Custom shape");
  await dialog.getByLabel("Left (inches)",{exact:true}).fill("2");
