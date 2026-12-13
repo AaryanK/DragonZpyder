@@ -1,5 +1,19 @@
 # Codebase change records
 
+## 2026-12-13 — FE15 product experience consolidation, first increment
+
+- `web/frontend/src/UiIcon.jsx`: Shared provider display names, local service-specific Google pictograms and file-type icons; no third-party asset requests or changes to provider identifiers.
+- `web/frontend/src/NativeMcpCenter.jsx`: Group Google accounts, make readable names searchable, separate selection and independent permission controls, disclose token expiry under connection details. Existing account-specific authorization, scope consent and disconnect handlers unchanged.
+- `web/frontend/src/NativeGoals.jsx`: Prefer short task titles, otherwise truncate only visible summaries and preserve full request disclosure and search. Existing recorded progress, receipts, connector grants and cancellation/resume actions unchanged.
+- `web/frontend/src/NativeFileLibrary.jsx`: Type-specific file visuals and visible small static image thumbnails through the existing authorized bounded reader; abort and revoke object URLs on lifecycle changes. No new file routes, edits or mutation authority.
+- `web/frontend/src/PersonalTemplate.jsx`: Put computer actions first; disclose recorded allocation metrics under technical details, keeping unresolved cleanup notice visible. No live terminal, telemetry or session lifecycle added.
+- `web/frontend/src/WorkspaceControls.jsx`: Sort connected apps first, searchable raw IDs and readable names, independently scrollable app choices. Preserve actual MCP selection and account routing.
+- `web/frontend/src/AppearanceSettings.jsx`: Larger illustrative preview, live draft feedback and grouped appearance/navigation controls; retain explicit revision-checked save, cancellation and local device settings.
+- `web/frontend/src/design-tokens.css`, `web/workspace.css`: Shared secondary-surface visual hierarchy, file and app grids, accessible permission rows, responsive appearance layout and consistent settings styling. Preserve user appearance tokens.
+- `web/frontend/tests/native-routing.spec.js`: Extend existing authenticated fixture tests for file visuals and appearance preview. Existing selection, file editing and task receipt tests retained.
+- Verification: source inspection and GitHub readback only at authoring; full build, browser CI, screenshot comparison and production acceptance pending. The scope is first-increment UX consolidation, not a claim of full FE15 qualification.
+
+
 ## 2026-12-13 — UI integration reconciliation with durable capability registry
 
 - Reconcile develop's external workflow delegation, live MCP discovery and safe wire diagnostics with result-bound Apps, native workspace layouts, and editor changes. Retain literal appearance patch validation, exact finite-plan confirmation and live Personal session checks; allow upstream's explicitly approved bounded deterministic recurring/event appearance changes, and use the shared durable registry for binding. No production qualification inferred from reconciliation.
