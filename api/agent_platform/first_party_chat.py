@@ -324,6 +324,7 @@ class DeskLayoutPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_revision: int = Field(ge=0, le=9007199254740990, strict=True)
     layout: DeskLayout | None
+    conversation_id: UUID
 
 def _desk_snapshot(row):
     if row is None:
@@ -345,6 +346,8 @@ async def _write_desk(db, owner, project_id, payload):
     async with db.transaction():
         await _project_lock(db, owner)
         prior = await _read_desk(db, owner, project_id)
+        if not await db.fetchval("SELECT 1 FROM dz_personal_project_chats WHERE owner_id=$1 AND project_id=$2 AND conversation_id=$3", owner, project_id, payload.conversation_id):
+            raise HTTPException(409, "Conversation is no longer in this project")
         if prior["revision"] != payload.expected_revision:
             raise HTTPException(409, "Project layout changed; refresh before saving")
         layout = payload.layout.model_dump() if payload.layout is not None else None
