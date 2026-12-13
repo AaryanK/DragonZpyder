@@ -4,6 +4,11 @@ import "./design-tokens.css";
 import "./admin.css";
 import {orderedToolEvidence,autonomousWorkflow,autonomousEdit,autonomousComputer,autonomousDurable} from "./workflow-fixtures.js";
 
+function formatLocalTimestamp(value){
+  if(!value)return "Unknown";
+  const parsed=new Date(value);
+  return Number.isFinite(parsed.getTime())?parsed.toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"}):"Unknown";
+}
 function formatInteger(value) {
   return value === null || value === undefined ? "Unknown" : Number(value).toLocaleString();
 }
@@ -412,7 +417,7 @@ function RequestSummary({data,requestId}){
  if(report?.state!=="available"||rows.length!==1)return <div className="admin-request-summary"><h3>Request could not be uniquely identified</h3><p>The request record is missing, unavailable or ambiguous. Check the ID; no outcome can be inferred.</p></div>;
  const r=rows[0],ack=data.sources?.browser_delivery?.rows?.[0]?.client_received_at,tools=data.sources?.tool_events,calls=data.inference;
  const metrics=[["Request record",r.status||"Unknown"],["Reported task outcome",r.execution_status||"Unknown"],["Recorded tool events",tools?.state==="available"?String(tools.rows?.length??0)+(tools.truncated?" (partial)":""):"Unknown"],["Recorded model calls",calls?.recorded_calls==null?"Unknown":String(calls.recorded_calls)+(calls.truncated?" (partial)":"")],["Response acknowledgment",ack?"Received by client":"Not confirmed"]];
- return <div className="admin-request-summary"><div className="admin-request-heading"><div><h3>Request at a glance</h3><p className="data-note">Created: {r.created_at||"Unknown"} · Last update: {r.updated_at||"Unknown"}</p></div><button onClick={async()=>{try{await navigator.clipboard.writeText(requestId);setCopy("Copied");}catch{setCopy("Copy unavailable");}}}>{copy||"Copy request ID"}</button></div>
+ return <div className="admin-request-summary"><div className="admin-request-heading"><div><h3>Request at a glance</h3><p className="data-note">Created (local): {formatLocalTimestamp(r.created_at)} · Last update (local): {formatLocalTimestamp(r.updated_at)}</p></div><button onClick={async()=>{try{await navigator.clipboard.writeText(requestId);setCopy("Copied");}catch{setCopy("Copy unavailable");}}}>{copy||"Copy request ID"}</button></div>
  <div className="stats">{metrics.map(([label,value])=><article className="stat" key={label}><span>{label}</span><strong>{value}</strong></article>)}</div><p className="data-note">A stored response or returned tool is not proof that the task succeeded. A client acknowledgment does not prove that a file or external action was delivered. Tool events may include multiple events per call.</p></div>;
 }
 
@@ -498,7 +503,7 @@ function EvidencePanel({route,choose,askAboutRequest}){
     {view==="request"&&<form className="toolbar" onSubmit={e=>{e.preventDefault();const id=input.trim();if(!evidenceUuid(id)){setError("Enter a valid request UUID.");return;}inspectRequest(id)}}><label>Request ID (UUID) <input required value={input} onChange={e=>setInput(e.target.value)} maxLength={36}/></label><button disabled={busy}>Inspect</button></form>}
     {view==="recent"&&<form className="toolbar" onSubmit={e=>{e.preventDefault();if(recentDraft.conversation_id.trim()&&!evidenceUuid(recentDraft.conversation_id.trim())){setError("Enter a valid conversation UUID or leave it blank.");return;}if(recentDraft.start&&recentDraft.end&&recentDraft.start>recentDraft.end){setError("The start date must not follow the end date.");return;}setOffset(0);setRecentFilter(Object.fromEntries(Object.entries(recentDraft).filter(([,v])=>v.trim()).map(([k,v])=>[k,v.trim()])))}}><label>From (UTC)<input type="date" value={recentDraft.start} onChange={e=>setRecentDraft(d=>({...d,start:e.target.value}))}/></label><label>Through (UTC)<input type="date" value={recentDraft.end} onChange={e=>setRecentDraft(d=>({...d,end:e.target.value}))}/></label><label>Conversation ID (optional)<input maxLength={36} value={recentDraft.conversation_id} onChange={e=>setRecentDraft(d=>({...d,conversation_id:e.target.value}))}/></label><button disabled={busy}>Apply filters</button><button type="button" disabled={busy} onClick={()=>{setRecentDraft({start:"",end:"",conversation_id:""});setRecentFilter({});setOffset(0)}}>Clear</button></form>}
     {busy&&<p role="status">Loading recorded activity…</p>}{error&&<p role="alert">{error}</p>}
-    {currentData&&<><p className="data-note">Observed at {data.observed_at}</p>{view==="request"&&<><RequestSummary key={requestId} data={data} requestId={requestId}/><RequestInvestigation data={data} requestId={requestId} choose={choose} askAboutRequest={askAboutRequest}/></>}
+    {currentData&&<><p className="data-note">Observed at {formatLocalTimestamp(data.observed_at)} (local time) · UTC records remain in the tables.</p>{view==="request"&&<><RequestSummary key={requestId} data={data} requestId={requestId}/><RequestInvestigation data={data} requestId={requestId} choose={choose} askAboutRequest={askAboutRequest}/></>}
       <div className="toolbar"><button onClick={()=>downloadEvidence(data)}>Download diagnostic data (JSONL)</button>{data.pagination&&<><button disabled={busy||offset===0} onClick={()=>setOffset(o=>Math.max(0,o-100))}>Previous page</button><span>Page {Math.floor(offset/100)+1}</span><button disabled={busy||data.pagination.next_offset==null} onClick={()=>setOffset(data.pagination.next_offset)}>Next page</button></>}</div>
       {view==="request"?<>
         {["failure_diagnostic","tool_events","browser_delivery","workflows"].map(name=><EvidenceTable key={name} title={friendlyEvidenceName(name)} report={data.sources?.[name]} onRequestInspect={inspectRequest}/>)}
