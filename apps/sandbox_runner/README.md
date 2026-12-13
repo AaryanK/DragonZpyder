@@ -17,16 +17,29 @@ and checks dimensions, duration and full decoding. Both checks must pass before
 rollout. Check image size, cold start, memory and existing MCP/Computer regression
 tests before deploying. Build-time imports alone do not prove guest execution.
 
-ManimGL (3Blue1Brown's manimlib), graphical applications, dynamic package fetching,
-larger rendering limits and a live multimodal correction loop are separate
-increments. The guest denies UNIX sockets as well as Internet sockets, so
-installing GUI binaries alone does not qualify their execution. Keep the current
-offline boundary and user separation; any future package broker must be designed
-and qualified separately. No production availability is claimed by this change.
+Additional candidate capabilities now include ManimGL 1.7.2 in a separate
+read-only venv, Blender, FreeCAD and OpenSCAD. These are headless CPU-only.
+Run `DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 node workstation_extended_qualification.mjs`
+in the dedicated qualification deployment to check each independently. ManimGL's
+software EGL backend and graphical applications must pass the real filtered
+guest tests; no relaxation of UNIX socket or network isolation is introduced.
+The candidate wheelhouse supports offline project-local Python installation
+from a small reviewed cache; approved local wheels can also be used. Arbitrary
+online package fetching and system package installation by users are not supported.
 
-## Shared namespace execution host for MCP (2026-12-10)
+An opt-in 120-second namespace command limit requires
+`DRAGONZPYDER_COMPUTER_EXTENDED_COMMANDS_ENABLED=1` on both runner and API/worker.
+The default remains 60 seconds. The signed transport, namespace watchdog,
+guest supervisor and per-process CPU deadline are extended together. Existing
+run budgets and admission limits continue to apply. No background process
+survival, durable render queue or cancellation semantics are claimed.
 
-The existing private Computer service can additionally host the fixed MCP protocol executor. Build `apps/sandbox_runner/Dockerfile.namespace` from the repository root so the API's canonical MCP code is packaged directly. The exact signed `/v2/computer/mcp-operation` route requires durable nonce coordination and `DRAGONZPYDER_MCP_EXECUTION_HOST_ENABLED=1`; it is not a user Computer tool or session. UID/GID 10002 is separate from all Computer guests (10001); credentials are transient stdin and only enter the isolated SDK child after namespace attestation. The API keeps identity, grants, approvals and encrypted durable credentials. No direct-connect fallback. The existing Computer guest stays offline. The API must explicitly set `DRAGONZPYDER_MCP_REMOTE_RUNNER_ENABLED=1` only after the host is deployed; actual signed preflight, OAuth and Computer regression acceptance remain necessary.
+The existing authorized visual review tool now also samples six video frames
+with timestamps, checks source and preview digests, and invokes the same
+metered vision operation. It does not verify every frame, audio or mathematical
+correctness; the harness must repair identified issues and re-review.
+No production availability is claimed. Image build, real namespace tests,
+capacity and regression checks remain rollout gates.
 
 ## 2026-12-04 — Railway-native Computer service (qualification pending)
 
