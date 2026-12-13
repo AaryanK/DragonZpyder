@@ -30,7 +30,7 @@ async function verifyView(v,tool){
  if(digest!==v.sha256)throw Error("App resource integrity check failed.");
  return v;
 }
-export function McpAppFrame({view,alias,session,scope,onClose}){
+export function McpAppFrame({view,alias,session,scope,onClose,initialResult=null}){
  const iframe=React.useRef(null);
  const [status,setStatus]=React.useState("Starting isolated app"),[height,setHeight]=React.useState(340),[reads,setReads]=React.useState(0);
  React.useEffect(()=>{
@@ -39,7 +39,7 @@ export function McpAppFrame({view,alias,session,scope,onClose}){
    const bridge=new AppBridge(null,{name:"DragonZpyder",version:"1.0.0"},{serverTools:{}},{hostContext:{theme:document.documentElement.dataset.theme==="dark"?"dark":"light",displayMode:"inline",availableDisplayModes:["inline"]}});
    const fail=()=>{if(current())setStatus("App connection unavailable. Close and reopen to try again.");};
    bridge.onsandboxready=()=>{if(current()&&!loaded){loaded=true;void bridge.sendSandboxResourceReady({html:view.html,sandbox:"allow-scripts"}).catch(fail);}};
-   bridge.oninitialized=()=>{if(current()){initialized=true;clearTimeout(timer);setStatus("Connected · reviewed reads only");}};
+   bridge.oninitialized=()=>{if(current()&&!initialized){initialized=true;clearTimeout(timer);setStatus("Connected · reviewed reads only");if(initialResult){void bridge.sendToolInput({arguments:initialResult.arguments}).then(()=>current()?bridge.sendToolResult(initialResult.result):undefined).then(()=>{if(current())setStatus("Connected · recorded result loaded");}).catch(fail);}}};
    bridge.onsizechange=({height:h})=>{if(current()&&Number.isFinite(h))setHeight(Math.max(220,Math.min(720,Math.round(h))));};
    bridge.oncalltool=async params=>{
      if(!current()||!initialized||!view.read_tools.includes(params.name)||remaining<=0||inflight>=2)return errorResult();
@@ -60,7 +60,7 @@ export function McpAppFrame({view,alias,session,scope,onClose}){
    // No direct server client, OAuth token, arbitrary host tool or global context.
    void bridge.connect(new PostMessageTransport(node.contentWindow,node.contentWindow)).then(()=>{if(current())node.srcdoc=sandboxDocument(location.origin);}).catch(fail);
    return()=>{active=false;controller.abort();clearTimeout(timer);void bridge.close().catch(()=>{});};
- },[view,alias,session,scope]);
+ },[view,alias,session,scope,initialResult]);
  return <section className="dz-app-frame" aria-label={"Interactive app "+view.tool_name}>
    <div className="dz-app-frame-head"><strong>{view.tool_name}</strong><small role="status">{status}{reads>0?" · "+reads+" confirmed reads":""}</small><button type="button" onClick={onClose}>Close view</button></div>
    <iframe ref={iframe} sandbox="allow-scripts" title={"MCP App sandbox: "+view.tool_name} referrerPolicy="no-referrer" style={{height,width:"100%",border:0}}/>
@@ -97,7 +97,27 @@ export function McpAppPicker({alias,session,scope}){
  {opened.map(view=><McpAppFrame key={view.view_token} view={view} alias={alias} session={session} scope={scope} onClose={()=>setOpened(old=>old.filter(v=>v!==view))}/>)}
  </div>;
 }
-export function McpWorkspaceApps({session,scope,visible}){
+function McpRecordedResult({record,session,scope}){
+ const [view,setView]=React.useState(null),[busy,setBusy]=React.useState(false),[error,setError]=React.useState("");
+ const ref=React.useRef(null);
+ React.useEffect(()=>()=>ref.current?.abort(),[]);
+ async function open(){
+   if(busy||view||workspaceState.session!==session||workspaceState.conversationId!==scope)return;
+   const c=new AbortController();ref.current?.abort();ref.current=c;setBusy(true);setError("");
+   try{
+     const receipt=await verifyView(await requestJson(route(record.account_id)+"/open",{method:"POST",body:{tool_name:record.tool_name},signal:c.signal}),record.tool_name);
+     if(receipt.resource_id_sha256!==record.resource_id_sha256)throw Error("The provider changed the view associated with this result.");
+     if(!c.signal.aborted&&workspaceState.session===session&&workspaceState.conversationId===scope)setView(receipt);
+   }catch(e){if(!c.signal.aborted)setError(e.message||"Recorded result view unavailable.");}
+   finally{if(!c.signal.aborted)setBusy(false);}
+ }
+ return <section className="dz-app-picker" aria-label={"Recorded app result "+record.tool_name}>
+ <strong>{record.tool_name}</strong><small>From a completed MCP read in this conversation. Opening the view does not repeat that read.</small>
+ {view?<McpAppFrame view={view} alias={record.account_id} session={session} scope={scope} initialResult={record} onClose={()=>setView(null)}/>:<button type="button" disabled={busy} onClick={open}>Open result view</button>}
+ {error&&<p role="alert">{error}</p>}
+ </section>;
+}
+export function McpWorkspaceApps({session,scope,visible,results=[]}){
  const state=useWorkspaceState();
  const [catalog,setCatalog]=React.useState(null),[alias,setAlias]=React.useState(""),[error,setError]=React.useState("");
  React.useEffect(()=>{
@@ -114,6 +134,7 @@ export function McpWorkspaceApps({session,scope,visible}){
  if(!visible||state.session!==session||state.conversationId!==scope)return null;
  const accounts=catalog?.session===session&&catalog?.scope===scope?catalog.accounts:null;
  return <section className="dz-desk-pane" aria-label="Interactive apps"><h2>Interactive apps</h2>
+ {results.map(record=><McpRecordedResult key={record.id} record={record} session={session} scope={scope}/>)}
  {error?<p role="alert">{error}</p>:!accounts?<p role="status">Checking app availability…</p>:!accounts.length?<p>No connected accounts with a configured interactive app host. Connect a compatible provider in Apps.</p>:<>
  <label>Connected app<select value={alias} onChange={e=>setAlias(e.target.value)}><option value="">Choose an account</option>{accounts.map(x=><option key={x.connection_id} value={x.connection_id}>{x.label||x.provider_id}</option>)}</select></label>
  {accounts.some(x=>x.connection_id===alias)&&<McpAppPicker key={alias} alias={alias} session={session} scope={scope}/>}</>}

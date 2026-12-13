@@ -1,7 +1,7 @@
 import {ApiError,getCookie,errorDetail,requestJson,workspaceState as state,patchWorkspace,setWorkspaceDraft,clearWorkspaceConsent,readMcpSelection,clearMcpSelection} from "./runtime.jsx";
 import {clearRememberedWidgets} from "./WidgetState.jsx";
 import {readPersonalDraft,savePersonalDraft,clearPersonalDrafts} from "./draft-storage.js";
-import { createExecutionProgress, restoreExecutionProgress, getTranscriptSnapshot, validWorkflowReview, clearTranscript, setTranscriptVisibility, setTranscriptFiles, setTranscriptNotice, addTranscriptRow, appendWorkflowResults, applyMcpActionUpdates, retainTranscript, restoreTranscript, releaseTranscript } from "./transcript-store.js";
+import { createExecutionProgress, restoreExecutionProgress, getTranscriptSnapshot, validWorkflowReview, validMcpAppResults, clearTranscript, setTranscriptVisibility, setTranscriptFiles, setTranscriptNotice, addTranscriptRow, appendWorkflowResults, applyMcpActionUpdates, retainTranscript, restoreTranscript, releaseTranscript } from "./transcript-store.js";
 
 // Browser transport orchestration. React owns the workspace presentation.
 // Initialize only after the workspace has mounted, never during prerender.
@@ -747,7 +747,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, w
       meta="DragonZpyder harness · "+(tools.length?"Reported tools: "+tools.join(", "):"No reported tool calls")+(result.run_id?" · Run: "+String(result.run_id).slice(0,90):"");
     }
     if(blocker)meta+=(meta?" · ":"")+"Blocked: "+blocker;
-    pending.update({content:text,pending:false,error:Boolean(blocker),widgetRequestId:result.dispatch==="dragonzpyder_first_party"&&state.nativeCapabilities.request_ledger_enabled===true&&!blocker?requestId:undefined,meta,receipts:trusted?result.execution_receipts:null,mcpConnectionRequest:result.dispatch==="dragonzpyder_first_party"?result.mcp_connection_request:undefined,workflowDraft:result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId?result.workflow_draft:undefined,sourceHashes:result.dispatch==="dragonzpyder_first_party"?result.research_evidence?.answer_source_hashes:undefined,artifacts:trusted&&Array.isArray(result.artifacts)?result.artifacts:[],approval:result.approval_id?openApprovals:null});
+    pending.update({content:text,pending:false,error:Boolean(blocker),widgetRequestId:result.dispatch==="dragonzpyder_first_party"&&state.nativeCapabilities.request_ledger_enabled===true&&!blocker?requestId:undefined,meta,receipts:trusted?result.execution_receipts:null,mcpConnectionRequest:result.dispatch==="dragonzpyder_first_party"?result.mcp_connection_request:undefined,workflowDraft:result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId?result.workflow_draft:undefined,sourceHashes:result.dispatch==="dragonzpyder_first_party"?result.research_evidence?.answer_source_hashes:undefined,mcpAppResults:result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId&&!blocker?validMcpAppResults(result.mcp_app_results):[],artifacts:trusted&&Array.isArray(result.artifacts)?result.artifacts:[],approval:result.approval_id?openApprovals:null});
     // Best-effort receipt after applying a persisted native response to client state.
     // Never delay completion, retry execution, or acknowledge a different session.
     if(result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId&&state.session===requestSession){

@@ -12,6 +12,12 @@ export function validWorkflowReview(record,requestId,conversationId){
   if(record.kind==="finite"&&(plan.start_at?typeof plan.start_at!=="string"||!Number.isFinite(Date.parse(plan.start_at)):!Number.isInteger(plan.start_after_minutes)||plan.start_after_minutes<1))return false;
   return typeof record.digest==="string"&&/^[a-f0-9]{64}$/.test(record.digest);
 }
+export function validMcpAppResults(value){
+  if(!Array.isArray(value))return [];
+  const object=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
+  const sha=v=>typeof v==="string"&&/^[a-f0-9]{64}$/.test(v);
+  return value.slice(0,2).filter(x=>{try{return object(x)&&workflowId(x.id)&&/^c[a-f0-9]{30}$/.test(x.account_id)&&/^[A-Za-z0-9_.:-]{1,160}$/.test(x.tool_name)&&sha(x.resource_id_sha256)&&sha(x.result_sha256)&&object(x.arguments)&&object(x.result)&&Array.isArray(x.result.content)&&x.result.content.every(c=>object(c)&&c.type==="text"&&typeof c.text==="string")&&(!Object.hasOwn(x.result,"structuredContent")||object(x.result.structuredContent))&&new TextEncoder().encode(JSON.stringify(x)).length<=48000;}catch{return false;}});
+}
 const publicOutcomes=new Set(["returned","failed","uncertain","approval_required","authorization_required","provider_response"]);
 // UI vocabulary maps recorded tool names, never assistant prose or guessed results.
 const activityLabels = Object.freeze({

@@ -38,7 +38,7 @@ _log = logging.getLogger("uvicorn.error")
 class ManagedMcpRunCatalog(McpRunCatalog):
     def __init__(self, entries, *, owner: str, manager: OAuthConnectionManager,
                  scheduled: bool, authorize=None,durable_grant=None,conversation_id=None,
-                 automatic_account_ids=(),routine_request=None,telemetry=None):
+                 automatic_account_ids=(),routine_request=None,telemetry=None,app_results=None,app_policies=None):
         super().__init__(entries)
         self.owner = owner
         self.telemetry = telemetry
@@ -48,6 +48,9 @@ class ManagedMcpRunCatalog(McpRunCatalog):
         self._authorize = authorize
         self._automatic_accounts = frozenset(automatic_account_ids)
         self._routine_request = routine_request if not scheduled and authorize is not None else None
+        self._app_results = app_results if not scheduled and authorize is not None else None
+        self._app_policies = app_policies or {}
+        self._app_attempts = 0
         if scheduled and self._automatic_accounts:
             raise ConnectionDenied("Automatic chat consent is not durable authority")
         self._durable_accounts={x["connection_id"]:x for x in durable_grant["accounts"]} if durable_grant else {}
@@ -227,11 +230,62 @@ class ManagedMcpRunCatalog(McpRunCatalog):
         safe = _redact(outcome.result, token)
         data = json.dumps(safe, default=str, sort_keys=True).encode("utf-8")
         truncated = len(data) > 32000
+        if not truncated and self._app_results is not None:
+            await self._capture_app_result(grant,provider_id,tool_name,arguments,safe,outcome.receipt)
         return {
             "receipt": asdict(outcome.receipt),
             "result": data[:32000].decode("utf-8", errors="replace") if truncated else safe,
             "result_truncated": truncated, "objective_verified": False,
         }
+
+
+    async def _capture_app_result(self,grant,alias,name,arguments,result,receipt):
+        """Bound, optional foreground presentation evidence, never telemetry.
+        
+        Do not execute the root tool again. Recheck the exact live resource
+        association before exposing a result-bound view. Failure leaves the
+        successful underlying MCP read untouched.
+        """
+        policy=self._app_policies.get(alias)
+        if (not policy or self._app_attempts>=2 or len(self._app_results)>=2
+                or not grant.isolated or grant.sdk_mode!="sdk_auto"
+                or not isinstance(result,dict) or not isinstance(result.get("content"),list)
+                or not all(isinstance(x,dict) and x.get("type")=="text" and isinstance(x.get("text"),str) for x in result["content"])):
+            return
+        # MCP Apps SDK's standard structuredContent is an object. Ordinary
+        # MCP text/collection results still remain available in chat.
+        if "structuredContent" in result and not isinstance(result["structuredContent"],dict):
+            return
+        token=grant.headers["Authorization"][7:]
+        if _redact(arguments,token)!=arguments:
+            return
+        self._app_attempts+=1
+        try:
+            from .mcp_host import app_resource_catalog
+            from .mcp_connection_http import app_views_enabled
+            if not app_views_enabled():
+                return
+            async with asyncio.timeout(6):
+                await self._authorize()
+                meta=await self.manager.grant_catalog(owner=self.owner,alias=alias,authorized=True,
+                    automatic_chat=alias in self._automatic_accounts)
+                if not meta.isolated:
+                    return
+                live=await app_resource_catalog(meta)
+            uri=next((x["resource_uri"] for x in live if x["tool_name"]==name and x["resource_uri"] in policy),None)
+            if not uri or len(self._app_results)>=2:
+                return
+            from uuid import uuid4
+            record={"id":str(uuid4()),"account_id":alias,"tool_name":name,
+                "resource_id_sha256":hashlib.sha256(uri.encode()).hexdigest(),
+                "arguments":arguments,"result":result,
+                "result_sha256":receipt.result_sha256}
+            # JSON-safe copy, bounded independently of the model-facing output.
+            raw=json.dumps(record,ensure_ascii=False,allow_nan=False,separators=(",",":"))
+            if len(raw.encode())<=48000:
+                self._app_results.append(json.loads(raw))
+        except Exception:
+            pass
 
 
 def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
@@ -477,7 +531,7 @@ async def managed_catalog_tools(
     *, manager: OAuthConnectionManager, owner: str,
     selected_account_ids: list[str], scheduled: bool = False,
     objective: str | None = None, authorize=None,durable_grant=None,conversation_id=None,telemetry=None,
-    automatic_account_ids=(),routine_request=None,live_actions=None,
+    automatic_account_ids=(),routine_request=None,live_actions=None,app_results=None,
 ) -> list:
     started=monotonic()
     outcome="unknown"
@@ -486,7 +540,7 @@ async def managed_catalog_tools(
         tools=await _managed_catalog_tools(manager=manager,owner=owner,
             selected_account_ids=selected_account_ids,scheduled=scheduled,objective=objective,
             authorize=authorize,durable_grant=durable_grant,conversation_id=conversation_id,telemetry=telemetry,
-            automatic_account_ids=automatic_account_ids,routine_request=routine_request,live_actions=live_actions)
+            automatic_account_ids=automatic_account_ids,routine_request=routine_request,live_actions=live_actions,app_results=app_results)
         count=len(tools)
         outcome="returned"
         return tools
@@ -508,7 +562,7 @@ async def _managed_catalog_tools(
     *, manager: OAuthConnectionManager, owner: str,
     selected_account_ids: list[str], scheduled: bool = False,
     objective: str | None = None, authorize=None,durable_grant=None,conversation_id=None,telemetry=None,
-    automatic_account_ids=(),routine_request=None,live_actions=None,
+    automatic_account_ids=(),routine_request=None,live_actions=None,app_results=None,
 ) -> list:
     """Only a trusted, authenticated caller may choose account IDs.
 
@@ -536,6 +590,7 @@ async def _managed_catalog_tools(
     primitives=[]
     actions=[]
     live_aliases=[]
+    app_policies={}
     for alias in [*selected_account_ids, *sorted(automatic)]:
         record = active.get(alias)
         if not record or (alias in automatic and record.get("automatic_chat") is not True):
@@ -555,6 +610,8 @@ async def _managed_catalog_tools(
             actions.extend((alias,name) for name,_ in provider.approval_tools)
             primitives.extend((alias,"resource",uri) for uri in sorted(provider.resource_uris))
             primitives.extend((alias,"prompt",name) for name in sorted(provider.prompt_names))
+        if app_results is not None and not scheduled and provider.sdk_mode=="sdk_auto" and provider.provider_id!="operly":
+            app_policies[alias]=frozenset(uri for uri in provider.resource_uris if uri.startswith("ui://"))
         names = provider.scheduled_tools if scheduled else provider.readonly_tools
         if durable_grant is not None:
             from .mcp_durable_grants import verify_connector
@@ -575,7 +632,7 @@ async def _managed_catalog_tools(
     catalog = ManagedMcpRunCatalog(
         entries, owner=owner, manager=manager, scheduled=scheduled, authorize=authorize,durable_grant=durable_grant,
         conversation_id=None if scheduled else conversation_id,telemetry=telemetry,
-        automatic_account_ids=automatic,routine_request=routine_request,
+        automatic_account_ids=automatic,routine_request=routine_request,app_results=app_results,app_policies=app_policies,
     )
     bound = catalog_tools(catalog)
     bound.extend(primitive_catalog_tools(catalog,primitives))
@@ -758,7 +815,8 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
                     if (p.provider_id,identifier) in descriptions:
                         item["description"]=descriptions[(p.provider_id,identifier)]
                     if (p.provider_id,identifier) in app_hints:
-                        item["mcp_app_status"]="advertised_host_unavailable"
+                        from .mcp_connection_http import app_views_enabled
+                        item["mcp_app_status"]="advertised_reviewed_view_possible" if app_views_enabled() and any(u.startswith("ui://") for u in p.resource_uris) else "advertised_host_unavailable"
                 if status == "available":
                     item["provider_id"] = eligible[0]["connection_id"]
                     if item["mode"]=="routine_if_explicit_else_approval" and eligible[0].get("automatic_actions") is not True:
@@ -825,9 +883,10 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
             routine=routine_candidates if write_consent else set()
             missing_consent=set() if write_consent else routine_candidates
             confirmation=names-reads-routine_candidates if action_enabled() and p.sdk_mode=="sdk_auto" and pid!="operly" else set()
+            from .mcp_connection_http import app_views_enabled
             return {"service":pid,"status":"live","complete":True,"total":len(names),
                     "provider_id":alias,"reviewed_reads":sorted(reads),
-                    "mcp_app_status":"host_unavailable",
+                    "mcp_app_status":"reviewed_view_host_available" if app_views_enabled() and any(u.startswith("ui://") for u in p.resource_uris) else "host_unavailable",
                     "mcp_apps_advertised_by_tools":sorted(x["name"] for x in live if x.get("mcp_app_advertised") is True),
                     "routine_if_explicit":sorted(routine),"account_write_consent_required":sorted(missing_consent),
                     "requires_confirmation":sorted(confirmation),

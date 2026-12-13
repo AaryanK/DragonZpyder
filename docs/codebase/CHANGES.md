@@ -3376,3 +3376,12 @@ Source-grounded discovery only, not native interactive GenUI or signed APK accep
 - `api/agent_platform/native_workflows.py`: route preference changes through existing frozen finite plan confirmation; rebind the same appearance tools at wake, require the original live identity session, block trigger-based preference mutations and storage-unavailable phases.
 - `web/frontend/src/WorkflowReview.jsx`: expose exact appearance patch and inter-phase delay before confirmation.
 - `api/tests/test_workflow_reference_contract.py`: actual deterministic chain with existing appearance service fixture, live revision binding and rejected untrusted/invalid mutation bindings.
+
+## 2026-12-13 — Result-bound MCP Apps composition
+- `api/agent_platform/mcp_managed_catalog.py`: optional bounded Web run-local presentation capture from completed reviewed reads and fresh exact resource association; no root tool replay or telemetry payload, model catalogue distinguishes enabled host from advertised UI.
+- `api/agent_platform/mcp_connection_http.py`: return digest of current live reviewed resource identity for exact result binding.
+- `api/agent_platform/first_party_chat.py`: bind presentation capture only to authenticated foreground Web text requests and carry result records in the existing owner-scoped response receipt.
+- `web/frontend/src/transcript-store.js`: validate bounded result records and identities.
+- `web/frontend/src/workspace-controller.js`: admit only exact current response result records to native transcript.
+- `web/frontend/src/McpAppHost.jsx`: open the exact bound view, compare resource identity and deliver recorded tool arguments then result through official AppBridge lifecycle, no replay.
+- `web/frontend/src/WorkspaceDesk.jsx`: reversible automatic Apps layout on actual current read evidence and show recorded result views without executing external HTML automatically.

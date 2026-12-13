@@ -1967,6 +1967,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             if payload.allow_computer:
                 raise HTTPException(503,"Computer admission not configured") from None
             computer_run = computer_artifacts = None
+    from .mcp_connection_http import app_views_enabled
+    app_results=[] if authority is None and payload.interaction_modality=="text" and payload.request_id and request.headers.get("x-dz-client-surface")=="web" and app_views_enabled() else None
     chosen = payload.mcp_connection_ids
     if len(chosen) != len(set(chosen)):
         raise HTTPException(400, "Duplicate MCP account selection")
@@ -2003,6 +2005,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     scheduled=False, objective=payload.message, conversation_id=conversation_id,
                     automatic_account_ids=automatic,live_actions=live_actions, telemetry=run_telemetry,
                     routine_request=(payload.request_id,payload.message) if discover_apps and payload.request_id else None,
+                    **({"app_results":app_results} if app_results is not None else {}),
                     **({"authorize":authority or authorize_apps} if authority or discover_apps else {}),
                 ))
             except (ConnectionDenied, ValueError, RuntimeError):
@@ -2451,6 +2454,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         pass
     return {
         "artifacts": generated,
+        **({"mcp_app_results":app_results} if app_results else {}),
         "capability_selection":{"automatic":automatic,"computer_bound":computer_run is not None,"media_bound":media_run is not None,"durable_bound":bool(workflow_tools)},
         "artifact_delivery": delivery,
         "artifact_quality":[{"id":f["id"],**quality_receipts[f["id"]]} for f in generated if f["id"] in quality_receipts],

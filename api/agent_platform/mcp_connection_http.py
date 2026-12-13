@@ -185,7 +185,8 @@ async def open_app_view(alias:str,payload:OpenAppView,request:Request):
         # Initial host is reviewed-read-only. No mutation grant or arbitrary
         # provider tools enter the view; all calls reauthorize below.
         return JSONResponse({"tool_name":payload.tool_name,"html":data["html"],
-            "sha256":data["sha256"],"view_token":_view_token(owner,session,alias,payload.tool_name,uri),
+            "sha256":data["sha256"],"resource_id_sha256":hashlib.sha256(uri.encode()).hexdigest(),
+            "view_token":_view_token(owner,session,alias,payload.tool_name,uri),
             "read_tools":sorted(provider.readonly_tools)},
             headers={"Cache-Control":"no-store","Referrer-Policy":"no-referrer"})
     except ConnectionDenied:
