@@ -4,7 +4,8 @@ export const DESK_COMPONENTS=Object.freeze({
  work:Object.freeze({title:"Work Area",source:"response_table",kind:"genui"}),
  sources:Object.freeze({title:"Sources",source:"recorded_retrieval",kind:"native"}),
  files:Object.freeze({title:"Files",source:"conversation_artifacts",kind:"native"}),
- activity:Object.freeze({title:"Activity",source:"execution_receipts",kind:"native"})
+ activity:Object.freeze({title:"Activity",source:"execution_receipts",kind:"native"}),
+ apps:Object.freeze({title:"Interactive apps",source:"reviewed_mcp_views",kind:"mcp"})
 });
 export const DESK_IDS=Object.freeze(Object.keys(DESK_COMPONENTS));
 export const DEFAULT_DESK=Object.freeze({panels:Object.freeze([{id:"chat",size:2},{id:"work",size:3},{id:"sources",size:1}].map(Object.freeze))});
