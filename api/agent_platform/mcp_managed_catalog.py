@@ -508,16 +508,22 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
             return {**failure(exc,read=True),"retryable":False,"do_not_retry":False,"executed":False}
 
     @tool
-    async def create_workspace_document(drive_account:str,editor_account:str,kind:str,creation:dict,updates:dict)->dict:
+    async def create_workspace_document(drive_account:str,editor_account:str,kind:str,creation:dict,updates:dict,quality_requirements:dict|None=None)->dict:
         """Create one native Google Doc, Sheet, or Slides deck via Drive then populate and read it back.
         Use only on a user-requested new native file. Discover both services with list_app_tools first.
         kind is docs, sheets, or slides. creation is the exact Drive create_file arguments; supply
         contentMimeType, not deprecated mimeType. updates is the exact editor batchUpdate arguments
         without its document/spreadsheet/presentation ID; the server binds the ID returned by Drive.
         Preserve every argument if this operation pauses for connection or provider approval.
-        A readback confirms a retrieved file, not semantic correctness. Never replay uncertain writes.
+        Specify quality_requirements as minimum native features: docs headings/tables/images;
+        sheets sheets/formulas/charts/conditional_formats; slides slides/visual_slides.
+        Check calculation errors, requested features, and nonempty content after readback.
+        Use native heading styles, tables, charts and diagrams when requested; inspect rendered
+        output separately and validate financial/business formulas against independent expectations.
+        Preserve existing file IDs on partial failure; never replay uncertain writes.
         """
         from .workspace_results import result_object,failure
+        from .workspace_quality import inspect, requirements, read_arguments
         from .google_workspace_mcp import endpoint
         editors={"docs":("update_doc","read_doc","documentId","document"),
                  "sheets":("update_spreadsheet","get_spreadsheet","spreadsheetId","spreadsheet"),
@@ -532,6 +538,12 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
                 or creation.get("disableConversionToGoogleType") is True
                 or not isinstance(updates.get("requests"),list) or not updates["requests"]):
                 raise ValueError("Invalid creation plan")
+            minima=requirements(kind,quality_requirements,updates)
+            # Match the actual action admission bound before creating an empty file.
+            if (len(mcp_actions.canonical(creation))>16000 or
+                len(mcp_actions.canonical({**updates,id_key:"x"*200}))>16000):
+                return {"status":"failed","stage":"preflight","error_code":"workspace_plan_exceeds_action_bound",
+                        "message":"Use a bounded creation plan; no file was created.","do_not_retry":False}
             if not dynamic_pair(drive_account,"create_file") or not dynamic_pair(editor_account,write):
                 return {"status":"failed","error_code":"workspace_catalog_missing","message":"Discover the live Drive and editor actions before creating a file."}
             await catalog._authorize()
@@ -577,19 +589,26 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
             edited=await stage(editor_account,write,{**updates,id_key:ident},"workspace-populate")
         except Exception as exc:
             return {**failure(exc),"stage":"populate","file_id":ident}
-        if edited.get("status")!="completed":return {**edited,"stage":"populate","file_id":ident,"create_action_id":created.get("action_id")}
+        if edited.get("status")!="completed" and edited.get("status")!="unknown":
+            return {**edited,"stage":"populate","file_id":ident,"create_action_id":created.get("action_id"),"view_url":file.get("viewUrl")}
+        # A read is safe even when the population mutation is uncertain. Do not
+        # infer that its exact effect occurred just from a nonempty artifact.
         try:
-            checked=await catalog.invoke(editor_account,read,{id_key:ident},read_info["schema_sha256"])
+            read_args=read_arguments(kind,ident,read_info.get("input_schema",{}))
+            checked=await catalog.invoke(editor_account,read,read_args,read_info["schema_sha256"])
         except Exception as exc:
             return {**failure(exc,read=True),"stage":"readback","file_id":ident,"do_not_retry":True}
         if checked.get("status") in ("approval_required","unknown","failed"):
             return {**checked,"stage":"readback","file_id":ident}
-        if result_object(checked.get("result")) is None:
-            return {"status":"failed","stage":"readback","file_id":ident,"do_not_retry":True,
-                    "message":"The editor did not return a structured readback."}
-        return {"status":"completed","stage":"readback","file_id":ident,"mime_type":expected,
+        quality=inspect(kind,ident,result_object(checked.get("result")),minima,
+                        truncated=bool(checked.get("result_truncated")))
+        status=("unknown" if edited.get("status")=="unknown" else
+                "completed" if quality["status"]=="structural_pass" else "failed")
+        return {"status":status,"stage":"readback","file_id":ident,"mime_type":expected,
             "view_url":file.get("viewUrl"),"create_action_id":created.get("action_id"),
-            "update_action_id":edited.get("action_id"),"readback_observed":True,"objective_verified":False}
+            "update_action_id":edited.get("action_id"),"readback_observed":quality["status"]!="incomplete",
+            "objective_verified":False,"quality":quality,"do_not_retry":True,
+            "message":"Preserve this file; inspect and repair defects in place. Structural checks do not verify visual design or semantic correctness."}
 
     for t in (describe_mcp_action,prepare_mcp_action):
         t.handle_tool_error=True
