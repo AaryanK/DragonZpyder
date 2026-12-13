@@ -1,5 +1,10 @@
 # Codebase change records
 
+## 2026-12-13 — Google Workspace reconnect recovery
+
+- `web/frontend/src/NativeMcpCenter.jsx`: Expose reconnect on inactive Google accounts when no active connection exists for that service; focus its explicit scope chooser and reset the authorization selection to that service only. Do not start OAuth or grant scopes until the user confirms.
+- `web/frontend/tests/native-routing.spec.js`: Cover revoked Contacts recovery, focus, read-only defaults, preservation of Gmail, and no premature authorization.
+
 ## 2026-12-13 — Google Workspace stateless routing repair
 
 - `api/agent_platform/mcp_host.py`: Use stateless transport for pinned Google endpoints and send Mcp-Method and applicable Mcp-Name routing headers; safely classify known HTTP 400 JSON-RPC failures; preserve signed grants, schema checks and explicit provider approval.
@@ -4124,3 +4129,5 @@ Production acceptance after PR #387 showed repeated schema failures, including p
 - `apps/sandbox_runner/scope.test.mjs`: Verify long commands are denied by default and bounded when explicitly authorized.
 - `apps/sandbox_runner/workstation_extended_qualification.mjs`: Exercise CAD, ManimGL, offline packages and multi-minute execution in a synthetic namespace.
 - `apps/sandbox_runner/workstation_qualification.mjs`: Verify CPU package imports, Cairo math rendering, LaTeX and decode inside a synthetic namespace.
+- `.github/workflows/cpu-workstation.yml`: Qualify private procfs mounts on the disposable offline CI host; retain actual isolation and software gates.
+- `apps/sandbox_runner/namespace_backend.mjs`: Record bounded stderr only for the fixed credential-free startup probe, without exposing production workload output.

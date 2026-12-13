@@ -226,6 +226,19 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
       if(live()&&mounted.current)window.location.assign(url.href);
     }catch(e){invalidateMutation();if(live()&&mounted.current){setError(e.message);setBusy(false);}if(mutation.current===session)mutation.current=null;}
   };
+  const prepareWorkspaceReconnect=provider=>{
+    if(busy||mutation.current||!live()||!ready||!workspaceProviders.some(p=>p.provider_id===provider))return;
+    // Reauthorization is explicit and scoped to this service; never carry a
+    // previous batch selection into a reconnect.
+    setGoogleSelected({[provider]:true});
+    setGoogleModes(old=>({...old,[provider]:"read"}));
+    setGoogleScopes(old=>{const next={...old};delete next[provider];return next;});
+    requestAnimationFrame(()=>{
+      const target=dialogRef.current?.querySelector('[data-workspace-provider="'+provider+'"] input');
+      target?.focus();
+      target?.scrollIntoView({block:"center"});
+    });
+  };
   const connectWorkspace=async()=>{
     if(busy||mutation.current||!live()||!ready)return;
     const queue=workspaceProviders.filter(p=>googleSelected[p.provider_id]).map(p=>({id:p.provider_id,scopes:[...selectedScopes(p)],actions:googleModes[p.provider_id]==="write"}));
@@ -345,11 +358,11 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
               {account.expires_at&&<details className="fe15-diagnostics"><summary>Connection details</summary><small>Recorded access-token expiry: {new Date(account.expires_at).toLocaleString()}</small></details>}
             </div>
             {account.status==="active"?<button className="dz-center-small-button" type="button" disabled={busy||!ready} onClick={()=>void disconnect(account)}>Disconnect</button>:
-              !googleProvider(account.provider_id)&&providers.some(p=>p.provider_id===account.provider_id)&&<button className="dz-center-small-button" type="button" disabled={busy||!ready} onClick={()=>void connect(account.provider_id)}>Reconnect (new authorization)</button>}
+              providers.some(p=>p.provider_id===account.provider_id)&&(!googleProvider(account.provider_id)||workspaceProviders.some(p=>p.provider_id===account.provider_id))&&<button className="dz-center-small-button" type="button" disabled={busy||!ready} onClick={()=>googleProvider(account.provider_id)?prepareWorkspaceReconnect(account.provider_id):void connect(account.provider_id)}>Reconnect (new authorization)</button>}
           </div></React.Fragment>)}</div>
           {workspaceProviders.length>0&&<section className="dz-center-stack" aria-label="Google Workspace setup">
             <h3>Google Workspace</h3><p>Choose the services and exact Google permissions you want. Each selected service is authorized in sequence using the same Google sign-in window; no unselected service is connected.</p>
-            {workspaceProviders.map(p=><div key={p.provider_id} className="dz-center-row"><ProviderIcon provider={p.provider_id}/><div className="dz-center-row-body">
+            {workspaceProviders.map(p=><div key={p.provider_id} data-workspace-provider={p.provider_id} className="dz-center-row"><ProviderIcon provider={p.provider_id}/><div className="dz-center-row-body">
               <label><input type="checkbox" disabled={busy||!ready} checked={googleSelected[p.provider_id]===true} onChange={e=>setGoogleSelected(old=>({...old,[p.provider_id]:e.target.checked}))}/> <strong>{providerName(p.provider_id)}</strong></label>
               {googleSelected[p.provider_id]&&<><label>Chat access <select disabled={busy||!ready} value={googleModes[p.provider_id]||"read"} onChange={e=>{const mode=e.target.value;setGoogleModes(old=>({...old,[p.provider_id]:mode}));setGoogleScopes(old=>({...old,[p.provider_id]:mode==="write"?p.requested_scopes:p.requested_scopes.filter(x=>x.endsWith(".readonly")||x.endsWith("/userinfo.profile")||x.endsWith(".freebusy")||x.endsWith(".readstate"))}));}}><option value="read">Read only</option>{p.provider_id!=="googlepeople"&&<option value="write">Read and requested writes</option>}</select></label>
                 <details open><summary>Google OAuth permissions</summary>{(p.requested_scopes||[]).map(scope=><label key={scope} style={{overflowWrap:"anywhere"}}><input type="checkbox" disabled={busy||!ready} checked={selectedScopes(p).includes(scope)} onChange={e=>setGoogleScopes(old=>({...old,[p.provider_id]:e.target.checked?[...selectedScopes(p),scope]:selectedScopes(p).filter(x=>x!==scope)}))}/> {scope.replace("https://www.googleapis.com/auth/","")}</label>)}</details></>}
