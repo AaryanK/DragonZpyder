@@ -10,6 +10,8 @@ HINTS={
     "http_not_found":"Check the requested resource and account access.",
     "approval_required":"The provider requires an interactive approval.",
     "invalid_arguments":"Inspect the advertised schema and correct the arguments.",
+    "action_policy_denied":"The action was denied by the local connection or action policy; inspect current account authorization and action identity.",
+    "local_permission_denied":"A local permission or artifact authorization check denied the operation.",
     "schema_changed":"Describe the current tool before calling it.",
     "output_schema":"The provider result did not match its advertised schema.",
     "transport_connect":"The provider connection failed.",
@@ -21,6 +23,14 @@ HINTS={
 def failure(exc,*,read=False):
     from .mcp_network_boundary import child_failure
     code=child_failure(exc)
+    if code=="child_rejected":
+        from .mcp_connections import ConnectionDenied
+        if isinstance(exc,ConnectionDenied):
+            code="action_policy_denied"
+        elif isinstance(exc,PermissionError):
+            code="local_permission_denied"
+        elif isinstance(exc,ValueError):
+            code="invalid_arguments"
     return {"status":"failed" if read else "unknown","error_code":code,
             "message":HINTS.get(code,"Provider operation did not return a confirmed result."),
             "retryable":bool(read and code in TRANSIENT),"do_not_retry":not read}
