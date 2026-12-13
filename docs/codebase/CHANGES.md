@@ -1,5 +1,18 @@
 # Codebase change records
 
+## 2026-12-13 — Digest-bound video quality and exact historical action receipts
+
+- `api/agent_platform/media_composition.py`: Add an isolated video validation program using fixed container demuxers, source digest before/after decoding, positive decoded frame count, measured duration and a non-silent audio signal check. Extend narration-timed static storyboards to four minutes at 12 fps, retaining wall-clock and storage bounds. No claim of speech recognition or visual synchronization.
+- `api/agent_platform/computer_artifacts.py`: Validate video before publication, enforce consistent filename/MIME, compare the validated digest with exported bytes, and retain structural receipts alongside independent storage readback.
+- `api/agent_platform/first_party_chat.py`: Pass the trusted quality receipt collector to computer publication; recover digest-matched video validation receipts from settled continuation ancestry and show upper duration bounds correctly.
+- `api/agent_platform/execution_contract.py`: Recognize explicit companion-output clauses after a direct creation request; require one exact published video to satisfy decode, non-silent audio when requested, and explicit duration-range obligations. Do not combine passing properties of different drafts.
+- `api/agent_platform/mcp_actions.py`, `api/agent_platform/mcp_managed_catalog.py`: Allow exact historical action receipt lookup to rebuild current dynamic discovery only after encrypted record integrity, owner and conversation checks. No redispatch.
+- `api/agent_platform/harness.py`: Distinguish decoded audio signal from verified spoken narration/caption quality and retain user requirements.
+- `api/tests/test_cross_capability_media.py`: Real FFmpeg positive/negative fixtures for audible, silent, video-only and fake MP4; verify duration range, companion file and exact digest constraints.
+- `api/tests/test_mcp_actions.py`: Verify historical receipt recovery, cross-owner/conversation denial before rediscovery and no duplicate mutation.
+
+Local command smoke tests using actual FFmpeg confirmed positive frames and progress for three synthetic files and peak audio -17.7 dB versus -91 dB for silence. These are not exact-head CI, provider acceptance or full semantic QA. Exact-head CI required. Google Gmail MCP get_message provides attachment metadata; as of 2026-12-01, RAW attachment retrieval requires a separate Gmail REST attachment read. No new REST egress or production scopes were authorized.
+
 ## 2026-12-13 — Committed artifact continuity and provider-form attachment delivery
 
 - `api/agent_platform/artifacts.py`: Authorize historical generated outputs only with exact owner, current accepted request, same conversation, settled publishing request and committed artifact digest; exclude intermediate assets. Expose bounded metadata without retrieving bytes.
