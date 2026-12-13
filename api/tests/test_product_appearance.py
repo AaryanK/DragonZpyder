@@ -108,6 +108,7 @@ def test_unregistered_font_rejected(font):
 def test_desk_layout_validation_revision_and_owner_scope():
     from agent_platform.first_party_chat import DeskLayoutPatch, _write_desk, _read_desk
     from uuid import uuid4
+    cid=uuid4()
     layout={"panels":[{"id":"chat","size":2},{"id":"work","size":3},{"id":"sources","size":1}]}
     for invalid in [
         {"panels":[{"id":"chat","size":2}]*3},
@@ -115,9 +116,9 @@ def test_desk_layout_validation_revision_and_owner_scope():
         {**layout,"css":"bad"},
     ]:
         with pytest.raises(ValidationError):
-            DeskLayoutPatch(expected_revision=0,layout=invalid)
+            DeskLayoutPatch(conversation_id=cid,expected_revision=0,layout=invalid)
     with pytest.raises(ValidationError):
-        DeskLayoutPatch(expected_revision=0,layout=layout,owner_id="other")
+        DeskLayoutPatch(conversation_id=cid,expected_revision=0,layout=layout,owner_id="other")
     class DeskDB:
         def __init__(self):
             self.projects=set()
@@ -125,7 +126,9 @@ def test_desk_layout_validation_revision_and_owner_scope():
         @asynccontextmanager
         async def transaction(self):
             yield
-        async def fetchval(self,sql,owner,project):
+        async def fetchval(self,sql,owner,project,*args):
+            if args:
+                return 1 if (owner,project,args[0]) in self.memberships else None
             return 1 if (owner,project) in self.projects else None
         async def fetchrow(self,sql,owner,project):
             return self.rows.get((owner,project))
@@ -138,14 +141,18 @@ def test_desk_layout_validation_revision_and_owner_scope():
         db=DeskDB()
         p,q=uuid4(),uuid4()
         db.projects={("a",p),("a",q),("b",p)}
-        first=await _write_desk(db,"a",p,DeskLayoutPatch(expected_revision=0,layout=layout))
+        db.memberships={("a",p,cid)}
+        first=await _write_desk(db,"a",p,DeskLayoutPatch(conversation_id=cid,expected_revision=0,layout=layout))
         assert first=={"revision":1,"layout":layout,"previous_layout":None}
         assert (await _read_desk(db,"a",q))["revision"]==0
         assert (await _read_desk(db,"b",p))["revision"]==0
         with pytest.raises(HTTPException) as exc:
-            await _write_desk(db,"a",p,DeskLayoutPatch(expected_revision=0,layout=None))
+            await _write_desk(db,"a",p,DeskLayoutPatch(conversation_id=cid,expected_revision=0,layout=None))
         assert exc.value.status_code==409
-        restored=await _write_desk(db,"a",p,DeskLayoutPatch(expected_revision=1,layout=first["previous_layout"]))
+        with pytest.raises(HTTPException) as exc:
+            await _write_desk(db,"a",q,DeskLayoutPatch(conversation_id=cid,expected_revision=0,layout=layout))
+        assert exc.value.status_code==409
+        restored=await _write_desk(db,"a",p,DeskLayoutPatch(conversation_id=cid,expected_revision=1,layout=first["previous_layout"]))
         assert restored=={"revision":2,"layout":None,"previous_layout":layout}
         with pytest.raises(HTTPException) as exc:
             await _read_desk(db,"c",p)
