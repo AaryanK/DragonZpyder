@@ -19,7 +19,7 @@ import {WorkflowReview} from "./WorkflowReview.jsx";
 import {WorkspaceResultCards} from "./WorkspaceResultCards.jsx";
 import {validArtifact,subscribeTranscript,getTranscriptSnapshot,getInitialTranscriptSnapshot,summarizeExecutionSteps,executionStepPresentation,executionStepStatus,validWorkflowReview} from "./transcript-store.js";
 import {requestJson} from "./runtime.jsx";
-import {useWorkspaceDesk,WorkspaceDesk,NamedWorkspaceLibrary} from "./WorkspaceDesk.jsx";
+import {useWorkspaceDesk,WorkspaceDesk,NamedWorkspaceLibrary,SharedApplications} from "./WorkspaceDesk.jsx";
 import {DEFAULT_DESK,verifyRecordedLinks} from "./workspace-layout.js";
 
 
@@ -668,5 +668,5 @@ function V4Projects({state,onClose}){
  {active&&<article className="v4-product-card"><h3>{active.name}</h3><form className="v4-filter-row" onSubmit={async e=>{e.preventDefault();await mutate("/"+active.id,"PATCH",{name:rename.trim()});}}><input aria-label="Rename project" maxLength={80} required value={rename} onChange={e=>setRename(e.target.value)}/><button type="submit" disabled={busy||!rename.trim()||rename.trim()===active.name}>Rename</button></form>
  <form className="v4-filter-row" onSubmit={async e=>{e.preventDefault();if(await mutate("/"+active.id+"/conversations/"+conversation,"PUT"))setConversation("");}}><select aria-label="Add conversation" value={conversation} onChange={e=>setConversation(e.target.value)}><option value="">Select a conversation</option>{native.filter(x=>!active.conversations.some(y=>y.id===x.id)).map(x=><option key={x.id} value={x.id}>{x.title||"Conversation"}</option>)}</select><button type="submit" disabled={busy||!conversation}>Move to project</button></form>
  {active.conversations.map(x=><div className="v4-filter-row" key={x.id}><button type="button" onClick={()=>{onClose();void state.openConversation?.(x.id,{archived:false});}}>{x.title||"Conversation"}</button><button disabled={busy} type="button" onClick={()=>void mutate("/"+active.id+"/conversations/"+x.id,"DELETE")}>Remove from folder</button></div>)}
- <button type="button" disabled={busy} onClick={async()=>{if(window.confirm("Delete this folder? Its conversations will be kept.")&&await mutate("/"+active.id,"DELETE"))setSelected(null);}}>Delete folder</button></article>}</section>;
+ <button type="button" disabled={busy} onClick={async()=>{if(window.confirm("Delete this folder? Its conversations will be kept.")&&await mutate("/"+active.id,"DELETE"))setSelected(null);}}>Delete folder</button></article>}{state.nativeCapabilities.shared_applications_enabled===true&&<SharedApplications key={state.session.accountId||state.profile?.id} session={state.session}/>}</section>;
 }

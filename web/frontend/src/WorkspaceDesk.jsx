@@ -396,3 +396,67 @@ export function WorkspaceDesk({desk,enabled,children,activity,renderFiles}){
  {ordered.map(id=>id==="chat"?panels.chat:<div key={id} data-panel-id={id} className="dz-desk-slot" style={visible?grid.cells[id]:undefined} hidden={!visible||!grid.visible.has(id)}>{panels[id]}</div>)}
  </div>;
 }
+
+
+// Independent shared data applications use server ACLs and revision checks.
+// They never mount another user's private transcript, tools or artifacts.
+export function SharedApplications({session}){
+ const base="/dz/v2/personal/applications";
+ const [items,setItems]=React.useState([]),[selected,setSelected]=React.useState(null),[receipt,setReceipt]=React.useState(null),[draft,setDraft]=React.useState(null);
+ const [title,setTitle]=React.useState(""),[token,setToken]=React.useState(""),[label,setLabel]=React.useState(""),[role,setRole]=React.useState("viewer");
+ const [invite,setInvite]=React.useState(""),[members,setMembers]=React.useState([]),[notice,setNotice]=React.useState(""),[busy,setBusy]=React.useState(false);
+ const controller=React.useRef(null),locked=React.useRef(false),latest=React.useRef(null);
+ const dirty=!!receipt&&!!draft&&JSON.stringify(receipt.data)!==JSON.stringify(draft);
+ latest.current={selected,dirty,receipt};
+ const current=()=>controller.current&&!controller.current.signal.aborted&&workspaceState.session===session;
+ const validSummary=x=>x&&uuid(x.id)&&typeof x.title==="string"&&Number.isSafeInteger(x.revision)&&x.revision>0&&["owner","editor","viewer"].includes(x.role);
+ const valid=x=>validSummary(x)&&Array.isArray(x.data?.columns)&&x.data.columns.length>=1&&x.data.columns.length<=12&&x.data.columns.every(c=>typeof c.label==="string"&&["text","number"].includes(c.kind))&&Array.isArray(x.data.rows)&&x.data.rows.length<=200&&x.data.rows.every(row=>Array.isArray(row)&&row.length===x.data.columns.length&&row.every(v=>typeof v==="string"&&v.length<=500));
+ const loadList=async()=>{const r=await requestJson(base,{signal:controller.current.signal});if(!Array.isArray(r.applications)||!r.applications.every(validSummary))throw Error("Invalid application inventory");if(current())setItems(r.applications);};
+ async function read(id,{replace=true}={}){
+   const r=await requestJson(base+"/"+id,{signal:controller.current.signal});
+   if(!valid(r)||r.id!==id)throw Error("Invalid application receipt");
+   if(!current())return;
+   if(!replace&&(latest.current.selected!==id||latest.current.dirty||locked.current))return;
+   setReceipt(r);setDraft(r.data);setSelected(id);
+   if(r.role==="owner"){const m=await requestJson(base+"/"+id+"/members",{signal:controller.current.signal});if(current()&&(replace||latest.current.selected===id)&&Array.isArray(m.members))setMembers(m.members);}
+   else setMembers([]);
+ }
+ React.useEffect(()=>{const c=new AbortController();controller.current=c;locked.current=false;void loadList().catch(e=>{if(current())setNotice(e.message);});return()=>{c.abort();controller.current=null;};},[session]);
+ React.useEffect(()=>{
+  if(!selected)return;
+  const refresh=()=>{if(document.visibilityState!=="visible"||!current()||locked.current)return;void (async()=>{
+   try{
+    if(latest.current.dirty){
+     const r=await requestJson(base+"/"+selected,{signal:controller.current.signal});
+     if(!valid(r)||r.id!==selected)throw Error("Invalid application receipt");
+     if(current()&&latest.current.selected===selected&&r.revision!==latest.current.receipt?.revision)setNotice("Another editor saved changes. Review before saving.");
+    }else await read(selected,{replace:false});
+   }catch(e){if(current()&&latest.current.selected===selected){if(e.status===404||e.status===403){setReceipt(null);setDraft(null);setSelected(null);setMembers([]);}setNotice(e.message);}}
+  })();};
+  const timer=window.setInterval(refresh,10000);window.addEventListener("focus",refresh);return()=>{window.clearInterval(timer);window.removeEventListener("focus",refresh);};
+ },[selected,session]);
+ async function act(fn){
+   if(!current()||locked.current)return;
+   locked.current=true;setBusy(true);setNotice("");
+   try{await fn();}catch(e){if(current()){setNotice(e.status===409?"Concurrent change detected. Your draft is retained; reload to review.":e.message||"Application action not confirmed.");if(e.status===404||e.status===403){setSelected(null);setReceipt(null);setDraft(null);setMembers([]);}}}
+   finally{locked.current=false;if(current())setBusy(false);}
+ }
+ function open(id){if(dirty&&!window.confirm("Discard unsaved application edits?"))return;setInvite("");void act(()=>read(id));}
+ const editable=receipt&&["owner","editor"].includes(receipt.role),owner=receipt?.role==="owner";
+ const setCell=(i,j,value)=>setDraft(old=>({...old,rows:old.rows.map((row,k)=>k===i?row.map((v,n)=>n===j?value:v):row)}));
+ return <section aria-label="Independent shared applications" className="v4-product-card"><h2>Shared applications</h2><p>Independent data tables, with explicit access roles. Sharing an application does not share any conversation, provider connection or private file.</p>
+ <div className="v4-filter-row"><label>New application name<input maxLength={80} value={title} onChange={e=>setTitle(e.target.value)}/></label><button type="button" disabled={busy||!title.trim()} onClick={()=>void act(async()=>{if(dirty&&!window.confirm("Discard unsaved application edits?"))return;const r=await requestJson(base,{method:"POST",body:{id:crypto.randomUUID(),title:title.trim(),data:{columns:[{label:"Item",kind:"text"},{label:"Value",kind:"number"}],rows:[["",""]]}},signal:controller.current.signal});if(!valid(r))throw Error("Creation not confirmed");setTitle("");setInvite("");await loadList();await read(r.id);})}>Create table application</button></div>
+ <div className="v4-filter-row"><label>Invitation code<input type="password" autoComplete="off" maxLength={43} value={token} onChange={e=>setToken(e.target.value)}/></label><label>Your display label<input maxLength={80} value={label} onChange={e=>setLabel(e.target.value)}/></label><button type="button" disabled={busy||token.length!==43||!label.trim()} onClick={()=>void act(async()=>{if(dirty&&!window.confirm("Discard unsaved application edits?"))return;const r=await requestJson(base+"/join",{method:"POST",body:{token,label:label.trim()},signal:controller.current.signal});if(!valid(r))throw Error("Join not confirmed");setToken("");setInvite("");await loadList();await read(r.id);})}>Join application</button></div>
+ <button type="button" disabled={busy} onClick={()=>void act(loadList)}>Refresh applications</button>
+ <ul>{items.map(x=><li key={x.id}><button type="button" disabled={busy} aria-pressed={x.id===selected} onClick={()=>open(x.id)}>{x.title} · {x.role}</button></li>)}</ul>
+ {receipt&&draft&&<article><h3>{receipt.title}</h3><p>Revision {receipt.revision} · {receipt.role}{dirty?" · Unsaved changes":""}</p>
+ <div style={{overflowX:"auto"}}><table aria-label="Shared data table"><thead><tr>{draft.columns.map((c,j)=><th key={j} scope="col">{editable?<><input aria-label={"Column "+(j+1)+" label"} maxLength={80} value={c.label} disabled={busy} onChange={e=>setDraft(old=>({...old,columns:old.columns.map((v,k)=>k===j?{...v,label:e.target.value}:v)}))}/><select aria-label={"Column "+(j+1)+" type"} disabled={busy} value={c.kind} onChange={e=>setDraft(old=>({...old,columns:old.columns.map((v,k)=>k===j?{...v,kind:e.target.value}:v)}))}><option value="text">Text</option><option value="number">Number</option></select></>:c.label}</th>)}{editable&&<th scope="col">Row actions</th>}</tr></thead><tbody>{draft.rows.map((row,i)=><tr key={i}>{row.map((v,j)=><td key={j}>{editable?<input disabled={busy} type={draft.columns[j].kind==="number"?"number":"text"} step="any" maxLength={500} aria-label={"Row "+(i+1)+" column "+(j+1)} value={v} onChange={e=>setCell(i,j,e.target.value.slice(0,500))}/>:v}</td>)}{editable&&<td><button type="button" disabled={busy} aria-label={"Remove row "+(i+1)} onClick={()=>setDraft(old=>({...old,rows:old.rows.filter((_,k)=>k!==i)}))}>Remove</button></td>}</tr>)}</tbody></table></div>
+ {editable&&<div className="dz-center-row-actions"><button type="button" disabled={busy||draft.rows.length>=200} onClick={()=>setDraft(old=>({...old,rows:[...old.rows,old.columns.map(()=>"")]}))}>Add row</button><button type="button" disabled={busy||draft.columns.length>=12} onClick={()=>setDraft(old=>({columns:[...old.columns,{label:"Column "+(old.columns.length+1),kind:"text"}],rows:old.rows.map(row=>[...row,""])}))}>Add column</button><button type="button" disabled={busy||draft.columns.length<=1} onClick={()=>{if(window.confirm("Remove the final column from your draft?"))setDraft(old=>({columns:old.columns.slice(0,-1),rows:old.rows.map(row=>row.slice(0,-1))}));}}>Remove last column</button><button type="button" disabled={busy||!dirty} onClick={()=>void act(async()=>{const r=await requestJson(base+"/"+selected,{method:"PATCH",body:{expected_revision:receipt.revision,data:draft},signal:controller.current.signal});if(!valid(r)||r.id!==selected||JSON.stringify(r.data)!==JSON.stringify(draft))throw Error("Save not confirmed");setReceipt(r);setDraft(r.data);setNotice("Shared application saved.");})}>Save shared data</button></div>}
+ <button type="button" disabled={busy} onClick={()=>{if(!dirty||window.confirm("Discard unsaved draft and reload latest shared data?"))void act(()=>read(selected));}}>Reload shared data</button>
+ {owner&&<details><summary>Manage access</summary><label>Invitation role<select value={role} onChange={e=>setRole(e.target.value)}><option value="viewer">Viewer</option><option value="editor">Editor</option></select></label><button type="button" disabled={busy} onClick={()=>void act(async()=>{const r=await requestJson(base+"/"+selected+"/invites",{method:"POST",body:{role},signal:controller.current.signal});if(typeof r.token!=="string"||r.token.length!==43)throw Error("Invitation not confirmed");setInvite(r.token);})}>Create one-use invitation</button>
+ {invite&&<div><p>Share this code privately with the intended participant. It expires in 24 hours; anyone holding it may redeem it once.</p><input aria-label="New invitation code" readOnly value={invite}/><button type="button" onClick={()=>setInvite("")}>Hide code</button></div>}
+ <button type="button" disabled={busy} onClick={()=>void act(async()=>{await requestJson(base+"/"+selected+"/invites",{method:"DELETE",signal:controller.current.signal});setInvite("");setNotice("Pending invitations revoked.");})}>Revoke pending invitations</button>
+ <ul>{members.map(m=><li key={m.principal_id}>{m.label} · {m.role} <button type="button" disabled={busy} onClick={()=>{if(window.confirm("Revoke this participant’s application access?"))void act(async()=>{await requestJson(base+"/"+selected+"/members/"+encodeURIComponent(m.principal_id),{method:"DELETE",signal:controller.current.signal});const r=await requestJson(base+"/"+selected+"/members",{signal:controller.current.signal});setMembers(r.members);});}}>Revoke {m.label}</button></li>)}</ul>
+ <button type="button" disabled={busy} onClick={()=>{if(window.confirm("Delete this shared application and its data for all participants?"))void act(async()=>{await requestJson(base+"/"+selected+"?expected_revision="+receipt.revision,{method:"DELETE",signal:controller.current.signal});setSelected(null);setReceipt(null);setDraft(null);setInvite("");setMembers([]);await loadList();});}}>Delete shared application</button></details>}</article>}
+ {notice&&<p role="status">{notice}</p>}</section>;
+}

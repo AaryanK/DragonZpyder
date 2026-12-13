@@ -14,6 +14,7 @@ import logging
 import math
 import re
 import os
+import secrets
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from time import monotonic_ns
@@ -223,6 +224,30 @@ async def prepare_conversation_layouts(db):
     for privilege in ("SELECT","INSERT","UPDATE","DELETE"):
         if not await db.fetchval("SELECT has_table_privilege(current_user,$1,$2)","dz_personal_conversation_layouts",privilege):
             raise RuntimeError("Conversation layout storage permissions missing")
+
+
+async def prepare_shared_applications(db):
+    # Independent application objects contain only explicitly authored data.
+    # A grant never conveys the creator's chat, account, artifact or MCP access.
+    async with db.transaction():
+        await db.execute("SELECT pg_advisory_xact_lock(hashtextextended('dz-shared-app-schema-v1',0))")
+        if not await db.fetchval("SELECT to_regclass('dz_shared_applications') IS NOT NULL AND to_regclass('dz_shared_application_members') IS NOT NULL AND to_regclass('dz_shared_application_invites') IS NOT NULL"):
+            await db.execute("""CREATE TABLE IF NOT EXISTS dz_shared_applications (
+                id uuid PRIMARY KEY, owner_id text NOT NULL, title text NOT NULL,
+                revision bigint NOT NULL CHECK (revision>0), data jsonb NOT NULL,
+                updated_at timestamptz NOT NULL DEFAULT now());
+                CREATE TABLE IF NOT EXISTS dz_shared_application_members (
+                app_id uuid NOT NULL REFERENCES dz_shared_applications(id) ON DELETE CASCADE,
+                principal_id text NOT NULL, role text NOT NULL CHECK (role IN ('viewer','editor')),
+                label text NOT NULL, PRIMARY KEY(app_id,principal_id));
+                CREATE TABLE IF NOT EXISTS dz_shared_application_invites (
+                token_hash char(64) PRIMARY KEY, app_id uuid NOT NULL REFERENCES dz_shared_applications(id) ON DELETE CASCADE,
+                role text NOT NULL CHECK (role IN ('viewer','editor')),
+                expires_at timestamptz NOT NULL);""")
+    for table in ("dz_shared_applications","dz_shared_application_members","dz_shared_application_invites"):
+        for privilege in ("SELECT","INSERT","UPDATE","DELETE"):
+            if not await db.fetchval("SELECT has_table_privilege(current_user,$1,$2)",table,privilege):
+                raise RuntimeError("Shared application storage permissions missing")
 
 
 async def prepare_named_workspaces(db):
@@ -569,6 +594,260 @@ async def write_conversation_layout(conversation_id:UUID,payload:ConversationLay
     _conversation_layouts_ready(request)
     async with _conversation_db() as db:
         return await _write_conversation_desk(db,owner,conversation_id,payload)
+
+
+class SharedColumn(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    label:str=Field(min_length=1,max_length=80)
+    kind:Literal["text","number"]
+
+class SharedTable(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    columns:list[SharedColumn]=Field(min_length=1,max_length=12)
+    rows:list[list[str]]=Field(max_length=200)
+
+    @model_validator(mode="after")
+    def typed_cells(self):
+        for row in self.rows:
+            if len(row)!=len(self.columns):
+                raise ValueError("Row width differs from the column schema")
+            for value,column in zip(row,self.columns):
+                if len(value)>500 or re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f]",value):
+                    raise ValueError("Invalid cell text")
+                if column.kind=="number" and value!="":
+                    if len(value)>32 or not re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?",value) or not math.isfinite(float(value)) or abs(float(value))>1e12:
+                        raise ValueError("Invalid numeric cell")
+        if len(self.model_dump_json().encode("utf-8"))>131072:
+            raise ValueError("Application data exceeds size limit")
+        return self
+
+class SharedApplicationCreate(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    id:UUID
+    title:str=Field(min_length=1,max_length=80)
+    data:SharedTable
+
+class SharedApplicationPatch(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    expected_revision:int=Field(ge=1,le=9007199254740990,strict=True)
+    data:SharedTable
+
+class SharedInvite(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    role:Literal["viewer","editor"]
+
+class SharedJoin(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    token:str=Field(pattern=r"^[A-Za-z0-9_-]{43}$")
+    label:str=Field(min_length=1,max_length=80)
+
+def _shared_ready(request):
+    if not getattr(request.app.state,"personal_shared_applications_ready",False):
+        raise HTTPException(503,"Shared application storage unavailable")
+
+async def _shared_app_lock(db,app_id):
+    await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1,0))","dz-shared-app:"+str(app_id))
+
+async def _shared_app_read(db,principal,app_id):
+    row=await db.fetchrow("""SELECT a.id,a.owner_id,a.title,a.revision,a.data,
+        CASE WHEN a.owner_id=$1 THEN 'owner' ELSE m.role END AS role
+        FROM dz_shared_applications a LEFT JOIN dz_shared_application_members m
+        ON m.app_id=a.id AND m.principal_id=$1
+        WHERE a.id=$2 AND (a.owner_id=$1 OR m.principal_id IS NOT NULL)""",principal,app_id)
+    if row is None:
+        raise HTTPException(404,"Application not found")
+    raw=row["data"]
+    data=SharedTable.model_validate(json.loads(raw) if isinstance(raw,str) else raw)
+    return {"id":str(row["id"]),"title":row["title"],"revision":int(row["revision"]),
+            "role":row["role"],"data":data.model_dump(mode="json")}
+
+async def _shared_app_list(db,principal):
+    rows=await db.fetch("""SELECT a.id,a.title,a.revision,
+        CASE WHEN a.owner_id=$1 THEN 'owner' ELSE m.role END AS role
+        FROM dz_shared_applications a LEFT JOIN dz_shared_application_members m
+        ON m.app_id=a.id AND m.principal_id=$1
+        WHERE a.owner_id=$1 OR m.principal_id IS NOT NULL
+        ORDER BY a.updated_at DESC,a.id LIMIT 100""",principal)
+    return {"applications":[{"id":str(r["id"]),"title":r["title"],"revision":int(r["revision"]),"role":r["role"]} for r in rows]}
+
+async def _shared_app_create(db,principal,payload):
+    title=_project_name(payload.title)
+    data=payload.data.model_dump(mode="json")
+    async with db.transaction():
+        await _project_lock(db,principal)
+        await _shared_app_lock(db,payload.id)
+        if await db.fetchval("SELECT 1 FROM dz_shared_applications WHERE id=$1",payload.id):
+            old=await _shared_app_read(db,principal,payload.id)
+            if old["role"]!="owner" or old["title"]!=title or old["data"]!=data:
+                raise HTTPException(409,"Application identifier already used")
+            return old
+        if await db.fetchval("SELECT count(*) FROM dz_shared_applications WHERE owner_id=$1",principal)>=100:
+            raise HTTPException(409,"Application limit reached")
+        await db.execute("INSERT INTO dz_shared_applications(id,owner_id,title,revision,data) VALUES($1,$2,$3,1,$4::jsonb)",payload.id,principal,title,json.dumps(data))
+        return await _shared_app_read(db,principal,payload.id)
+
+async def _shared_app_update(db,principal,app_id,payload):
+    async with db.transaction():
+        await _shared_app_lock(db,app_id)
+        old=await _shared_app_read(db,principal,app_id)
+        if old["role"] not in ("owner","editor"):
+            raise HTTPException(403,"Application is read-only")
+        if old["revision"]!=payload.expected_revision:
+            raise HTTPException(409,"Application changed; review latest values")
+        data=payload.data.model_dump(mode="json")
+        if data!=old["data"]:
+            await db.execute("UPDATE dz_shared_applications SET data=$2::jsonb,revision=revision+1,updated_at=now() WHERE id=$1",app_id,json.dumps(data))
+        return await _shared_app_read(db,principal,app_id)
+
+async def _shared_app_invite(db,principal,app_id,role):
+    async with db.transaction():
+        await _shared_app_lock(db,app_id)
+        if (await _shared_app_read(db,principal,app_id))["role"]!="owner":
+            raise HTTPException(403,"Only the application owner can invite")
+        await db.execute("DELETE FROM dz_shared_application_invites WHERE app_id=$1 AND expires_at<=now()",app_id)
+        if await db.fetchval("SELECT count(*) FROM dz_shared_application_invites WHERE app_id=$1",app_id)>=20:
+            raise HTTPException(409,"Pending invitation limit reached")
+        token=secrets.token_urlsafe(32)
+        digest=hashlib.sha256(token.encode()).hexdigest()
+        await db.execute("INSERT INTO dz_shared_application_invites(token_hash,app_id,role,expires_at) VALUES($1,$2,$3,now()+interval '1 day')",digest,app_id,role)
+        return {"token":token,"role":role,"expires_in_seconds":86400}
+
+async def _shared_app_join(db,principal,payload):
+    digest=hashlib.sha256(payload.token.encode()).hexdigest()
+    label=_project_name(payload.label)
+    async with db.transaction():
+        app_id=await db.fetchval("SELECT app_id FROM dz_shared_application_invites WHERE token_hash=$1 AND expires_at>now()",digest)
+        if app_id is None:
+            raise HTTPException(404,"Invitation unavailable or expired")
+        await _shared_app_lock(db,app_id)
+        invite=await db.fetchrow("SELECT role FROM dz_shared_application_invites WHERE token_hash=$1 AND app_id=$2 AND expires_at>now() FOR UPDATE",digest,app_id)
+        if invite is None:
+            raise HTTPException(404,"Invitation unavailable or expired")
+        if await db.fetchval("SELECT 1 FROM dz_shared_applications WHERE id=$1 AND owner_id=$2",app_id,principal):
+            raise HTTPException(409,"Already the application owner")
+        if await db.fetchval("SELECT count(*) FROM dz_shared_application_members WHERE app_id=$1",app_id)>=50:
+            raise HTTPException(409,"Application member limit reached")
+        # Joining never silently upgrades an existing role; the owner must revoke
+        # and issue a new invitation if the participant's authority should change.
+        await db.execute("""INSERT INTO dz_shared_application_members(app_id,principal_id,role,label)
+            VALUES($1,$2,$3,$4) ON CONFLICT(app_id,principal_id) DO NOTHING""",app_id,principal,invite["role"],label)
+        await db.execute("DELETE FROM dz_shared_application_invites WHERE token_hash=$1",digest)
+        return await _shared_app_read(db,principal,app_id)
+
+@router.get("/applications")
+async def list_shared_applications(request:Request):
+    principal=await _owner(request,changing=False)
+    _shared_ready(request)
+    async with _conversation_db() as db:
+        return await _shared_app_list(db,principal)
+
+@router.post("/applications")
+async def create_shared_application(payload:SharedApplicationCreate,request:Request):
+    principal=await _owner(request,changing=True)
+    _shared_ready(request)
+    async with _conversation_db() as db:
+        return await _shared_app_create(db,principal,payload)
+
+@router.post("/applications/join")
+async def join_shared_application(payload:SharedJoin,request:Request):
+    principal=await _owner(request,changing=True)
+    _shared_ready(request)
+    async with _conversation_db() as db:
+        return await _shared_app_join(db,principal,payload)
+
+@router.get("/applications/{app_id}")
+async def read_shared_application(app_id:UUID,request:Request):
+    principal=await _owner(request,changing=False)
+    _shared_ready(request)
+    async with _conversation_db() as db:
+        return await _shared_app_read(db,principal,app_id)
+
+@router.patch("/applications/{app_id}")
+async def update_shared_application(app_id:UUID,payload:SharedApplicationPatch,request:Request):
+    principal=await _owner(request,changing=True)
+    _shared_ready(request)
+    async with _conversation_db() as db:
+        return await _shared_app_update(db,principal,app_id,payload)
+
+@router.post("/applications/{app_id}/invites")
+async def invite_shared_application(app_id:UUID,payload:SharedInvite,request:Request):
+    principal=await _owner(request,changing=True)
+    _shared_ready(request)
+    async with _conversation_db() as db:
+        return await _shared_app_invite(db,principal,app_id,payload.role)
+
+@router.get("/applications/{app_id}/members")
+async def shared_application_members(app_id:UUID,request:Request):
+    principal=await _owner(request,changing=False)
+    _shared_ready(request)
+    async with _conversation_db() as db:
+        async with db.transaction():
+            await _shared_app_lock(db,app_id)
+            if (await _shared_app_read(db,principal,app_id))["role"]!="owner":
+                raise HTTPException(403,"Only the application owner can view membership")
+            rows=await db.fetch("SELECT principal_id,label,role FROM dz_shared_application_members WHERE app_id=$1 ORDER BY label,principal_id LIMIT 50",app_id)
+            return {"members":[dict(row) for row in rows]}
+
+@router.delete("/applications/{app_id}/members/{member_id}")
+async def revoke_shared_member(app_id:UUID,member_id:str,request:Request):
+    principal=await _owner(request,changing=True)
+    _shared_ready(request)
+    async with _conversation_db() as db:
+        async with db.transaction():
+            await _shared_app_lock(db,app_id)
+            if (await _shared_app_read(db,principal,app_id))["role"]!="owner":
+                raise HTTPException(403,"Only the application owner can revoke membership")
+            await db.execute("DELETE FROM dz_shared_application_members WHERE app_id=$1 AND principal_id=$2",app_id,member_id)
+    return {"removed":True}
+
+@router.delete("/applications/{app_id}/invites")
+async def revoke_shared_invites(app_id:UUID,request:Request):
+    principal=await _owner(request,changing=True)
+    _shared_ready(request)
+    async with _conversation_db() as db:
+        async with db.transaction():
+            await _shared_app_lock(db,app_id)
+            if (await _shared_app_read(db,principal,app_id))["role"]!="owner":
+                raise HTTPException(403,"Only the application owner can revoke invitations")
+            await db.execute("DELETE FROM dz_shared_application_invites WHERE app_id=$1",app_id)
+    return {"removed":True}
+
+@router.delete("/applications/{app_id}")
+async def delete_shared_application(app_id:UUID,expected_revision:int,request:Request):
+    principal=await _owner(request,changing=True)
+    _shared_ready(request)
+    async with _conversation_db() as db:
+        async with db.transaction():
+            await _shared_app_lock(db,app_id)
+            old=await _shared_app_read(db,principal,app_id)
+            if old["role"]!="owner":
+                raise HTTPException(403,"Only the application owner can delete")
+            if old["revision"]!=expected_revision:
+                raise HTTPException(409,"Application changed; refresh before deleting")
+            await db.execute("DELETE FROM dz_shared_applications WHERE id=$1",app_id)
+    return {"removed":True,"id":str(app_id)}
+
+def shared_application_tools(*,owner,db_factory,authorize):
+    from langchain_core.tools import tool
+    @tool
+    async def shared_applications_list()->dict:
+        """List independent shared data applications that the current principal may access."""
+        await authorize()
+        async with db_factory() as db:
+            return await _shared_app_list(db,owner)
+    @tool
+    async def shared_application_get(app_id:UUID)->dict:
+        """Read a shared application and its current revision. Discover ids through the list tool."""
+        await authorize()
+        async with db_factory() as db:
+            return await _shared_app_read(db,owner,app_id)
+    @tool
+    async def shared_application_update(app_id:UUID,expected_revision:int,data:SharedTable)->dict:
+        """Update the independent shared table only when requested by the user and their role permits editing. Use the exact current revision; never retry a conflict without review."""
+        await authorize()
+        async with db_factory() as db:
+            return await _shared_app_update(db,owner,app_id,SharedApplicationPatch(expected_revision=expected_revision,data=data))
+    return [shared_applications_list,shared_application_get,shared_application_update]
 
 
 class NamedWorkspaceCreate(BaseModel):
@@ -1084,7 +1363,8 @@ async def native_status(request:Request):
     # Keep the existing internal capability helper callable without an HTTP
     # request; attach isolated storage readiness only at the surface boundary.
     capabilities=await status()
-    return {**capabilities,"named_workspaces_enabled":bool(capabilities["native_chat_enabled"] and getattr(request.app.state,"personal_named_workspaces_ready",False))}
+    return {**capabilities,"named_workspaces_enabled":bool(capabilities["native_chat_enabled"] and getattr(request.app.state,"personal_named_workspaces_ready",False)),
+            "shared_applications_enabled":bool(capabilities["native_chat_enabled"] and getattr(request.app.state,"personal_shared_applications_ready",False))}
 
 
 @router.get("/computer/allocations")
@@ -3308,6 +3588,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 product_tools=user_context_tools(user_context)
                 if user_context.appearance_ready:
                     product_tools.extend(appearance_tools(owner=user,db_factory=_conversation_db,authorize=authorize_product_context,foreground_message=payload.message))
+                if getattr(request.app.state,"personal_shared_applications_ready",False):
+                    product_tools.extend(shared_application_tools(owner=user,db_factory=_conversation_db,authorize=authorize_product_context))
                 if getattr(request.app.state,"personal_workspace_values_ready",False):
                     product_tools.extend(workspace_value_tools(owner=user,conversation_id=conversation_id,db_factory=_conversation_db,authorize=authorize_product_context))
                 if getattr(request.app.state,"personal_conversation_layouts_ready",False):

@@ -419,3 +419,105 @@ def test_durable_layout_respects_persistent_panel_locks():
     assert not _layout_respects_locks(layout,{**layout,"panels":[layout["panels"][0],{"id":"work","size":4,"locked":True},layout["panels"][2]]})
     assert not _layout_respects_locks(layout,{**layout,"panels":[layout["panels"][0],{"id":"work","size":3},layout["panels"][2]]})
     assert _layout_respects_locks(layout,{**layout,"panels":[layout["panels"][0],layout["panels"][1],{"id":"sources","size":2}]})
+
+
+def test_independent_shared_application_data_roles_and_revision():
+    from uuid import uuid4
+    from agent_platform.first_party_chat import (
+        SharedTable,SharedApplicationCreate,SharedApplicationPatch,SharedJoin,
+        _shared_app_create,_shared_app_read,_shared_app_update,_shared_app_invite,_shared_app_join)
+    from pydantic import ValidationError
+    data={"columns":[{"label":"Item","kind":"text"},{"label":"Amount","kind":"number"}],"rows":[["A","12"]]}
+    with pytest.raises(ValidationError):
+        SharedTable.model_validate({**data,"rows":[["A","NaN"]]})
+    with pytest.raises(ValidationError):
+        SharedTable.model_validate({**data,"rows":[["A"]]})
+    with pytest.raises(ValidationError):
+        SharedTable.model_validate({**data,"owner_id":"someone"})
+    class SharedDB:
+        def __init__(self):
+            self.apps={}
+            self.members={}
+            self.invites={}
+        @asynccontextmanager
+        async def transaction(self):
+            yield
+        async def fetchrow(self,sql,*args):
+            if "FROM dz_shared_applications a" in sql:
+                actor,aid=args
+                a=self.apps.get(aid)
+                if not a:
+                    return None
+                role="owner" if a["owner_id"]==actor else self.members.get((aid,actor),{}).get("role")
+                return {**a,"role":role} if role else None
+            if "SELECT role FROM dz_shared_application_invites" in sql:
+                i=self.invites.get(args[0])
+                return i if i and i["app_id"]==args[1] else None
+            raise AssertionError(sql)
+        async def fetchval(self,sql,*args):
+            if "SELECT count(*) FROM dz_shared_applications" in sql:
+                return sum(a["owner_id"]==args[0] for a in self.apps.values())
+            if "SELECT count(*) FROM dz_shared_application_members" in sql:
+                return sum(aid==args[0] for aid,_ in self.members)
+            if "SELECT count(*) FROM dz_shared_application_invites" in sql:
+                return sum(i["app_id"]==args[0] for i in self.invites.values())
+            if "SELECT app_id FROM dz_shared_application_invites" in sql:
+                return self.invites.get(args[0],{}).get("app_id")
+            if "SELECT 1 FROM dz_shared_applications" in sql:
+                a=self.apps.get(args[0])
+                return 1 if a and (len(args)==1 or a["owner_id"]==args[1]) else None
+            raise AssertionError(sql)
+        async def execute(self,sql,*args):
+            if "pg_advisory_xact_lock" in sql or "expires_at<=now()" in sql:
+                return
+            if "INSERT INTO dz_shared_applications" in sql:
+                aid,owner,title,raw=args
+                self.apps[aid]={"id":aid,"owner_id":owner,"title":title,"revision":1,"data":raw}
+            elif "UPDATE dz_shared_applications" in sql:
+                aid,raw=args
+                self.apps[aid].update(data=raw,revision=self.apps[aid]["revision"]+1)
+            elif "INSERT INTO dz_shared_application_invites" in sql:
+                digest,aid,role=args
+                self.invites[digest]={"app_id":aid,"role":role}
+            elif "INSERT INTO dz_shared_application_members" in sql:
+                aid,actor,role,label=args
+                self.members.setdefault((aid,actor),{"role":role,"label":label})
+            elif "DELETE FROM dz_shared_application_invites WHERE token_hash" in sql:
+                del self.invites[args[0]]
+            else:
+                raise AssertionError(sql)
+    async def run():
+        db=SharedDB()
+        aid=uuid4()
+        first=await _shared_app_create(db,"alice",SharedApplicationCreate(id=aid,title="Research",data=data))
+        assert first["role"]=="owner" and first["revision"]==1
+        with pytest.raises(HTTPException) as hidden:
+            await _shared_app_read(db,"bob",aid)
+        assert hidden.value.status_code==404
+        invite=await _shared_app_invite(db,"alice",aid,"viewer")
+        assert invite["token"] not in db.invites
+        joined=await _shared_app_join(db,"bob",SharedJoin(token=invite["token"],label="Bob"))
+        assert joined["role"]=="viewer" and joined["data"]==data
+        with pytest.raises(HTTPException) as replay:
+            await _shared_app_join(db,"eve",SharedJoin(token=invite["token"],label="Eve"))
+        assert replay.value.status_code==404
+        updated={**data,"rows":[["A","20"]]}
+        patch=SharedApplicationPatch(expected_revision=1,data=updated)
+        with pytest.raises(HTTPException) as read_only:
+            await _shared_app_update(db,"bob",aid,patch)
+        assert read_only.value.status_code==403
+        with pytest.raises(HTTPException) as no_invite:
+            await _shared_app_invite(db,"bob",aid,"editor")
+        assert no_invite.value.status_code==403
+        editor=await _shared_app_invite(db,"alice",aid,"editor")
+        await _shared_app_join(db,"carol",SharedJoin(token=editor["token"],label="Carol"))
+        assert (await _shared_app_update(db,"carol",aid,patch))["revision"]==2
+        assert (await _shared_app_read(db,"alice",aid))["data"]==updated
+        with pytest.raises(HTTPException) as stale:
+            await _shared_app_update(db,"alice",aid,patch)
+        assert stale.value.status_code==409
+        del db.members[(aid,"carol")]
+        with pytest.raises(HTTPException) as revoked:
+            await _shared_app_update(db,"carol",aid,SharedApplicationPatch(expected_revision=2,data=data))
+        assert revoked.value.status_code==404
+    asyncio.run(run())

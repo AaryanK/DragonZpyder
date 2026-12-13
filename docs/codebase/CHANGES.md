@@ -1,5 +1,14 @@
 # Codebase change records
 
+- `api/tests/test_product_appearance.py`: Exercise independent application schema, owner/viewer/editor access, single-use invitation and revision conflicts, including access revocation with a deterministic database fixture.
+
+## 2026-12-13 — Independent shared table applications
+
+- `api/agent_platform/first_party_chat.py`: Independent typed table objects with explicit owner/viewer/editor authorization, revision-checked mutation, one-use expiring hashed invitations and revocation. Agent tools discover and update only objects accessible to the authenticated principal. No sharing of chats, provider grants or private artifacts.
+- `api/main.py`: Isolated readiness for shared application tables; existing features remain available on migration failure.
+- `web/frontend/src/PersonalTemplate.jsx`: Mount capability-gated shared applications within the existing Projects surface.
+- `web/frontend/src/WorkspaceDesk.jsx`: Functional shared table editor, membership management, invitation redemption, visible refresh, draft conflict detection, and explicit saving; no implicit mutation on refresh.
+
 ## 2026-12-13 — Correct panel-lock regression test import
 
 - `web/frontend/scripts/test-workspace-runtime.mjs`: Import the actual moveDesk implementation for the lock invariant fixture; the prior Web failures were a missing test import, not a failed mesh calculation. Retain the assertion and all other tests.
