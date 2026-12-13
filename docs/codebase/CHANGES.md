@@ -1,5 +1,12 @@
 # Codebase change records
 
+## 2026-12-13 — Markdown mathematical typesetting
+
+- `web/frontend/package.json`: Pin KaTeX for locally bundled mathematical typesetting rather than fetching executable code from a CDN.
+- `web/frontend/package-lock.json`: Record pinned renderer and CLI dependency package metadata for reproducible installs.
+- `web/frontend/src/markdown.js`: Tokenize display and inline TeX before Markdown consumes delimiters; render sanitized MathML with trust disabled and bounded macro expansion.
+- `web/frontend/scripts/test-markdown.mjs`: Cover equations, code spans, currency text and untrusted TeX links or external images.
+
 ## 2026-12-13 — Scientific browser acceptance and chart inspection
 
 - `web/frontend/tests/native-routing.spec.js`: Exercise scientific scene arrows, reactive plot paths, computed MathML, reset, invalid expression rejection, chart value inspection, responsive rendering and history restoration in the native chat fixture.
