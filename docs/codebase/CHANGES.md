@@ -3689,3 +3689,14 @@ Qualification gaps: production Drive/People/Calendar/Docs/Sheets/Slides/Gmail ca
 - `web/frontend/src/transcript-store.js`: Preserve server-issued action continuation identity when updating receipts.
 - `web/frontend/src/workspace-controller.js`: Submit server-bound continuation without artificial user messages and restore provider cards.
 - `web/frontend/tests/native-routing.spec.js`: Verify exact browser continuation request identity and hidden synthetic input.
+
+
+## 2026-12-13 — Workspace live acceptance regression containment
+
+- `api/agent_platform/mcp_host.py`: Restore the previous SDK transport for ordinary Google operations; reserve experimental stateless requests for the separately gated interactive approval service, without automatic call replay or optional discovery as a prerequisite.
+- `api/agent_platform/mcp_network_boundary.py`: Log only operation type and fixed error category when signed runner calls return failures.
+- `api/agent_platform/mcp_managed_catalog.py`: Return actionable live catalog and action schema diagnostics; distinguish configured names from live inventory and only expose the gated creation orchestrator when approval support is enabled.
+- `api/agent_platform/harness.py`: Distinguish unavailable schemas/catalogs from actual account permission denials.
+- `api/tests/test_mcp_interactive.py`: Cover exact pinned-provider transport selection for ordinary versus interactive operation.
+
+Production acceptance after PR #387 showed repeated schema failures, including previously working Gmail. The exact underlying remote rejection is not established; this containment restores the previous ordinary SDK path and adds fixed diagnostics. No credential, scope, deployment or approval-flag changes. Live Google verification is required; previous Drive/Contacts failures may remain.

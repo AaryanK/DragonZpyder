@@ -386,10 +386,11 @@ async def run_operation(operation):
             if len(_json(receipt["value"])) > output_limit:
                 raise BoundaryDenied("Remote namespace response exceeds bound")
             return receipt["value"]
-        except ProviderOperationFailure:
+        except ProviderOperationFailure as exc:
+            log.warning("MCP signed execution host operation failed op=%s category=%s",operation["op"],exc.category)
             raise
         except Exception:
-            log.warning("MCP signed execution host operation failed")
+            log.warning("MCP signed execution host operation failed op=%s category=connection_failure",operation["op"])
             raise BoundaryDenied("Restricted provider operation failed") from None
     async with asyncio.timeout(48):
         async with _slots:
