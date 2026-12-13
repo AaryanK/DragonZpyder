@@ -1587,6 +1587,8 @@ async def execute_phase(goal_id,app_state):
                             from .computer_artifacts import computer_artifact_tools
                             chain_tools.extend(computer_tools(run))
                             chain_tools.extend(computer_artifact_tools(computer_binding))
+                            from .media_composition import computer_media_tools
+                            chain_tools.extend(computer_media_tools(computer_binding))
                         origin={"artifacts":[item.model_dump(mode="json") for item in plan.origin_artifacts]}
                         try:
                             chain_result=await asyncio.wait_for(execute_chain(phase.tool_chain,tools=chain_tools,

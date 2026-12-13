@@ -20,3 +20,7 @@ Rejected output repair remains within the configured gateway ceiling and origina
 ## Provider-neutral schema binding
 
 The same signed transport accepts exact JSON paths with base64 or UTF-8 content for any existing authenticated SDK-auto action with a compatible live schema. Use `artifact_bindings` with file ID, path and encoding and an explicit null target. Actual resolved inputs are schema validated at preparation and execution; references remain in the approval ledger. The original Gmail adapter remains convenience syntax, not a platform limitation. URL-only, multipart and legacy protocol adapters still require their actual transport contracts. No production provider invocation is implied by synthetic tests.
+
+## Active-turn context and adaptive inference
+
+Older large successful receipts may be compacted in the inference view with a bounded exact paging tool; checkpoint evidence, recent results and failed/unknown receipts remain unchanged. The initial inference budget is configurable and can grow on output-limit errors up to the existing configured per-model maximum. No gateway budget is raised automatically. Finite deterministic workflows expose media probe and mux under existing computer authority; mismatched durations are a rejected result, not successful media generation. Recurring resources, crash resumption, final artifact lifecycle and live qualification remain release gates.

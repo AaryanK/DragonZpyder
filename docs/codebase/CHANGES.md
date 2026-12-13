@@ -1,5 +1,16 @@
 # Codebase change records
 
+## 2026-12-13 — Adaptive inference and media workflow composition
+
+- `api/agent_platform/harness.py`: Add bounded adaptive inference, pageable current-turn evidence or deterministic media workflow contracts without replaying effects.
+- `api/agent_platform/progress_guard.py`: Add bounded adaptive inference, pageable current-turn evidence or deterministic media workflow contracts without replaying effects.
+- `api/agent_platform/workflow_chains.py`: Add bounded adaptive inference, pageable current-turn evidence or deterministic media workflow contracts without replaying effects.
+- `api/agent_platform/native_workflows.py`: Add bounded adaptive inference, pageable current-turn evidence or deterministic media workflow contracts without replaying effects.
+- `api/agent_platform/media_composition.py`: Add bounded adaptive inference, pageable current-turn evidence or deterministic media workflow contracts without replaying effects.
+- `api/tests/test_cross_capability_media.py`: Add bounded adaptive inference, pageable current-turn evidence or deterministic media workflow contracts without replaying effects.
+
+Offline qualification pending; no runtime deployment claimed.
+
 ## 2026-12-13 — Schema-bound artifact interoperability
 
 - `api/agent_platform/mcp_artifact_binding.py`: Generalize authorized artifact reference paths and preserve ordinary argument limits; update recovery and provider-neutral regressions.

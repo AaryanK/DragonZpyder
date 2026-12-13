@@ -40,6 +40,8 @@ CONTRACTS = {
     "computer_inspect_attachment": ("Bounded extraction with attachment identity", "computer", ("file_id", "unit", "offset")),
     "computer_read_pdf_page": ("Selected page preview and bounded OCR evidence", "computer", ("file_id", "page", "offset")),
     "computer_publish_file": ("Verified published artifact metadata", "publish", ()),
+    "computer_probe_media": ("Actual media stream types, codecs and durations", "computer", ("path",)),
+    "computer_mux_media": ("Validated new audiovisual MP4; no semantic approval", "computer", ("video","audio","output")),
 }
 MAX_RESULT_BYTES = 64000
 

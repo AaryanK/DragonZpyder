@@ -266,15 +266,37 @@ def specialist_specs(models: dict | None = None, search_tools=None) -> list[dict
     return specs
 
 
-def compact_duplicate_research():
+def compact_duplicate_research(receipt_cache=None):
     """Compact exact duplicate source responses for inference only."""
     from langchain.agents.middleware import wrap_model_call
     from .progress_guard import compact_research_messages, compact_model_history
     @wrap_model_call
     async def compact(request, handler):
         messages = compact_model_history(compact_research_messages(request.messages))
+        if receipt_cache is not None:
+            from .progress_guard import compact_active_receipts
+            messages=compact_active_receipts(messages,receipt_cache)
         return await handler(request.override(messages=messages))
     return compact
+
+
+def adaptive_output_schedule(request):
+    """Use the already configured model ceiling, never grant more spending authority."""
+    model=getattr(request,"model",None)
+    ceiling=getattr(model,"max_tokens",None)
+    settings=getattr(request,"model_settings",None) or {}
+    if not isinstance(settings,dict) or type(ceiling) is not int or ceiling<768:
+        return None
+    existing=settings.get("max_tokens")
+    if type(existing) is int and existing>0:
+        ceiling=min(ceiling,existing)
+    raw=os.getenv("DRAGONZPYDER_AGENT_GATEWAY_INITIAL_OUTPUT_TOKENS","8192")
+    if not raw.isascii() or not raw.isdecimal() or len(raw)>6 or int(raw)<768:
+        return None
+    initial=min(ceiling,int(raw))
+    if initial==ceiling:
+        return None
+    return initial,ceiling,settings
 
 
 def bounded_inference_recovery(telemetry=None):
@@ -293,7 +315,13 @@ def bounded_inference_recovery(telemetry=None):
     @wrap_model_call
     async def retry_provider_failure(request, handler):
         nonlocal transport_retried, remaining_repairs
-        attempt = request
+        schedule=adaptive_output_schedule(request)
+        output_limit=schedule[0] if schedule else None
+        def with_budget(candidate):
+            if schedule is None:
+                return candidate
+            return candidate.override(model_settings={**schedule[2],"max_tokens":output_limit})
+        attempt = with_budget(request)
         repairs = 0
         retrying = False
         while True:
@@ -321,7 +349,9 @@ def bounded_inference_recovery(telemetry=None):
                         "Do not regenerate completed work or retry an uncertain external mutation."
                         + (" This is the final repair for this step; use only compact arguments." if repairs == 2 else "")
                     ))
-                    attempt = request.override(messages=[instruction, *request.messages])
+                    if schedule and code=="INFERENCE_OUTPUT_LIMIT_REACHED":
+                        output_limit=min(schedule[1],max(output_limit*2,output_limit+1024))
+                    attempt = with_budget(request.override(messages=[instruction, *request.messages]))
                 elif code == "INFERENCE_PROVIDER_UNAVAILABLE" and not transport_retried:
                     transport_retried = True
                 else:
@@ -757,6 +787,12 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
                    "Do not call select_capabilities for a simple response or a direct tool already visible. "
                    "The current candidate catalog is: "+(catalog or "none")+
                    ". Selection reveals schemas, not permission. Never interpret a draft as an active workflow.")
+    receipt_cache={} if os.getenv("DRAGONZPYDER_AGENT_USE_GATEWAY")=="1" else None
+    receipt_tools=[]
+    if receipt_cache is not None:
+        from .progress_guard import execution_receipt_tool
+        receipt_tools=[execution_receipt_tool(receipt_cache)]
+        prompt += "\nWhen an older receipt is marked receipt_compacted, read_execution_receipt retrieves its exact original evidence. Never infer omitted content."
     # One root registry owns assembly and duplicate-name checks. Provider
     # adapters still own their own grants and scoped execution.
     root_tools = collect_authorized_tools({
@@ -768,6 +804,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         "media": native_media_tools,
         "workflows": workflow_tools,
         "workflow_docs": workflow_docs_tools,
+        "execution_receipts":receipt_tools,
         "memory": memory_tools,
         "account": product_tools,
         "surface": surface_tools,
@@ -802,7 +839,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             TodoListMiddleware(),
             stop_repeating_agent,
             *([reject_unsupported_research] if allow_search else []),
-            compact_duplicate_research(),
+            compact_duplicate_research(receipt_cache),
             *([bounded_inference_recovery(telemetry)] if os.getenv("DRAGONZPYDER_AGENT_USE_GATEWAY") == "1" else []),
             *computer_failure_guard,
             *interpreter,

@@ -104,3 +104,32 @@ def test_rejected_inference_repair_is_bounded(monkeypatch):
     with pytest.raises(ValueError):
         asyncio.run(middleware.awrap_model_call(Request(), fails))
     assert len(calls) == 5  # Only the remaining graph-wide repair.
+
+
+
+def test_active_context_receipts_are_pageable_and_checkpoint_unchanged():
+    from langchain_core.messages import HumanMessage,ToolMessage
+    from agent_platform.progress_guard import compact_active_receipts,execution_receipt_tool
+    old=ToolMessage(content="old evidence "*10000, name="computer_read_file",tool_call_id="old")
+    failed=ToolMessage(content="failure "*10000,name="computer_read_file",tool_call_id="failed",status="error")
+    recent=ToolMessage(content="recent "*10000,name="computer_read_file",tool_call_id="recent")
+    messages=[HumanMessage(content="work"),old,failed,recent]
+    cache={}
+    compacted=compact_active_receipts(messages,cache,trigger_chars=1000,keep_recent=1)
+    assert compacted[1].tool_call_id=="old" and len(compacted[1].content)<len(old.content)
+    assert compacted[2] is failed and compacted[3] is recent
+    assert messages[1].content==old.content and cache["old"]==old.content
+    receipt=execution_receipt_tool(cache).invoke({"tool_call_id":"old","offset":12,"limit":20})
+    assert receipt["content"]==old.content[12:32] and receipt["next_offset"]==32
+
+
+def test_adaptive_output_budget_never_exceeds_configured_model_cap(monkeypatch):
+    from types import SimpleNamespace
+    from agent_platform.harness import adaptive_output_schedule
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_GATEWAY_INITIAL_OUTPUT_TOKENS","4096")
+    request=SimpleNamespace(model=SimpleNamespace(max_tokens=16384),model_settings={})
+    assert adaptive_output_schedule(request)==(4096,16384,{})
+    request.model_settings={"max_tokens":8192}
+    assert adaptive_output_schedule(request)==(4096,8192,{"max_tokens":8192})
+    request.model_settings={"max_tokens":2048}
+    assert adaptive_output_schedule(request) is None

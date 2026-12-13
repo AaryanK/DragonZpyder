@@ -71,7 +71,7 @@ else:
     if not v or not a:
         raise ValueError("Expected video and audio streams")
     if abs(v["duration"] - a["duration"]) > 0.5:
-        print(json.dumps({"status":"duration_mismatch","video_duration":v["duration"],
+        print(json.dumps({"status":"duration_mismatch","ok":False,"video_duration":v["duration"],
                           "audio_duration":a["duration"],"tolerance_seconds":0.5}))
     else:
         try:
