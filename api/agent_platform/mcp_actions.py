@@ -243,7 +243,9 @@ async def _bound_receipt(manager,*,owner,conversation_id,aid,allowed_actions=Non
     return {"action_id":str(aid),"state":state,"expires_at":row["expires_at"].isoformat(),
             "provider_response_observed":state=="completed","effect_verified":False,
             "requires_user_approval":state=="pending",
-            "review_location":"Connected Apps > Pending actions" if state=="pending" else None}
+            "review_location":"Connected Apps > Pending actions" if state=="pending" else None,
+            **(payload["provider_result"] if state=="completed" and allowed_actions is not None
+               and payload["policy"].get("provider_driven_form") and isinstance(payload.get("provider_result"),dict) else {})}
 
 
 async def conversation_receipt(manager,*,owner,conversation_id,aid,allowed_actions):
@@ -434,9 +436,21 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
                 WHERE owner_id=$1 AND id=$2 AND state='executing' RETURNING *""",
                 owner,aid,json.dumps(receipt),sealed,fingerprint)
         else:
-            final=await db.fetchrow("""UPDATE dz_mcp_action_approvals SET state=$3,receipt=$4::jsonb,finished_at=now()
-                WHERE owner_id=$1 AND id=$2 AND state='executing' RETURNING *""",
-                owner,aid,state,json.dumps(receipt) if receipt else None)
+            if payload["policy"].get("provider_driven_form") and (payload.get("continuation") or provider_result is not None):
+                # Terminal continuation state cannot be replayed. Keep only the
+                # bounded, redacted provider result for exact conversation recovery.
+                payload.pop("continuation",None)
+                if state=="completed" and provider_result is not None:
+                    payload["provider_result"]=provider_result
+                final=await db.fetchrow("""UPDATE dz_mcp_action_approvals SET state=$3,receipt=$4::jsonb,
+                    encrypted_payload=$5,approval_digest=$6,finished_at=now()
+                    WHERE owner_id=$1 AND id=$2 AND state='executing' RETURNING *""",
+                    owner,aid,state,json.dumps(receipt) if receipt else None,
+                    manager.cipher.seal(owner,"action:"+str(aid),payload),digest(payload))
+            else:
+                final=await db.fetchrow("""UPDATE dz_mcp_action_approvals SET state=$3,receipt=$4::jsonb,finished_at=now()
+                    WHERE owner_id=$1 AND id=$2 AND state='executing' RETURNING *""",
+                    owner,aid,state,json.dumps(receipt) if receipt else None)
     if final is None:
         raise ConnectionDenied("Action completion unconfirmed")
     if result_sink is not None and state=="completed" and provider_result is not None:
