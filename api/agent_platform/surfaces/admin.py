@@ -29,24 +29,24 @@ class AdminReadContext:
 ADMIN_READ_CONTEXT = ContextVar("dz_admin_read_context", default=None)
 
 
-def bounded_projection(value, *, maximum=48000):
+def bounded_projection(value, *, maximum=48000, record_limit=30):
     """Bound model context without disguising omitted records as absence."""
     def compact(v):
         if isinstance(v, dict):
             out = {str(k): compact(x) for k,x in v.items()}
-            if isinstance(v.get("rows"), list) and len(v["rows"]) > 30:
+            if isinstance(v.get("rows"), list) and len(v["rows"]) > record_limit:
                 out["truncated"] = True
-                out["model_projection_omitted"] = len(v["rows"]) - 30
+                out["model_projection_omitted"] = len(v["rows"]) - record_limit
             return out
         if isinstance(v, list):
-            return [compact(x) for x in v[:30]]
+            return [compact(x) for x in v[:record_limit]]
         if isinstance(v, str):
             return v if len(v)<=1000 else v[:1000]+" [text shortened]"
         return v
     projected=compact(value)
     encoded=json.dumps(projected,default=str,ensure_ascii=False)
     if len(encoded)<=maximum:
-        return {"data":projected,"projection_note":"Lists are limited to 30 entries; source limits also apply. Do not infer missing activity."}
+        return {"data":projected,"projection_note":f"Lists are limited to {record_limit} entries; source limits also apply. Do not infer missing activity."}
     # Preserve source availability and small samples; never return broken JSON.
     return {"state":"partial","projection_note":"Result exceeded model context bound; use narrower filters or the linked admin page.",
             "source_states":{k:{"state":v.get("state","unknown"),"returned":len(v.get("rows",[]))}
@@ -79,7 +79,7 @@ def build_admin_surface_tools():
             if origin and result.get("sources",{}).get("requests",{}).get("state")=="available" and len(result["sources"]["requests"].get("rows",[]))==1:
                 ctx.inspected.add(str(origin))
             ctx.sources.append({"label":"Admin evidence: "+view,"route":route,"observed_at":result.get("observed_at")})
-            return bounded_projection(result)
+            return bounded_projection(result,record_limit=100 if view=="recent" else 30)
         except (ValueError,TypeError,OverflowError):
             return {"state":"unavailable","reason":"Invalid filter or read limit reached."}
         except Exception:
@@ -99,12 +99,12 @@ def build_admin_surface_tools():
             return {"state":"unavailable","reason":"Usage unavailable or invalid filters."}
 
     @tool
-    async def surface_admin_model_calls(request_id: str = "", start: str = "", end: str = "", application: str = "") -> dict:
+    async def surface_admin_model_calls(request_id: str = "", start: str = "", end: str = "", application: str = "", before_at: str = "", before_id: str = "") -> dict:
         """Read individual model-call receipts; filter by originating request UUID, UTC date range or application. Returns bounded recorded metadata, never private prompts or reasoning."""
         try:
             ctx.admit()
             if ADMIN_READ_CONTEXT.get() is not ctx: raise PermissionError()
-            params={k:v for k,v in {"request_id":request_id,"start":start,"end":end,"app":application}.items() if v}
+            params={k:v for k,v in {"request_id":request_id,"start":start,"end":end,"app":application,"before_at":before_at,"before_id":before_id}.items() if v}
             result=await ctx.ledger.observations(limit=30,**observation_filters(params))
             ctx.sources.append({"label":"Individual model calls","route":"#observations"})
             return bounded_projection(result) if result is not None else {"state":"unavailable"}
