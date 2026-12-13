@@ -51,6 +51,13 @@ class BoundaryDenied(RuntimeError):
     pass
 
 
+class ProviderOperationFailure(BoundaryDenied):
+    """Only fixed, locally classified failure categories cross the runner."""
+    def __init__(self, category):
+        self.category=category if category in public_failure_categories() else "child_rejected"
+        super().__init__("Restricted provider operation failed")
+
+
 def enabled():
     return os.getenv("DRAGONZPYDER_MCP_NAMESPACE_ENABLED") == "1"
 
@@ -241,6 +248,7 @@ _CHILD_FAILURES = {
     "MCP result exceeds host bound": "result_bound",
     "Operation exceeds output bound": "result_bound",
     "MCP response requires unsupported continuation": "continuation",
+    "Workspace approval capability required": "approval_required",
     "MCP arguments do not satisfy the advertised schema": "invalid_arguments",
     "MCP tool schema changed; describe again before invocation": "schema_changed",
     "MCP schema changed before invocation": "schema_changed",
@@ -268,6 +276,10 @@ _WIRE_FAILURE_CATEGORIES = frozenset({
 })
 
 
+def public_failure_categories():
+    return frozenset(_CHILD_FAILURES.values()) | _WIRE_FAILURE_CATEGORIES | {"provider_timeout","namespace_creation","launcher_permission","launcher_path_or_mount","launcher_version","unclassified_child_exit","approval_required"}
+
+
 def child_failure(error):
     from .mcp_host import McpHostUnavailable
     from pydantic import ValidationError
@@ -276,6 +288,8 @@ def child_failure(error):
     def classify(exc, depth=0):
         if depth >= 8:
             return "child_rejected"
+        if isinstance(exc,ProviderOperationFailure):
+            return exc.category
         if isinstance(exc, BaseExceptionGroup):
             categories = {classify(e, depth+1) for e in exc.exceptions[:16]}
             categories.discard("child_rejected")
@@ -365,11 +379,15 @@ async def run_operation(operation):
                 "namespace:" + os.environ["DRAGONZPYDER_NAMESPACE_HOST_ID"])
             async with _slots:
                 receipt = await transport.mcp_operation(operation)
+            if receipt.get("ok") is False and receipt.get("error_code") in public_failure_categories():
+                raise ProviderOperationFailure(receipt["error_code"])
             if receipt.get("ok") is not True or "value" not in receipt:
                 raise BoundaryDenied("Remote namespace operation rejected")
             if len(_json(receipt["value"])) > output_limit:
                 raise BoundaryDenied("Remote namespace response exceeds bound")
             return receipt["value"]
+        except ProviderOperationFailure:
+            raise
         except Exception:
             log.warning("MCP signed execution host operation failed")
             raise BoundaryDenied("Restricted provider operation failed") from None
@@ -401,12 +419,17 @@ async def run_operation(operation):
                         if not chunk:
                             break
                         result += chunk
-                    if len(result) > output_limit or await proc.wait() != 0:
-                        raise BoundaryDenied("Restricted provider operation failed")
+                    if len(result) > output_limit:
+                        raise ProviderOperationFailure("result_bound")
+                    if await proc.wait() != 0:
+                        category=await asyncio.wait_for(asyncio.shield(diagnostic),timeout=1)
+                        raise ProviderOperationFailure(category)
                     obj = json.loads(result)
                     if not isinstance(obj, dict) or obj.get("ok") is not True:
                         raise BoundaryDenied("Restricted provider operation failed")
                     return obj["value"]
+                except ProviderOperationFailure:
+                    raise
                 except (BoundaryDenied, OSError, ValueError, KeyError):
                     log.warning("MCP restricted operation failed stage=%s", stage)
                     raise BoundaryDenied("Restricted provider operation failed") from None
@@ -717,8 +740,11 @@ async def _runner_entry():
         "check", "oauth", "discover", "invoke", "probe", "primitive", "interactive", "catalog", "app_resource", "app_catalog", "app_read"
     }:
         raise BoundaryDenied("Invalid execution host operation")
-    value = await run_operation(operation)
-    result = _json({"ok": True, "value": value})
+    try:
+        value = await run_operation(operation)
+        result = _json({"ok": True, "value": value})
+    except Exception as exc:
+        result = _json({"ok":False,"error_code":child_failure(exc)})
     if len(result) > _output_limit(operation):
         raise BoundaryDenied("Operation exceeds output bound")
     sys.stdout.buffer.write(result)
