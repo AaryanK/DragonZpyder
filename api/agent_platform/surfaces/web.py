@@ -141,7 +141,21 @@ def build_web_surface_tools() -> tuple:
         """Discover Web GenUI schemas and constraints for the current request.
         A schema guide is not a rendering or execution receipt.
         """
-        return {"surface": "web", "schema_version": 7, "guidance": WEB_UI_GUIDE}
+        return {"surface": "web", "schema_version": 7, "guidance": WEB_UI_GUIDE,
+                "workspace": {
+                    "layout_types": ["workspace_layout", "workspace_layout_auto"],
+                    "min_panels": 2, "max_panels": 5, "mandatory_panels": ["chat"],
+                    "components": [
+                        {"id":"chat","kind":"native","source":"conversation"},
+                        {"id":"work","kind":"genui","source":"response_table","local_edit":True},
+                        {"id":"sources","kind":"native","source":"recorded_retrieval"},
+                        {"id":"files","kind":"native","source":"conversation_artifacts"},
+                        {"id":"activity","kind":"native","source":"execution_receipts"},
+                    ],
+                    "automatic_mode":"reversible_current_final_response_preview",
+                    "persistent_save":"explicit_revision_checked_project_write",
+                    "mcp_apps_host_enabled":False,
+                }}
 
     return (surface_web_describe,)
 
