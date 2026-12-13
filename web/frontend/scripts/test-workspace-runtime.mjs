@@ -4,7 +4,7 @@ import {readFileSync,existsSync} from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {inspectBinarySTL,inspectASCIISTL,inspectSTL,spatialViewAction} from "../src/spatial-mesh.js";
-import {sameDeskLayout,deskSplitters,resizeDeskPair,layoutBindings,appendRecordedApplication,removeRecordedPanel,exportDeskConfiguration,importDeskConfiguration,datasetMatrix,aggregateDatasetComparison,datasetHistoryChange,datasetHistoryMove,focusDeskGrid,normalizeProposalLayout,buildDatasetArguments,deriveNumericDataset,projectRecordedDataset,validDeskLayout,deskGrid,dockDesk,editDesk,DEFAULT_DESK,reconcileInitialDraftRevision} from "../src/workspace-layout.js";
+import {sameDeskLayout,deskSplitters,resizeDeskPair,layoutBindings,appendRecordedApplication,removeRecordedPanel,exportDeskConfiguration,importDeskConfiguration,datasetMatrix,aggregateDatasetComparison,datasetHistoryChange,datasetHistoryMove,focusDeskGrid,normalizeProposalLayout,buildDatasetArguments,deriveNumericDataset,projectRecordedDataset,validDeskLayout,deskGrid,dockDesk,editDesk,DEFAULT_DESK,reconcileInitialDraftRevision,mergeDatasetDraft} from "../src/workspace-layout.js";
 test("recursive layouts, tabs, docking and legacy compatibility",()=>{
  const tree={panels:DEFAULT_DESK.panels,tree:{type:"split",axis:"horizontal",children:[{type:"split",axis:"vertical",children:[{type:"panel",id:"work"},{type:"panel",id:"sources"}]},{type:"panel",id:"chat"}]}};
  assert.ok(validDeskLayout(DEFAULT_DESK));assert.ok(validDeskLayout(tree));
@@ -229,4 +229,15 @@ test("early draft adopts only an exactly matching server baseline revision",()=>
  assert.equal(reconcileInitialDraftRevision(baseline,{revision:4,values:["12"]}),null);
  assert.equal(reconcileInitialDraftRevision(baseline,{revision:-1,values:baseline}),null);
  assert.deepEqual(baseline,["12","18"]);
+});
+
+
+test("three-way dataset reconciliation merges independent edits and surfaces concurrent field conflicts",()=>{
+ const baseline=["10","20","30"],local=["12","20","32"],remote=["10","21","33"];
+ const result=mergeDatasetDraft(baseline,local,remote);
+ assert.deepEqual(result,{values:["12","21","32"],conflicts:[{index:2,baseline:"30",local:"32",remote:"33"}]});
+ assert.deepEqual(mergeDatasetDraft(baseline,local,local),{values:local,conflicts:[]});
+ assert.deepEqual(mergeDatasetDraft(baseline,["12","20","30"],["10","21","30"]),{values:["12","21","30"],conflicts:[]});
+ assert.equal(mergeDatasetDraft(baseline,["1"],remote),null);
+ assert.deepEqual(baseline,["10","20","30"]);
 });

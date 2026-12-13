@@ -362,3 +362,18 @@ export function reconcileInitialDraftRevision(baseline,receipt){
  if(receipt.revision===0)return receipt.values===null?0:null;
  return Array.isArray(receipt.values)&&receipt.values.length===baseline.length&&receipt.values.every((v,i)=>typeof v==="string"&&v===baseline[i])?receipt.revision:null;
 }
+
+
+// Three-way, field-level reconciliation. No last-writer-wins behavior:
+// identical edits converge; independent fields merge; differing concurrent
+// edits require an explicit user choice before another revision-checked save.
+export function mergeDatasetDraft(baseline,local,remote){
+ if(![baseline,local,remote].every(Array.isArray)||baseline.length!==local.length||local.length!==remote.length||!baseline.length||![...baseline,...local,...remote].every(v=>typeof v==="string"))return null;
+ const conflicts=[],values=local.map((value,i)=>{
+  if(value===remote[i]||remote[i]===baseline[i])return value;
+  if(value===baseline[i])return remote[i];
+  conflicts.push({index:i,baseline:baseline[i],local:value,remote:remote[i]});
+  return value;
+ });
+ return {values,conflicts};
+}

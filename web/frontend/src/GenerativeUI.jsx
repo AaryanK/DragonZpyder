@@ -233,7 +233,7 @@ function ScienceView({data,origin,path}){
  return <><div>{data.controls.map(c=><label key={c.id} style={{display:"block",margin:"8px 0"}}>{c.label} <strong>{format(values[c.id])} {c.unit}</strong><input aria-label={c.label} type="range" min={c.min} max={c.max} step={c.step} value={values[c.id]} onChange={e=>{if(c.id==="t")stopClock();setValues(old=>({...old,[c.id]:Number(e.target.value)}));}} style={{display:"block",width:"100%"}}/></label>)}
  {!!data.controls.length&&<div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button type="button" onClick={()=>{stopClock();setValues(initial());}}>Reset parameters</button>{time&&<button type="button" aria-pressed={playing} onClick={toggleClock}>{playing?"Pause animation":"Play animation"}</button>}</div>}</div>
  <div className={"v4-generated-layout v4-generated-cols-"+data.columns}>{data.panels.map((p,i)=><section key={i} className="v4-generated-ui v4-generated-nested" aria-label={p.title}><h3>{p.title}</h3>{p.kind==="scene"?<ScienceScene panel={p} env={env} controls={data.controls} setValues={setValues}/>:p.kind==="plot"?<SciencePlot panel={p} env={env}/>:p.kind==="value"?<><ScienceFormula expr={p.expr}/><p><output aria-label={p.title} style={{fontSize:"1.35rem",fontWeight:600}}>{format(sciEval(p.expr,env))} {p.unit}</output></p></>:<p>{p.body}</p>}</section>)}</div>
- {!!data.controls.length&&<><div className="dz-sheet-actions"><span role="status">{saved.status} · simulation parameters only</span><button type="button" disabled={!saved.canSave||playing} onClick={saved.save}>Save parameters</button><button type="button" disabled={!saved.canReload} onClick={()=>{stopClock();saved.reload();}}>Reload saved parameters</button></div><p className="v4-generated-caption">Changes are local until explicitly saved to this conversation; no external record changes.</p></>}</>;
+ {!!data.controls.length&&<><div className="dz-sheet-actions"><span role="status">{saved.status} · simulation parameters only</span><button type="button" disabled={!saved.canSave||playing} onClick={saved.save}>Save parameters</button><button type="button" disabled={!saved.canReload} onClick={()=>{stopClock();saved.reload();}}>Reload saved parameters</button></div><DatasetConflictRecovery state={saved} labels={data.controls.map(c=>c.label)}/><p className="v4-generated-caption">Changes are local until explicitly saved to this conversation; no external record changes.</p></>}</>;
 }
 
 
@@ -507,14 +507,14 @@ function Line({items,unit="",xLabel=""}){
   {selected!==null&&items[selected]&&<p role="status">{items[selected].label}: <strong>{format(items[selected].value)} {unit}</strong></p>}<Values items={items}/></>;
 }
 function WorkspaceSheet({data,origin,path}){
-  const {values,setValues,status,canSave,save,canReload,reload}=useSharedWorksheet(data,origin,path);
+  const state=useSharedWorksheet(data,origin,path),{values,setValues,status,canSave,save,canReload,reload}=state;
   const parsed=values.map(v=>v.trim()!==""&&Number.isFinite(Number(v))&&Math.abs(Number(v))<=1e12?Number(v):null);
   const valid=parsed.every(v=>v!==null);
   const items=data.items.map((item,i)=>({label:item.label,value:parsed[i]}));
   return <div className="dz-reactive-sheet">
     <div className="dz-sheet-chart">{valid?<Line items={items}/>:<p role="status">Enter valid numeric values to update the chart.</p>}</div>
     <table aria-label="Editable worksheet"><thead><tr><th>Label</th><th>Value</th></tr></thead><tbody>{data.items.map((item,i)=><tr key={i}><th scope="row">{item.label}</th><td><input type="number" step="any" min="-1000000000000" max="1000000000000" aria-label={item.label+" value"} value={values[i]} onChange={e=>setValues(old=>old.map((v,j)=>i===j?e.target.value.slice(0,32):v))}/></td></tr>)}</tbody><tfoot><tr><th scope="row">Total</th><td><output aria-label="Worksheet total" aria-live="polite">{valid?format(parsed.reduce((a,b)=>a+b,0)):"Unavailable"}</output></td></tr></tfoot></table>
-    <div className="dz-sheet-actions"><span role="status">{status} · not a workbook file</span><button type="button" disabled={!canSave} onClick={save}>Save worksheet values</button><button type="button" disabled={!canReload} onClick={reload}>Reload saved values</button><button type="button" onClick={()=>setValues(data.items.map(i=>String(i.value)))}>Reset worksheet</button></div>
+    <div className="dz-sheet-actions"><span role="status">{status} · not a workbook file</span><button type="button" disabled={!canSave} onClick={save}>Save worksheet values</button><button type="button" disabled={!canReload} onClick={reload}>Reload saved values</button><button type="button" onClick={()=>setValues(data.items.map(i=>String(i.value)))}>Reset worksheet</button></div><DatasetConflictRecovery state={state} labels={data.items.map(i=>i.label)}/>
   </div>;
 }
 function Scatter({data}){
@@ -714,8 +714,15 @@ function useApplicationColumn(application,id,origin,index){
  const d=application.datasets.find(x=>x.id===id);
  return useSharedWorksheet(sharedDatasetData(d||EMPTY_DATASET),d?origin:undefined,d?index+"."+application.datasets.indexOf(d):"");
 }
+function DatasetConflictRecovery({state,labels}){
+ if(!state.canReconcile&&!state.mergeReview)return null;
+ return <div className="dz-sheet-actions"><button type="button" disabled={!state.canReconcile} onClick={()=>void state.reconcile()}>Review and merge saved values</button>
+ {state.mergeReview&&<div><p>Choose how to resolve the conflicting fields below. Other independent edits will be combined; saving remains explicit.</p>
+ <table aria-label="Conflicting dataset values"><thead><tr><th scope="col">Field</th><th scope="col">Original</th><th scope="col">Your draft</th><th scope="col">Latest saved</th></tr></thead><tbody>{state.mergeReview.conflicts.map(c=><tr key={c.index}><th scope="row">{labels?.[c.index]||"Field "+(c.index+1)}</th><td>{c.baseline}</td><td>{c.local}</td><td>{c.remote}</td></tr>)}</tbody></table>
+ <button type="button" onClick={()=>state.resolveMerge("local")}>Keep my conflicting values</button><button type="button" onClick={()=>state.resolveMerge("remote")}>Use saved conflicting values</button></div>}</div>;
+}
 function DatasetActions({state}){
- return <div className="dz-sheet-actions"><span role="status">{state.status}</span><button type="button" disabled={!state.canUndo} onClick={state.undo}>Undo</button><button type="button" disabled={!state.canRedo} onClick={state.redo}>Redo</button><button type="button" disabled={!state.canSave} onClick={state.save}>Save values</button><button type="button" disabled={!state.canReload} onClick={state.reload}>Reload saved values</button></div>;
+ return <div className="dz-sheet-actions"><span role="status">{state.status}</span><button type="button" disabled={!state.canUndo} onClick={state.undo}>Undo</button><button type="button" disabled={!state.canRedo} onClick={state.redo}>Redo</button><button type="button" disabled={!state.canSave} onClick={state.save}>Save values</button><button type="button" disabled={!state.canReload} onClick={state.reload}>Reload saved values</button><DatasetConflictRecovery state={state}/></div>;
 }
 function BatchDatasetActions({states}){
  const pending=states.filter(s=>s.needsSave);

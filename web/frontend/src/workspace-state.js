@@ -1,6 +1,6 @@
 import React from "react";
 import {workspaceState,requestJson} from "./runtime.jsx";
-import {datasetHistoryChange,datasetHistoryMove,reconcileInitialDraftRevision} from "./workspace-layout.js";
+import {datasetHistoryChange,datasetHistoryMove,reconcileInitialDraftRevision,mergeDatasetDraft} from "./workspace-layout.js";
 
 // Bounded shared working data; persistence is an explicit owner-scoped numeric
 // save. Neither a file mutation nor a model/tool dispatch.
@@ -111,7 +111,7 @@ export function useSharedWorksheet(data,origin,path,{validateValues}={}){
    if(entry.state.dirty&&!force){const revision=reconcileInitialDraftRevision(entry.baseline,r);entry.update({revision,status:revision!==null?"Unsaved changes":"Saved values differ from your draft baseline; reload to review before saving"});return;}
    const restored=r.values||data.items.map(i=>String(i.value));
    entry.baseline=restored.slice();entry.history={past:[],future:[]};
-   entry.update({revision:r.revision,values:restored,dirty:false,status:r.revision?"Saved values restored":"Not saved"});
+   entry.update({revision:r.revision,values:restored,dirty:false,mergeReview:null,status:r.revision?"Saved values restored":"Not saved"});
   }catch{if(current(origin)&&!background){entry.loaded=true;entry.update({status:"Saved values unavailable; local edits only"});}}
   finally{entry.busy=false;entry.background=false;entry.update({});}
  }
@@ -132,7 +132,7 @@ export function useSharedWorksheet(data,origin,path,{validateValues}={}){
   if(JSON.stringify(result)===JSON.stringify(entry.state.values))return;
   entry.history=datasetHistoryChange(entry.history,entry.state.values,result);
   const dirty=JSON.stringify(result)!==JSON.stringify(entry.baseline);
-  entry.update({values:result.slice(),dirty,status:dirty?"Unsaved changes":entry.state.revision?"Saved values restored":"Not saved"});
+  entry.update({values:result.slice(),dirty,mergeReview:null,status:dirty?"Unsaved changes":entry.state.revision?"Saved values restored":"Not saved"});
  };
  async function save(){
   if(!entry||!current(origin)||entry.busy||entry.state.revision===null||(!entry.state.dirty&&entry.state.revision!==0)||!entry.state.values.every(v=>validValue(data,v))||validateValues&&!validateValues(entry.state.values)||entry.state.clockOwner)return;
@@ -145,7 +145,36 @@ export function useSharedWorksheet(data,origin,path,{validateValues}={}){
    if(!validReceipt(r,data.items.length,data,validateValues)||JSON.stringify(r.values)!==JSON.stringify(entry.state.values))throw Error("Save not confirmed");
    entry.baseline=r.values.slice();
    entry.update({revision:r.revision,dirty:false,status:"Saved to this conversation"});
-  }catch(e){if(current(origin))entry.update({status:e.status===409?"Conflict: saved values changed on another device. Reload saved values or keep your unsaved draft.":"Save not confirmed; draft retained",revision:e.status===409?null:entry.state.revision});}
+  }catch(e){if(current(origin))entry.update({status:e.status===409?"Conflict: saved values changed on another device. Review and merge your draft or reload.":"Save not confirmed; review saved values before retrying.",revision:null,mergeReview:null});}
+  finally{entry.busy=false;entry.update({});}
+ }
+ function applyMerge(review,choice){
+  if(!entry||!current(origin)||entry.state.clockOwner||!review||entry.state.revision!==null)return;
+  const values=review.values.slice();
+  if(choice==="remote")for(const field of review.conflicts)values[field.index]=field.remote;
+  if(!values.every(v=>validValue(data,v))||validateValues&&!validateValues(values))return;
+  entry.baseline=review.remote.slice();entry.history={past:[],future:[]};
+  const dirty=JSON.stringify(values)!==JSON.stringify(review.remote);
+  entry.update({values,revision:review.revision,dirty,mergeReview:null,status:dirty?"Merged draft; review and save explicitly":"Saved values restored"});
+ }
+ async function reconcile(){
+  if(!entry||!current(origin)||entry.busy||!entry.state.dirty||entry.state.revision!==null||entry.state.clockOwner)return;
+  entry.busy=true;entry.update({status:"Reading latest saved values…",mergeReview:null});
+  const local=entry.state.values.slice(),baseline=entry.baseline.slice();
+  try{
+   const url=await endpoint(data,origin,path);
+   if(!current(origin))return;
+   const receipt=await requestJson(url);
+   if(!current(origin))return;
+   if(!validReceipt(receipt,data.items.length,data,validateValues))throw Error("Invalid workspace receipt");
+   const remote=receipt.values||data.items.map(i=>String(i.value));
+   const merged=mergeDatasetDraft(baseline,local,remote);
+   if(!merged)throw Error("Draft cannot be reconciled");
+   if(JSON.stringify(local)!==JSON.stringify(entry.state.values)){entry.update({status:"Draft changed during readback; review again."});return;}
+   const review={...merged,remote:remote.slice(),revision:receipt.revision};
+   if(merged.conflicts.length)entry.update({mergeReview:review,status:"Conflicting fields require your choice. No values have been saved."});
+   else applyMerge(review,"local");
+  }catch(e){if(current(origin))entry.update({status:"Saved values unavailable; draft retained."});}
   finally{entry.busy=false;entry.update({});}
  }
  function historyMove(direction){
@@ -155,5 +184,5 @@ export function useSharedWorksheet(data,origin,path,{validateValues}={}){
   const dirty=JSON.stringify(next.values)!==JSON.stringify(entry.baseline);
   entry.update({values:next.values,dirty,status:dirty?"Unsaved changes":entry.state.revision?"Saved values restored":"Not saved"});
  }
- return {values:state.values,setValues,status:state.status,clockActive,clockOwned,toggleClock,stopClock,needsSave:!!entry&&(state.dirty||state.revision===0),batchTarget:()=>entry&&current(origin)&&!entry.busy&&entry.state.revision!==null&&(entry.state.dirty||entry.state.revision===0)&&entry.state.values.every(v=>validValue(data,v))&&(!validateValues||validateValues(entry.state.values))&&!entry.state.clockOwner&&data.type==="workspace_sheet"?{entry,data,origin,path}:null,canUndo:!!entry&&!entry.busy&&state.revision!==null&&entry.history.past.length>0,canRedo:!!entry&&!entry.busy&&state.revision!==null&&entry.history.future.length>0,undo:()=>historyMove("undo"),redo:()=>historyMove("redo"),canSave:!!entry&&state.revision!==null&&(state.dirty||state.revision===0)&&state.values.every(v=>validValue(data,v))&&(!validateValues||validateValues(state.values))&&!entry.busy&&!clockActive,save,canReload:!!entry&&!entry.busy,reload:()=>{if(!entry?.state.dirty||window.confirm("Discard unsaved values and reload the saved worksheet?"))void load(true);}};
+ return {values:state.values,setValues,status:state.status,clockActive,clockOwned,toggleClock,stopClock,canReconcile:!!entry&&state.dirty&&state.revision===null&&!entry.busy&&!clockActive,reconcile,mergeReview:state.mergeReview,resolveMerge:choice=>{if(!entry?.busy&&["local","remote"].includes(choice))applyMerge(state.mergeReview,choice);},needsSave:!!entry&&(state.dirty||state.revision===0),batchTarget:()=>entry&&current(origin)&&!entry.busy&&entry.state.revision!==null&&(entry.state.dirty||entry.state.revision===0)&&entry.state.values.every(v=>validValue(data,v))&&(!validateValues||validateValues(entry.state.values))&&!entry.state.clockOwner&&data.type==="workspace_sheet"?{entry,data,origin,path}:null,canUndo:!!entry&&!entry.busy&&state.revision!==null&&entry.history.past.length>0,canRedo:!!entry&&!entry.busy&&state.revision!==null&&entry.history.future.length>0,undo:()=>historyMove("undo"),redo:()=>historyMove("redo"),canSave:!!entry&&state.revision!==null&&(state.dirty||state.revision===0)&&state.values.every(v=>validValue(data,v))&&(!validateValues||validateValues(state.values))&&!entry.busy&&!clockActive,save,canReload:!!entry&&!entry.busy,reload:()=>{if(!entry?.state.dirty||window.confirm("Discard unsaved values and reload the saved worksheet?"))void load(true);}};
 }

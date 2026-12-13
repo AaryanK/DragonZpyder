@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-12-13 — Explicit shared-data conflict reconciliation
+
+- `web/frontend/src/workspace-layout.js`: Deterministic three-way dataset merge, preserving disjoint edits and requiring a choice for differing concurrent field changes.
+- `web/frontend/src/workspace-state.js`: Read back authoritative values on explicit review, preserve draft, rebase only after conflict review, use the current server revision on a subsequent explicit save. No implicit write or retry after an ambiguous mutation.
+- `web/frontend/src/GenerativeUI.jsx`: Render original/draft/saved field differences and explicit choices in worksheet, dataset and scientific parameter editors.
+- `web/frontend/scripts/test-workspace-runtime.mjs`: Cover disjoint/convergent/conflicting and malformed merges.
+- Named workspace change documentation: `api/main.py` initializes isolated readiness; `web/frontend/src/PersonalTemplate.jsx` mounts the authenticated named-workspace sidebar library.
+
 ## 2026-12-13 — Named workspace lifecycle and cross-conversation reopening
 
 - Existing authenticated Personal API now supports an owner-scoped named workspace inventory, idempotent creation, revision-checked rename/layout replacement and removal. Configuration references the original conversation/recorded components and does not copy data or grants. Source deletion cascades named entries; removing a named entry does not remove source data. Readiness is isolated from existing layouts and chat.
