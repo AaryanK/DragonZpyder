@@ -1,0 +1,121 @@
+import React from "react";
+import {AppBridge,PostMessageTransport} from "@modelcontextprotocol/ext-apps/app-bridge";
+import {requestJson,useWorkspaceState,workspaceState} from "./runtime.jsx";
+
+const aliasValid=v=>typeof v==="string"&&/^c[a-f0-9]{30}$/.test(v);
+const toolValid=v=>typeof v==="string"&&/^[A-Za-z0-9_.:-]{1,160}$/.test(v);
+const route=alias=>"/dz/internal/mcp/connections/"+encodeURIComponent(alias)+"/app-views";
+const errorResult=()=>({isError:true,content:[{type:"text",text:"This app read is unavailable, denied or unconfirmed. Do not replay automatically."}]});
+const bytes=v=>new TextEncoder().encode(v).length;
+
+// Trusted outer relay. Both frames have opaque origins. The outer CSP also
+// constrains nested frame navigation; provider HTML never enters host DOM.
+// Provider CSP/permissions cannot weaken this deliberately offline policy.
+export function sandboxDocument(origin){
+ const trustedOrigin=JSON.stringify(origin).replace(/</g,"\\u003c");
+ const innerPolicy="default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+ return '<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\' blob:; style-src \'unsafe-inline\'; img-src data: blob:; media-src data: blob:; font-src data:; frame-src about: blob: data:; connect-src \'none\'; base-uri \'none\'; form-action \'none\'; object-src \'none\'"><style>html,body{margin:0;height:100%;overflow:hidden}iframe{width:100%;height:100%;border:0;display:block}</style><iframe title="Provider app view" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe><script>'+
+ 'const origin='+trustedOrigin+',policy='+JSON.stringify(innerPolicy)+',frame=document.querySelector("iframe");let loaded=false,count=0;'+
+ 'window.addEventListener("message",e=>{const m=e.data;if(!m||typeof m!=="object"||Array.isArray(m)||m.jsonrpc!=="2.0")return;try{if(JSON.stringify(m).length>220000)return;}catch{return;}'+
+ 'if(e.source===parent&&e.origin===origin){if(m.method==="ui/notifications/sandbox-resource-ready"){if(loaded||typeof m.params?.html!=="string"||m.params.html.length>160000)return;loaded=true;frame.srcdoc="<meta http-equiv=\\"Content-Security-Policy\\" content=\\""+policy+"\\">"+m.params.html;return;}if(loaded)frame.contentWindow.postMessage(m,"*");}'+
+ 'else if(loaded&&e.source===frame.contentWindow&&e.origin==="null"&&++count<=800&&m.method!=="ui/notifications/sandbox-proxy-ready"&&m.method!=="ui/notifications/sandbox-resource-ready"){parent.postMessage(m,origin);}});'+
+ 'parent.postMessage({jsonrpc:"2.0",method:"ui/notifications/sandbox-proxy-ready",params:{}},origin);<'+ '/script>';
+}
+
+async function verifyView(v,tool){
+ if(!v||v.tool_name!==tool||typeof v.html!=="string"||bytes(v.html)>160000||!v.html.trim()||
+    !/^[a-f0-9]{64}$/.test(v.sha256)||typeof v.view_token!=="string"||v.view_token.length>2048||
+    !Array.isArray(v.read_tools)||v.read_tools.length>40||!v.read_tools.every(toolValid)||!globalThis.crypto?.subtle)throw Error("Invalid app view receipt.");
+ const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(v.html))),b=>b.toString(16).padStart(2,"0")).join("");
+ if(digest!==v.sha256)throw Error("App resource integrity check failed.");
+ return v;
+}
+export function McpAppFrame({view,alias,session,scope,onClose}){
+ const iframe=React.useRef(null);
+ const [status,setStatus]=React.useState("Starting isolated app"),[height,setHeight]=React.useState(340),[reads,setReads]=React.useState(0);
+ React.useEffect(()=>{
+   const node=iframe.current,controller=new AbortController();let active=true,initialized=false,loaded=false,remaining=12,inflight=0;
+   const current=()=>active&&!controller.signal.aborted&&workspaceState.session===session&&(!scope||workspaceState.conversationId===scope);
+   const bridge=new AppBridge(null,{name:"DragonZpyder",version:"1.0.0"},{serverTools:{}},{hostContext:{theme:document.documentElement.dataset.theme==="dark"?"dark":"light",displayMode:"inline",availableDisplayModes:["inline"]}});
+   const fail=()=>{if(current())setStatus("App connection unavailable. Close and reopen to try again.");};
+   bridge.onsandboxready=()=>{if(current()&&!loaded){loaded=true;void bridge.sendSandboxResourceReady({html:view.html,sandbox:"allow-scripts"}).catch(fail);}};
+   bridge.oninitialized=()=>{if(current()){initialized=true;clearTimeout(timer);setStatus("Connected · reviewed reads only");}};
+   bridge.onsizechange=({height:h})=>{if(current()&&Number.isFinite(h))setHeight(Math.max(220,Math.min(720,Math.round(h))));};
+   bridge.oncalltool=async params=>{
+     if(!current()||!initialized||!view.read_tools.includes(params.name)||remaining<=0||inflight>=2)return errorResult();
+     const args=params.arguments??{};
+     try{if(!args||typeof args!=="object"||Array.isArray(args)||bytes(JSON.stringify(args))>16000)return errorResult();}catch{return errorResult();}
+     remaining--;inflight++;
+     try{
+       const answer=await requestJson(route(alias)+"/read",{method:"POST",body:{view_token:view.view_token,tool_name:params.name,arguments:args},signal:controller.signal});
+       if(!current()||answer?.receipt?.status!=="completed"||answer.receipt.capability_id!==params.name||answer.receipt.provider_id!==alias)return errorResult();
+       const result=answer.result;
+       if(!result||!Array.isArray(result.content)||!result.content.every(x=>x?.type==="text"&&typeof x.text==="string"))return errorResult();
+       setReads(n=>n+1);
+       return {content:result.content.map(x=>({type:"text",text:x.text})),...(result.structuredContent!==undefined?{structuredContent:result.structuredContent}:{})};
+     }catch{return errorResult();}finally{inflight--;}
+   };
+   const timer=setTimeout(fail,12000);
+   // The SDK validates MCP messages and binds transport to the exact outer frame.
+   // No direct server client, OAuth token, arbitrary host tool or global context.
+   void bridge.connect(new PostMessageTransport(node.contentWindow,node.contentWindow)).then(()=>{if(current())node.srcdoc=sandboxDocument(location.origin);}).catch(fail);
+   return()=>{active=false;controller.abort();clearTimeout(timer);void bridge.close().catch(()=>{});};
+ },[view,alias,session,scope]);
+ return <section className="dz-app-frame" aria-label={"Interactive app "+view.tool_name}>
+   <div className="dz-app-frame-head"><strong>{view.tool_name}</strong><small role="status">{status}{reads>0?" · "+reads+" confirmed reads":""}</small><button type="button" onClick={onClose}>Close view</button></div>
+   <iframe ref={iframe} sandbox="allow-scripts" title={"MCP App sandbox: "+view.tool_name} referrerPolicy="no-referrer" style={{height,width:"100%",border:0}}/>
+ </section>;
+}
+
+export function McpAppPicker({alias,session,scope}){
+ const [views,setViews]=React.useState(null),[opened,setOpened]=React.useState([]),[busy,setBusy]=React.useState(false),[error,setError]=React.useState("");
+ const active=React.useRef(null);
+ React.useEffect(()=>{const c=new AbortController();active.current=c;setViews(null);setOpened([]);setError("");setBusy(false);return()=>{c.abort();if(active.current===c)active.current=null;};},[alias,session,scope]);
+ const current=c=>c&&!c.signal.aborted&&active.current===c&&workspaceState.session===session&&(!scope||workspaceState.conversationId===scope);
+ async function discover(){
+   const c=active.current;if(!current(c)||busy||!aliasValid(alias))return;
+   setBusy(true);setError("");
+   try{const result=await requestJson(route(alias),{signal:c.signal});
+     if(!Array.isArray(result.views)||result.views.length>40||!result.views.every(x=>toolValid(x.tool_name)))throw Error("Invalid interactive view inventory.");
+     if(current(c))setViews([...new Set(result.views.map(x=>x.tool_name))]);
+   }catch(e){if(current(c))setError(e.status===404?"Interactive app host is not enabled.":"Interactive app discovery unavailable.");}
+   finally{if(current(c))setBusy(false);}
+ }
+ async function open(tool){
+   const c=active.current;if(!current(c)||busy||!views?.includes(tool)||opened.length>=2||opened.some(x=>x.tool_name===tool))return;
+   setBusy(true);setError("");
+   try{const view=await verifyView(await requestJson(route(alias)+"/open",{method:"POST",body:{tool_name:tool},signal:c.signal}),tool);
+     if(current(c))setOpened(old=>[...old,view]);
+   }catch(e){if(current(c))setError(e.message||"Interactive app unavailable.");}
+   finally{if(current(c))setBusy(false);}
+ }
+ return <div className="dz-app-picker">
+ <button type="button" disabled={busy} onClick={discover}>{views===null?"Discover interactive views":"Refresh interactive views"}</button>
+ {error&&<p role="alert">{error}</p>}
+ {views?.length===0&&<p>No reviewed interactive views were advertised by this connected provider.</p>}
+ {views?.map(tool=><button type="button" key={tool} disabled={busy||opened.length>=2||opened.some(x=>x.tool_name===tool)} onClick={()=>open(tool)}>Open {tool}</button>)}
+ {opened.map(view=><McpAppFrame key={view.view_token} view={view} alias={alias} session={session} scope={scope} onClose={()=>setOpened(old=>old.filter(v=>v!==view))}/>)}
+ </div>;
+}
+export function McpWorkspaceApps({session,scope,visible}){
+ const state=useWorkspaceState();
+ const [catalog,setCatalog]=React.useState(null),[alias,setAlias]=React.useState(""),[error,setError]=React.useState("");
+ React.useEffect(()=>{
+   const c=new AbortController();setCatalog(null);setAlias("");setError("");
+   if(!visible||!session)return()=>c.abort();
+   Promise.all([requestJson("/dz/internal/mcp/providers",{signal:c.signal}),requestJson("/dz/internal/mcp/connections",{signal:c.signal})]).then(([p,a])=>{
+     if(c.signal.aborted||workspaceState.session!==session||workspaceState.conversationId!==scope)return;
+     const enabled=new Set((p.providers||[]).filter(x=>x.interactive_views===true).map(x=>x.provider_id));
+     const accounts=(a.connections||[]).filter(x=>aliasValid(x.connection_id)&&x.status==="active"&&enabled.has(x.provider_id));
+     setCatalog({session,scope,accounts});if(accounts.length===1)setAlias(accounts[0].connection_id);
+   }).catch(()=>{if(!c.signal.aborted)setError("Connected app inventory unavailable.");});
+   return()=>c.abort();
+ },[visible,session,scope]);
+ if(!visible||state.session!==session||state.conversationId!==scope)return null;
+ const accounts=catalog?.session===session&&catalog?.scope===scope?catalog.accounts:null;
+ return <section className="dz-desk-pane" aria-label="Interactive apps"><h2>Interactive apps</h2>
+ {error?<p role="alert">{error}</p>:!accounts?<p role="status">Checking app availability…</p>:!accounts.length?<p>No connected accounts with a configured interactive app host. Connect a compatible provider in Apps.</p>:<>
+ <label>Connected app<select value={alias} onChange={e=>setAlias(e.target.value)}><option value="">Choose an account</option>{accounts.map(x=><option key={x.connection_id} value={x.connection_id}>{x.label||x.provider_id}</option>)}</select></label>
+ {accounts.some(x=>x.connection_id===alias)&&<McpAppPicker key={alias} alias={alias} session={session} scope={scope}/>}</>}
+ </section>;
+}
