@@ -379,3 +379,21 @@ def test_pptx_printer_settings_exception_does_not_allow_other_binary_parts():
     with pytest.raises(ValueError,match="Unsupported binary Office part type"):
         inspect_office(out.getvalue(),"pptx")
 
+def test_native_workbook_range_functions_and_dependency_validation():
+    from openpyxl import load_workbook
+    spec={"rows":[[2],[4],["text"],[None],[False]],"formulas":{
+        "B1":"=AVERAGE(A1:A5)","B2":"=MIN(A1:A5)","B3":"=MAX(A1:A5)",
+        "B4":"=COUNT(A1:A5)","B5":"=SUM(B1:B4)"},
+        "expected_values":{"B1":3,"B2":2,"B3":4,"B4":2,"B5":11}}
+    data=render_document("xlsx",spec)
+    sheet=load_workbook(BytesIO(data)).active
+    for ref,formula in spec["formulas"].items():
+        assert sheet[ref].value==formula and sheet[ref].data_type=="f"
+    for formula in ("=AVERAGE(B1:B2)","=MAX(A5:A1)","=COUNT(A1:ZZ500)",
+                    "=WEBSERVICE(A1)"):
+        with pytest.raises(ValueError):
+            render_document("xlsx",{"rows":[[2]],"formulas":{"B1":formula}})
+    with pytest.raises(ValueError,match="Formula calculation failed"):
+        render_document("xlsx",{"rows":[["text"]],"formulas":{"B1":"=AVERAGE(A1:A2)"},
+                                "expected_values":{"B1":0}})
+
