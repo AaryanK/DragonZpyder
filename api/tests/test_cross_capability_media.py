@@ -283,3 +283,46 @@ def test_exact_predispatch_recovery_does_not_clear_unrelated_action():
     receipt=execution_receipt_report({"status":"incomplete","termination_reason":"external_action_failed",
         "objective_checks":[{"kind":"artifact","label":"video","status":"verified"}]})
     assert receipt["objective_status"]=="requirements_unconfirmed"
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="FFmpeg required")
+def test_actual_video_decode_digest_and_audio_signal(tmp_path):
+    import hashlib
+    def make(name,audio):
+        argv=["ffmpeg","-nostdin","-v","error","-y","-f","lavfi","-i","color=blue:s=160x120:r=12:d=1"]
+        if audio:
+            argv+=["-f","lavfi","-i",audio,"-shortest","-c:a","aac"]
+        subprocess.run([*argv,"-c:v","libx264","-threads","1",name],
+                       cwd=tmp_path,check=True,capture_output=True,timeout=15)
+    def verify(name,check=True):
+        return subprocess.run([sys.executable,"-c",media_program("validate",path=name,format="mp4")],
+            cwd=tmp_path,capture_output=True,text=True,timeout=60,check=check)
+    make("audible.mp4","sine=frequency=440:duration=1")
+    data=json.loads(verify("audible.mp4").stdout)
+    assert data["sha256"]==hashlib.sha256((tmp_path/"audible.mp4").read_bytes()).hexdigest()
+    assert data["decode_checked"] and data["video_frames"]>=1 and data["audio_stream"] and data["audio_signal"]
+    make("silent.mp4","anullsrc=r=44100:cl=mono")
+    data=json.loads(verify("silent.mp4").stdout)
+    assert data["audio_stream"] and not data["audio_signal"]
+    make("visual.mp4",None)
+    data=json.loads(verify("visual.mp4").stdout)
+    assert not data["audio_stream"] and not data["audio_signal"]
+    (tmp_path/"fake.mp4").write_text("<html>not a video</html>")
+    assert verify("fake.mp4",check=False).returncode!=0
+
+
+def test_video_objective_requires_one_matching_duration_and_sound_receipt_and_companion():
+    from agent_platform.execution_contract import explicit_artifact_requirements,native_structure_evidence
+    prompt="Make a interactive animative video explaining math, with spoken audio, 3-4 mins long. Also send some PDF containing further information."
+    req=explicit_artifact_requirements(prompt)
+    assert req==[{"format":"video"},{"format":"pdf"}]
+    first={"id":"first","filename":"lesson.mp4","content_type":"video/mp4","sha256":"a"*64}
+    second={"id":"second","filename":"other.mp4","content_type":"video/mp4","sha256":"b"*64}
+    q={"structural_readback":True,"decode_checked":True,"sha256":first["sha256"],
+       "duration_ms":195000,"audio_stream":True,"audio_signal":True}
+    assert native_structure_evidence(prompt,req,[first],{"first":q})["missing"]==[]
+    for patch in ({"duration_ms":120000},{"duration_ms":250000},{"audio_signal":False},
+                  {"audio_stream":False},{"sha256":"c"*64},{"decode_checked":False}):
+        assert native_structure_evidence(prompt,req,[first],{"first":{**q,**patch}})["missing"]
+    assert native_structure_evidence(prompt,req,[first,second],
+        {"first":{**q,"audio_signal":False},"second":{**q,"sha256":second["sha256"],"duration_ms":1000}})["missing"]
