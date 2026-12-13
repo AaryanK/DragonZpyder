@@ -1,8 +1,9 @@
 // Private, signed control-plane route only. No Computer session or caller command.
 import { spawn } from "node:child_process";
 
-const OPS=new Set(["check","oauth","discover","invoke","probe","primitive","interactive","catalog"]);
-const MAX_INPUT=128000, MAX_OUTPUT=256000;
+const OPS=new Set(["check","oauth","discover","invoke","probe","primitive","interactive","catalog","app_resource","app_catalog","app_read"]);
+const MAX_INPUT=128000, MAX_OUTPUT=256000, MAX_APP_OUTPUT=2*1024*1024;
+const outputLimit=operation=>operation?.op==="app_resource"?MAX_APP_OUTPUT:MAX_OUTPUT;
 // Match the API's two-operation allowance. Other API processes may share
 // this host, so bound admission centrally instead of rejecting normal bursts.
 export function createMcpAdmission({capacity=2,maxWaiting=8,waitMs=15000}={}) {
@@ -63,8 +64,8 @@ export function encodeMcpOperation(operation) {
   return raw;
 }
 
-export function decodeMcpReceipt(raw) {
-  if(!Buffer.isBuffer(raw) || raw.length>MAX_OUTPUT)throw new Error("Invalid restricted MCP receipt");
+export function decodeMcpReceipt(raw,operation) {
+  if(!Buffer.isBuffer(raw) || raw.length>outputLimit(operation))throw new Error("Invalid restricted MCP receipt");
   const receipt=JSON.parse(raw.toString("utf8"));
   if(!receipt || receipt.ok!==true || !Object.hasOwn(receipt,"value"))
     throw new Error("Invalid restricted MCP receipt");
@@ -110,7 +111,7 @@ export async function runMcpOperation(operation,response) {
       child.stdout.on("data",chunk=>{
         if(settled)return;
         total+=chunk.length;
-        if(total>MAX_OUTPUT)return complete(new Error("Response limit"));
+        if(total>outputLimit(operation))return complete(new Error("Response limit"));
         chunks.push(chunk);
       });
       // Never log arbitrary provider data or credential material.
@@ -126,7 +127,7 @@ export async function runMcpOperation(operation,response) {
             console.warn("DZ_MCP_EXECUTION_HOST_CHILD_FAILED"+(category?" stage="+category[1]+" category="+category[2]+" code="+category[3]:""));
             throw new Error("Child exited");
           }
-          complete(null,decodeMcpReceipt(Buffer.concat(chunks)));
+          complete(null,decodeMcpReceipt(Buffer.concat(chunks),operation));
         } catch(error){complete(error);}
       });
       child.stdin.end(raw);

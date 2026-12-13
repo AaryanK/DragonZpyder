@@ -248,3 +248,18 @@ def test_workflow_review_restores_only_exact_committed_proposal():
     restored=native._restore_ledger_answers(rows,receipts)
     assert restored[1]["workflow_draft"]==proposal
     assert "workflow_draft" not in restored[3]
+
+
+def test_history_app_results_require_exact_turn_identity():
+    from uuid import uuid4
+    from agent_platform import first_party_chat as native
+    first,second,legacy=uuid4(),uuid4(),uuid4()
+    record={"id":str(uuid4()),"account_id":"c"+"a"*30,"tool_name":"lookup","resource_id_sha256":"a"*64,"result_sha256":"b"*64,"arguments":{"query":"fixture"},"result":{"content":[{"type":"text","text":"recorded"}]}}
+    rows=[{"role":"user","content":"first","_history_turn_id":"one"},{"role":"assistant","content":"same","_history_turn_id":"one"},{"role":"user","content":"second","_history_turn_id":"two"},{"role":"assistant","content":"same","_history_turn_id":"two"}]
+    receipts=[{"request_id":first,"history_turn_id":"one","message":"same","mcp_app_results":[record]},{"request_id":second,"history_turn_id":"two","message":"same"},{"request_id":legacy,"message":"legacy","response_status":"incomplete","mcp_app_results":[record]}]
+    restored=native._restore_ledger_answers(rows,receipts)
+    assert restored[1]["mcp_app_results"]==[record]
+    assert restored[1]["widget_request_id"]==str(first)
+    assert "mcp_app_results" not in restored[3] and "mcp_app_results" not in restored[-1]
+    ambiguous=native._restore_ledger_answers(rows,[*receipts,{"request_id":uuid4(),"history_turn_id":"one","message":"same","mcp_app_results":[record]}])
+    assert all("mcp_app_results" not in row for row in ambiguous)

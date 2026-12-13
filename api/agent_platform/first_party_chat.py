@@ -21,7 +21,7 @@ from uuid import UUID, uuid4
 import asyncpg
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from typing import Literal
 
 from identity.http_bridge import _identity_db, _issuer, _enabled as _identity_enabled
@@ -190,7 +190,16 @@ async def prepare_projects(db):
                 owner_id text NOT NULL, conversation_id uuid NOT NULL, project_id uuid NOT NULL,
                 PRIMARY KEY(owner_id,conversation_id),
                 FOREIGN KEY(owner_id,project_id) REFERENCES dz_personal_projects(owner_id,id) ON DELETE CASCADE);""")
-    for table in ("dz_personal_projects","dz_personal_project_chats"):
+    if not await db.fetchval("SELECT to_regclass('dz_personal_project_layouts') IS NOT NULL"):
+        async with db.transaction():
+            await db.execute("SELECT pg_advisory_xact_lock(hashtextextended('dz-personal-project-schema',0))")
+            await db.execute("""CREATE TABLE IF NOT EXISTS dz_personal_project_layouts (
+                owner_id text NOT NULL, project_id uuid NOT NULL,
+                revision bigint NOT NULL CHECK (revision > 0),
+                layout jsonb, previous_layout jsonb,
+                PRIMARY KEY(owner_id,project_id),
+                FOREIGN KEY(owner_id,project_id) REFERENCES dz_personal_projects(owner_id,id) ON DELETE CASCADE);""")
+    for table in ("dz_personal_projects","dz_personal_project_chats","dz_personal_project_layouts"):
         for privilege in ("SELECT","INSERT","UPDATE","DELETE"):
             if not await db.fetchval("SELECT has_table_privilege(current_user,$1,$2)",table,privilege):
                 raise RuntimeError("Project storage permissions missing")
@@ -293,6 +302,79 @@ async def unassign_project(project_id:UUID,conversation_id:UUID,request:Request)
             await _require_project(db,owner,project_id)
             await db.execute("DELETE FROM dz_personal_project_chats WHERE owner_id=$1 AND project_id=$2 AND conversation_id=$3",owner,project_id,conversation_id)
     return {"removed":True,"conversation_id":str(conversation_id)}
+
+
+# Project layout is presentation state only. It never grants execution authority.
+class DeskPanel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: Literal["chat", "work", "sources", "files", "activity", "apps"]
+    size: int = Field(ge=1, le=4, strict=True)
+
+class DeskLayout(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    panels: list[DeskPanel] = Field(min_length=2, max_length=6)
+
+    @model_validator(mode="after")
+    def unique_panels(self):
+        ids = {p.id for p in self.panels}
+        if len(ids) != len(self.panels) or "chat" not in ids:
+            raise ValueError("Include chat exactly once and do not repeat any panel")
+        return self
+
+class DeskLayoutPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(ge=0, le=9007199254740990, strict=True)
+    layout: DeskLayout | None
+    conversation_id: UUID
+
+def _desk_snapshot(row):
+    if row is None:
+        return {"revision": 0, "layout": None, "previous_layout": None}
+    def decode(value):
+        if value is None:
+            return None
+        return DeskLayout.model_validate(json.loads(value) if isinstance(value, str) else value).model_dump()
+    return {"revision": int(row["revision"]), "layout": decode(row["layout"]),
+            "previous_layout": decode(row["previous_layout"])}
+
+async def _read_desk(db, owner, project_id):
+    await _require_project(db, owner, project_id)
+    return _desk_snapshot(await db.fetchrow(
+        "SELECT revision,layout,previous_layout FROM dz_personal_project_layouts WHERE owner_id=$1 AND project_id=$2",
+        owner, project_id))
+
+async def _write_desk(db, owner, project_id, payload):
+    async with db.transaction():
+        await _project_lock(db, owner)
+        prior = await _read_desk(db, owner, project_id)
+        if not await db.fetchval("SELECT 1 FROM dz_personal_project_chats WHERE owner_id=$1 AND project_id=$2 AND conversation_id=$3", owner, project_id, payload.conversation_id):
+            raise HTTPException(409, "Conversation is no longer in this project")
+        if prior["revision"] != payload.expected_revision:
+            raise HTTPException(409, "Project layout changed; refresh before saving")
+        layout = payload.layout.model_dump() if payload.layout is not None else None
+        if layout == prior["layout"]:
+            return prior
+        revision = prior["revision"] + 1
+        await db.execute("""INSERT INTO dz_personal_project_layouts(owner_id,project_id,revision,layout,previous_layout)
+            VALUES($1,$2,$3,$4::jsonb,$5::jsonb) ON CONFLICT(owner_id,project_id) DO UPDATE
+            SET revision=excluded.revision,layout=excluded.layout,previous_layout=excluded.previous_layout""",
+            owner, project_id, revision, json.dumps(layout) if layout is not None else None,
+            json.dumps(prior["layout"]) if prior["layout"] is not None else None)
+        return {"revision": revision, "layout": layout, "previous_layout": prior["layout"]}
+
+@router.get("/projects/{project_id}/layout")
+async def read_project_layout(project_id: UUID, request: Request):
+    owner = await _owner(request, changing=False)
+    _projects_ready(request)
+    async with _conversation_db() as db:
+        return await _read_desk(db, owner, project_id)
+
+@router.patch("/projects/{project_id}/layout")
+async def write_project_layout(project_id: UUID, payload: DeskLayoutPatch, request: Request):
+    owner = await _owner(request, changing=True)
+    _projects_ready(request)
+    async with _conversation_db() as db:
+        return await _write_desk(db, owner, project_id, payload)
 
 
 @router.get("/status")
@@ -602,7 +684,9 @@ async def messages(conversation_id: UUID, request: Request):
                         response->>'history_turn_id' AS history_turn_id,
                         response->>'status' AS response_status,
                         response->'mcp_connection_request' AS mcp_connection_request,
-                        response->'workflow_draft' AS workflow_draft
+                        response->'workflow_draft' AS workflow_draft,
+                        CASE WHEN row_number() OVER (ORDER BY (response ? 'mcp_app_results') DESC,updated_at DESC,request_id)<=10
+                             THEN response->'mcp_app_results' END AS mcp_app_results
                     FROM dz_first_party_chat_requests
                     WHERE owner_id=$1 AND conversation_id=$2 AND status='completed'
                     ORDER BY updated_at DESC LIMIT 200""", user, conversation_id)
@@ -666,6 +750,13 @@ def _restore_ledger_answers(rows, evidence_rows):
                 and isinstance(proposal.get("expires_at"),str)
                 and len(json.dumps(proposal,ensure_ascii=False))<=12000):
             row["workflow_draft"]=proposal
+        # Only exact turn-ID restoration may carry provider result data. Legacy
+        # content matching and recovered/ambiguous answers do not qualify.
+        if tid and not recovered:
+            from .mcp_managed_catalog import validated_app_results
+            records=validated_app_results(receipt.get("mcp_app_results"))
+            if records:
+                row["mcp_app_results"]=records
         return row
     restored=[]
     present=set()
@@ -1889,6 +1980,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             if payload.allow_computer:
                 raise HTTPException(503,"Computer admission not configured") from None
             computer_run = computer_artifacts = None
+    from .mcp_connection_http import app_views_enabled
+    app_results=[] if authority is None and payload.interaction_modality=="text" and payload.request_id and request.headers.get("x-dz-client-surface")=="web" and app_views_enabled() else None
     chosen = payload.mcp_connection_ids
     if len(chosen) != len(set(chosen)):
         raise HTTPException(400, "Duplicate MCP account selection")
@@ -1935,6 +2028,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     automatic_account_ids=automatic,live_actions=live_actions, telemetry=run_telemetry,
                     **({"public_entries":public_entries} if public_entries else {}),
                     routine_request=(payload.request_id,payload.message) if discover_apps and payload.request_id else None,
+                    **({"app_results":app_results} if app_results is not None else {}),
                     **({"authorize":authority or authorize_apps} if authority or discover_apps else {}),
                 ))
             except (ConnectionDenied, ValueError, RuntimeError):
@@ -2393,6 +2487,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         pass
     return {
         "artifacts": generated,
+        **({"mcp_app_results":app_results} if app_results else {}),
         "capability_selection":{"automatic":automatic,"computer_bound":computer_run is not None,"media_bound":media_run is not None,"durable_bound":bool(workflow_tools)},
         "artifact_delivery": delivery,
         "artifact_quality":[{"id":f["id"],**quality_receipts[f["id"]]} for f in generated if f["id"] in quality_receipts],

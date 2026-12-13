@@ -34,6 +34,11 @@ MODERN_PYTHON = "/opt/dz-mcp-sdk2/bin/python"
 GITHUB_URL = "https://api.githubcopilot.com/mcp"
 MAX_INPUT = 128_000
 MAX_OUTPUT = 256_000
+MAX_APP_OUTPUT = 2 * 1024 * 1024
+
+def _output_limit(operation):
+    return MAX_APP_OUTPUT if operation.get("op")=="app_resource" else MAX_OUTPUT
+
 MAX_HTTP = 65_536
 PROXY = "http://127.0.0.1:18443"
 APP = Path(__file__).resolve().parents[1]
@@ -334,6 +339,7 @@ async def run_operation(operation):
         raw = operation["grant"]
         hosts = {_public_host(raw["url"])}
         modern = raw["sdk_mode"] == "sdk_auto"
+    output_limit = _output_limit(operation)
     payload = _json(operation)
     if len(payload) > MAX_INPUT:
         raise BoundaryDenied("Operation exceeds input bound")
@@ -348,7 +354,7 @@ async def run_operation(operation):
                 receipt = await transport.mcp_operation(operation)
             if receipt.get("ok") is not True or "value" not in receipt:
                 raise BoundaryDenied("Remote namespace operation rejected")
-            if len(_json(receipt["value"])) > MAX_OUTPUT:
+            if len(_json(receipt["value"])) > output_limit:
                 raise BoundaryDenied("Remote namespace response exceeds bound")
             return receipt["value"]
         except Exception:
@@ -375,14 +381,14 @@ async def run_operation(operation):
                     proc.stdin.write(payload)
                     await proc.stdin.drain()
                     proc.stdin.close()
-                    result = await proc.stdout.read(MAX_OUTPUT + 1)
+                    result = await proc.stdout.read(output_limit + 1)
                     # StreamReader.read(n) may return less than n before EOF.
-                    while len(result) <= MAX_OUTPUT:
-                        chunk = await proc.stdout.read(MAX_OUTPUT + 1 - len(result))
+                    while len(result) <= output_limit:
+                        chunk = await proc.stdout.read(output_limit + 1 - len(result))
                         if not chunk:
                             break
                         result += chunk
-                    if len(result) > MAX_OUTPUT or await proc.wait() != 0:
+                    if len(result) > output_limit or await proc.wait() != 0:
                         raise BoundaryDenied("Restricted provider operation failed")
                     obj = json.loads(result)
                     if not isinstance(obj, dict) or obj.get("ok") is not True:
@@ -530,8 +536,9 @@ def _grant_payload(grant, *, metadata_only=False):
 
 class RestrictedTool:
     response_format = "content"
-    def __init__(self, grant, data):
+    def __init__(self, grant, data, *, audience="model"):
         self._grant=grant
+        self._audience=audience
         self._remote_name=data["name"]
         self.name=self._remote_name
         self.args_schema=data["schema"]
@@ -541,12 +548,12 @@ class RestrictedTool:
         from .mcp_broker import schema_digest
         return await run_operation({"op":"invoke","grant":_grant_payload(self._grant),
             "name":self._remote_name,"arguments":arguments,
-            "digest":schema_digest(self.args_schema)})
+            "digest":schema_digest(self.args_schema),**({"audience":"app"} if self._audience=="app" else {})})
 
 
-async def discover(grant):
-    data=await run_operation({"op":"discover","grant":_grant_payload(grant)})
-    return [RestrictedTool(grant,x) for x in data]
+async def discover(grant,*,audience="model"):
+    data=await run_operation({"op":"discover","grant":_grant_payload(grant),**({"audience":"app"} if audience=="app" else {})})
+    return [RestrictedTool(grant,x,audience=audience) for x in data]
 
 
 def as_langchain_tool(tool):
@@ -574,6 +581,19 @@ async def primitive(grant):
     return await run_operation({"op":"primitive","grant":_grant_payload(grant)})
 
 
+async def app_catalog(grant):
+    return await run_operation({"op":"app_catalog","grant":_grant_payload(grant,metadata_only=True)})
+
+
+async def app_read(grant, *, name, arguments):
+    return await run_operation({"op":"app_read","grant":_grant_payload(grant),"name":name,"arguments":arguments})
+
+
+async def app_resource(grant, *, tool_name):
+    return await run_operation({"op":"app_resource","grant":_grant_payload(grant),
+                                "tool_name":tool_name})
+
+
 async def interactive(grant, payload, answers):
     return await run_operation({"op":"interactive","grant":_grant_payload(grant),
                                 "payload":payload,"answers":answers})
@@ -582,12 +602,15 @@ async def interactive(grant, payload, answers):
 async def _mcp(operation):
     from .mcp_broker import (McpGrant, discover_granted_mcp_tools, input_schema,
                              invoke_granted_mcp_tool, tool_alias)
-    from .mcp_host import probe_grant, read_granted_primitive, advertised_tool_catalog
+    from .mcp_host import probe_grant, read_granted_primitive, advertised_tool_catalog, read_reviewed_app_resource, app_resource_catalog, invoke_app_read
     raw=operation["grant"]
     grant=McpGrant(raw["provider_id"], raw["url"], frozenset({_public_host(raw["url"])}),
                    raw["headers"], frozenset(raw["capabilities"]), raw["sdk_mode"],
                    raw["primitive_kind"], raw["primitive_id"])
-    _grant_payload(grant, metadata_only=operation["op"]=="catalog")
+    _grant_payload(grant, metadata_only=operation["op"] in ("catalog","app_catalog"))
+    audience=operation.get("audience","model")
+    if audience not in ("model","app") or (audience=="app" and (grant.sdk_mode!="sdk_auto" or operation["op"] not in ("discover","invoke"))):
+        raise BoundaryDenied("Invalid restricted tool audience")
     # No inherited proxy or gate flags. The official legacy adapter uses
     # HTTPX proxy environment; no direct-connect fallback is reachable.
     os.environ.update(HTTPS_PROXY=PROXY, HTTP_PROXY=PROXY, NO_PROXY="")
@@ -601,12 +624,18 @@ async def _mcp(operation):
         return await probe_grant(grant)
     if operation["op"]=="primitive":
         return await read_granted_primitive(grant)
+    if operation["op"]=="app_resource":
+        return await read_reviewed_app_resource(grant,tool_name=operation["tool_name"])
+    if operation["op"]=="app_catalog":
+        return await app_resource_catalog(grant)
+    if operation["op"]=="app_read":
+        return await invoke_app_read(grant,name=operation["name"],arguments=operation["arguments"])
     if operation["op"]=="invoke" and grant.sdk_mode=="sdk_auto":
         from .mcp_host import modern_invoke
         outcome=await modern_invoke(grant,name=operation["name"],arguments=operation["arguments"],
-                                    expected_schema_sha256=operation["digest"])
+                                    expected_schema_sha256=operation["digest"],**({"audience":"app"} if audience=="app" else {}))
         return outcome.result
-    tools=await discover_granted_mcp_tools([grant],max_tools=len(grant.capability_ids))
+    tools=await discover_granted_mcp_tools([grant],max_tools=len(grant.capability_ids),**({"audience":"app"} if audience=="app" else {}))
     if operation["op"]=="discover":
         rows=[]
         for name in sorted(grant.capability_ids):
@@ -652,7 +681,7 @@ async def _child(host_ns):
         op=json.loads(raw)
         value={"ready":True} if op.get("op")=="check" else await (_oauth(op) if op.get("op")=="oauth" else _mcp(op))
         data=_json({"ok":True,"value":value})
-        if len(data)>MAX_OUTPUT:
+        if len(data)>_output_limit(op):
             raise BoundaryDenied("Operation exceeds output bound")
         sys.stdout.buffer.write(data)
         sys.stdout.buffer.flush()
@@ -672,12 +701,12 @@ async def _runner_entry():
         raise BoundaryDenied("Operation exceeds input bound")
     operation = json.loads(raw)
     if not isinstance(operation, dict) or operation.get("op") not in {
-        "check", "oauth", "discover", "invoke", "probe", "primitive", "interactive", "catalog"
+        "check", "oauth", "discover", "invoke", "probe", "primitive", "interactive", "catalog", "app_resource", "app_catalog", "app_read"
     }:
         raise BoundaryDenied("Invalid execution host operation")
     value = await run_operation(operation)
     result = _json({"ok": True, "value": value})
-    if len(result) > MAX_OUTPUT:
+    if len(result) > _output_limit(operation):
         raise BoundaryDenied("Operation exceeds output bound")
     sys.stdout.buffer.write(result)
     sys.stdout.buffer.flush()

@@ -122,7 +122,9 @@ WEB_UI_GUIDE = (
     "Maximum 8192 characters per JSON block. No HTML, scripts, URLs, external resources, "
     "arbitrary expressions, tool calls, server mutations, hidden commands, or action bindings. "
     "Version 7 appearance_editor: exactly {version:7,type:appearance_editor,title:string}, top-level only. Opens the native account appearance editor on explicit user interaction; no model-supplied preferences or actions. Preview is local; save is an explicit user-controlled revision-checked account update. Use when users want to choose appearance visually. "
-    "Widget interactions are local and are not conversation replies, except for the explicit native appearance save just described. When a task needs a real "
+    "Version 7 workspace_layout: exactly {version:7,type:workspace_layout,title:string,layout:{panels:[{id:chat,size:2},{id:work,size:3},{id:sources,size:1}]}}; use valid JSON strings, 2–6 unique registered panel IDs chat/work/sources/files/activity/apps in desired reading order, integer sizes 1–4; chat is required. Top-level only. Use for workspace arrangement requests, not color changes. No CSS, owner IDs, permissions, external URLs or automatic saves. The user explicitly previews, edits and chooses chat or project scope. Use a real table or data_grid in the response if the user requests a comparison with data; otherwise do not invent one. "
+    "Version 7 workspace_layout_auto has the identical keys and layout as workspace_layout, except type:workspace_layout_auto. Use sparingly for substantial tasks where a registered workspace is more useful than ordinary chat; choose only relevant panels. Chat=conversation; work=editable structured comparison; sources=recorded retrieval links; files=recorded conversation artifacts; activity=actual execution evidence; apps=reviewed interactive MCP views when host and connected provider are available. Do not select apps when the host capability is disabled. A final current response may open this reversible task-local preview automatically if the user has not chosen a layout. Never use for simple answers, as a substitute for user edits, to persist preferences, or to claim unavailable editor capabilities. A historical or streaming proposal never opens itself. Use workspace_layout for explicit preview requests. "
+    "Widget interactions are local and are not conversation replies, except for the explicit native appearance and project layout saves just described. When a task needs a real "
     "action, use the authorized tools and approval workflow instead. Do not present a generated "
     "visual as independent verification. Avoid widgets for code-only, writing, translations "
     "and brief factual answers unless the user specifically wants an appropriate visualization."
@@ -139,7 +141,24 @@ def build_web_surface_tools() -> tuple:
         """Discover Web GenUI schemas and constraints for the current request.
         A schema guide is not a rendering or execution receipt.
         """
-        return {"surface": "web", "schema_version": 7, "guidance": WEB_UI_GUIDE}
+        from ..mcp_connection_http import app_views_enabled
+        apps_enabled=app_views_enabled()
+        return {"surface": "web", "schema_version": 7, "guidance": WEB_UI_GUIDE,
+                "workspace": {
+                    "layout_types": ["workspace_layout", "workspace_layout_auto"],
+                    "min_panels": 2, "max_panels": 6 if apps_enabled else 5, "mandatory_panels": ["chat"],
+                    "components": [
+                        {"id":"chat","kind":"native","source":"conversation"},
+                        {"id":"work","kind":"genui","source":"response_table","local_edit":True},
+                        {"id":"sources","kind":"native","source":"recorded_retrieval"},
+                        {"id":"files","kind":"native","source":"conversation_artifacts"},
+                        {"id":"activity","kind":"native","source":"execution_receipts"},
+                        *([{"id":"apps","kind":"mcp","source":"reviewed_mcp_views","requires_connected_provider":True}] if apps_enabled else []),
+                    ],
+                    "automatic_mode":"reversible_current_final_response_preview",
+                    "persistent_save":"explicit_revision_checked_project_write",
+                    "mcp_apps_host_enabled":apps_enabled,
+                }}
 
     from ..capability_hub import WorkflowContract, with_workflow_contract
     return (with_workflow_contract(surface_web_describe,

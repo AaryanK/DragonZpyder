@@ -103,3 +103,77 @@ def test_curated_bundled_font_preferences(font):
 def test_unregistered_font_rejected(font):
     with pytest.raises(ValidationError):
         AppearancePatch(font=font)
+
+
+def test_desk_layout_validation_revision_and_owner_scope():
+    from agent_platform.first_party_chat import DeskLayoutPatch, _write_desk, _read_desk
+    from uuid import uuid4
+    cid=uuid4()
+    layout={"panels":[{"id":"chat","size":2},{"id":"work","size":3},{"id":"sources","size":1}]}
+    assert DeskLayoutPatch(conversation_id=cid,expected_revision=0,layout={"panels":[{"id":"chat","size":2},{"id":"files","size":2},{"id":"activity","size":1},{"id":"apps","size":1}]}).layout is not None
+    for invalid in [
+        {"panels":[{"id":"chat","size":2}]*3},
+        {"panels":[{"id":"work","size":2},{"id":"sources","size":1}]},
+        {"panels":[{"id":"chat","size":2},{"id":"unregistered","size":1}]},
+        {"panels":[{"id":"chat","size":9},{"id":"work","size":3},{"id":"sources","size":1}]},
+        {**layout,"css":"bad"},
+    ]:
+        with pytest.raises(ValidationError):
+            DeskLayoutPatch(conversation_id=cid,expected_revision=0,layout=invalid)
+    with pytest.raises(ValidationError):
+        DeskLayoutPatch(conversation_id=cid,expected_revision=0,layout=layout,owner_id="other")
+    class DeskDB:
+        def __init__(self):
+            self.projects=set()
+            self.rows={}
+        @asynccontextmanager
+        async def transaction(self):
+            yield
+        async def fetchval(self,sql,owner,project,*args):
+            if args:
+                return 1 if (owner,project,args[0]) in self.memberships else None
+            return 1 if (owner,project) in self.projects else None
+        async def fetchrow(self,sql,owner,project):
+            return self.rows.get((owner,project))
+        async def execute(self,sql,*args):
+            if "pg_advisory_xact_lock" in sql:
+                return
+            owner,project,revision,current,previous=args
+            self.rows[(owner,project)]={"revision":revision,"layout":current,"previous_layout":previous}
+    async def run():
+        db=DeskDB()
+        p,q=uuid4(),uuid4()
+        db.projects={("a",p),("a",q),("b",p)}
+        db.memberships={("a",p,cid)}
+        first=await _write_desk(db,"a",p,DeskLayoutPatch(conversation_id=cid,expected_revision=0,layout=layout))
+        assert first=={"revision":1,"layout":layout,"previous_layout":None}
+        assert (await _read_desk(db,"a",q))["revision"]==0
+        assert (await _read_desk(db,"b",p))["revision"]==0
+        with pytest.raises(HTTPException) as exc:
+            await _write_desk(db,"a",p,DeskLayoutPatch(conversation_id=cid,expected_revision=0,layout=None))
+        assert exc.value.status_code==409
+        with pytest.raises(HTTPException) as exc:
+            await _write_desk(db,"a",q,DeskLayoutPatch(conversation_id=cid,expected_revision=0,layout=layout))
+        assert exc.value.status_code==409
+        restored=await _write_desk(db,"a",p,DeskLayoutPatch(conversation_id=cid,expected_revision=1,layout=first["previous_layout"]))
+        assert restored=={"revision":2,"layout":None,"previous_layout":layout}
+        with pytest.raises(HTTPException) as exc:
+            await _read_desk(db,"c",p)
+        assert exc.value.status_code==404
+    asyncio.run(run())
+
+
+def test_workspace_preset_is_a_revision_checked_account_preference():
+    async def run():
+        db=DB()
+        initial=await get_appearance(db,owner="first")
+        assert initial["preferences"]["workspacePreset"]=="auto"
+        changed=await update_appearance(db,owner="first",payload=AppearanceInput(expected_revision=0,patch=AppearancePatch(workspacePreset="research")))
+        assert changed["preferences"]["workspacePreset"]=="research"
+        assert changed["revision"]==1
+        assert (await get_appearance(db,owner="second"))["preferences"]["workspacePreset"]=="auto"
+        with pytest.raises(HTTPException):
+            await update_appearance(db,owner="first",payload=AppearanceInput(expected_revision=0,patch=AppearancePatch(workspacePreset="chat")))
+        with pytest.raises(ValidationError):
+            AppearancePatch(workspacePreset="custom-js")
+    asyncio.run(run())

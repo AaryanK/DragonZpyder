@@ -270,3 +270,104 @@ def test_isolated_modern_invoke_one_session_one_discovery_and_no_retry(monkeypat
             await boundary._mcp({**operation,"name":"unapproved"})
         assert len(sessions)==2 and client.session.call_tool.await_count==1
     asyncio.run(scenario())
+
+
+def test_apps_discovery_is_metadata_only_and_respects_model_visibility():
+    visible=tool("lookup")
+    visible.meta={"ui":{"resourceUri":"ui://example/view.html"},"private":"secret"}
+    hidden=tool("app_action")
+    hidden.meta={"ui":{"resourceUri":"ui://example/view.html","visibility":["app"]}}
+    invalid=tool("invalid")
+    invalid.meta={"ui":{"resourceUri":"ui://example/view.html","visibility":"model"}}
+    legacy=tool("legacy")
+    legacy.meta={"ui/resourceUri":"ui://example/legacy.html"}
+    unsafe=tool("unsafe")
+    unsafe.meta={"ui":{"resourceUri":"https://example.com/view"}}
+    conflict=tool("conflict")
+    conflict.meta={"ui":{"resourceUri":"ui://example/view.html"},"ui/resourceUri":"ui://example/other"}
+    client=SimpleNamespace(list_tools=AsyncMock(return_value=page([visible,hidden,invalid,legacy,unsafe,conflict])))
+    hints=set()
+    result=asyncio.run(host.list_approved(client,None,ui_discovery=hints))
+    assert set(result)=={"lookup","legacy","unsafe","conflict"}
+    assert hints=={"lookup","legacy"}
+    assert "ui://" not in str(result) and "secret" not in str(result)
+    assert asyncio.run(host.list_approved(client,frozenset({"app_action"})))=={}
+    assert host.profile("2026-07-28",{"extensions":{"io.modelcontextprotocol/ui":{}}},backend=host.MODERN)["host_enabled"]["apps"] is False
+
+
+def test_reviewed_ui_resource_is_bound_to_live_tool_and_separate_from_text(monkeypatch):
+    import hashlib
+    uri="ui://example/view.html"
+    item=tool("lookup")
+    item.meta={"ui":{"resourceUri":uri}}
+    html="<html><body>synthetic view</body></html>"
+    resource={"uri":uri,"mimeType":"text/html;profile=mcp-app","text":html}
+    client=SimpleNamespace(protocol_version="2026-07-28",server_capabilities={"tools":{},"resources":{}},
+        list_tools=AsyncMock(return_value=page([item])),
+        read_resource=AsyncMock(return_value={"contents":[resource]}))
+    @asynccontextmanager
+    async def connection(g):
+        yield client
+    monkeypatch.setattr(host,"open_sdk_client",connection)
+    g=primitive("resource",uri)
+    async def scenario():
+        with pytest.raises(host.McpHostUnavailable,match="dedicated app host"):
+            await host.read_granted_primitive(g)
+        result=await host.read_reviewed_app_resource(g,tool_name="lookup")
+        assert result["html"]==html and result["sha256"]==hashlib.sha256(html.encode()).hexdigest()
+        assert result["untrusted_external_data"] is True
+        with pytest.raises(host.McpHostUnavailable,match="association changed"):
+            await host.read_reviewed_app_resource(g,tool_name="other")
+        assert client.read_resource.await_count==1
+        for bad in ({**resource,"uri":"ui://example/other.html"},
+                    {**resource,"mimeType":"text/html"},
+                    {**resource,"text":"x"*(host.MAX_APP_HTML_BYTES+1)},
+                    {**resource,"blob":"YXNk"}):
+            client.read_resource.return_value={"contents":[bad]}
+            with pytest.raises(host.McpHostUnavailable):
+                await host.read_reviewed_app_resource(g,tool_name="lookup")
+        item.meta={"ui":{"resourceUri":uri,"visibility":["app"]}}
+        with pytest.raises(host.McpHostUnavailable,match="association changed"):
+            await host.read_reviewed_app_resource(g,tool_name="lookup")
+    asyncio.run(scenario())
+
+
+def test_app_audience_read_uses_existing_broker_and_excludes_model_only(monkeypatch):
+    item=tool("lookup")
+    item.meta={"ui":{"visibility":["app"]}}
+    client=SimpleNamespace(list_tools=AsyncMock(return_value=page([item])),
+        session=SimpleNamespace(call_tool=AsyncMock(return_value={"content":[{"type":"text","text":"fixture"}]})))
+    @asynccontextmanager
+    async def connection(g,**kwargs):
+        yield client
+    monkeypatch.setattr(host,"open_sdk_client",connection)
+    async def scenario():
+        g=grant()
+        assert await host.list_approved(client,frozenset({"lookup"}))=={}
+        result=await host.invoke_app_read(g,name="lookup",arguments={"x":2})
+        assert result["receipt"]["status"]=="completed" and result["receipt"]["capability_id"]=="lookup"
+        assert result["result"]["content"]==[{"type":"text","text":"fixture"}]
+        assert client.session.call_tool.await_count==1
+        item.meta={"ui":{"visibility":["model"]}}
+        with pytest.raises(host.McpHostUnavailable,match="app audience"):
+            await host.invoke_app_read(g,name="lookup",arguments={"x":2})
+        with pytest.raises(host.McpHostUnavailable,match="Exact MCP app read"):
+            await host.invoke_app_read(g,name="unknown",arguments={})
+        assert client.session.call_tool.await_count==1
+    asyncio.run(scenario())
+
+
+def test_host_only_app_catalog_uses_live_model_visible_association(monkeypatch):
+    item=tool("lookup")
+    item.meta={"ui":{"resourceUri":"ui://example/view.html"}}
+    other=tool("hidden")
+    other.meta={"ui":{"visibility":["app"],"resourceUri":"ui://example/hidden.html"}}
+    client=SimpleNamespace(protocol_version="2026-07-28",server_capabilities={"tools":{},"resources":{}},
+        list_tools=AsyncMock(return_value=page([item,other])))
+    @asynccontextmanager
+    async def connection(g,**kwargs):
+        assert kwargs.get("metadata_only") is True
+        yield client
+    monkeypatch.setattr(host,"open_sdk_client",connection)
+    result=asyncio.run(host.app_resource_catalog(grant()))
+    assert result==[{"tool_name":"lookup","resource_uri":"ui://example/view.html"}]

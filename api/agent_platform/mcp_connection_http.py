@@ -7,6 +7,11 @@ from __future__ import annotations
 
 import os
 import re
+import base64
+import hashlib
+import hmac
+import json
+import time
 from uuid import UUID
 from urllib.parse import parse_qs, urlsplit
 from fastapi import APIRouter, Header, HTTPException, Request
@@ -70,6 +75,184 @@ async def _session(request: Request, *, changing: bool) -> tuple[str, str]:
     return principal.subject, request.cookies.get("__Host-dz_identity", "")
 
 
+def app_views_enabled():
+    from .mcp_host import sdk_auto_ready
+    from .mcp_network_boundary import enabled as namespace_enabled
+    return (os.getenv("DRAGONZPYDER_MCP_APPS_ENABLED")=="1"
+            and sdk_auto_ready() and namespace_enabled())
+
+
+def _app_gate():
+    _enabled()
+    if not app_views_enabled():
+        raise HTTPException(404,"Interactive app host unavailable")
+
+
+async def _reviewed_app_views(manager, owner, alias):
+    """Use live provider metadata, not user/model-supplied resource URLs."""
+    if not re.fullmatch(r"c[a-f0-9]{30}",alias):
+        raise ConnectionDenied("Invalid account")
+    accounts=await manager.list_connections(owner)
+    account=next((a for a in accounts if a["connection_id"]==alias and a["status"]=="active"),None)
+    provider=reviewed_providers().get(account["provider_id"]) if account else None
+    if not provider or provider.sdk_mode!="sdk_auto" or provider.provider_id=="operly":
+        raise ConnectionDenied("Active modern provider required")
+    resources={r for r in provider.resource_uris if r.startswith("ui://")}
+    if not resources:
+        return provider,{}
+    from .mcp_host import app_resource_catalog
+    grant=await manager.grant_catalog(owner=owner,alias=alias,authorized=True)
+    if not grant.isolated:
+        raise ConnectionDenied("Isolated app transport required")
+    rows=await app_resource_catalog(grant)
+    return provider,{r["tool_name"]:r["resource_uri"] for r in rows
+                    if r["resource_uri"] in resources}
+
+
+def _view_token(owner,session,alias,tool,uri):
+    # HMAC key is the existing opaque HttpOnly browser session. Never send
+    # that key, provider bearer, or provider resource URI into the iframe.
+    if not session:
+        raise ConnectionDenied("Browser session required")
+    data={"alias":alias,"tool":tool,"resource_sha256":hashlib.sha256(uri.encode()).hexdigest(),
+          "expires":int(time.time())+900}
+    raw=json.dumps(data,sort_keys=True,separators=(",",":")).encode()
+    body=base64.urlsafe_b64encode(raw).decode().rstrip("=")
+    sig=hmac.new(session.encode(),("dz-app-view-v1\0"+owner+"\0"+body).encode(),hashlib.sha256).hexdigest()
+    return body+"."+sig
+
+
+def _verify_view_token(token,owner,session,alias):
+    try:
+        if not session or not isinstance(token,str) or len(token)>2048:
+            raise ValueError()
+        body,sig=token.split(".")
+        expected=hmac.new(session.encode(),("dz-app-view-v1\0"+owner+"\0"+body).encode(),hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig,expected):
+            raise ValueError()
+        data=json.loads(base64.urlsafe_b64decode(body+"="*((-len(body))%4)))
+        if (set(data)!={"alias","tool","resource_sha256","expires"} or data["alias"]!=alias
+                or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,160}",data["tool"])
+                or not re.fullmatch(r"[a-f0-9]{64}",data["resource_sha256"])
+                or type(data["expires"]) is not int or not int(time.time())<data["expires"]<=int(time.time())+900):
+            raise ValueError()
+        return data
+    except (ValueError,TypeError,KeyError):
+        raise ConnectionDenied("App view expired or invalid") from None
+
+
+class OpenAppView(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    tool_name:str=Field(pattern=r"^[A-Za-z0-9_.:-]{1,160}$")
+
+
+class AppViewRead(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    view_token:str=Field(min_length=1,max_length=2048)
+    tool_name:str=Field(pattern=r"^[A-Za-z0-9_.:-]{1,160}$")
+    arguments:dict=Field(default_factory=dict)
+
+
+class AppViewAction(AppViewRead):
+    conversation_id:UUID|None=None
+
+
+@router.get("/connections/{alias}/app-views")
+async def app_views(alias:str,request:Request):
+    _app_gate()
+    owner,_=await _session(request,changing=False)
+    try:
+        _,views=await _reviewed_app_views(_manager(request),owner,alias)
+        return JSONResponse({"views":[{"tool_name":name} for name in sorted(views)[:40]]},
+                            headers={"Cache-Control":"no-store"})
+    except ConnectionDenied:
+        raise HTTPException(403,"Interactive app unavailable for this account") from None
+    except Exception:
+        raise HTTPException(503,"Interactive app discovery unavailable") from None
+
+
+@router.post("/connections/{alias}/app-views/open")
+async def open_app_view(alias:str,payload:OpenAppView,request:Request):
+    _app_gate()
+    owner,session=await _session(request,changing=True)
+    manager=_manager(request)
+    from .mcp_host import read_reviewed_app_resource
+    try:
+        provider,views=await _reviewed_app_views(manager,owner,alias)
+        uri=views.get(payload.tool_name)
+        if not uri:
+            raise ConnectionDenied("Unreviewed app view")
+        grant=await manager.grant_primitive(owner=owner,alias=alias,kind="resource",identifier=uri,authorized=True)
+        if not grant.isolated:
+            raise ConnectionDenied("Isolated app transport required")
+        data=await read_reviewed_app_resource(grant,tool_name=payload.tool_name)
+        # Initial host is reviewed-read-only. No mutation grant or arbitrary
+        # provider tools enter the view; all calls reauthorize below.
+        from .mcp_actions import action_enabled
+        action_tools=sorted(name for name,_ in getattr(provider,"approval_tools",()) if name not in getattr(provider,"interactive_action_tools",())) if action_enabled() else []
+        return JSONResponse({"tool_name":payload.tool_name,"html":data["html"],
+            "sha256":data["sha256"],"resource_id_sha256":hashlib.sha256(uri.encode()).hexdigest(),
+            "view_token":_view_token(owner,session,alias,payload.tool_name,uri),
+            "read_tools":sorted(provider.readonly_tools),"action_tools":action_tools},
+            headers={"Cache-Control":"no-store","Referrer-Policy":"no-referrer"})
+    except ConnectionDenied:
+        raise HTTPException(403,"Interactive app view not authorized") from None
+    except Exception:
+        raise HTTPException(503,"Interactive app view unavailable") from None
+
+
+@router.post("/connections/{alias}/app-views/read")
+async def app_view_read(alias:str,payload:AppViewRead,request:Request):
+    _app_gate()
+    owner,session=await _session(request,changing=True)
+    manager=_manager(request)
+    from .mcp_host import invoke_app_read
+    try:
+        view=_verify_view_token(payload.view_token,owner,session,alias)
+        provider,views=await _reviewed_app_views(manager,owner,alias)
+        uri=views.get(view["tool"])
+        if (not uri or hashlib.sha256(uri.encode()).hexdigest()!=view["resource_sha256"]
+                or payload.tool_name not in provider.readonly_tools):
+            raise ConnectionDenied("App view read not authorized")
+        grant=await manager.grant(owner=owner,alias=alias,capability=payload.tool_name,authorized=True)
+        if not grant.isolated:
+            raise ConnectionDenied("Isolated app transport required")
+        result=await invoke_app_read(grant,name=payload.tool_name,arguments=payload.arguments)
+        return JSONResponse(result,headers={"Cache-Control":"no-store"})
+    except ConnectionDenied:
+        raise HTTPException(403,"App view read not authorized or expired") from None
+    except Exception:
+        raise HTTPException(503,"App read outcome unavailable; do not replay automatically") from None
+
+
+@router.post("/connections/{alias}/app-views/action")
+async def app_view_action(alias:str,payload:AppViewAction,request:Request):
+    _app_gate()
+    owner,session=await _session(request,changing=True)
+    manager=_manager(request)
+    from .mcp_actions import prepare
+    try:
+        view=_verify_view_token(payload.view_token,owner,session,alias)
+        provider,views=await _reviewed_app_views(manager,owner,alias)
+        uri=views.get(view["tool"])
+        if (not uri or hashlib.sha256(uri.encode()).hexdigest()!=view["resource_sha256"]
+                or payload.tool_name not in dict(provider.approval_tools)
+                or payload.tool_name in provider.interactive_action_tools):
+            raise ConnectionDenied("App action not reviewed")
+        if payload.conversation_id is not None:
+            from .first_party_chat import _conversation_db,_require_conversation
+            async with _conversation_db() as db:
+                await _require_conversation(db,user=owner,conversation_id=payload.conversation_id)
+        result=await prepare(manager,owner=owner,alias=alias,capability=payload.tool_name,
+            arguments=payload.arguments,conversation_id=payload.conversation_id,
+            app_view={"tool":view["tool"],"resource_sha256":view["resource_sha256"]})
+        return JSONResponse(result,headers={"Cache-Control":"no-store"})
+    except (ConnectionDenied,HTTPException):
+        raise HTTPException(403,"App action not authorized") from None
+    except Exception:
+        raise HTTPException(503,"App action preparation outcome unavailable; inspect approvals") from None
+
+
 @router.get("/providers")
 async def providers(request: Request):
     _enabled()
@@ -77,7 +260,7 @@ async def providers(request: Request):
     return {"providers": [
         {"provider_id": p.provider_id, "description": p.description,
          "requested_scopes": list(p.requested_scopes),
-         "sdk_mode":p.sdk_mode}
+         "sdk_mode":p.sdk_mode, **({"interactive_views":True} if app_views_enabled() and p.sdk_mode=="sdk_auto" and any(u.startswith("ui://") for u in p.resource_uris) else {})}
         for p in reviewed_providers().values()
     ]}
 
@@ -322,9 +505,10 @@ async def approve_action(action_id:UUID,payload:ConfirmAction,request:Request):
         if live_owner!=owner:
             raise ConnectionDenied("Action owner changed")
     try:
+        app_result={}
         result=await approve(_manager(request),owner=owner,aid=action_id,
-                             approval_digest=payload.approval_digest,authorize=authorize,answers=payload.answers)
-        return JSONResponse(result,headers={"Cache-Control":"no-store"})
+                             approval_digest=payload.approval_digest,authorize=authorize,answers=payload.answers,result_sink=app_result)
+        return JSONResponse({**result,**({"app_result":app_result} if app_result else {})},headers={"Cache-Control":"no-store"})
     except ConnectionDenied:
         raise HTTPException(409,"Action expired, changed, denied or already consumed") from None
     except Exception:

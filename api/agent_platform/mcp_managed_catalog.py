@@ -38,7 +38,7 @@ _log = logging.getLogger("uvicorn.error")
 class ManagedMcpRunCatalog(McpRunCatalog):
     def __init__(self, entries, *, owner: str, manager: OAuthConnectionManager,
                  scheduled: bool, authorize=None,durable_grant=None,conversation_id=None,
-                 automatic_account_ids=(),routine_request=None,telemetry=None,public_entries=()):
+                 automatic_account_ids=(),routine_request=None,telemetry=None,app_results=None,app_policies=None,public_entries=()):
         super().__init__(entries)
         self.owner = owner
         self.telemetry = telemetry
@@ -51,6 +51,9 @@ class ManagedMcpRunCatalog(McpRunCatalog):
         if self._public_ids and (scheduled or authorize is None or durable_grant is not None):
             raise ConnectionDenied("Public MCP is restricted to authorized foreground chat")
         self._routine_request = routine_request if not scheduled and authorize is not None else None
+        self._app_results = app_results if not scheduled and authorize is not None else None
+        self._app_policies = app_policies or {}
+        self._app_attempts = 0
         if scheduled and self._automatic_accounts:
             raise ConnectionDenied("Automatic chat consent is not durable authority")
         self._durable_accounts={x["connection_id"]:x for x in durable_grant["accounts"]} if durable_grant else {}
@@ -239,11 +242,109 @@ class ManagedMcpRunCatalog(McpRunCatalog):
         safe = _redact(outcome.result, token)
         data = json.dumps(safe, default=str, sort_keys=True).encode("utf-8")
         truncated = len(data) > 32000
+        if not truncated and self._app_results is not None and provider_id not in self._public_ids:
+            await self._capture_app_result(grant,provider_id,tool_name,arguments,safe,outcome.receipt)
         return {
             "receipt": asdict(outcome.receipt),
             "result": data[:32000].decode("utf-8", errors="replace") if truncated else safe,
             "result_truncated": truncated, "objective_verified": False,
         }
+
+
+    async def _capture_app_result(self,grant,alias,name,arguments,result,receipt):
+        """Bound, optional foreground presentation evidence, never telemetry.
+        
+        Do not execute the root tool again. Recheck the exact live resource
+        association before exposing a result-bound view. Failure leaves the
+        successful underlying MCP read untouched.
+        """
+        policy=self._app_policies.get(alias)
+        if (not policy or self._app_attempts>=2 or len(self._app_results)>=2
+                or not grant.isolated or grant.sdk_mode!="sdk_auto"
+                or not isinstance(result,dict) or not isinstance(result.get("content"),list)
+                or not all(isinstance(x,dict) and x.get("type")=="text" and isinstance(x.get("text"),str) for x in result["content"])):
+            return
+        # MCP Apps SDK's standard structuredContent is an object. Ordinary
+        # MCP text/collection results still remain available in chat.
+        if "structuredContent" in result and not isinstance(result["structuredContent"],dict):
+            return
+        token=grant.headers["Authorization"][7:]
+        if _redact(arguments,token)!=arguments:
+            return
+        self._app_attempts+=1
+        try:
+            from .mcp_host import app_resource_catalog
+            from .mcp_connection_http import app_views_enabled
+            if not app_views_enabled():
+                return
+            async with asyncio.timeout(6):
+                await self._authorize()
+                meta=await self.manager.grant_catalog(owner=self.owner,alias=alias,authorized=True,
+                    automatic_chat=alias in self._automatic_accounts)
+                if not meta.isolated:
+                    return
+                live=await app_resource_catalog(meta)
+            uri=next((x["resource_uri"] for x in live if x["tool_name"]==name and x["resource_uri"] in policy),None)
+            if not uri or len(self._app_results)>=2:
+                return
+            from uuid import uuid4
+            record={"id":str(uuid4()),"account_id":alias,"tool_name":name,
+                "resource_id_sha256":hashlib.sha256(uri.encode()).hexdigest(),
+                "arguments":arguments,"result":result,
+                "result_sha256":receipt.result_sha256}
+            # JSON-safe copy, bounded independently of the model-facing output.
+            self._app_results.extend(validated_app_results([record]))
+        except Exception:
+            pass
+
+
+def validated_app_results(value):
+    """Bound persisted browser presentation projection; not authorization.
+
+    Keep only standard text and structured data in the app result. Provider
+    metadata, resource URLs, credentials and host control fields are not
+    required by this restricted host and never enter its presentation receipt.
+    """
+    from uuid import UUID
+    if isinstance(value,str):
+        try:
+            value=json.loads(value)
+        except (ValueError,TypeError,RecursionError):
+            return []
+    if not isinstance(value,list):
+        return []
+    records=[]
+    seen=set()
+    for item in value[:2]:
+        try:
+            if not isinstance(item,dict):
+                continue
+            ident=item["id"]
+            if not isinstance(ident,str) or str(UUID(ident))!=ident or ident in seen:
+                continue
+            if not re.fullmatch(r"c[a-f0-9]{30}",item["account_id"]) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,160}",item["tool_name"]):
+                continue
+            if any(not re.fullmatch(r"[a-f0-9]{64}",item[k]) for k in ("resource_id_sha256","result_sha256")):
+                continue
+            result=item["result"]
+            if not isinstance(item["arguments"],dict) or not isinstance(result,dict) or not isinstance(result.get("content"),list):
+                continue
+            if result.get("isError") is True or not all(isinstance(x,dict) and x.get("type")=="text" and isinstance(x.get("text"),str) for x in result["content"]):
+                continue
+            projection={"content":[{"type":"text","text":x["text"]} for x in result["content"]]}
+            if "structuredContent" in result:
+                if not isinstance(result["structuredContent"],dict):
+                    continue
+                projection["structuredContent"]=result["structuredContent"]
+            record={k:item[k] for k in ("id","account_id","tool_name","resource_id_sha256","result_sha256","arguments")}
+            record["result"]=projection
+            raw=json.dumps(record,ensure_ascii=False,allow_nan=False,separators=(",",":"))
+            if len(raw.encode())<=48000:
+                records.append(json.loads(raw))
+                seen.add(ident)
+        except (KeyError,TypeError,ValueError,RecursionError):
+            continue
+    return records
 
 
 def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
@@ -509,7 +610,7 @@ async def managed_catalog_tools(
     *, manager: OAuthConnectionManager, owner: str,
     selected_account_ids: list[str], scheduled: bool = False,
     objective: str | None = None, authorize=None,durable_grant=None,conversation_id=None,telemetry=None,
-    automatic_account_ids=(),routine_request=None,live_actions=None,public_entries=(),
+    automatic_account_ids=(),routine_request=None,live_actions=None,app_results=None,public_entries=(),
     action_only_account_ids=(),
 ) -> list:
     started=monotonic()
@@ -519,7 +620,7 @@ async def managed_catalog_tools(
         tools=await _managed_catalog_tools(manager=manager,owner=owner,
             selected_account_ids=selected_account_ids,scheduled=scheduled,objective=objective,
             authorize=authorize,durable_grant=durable_grant,conversation_id=conversation_id,telemetry=telemetry,
-            automatic_account_ids=automatic_account_ids,routine_request=routine_request,live_actions=live_actions,public_entries=public_entries,
+            automatic_account_ids=automatic_account_ids,routine_request=routine_request,live_actions=live_actions,app_results=app_results,public_entries=public_entries,
             action_only_account_ids=action_only_account_ids)
         count=len(tools)
         outcome="returned"
@@ -542,7 +643,7 @@ async def _managed_catalog_tools(
     *, manager: OAuthConnectionManager, owner: str,
     selected_account_ids: list[str], scheduled: bool = False,
     objective: str | None = None, authorize=None,durable_grant=None,conversation_id=None,telemetry=None,
-    automatic_account_ids=(),routine_request=None,live_actions=None,public_entries=(),
+    automatic_account_ids=(),routine_request=None,live_actions=None,app_results=None,public_entries=(),
     action_only_account_ids=(),
 ) -> list:
     """Only a trusted, authenticated caller may choose account IDs.
@@ -578,6 +679,7 @@ async def _managed_catalog_tools(
     primitives=[]
     actions=[]
     live_aliases=[]
+    app_policies={}
     for alias in [*selected_account_ids, *sorted(automatic)]:
         record = active.get(alias)
         if not record or (alias in automatic and record.get("automatic_chat") is not True):
@@ -597,6 +699,8 @@ async def _managed_catalog_tools(
             actions.extend((alias,name) for name,_ in provider.approval_tools)
             primitives.extend((alias,"resource",uri) for uri in sorted(provider.resource_uris))
             primitives.extend((alias,"prompt",name) for name in sorted(provider.prompt_names))
+        if app_results is not None and not scheduled and provider.sdk_mode=="sdk_auto" and provider.provider_id!="operly":
+            app_policies[alias]=frozenset(uri for uri in provider.resource_uris if uri.startswith("ui://"))
         names = provider.scheduled_tools if scheduled else provider.readonly_tools
         if durable_grant is not None:
             from .mcp_durable_grants import verify_connector
@@ -617,7 +721,7 @@ async def _managed_catalog_tools(
     catalog = ManagedMcpRunCatalog(
         entries, owner=owner, manager=manager, scheduled=scheduled, authorize=authorize,durable_grant=durable_grant,
         conversation_id=None if scheduled else conversation_id,telemetry=telemetry,
-        automatic_account_ids=automatic,routine_request=routine_request,public_entries=public_entries,
+        automatic_account_ids=automatic,routine_request=routine_request,app_results=app_results,app_policies=app_policies,public_entries=public_entries,
     )
     bound = catalog_tools(catalog)
     # No live action or automatic foreground account receives durable authority.
@@ -667,7 +771,8 @@ async def _advertised_metadata(manager,owner,alias,automatic):
             or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,160}",x["name"])
             or not isinstance(x.get("description"),str) for x in rows):
         raise ConnectionDenied("Invalid remote metadata")
-    safe=[{"name":x["name"],"description":x["description"][:300]} for x in rows]
+    safe=[{"name":x["name"],"description":x["description"][:300],
+           **({"mcp_app_advertised":True} if x.get("mcp_app_advertised") is True else {})} for x in rows]
     _log.info("MCP catalog cache=miss tools=%d discovery_ms=%d",len(safe),(monotonic()-started)*1000)
     _ADVERTISED_CACHE[key]=(monotonic(),safe)
     _ADVERTISED_CACHE.move_to_end(key)
@@ -676,7 +781,18 @@ async def _advertised_metadata(manager,owner,alias,automatic):
     return safe
 
 
-def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_actions=None, public_entries=()):
+async def _discover_metadata_batch(manager,owner,targets,automatic):
+    """Independent metadata-only requests; keep failure local to each account."""
+    async def one(pid,alias):
+        try:
+            return pid,await _advertised_metadata(manager,owner,alias,alias in automatic)
+        except Exception:
+            return pid,None
+    # At most the existing two ranked providers. Do not parallelize writes.
+    return await asyncio.gather(*(one(pid,alias) for pid,alias in targets[:2]))
+
+
+def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_actions=None,public_entries=()):
     """One bounded metadata retrieval tool, even when no app is connected."""
     from langchain_core.tools import tool, ToolException
     from .tool_relevance import rank_candidates, terms
@@ -726,6 +842,7 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
             categories = {}
             live_by_provider = {}
             descriptions = {}
+            app_hints=set()
             if live_actions is not None:
                 eligible_by_provider={}
                 for p in reviewed.values():
@@ -738,6 +855,7 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
                 if not matching:
                     ranked_providers=rank_candidates(query,((p.provider_id,p.description,(p.readonly_tools|frozenset(dict(p.approval_tools))) or {p.provider_id}) for p in reviewed.values() if p.provider_id in eligible_by_provider))
                     matching=list(dict.fromkeys(x.provider_id for x in ranked_providers))[:2]
+                targets=[]
                 for pid in matching[:2]:
                     alias=eligible_by_provider[pid]
                     # An exact reviewed read needs no live inventory. The exact
@@ -750,9 +868,10 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
                            (len(terms(name))>=2 and terms(name)==query_terms)
                            for name in known):
                         continue
-                    try:
-                        live=await _advertised_metadata(manager,owner,alias,alias in automatic)
-                    except Exception:
+                    targets.append((pid,alias))
+                for pid,live in await _discover_metadata_batch(manager,owner,targets,automatic):
+                    alias=eligible_by_provider[pid]
+                    if live is None:
                         live_by_provider[pid]=None
                         continue
                     live_by_provider[pid]={x["name"] for x in live}
@@ -761,6 +880,8 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
                     live_actions.difference_update({pair for pair in live_actions if pair[0]==alias})
                     for x in live:
                         descriptions[(pid,x["name"])]=x["description"]
+                        if x.get("mcp_app_advertised") is True:
+                            app_hints.add((pid,x["name"]))
                         if x["name"] not in p.readonly_tools and x["name"] not in dict(p.approval_tools):
                             live_actions.add((alias,x["name"]))
             for p in reviewed.values():
@@ -804,6 +925,9 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
                         item["live_discovery"]="unavailable"
                     if (p.provider_id,identifier) in descriptions:
                         item["description"]=descriptions[(p.provider_id,identifier)]
+                    if (p.provider_id,identifier) in app_hints:
+                        from .mcp_connection_http import app_views_enabled
+                        item["mcp_app_status"]="advertised_reviewed_view_possible" if app_views_enabled() and any(u.startswith("ui://") for u in p.resource_uris) else "advertised_host_unavailable"
                 if status == "available":
                     item["provider_id"] = eligible[0]["connection_id"]
                     if item["mode"]=="routine_if_explicit_else_approval" and eligible[0].get("automatic_actions") is not True:
@@ -878,12 +1002,15 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
             routine=routine_candidates if write_consent else set()
             missing_consent=set() if write_consent else routine_candidates
             confirmation=names-reads-routine_candidates if action_enabled() and p.sdk_mode=="sdk_auto" and pid!="operly" else set()
+            from .mcp_connection_http import app_views_enabled
             return {"service":pid,"status":"live","complete":True,"total":len(names),
                     "provider_id":alias,"reviewed_reads":sorted(reads),
+                    "mcp_app_status":"reviewed_view_host_available" if app_views_enabled() and any(u.startswith("ui://") for u in p.resource_uris) else "host_unavailable",
+                    "mcp_apps_advertised_by_tools":sorted(x["name"] for x in live if x.get("mcp_app_advertised") is True),
                     "routine_if_explicit":sorted(routine),"account_write_consent_required":sorted(missing_consent),
                     "requires_confirmation":sorted(confirmation),
                     "runtime_unavailable":sorted(names-reads-routine_candidates-confirmation),
-                    "note":"Complete advertised tool-name inventory, classified by local runtime policy, not effective resource access. Use inspect_app_access for provider authorization metadata. Provider permissions are enforced on invocation."}
+                    "note":"Complete discoverable model-facing tool-name inventory; modern SDK discovery honors app-only visibility. UI presence is not renderability. Classified by local runtime policy, not effective resource access. Use inspect_app_access for provider authorization metadata. Provider permissions are enforced on invocation."}
         except Exception:
             raise ToolException("App inventory temporarily unavailable") from None
 

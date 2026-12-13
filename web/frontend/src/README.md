@@ -187,6 +187,8 @@ The same renderer accepts v7 text, scatter with exact accessible values, measure
 ## HTML previews and evidence presentation
 `NativeFileLibrary.jsx` reuses verified owner-scoped artifact bytes for bounded HTML visual, source and explicit interactive previews. No same-origin or parent action privileges; CSP limits resource loads, but the frame can navigate itself. `PersonalTemplate.jsx` normalizes known file links, shows recorded retrieval evidence only, explains empty tool receipts and places model routing details behind disclosure. Browser regressions and CI qualification pending.
 
+UI08 adds bounded CSV grid editing, exact-source JSON field replacement and sanitized Markdown preview to `NativeFileLibrary.jsx`. The existing 64 KiB revision mechanism retains originals; no new backend permission or execution capability. Browser regression tests are committed but exact-head CI and live acceptance are pending.
+
 ## Explicit surface and tool outcome presentation
 The Web request adapters explicitly mark Web chat; sharing a proxy does not imply Web. Transcript state stores the additive server-projected operation/outcome fields, and both execution cards and GenUI use the same labels. A provider response is not independent effect verification; waiting authorization and uncertainty remain distinct. CI/live qualification pending.
 
@@ -200,3 +202,11 @@ The Web schema guide is maintained in `api/agent_platform/surfaces/web.py`, regi
 
 ### Frontend production-readiness increment
 Submitted user text uses the existing neutral outer bubble; the inner content has no accent-derived fill or border. Recorded tool events now map to semantic activity labels and icons, aggregate routine calls across intervening operations, show at most six summary rows, preserve failure/authorization counts and provide full operations and technical diagnostics. Only actual recorded events are used. Artifact cards remain bound to published response evidence. Browser regressions cover accent isolation and long recorded execution. Live source-result cards, Android parity and authenticated acceptance remain separate gates.
+
+Provider presentation uses `UiIcon.jsx`'s local mark and display-name helper in both app discovery and the quick-add picker. Unrecognized providers retain generic marks; authorization and discovery remain backend-owned. Compact menu descriptions are ellipsized, not allowed to overlap. Mocked and live verification pending.
+
+`WorkspaceDesk.jsx` and `workspace-layout.js` are a candidate first-party research-desk presentation layer. They reuse the existing chat DOM, response widgets, recorded source hashes and project APIs; only user-selected project layout writes persist. The editable comparison copy and chat override are session-local. Browser fixture and signed-in acceptance remain separate.
+
+Adaptive desk registry: trusted optional Files and Activity reuse recorded artifact cards and execution evidence. Automatic layouts are fresh final-response previews, reversible, disabled per chat on automatic cancel, never persisted without the existing save. Keyboard and drag order share the typed draft. No external renderer yet.
+
+McpAppHost.jsx implements the official ext-apps 2.1.0 AppBridge over double opaque sandbox frames and a source-checked bounded relay. The browser never connects directly to the provider or receives OAuth credentials; only the authenticated host routes reviewed read calls. Up to two independent views per account picker; no writes or network permissions. Apps panel and catalogue reuse the same component. Disabled until backend host gate enabled and qualified.

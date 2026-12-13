@@ -5,8 +5,8 @@ import {fontIds,fontChoice} from "./FontCatalog.js";
 
 // Authoritative account snapshots are never stored in the device-wide localStorage.
 // The only style values accepted here are enumerations, bounded numbers and hex colors.
-export const defaultAppearance=Object.freeze({theme:"light",accent:null,ambient:null,glow:100,font:"system",fontScale:100,density:"comfortable",navPosition:"auto",sidebarWidth:265,cornerRadius:20,glassBlur:18,messageWidth:800,navLabels:true});
-const enums={theme:["light","dark","system"],font:fontIds,density:["comfortable","compact","spacious"],navPosition:["auto","left","top","bottom"]};
+export const defaultAppearance=Object.freeze({theme:"light",accent:null,ambient:null,glow:100,font:"system",fontScale:100,density:"comfortable",navPosition:"auto",sidebarWidth:265,cornerRadius:20,glassBlur:18,messageWidth:800,navLabels:true,workspacePreset:"auto"});
+const enums={theme:["light","dark","system"],font:fontIds,density:["comfortable","compact","spacious"],navPosition:["auto","left","top","bottom"],workspacePreset:["auto","chat","research","documents","development","apps"]};
 const limits={glow:[0,150],fontScale:[85,125],sidebarWidth:[210,340],cornerRadius:[12,32],glassBlur:[0,32],messageWidth:[600,1100]};
 export function validateSnapshot(raw){
  if(!raw||!Number.isSafeInteger(raw.revision)||raw.revision<0||!raw.preferences||typeof raw.preferences!=="object"||Array.isArray(raw.preferences))throw Error("Invalid appearance receipt");
@@ -47,7 +47,7 @@ export function useProductAppearance(sessionKey){
  useEffect(()=>{
   setReceipt(null);setError("");setPending(false);
   if(!sessionKey)return;
-  const c=new AbortController(),ctx={c,current:null,writing:false};active.current=ctx;
+  const c=new AbortController(),ctx={c,current:null,writing:false,sessionKey};active.current=ctx;
   const accept=raw=>{const next=validateSnapshot(raw);if(c.signal.aborted||active.current!==ctx||ctx.current&&next.revision<=ctx.current.revision)return;ctx.current=next;setReceipt(next);setEffectiveTheme(apply(next.preferences));};
   ctx.accept=accept;
   const refresh=async()=>{if(ctx.writing||c.signal.aborted)return;try{const raw=await requestJson(route,{signal:c.signal});if(!c.signal.aborted&&active.current===ctx){accept(raw);setError("");}}catch(e){if(!c.signal.aborted&&active.current===ctx)setError(e.message);}};
@@ -68,5 +68,5 @@ export function useProductAppearance(sessionKey){
   finally{if(active.current===ctx&&!ctx.c.signal.aborted){ctx.writing=false;setPending(false);}}
  }
  function reapply(){const ctx=active.current;if(ctx?.current)setEffectiveTheme(apply(ctx.current.preferences));}
- return {receipt,error,pending,update,effectiveTheme,reapply};
+ return {receipt:active.current?.sessionKey===sessionKey?receipt:null,error,pending,update,effectiveTheme,reapply};
 }

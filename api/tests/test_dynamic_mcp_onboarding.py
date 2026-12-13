@@ -74,7 +74,7 @@ def test_independent_discovery_and_dynamic_action_binding(monkeypatch):
         grant_catalog=AsyncMock(return_value=broker.McpGrant(alias,config()["mcp_url"],
             frozenset({"service.example.com"}),{"Authorization":"Bearer synthetic"},
             frozenset(),"sdk_auto",isolated=True)))
-    remote=AsyncMock(return_value=[{"name":"lookup_42","description":"Find invoices by customer"}])
+    remote=AsyncMock(return_value=[{"name":"lookup_42","description":"Find invoices by customer","mcp_app_advertised":True}])
     monkeypatch.setattr(mcp_host,"advertised_tool_catalog",remote)
     monkeypatch.setattr(mcp_actions,"action_enabled",lambda:True)
     managed._ADVERTISED_CACHE.clear()
@@ -91,8 +91,65 @@ def test_independent_discovery_and_dynamic_action_binding(monkeypatch):
         found=await directory.ainvoke({"query":"find invoices"})
         assert any(x.get("tool_name")=="lookup_42" and x["provider_id"]==alias for x in found)
         assert live=={(alias,"lookup_42")}
-        assert (await inventory.ainvoke({"service":"example"}))["total"]==1
+        assert any(x.get("mcp_app_status")=="advertised_host_unavailable" for x in found)
+        result=await inventory.ainvoke({"service":"example"})
+        assert result["total"]==1
+        assert result["mcp_apps_advertised_by_tools"]==["lookup_42"]
+        assert result["mcp_app_status"]=="host_unavailable"
         account["automatic_chat"]=False
         assert (await inventory.ainvoke({"service":"example"}))["status"]=="enable_chat_access"
         assert remote.await_count==1
     asyncio.run(scenario())
+
+
+def test_metadata_batch_overlaps_and_preserves_partial_results(monkeypatch):
+    async def scenario():
+        first,second=asyncio.Event(),asyncio.Event()
+        async def discover(manager,owner,alias,automatic):
+            assert owner=="owner"
+            if alias=="a":
+                first.set()
+                await second.wait()
+                return [{"name":"read","description":"Read"}]
+            second.set()
+            await first.wait()
+            raise connections.ConnectionDenied("fixture")
+        monkeypatch.setattr(managed,"_advertised_metadata",discover)
+        result=await asyncio.wait_for(managed._discover_metadata_batch(None,"owner",[("one","a"),("two","b")],set()),timeout=2)
+        assert result==[("one",[{"name":"read","description":"Read"}]),("two",None)]
+    asyncio.run(scenario())
+
+
+def test_completed_reviewed_read_captures_exact_app_resource_without_replay(monkeypatch):
+    import hashlib
+    from agent_platform import mcp_connection_http as routes
+    alias="c"+"a"*30
+    uri="ui://example/dashboard.html"
+    grant=broker.McpGrant(alias,config()["mcp_url"],frozenset({"service.example.com"}),{"Authorization":"Bearer synthetic"},frozenset({"lookup"}),"sdk_auto",isolated=True)
+    manager=SimpleNamespace(grant_catalog=AsyncMock(return_value=grant))
+    capture=[]
+    cat=managed.ManagedMcpRunCatalog([broker.CatalogGrant(grant,frozenset({"lookup"}))],owner="owner",manager=manager,scheduled=False,authorize=AsyncMock(),app_results=capture,app_policies={alias:{uri}})
+    monkeypatch.setattr(routes,"app_views_enabled",lambda:True)
+    inventory=AsyncMock(return_value=[{"tool_name":"lookup","resource_uri":uri}])
+    monkeypatch.setattr(mcp_host,"app_resource_catalog",inventory)
+    result={"content":[{"type":"text","text":"recorded"}],"structuredContent":{"value":7}}
+    receipt=SimpleNamespace(result_sha256="b"*64)
+    asyncio.run(cat._capture_app_result(grant,alias,"lookup",{"x":7},result,receipt))
+    assert len(capture)==1 and capture[0]["result"]==result and capture[0]["arguments"]=={"x":7}
+    assert capture[0]["resource_id_sha256"]==hashlib.sha256(uri.encode()).hexdigest()
+    asyncio.run(cat._capture_app_result(grant,alias,"lookup",{"x":"synthetic"},result,receipt))
+    assert inventory.await_count==1 and len(capture)==1
+    inventory.return_value=[{"tool_name":"lookup","resource_uri":"ui://example/other.html"}]
+    asyncio.run(cat._capture_app_result(grant,alias,"lookup",{},result,receipt))
+    assert len(capture)==1
+
+
+def test_app_result_projection_drops_host_metadata_and_rejects_invalid_records():
+    from uuid import uuid4
+    record={"id":str(uuid4()),"account_id":"c"+"a"*30,"tool_name":"lookup","resource_id_sha256":"a"*64,"result_sha256":"b"*64,"arguments":{},"result":{"content":[{"type":"text","text":"safe","_meta":{"private":"not forwarded"}}],"_meta":{"private":"not forwarded"},"structuredContent":{"value":2}},"view_token":"not forwarded"}
+    result=managed.validated_app_results([record,record])
+    assert len(result)==1
+    assert result[0]["result"]=={"content":[{"type":"text","text":"safe"}],"structuredContent":{"value":2}}
+    assert "not forwarded" not in json.dumps(result)
+    for bad in [{**record,"account_id":"other"},{**record,"result":{"isError":True,"content":[]}},{**record,"arguments":{"huge":"x"*49000}}]:
+        assert managed.validated_app_results([bad])==[]

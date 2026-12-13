@@ -11,7 +11,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 DEFAULTS = {"theme": "light", "accent": None, "ambient": None, "glow": 100,
             "font": "system", "fontScale": 100, "density": "comfortable",
             "navPosition": "auto", "sidebarWidth": 265, "cornerRadius": 20,
-            "glassBlur": 18, "messageWidth": 800, "navLabels": True}
+            "glassBlur": 18, "messageWidth": 800, "navLabels": True,
+            "workspacePreset": "auto"}
 Color = Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
 Revision = Annotated[int, Field(strict=True, ge=0, le=2147483647)]
 SCHEMA = """
@@ -25,6 +26,7 @@ CREATE TABLE IF NOT EXISTS dz_personal_appearance (
 GUIDANCE = ("Use appearance_get to inspect the signed-in user's current design. "
             "Only when the user explicitly asks to personalize their own interface, use "
             "appearance_update with the current expected revision and the minimum requested fields. "
+            "workspacePreset sets the account default on Web, not a project layout. Only use the registered presets. "
             "Use six-digit hexadecimal colors or null to restore the default color. "
              "Named local fonts depend on device availability. google_* identifiers select licensed, bundled Web font families; other clients can use a fallback until they support the same family. Do not assert device rendering. "
             "A successful persisted receipt means preferences were saved; do not claim device rendering was verified. "
@@ -47,6 +49,7 @@ class AppearancePatch(BaseModel):
     glassBlur: int | None = Field(default=None, ge=0, le=32)
     messageWidth: int | None = Field(default=None, ge=600, le=1100)
     navLabels: bool | None = None
+    workspacePreset: Literal["auto", "chat", "research", "documents", "development", "apps"] | None = None
 
     @model_validator(mode="after")
     def check_patch(self):
@@ -117,7 +120,7 @@ from .capability_hub import WorkflowContract, with_workflow_contract
 APPEARANCE_WORKFLOW_CONTRACTS = {
     "appearance_get": WorkflowContract("Persisted preferences and revision", "read"),
     "appearance_update": WorkflowContract(
-        "Committed preferences and revision", "write", ("expected_revision", "patch")),
+        "Committed preferences and revision", "write", ("expected_revision",)),
 }
 
 

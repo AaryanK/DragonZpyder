@@ -177,7 +177,8 @@ def legacy_workflow_contracts():
 
 def validate_chain(chain: ToolChain, *, dependencies, allow_computer, available=None, contracts=None):
     if contracts is None:
-        contracts = legacy_workflow_contracts()
+        from .product_appearance import APPEARANCE_WORKFLOW_CONTRACTS
+        contracts = {**legacy_workflow_contracts(), **APPEARANCE_WORKFLOW_CONTRACTS}
     seen={"origin",*("phase:"+name for name in dependencies)}
     previous_steps={}
     for step in chain.steps:
@@ -188,6 +189,21 @@ def validate_chain(chain: ToolChain, *, dependencies, allow_computer, available=
             raise ChainRejected("chain_computer_not_authorized")
         if set(step.arguments)&set(step.bindings) or not set(step.bindings)<=set(contract.bindable_arguments):
             raise ChainRejected("chain_argument_binding_denied")
+        if step.tool=="appearance_update":
+            from .product_appearance import AppearancePatch, AppearanceInput
+            from pydantic import ValidationError
+            try:
+                if set(step.arguments)-{"patch","expected_revision"} or "patch" not in step.arguments:
+                    raise ValueError("Missing literal patch")
+                AppearancePatch.model_validate(step.arguments["patch"])
+                revision_ref=step.bindings.get("expected_revision")
+                if revision_ref is not None:
+                    if previous_steps.get(revision_ref.source) not in {"appearance_get","appearance_update"} or revision_ref.path!=["result","revision"]:
+                        raise ValueError("Revision must come from earlier appearance operation")
+                else:
+                    AppearanceInput.model_validate(step.arguments)
+            except (ValidationError,ValueError):
+                raise ChainRejected("chain_appearance_patch_invalid") from None
         if step.on_error=="continue" and not contract.can_continue_on_error:
             raise ChainRejected("chain_unsafe_failure_continuation")
         for ref in [*step.bindings.values(),*([step.when] if step.when else [])]:

@@ -129,3 +129,44 @@ def test_native_tool_outcomes_detect_semantic_failures():
     ]:
         message = ToolMessage(name=name, tool_call_id="x", content=json.dumps(payload))
         assert tool_outcome(message) == "failed"
+
+
+def test_scheduled_appearance_chain_reuses_live_revision_and_literal_patch():
+    from agent_platform.product_appearance import appearance_tools
+    from contextlib import asynccontextmanager
+    import json
+    class DB:
+        row=None
+        @asynccontextmanager
+        async def transaction(self):
+            yield
+        async def execute(self,*args):
+            pass
+        async def fetchrow(self,sql,*args):
+            if "INSERT INTO dz_personal_appearance" in sql:
+                self.row={"revision":args[1],"preferences":json.loads(args[2])}
+            return self.row
+    db=DB()
+    @asynccontextmanager
+    async def database():
+        yield db
+    async def auth():
+        pass
+    tools=appearance_tools(owner="fixture",db_factory=database,authorize=auth)
+    steps=[{"id":"read","tool":"appearance_get"},
+        {"id":"change","tool":"appearance_update","arguments":{"patch":{"workspacePreset":"research"}},
+         "bindings":{"expected_revision":ref("read","result","revision")}}]
+    chain=plan(steps,ref("change","result","preferences","workspacePreset"))
+    validate(chain)
+    result=asyncio.run(execute_chain(chain,tools=tools,dependencies={},origin={},authorize=auth,allow_computer=False))
+    assert result["answer"]=="research"
+    assert db.row["revision"]==1
+    assert result["successful_tools"]==["appearance_get","appearance_update"]
+    for invalid in [
+        {**steps[1],"arguments":{"patch":{"owner_id":"other"}}},
+        {**steps[1],"bindings":{"expected_revision":ref("origin","revision")}},
+        {**steps[1],"on_error":"continue"},
+        {**steps[1],"arguments":{},"bindings":{"patch":ref("read","result","preferences")}},
+    ]:
+        with pytest.raises(ChainRejected):
+            validate(plan([steps[0],invalid],ref("change")))

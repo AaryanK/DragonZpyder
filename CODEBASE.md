@@ -59,3 +59,6 @@ The scoped sandbox runner's optional shared PostgreSQL coordination lives in [co
 The canonical chat path and capability hub bind `surface_web_describe` for Web text requests. See [Web renderer](web/frontend/src/GenerativeUI.jsx) and [frontend guide](web/frontend/src/README.md). No new runtime or permission.
 
 Web Surface discovery is selected by explicit client context, not the shared proxy path. Public execution status uses additive server outcome and operation labels; see the existing implementation and frontend guides.
+
+## Research desk workspace composer (candidate)
+See [implementation flow](docs/codebase/IMPLEMENTATION.md#research-desk-workspace-composer-candidate), [WorkspaceDesk](web/frontend/src/WorkspaceDesk.jsx), [typed layout](web/frontend/src/workspace-layout.js) and [first-party project API](api/agent_platform/first_party_chat.py). Presentation only; no release claim.

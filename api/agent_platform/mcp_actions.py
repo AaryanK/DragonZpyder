@@ -83,7 +83,7 @@ def routine_request_matches(policy, arguments, prompt):
                 and isinstance(prompt, str) and prompt.strip())
 
 
-async def resolve(manager,owner,alias,capability,*,automatic_chat=False,dynamic=False,foreground_action=False):
+async def resolve(manager,owner,alias,capability,*,automatic_chat=False,dynamic=False,foreground_action=False,app_view=None):
     require_action_gate()
     records=await manager.list_connections(owner)
     record=next((r for r in records if r["connection_id"]==alias and r["status"]=="active"),None)
@@ -91,13 +91,24 @@ async def resolve(manager,owner,alias,capability,*,automatic_chat=False,dynamic=
     if not provider:
         raise ConnectionDenied("Action account unavailable")
     policy=policy_identity(provider,capability,dynamic=dynamic)
+    if app_view is not None:
+        from .mcp_connection_http import app_views_enabled, _reviewed_app_views
+        if not app_views_enabled() or dynamic or foreground_action or policy.get("interactive_form"):
+            raise ConnectionDenied("App action policy unavailable")
+        _,views=await _reviewed_app_views(manager,owner,alias)
+        uri=views.get(app_view.get("tool"))
+        if not uri or hashlib.sha256(uri.encode()).hexdigest()!=app_view.get("resource_sha256"):
+            raise ConnectionDenied("App view association changed")
+        policy["app_view"]=app_view
     grant_fn=manager.grant_dynamic_action if dynamic else manager.grant_reviewed_action
     grant=await grant_fn(owner=owner,alias=alias,capability=capability,authorized=True,
         **({"automatic_chat":True} if automatic_chat else {}),
         **({"foreground_action":True} if foreground_action else {}))
     if grant.url!=policy["endpoint"] or grant.sdk_mode!=policy["mode"]:
         raise ConnectionDenied("Action provider changed")
-    tools=await asyncio.wait_for(discover_granted_mcp_tools([grant],max_tools=1),timeout=25)
+    if app_view is not None and not grant.isolated:
+        raise ConnectionDenied("Isolated app action transport required")
+    tools=await asyncio.wait_for(discover_granted_mcp_tools([grant],max_tools=1,**({"audience":"app"} if app_view is not None else {})),timeout=25)
     if len(tools)!=1:
         raise ConnectionDenied("Action schema unavailable")
     return record,policy,grant,tools[0]
@@ -121,13 +132,16 @@ def approval_view(manager,owner,row):
             "question":payload["continuation"]["question"] if state=="pending" and payload.get("continuation") else None}
 
 
-async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=None,automatic_chat=False,routine_request=None,dynamic=False):
+async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=None,automatic_chat=False,routine_request=None,dynamic=False,app_view=None):
     require_action_gate()
     if type(arguments) is not dict or len(canonical(arguments))>16000:
         raise ConnectionDenied("Action arguments exceed bound")
+    if app_view is not None and (routine_request is not None or dynamic):
+        raise ConnectionDenied("App action requires exact review")
     record,policy,grant,tool=await resolve(manager,owner,alias,capability,
         **({"automatic_chat":True} if automatic_chat else {}),
-        **({"dynamic":True} if dynamic else {}))
+        **({"dynamic":True} if dynamic else {}),
+        **({"app_view":app_view} if app_view is not None else {}))
     if policy.get("interactive_form"):
         from .mcp_interactive import enabled
         if not enabled():raise ConnectionDenied("Interactive MCP actions unavailable")
@@ -353,7 +367,8 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
             record,policy,grant,tool=await resolve(manager,owner,payload["connection_id"],payload["policy"]["tool"],
                 **({"automatic_chat":True} if routine_request is not None and payload.get("routine_automatic_chat") else {}),
                 **({"dynamic":True} if payload["policy"].get("dynamic_action") else {}),
-                **({"foreground_action":True} if routine_request is not None else {}))
+                **({"foreground_action":True} if routine_request is not None else {}),
+                **({"app_view":payload["policy"]["app_view"]} if "app_view" in payload["policy"] else {}))
             if routine_request is not None and not routine_request_matches(policy,payload["arguments"],routine_request[1]):
                 raise ConnectionDenied("Current routine action policy denied")
             if (policy!=payload["policy"] or record["label"]!=payload["account_label"]
@@ -383,7 +398,7 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
                     arguments=payload["arguments"],expected_schema_sha256=payload["schema_sha256"],timeout_seconds=30)
                 receipt=asdict(outcome.receipt)
                 state="completed"
-                if routine_request is not None and result_sink is not None:
+                if result_sink is not None and (routine_request is not None or "app_view" in payload["policy"]):
                     from .mcp_managed_catalog import _redact
                     safe=_redact(outcome.result,grant.headers["Authorization"][7:])
                     data=json.dumps(safe,default=str,sort_keys=True).encode("utf-8")
@@ -405,10 +420,9 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
                 owner,aid,state,json.dumps(receipt) if receipt else None)
     if final is None:
         raise ConnectionDenied("Action completion unconfirmed")
-    if result_sink is not None and routine_request is not None and state=="completed" and provider_result is not None:
+    if result_sink is not None and state=="completed" and provider_result is not None:
         result_sink.update(provider_result)
     return approval_view(manager,owner,final)
-
 
 
 # A scheduled action is not a foreground routine action. Its authority is

@@ -41,13 +41,15 @@ const quickActions=[
 ];
 // These actions only populate the existing governed chat prompt pathway.
 // They do not claim availability or dispatch tools directly.
-export function LuminousWelcome({disabled,onPrompt}) {
+export function LuminousWelcome({disabled,onPrompt,capabilities={}}) {
+  const actions=quickActions.filter(([icon])=>icon==="computer"?capabilities.computer_enabled===true:icon==="tasks"?capabilities.durable_workflows_enabled===true:icon==="file"?capabilities.artifacts_enabled===true:true);
+  if(capabilities.agent_stream_enabled===true&&capabilities.request_ledger_enabled===true)actions.push(["idea","Compare information","Use an editable comparison and recorded sources.","Compare my options using a working table and sources."]);
   return <div className="v4-welcome-content">
     <div className="v4-welcome-eyebrow"><i aria-hidden="true"/> Your AI assistant</div>
     <h1>What can I help you with?</h1>
-    <p>Ask a question, create something, or set a task to run later.</p>
+    <p>Ask a question{capabilities.artifacts_enabled===true?", create a file":""}{capabilities.durable_workflows_enabled===true?", or set a task to run later":""}.</p>
     <div className="v4-quick-grid">
-      {quickActions.map(([icon,title,description,prompt])=><button key={title} type="button" className="v4-quick-card" disabled={disabled} onClick={()=>onPrompt(prompt)}>
+      {actions.map(([icon,title,description,prompt])=><button key={title} type="button" className="v4-quick-card" disabled={disabled} onClick={()=>onPrompt(prompt)}>
         <span className="v4-quick-icon"><UiIcon name={icon}/></span>
         <span className="v4-quick-copy"><strong>{title}</strong><small>{description}</small></span><span aria-hidden="true" className="v4-quick-arrow">↗</span>
       </button>)}

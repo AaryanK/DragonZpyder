@@ -603,7 +603,7 @@ React source, UI components, runtime context, markdown and voice renderer.
 | [`AccountTemplate.jsx`](../../web/frontend/src/AccountTemplate.jsx) | Navigation hint: AccountTemplate; source behavior not independently reviewed. | Indexed |
 | [`HomeTemplate.jsx`](../../web/frontend/src/HomeTemplate.jsx) | Navigation hint: HomeTemplate; source behavior not independently reviewed. | Indexed |
 | [`NativeMcpCenter.jsx`](../../web/frontend/src/NativeMcpCenter.jsx) | React first-party OAuth MCP connection UI; CSRF-protected requests and opaque selected aliases, never bearer credentials. | Reviewed |
-| [`NativeFileLibrary.jsx`](../../web/frontend/src/NativeFileLibrary.jsx) | Owner-scoped artifact previews, structured editing, immutable revision publication and linked revision navigation. | CI pending |
+| [`NativeFileLibrary.jsx`](../../web/frontend/src/NativeFileLibrary.jsx) | Owner-scoped artifact previews, structured editing, CSV/JSON/Markdown specialized modes, immutable revision publication and linked revision navigation. | CI pending |
 | [`transcript-store.js`](../../web/frontend/src/transcript-store.js) | Framework-independent transcript, retained views, receipt validation and public execution evidence shared by controller and React. | CI pending |
 | [`NativeTriggers.jsx`](../../web/frontend/src/NativeTriggers.jsx) | Owner-scoped recurring/event records, explicit draft activation/cancellation and workflow detail links using canonical API. | CI pending |
 | [`BinaryArtifactPreview.jsx`](../../web/frontend/src/BinaryArtifactPreview.jsx) | Bounded browser-local binary artifact readback and read-only Office, PDF and ZIP views. | Reviewed source; pending integrated validation |
@@ -1014,6 +1014,11 @@ Existing paths: `web/main.py`, `web/frontend/src/runtime.jsx`, `web/frontend/src
 - [`web/frontend/package-lock.json`](../../web/frontend/package-lock.json) — npm-generated frontend dependency graph used by CI and production Docker.
 
 - [`api/agent_platform/surfaces/android.py`](../../api/agent_platform/surfaces/android.py) — Native Android text presentation contract and lazy Surface discovery tool.
+
+- [`web/frontend/src/workspace-layout.js`](../../web/frontend/src/workspace-layout.js) — Bounded layout and source verification helpers.
+- [`web/frontend/src/WorkspaceDesk.jsx`](../../web/frontend/src/WorkspaceDesk.jsx) — Research desk presentation controller and trusted panels.
+
+- [`web/frontend/src/McpAppHost.jsx`](../../web/frontend/src/McpAppHost.jsx) — Official MCP Apps bridge, isolated view lifecycle and reviewed browser read actions.
 
 ### Google Workspace MCP provider increment
 - [`api/agent_platform/google_workspace_mcp.py`](../../api/agent_platform/google_workspace_mcp.py) — Pinned opt-in Google service profiles and OAuth parameters; live qualification pending.

@@ -24,7 +24,7 @@ export function WorkflowReview({row,origin,latest}){
     <p>Proposal only — nothing has been scheduled by this review.</p>
     <h3>{plan.objective}</h3>
     <dl><dt>Timing</dt><dd>{timing}</dd><dt>Review expires</dt><dd>{new Date(record.expires_at).toLocaleString()}</dd><dt>Delivery</dt><dd>This conversation</dd><dt>Scope</dt><dd>{plan.attachment_ids.length} selected attachments · {plan.mcp_connection_ids.length} selected app connections · Computer {plan.allow_computer?"allowed":"not requested"}</dd></dl>
-    <ol>{plan.phases.map((phase,i)=><li key={i}>{phase.objective}</li>)}</ol>
+    <ol>{plan.phases.map((phase,i)=><li key={i}>{phase.objective}{phase.wait_after_previous_minutes>0&&<small> · Wait {phase.wait_after_previous_minutes} minutes after previous phase</small>}{phase.tool_chain?.steps?.filter(step=>step.tool==="appearance_update").map(step=><div key={step.id}><strong>Account appearance change</strong><pre>{JSON.stringify(step.arguments?.patch||{},null,2)}</pre></div>)}</li>)}</ol>
     <details><summary>Full frozen plan and permissions</summary><pre>{JSON.stringify({kind:record.kind,plan,cron:record.cron,expires_at:record.expires_at},null,2)}</pre></details>
     {error&&<p role="alert">{error}</p>}
     {dismissed?<p role="status">Review dismissed locally. No confirmation was sent.</p>:expired?<p role="status">This proposal expired. Ask for a new review.</p>:!latest?<p>Historical proposal. Check subsequent messages for its outcome.</p>:<div className="dz-workflow-review-actions"><button type="button" disabled={!eligible} onClick={confirm}>Confirm schedule</button><button type="button" disabled={state.sending} onClick={()=>setDismissed(true)}>Dismiss review</button></div>}

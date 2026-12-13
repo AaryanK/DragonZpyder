@@ -632,3 +632,34 @@ html[data-v4-font^="google_"] #app-shell.dz-luminous-v4 :is(pre,code,kbd,samp){f
 
 /* Local appearance sample: never applies draft preferences to the real shell. */
 .dz-appearance-sample{border:1px solid var(--v4-line,#ccc);border-radius:var(--sample-radius);padding:12px;margin:0 0 16px;background:#f5f5f4;color:#242424;overflow:hidden}.dz-appearance-sample[data-preview-theme=dark]{background:#202124;color:#ededed}.dz-sample-workspace{display:flex;gap:var(--sample-gap);margin-top:8px;padding:8px;border-radius:var(--sample-radius);background:color-mix(in srgb,var(--sample-ambient) calc(12% * var(--sample-glow)),transparent)}.dz-sample-workspace aside{display:flex;align-items:center;gap:6px;flex:0 0 var(--sample-sidebar);min-width:0;border-right:1px solid currentColor;opacity:.75}.dz-appearance-sample[data-preview-nav=top] .dz-sample-workspace,.dz-appearance-sample[data-preview-nav=bottom] .dz-sample-workspace{flex-direction:column}.dz-appearance-sample[data-preview-nav=bottom] .dz-sample-workspace aside{order:2}.dz-appearance-sample:is([data-preview-nav=top],[data-preview-nav=bottom]) aside{flex:auto;border:0}.dz-sample-thread{display:flex;flex-direction:column;gap:var(--sample-gap);width:100%;max-width:var(--sample-width);min-width:0}.dz-sample-user{align-self:flex-end;background:color-mix(in srgb,currentColor 8%,transparent);padding:8px;border-radius:var(--sample-radius)}.dz-sample-compose{display:flex;justify-content:space-between;align-items:center;padding:8px;border:1px solid currentColor;border-radius:var(--sample-radius);gap:8px}.dz-sample-compose span{border:2px solid var(--sample-accent);border-radius:50%;padding:0 5px}.v4-generated .dz-appearance-settings{min-width:0}
+
+#app-shell.dz-luminous-v4 .v4-app-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),360px));align-items:stretch}
+#app-shell.dz-luminous-v4 .v4-app-card{margin:0}
+#app-shell.dz-luminous-v4 .v4-app-symbol>.dz-provider-brand{color:var(--v4-ink);background:var(--v4-panel);border:1px solid var(--v4-line)}
+
+/* Real desk layout; the existing chat is the same keyed subtree, never cloned into a second runtime. */
+.dz-desk{display:contents}
+#app-shell.dz-luminous-v4 .dz-desk-active{display:grid;grid-column:3/-1;grid-row:2;grid-template-columns:var(--desk-columns);grid-template-rows:auto minmax(0,1fr);gap:8px;min-width:0;min-height:0;overflow:hidden}
+#app-shell.dz-luminous-v4 .dz-desk-active>.workspace{grid-column:auto!important;grid-row:2!important;min-width:0;min-height:0}
+#app-shell.dz-luminous-v4 .dz-desk-active>.dz-desk-slot{grid-row:2;min-width:0;min-height:0;overflow:auto;border:1px solid var(--v4-line);border-radius:var(--v4-pref-radius,20px);background:var(--v4-panel);color:var(--v4-ink)}
+#app-shell.dz-luminous-v4 .dz-desk-controls{grid-column:1/-1;padding:10px;min-width:0;border:1px solid var(--v4-line);border-radius:12px;background:var(--v4-panel)}
+.dz-desk-toolbar,.dz-desk-arrange,.dz-desk-arrange>div{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.dz-desk-arrange{margin-top:8px}.dz-desk-arrange>div{border:1px solid var(--v4-line);padding:4px;border-radius:8px}.dz-desk-arrange strong{font-size:12px}
+.dz-desk-controls button,.dz-desk-open{background:var(--v4-fill);color:var(--v4-ink);border:1px solid var(--v4-line);padding:6px 9px;border-radius:8px;min-height:32px;cursor:pointer}
+.dz-desk-controls button:disabled{opacity:.5;cursor:not-allowed}
+.dz-desk-controls button:focus-visible,.dz-desk-pane :is(input,select,a):focus-visible{outline:2px solid var(--v4-accent);outline-offset:2px}
+.dz-desk-toolbar span,.dz-desk-pane p,.dz-desk-pane small{font-size:13px;color:var(--v4-muted)}
+.dz-desk-pane{padding:14px;min-width:0;overflow-wrap:anywhere}.dz-desk-pane h2{font-size:18px;margin:0 0 12px}.dz-desk-pane label{display:grid;gap:6px}.dz-desk-pane select{max-width:100%}
+.dz-desk-pane :is(input,select){color:var(--v4-ink);background:var(--v4-panel);border:1px solid var(--v4-line);border-radius:6px;padding:7px;min-height:34px}
+.dz-desk-table{overflow:auto}.dz-desk-table table{border-collapse:collapse;min-width:100%;text-align:left}.dz-desk-table :is(td,th){border-bottom:1px solid var(--v4-line);padding:5px}.dz-desk-table input{min-width:95px;width:100%;box-sizing:border-box}
+.dz-desk-pane ul{list-style:none;margin:0;padding:0}.dz-desk-pane li{padding:8px 0;border-bottom:1px solid var(--v4-line)}.dz-desk-pane li small{display:block}.dz-desk-pane a{color:var(--v4-accent)}
+html.dz-sidebar-collapsed #app-shell.dz-luminous-v4 .dz-desk-active{grid-column:2/-1}
+html:is([data-v4-nav="top"],[data-v4-nav="bottom"]) #app-shell.dz-luminous-v4 .dz-desk-active{grid-column:2/-1;grid-row:3}
+html[data-v4-nav="bottom"] #app-shell.dz-luminous-v4 .dz-desk-active{grid-row:2}
+html.dz-sidebar-collapsed:is([data-v4-nav="top"],[data-v4-nav="bottom"]) #app-shell.dz-luminous-v4 .dz-desk-active{grid-column:1/-1}
+@media(max-width:1200px){#app-shell.dz-luminous-v4 .dz-desk-active{grid-template-columns:minmax(0,1fr);grid-template-rows:auto;grid-auto-rows:auto;overflow:auto;align-content:start}#app-shell.dz-luminous-v4 .dz-desk-active>.workspace,#app-shell.dz-luminous-v4 .dz-desk-active>.dz-desk-slot{grid-row:auto!important;grid-column:1!important;min-height:300px}#app-shell.dz-luminous-v4 .dz-desk-active>.workspace{height:max(480px,65dvh)}}
+@media(max-width:750px){html #app-shell.dz-luminous-v4 .dz-desk-active,html.dz-sidebar-collapsed #app-shell.dz-luminous-v4 .dz-desk-active{grid-column:1;grid-row:1}html[data-v4-nav="top"] #app-shell.dz-luminous-v4 .dz-desk-active{grid-row:2}}
+
+.dz-desk-arrange strong[draggable="true"]{cursor:grab}.dz-desk-arrange strong[draggable="true"]:active{cursor:grabbing}.dz-desk-slot[hidden]{display:none!important}
+
+.dz-app-picker{display:grid;gap:8px;margin:8px 0;min-width:0}.dz-app-picker>button,.dz-app-frame-head>button{font:inherit;color:inherit;background:var(--v4-fill);border:1px solid var(--v4-line);border-radius:8px;padding:7px 10px;cursor:pointer;overflow-wrap:anywhere}.dz-app-picker button:disabled{opacity:.55;cursor:not-allowed}.dz-app-frame{border:1px solid var(--v4-line);border-radius:10px;overflow:hidden;background:var(--v4-panel);min-width:0}.dz-app-frame-head{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px;border-bottom:1px solid var(--v4-line)}.dz-app-frame-head strong{overflow-wrap:anywhere;min-width:0}.dz-app-frame-head small{flex:1}.dz-app-frame iframe{display:block;background:white}

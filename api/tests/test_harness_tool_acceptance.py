@@ -752,3 +752,67 @@ def test_bootstrap_failure_preserves_vm_for_cleanup_and_does_not_replay():
         assert await run.close()
         assert transport.creates==transport.destroys==1
     asyncio.run(exercise())
+
+
+def test_real_graph_mixed_native_mcp_surface_batch_overlaps(monkeypatch):
+    """Actual Deep Agents dispatch and MCP quota, synthetic remote transport only."""
+    from langchain_core.messages import ToolMessage
+    from langchain_core.tools import tool
+    from agent_platform.mcp_managed_catalog import ManagedMcpRunCatalog, _direct_read_tool
+    from agent_platform.mcp_broker import CatalogGrant, McpGrant
+
+    monkeypatch.setenv("DRAGONZPYDER_MCP_USER_CONNECTIONS_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_SYNTHETIC_TOOLS_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED","0")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_QUICKJS_ENABLED","0")
+    monkeypatch.setenv("DRAGONZPYDER_MCP_PROGRAMMATIC_READS_ENABLED","0")
+    async def run():
+        ids=("archive","records")
+        catalog=ManagedMcpRunCatalog([
+            CatalogGrant(McpGrant(p,"https://"+p+".example.com/mcp",
+                frozenset({p+".example.com"}),{},frozenset({"lookup"})),
+                frozenset({"lookup"}),"Synthetic read-only records") for p in ids],
+            owner="mixed-test-owner",manager=object(),scheduled=False)
+        catalog._remaining["invoke"]=2
+        entered=set()
+        all_entered=asyncio.Event()
+        async def barrier(name):
+            entered.add(name)
+            if entered=={"archive","records","native"}:
+                all_entered.set()
+            await asyncio.wait_for(all_entered.wait(),timeout=10)
+        async def fake_read(provider,capability,arguments,digest):
+            catalog._one(provider,capability)
+            assert digest=="a"*64
+            await barrier(provider)
+            return {"receipt":{"status":"completed"},"result":{"source":provider,"query":arguments["q"]}}
+        monkeypatch.setattr(catalog,"_invoke",fake_read)
+        @tool
+        async def fixture_native_read()->str:
+            """Read a synthetic local record without changing state."""
+            await barrier("native")
+            return "native-result"
+        reads=[_direct_read_tool(catalog,{
+            "provider_id":p,"tool_name":"lookup","schema_sha256":"a"*64,
+            "input_schema":{"type":"object","properties":{"q":{"type":"string"}},"required":["q"]},
+            "description":"Read fixture records"}) for p in ids]
+        calls=[{"name":t.name,"args":{"q":"physics"},"id":"mcp-"+p} for p,t in zip(ids,reads)]
+        calls.extend([{"name":"fixture_native_read","args":{},"id":"native"},
+                      {"name":"surface_web_describe","args":{},"id":"surface"}])
+        graph=build_frontier_agent(ToolScript(responses=[AIMessage(content="",tool_calls=calls),
+            AIMessage(content="The independent records returned.")]),MemorySaver(),
+            delegated_tools=reads,synthetic_tools=[fixture_native_read],client_surface="web")
+        state=await asyncio.wait_for(graph.ainvoke({"messages":[{"role":"user","content":"Compare records and choose a presentation."}]},
+            config={"configurable":{"thread_id":"mixed-parallel-graph"},"recursion_limit":128,"max_concurrency":4}),timeout=30)
+        results={m.tool_call_id:m for m in state["messages"] if isinstance(m,ToolMessage)}
+        assert set(results)=={"mcp-archive","mcp-records","native","surface"}
+        assert all(m.status=="success" for m in results.values())
+        assert entered=={"archive","records","native"}
+        assert "native-result" in str(results["native"].content)
+        assert "schema_version" in str(results["surface"].content)
+        assert "archive" in str(results["mcp-archive"].content)
+        assert "records" in str(results["mcp-records"].content)
+        assert catalog._remaining["invoke"]==0
+        denied=await reads[0].ainvoke({"type":"tool_call","id":"over-budget","name":reads[0].name,"args":{"q":"extra"}})
+        assert denied.status=="error"
+    asyncio.run(run())

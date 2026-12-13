@@ -10,7 +10,12 @@ def test_builtin_surface_binding():
     web = SURFACES.bind(product="dragonzpyder", name="web", modality="text")
     assert [t.name for t in web.tools] == ["surface_web_describe"]
     assert "surface.web" in web.guidance
-    assert asyncio.run(web.tools[0].ainvoke({}))["schema_version"] == 7
+    result=asyncio.run(web.tools[0].ainvoke({}))
+    assert result["schema_version"]==7
+    workspace=result["workspace"]
+    assert {x["id"] for x in workspace["components"]}=={"chat","work","sources","files","activity"}
+    assert workspace["mandatory_panels"]==["chat"] and workspace["max_panels"]==5
+    assert workspace["mcp_apps_host_enabled"] is False
     android = SURFACES.bind(product="dragonzpyder", name="android", modality="text")
     assert [t.name for t in android.tools] == ["surface_android_describe"]
     description=asyncio.run(android.tools[0].ainvoke({}))
@@ -83,3 +88,13 @@ def test_factory_is_only_called_for_selected_surface():
     assert calls == []
     assert registry.bind(product="dragonzpyder", name="demo", modality="text").tools == (surface_demo_describe,)
     assert calls == [True]
+
+
+def test_web_surface_exposes_apps_only_when_host_enabled(monkeypatch):
+    from agent_platform.mcp_connection_http import app_views_enabled
+    from agent_platform import mcp_connection_http
+    from agent_platform.surfaces.web import build_web_surface_tools
+    monkeypatch.setattr(mcp_connection_http,"app_views_enabled",lambda:True)
+    value=asyncio.run(build_web_surface_tools()[0].ainvoke({}))["workspace"]
+    assert value["mcp_apps_host_enabled"] is True and value["max_panels"]==6
+    assert value["components"][-1]=={"id":"apps","kind":"mcp","source":"reviewed_mcp_views","requires_connected_provider":True}

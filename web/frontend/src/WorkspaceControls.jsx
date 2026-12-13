@@ -1,4 +1,4 @@
-import { UiIcon } from "./UiIcon.jsx";
+import { UiIcon, ProviderIcon, providerName } from "./UiIcon.jsx";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useWorkspaceState, workspaceState, requestJson, setMcpSelection } from "./runtime.jsx";
@@ -310,7 +310,7 @@ export function QuickAddMenu({ camera, navigateCenter=openCenter }) {
   },[open,eligible,session]);
   const providers=inventory?.session===session?inventory.providers:[];
   const accounts=inventory?.session===session?inventory.connections:[];
-  const nameOf=id=>id==="github"?"GitHub":id.split(/[-_]/).map(v=>v.charAt(0).toUpperCase()+v.slice(1)).join(" ");
+  const nameOf=providerName;
   const visible=providers.filter(p=>(nameOf(p.provider_id)+" "+(p.description||"")).toLowerCase().includes(query.trim().toLowerCase()));
   const choose=p=>{
     if(workspaceState.session!==session||!eligible)return;
@@ -356,7 +356,7 @@ export function QuickAddMenu({ camera, navigateCenter=openCenter }) {
           const matches=accounts.filter(x=>x.provider_id===p.provider_id);
           const selected=matches.length===1&&state.selectedMcpConnections.includes(matches[0].connection_id);
           return <button type="button" key={p.provider_id} className="dz-menu-action dz-provider-option" aria-pressed={matches.length===1?selected:undefined} onClick={()=>choose(p)}>
-            <span aria-hidden="true"><UiIcon name={selected?"check":"plug"}/></span><span><strong>{nameOf(p.provider_id)}</strong><small>{typeof p.description==="string"?p.description.slice(0,160):"External app"}</small><small className="dz-provider-state">{selected?"Selected for chat":matches.length?"Connected · "+(matches.length>1?"Choose account":"select for chat"):"Connect to use"}</small></span>
+            <span aria-hidden="true"><ProviderIcon provider={p.provider_id}/></span><span><strong>{nameOf(p.provider_id)}</strong>{typeof p.description==="string"&&p.description&&<small className="dz-provider-description" title={p.description.slice(0,320)}>{p.description.slice(0,160)}</small>}<small className="dz-provider-state">{selected?"Selected for chat":matches.length?"Connected · "+(matches.length>1?"Choose account":"select for chat"):"Connect to use"}</small></span>
           </button>;
         })}
         <button type="button" className="dz-menu-action" onClick={()=>{setOpen(false);navigateCenter("connections");}}><span aria-hidden="true"><UiIcon name="settings"/></span><span><strong>Manage apps</strong><small>Account access and permissions</small></span></button>

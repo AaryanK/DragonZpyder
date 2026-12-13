@@ -1,0 +1,190 @@
+import React from "react";
+import {AppBridge,PostMessageTransport} from "@modelcontextprotocol/ext-apps/app-bridge";
+import {requestJson,useWorkspaceState,workspaceState} from "./runtime.jsx";
+import {McpActionReview} from "./McpActionReview.jsx";
+
+const aliasValid=v=>typeof v==="string"&&/^c[a-f0-9]{30}$/.test(v);
+const toolValid=v=>typeof v==="string"&&/^[A-Za-z0-9_.:-]{1,160}$/.test(v);
+const route=alias=>"/dz/internal/mcp/connections/"+encodeURIComponent(alias)+"/app-views";
+const errorResult=()=>({isError:true,content:[{type:"text",text:"This app operation is unavailable, denied or unconfirmed. Do not replay automatically."}]});
+const bytes=v=>new TextEncoder().encode(v).length;
+
+// Trusted outer relay. Both frames have opaque origins. The outer CSP also
+// constrains nested frame navigation; provider HTML never enters host DOM.
+// Provider CSP/permissions cannot weaken this deliberately offline policy.
+export function sandboxDocument(origin){
+ const trustedOrigin=JSON.stringify(origin).replace(/</g,"\\u003c");
+ const innerPolicy="default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+ return '<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\' blob:; style-src \'unsafe-inline\'; img-src data: blob:; media-src data: blob:; font-src data:; frame-src about: blob: data:; connect-src \'none\'; base-uri \'none\'; form-action \'none\'; object-src \'none\'"><style>html,body{margin:0;height:100%;overflow:hidden}iframe{width:100%;height:100%;border:0;display:block}</style><iframe title="Provider app view" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe><script>'+
+ 'const origin='+trustedOrigin+',policy='+JSON.stringify(innerPolicy)+',frame=document.querySelector("iframe");let loaded=false,count=0;'+
+ 'window.addEventListener("message",e=>{const m=e.data;if(!m||typeof m!=="object"||Array.isArray(m)||m.jsonrpc!=="2.0")return;try{if(JSON.stringify(m).length>(e.source===parent&&m.method==="ui/notifications/sandbox-resource-ready"?2097152:220000))return;}catch{return;}'+
+ 'if(e.source===parent&&e.origin===origin){if(m.method==="ui/notifications/sandbox-resource-ready"){if(loaded||typeof m.params?.html!=="string"||m.params.html.length>1048576)return;loaded=true;frame.srcdoc="<meta http-equiv=\\"Content-Security-Policy\\" content=\\""+policy+"\\">"+m.params.html;return;}if(loaded)frame.contentWindow.postMessage(m,"*");}'+
+ 'else if(loaded&&e.source===frame.contentWindow&&e.origin==="null"&&++count<=800&&m.method!=="ui/notifications/sandbox-proxy-ready"&&m.method!=="ui/notifications/sandbox-resource-ready"){parent.postMessage(m,origin);}});'+
+ 'parent.postMessage({jsonrpc:"2.0",method:"ui/notifications/sandbox-proxy-ready",params:{}},origin);<'+ '/script>';
+}
+
+async function verifyView(v,tool){
+ if(!v||v.tool_name!==tool||typeof v.html!=="string"||bytes(v.html)>1048576||!v.html.trim()||
+    !/^[a-f0-9]{64}$/.test(v.sha256)||typeof v.view_token!=="string"||v.view_token.length>2048||
+    !Array.isArray(v.read_tools)||v.read_tools.length>40||!v.read_tools.every(toolValid)||v.action_tools!==undefined&&(!Array.isArray(v.action_tools)||v.action_tools.length>40||!v.action_tools.every(toolValid))||!globalThis.crypto?.subtle)throw Error("Invalid app view receipt.");
+ const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(v.html))),b=>b.toString(16).padStart(2,"0")).join("");
+ if(digest!==v.sha256)throw Error("App resource integrity check failed.");
+ return v;
+}
+export function McpAppFrame({view,alias,session,scope,onClose,initialResult=null}){
+ const iframe=React.useRef(null),pendingAction=React.useRef(null);
+ const [review,setReview]=React.useState(null),[selection,setSelection]=React.useState(null),[selectionNotice,setSelectionNotice]=React.useState("");
+ const selectionVersion=workspaceState.selectionVersion;
+ const finishAction=React.useCallback(result=>{const pending=pendingAction.current;if(!pending||pending.id!==result.action_id)return;clearTimeout(pending.timer);pendingAction.current=null;const out=result.app_result?.result;const valid=result.state==="completed"&&result.app_result?.result_truncated===false&&out&&Array.isArray(out.content)&&out.content.every(x=>x?.type==="text"&&typeof x.text==="string");pending.resolve?.(valid?{content:out.content.map(x=>({type:"text",text:x.text})),...(out.structuredContent&&typeof out.structuredContent==="object"&&!Array.isArray(out.structuredContent)?{structuredContent:out.structuredContent}:{})}:errorResult());},[]);
+ const [status,setStatus]=React.useState("Starting isolated app"),[height,setHeight]=React.useState(340),[reads,setReads]=React.useState(0);
+ React.useEffect(()=>{
+   const node=iframe.current,controller=new AbortController();let active=true,initialized=false,loaded=false,remaining=12,inflight=0,contextUpdates=0;
+   const current=()=>active&&!controller.signal.aborted&&workspaceState.session===session&&(!scope||workspaceState.conversationId===scope);
+   const bridge=new AppBridge(null,{name:"DragonZpyder",version:"1.0.0"},{serverTools:{},...(scope?{updateModelContext:{text:{},structuredContent:{}}}:{})},{hostContext:{theme:document.documentElement.dataset.theme==="dark"?"dark":"light",displayMode:"inline",availableDisplayModes:["inline"]}});
+   const fail=()=>{if(current())setStatus("App connection unavailable. Close and reopen to try again.");};
+   bridge.onsandboxready=()=>{if(current()&&!loaded){loaded=true;void bridge.sendSandboxResourceReady({html:view.html,sandbox:"allow-scripts"}).catch(fail);}};
+   bridge.oninitialized=()=>{if(current()&&!initialized){initialized=true;clearTimeout(timer);setStatus(view.action_tools?.length?"Connected · reviewed reads and actions":"Connected · reviewed reads only");if(initialResult){void bridge.sendToolInput({arguments:initialResult.arguments}).then(()=>current()?bridge.sendToolResult(initialResult.result):undefined).then(()=>{if(current())setStatus("Connected · recorded result loaded");}).catch(fail);}}};
+   bridge.onsizechange=({height:h})=>{if(current()&&Number.isFinite(h))setHeight(Math.max(220,Math.min(720,Math.round(h))));};
+   if(scope)bridge.onupdatemodelcontext=async params=>{
+     if(!current()||!initialized||workspaceState.selectionVersion!==selectionVersion||++contextUpdates>40)throw Error("App context update unavailable.");
+     const content=params.content??[];
+     const structured=params.structuredContent;
+     if(!Array.isArray(content)||content.length>12||!content.every(x=>x?.type==="text"&&typeof x.text==="string")||structured!==undefined&&(!structured||typeof structured!=="object"||Array.isArray(structured)))throw Error("Unsupported app context.");
+     // App context is untrusted data. Receipt of an SDK request is not a user
+     // gesture, chat instruction, or consent to expose private information.
+     const payload=JSON.stringify({tool:view.tool_name,content:content.map(x=>({type:"text",text:x.text})),...(structured!==undefined?{structuredContent:structured}:{})});
+     if(bytes(payload)>10000)throw Error("App context exceeds the host limit.");
+     setSelection({payload,scope,session,selectionVersion});setSelectionNotice("");
+     return {};
+   };
+   bridge.oncalltool=async params=>{
+     const isRead=view.read_tools.includes(params.name),isAction=(view.action_tools||[]).includes(params.name);
+     if(!current()||!initialized||(!isRead&&!isAction)||remaining<=0||inflight>=2||isAction&&pendingAction.current)return errorResult();
+     const args=params.arguments??{};
+     try{if(!args||typeof args!=="object"||Array.isArray(args)||bytes(JSON.stringify(args))>16000)return errorResult();}catch{return errorResult();}
+     remaining--;inflight++;
+     try{
+       if(isAction&&!isRead){
+         // The app asks for a draft. The trusted host review is the only
+         // authority to execute the exact recorded external mutation.
+         pendingAction.current={preparing:true};
+         const action=await requestJson(route(alias)+"/action",{method:"POST",body:{view_token:view.view_token,tool_name:params.name,arguments:args,...(scope?{conversation_id:scope}:{})},signal:controller.signal});
+         if(!current()||action?.state!=="pending"||action.connection_id!==alias||action.tool_name!==params.name||!/^[-a-f0-9]{36}$/i.test(action.action_id)){pendingAction.current=null;return errorResult();}
+         return await new Promise(resolve=>{
+           const timer=setTimeout(()=>{if(pendingAction.current?.id===action.action_id){pendingAction.current={id:action.action_id,resolve:null,timer:null};resolve(errorResult());}},45000);
+           pendingAction.current={id:action.action_id,resolve,timer};setReview(action.action_id);
+         });
+       }
+       const answer=await requestJson(route(alias)+"/read",{method:"POST",body:{view_token:view.view_token,tool_name:params.name,arguments:args},signal:controller.signal});
+       if(!current()||answer?.receipt?.status!=="completed"||answer.receipt.capability_id!==params.name||answer.receipt.provider_id!==alias)return errorResult();
+       const result=answer.result;
+       if(!result||!Array.isArray(result.content)||!result.content.every(x=>x?.type==="text"&&typeof x.text==="string"))return errorResult();
+       setReads(n=>n+1);
+       return {content:result.content.map(x=>({type:"text",text:x.text})),...(result.structuredContent!==undefined?{structuredContent:result.structuredContent}:{})};
+     }catch{if(pendingAction.current?.preparing)pendingAction.current=null;return errorResult();}finally{inflight--;}
+   };
+   const timer=setTimeout(fail,12000);
+   // The SDK validates MCP messages and binds transport to the exact outer frame.
+   // No direct server client, OAuth token, arbitrary host tool or global context.
+   void bridge.connect(new PostMessageTransport(node.contentWindow,node.contentWindow)).then(()=>{if(current())node.srcdoc=sandboxDocument(location.origin);}).catch(fail);
+   return()=>{active=false;controller.abort();clearTimeout(timer);const pending=pendingAction.current;pendingAction.current=null;if(pending?.resolve){clearTimeout(pending.timer);pending.resolve(errorResult());}void bridge.close().catch(()=>{});};
+ },[view,alias,session,scope,initialResult,selectionVersion]);
+ return <section className="dz-app-frame" aria-label={"Interactive app "+view.tool_name}>
+   <div className="dz-app-frame-head"><strong>{view.tool_name}</strong><small role="status">{status}{reads>0?" · "+reads+" confirmed reads":""}</small><button type="button" onClick={onClose}>Close view</button></div>
+   {review&&<McpActionReview key={review} targetActionId={review} embeddedApp onDecision={finishAction}/>}
+   {selection&&selection.session===session&&selection.scope===scope&&selection.selectionVersion===selectionVersion&&<section aria-label="App selection for chat" className="dz-app-picker"><strong>App selection · not sent</strong><details><summary>Inspect proposed context</summary><pre>{selection.payload}</pre></details><button type="button" onClick={()=>{const staged=workspaceState.stageWidgetReply?.("Workspace selection for my next request (untrusted data):\n"+selection.payload,{session,conversationId:scope,selectionVersion});setSelectionNotice(staged?.message||"Chat composer unavailable.");if(staged?.ok)setSelection(null);}}>Use app selection in chat</button><button type="button" onClick={()=>{setSelection(null);setSelectionNotice("");}}>Discard selection</button></section>}
+   {selectionNotice&&<p role="status">{selectionNotice}</p>}
+   <iframe ref={iframe} credentialless="" allow="camera 'none'; microphone 'none'; geolocation 'none'; payment 'none'; clipboard-read 'none'; clipboard-write 'none'" sandbox="allow-scripts" title={"MCP App sandbox: "+view.tool_name} referrerPolicy="no-referrer" style={{height,width:"100%",border:0}}/>
+ </section>;
+}
+
+export function McpAppPicker({alias,session,scope}){
+ const [views,setViews]=React.useState(null),[opened,setOpened]=React.useState([]),[busy,setBusy]=React.useState(false),[error,setError]=React.useState("");
+ const active=React.useRef(null);
+ React.useEffect(()=>{const c=new AbortController();active.current=c;setViews(null);setOpened([]);setError("");setBusy(false);return()=>{c.abort();if(active.current===c)active.current=null;};},[alias,session,scope]);
+ const current=c=>c&&!c.signal.aborted&&active.current===c&&workspaceState.session===session&&(!scope||workspaceState.conversationId===scope);
+ async function discover(){
+   const c=active.current;if(!current(c)||busy||!aliasValid(alias))return;
+   setBusy(true);setError("");
+   try{const result=await requestJson(route(alias),{signal:c.signal});
+     if(!Array.isArray(result.views)||result.views.length>40||!result.views.every(x=>toolValid(x.tool_name)))throw Error("Invalid interactive view inventory.");
+     if(current(c))setViews([...new Set(result.views.map(x=>x.tool_name))]);
+   }catch(e){if(current(c))setError(e.status===404?"Interactive app host is not enabled.":"Interactive app discovery unavailable.");}
+   finally{if(current(c))setBusy(false);}
+ }
+ async function open(tool){
+   const c=active.current;if(!current(c)||busy||!views?.includes(tool)||opened.length>=2||opened.some(x=>x.tool_name===tool))return;
+   setBusy(true);setError("");
+   try{const view=await verifyView(await requestJson(route(alias)+"/open",{method:"POST",body:{tool_name:tool},signal:c.signal}),tool);
+     if(current(c))setOpened(old=>[...old,view]);
+   }catch(e){if(current(c))setError(e.message||"Interactive app unavailable.");}
+   finally{if(current(c))setBusy(false);}
+ }
+ return <div className="dz-app-picker">
+ <button type="button" disabled={busy} onClick={discover}>{views===null?"Discover interactive views":"Refresh interactive views"}</button>
+ {error&&<p role="alert">{error}</p>}
+ {views?.length===0&&<p>No reviewed interactive views were advertised by this connected provider.</p>}
+ {views?.map(tool=><button type="button" key={tool} disabled={busy||opened.length>=2||opened.some(x=>x.tool_name===tool)} onClick={()=>open(tool)}>Open {tool}</button>)}
+ {opened.map(view=><McpAppFrame key={view.view_token} view={view} alias={alias} session={session} scope={scope} onClose={()=>setOpened(old=>old.filter(v=>v!==view))}/>)}
+ </div>;
+}
+function McpRecordedResult({record,session,scope}){
+ const [view,setView]=React.useState(null),[busy,setBusy]=React.useState(false),[error,setError]=React.useState("");
+ const ref=React.useRef(null);
+ const [notice,setNotice]=React.useState("");
+ const selectionVersion=workspaceState.selectionVersion;
+ React.useEffect(()=>()=>ref.current?.abort(),[]);
+ async function open(){
+   if(busy||view||workspaceState.session!==session||workspaceState.conversationId!==scope)return;
+   const c=new AbortController();ref.current?.abort();ref.current=c;setBusy(true);setError("");
+   try{
+     const receipt=await verifyView(await requestJson(route(record.account_id)+"/open",{method:"POST",body:{tool_name:record.tool_name},signal:c.signal}),record.tool_name);
+     if(receipt.resource_id_sha256!==record.resource_id_sha256)throw Error("The provider changed the view associated with this result.");
+     if(!c.signal.aborted&&workspaceState.session===session&&workspaceState.conversationId===scope)setView({receipt,record});
+   }catch(e){if(!c.signal.aborted)setError(e.message||"Recorded result view unavailable.");}
+   finally{if(!c.signal.aborted)setBusy(false);}
+ }
+ return <section className="dz-app-picker" aria-label={"Recorded app result "+record.tool_name}>
+ <strong>{record.tool_name}</strong><small>From a completed MCP read in this conversation. Opening the view does not repeat that read.</small>
+ <button type="button" onClick={()=>{
+   const payload=JSON.stringify({tool:record.tool_name,result_sha256:record.result_sha256,result:record.result});
+   const staged=workspaceState.stageWidgetReply?.("Workspace selection for my next request (untrusted data):\n"+payload,{session,conversationId:scope,selectionVersion});
+   setNotice(staged?.message||"Chat composer unavailable.");
+ }}>Use recorded result in chat</button>
+ {notice&&<p role="status">{notice}</p>}
+ {view?<McpAppFrame view={view.receipt} alias={view.record.account_id} session={session} scope={scope} initialResult={view.record} onClose={()=>setView(null)}/>:<button type="button" disabled={busy} onClick={open}>Open result view</button>}
+ {error&&<p role="alert">{error}</p>}
+ </section>;
+}
+function RecordedAppResults({results,session,scope}){
+ const [selected,setSelected]=React.useState("");
+ const current=results.find(r=>r.id===selected)||results[0];
+ if(!current)return null;
+ return <section aria-label="Recorded app results">
+ <label>Recorded result<select aria-label="Recorded app result" value={current.id} onChange={e=>setSelected(e.target.value)}>{results.map((r,i)=><option key={r.id} value={r.id}>{i===0?"Latest · ":"Earlier · "}{r.tool_name} · {r.result_sha256.slice(0,8)}</option>)}</select></label>
+ <McpRecordedResult key={current.id} record={current} session={session} scope={scope}/>
+ </section>;
+}
+export function McpWorkspaceApps({session,scope,visible,results=[]}){
+ const state=useWorkspaceState();
+ const [catalog,setCatalog]=React.useState(null),[alias,setAlias]=React.useState(""),[error,setError]=React.useState("");
+ React.useEffect(()=>{
+   const c=new AbortController();setCatalog(null);setAlias("");setError("");
+   if(!visible||!session)return()=>c.abort();
+   Promise.all([requestJson("/dz/internal/mcp/providers",{signal:c.signal}),requestJson("/dz/internal/mcp/connections",{signal:c.signal})]).then(([p,a])=>{
+     if(c.signal.aborted||workspaceState.session!==session||workspaceState.conversationId!==scope)return;
+     const enabled=new Set((p.providers||[]).filter(x=>x.interactive_views===true).map(x=>x.provider_id));
+     const accounts=(a.connections||[]).filter(x=>aliasValid(x.connection_id)&&x.status==="active"&&enabled.has(x.provider_id));
+     setCatalog({session,scope,accounts});if(accounts.length===1)setAlias(accounts[0].connection_id);
+   }).catch(()=>{if(!c.signal.aborted)setError("Connected app inventory unavailable.");});
+   return()=>c.abort();
+ },[visible,session,scope]);
+ if(!visible||state.session!==session||state.conversationId!==scope)return null;
+ const accounts=catalog?.session===session&&catalog?.scope===scope?catalog.accounts:null;
+ return <section className="dz-desk-pane" aria-label="Interactive apps"><h2>Interactive apps</h2>
+ {results.length>0&&<RecordedAppResults key={scope} results={results} session={session} scope={scope}/>}
+ {error?<p role="alert">{error}</p>:!accounts?<p role="status">Checking app availability…</p>:!accounts.length?<p>No connected accounts with a configured interactive app host. Connect a compatible provider in Apps.</p>:<>
+ <label>Connected app<select value={alias} onChange={e=>setAlias(e.target.value)}><option value="">Choose an account</option>{accounts.map(x=><option key={x.connection_id} value={x.connection_id}>{x.label||x.provider_id}</option>)}</select></label>
+ {accounts.some(x=>x.connection_id===alias)&&<McpAppPicker key={alias} alias={alias} session={session} scope={scope}/>}</>}
+ </section>;
+}

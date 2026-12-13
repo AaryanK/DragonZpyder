@@ -914,7 +914,8 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
                 # One exact-plan confirmation for unattended external actions,
                 # not a new approval for every invocation during execution.
                 direct = (dispatch_allowed and (not use_computer or allow_computer)
-                          and not workflow_action_keys(phases))
+                          and not workflow_action_keys(phases)
+                          and not any(p.tool_chain and any(t.tool=="appearance_update" for t in p.tool_chain.steps) for p in phases))
                 if not direct:
                     if prepare_draft is None:
                         raise WorkflowAdmissionRejected(403,"workflow_confirmation_required","Explicit workflow authority required")
@@ -975,7 +976,7 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
                 if schedule_attempts>=2:
                     dispatch_closed=True
                 hint = (" " + REFERENCE_HELP if exc.code in {
-                    "chain_reference_path_invalid", "chain_condition_not_boolean"
+                    "chain_reference_path_invalid", "chain_condition_not_boolean", "chain_appearance_patch_invalid"
                 } else "")
                 raise ToolException("Workflow plan rejected before dispatch: "+exc.code+
                                     ". Correct the plan once only; no goal was scheduled."+hint) from None
@@ -1571,8 +1572,12 @@ async def execute_phase(goal_id,app_state):
                         from .web_research import scoped_research_tools
                         from .workflow_providers import REGISTRY,BindingContext
                         chain_tools=[*native_artifacts,*delegated]
+                        async def authorize_bound():
+                            await authorize()
+                            if uses_appearance([phase]):
+                                await verify_authority(owner,row["session_hash"])
                         chain_tools.extend(await REGISTRY.bind(plan,BindingContext(
-                            owner,authorize,_conversation_db,app_state,run_id,tuple(selected),run_telemetry),
+                            owner,authorize_bound,_conversation_db,app_state,run_id,tuple(selected),run_telemetry),
                             {step.tool for step in phase.tool_chain.steps}))
                         if os.getenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED")=="1":
                             chain_tools.extend(t for t in scoped_research_tools() if t.name!="web_fetch" or

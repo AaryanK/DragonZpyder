@@ -1111,3 +1111,72 @@ def test_warm_direct_read_binding_uses_cached_schema_without_remote_discovery(mo
         assert await managed.direct_read_tools(catalog(),"list documents",cached_only=True)==[]
         assert calls.count("invoke")==1
     asyncio.run(run())
+
+
+def test_app_views_route_binds_session_account_and_current_resource(monkeypatch):
+    import hashlib
+    from unittest.mock import AsyncMock
+    from fastapi import FastAPI, HTTPException
+    from fastapi.testclient import TestClient
+    from agent_platform import mcp_connection_http as routes, mcp_host, mcp_actions
+    alias="c"+"a"*30
+    uri="ui://archive/view.html"
+    html="<html>fixture</html>"
+    account={"connection_id":alias,"provider_id":"archive","status":"active"}
+    provider=SimpleNamespace(provider_id="archive",sdk_mode="sdk_auto",
+        resource_uris=frozenset({uri}),readonly_tools=frozenset({"lookup"}),approval_tools=(("update",("write",)),),interactive_action_tools=frozenset())
+    isolated=SimpleNamespace(isolated=True)
+    manager=SimpleNamespace(list_connections=AsyncMock(return_value=[account]),
+        grant_catalog=AsyncMock(return_value=isolated),
+        grant_primitive=AsyncMock(return_value=isolated),
+        grant=AsyncMock(return_value=isolated))
+    monkeypatch.setattr(routes,"_enabled",lambda:None)
+    monkeypatch.setattr(routes,"app_views_enabled",lambda:True)
+    monkeypatch.setattr(routes,"reviewed_providers",lambda:{"archive":provider})
+    monkeypatch.setattr(mcp_host,"app_resource_catalog",AsyncMock(return_value=[{"tool_name":"dashboard","resource_uri":uri},
+        {"tool_name":"unreviewed","resource_uri":"ui://archive/other.html"}]))
+    monkeypatch.setattr(mcp_host,"read_reviewed_app_resource",AsyncMock(return_value={"html":html,"sha256":hashlib.sha256(html.encode()).hexdigest()}))
+    invoke=AsyncMock(return_value={"receipt":{"status":"completed","capability_id":"lookup","provider_id":alias},
+        "result":{"content":[{"type":"text","text":"returned"}]}})
+    monkeypatch.setattr(mcp_host,"invoke_app_read",invoke)
+    async def session(request,*,changing):
+        if changing and request.headers.get("x-fixture-csrf")!="yes":
+            raise HTTPException(403,"CSRF")
+        return request.headers.get("x-fixture-owner","owner"),request.headers.get("x-fixture-session","session-one")
+    monkeypatch.setattr(routes,"_session",session)
+    app=FastAPI();app.state.mcp_connections=manager;app.include_router(routes.router)
+    client=TestClient(app)
+    base="/internal/mcp/connections/"+alias+"/app-views"
+    headers={"x-fixture-csrf":"yes"}
+    assert client.get(base).json()=={"views":[{"tool_name":"dashboard"}]}
+    assert client.post(base+"/open",json={"tool_name":"dashboard"}).status_code==403
+    assert client.post(base+"/open",headers=headers,json={"tool_name":"unreviewed"}).status_code==403
+    opened=client.post(base+"/open",headers=headers,json={"tool_name":"dashboard"})
+    assert opened.status_code==200 and opened.headers["cache-control"]=="no-store"
+    result=opened.json()
+    assert result["html"]==html and result["read_tools"]==["lookup"] and "resource_uri" not in result
+    payload={"view_token":result["view_token"],"tool_name":"lookup","arguments":{"x":2}}
+    assert client.post(base+"/read",json=payload).status_code==403
+    assert client.post(base+"/read",headers={**headers,"x-fixture-session":"other"},json=payload).status_code==403
+    assert client.post(base+"/read",headers={**headers,"x-fixture-owner":"other"},json=payload).status_code==403
+    assert client.post(base+"/read",headers=headers,json={**payload,"tool_name":"delete"}).status_code==403
+    assert client.post(base+"/read",headers=headers,json={**payload,"owner_id":"other"}).status_code==422
+    assert client.post(base+"/read",headers=headers,json=payload).status_code==200
+    assert invoke.await_count==1
+    prepare=AsyncMock(return_value={"state":"pending"})
+    monkeypatch.setattr(mcp_actions,"prepare",prepare)
+    write={**payload,"tool_name":"update"}
+    assert client.post(base+"/action",json=write).status_code==403
+    assert client.post(base+"/action",headers={**headers,"x-fixture-session":"other"},json=write).status_code==403
+    assert client.post(base+"/action",headers=headers,json={**write,"tool_name":"delete"}).status_code==403
+    assert client.post(base+"/action",headers=headers,json=write).json()=={"state":"pending"}
+    assert prepare.await_count==1
+    assert prepare.await_args.kwargs["app_view"]=={"tool":"dashboard","resource_sha256":hashlib.sha256(uri.encode()).hexdigest()}
+    assert "routine_request" not in prepare.await_args.kwargs
+    account["status"]="revoked"
+    assert client.post(base+"/action",headers=headers,json=write).status_code==403
+    assert prepare.await_count==1
+    assert client.post(base+"/read",headers=headers,json=payload).status_code==403
+    assert invoke.await_count==1
+    monkeypatch.setattr(routes,"app_views_enabled",lambda:False)
+    assert client.get(base).status_code==404

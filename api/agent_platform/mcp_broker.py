@@ -120,7 +120,7 @@ def _connection(grant: McpGrant, *, metadata_only: bool = False) -> dict:
 
 
 async def discover_granted_mcp_tools(
-    grants: Sequence[McpGrant], *, max_tools: int = 20,
+    grants: Sequence[McpGrant], *, max_tools: int = 20, audience="model",
 ) -> list:
     """Discover only signer-authorized capabilities on trusted servers.
 
@@ -130,6 +130,8 @@ async def discover_granted_mcp_tools(
     if not grants or not 1 <= max_tools <= 40:
         raise ValueError("Invalid MCP discovery configuration")
     from .mcp_host import MODERN,modern_discover
+    if audience not in ("model","app") or (audience=="app" and any(g.sdk_mode!=MODERN for g in grants)):
+        raise PermissionError("Invalid tool audience")
 
     selected = []
     aliases: set[str] = set()
@@ -143,9 +145,9 @@ async def discover_granted_mcp_tools(
         config=_connection(grant)
         from .mcp_network_boundary import discover
         if grant.isolated:
-            discovered=await discover(grant)
+            discovered=await discover(grant,**({"audience":"app"} if audience=="app" else {}))
         elif grant.sdk_mode==MODERN:
-            discovered=await modern_discover(grant)
+            discovered=await modern_discover(grant,**({"audience":"app"} if audience=="app" else {}))
         else:
             from langchain_mcp_adapters.client import MultiServerMCPClient
             client=MultiServerMCPClient({grant.provider_id:config})
