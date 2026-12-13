@@ -2243,14 +2243,15 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
     async with _conversation_db() as db:
         if payload.conversation_id is not None:
             await _require_conversation(db, user=user, conversation_id=conversation_id)
-        if payload.resume_request_id is not None:
-            # A later independent turn supersedes the old connection prompt.
+        parent_request=payload.resume_request_id or payload.resume_incomplete_request_id
+        if parent_request is not None:
+            # A later independent turn supersedes the old continuation prompt.
             # The stable child request ID remains recoverable through the ledger.
             newer=await db.fetchval("""SELECT EXISTS(SELECT 1 FROM dz_first_party_chat_requests child
                 JOIN dz_first_party_chat_requests parent ON parent.owner_id=child.owner_id
                 WHERE parent.owner_id=$1 AND parent.request_id=$2 AND child.conversation_id=$3
                 AND child.request_id<>$4 AND child.created_at>parent.created_at)""",
-                user,payload.resume_request_id,conversation_id,request_id)
+                user,parent_request,conversation_id,request_id)
             if newer:
                 raise HTTPException(409,"This task has advanced; review the current conversation")
         inserted = await db.fetchval(
@@ -2593,6 +2594,8 @@ async def _continuation_context(db, *, owner, conversation_id, previous_id, sele
     seen={previous_id}
     prior=report
     origin=report.get("incomplete_resume")
+    requires_reconciliation=(report.get("recovery_requires_reconciliation") is True or
+                             report.get("termination_reason")=="external_outcome_unconfirmed")
     for _ in range(7):
         try:
             parent=UUID(str(prior.get("resumed_from_request_id") or prior.get("resume_of")))
@@ -2610,6 +2613,8 @@ async def _continuation_context(db, *, owner, conversation_id, previous_id, sele
             break
         ancestors.append(parent)
         seen.add(parent)
+        requires_reconciliation=(requires_reconciliation or prior.get("recovery_requires_reconciliation") is True
+                                 or prior.get("termination_reason")=="external_outcome_unconfirmed")
         if isinstance(prior.get("incomplete_resume"),dict):
             origin=prior["incomplete_resume"]
     available=[]
@@ -2637,7 +2642,7 @@ async def _continuation_context(db, *, owner, conversation_id, previous_id, sele
           "prior_answer":str(report.get("message",report.get("answer","")))[:4000],
           "recoverable_artifacts":[artifacts.metadata(r) for r in available if r["id"] in ids],
           "omitted_artifact_count":sum(r["id"] not in ids for r in available),
-          "requires_reconciliation":report.get("recovery_requires_reconciliation") is True,
+          "requires_reconciliation":requires_reconciliation,
           "ancestor_count":len(ancestors)}
     if isinstance(origin,dict):
         try:
@@ -2878,6 +2883,22 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         modality_token=modality_context.set(payload.interaction_modality)
         keep_warm = False
         try:
+            # Recheck after acquiring the conversation lock: two simultaneous
+            # continuation clicks may both have passed the reservation preflight.
+            # A previously advanced request cannot be replayed by a second click.
+            if continuation_parent is not None:
+                advanced=await db.fetchval("""SELECT EXISTS(
+                    SELECT 1 FROM dz_first_party_chat_requests child
+                    JOIN dz_first_party_chat_requests parent ON parent.owner_id=child.owner_id
+                    JOIN dz_first_party_chat_requests current_request ON current_request.owner_id=child.owner_id
+                    WHERE child.owner_id=$1 AND parent.request_id=$2 AND current_request.request_id=$4
+                    AND child.conversation_id=$3 AND child.request_id<>$4
+                    AND child.created_at>parent.created_at
+                    AND (child.status IN ('completed','uncertain') OR
+                        (child.created_at,child.request_id)<(current_request.created_at,current_request.request_id)))""",
+                    user,continuation_parent,conversation_id,payload.request_id)
+                if advanced:
+                    raise HTTPException(409,"This task has advanced; review the current conversation")
             workflow_tools=[]
             from . import native_workflows as native
             from .execution_contract import explicit_cron_intent, explicit_cron_grant, explicit_library_event_intent
@@ -3337,6 +3358,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         "execution_telemetry":run_telemetry.snapshot(status=report["status"],termination_reason=report.get("termination_reason")),
         "status": report["status"],
         "continuation_available":report["status"]=="incomplete" and authority is None and payload.request_id is not None and not report.get("mcp_connection_request") and not report.get("mcp_approval_request"),
+        "recovery_requires_reconciliation":report["status"]=="incomplete" and (report.get("termination_reason")=="external_outcome_unconfirmed" or bool(continuation_parent is not None and context.get("requires_reconciliation"))),
         "termination_reason": report.get("termination_reason"),
         "mcp_connection_request": report.get("mcp_connection_request"),
         "mcp_approval_request": report.get("mcp_approval_request"),
