@@ -89,11 +89,17 @@ console.log("React JSX pages, prerendered SEO, legacy controller IDs and styles 
 // Verify the curated font catalog and backend vocabulary agree, and every
 // font is emitted by Vite rather than fetched from a third-party service.
 const catalog=readFileSync(resolve(import.meta.dirname,'../src/FontCatalog.js'),'utf8');
-const appearance=readFileSync(resolve(import.meta.dirname,'../../../api/agent_platform/product_appearance.py'),'utf8');
 const curated=[...catalog.matchAll(/id:"(google_[a-z0-9]+)"/g)].map(m=>m[1]);
 assert.equal(curated.length,19);
 assert.equal(new Set(curated).size,curated.length);
-const fontEnum=appearance.match(/font: Literal\[(.*?)\]/)?.[1]||'';
-assert.deepEqual([...fontEnum.matchAll(/"(google_[a-z0-9]+)"/g)].map(m=>m[1]).sort(),curated.slice().sort());
+// The production Web Docker build has web/ as its root. Full-repository CI
+// checks the cross-service contract; the container still validates every local asset.
+if(process.env.DZ_WEB_BUILD_CONTEXT==="web-only"){
+  console.log("Web-only image context: cross-service font enum is checked in repository CI.");
+}else{
+  const appearance=readFileSync(resolve(import.meta.dirname,'../../../api/agent_platform/product_appearance.py'),'utf8');
+  const fontEnum=appearance.match(/font: Literal\[(.*?)\]/)?.[1]||'';
+  assert.deepEqual([...fontEnum.matchAll(/"(google_[a-z0-9]+)"/g)].map(m=>m[1]).sort(),curated.slice().sort());
+}
 const assets=readdirSync(resolve(dist,'assets'));
 for(const id of curated){const stem=id.slice(7);assert.ok(assets.some(name=>name.startsWith(stem+'-')&&name.endsWith('.ttf')),id+': bundled asset missing');assert.match(catalog,new RegExp(stem+'-OFL\\.txt'));}
