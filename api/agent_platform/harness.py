@@ -281,12 +281,25 @@ def reuse_pure_discovery():
         if name not in {"surface_web_describe", "describe_workflow_engine"}:
             return await handler(request)
         key = (name, json.dumps(call.get("args", {}), sort_keys=True))
-        if key in cache:
-            return cache[key].model_copy(update={"tool_call_id": call["id"]}, deep=True)
-        result = await handler(request)
-        if isinstance(result, ToolMessage) and result.status == "success" and len(cache) < 16:
-            cache[key] = result.model_copy(deep=True)
-        return result
+        if key not in locks and len(locks)>=16:
+            return await handler(request)
+        started=monotonic()
+        async with locks.setdefault(key,asyncio.Lock()):
+            if key in cache:
+                if telemetry is not None:
+                    telemetry.record_boundary("pure_discovery_cache","retained",duration_ms=(monotonic()-started)*1000)
+                return cache[key].model_copy(update={"tool_call_id": call["id"]}, deep=True)
+            try:
+                result = await handler(request)
+            except BaseException:
+                if telemetry is not None:
+                    telemetry.record_boundary("pure_discovery_cache","unconfirmed",duration_ms=(monotonic()-started)*1000)
+                raise
+            if isinstance(result, ToolMessage) and result.status == "success" and len(cache) < 16:
+                cache[key] = result.model_copy(deep=True)
+            if telemetry is not None:
+                telemetry.record_boundary("pure_discovery_cache","returned",duration_ms=(monotonic()-started)*1000)
+            return result
     return reuse
 
 
@@ -833,7 +846,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             stop_repeating_agent,
             *([reject_unsupported_research] if allow_search else []),
             compact_duplicate_research(),
-            reuse_pure_discovery(),
+            reuse_pure_discovery(telemetry),
             *([bounded_inference_recovery(telemetry)] if os.getenv("DRAGONZPYDER_AGENT_USE_GATEWAY") == "1" else []),
             *computer_failure_guard,
             *interpreter,

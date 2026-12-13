@@ -481,3 +481,12 @@ def test_request_rejection_keeps_prior_tool_evidence_distinct():
     assert not previous["pre_dispatch_rejected"]
     assert previous["status"]=="incomplete"
     assert not summarize_checkpoint_evidence(None,termination_reason=reason)["pre_dispatch_rejected"]
+
+
+def test_objective_evidence_keeps_missing_outputs_separate():
+    from agent_platform.execution_contract import objective_checks,execution_receipt_report
+    delivery={"expected":[{"format":"pdf"},{"format":"xlsx"}],"verified":[{"format":"pdf"}],"missing":[{"format":"xlsx"}]}
+    checks=objective_checks(delivery,{"expected":["python_execution"],"observed":["python_execution"]})
+    assert [c["status"] for c in checks]==["verified","unconfirmed","observed"]
+    receipt=execution_receipt_report({"status":"incomplete","objective_checks":checks})
+    assert receipt["objective_verified"] is False and receipt["objective_checks"]==checks

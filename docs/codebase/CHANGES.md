@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-13 — Explicit objective evidence and discovery timing
+
+- `api/agent_platform/execution_contract.py`: Project separately verified artifact/structure obligations and observed execution methods without declaring semantic objective success.
+- `api/agent_platform/first_party_chat.py`: Attach checked requirements to committed receipts and restore bounded evidence in history.
+- `web/frontend/src/PersonalTemplate.jsx`: Present per-requirement verification and missing evidence.
+- `api/agent_platform/harness.py`: Coalesce identical pure documentation calls inside a graph and record measured cache/handler duration; never cache live authorization or provider data.
+- `api/agent_platform/run_telemetry.py`: Allow fixed discovery timing events without recording arguments or credentials.
+- `api/tests/test_harness_v2.py`: Exercise separate verified, observed and unconfirmed requirement states.
+
 ## 2026-12-13 — Typed reactive datasets
 
 - `api/agent_platform/first_party_chat.py`: Validate bounded text, boolean and task state alongside legacy numeric values in revision-checked storage.

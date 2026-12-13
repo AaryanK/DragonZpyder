@@ -353,7 +353,8 @@ function receiptFailureCount(receipt){
 function ReceiptEvidence({receipt,inline=false}){
   if(!receipt)return null;
   const names=receiptToolNames(receipt),failures=receiptFailureCount(receipt);
-  const body=<>{!!names.length&&<ul>{names.map((name,i)=><li key={i}>{name}</li>)}</ul>}{failures>0&&<p>{failures} reported failed tool {failures===1?"call":"calls"}.</p>}{!names.length&&failures===0&&<p>No successful or failed tool names were recorded in this receipt.</p>}<p>Backend-reported tool activity only. The overall objective has not been independently verified.</p></>;
+  const checks=Array.isArray(receipt.objective_checks)?receipt.objective_checks.slice(0,60).filter(c=>c&&["artifact","structure","method"].includes(c.kind)&&typeof c.label==="string"&&c.label.length<=180&&["verified","observed","unconfirmed"].includes(c.status)):[];
+  const body=<>{checks.length>0&&<section aria-label="Objective evidence"><strong>Checked requirements</strong><ul>{checks.map((c,i)=><li key={i}><span>{c.label}</span> · <strong>{{verified:"Readback verified",observed:"Tool execution observed",unconfirmed:"Not confirmed"}[c.status]}</strong></li>)}</ul><p>Only the listed requirements were checked; this does not establish the entire objective.</p></section>}{!!names.length&&<ul>{names.map((name,i)=><li key={i}>{name}</li>)}</ul>}{failures>0&&<p>{failures} reported failed tool {failures===1?"call":"calls"}.</p>}{!names.length&&failures===0&&<p>No successful or failed tool names were recorded in this receipt.</p>}<p>Backend-reported tool activity only. The overall objective has not been independently verified.</p></>;
   return inline?body:<details className="dz-execution-evidence"><summary>{failures?"Tool execution · "+failures+" failed":"Tool execution · View receipts"}</summary>{body}</details>;
 }
 function ExecutionCard({store,compact=false,collapseCompleted=false,receipt,showFiles=true}){

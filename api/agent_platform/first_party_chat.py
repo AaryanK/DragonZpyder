@@ -1143,11 +1143,13 @@ def _attach_history_source_evidence(rows, evidence_rows):
                 items = execution.get(key)
                 return [n for n in items[:40] if isinstance(n, str)
                         and re.fullmatch(r"[A-Za-z0-9_-]{1,80}", n)] if isinstance(items, list) else []
+            from .execution_contract import validated_objective_checks
             execution_by_message[message] = {
                 "tool_names": names("tool_names"),
                 "failed_tool_names": names("failed_tool_names"),
                 "failed_tool_count": execution["failed_tool_count"],
                 "status": execution["status"], "objective_verified": False,
+                **({"objective_checks":validated_objective_checks(execution["objective_checks"])} if execution.get("objective_checks") else {}),
             }
         values = row["source_hashes"]
         if isinstance(values, str):
@@ -2729,7 +2731,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         if emit is not None:
             emit({"type":"reset"})
     from .execution_contract import (
-        explicit_artifact_requirements, artifact_matches, artifact_delivery_evidence, native_structure_evidence,
+        explicit_artifact_requirements, artifact_matches, artifact_delivery_evidence, native_structure_evidence, objective_checks,
     )
     deferred_request = bool(workflow_draft or workflow or cron or event_subscription or event_requested or event_confirmation_id or confirmation_id or
                             _automatic_durable_requested(payload,authority))
@@ -2789,6 +2791,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         report["answer"]="No usable source evidence was observed for the requested web retrieval. The requested research is not verified."
         if emit is not None:
             emit({"type":"reset"})
+    report["objective_checks"]=objective_checks(delivery,methods)
     research["answer_source_hashes"] = run_telemetry.answer_source_evidence(report["answer"][:MAX_AGENT_RESPONSE_TEXT])
     usage_evidence = None
     try:
