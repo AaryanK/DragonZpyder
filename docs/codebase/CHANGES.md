@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-12-13 — Reviewed executable extension SDK v1 lifecycle
+
+- `api/agent_platform/first_party_chat.py`: Owner-scoped manifest registry with strict versions, reviewed SHA-256, revision checks, enable/disable, update, uninstall and per-operation declared capability enforcement. Version changes disable execution until explicitly enabled. Shared application data remains separately role-authorized.
+- `api/main.py`: Isolated extension registry readiness; no loss of existing features on schema failure.
+- `web/frontend/src/McpAppHost.jsx`: Execute installed components in the existing opaque, offline MCP Apps sandbox; exact bound app reads and staged data replacement with explicit host confirmation, no provider authority or automatic mutation.
+- `web/frontend/src/WorkspaceDesk.jsx`: Review, install, bind, open, update, enable, disable and uninstall extensions through the existing workspace management UI.
+- `web/frontend/src/PersonalTemplate.jsx`: Expose the extension library only when server readiness is confirmed.
+
 - `web/frontend/scripts/test-workspace-runtime.mjs`: Exercise the installed OCCT kernel with a real upstream STEP cube and test XML representation, assembly placement, bounds and invalid/external reference rejection.
 - `web/frontend/scripts/cad-test-cube.stp`: Unmodified upstream occt-import-js regression cube (source https://github.com/kovacsv/occt-import-js/blob/main/test/testfiles/simple-basic-cube/cube.stp, Git blob 156a1c0e401f148272bc5f1e92f2228576973557); test-only, distributed under upstream terms.
 
@@ -4396,3 +4404,5 @@ Production acceptance after PR #387 showed repeated schema failures, including p
 ## 2026-12-13 — Adaptive workspace spatial acceptance fixture
 
 - `web/frontend/tests/native-routing.spec.js`: Exercise the authenticated binary STL preview route, source bounds and deterministic accessible metadata fallback with WebGL disabled. This fixture does not establish successful graphics rendering on physical devices.
+
+- `api/tests/test_product_appearance.py`: exercise extension digest validation, owner isolation, capability revocation and disabled-by-default updates.

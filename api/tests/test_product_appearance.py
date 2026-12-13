@@ -521,3 +521,67 @@ def test_independent_shared_application_data_roles_and_revision():
             await _shared_app_update(db,"carol",aid,SharedApplicationPatch(expected_revision=2,data=data))
         assert revoked.value.status_code==404
     asyncio.run(run())
+
+
+def test_extension_manifest_integrity_and_revocation():
+    import hashlib
+    from pydantic import ValidationError
+    from agent_platform.first_party_chat import (
+        ExtensionManifest, ExtensionInstall, _extension_install,
+        _extension_get, _require_extension_capability)
+    html="<p>Hello</p>"
+    manifest={"sdk_version":1,"identifier":"example.table","version":"1.0.0",
+              "title":"Example","description":"Test","capabilities":["shared_table_read"],"html":html}
+    with pytest.raises(ValidationError):
+        ExtensionManifest.model_validate({**manifest,"capabilities":["gmail_send"]})
+    with pytest.raises(ValidationError):
+        ExtensionManifest.model_validate({**manifest,"identifier":"../escape"})
+    with pytest.raises(ValidationError):
+        ExtensionManifest.model_validate({**manifest,"capabilities":["shared_table_read"]*2})
+    class DB:
+        def __init__(self):
+            self.rows={}
+        @asynccontextmanager
+        async def transaction(self):
+            yield
+        async def fetchrow(self,sql,*args):
+            return self.rows.get(args)
+        async def fetchval(self,sql,*args):
+            return sum(k[0]==args[0] for k in self.rows)
+        async def execute(self,sql,*args):
+            if "pg_advisory_xact_lock" in sql:
+                return
+            owner,identifier,raw,digest=args
+            old=self.rows.get((owner,identifier))
+            self.rows[(owner,identifier)]={"manifest":raw,"sha256":digest,
+                "revision":old["revision"]+1 if old else 1,"enabled":False}
+    async def run():
+        db=DB()
+        digest=hashlib.sha256(html.encode()).hexdigest()
+        payload=ExtensionInstall(manifest=manifest,expected_revision=0,expected_sha256=digest)
+        installed=await _extension_install(db,"alice",payload)
+        assert not installed["enabled"] and "html" not in installed["manifest"]
+        with pytest.raises(HTTPException) as hidden:
+            await _extension_get(db,"bob","example.table")
+        assert hidden.value.status_code==404
+        with pytest.raises(HTTPException) as disabled:
+            await _require_extension_capability(db,"alice","example.table",1,"shared_table_read")
+        assert disabled.value.status_code==409
+        row=db.rows[("alice","example.table")]
+        row.update(enabled=True,revision=2)
+        await _require_extension_capability(db,"alice","example.table",2,"shared_table_read")
+        with pytest.raises(HTTPException) as denied:
+            await _require_extension_capability(db,"alice","example.table",2,"shared_table_stage")
+        assert denied.value.status_code==403
+        update=ExtensionInstall(manifest={**manifest,"version":"1.1.0"},
+                                expected_revision=2,expected_sha256=digest)
+        result=await _extension_install(db,"alice",update)
+        assert not result["enabled"] and result["revision"]==3
+        with pytest.raises(HTTPException) as stale:
+            await _require_extension_capability(db,"alice","example.table",2,"shared_table_read")
+        assert stale.value.status_code==409
+        with pytest.raises(HTTPException) as mismatch:
+            await _extension_install(db,"alice",ExtensionInstall(
+                manifest=manifest,expected_revision=3,expected_sha256="0"*64))
+        assert mismatch.value.status_code==422
+    asyncio.run(run())

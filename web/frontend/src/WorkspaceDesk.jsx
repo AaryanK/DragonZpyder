@@ -3,7 +3,7 @@ import {marked} from "marked";
 import {requestJson,workspaceState} from "./runtime.jsx";
 import {subscribeTranscript,getTranscriptSnapshot,getInitialTranscriptSnapshot,validMcpAppResults} from "./transcript-store.js";
 import {extractGenerativeUI,GenerativeUI,ApplicationPane,bindApplicationLayout,resolveRecordedComponent} from "./GenerativeUI.jsx";
-import {McpWorkspaceApps} from "./McpAppHost.jsx";
+import {McpWorkspaceApps,InstalledExtensionFrame} from "./McpAppHost.jsx";
 import {NativeFileLibrary} from "./NativeFileLibrary.jsx";
 import {WorkspaceResultCards,validWorkspaceCards} from "./WorkspaceResultCards.jsx";
 import {hasUnsavedWorkspaceValues} from "./workspace-state.js";
@@ -458,5 +458,47 @@ export function SharedApplications({session}){
  <button type="button" disabled={busy} onClick={()=>void act(async()=>{await requestJson(base+"/"+selected+"/invites",{method:"DELETE",signal:controller.current.signal});setInvite("");setNotice("Pending invitations revoked.");})}>Revoke pending invitations</button>
  <ul>{members.map(m=><li key={m.principal_id}>{m.label} · {m.role} <button type="button" disabled={busy} onClick={()=>{if(window.confirm("Revoke this participant’s application access?"))void act(async()=>{await requestJson(base+"/"+selected+"/members/"+encodeURIComponent(m.principal_id),{method:"DELETE",signal:controller.current.signal});const r=await requestJson(base+"/"+selected+"/members",{signal:controller.current.signal});setMembers(r.members);});}}>Revoke {m.label}</button></li>)}</ul>
  <button type="button" disabled={busy} onClick={()=>{if(window.confirm("Delete this shared application and its data for all participants?"))void act(async()=>{await requestJson(base+"/"+selected+"?expected_revision="+receipt.revision,{method:"DELETE",signal:controller.current.signal});setSelected(null);setReceipt(null);setDraft(null);setInvite("");setMembers([]);await loadList();});}}>Delete shared application</button></details>}</article>}
+ {notice&&<p role="status">{notice}</p>}</section>;
+}
+
+
+export function ExtensionLibrary({session}){
+ const route="/dz/v2/personal/extensions";
+ const [items,setItems]=React.useState([]),[apps,setApps]=React.useState([]),[bound,setBound]=React.useState(""),[text,setText]=React.useState(""),[review,setReview]=React.useState(null),[opened,setOpened]=React.useState(null),[notice,setNotice]=React.useState(""),[busy,setBusy]=React.useState(false);
+ const controller=React.useRef(null),lock=React.useRef(false);
+ const current=()=>controller.current&&!controller.current.signal.aborted&&workspaceState.session===session;
+ const digest=async html=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(html))),b=>b.toString(16).padStart(2,"0")).join("");
+ const validManifest=(m,html=false)=>m&&m.sdk_version===1&&typeof m.identifier==="string"&&/^[a-z][a-z0-9_-]{0,39}\.[a-z][a-z0-9_-]{0,39}$/.test(m.identifier)&&typeof m.version==="string"&&/^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$/.test(m.version)&&typeof m.title==="string"&&m.title.length>0&&m.title.length<=80&&typeof m.description==="string"&&m.description.length<=500&&Array.isArray(m.capabilities)&&m.capabilities.length<=2&&new Set(m.capabilities).size===m.capabilities.length&&m.capabilities.every(c=>["shared_table_read","shared_table_stage"].includes(c))&&(!html||typeof m.html==="string"&&m.html.trim()&&new TextEncoder().encode(m.html).length<=262144);
+ const valid=(r,html=false)=>r&&validManifest(r.manifest,html)&&Number.isSafeInteger(r.revision)&&r.revision>0&&typeof r.enabled==="boolean"&&/^[a-f0-9]{64}$/.test(r.sha256);
+ async function refresh(){
+  const [r,a]=await Promise.all([requestJson(route,{signal:controller.current.signal}),requestJson("/dz/v2/personal/applications",{signal:controller.current.signal})]);
+  if(!Array.isArray(r.extensions)||!r.extensions.every(x=>valid(x))||!Array.isArray(a.applications))throw Error("Invalid extension inventory");
+  if(current()){setItems(r.extensions);setApps(a.applications.filter(x=>uuid(x.id)&&typeof x.title==="string"&&["owner","editor","viewer"].includes(x.role)));setOpened(old=>old&&r.extensions.some(x=>x.enabled&&x.revision===old.extension.revision&&x.manifest.identifier===old.extension.manifest.identifier)?old:null);}
+ }
+ React.useEffect(()=>{const c=new AbortController();controller.current=c;void refresh().catch(e=>{if(current())setNotice(e.message);});return()=>{c.abort();controller.current=null;};},[session]);
+ async function act(fn){
+  if(!current()||lock.current)return;
+  lock.current=true;setBusy(true);setNotice("");
+  try{await fn();}catch(e){if(current())setNotice(e.message||"Extension action not confirmed.");}
+  finally{lock.current=false;if(current())setBusy(false);}
+ }
+ async function inspect(){
+  const manifest=JSON.parse(text);
+  if(!validManifest(manifest,true)||Object.keys(manifest).some(k=>!["sdk_version","identifier","version","title","description","capabilities","html"].includes(k)))throw Error("Invalid extension SDK v1 manifest.");
+  const sha256=await digest(manifest.html);
+  if(current())setReview({manifest,sha256,expected_revision:items.find(x=>x.manifest.identifier===manifest.identifier)?.revision||0});
+ }
+ async function launch(item){
+  const r=await requestJson(route+"/"+encodeURIComponent(item.manifest.identifier),{signal:controller.current.signal});
+  if(!valid(r,true)||r.revision!==item.revision||r.sha256!==item.sha256||!r.enabled||await digest(r.manifest.html)!==r.sha256)throw Error("Installed extension failed integrity or version check.");
+  if(current())setOpened({extension:r,boundApp:apps.find(a=>a.id===bound)||null});
+ }
+ return <section className="v4-product-card" aria-label="Extension library"><h2>Extensions</h2><p>Install reviewed SDK v1 components. Code runs in an isolated offline frame. It cannot use connected providers or private files; table access requires an explicit binding.</p>
+ <label>Extension manifest JSON<textarea rows={7} maxLength={300000} value={text} onChange={e=>{setText(e.target.value);setReview(null);}}/></label><button type="button" disabled={busy||!text.trim()} onClick={()=>void act(inspect)}>Review manifest</button>
+ {review&&<div><h3>{review.manifest.title} · {review.manifest.version}</h3><p>{review.manifest.description}</p><p>Declared capabilities: {review.manifest.capabilities.join(", ")||"Local interface only"}</p><p style={{overflowWrap:"anywhere"}}>Resource SHA-256: {review.sha256}</p><details><summary>Inspect source HTML</summary><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:280,overflow:"auto"}}>{review.manifest.html}</pre></details><button type="button" disabled={busy} onClick={()=>void act(async()=>{const result=await requestJson(route,{method:"POST",body:{manifest:review.manifest,expected_revision:review.expected_revision,expected_sha256:review.sha256},signal:controller.current.signal});if(!valid(result)||result.sha256!==review.sha256)throw Error("Installation not confirmed");setReview(null);setText("");setOpened(null);await refresh();setNotice("Reviewed extension installed. Enable it explicitly to run.");})}>Install reviewed extension</button></div>}
+ <button type="button" disabled={busy} onClick={()=>void act(refresh)}>Refresh extensions</button>
+ <label>Application to bind when opening <select value={bound} onChange={e=>{setBound(e.target.value);setOpened(null);}}><option value="">No application data</option>{apps.map(a=><option key={a.id} value={a.id}>{a.title} · {a.role}</option>)}</select></label>
+ <ul>{items.map(item=><li key={item.manifest.identifier}><strong>{item.manifest.title} · {item.manifest.version}</strong> · {item.enabled?"Enabled":"Disabled"} <button type="button" disabled={busy} onClick={()=>void act(async()=>{await requestJson(route+"/"+encodeURIComponent(item.manifest.identifier),{method:"PATCH",body:{expected_revision:item.revision,enabled:!item.enabled},signal:controller.current.signal});setOpened(null);await refresh();})}>{item.enabled?"Disable":"Enable"} {item.manifest.title}</button><button type="button" disabled={busy||!item.enabled} onClick={()=>void act(()=>launch(item))}>Open {item.manifest.title}</button><button type="button" disabled={busy} onClick={()=>{if(window.confirm("Remove this extension? Application data will be retained."))void act(async()=>{await requestJson(route+"/"+encodeURIComponent(item.manifest.identifier)+"?expected_revision="+item.revision,{method:"DELETE",signal:controller.current.signal});setOpened(null);await refresh();});}}>Uninstall {item.manifest.title}</button></li>)}</ul>
+ {opened&&<InstalledExtensionFrame key={opened.extension.manifest.identifier+":"+opened.extension.revision} session={session} extension={opened.extension} boundApp={opened.boundApp} onClose={()=>setOpened(null)}/>}
  {notice&&<p role="status">{notice}</p>}</section>;
 }

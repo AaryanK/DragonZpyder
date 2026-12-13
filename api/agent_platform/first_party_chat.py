@@ -226,6 +226,21 @@ async def prepare_conversation_layouts(db):
             raise RuntimeError("Conversation layout storage permissions missing")
 
 
+async def prepare_personal_extensions(db):
+    if not await db.fetchval("SELECT to_regclass('dz_personal_extensions') IS NOT NULL"):
+        async with db.transaction():
+            await db.execute("SELECT pg_advisory_xact_lock(hashtextextended('dz-personal-extension-schema-v1',0))")
+            await db.execute("""CREATE TABLE IF NOT EXISTS dz_personal_extensions (
+                owner_id text NOT NULL, identifier text NOT NULL,
+                revision bigint NOT NULL CHECK (revision>0), manifest jsonb NOT NULL,
+                sha256 char(64) NOT NULL, enabled boolean NOT NULL DEFAULT false,
+                updated_at timestamptz NOT NULL DEFAULT now(),
+                PRIMARY KEY(owner_id,identifier))""")
+    for privilege in ("SELECT","INSERT","UPDATE","DELETE"):
+        if not await db.fetchval("SELECT has_table_privilege(current_user,$1,$2)","dz_personal_extensions",privilege):
+            raise RuntimeError("Extension storage permissions missing")
+
+
 async def prepare_shared_applications(db):
     # Independent application objects contain only explicitly authored data.
     # A grant never conveys the creator's chat, account, artifact or MCP access.
@@ -850,6 +865,180 @@ def shared_application_tools(*,owner,db_factory,authorize):
     return [shared_applications_list,shared_application_get,shared_application_update]
 
 
+class ExtensionManifest(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True)
+    sdk_version:Literal[1]
+    identifier:str=Field(pattern=r"^[a-z][a-z0-9_-]{0,39}\.[a-z][a-z0-9_-]{0,39}$")
+    version:str=Field(pattern=r"^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$")
+    title:str=Field(min_length=1,max_length=80)
+    description:str=Field(max_length=500)
+    capabilities:list[Literal["shared_table_read","shared_table_stage"]]=Field(max_length=2)
+    html:str=Field(min_length=1,max_length=262144)
+
+    @model_validator(mode="after")
+    def bounded(self):
+        if len(self.html.encode("utf-8"))>262144 or not self.html.strip() or len(set(self.capabilities))!=len(self.capabilities):
+            raise ValueError("Invalid extension resource or capability list")
+        return self
+
+class ExtensionInstall(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    manifest:ExtensionManifest
+    expected_revision:int=Field(ge=0,le=9007199254740990,strict=True)
+    expected_sha256:str=Field(pattern=r"^[a-f0-9]{64}$")
+
+class ExtensionToggle(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    expected_revision:int=Field(ge=1,le=9007199254740990,strict=True)
+    enabled:bool=Field(strict=True)
+
+class ExtensionRead(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    extension_revision:int=Field(ge=1,le=9007199254740990,strict=True)
+    app_id:UUID
+
+class ExtensionApply(ExtensionRead):
+    expected_revision:int=Field(ge=1,le=9007199254740990,strict=True)
+    data:SharedTable
+
+def _extensions_ready(request):
+    if not getattr(request.app.state,"personal_extensions_ready",False):
+        raise HTTPException(503,"Extension storage unavailable")
+
+async def _extension_lock(db,owner,identifier):
+    await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1,0))","dz-extension:"+owner+":"+identifier)
+
+def _extension_receipt(row,*,include_html=False):
+    raw=row["manifest"]
+    manifest=ExtensionManifest.model_validate(json.loads(raw) if isinstance(raw,str) else raw)
+    digest=hashlib.sha256(manifest.html.encode()).hexdigest()
+    if not secrets.compare_digest(digest,str(row["sha256"])):
+        raise HTTPException(503,"Extension resource integrity mismatch")
+    return {"manifest":manifest.model_dump(mode="json",exclude=set() if include_html else {"html"}),
+            "sha256":digest,"revision":int(row["revision"]),"enabled":bool(row["enabled"])}
+
+async def _extension_get(db,owner,identifier,*,include_html=False):
+    row=await db.fetchrow("SELECT manifest,sha256,revision,enabled FROM dz_personal_extensions WHERE owner_id=$1 AND identifier=$2",owner,identifier)
+    if row is None:
+        raise HTTPException(404,"Extension not found")
+    return _extension_receipt(row,include_html=include_html)
+
+async def _extension_install(db,owner,payload):
+    manifest=payload.manifest
+    digest=hashlib.sha256(manifest.html.encode()).hexdigest()
+    if not secrets.compare_digest(digest,payload.expected_sha256):
+        raise HTTPException(422,"Reviewed extension digest differs")
+    async with db.transaction():
+        await _project_lock(db,owner)
+        await _extension_lock(db,owner,manifest.identifier)
+        row=await db.fetchrow("SELECT manifest,sha256,revision,enabled FROM dz_personal_extensions WHERE owner_id=$1 AND identifier=$2",owner,manifest.identifier)
+        if row is None:
+            if payload.expected_revision!=0:
+                raise HTTPException(409,"Extension changed or removed")
+            if await db.fetchval("SELECT count(*) FROM dz_personal_extensions WHERE owner_id=$1",owner)>=30:
+                raise HTTPException(409,"Installed extension limit reached")
+            await db.execute("""INSERT INTO dz_personal_extensions(owner_id,identifier,revision,manifest,sha256,enabled)
+                VALUES($1,$2,1,$3::jsonb,$4,false)""",owner,manifest.identifier,manifest.model_dump_json(),digest)
+        else:
+            old=_extension_receipt(row,include_html=True)
+            if old["revision"]!=payload.expected_revision:
+                raise HTTPException(409,"Extension changed; review latest version")
+            if old["manifest"]==manifest.model_dump(mode="json"):
+                return _extension_receipt(row)
+            if tuple(map(int,manifest.version.split(".")))<=tuple(map(int,old["manifest"]["version"].split("."))):
+                raise HTTPException(409,"Changed extension requires a newer version")
+            # A code or permission update always disables execution until the
+            # user explicitly enables that exact reviewed version again.
+            await db.execute("""UPDATE dz_personal_extensions SET revision=revision+1,manifest=$3::jsonb,
+                sha256=$4,enabled=false,updated_at=now() WHERE owner_id=$1 AND identifier=$2""",
+                owner,manifest.identifier,manifest.model_dump_json(),digest)
+        return await _extension_get(db,owner,manifest.identifier)
+
+async def _require_extension_capability(db,owner,identifier,revision,capability):
+    extension=await _extension_get(db,owner,identifier)
+    if not extension["enabled"] or extension["revision"]!=revision:
+        raise HTTPException(409,"Extension disabled or changed; reopen the reviewed version")
+    if capability not in extension["manifest"]["capabilities"]:
+        raise HTTPException(403,"Extension capability not declared")
+    return extension
+
+@router.get("/extensions")
+async def list_extensions(request:Request):
+    owner=await _owner(request,changing=False)
+    _extensions_ready(request)
+    async with _conversation_db() as db:
+        rows=await db.fetch("SELECT manifest,sha256,revision,enabled FROM dz_personal_extensions WHERE owner_id=$1 ORDER BY identifier LIMIT 30",owner)
+    return {"extensions":[_extension_receipt(r) for r in rows]}
+
+@router.post("/extensions")
+async def install_extension(payload:ExtensionInstall,request:Request):
+    owner=await _owner(request,changing=True)
+    _extensions_ready(request)
+    async with _conversation_db() as db:
+        return await _extension_install(db,owner,payload)
+
+@router.get("/extensions/{identifier}")
+async def open_extension(identifier:str,request:Request):
+    owner=await _owner(request,changing=False)
+    _extensions_ready(request)
+    async with _conversation_db() as db:
+        result=await _extension_get(db,owner,identifier,include_html=True)
+    if not result["enabled"]:
+        raise HTTPException(409,"Extension is disabled")
+    return result
+
+@router.patch("/extensions/{identifier}")
+async def toggle_extension(identifier:str,payload:ExtensionToggle,request:Request):
+    owner=await _owner(request,changing=True)
+    _extensions_ready(request)
+    async with _conversation_db() as db:
+        async with db.transaction():
+            await _extension_lock(db,owner,identifier)
+            old=await _extension_get(db,owner,identifier)
+            if old["revision"]!=payload.expected_revision:
+                raise HTTPException(409,"Extension changed")
+            if old["enabled"]!=payload.enabled:
+                await db.execute("""UPDATE dz_personal_extensions SET enabled=$3,revision=revision+1,updated_at=now()
+                    WHERE owner_id=$1 AND identifier=$2""",owner,identifier,payload.enabled)
+            return await _extension_get(db,owner,identifier)
+
+@router.delete("/extensions/{identifier}")
+async def delete_extension(identifier:str,expected_revision:int,request:Request):
+    owner=await _owner(request,changing=True)
+    _extensions_ready(request)
+    async with _conversation_db() as db:
+        async with db.transaction():
+            await _extension_lock(db,owner,identifier)
+            old=await _extension_get(db,owner,identifier)
+            if old["revision"]!=expected_revision:
+                raise HTTPException(409,"Extension changed")
+            await db.execute("DELETE FROM dz_personal_extensions WHERE owner_id=$1 AND identifier=$2",owner,identifier)
+    return {"removed":True,"identifier":identifier}
+
+@router.post("/extensions/{identifier}/read")
+async def extension_read(identifier:str,payload:ExtensionRead,request:Request):
+    owner=await _owner(request,changing=True)
+    _extensions_ready(request)
+    _shared_ready(request)
+    async with _conversation_db() as db:
+        async with db.transaction():
+            await _extension_lock(db,owner,identifier)
+            await _require_extension_capability(db,owner,identifier,payload.extension_revision,"shared_table_read")
+            return await _shared_app_read(db,owner,payload.app_id)
+
+@router.post("/extensions/{identifier}/apply")
+async def extension_apply(identifier:str,payload:ExtensionApply,request:Request):
+    # Trusted host confirmation invokes this route, never the sandbox.
+    owner=await _owner(request,changing=True)
+    _extensions_ready(request)
+    _shared_ready(request)
+    async with _conversation_db() as db:
+        async with db.transaction():
+            await _extension_lock(db,owner,identifier)
+            await _require_extension_capability(db,owner,identifier,payload.extension_revision,"shared_table_stage")
+            return await _shared_app_update(db,owner,payload.app_id,SharedApplicationPatch(expected_revision=payload.expected_revision,data=payload.data))
+
+
 class NamedWorkspaceCreate(BaseModel):
     model_config=ConfigDict(extra="forbid")
     id:UUID
@@ -1364,7 +1553,8 @@ async def native_status(request:Request):
     # request; attach isolated storage readiness only at the surface boundary.
     capabilities=await status()
     return {**capabilities,"named_workspaces_enabled":bool(capabilities["native_chat_enabled"] and getattr(request.app.state,"personal_named_workspaces_ready",False)),
-            "shared_applications_enabled":bool(capabilities["native_chat_enabled"] and getattr(request.app.state,"personal_shared_applications_ready",False))}
+            "shared_applications_enabled":bool(capabilities["native_chat_enabled"] and getattr(request.app.state,"personal_shared_applications_ready",False)),
+            "extensions_enabled":bool(capabilities["native_chat_enabled"] and getattr(request.app.state,"personal_extensions_ready",False))}
 
 
 @router.get("/computer/allocations")

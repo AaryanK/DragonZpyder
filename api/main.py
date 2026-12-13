@@ -221,6 +221,16 @@ async def lifespan(app: FastAPI):
                 app.state.personal_shared_applications_ready=True
             except Exception:
                 log.warning("Independent shared application storage unavailable; other personal capabilities unaffected")
+        app.state.personal_extensions_ready=False
+        if app.state.personal_shared_applications_ready:
+            try:
+                from agent_platform.first_party_chat import _conversation_db, prepare_personal_extensions
+                async with asyncio.timeout(10):
+                    async with _conversation_db() as db:
+                        await prepare_personal_extensions(db)
+                app.state.personal_extensions_ready=True
+            except Exception:
+                log.warning("Personal extension registry unavailable; other capabilities unaffected")
         app.state.personal_named_workspaces_ready=False
         if app.state.personal_conversation_layouts_ready and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED")=="1":
             try:

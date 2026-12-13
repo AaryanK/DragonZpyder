@@ -215,3 +215,73 @@ export function McpWorkspaceApps({session,scope,visible,results=[]}){
  {accounts.some(x=>x.connection_id===alias)&&<McpAppPicker key={alias} alias={alias} session={session} scope={scope}/>}</>}
  </section>;
 }
+
+
+// Executable third-party components reuse the exact MCP Apps sandbox relay.
+// Unlike a connected provider, this installed resource has no server identity
+// or tool access except the explicit local application binding below.
+export function InstalledExtensionFrame({extension,session,boundApp,onClose}){
+ const iframe=React.useRef(null),active=React.useRef(false),pending=React.useRef(null),controller=React.useRef(null);
+ const [status,setStatus]=React.useState("Starting isolated extension"),[height,setHeight]=React.useState(340),[review,setReview]=React.useState(null),[busy,setBusy]=React.useState(false);
+ const manifest=extension.manifest,route="/dz/v2/personal/extensions/"+encodeURIComponent(manifest.identifier);
+ const current=()=>active.current&&workspaceState.session===session&&!controller.current?.signal.aborted;
+ React.useEffect(()=>{
+  const node=iframe.current,c=new AbortController();controller.current=c;active.current=true;pending.current=null;
+  let initialized=false,loaded=false,calls=0,inflight=false;
+  const bridge=new AppBridge(null,{name:"DragonZpyder extensions",version:"1.0.0"},{serverTools:{}},{hostContext:{displayMode:"inline",availableDisplayModes:["inline"]}});
+  const fail=()=>{if(current())setStatus("Extension unavailable. Close and reopen to retry.");};
+  bridge.onsandboxready=()=>{if(current()&&!loaded){loaded=true;void bridge.sendSandboxResourceReady({html:manifest.html,sandbox:"allow-scripts"}).catch(fail);}};
+  bridge.oninitialized=()=>{if(current()){initialized=true;clearTimeout(timer);setStatus("Isolated extension ready");}};
+  bridge.onsizechange=({height:h})=>{if(current()&&Number.isFinite(h))setHeight(Math.max(220,Math.min(720,Math.round(h))));};
+  bridge.oncalltool=async params=>{
+   if(!current()||!initialized||!boundApp||++calls>40||inflight||!manifest.capabilities.includes(params.name))return errorResult();
+   const args=params.arguments??{};
+   if(!args||typeof args!=="object"||Array.isArray(args))return errorResult();
+   if(params.name==="shared_table_read"){
+    if(Object.keys(args).length)return errorResult();
+    inflight=true;
+    try{
+     const r=await requestJson(route+"/read",{method:"POST",body:{extension_revision:extension.revision,app_id:boundApp.id},signal:c.signal});
+     if(!current()||r.id!==boundApp.id||!Number.isSafeInteger(r.revision)||!r.data)return errorResult();
+     return {content:[{type:"text",text:JSON.stringify(r)}],structuredContent:r};
+    }catch{fail();return errorResult();}finally{inflight=false;}
+   }
+   if(params.name==="shared_table_stage"){
+    if(pending.current||!["owner","editor"].includes(boundApp.role)||!Number.isSafeInteger(args.expected_revision)||args.expected_revision<1||!args.data||typeof args.data!=="object"||Array.isArray(args.data)||Object.keys(args).some(k=>!["expected_revision","data"].includes(k)))return errorResult();
+    let raw;try{raw=JSON.stringify(args.data);if(bytes(raw)>131072)return errorResult();}catch{return errorResult();}
+    const staged={expected_revision:args.expected_revision,data:JSON.parse(raw)};
+    pending.current=staged;setReview(staged);
+    return {content:[{type:"text",text:"Draft staged only. No data was saved; the user may review and apply it in the trusted host."}]};
+   }
+   return errorResult();
+  };
+  const timer=setTimeout(fail,12000);
+  void bridge.connect(new PostMessageTransport(node.contentWindow,node.contentWindow)).then(()=>{if(current())node.srcdoc=sandboxDocument(location.origin);}).catch(fail);
+  const recheck=async()=>{
+   if(!current())return;
+   try{
+    const r=await requestJson(route,{signal:c.signal});
+    if(!current())return;
+    if(r.revision!==extension.revision||r.sha256!==extension.sha256||!r.enabled)onClose();
+   }catch(e){if(current()&&(e.status===404||e.status===409||e.status===403||e.status===401))onClose();}
+  };
+  const refresh=window.setInterval(recheck,10000);
+  return()=>{active.current=false;pending.current=null;c.abort();clearTimeout(timer);window.clearInterval(refresh);void bridge.close().catch(()=>{});};
+ },[extension,session,boundApp]);
+ async function apply(){
+  const staged=pending.current;
+  if(!current()||!staged||busy)return;
+  setBusy(true);
+  try{
+   const r=await requestJson(route+"/apply",{method:"POST",body:{extension_revision:extension.revision,app_id:boundApp.id,...staged},signal:controller.current.signal});
+   if(!current())return;
+   if(r.id!==boundApp.id||!Number.isSafeInteger(r.revision)||JSON.stringify(r.data)!==JSON.stringify(staged.data))throw Error("Save not confirmed");
+   pending.current=null;setReview(null);setStatus("Reviewed application data saved.");
+  }catch(e){if(current())setStatus(e.message||"Save not confirmed. Do not replay automatically.");}
+  finally{if(current())setBusy(false);}
+ }
+ return <section aria-label={"Installed extension "+manifest.title} className="dz-app-frame"><div className="dz-app-frame-head"><strong>{manifest.title} · {manifest.version}</strong><span role="status">{status}</span><button type="button" onClick={onClose}>Close extension</button></div>
+ <p>{boundApp?"Explicitly bound application: "+boundApp.title:"No application data bound. Local interface only."}</p>
+ {review&&<section aria-label="Review extension data change"><h4>Review proposed replacement for {boundApp.title}</h4><p>Expected revision {review.expected_revision}. This replaces the table data only if the revision and your permission still match.</p><details open><summary>Exact proposed data</summary><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:260,overflow:"auto"}}>{JSON.stringify(review.data,null,2)}</pre></details><button type="button" disabled={busy} onClick={()=>void apply()}>Apply reviewed data</button><button type="button" disabled={busy} onClick={()=>{pending.current=null;setReview(null);}}>Reject proposed data</button></section>}
+ <iframe ref={iframe} credentialless="" allow="camera 'none'; microphone 'none'; geolocation 'none'; payment 'none'; clipboard-read 'none'; clipboard-write 'none'; display-capture 'none'" sandbox="allow-scripts" title={"Extension sandbox: "+manifest.title} referrerPolicy="no-referrer" style={{height,width:"100%",border:0}}/></section>;
+}
