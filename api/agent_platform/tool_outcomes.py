@@ -18,7 +18,7 @@ NATIVE_CONTROL = frozenset({"schedule_workflow", "inspect_workflow", "stop_workf
                             "prepare_event_workflow", "confirm_event_workflow",
                             "inspect_image", "transcribe_audio", "generate_image", "generate_speech",
                             "select_capabilities", "discover_workflow_tools", "describe_workflow_engine",
-                            "prepare_mcp_action", "request_app_connection", "inspect_app_access",
+                            "prepare_mcp_action", "create_workspace_document", "request_app_connection", "inspect_app_access",
                             "inspect_attachment", "create_text_artifact", "create_document_artifact",
                             "create_spreadsheet_artifact"})
 
@@ -135,7 +135,7 @@ def mcp_connection_request(messages: list) -> dict | None:
     requests=[]
     for message in messages:
         if (getattr(message,"type",None)!="tool" or
-                getattr(message,"name",None) not in {"request_app_connection","prepare_mcp_action"}):
+                getattr(message,"name",None) not in {"request_app_connection","prepare_mcp_action","create_workspace_document"}):
             continue
         try:
             payload=getattr(message,"content",None)
@@ -166,7 +166,7 @@ def mcp_approval_request(messages: list) -> dict | None:
     ids=set()
     for message in messages:
         name=getattr(message,"name","") or ""
-        if getattr(message,"type",None)!="tool" or not (name in ("prepare_mcp_action","invoke_tool") or name.startswith("mcp_read_")):
+        if getattr(message,"type",None)!="tool" or not (name in ("prepare_mcp_action","invoke_tool","create_workspace_document") or name.startswith("mcp_read_")):
             continue
         try:
             raw=message.content
