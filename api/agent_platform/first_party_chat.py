@@ -505,7 +505,7 @@ async def write_conversation_layout(conversation_id:UUID,payload:ConversationLay
 class WorkspaceValuesPatch(BaseModel):
     model_config=ConfigDict(extra="forbid")
     expected_revision:int=Field(ge=0,le=9007199254740990,strict=True)
-    values:list[str]=Field(min_length=2,max_length=24)
+    values:list[str]=Field(min_length=1,max_length=24)
     value_kind:Literal["numeric","text","toggle","tasks"]="numeric"
 
     @model_validator(mode="after")
@@ -584,7 +584,7 @@ WORKSPACE_VALUE_CONTRACTS={
 
 def _workspace_scalar_values(values,kind):
     """Convert JSON scalars only, preserving the declared dataset type."""
-    if not isinstance(values,list) or not 2<=len(values)<=24:
+    if not isinstance(values,list) or not 1<=len(values)<=24:
         raise ValueError("Invalid dataset values")
     result=[]
     for value in values:
