@@ -21,7 +21,7 @@ from uuid import UUID, uuid4
 import asyncpg
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from typing import Literal
 
 from identity.http_bridge import _identity_db, _issuer, _enabled as _identity_enabled
@@ -190,7 +190,16 @@ async def prepare_projects(db):
                 owner_id text NOT NULL, conversation_id uuid NOT NULL, project_id uuid NOT NULL,
                 PRIMARY KEY(owner_id,conversation_id),
                 FOREIGN KEY(owner_id,project_id) REFERENCES dz_personal_projects(owner_id,id) ON DELETE CASCADE);""")
-    for table in ("dz_personal_projects","dz_personal_project_chats"):
+    if not await db.fetchval("SELECT to_regclass('dz_personal_project_layouts') IS NOT NULL"):
+        async with db.transaction():
+            await db.execute("SELECT pg_advisory_xact_lock(hashtextextended('dz-personal-project-schema',0))")
+            await db.execute("""CREATE TABLE IF NOT EXISTS dz_personal_project_layouts (
+                owner_id text NOT NULL, project_id uuid NOT NULL,
+                revision bigint NOT NULL CHECK (revision > 0),
+                layout jsonb, previous_layout jsonb,
+                PRIMARY KEY(owner_id,project_id),
+                FOREIGN KEY(owner_id,project_id) REFERENCES dz_personal_projects(owner_id,id) ON DELETE CASCADE);""")
+    for table in ("dz_personal_projects","dz_personal_project_chats","dz_personal_project_layouts"):
         for privilege in ("SELECT","INSERT","UPDATE","DELETE"):
             if not await db.fetchval("SELECT has_table_privilege(current_user,$1,$2)",table,privilege):
                 raise RuntimeError("Project storage permissions missing")
@@ -293,6 +302,75 @@ async def unassign_project(project_id:UUID,conversation_id:UUID,request:Request)
             await _require_project(db,owner,project_id)
             await db.execute("DELETE FROM dz_personal_project_chats WHERE owner_id=$1 AND project_id=$2 AND conversation_id=$3",owner,project_id,conversation_id)
     return {"removed":True,"conversation_id":str(conversation_id)}
+
+
+# Project layout is presentation state only. It never grants execution authority.
+class DeskPanel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: Literal["chat", "work", "sources"]
+    size: int = Field(ge=1, le=4, strict=True)
+
+class DeskLayout(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    panels: list[DeskPanel] = Field(min_length=3, max_length=3)
+
+    @model_validator(mode="after")
+    def unique_panels(self):
+        if {p.id for p in self.panels} != {"chat", "work", "sources"}:
+            raise ValueError("Each trusted panel must occur exactly once")
+        return self
+
+class DeskLayoutPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(ge=0, le=9007199254740990, strict=True)
+    layout: DeskLayout | None
+
+def _desk_snapshot(row):
+    if row is None:
+        return {"revision": 0, "layout": None, "previous_layout": None}
+    def decode(value):
+        if value is None:
+            return None
+        return DeskLayout.model_validate(json.loads(value) if isinstance(value, str) else value).model_dump()
+    return {"revision": int(row["revision"]), "layout": decode(row["layout"]),
+            "previous_layout": decode(row["previous_layout"])}
+
+async def _read_desk(db, owner, project_id):
+    await _require_project(db, owner, project_id)
+    return _desk_snapshot(await db.fetchrow(
+        "SELECT revision,layout,previous_layout FROM dz_personal_project_layouts WHERE owner_id=$1 AND project_id=$2",
+        owner, project_id))
+
+async def _write_desk(db, owner, project_id, payload):
+    async with db.transaction():
+        await _project_lock(db, owner)
+        prior = await _read_desk(db, owner, project_id)
+        if prior["revision"] != payload.expected_revision:
+            raise HTTPException(409, "Project layout changed; refresh before saving")
+        layout = payload.layout.model_dump() if payload.layout is not None else None
+        if layout == prior["layout"]:
+            return prior
+        revision = prior["revision"] + 1
+        await db.execute("""INSERT INTO dz_personal_project_layouts(owner_id,project_id,revision,layout,previous_layout)
+            VALUES($1,$2,$3,$4::jsonb,$5::jsonb) ON CONFLICT(owner_id,project_id) DO UPDATE
+            SET revision=excluded.revision,layout=excluded.layout,previous_layout=excluded.previous_layout""",
+            owner, project_id, revision, json.dumps(layout) if layout is not None else None,
+            json.dumps(prior["layout"]) if prior["layout"] is not None else None)
+        return {"revision": revision, "layout": layout, "previous_layout": prior["layout"]}
+
+@router.get("/projects/{project_id}/layout")
+async def read_project_layout(project_id: UUID, request: Request):
+    owner = await _owner(request, changing=False)
+    _projects_ready(request)
+    async with _conversation_db() as db:
+        return await _read_desk(db, owner, project_id)
+
+@router.patch("/projects/{project_id}/layout")
+async def write_project_layout(project_id: UUID, payload: DeskLayoutPatch, request: Request):
+    owner = await _owner(request, changing=True)
+    _projects_ready(request)
+    async with _conversation_db() as db:
+        return await _write_desk(db, owner, project_id, payload)
 
 
 @router.get("/status")
