@@ -1554,6 +1554,7 @@ async def execute_phase(goal_id,app_state):
                             # A deterministic phase owns its workspace, not the
                             # user's shared disk. Namespace supports both modes.
                             transport.personal_files=False
+                            transport.isolated_workspace=True
                         @asynccontextmanager
                         async def claim_db():
                             yield db

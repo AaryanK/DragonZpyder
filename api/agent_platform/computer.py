@@ -223,6 +223,7 @@ class ScopedComputerTransport(ComputerTransport):
         super().__init__(base_url=base_url, token=token, signing_key=signing_key)
         self.backend = backend
         self.personal_files = (backend.startswith("namespace:") and os.getenv("DRAGONZPYDER_COMPUTER_PERSISTENT_FILES_ENABLED") == "1")
+        self.isolated_workspace = False
 
     @classmethod
     def from_environment(cls):
@@ -270,7 +271,7 @@ class ScopedComputerTransport(ComputerTransport):
             raise ValueError("Invalid scoped computer allocation")
         result = await self._call("POST", "/v2/computer/sessions",
             {"scope": scope.wire(), "profile": profile, "networkPolicy": "off",
-             "ttlSeconds": ttl_seconds, **({"personalFiles": True} if self.personal_files else {})}, timeout=120)
+             "ttlSeconds": ttl_seconds, **({"personalFiles": False} if self.isolated_workspace and self.backend.startswith("namespace:") else {"personalFiles": True} if self.personal_files else {})}, timeout=120)
         if (self.backend != "railway_vm" and (result.get("id") != namespace_allocation_id(scope, self.backend)
                 or result.get("provider") != "railway-service" or result.get("isolation") != "railway_linux_namespace_v1")):
             raise RuntimeError("Namespace provider receipt mismatch")

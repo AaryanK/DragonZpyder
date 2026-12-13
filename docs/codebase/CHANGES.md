@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-12-13 — Explicit isolated computer storage mode
+
+- `apps/sandbox_runner/scope.mjs`: Preserve explicit false storage mode separately from an omitted mode in signed allocation requests.
+- `apps/sandbox_runner/namespace_backend.mjs`: Reject ambiguous mode on persistent-disk hosts while allowing explicitly isolated workflow allocations.
+- `apps/sandbox_runner/scope.test.mjs`: Test omitted, explicit isolated, explicit persistent and malformed storage modes.
+- `api/agent_platform/computer.py`: Send explicit isolated mode for trusted workflow allocations on namespace hosts.
+- `api/agent_platform/native_workflows.py`: Mark reconstructed deterministic workflow computers as explicitly isolated.
+
 ## 2026-12-13 — Reconcile recovery with concurrent app continuation
 
 - `api/agent_platform/first_party_chat.py`: Separate incomplete-run continuation from exact app authorization continuation; preserve stable checkpoint IDs and both history projections.
