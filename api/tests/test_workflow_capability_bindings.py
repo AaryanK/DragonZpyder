@@ -378,3 +378,25 @@ def test_workspace_archive_rejects_traversal_and_symlinks():
             z.writestr(entry,b"unsafe")
         with pytest.raises(ValueError):
             validate_archive(buf.getvalue())
+
+
+def test_shared_application_workflow_requires_same_target_revision():
+    from uuid import uuid4
+    from agent_platform.workflow_chains import validate_chain
+    from agent_platform.native_workflows import WorkflowPlan, validate_plan, trigger_scope
+    aid=str(uuid4())
+    data={"columns":[{"label":"Value","kind":"text"}],"rows":[["a"]]}
+    chain=ToolChain.model_validate({"steps":[
+        {"id":"read","tool":"shared_application_get","arguments":{"app_id":aid}},
+        {"id":"write","tool":"shared_application_update","arguments":{"app_id":aid,"data":data},
+         "bindings":{"expected_revision":{"source":"read","path":["result","revision"]}}}],
+        "result":{"source":"write","path":["result"]}})
+    validate_chain(chain,dependencies=[],allow_computer=False)
+    plan=WorkflowPlan.model_validate({"objective":"Update shared table","request_id":str(uuid4()),
+        "conversation_id":str(uuid4()),"phases":[{"id":"update","objective":"Update exact table",
+        "tool_chain":chain.model_dump(mode="json"),"required_tool_steps":["write"]}]})
+    assert trigger_scope(plan)
+    validate_plan(plan)
+    chain.steps[1].arguments["app_id"]=str(uuid4())
+    with pytest.raises(ChainRejected,match="chain_shared_application_invalid"):
+        validate_chain(chain,dependencies=[],allow_computer=False)

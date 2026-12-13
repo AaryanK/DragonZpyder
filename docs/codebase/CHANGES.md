@@ -4416,3 +4416,9 @@ Production acceptance after PR #387 showed repeated schema failures, including p
 - `web/frontend/src/SpatialArtifactPreview.jsx`: distinguish camera and mesh status with accessible names.
 - `web/frontend/tests/native-routing.spec.js`: target the mesh status live region explicitly.
 - `api/tests/test_product_appearance.py`: verify strict locale and adaptive preview validation.
+
+- `api/agent_platform/first_party_chat.py`: classify shared application read and CAS write as durable capabilities; verify committed readback and recheck membership.
+- `api/agent_platform/workflow_providers.py`: bind shared applications into the existing provider-neutral durable registry.
+- `api/agent_platform/workflow_chains.py`: validate literal app identity and same-target revision bindings, constrain dynamic data to earlier structured results.
+- `api/agent_platform/native_workflows.py`: check capability readiness, require current revision for recurring mutations, revalidate owner authority on scheduled execution.
+- `api/tests/test_workflow_capability_bindings.py`: exercise accepted shared application chains and reject cross-application revision references.

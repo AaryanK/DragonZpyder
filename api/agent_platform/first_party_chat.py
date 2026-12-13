@@ -842,8 +842,8 @@ async def delete_shared_application(app_id:UUID,expected_revision:int,request:Re
             await db.execute("DELETE FROM dz_shared_applications WHERE id=$1",app_id)
     return {"removed":True,"id":str(app_id)}
 
-def shared_application_tools(*,owner,db_factory,authorize):
-    from langchain_core.tools import tool
+def shared_application_tools(*,owner,db_factory,authorize,durable=False):
+    from langchain_core.tools import tool, ToolException
     @tool
     async def shared_applications_list()->dict:
         """List independent shared data applications that the current principal may access."""
@@ -861,8 +861,14 @@ def shared_application_tools(*,owner,db_factory,authorize):
         """Update the independent shared table only when requested by the user and their role permits editing. Use the exact current revision; never retry a conflict without review."""
         await authorize()
         async with db_factory() as db:
-            return await _shared_app_update(db,owner,app_id,SharedApplicationPatch(expected_revision=expected_revision,data=data))
-    return [shared_applications_list,shared_application_get,shared_application_update]
+            receipt=await _shared_app_update(db,owner,app_id,SharedApplicationPatch(expected_revision=expected_revision,data=data))
+            checked=await _shared_app_read(db,owner,app_id)
+            if checked!=receipt or checked['data']!=data.model_dump(mode='json'):
+                raise ToolException('Application write outcome unconfirmed; do not replay')
+        from .effect_reconciliation import record_observation
+        return await record_observation(checked,source='shared_application_readback',verified=True)
+    bound=[with_workflow_contract(t,SHARED_APPLICATION_CONTRACTS[t.name]) for t in (shared_application_get,shared_application_update)]
+    return bound if durable else [shared_applications_list,*bound]
 
 
 class ExtensionManifest(BaseModel):
@@ -1303,6 +1309,11 @@ async def _write_workspace_values(db,owner,cid,rid,path,digest,payload,*,require
 # Durable workspace operations target existing saved datasets in one bound
 # conversation. Neither the model nor an external provider selects the owner.
 from .capability_hub import WorkflowContract, with_workflow_contract
+
+SHARED_APPLICATION_CONTRACTS={
+    'shared_application_get':WorkflowContract('Authorized shared application identity, table and revision','read'),
+    'shared_application_update':WorkflowContract('Committed shared table and revision','write',('expected_revision','data')),
+}
 
 WORKSPACE_VALUE_CONTRACTS={
     "workspace_values_get":WorkflowContract("Saved dataset identity, revision and scalar values","read"),

@@ -181,8 +181,8 @@ def legacy_workflow_contracts():
 def validate_chain(chain: ToolChain, *, dependencies, allow_computer, available=None, contracts=None):
     if contracts is None:
         from .product_appearance import APPEARANCE_WORKFLOW_CONTRACTS
-        from .first_party_chat import WORKSPACE_VALUE_CONTRACTS,WORKSPACE_LAYOUT_CONTRACTS
-        contracts = {**legacy_workflow_contracts(), **APPEARANCE_WORKFLOW_CONTRACTS, **WORKSPACE_VALUE_CONTRACTS, **WORKSPACE_LAYOUT_CONTRACTS}
+        from .first_party_chat import WORKSPACE_VALUE_CONTRACTS,WORKSPACE_LAYOUT_CONTRACTS,SHARED_APPLICATION_CONTRACTS
+        contracts = {**legacy_workflow_contracts(), **APPEARANCE_WORKFLOW_CONTRACTS, **WORKSPACE_VALUE_CONTRACTS, **WORKSPACE_LAYOUT_CONTRACTS, **SHARED_APPLICATION_CONTRACTS}
     seen={"origin",*("phase:"+name for name in dependencies)}
     previous_steps={}
     for step in chain.steps:
@@ -260,6 +260,34 @@ def validate_chain(chain: ToolChain, *, dependencies, allow_computer, available=
                         raise ValueError("Only an existing saved dataset can be updated")
             except (ValueError,TypeError,KeyError,AttributeError):
                 raise ChainRejected("chain_workspace_values_invalid") from None
+        if step.tool in {"shared_application_get","shared_application_update"}:
+            from uuid import UUID
+            from .first_party_chat import SharedApplicationPatch
+            try:
+                aid=step.arguments["app_id"]
+                if str(UUID(aid))!=aid:
+                    raise ValueError("Literal application identity required")
+                if step.tool=="shared_application_get":
+                    if set(step.arguments)!={"app_id"} or step.bindings:
+                        raise ValueError("Read identity must be literal")
+                else:
+                    if set(step.arguments)-{"app_id","expected_revision","data"}:
+                        raise ValueError("Invalid application arguments")
+                    payload={k:v for k,v in step.arguments.items() if k!="app_id"}
+                    revision_ref=step.bindings.get("expected_revision")
+                    if revision_ref is not None:
+                        prior=next((p for p in chain.steps if p.id==revision_ref.source and p.id in previous_steps),None)
+                        if prior is None or prior.tool not in {"shared_application_get","shared_application_update"} or prior.arguments.get("app_id")!=aid or revision_ref.path!=["result","revision"]:
+                            raise ValueError("Revision must come from same application")
+                        payload["expected_revision"]=1
+                    if "data" in step.bindings:
+                        value_ref=step.bindings["data"]
+                        if value_ref.source not in previous_steps or value_ref.path[0:1]!=["result"]:
+                            raise ValueError("Data must come from a previous structured result")
+                        payload["data"]={"columns":[{"label":"Value","kind":"text"}],"rows":[["placeholder"]]}
+                    SharedApplicationPatch.model_validate(payload)
+            except (ValueError,TypeError,KeyError,AttributeError):
+                raise ChainRejected("chain_shared_application_invalid") from None
         if step.on_error=="continue" and not contract.can_continue_on_error:
             raise ChainRejected("chain_unsafe_failure_continuation")
         for ref in [*step.bindings.values(),*([step.when] if step.when else [])]:
