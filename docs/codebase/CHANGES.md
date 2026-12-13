@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-12-13 — FE15 release reconciliation and strict visual gate
+
+- `api/agent_platform/first_party_chat.py`: Include dispatched namespace operation records with no persisted runtime ID in bounded owner-scoped signed status checks. Derive the exact namespace ID from recorded trusted scope; missing or mismatched runner evidence remains unknown.
+- `api/tests/test_fastapi_gateway.py`: Verify derived direct-process status lookup and non-disclosure of runtime identifiers.
+- `.github/workflows/web.yml`: Pin the inspected successful FE15 reference run 49096087046 (artifact 16668861368), remove all initial intentional-change exemptions and enforce dimensions and one-percent pixel threshold across the sixteen captures. The reference expires 2027-03-13; refresh only through explicit reviewed pin. Captures cover initial viewport of internally scrolling product surfaces, not every interaction.
+- Visual review: inspected the sixteen actual PNGs from the prior successful run. Mobile scroll and compact navigation are existing design constraints, not evidence of full visual perfection. Persistent interactive PTY, independent always-on desktop and per-process resource accounting remain distinct backend work.
+
+
 - FE15: Reconcile the latest develop universal artifact transport and media recovery release with the graph builder, command console, runtime status tests and visual qualification. Both source changes and test additions retained; combined CI pending.
 
 ## 2026-12-13 — Explicit isolated computer storage mode
