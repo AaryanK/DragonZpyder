@@ -41,6 +41,10 @@ const mediaTypes={png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg",webp:"image
 const structuredTypes=new Set(["pdf","docx","xlsx","pptx"]);
 const binaryTypes=new Set([...structuredTypes,"zip"]);
 const textTypes=new Set(["txt","md","csv","json","py","js","ts","log","yaml","yml","xml","html","css"]);
+export function supportsArtifactEditing(file){
+  const ext=extension(file);
+  return safeFileId(file.id)&&(textTypes.has(ext)||structuredTypes.has(ext)&&file.editable_source===true);
+}
 export function supportsArtifactPreview(file){
   const ext=extension(file);
   return safeFileId(file.id)&&(Object.hasOwn(mediaTypes,ext)||textTypes.has(ext)||binaryTypes.has(ext));
@@ -310,6 +314,26 @@ export function ArtifactPreviewWorkspace({file,onClose}){
 }
 
 // The library uses the same encrypted, owner-scoped artifact store as chat.
+export function ArtifactEditorWorkspace({file,onClose}){
+ const {session,conversationId,firstParty,archiveSelected}=useWorkspaceState();
+ const [scope]=useState(()=>({session,cid:conversationId}));
+ const ref=useRef(null),close=useRef(null);
+ const ids=React.useMemo(()=>[file.id],[file.id]);
+ const active=firstParty&&session===scope.session&&conversationId===scope.cid&&!archiveSelected&&safeFileId(file.id)&&safeFileId(scope.cid);
+ useEffect(()=>{
+   const dialog=ref.current,previous=document.activeElement;
+   if(dialog&&!dialog.open){dialog.showModal();close.current?.focus();}
+   return()=>{if(dialog?.open)dialog.close();if(previous?.isConnected)previous.focus();};
+ },[]);
+ const [dirty,setDirty]=useState(false);
+ const requestClose=()=>{if(!dirty||window.confirm("Close and discard unsaved editor changes?"))onClose();};
+ if(!active)return null;
+ return <dialog ref={ref} className="dz-artifact-workspace" aria-label={"Edit workspace: "+file.filename} onCancel={e=>{e.preventDefault();requestClose();}}>
+   <header className="dz-artifact-workspace-header"><strong>{file.filename}</strong><button ref={close} type="button" onClick={requestClose}>Close editor workspace</button></header>
+   <div className="dz-artifact-workspace-body"><NativeFileLibrary workspaceScope={scope.cid} workspaceFileIds={ids} initialFileId={file.id} onDirty={setDirty}/></div>
+ </dialog>;
+}
+
 function RevisionHistory({file,files,onPreview,disabled}){
   const parent=files.find(f=>f.id===file.parent_artifact_id);
   const children=files.filter(f=>f.parent_artifact_id===file.id&&f.id!==file.id);
@@ -327,7 +351,7 @@ export function NativeFileLibrary(props){
   if(!librarySessionKeys.has(session))librarySessionKeys.set(session,++librarySessionSequence);
   return <LibrarySession key={librarySessionKeys.get(session)} {...props} session={session}/>;
 }
-function LibrarySession({onClose,dashboard=false,session,workspaceScope=null,workspaceFileIds=null}){
+function LibrarySession({onClose,dashboard=false,session,workspaceScope=null,workspaceFileIds=null,initialFileId=null,onDirty}){
   const workspace=useWorkspaceState();
   const current=()=>workspaceState.firstParty&&workspaceState.session===session&&(!workspaceScope||workspaceState.conversationId===workspaceScope&&!workspaceState.archiveSelected);
   const saveLock=useRef(false);
@@ -341,6 +365,7 @@ function LibrarySession({onClose,dashboard=false,session,workspaceScope=null,wor
   useEffect(()=>{if(previewId)previewPanel.current?.scrollIntoView({block:"nearest"});},[previewId]);
   const [specializedPending,setSpecializedPending]=useState(false);
   const [editing,setEditing]=useState(false),[draft,setDraft]=useState(""),[documentDraft,setDocumentDraft]=useState(null),[saving,setSaving]=useState(false),[saveNotice,setSaveNotice]=useState(""),[uncertain,setUncertain]=useState(null);
+  useEffect(()=>{onDirty?.(editing||saving||Boolean(uncertain));},[editing,saving,uncertain,onDirty]);
   const revokePreview=()=>{if(previewUrl.current){URL.revokeObjectURL(previewUrl.current);previewUrl.current=null;}};
   const closePreview=()=>{previewRequest.current?.abort();revokePreview();setPreview(null);setPreviewError("");setEditing(false);setSpecializedPending(false);setDraft("");setSaveNotice("");};
   useEffect(()=>()=>{previewRequest.current?.abort();revokePreview();},[]);
@@ -355,6 +380,8 @@ function LibrarySession({onClose,dashboard=false,session,workspaceScope=null,wor
       else{setPreview(data);if(data.document)setDocumentDraft(data.document.specification);}
     }catch(e){if(!c.signal.aborted){setPreview({file});setPreviewError(e.message||"Preview unavailable.");}}
   };
+  const openedInitial=useRef(null);
+  useEffect(()=>{if(!initialFileId||openedInitial.current===initialFileId||!current())return;const file=files.find(f=>f.id===initialFileId);if(file){openedInitial.current=initialFileId;void previewFile(file);}},[files,initialFileId]);
   const saveCopy=async()=>{
     if(!current()||saveLock.current||uncertain||specializedPending||!preview||preview.truncated||(!preview.document&&typeof preview.text!=="string"))return;
     const bytes=new TextEncoder().encode(draft);
