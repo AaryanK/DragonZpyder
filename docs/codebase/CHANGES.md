@@ -1,5 +1,15 @@
 # Codebase change records
 
+## 2026-12-13 — Independent answer and effect reconciliation
+
+- `api/agent_platform/harness.py`: Request a bounded independent answer draft after a failed operation, without replay or unsupported success claims.
+- `api/agent_platform/runtime.py`: Retain structured independent prose and inert native presentation across multiple authoritative blockers, without exposing raw execution receipts.
+- `api/agent_platform/execution_contract.py`: Separate presentation availability, observed tool execution and machine-checkable objective obligations in the receipt contract; preserve semantic verification limits.
+- `api/agent_platform/first_party_chat.py`: Use the shared recovery path for computer, artifact and research failures; retain validated reconciliation enums on history restore.
+- `web/frontend/src/GenerativeUI.jsx`: Permit additional validated inert explanation, comparison and progress widgets during failure recovery.
+- `web/frontend/src/PersonalTemplate.jsx`: Display retained independent answers separately from unresolved operation and objective status.
+- `api/tests/test_native_harness_extensions.py`: Verify repeatable prose recovery, separate execution and objective statuses, external approval precedence and closed receipt enums.
+
 ## 2026-12-13 — Native recovery path-specific qualification
 
 - `api/agent_platform/first_party_chat.py`: Retain independent native response content when the computer execution outcome is unconfirmed.
