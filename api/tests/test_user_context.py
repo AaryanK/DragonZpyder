@@ -67,3 +67,35 @@ def test_tool_schema_has_no_principal_or_credentials():
     assert {t.name for t in tools}=={"user_context_get","user_chats_search"}
     for t in tools:
         assert not ({"owner","user_id","token","session"} & set(t.args))
+
+
+def test_current_conversation_rename_is_owner_bound_and_rechecks_authority():
+    from uuid import uuid4
+    from fastapi import HTTPException
+    from agent_platform.user_context import rename_conversation
+    async def run():
+        cid=uuid4()
+        auth=AsyncMock()
+        db=AsyncMock()
+        db.fetchrow.return_value={"id":cid,"title":"Paycheck Totals"}
+        @asynccontextmanager
+        async def factory():
+            yield db
+        ctx=UserContext(owner="owner-a",authorize=auth,identity_db=None,conversation_db=factory,conversation_id=str(cid))
+        rename=next(t for t in user_context_tools(ctx) if t.name=="user_chat_rename")
+        assert set(rename.args)=={"title"}
+        assert await rename.ainvoke({"title":" Paycheck Totals "})=={"id":str(cid),"title":"Paycheck Totals"}
+        sql,*args=db.fetchrow.await_args.args
+        assert "WHERE id=$1 AND owner_id=$2" in sql and args==[cid,"owner-a","Paycheck Totals"]
+        with pytest.raises(HTTPException):
+            await rename.ainvoke({"title":"bad\nname"})
+        assert db.fetchrow.await_count==1
+        db.fetchrow.return_value=None
+        with pytest.raises(HTTPException) as exc:
+            await rename_conversation(db,owner="other",conversation_id=cid,title="No access")
+        assert exc.value.status_code==404
+        auth.side_effect=PermissionError("revoked")
+        with pytest.raises(PermissionError):
+            await rename.ainvoke({"title":"Not authorized"})
+        assert db.fetchrow.await_count==2
+    asyncio.run(run())

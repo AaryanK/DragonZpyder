@@ -130,7 +130,7 @@ html[data-workspace-theme] #app-shell.dz-luminous-v4{--v4-rail:78px;--v4-side:26
 #app-shell.dz-luminous-v4 .chat-main{flex:1;min-height:0;overflow:auto;max-width:none}
 #app-shell.dz-luminous-v4 .messages{max-width:800px;margin-inline:auto;padding-inline:clamp(12px,3vw,28px)}
 #app-shell.dz-luminous-v4 .message-content{color:var(--v4-ink);line-height:1.65}
-#app-shell.dz-luminous-v4 .message.user .message-content{background:var(--v4-fill);border:1px solid var(--v4-line);border-radius:18px 18px 5px 18px}
+#app-shell.dz-luminous-v4 .message.user .message-content{background:transparent;border:0;border-radius:0}
 #app-shell.dz-luminous-v4 .composer-wrap{position:relative;inset:auto;flex:none;width:100%;max-width:none;box-sizing:border-box;padding:6px 12px 12px}
 #app-shell.dz-luminous-v4 .composer-wrap .composer{background:var(--v4-panel);border:1px solid var(--v4-accent);border-radius:21px;box-shadow:0 6px 22px var(--v4-fill);margin:auto;max-width:800px}
 #app-shell.dz-luminous-v4 .v4-context{grid-column:4;grid-row:2;overflow:auto;padding:16px}
@@ -533,3 +533,86 @@ body:has(.v4-settings-shell){background:radial-gradient(ellipse at 16% 0%,color-
 #app-shell.dz-luminous-v4 :is(button,a,input,select,textarea,summary,[tabindex]):focus-visible{outline:2px solid var(--v4-accent);outline-offset:3px}
 #app-shell.dz-luminous-v4 .v4-secondary-page:focus{outline:none}
 @media(prefers-reduced-motion:reduce){#app-shell.dz-luminous-v4 *,#app-shell.dz-luminous-v4 *::before,#app-shell.dz-luminous-v4 *::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
+
+/* Activity indicators reflect only recorded execution state, never fabricated progress. */
+#app-shell.dz-luminous-v4 :is(.dz-execution-row,.dz-execution-tools li)[data-status="in_progress"] small::before,#app-shell.dz-luminous-v4 .dz-execution-tools li[data-status="dispatched"] small::before{content:"";display:inline-block;width:.45rem;height:.45rem;margin-inline-end:.4rem;border-radius:50%;background:currentColor;animation:dz-recorded-activity 1.4s ease-in-out infinite}
+@keyframes dz-recorded-activity{50%{opacity:.35}}
+@media(prefers-reduced-motion:reduce){#app-shell.dz-luminous-v4 :is(.dz-execution-row,.dz-execution-tools li) small::before{animation:none!important}}
+
+#app-shell.dz-luminous-v4 .dz-conversation-ready-dot{animation:none;background:currentColor;opacity:.65}
+
+/* Named local fonts fall back to the corresponding family when not installed. */
+html[data-v4-font="times_new_roman"] #app-shell.dz-luminous-v4{--dz-named-font:"Times New Roman",Times,serif}
+html[data-v4-font="arial"] #app-shell.dz-luminous-v4{--dz-named-font:Arial,Helvetica,sans-serif}
+html[data-v4-font="georgia"] #app-shell.dz-luminous-v4{--dz-named-font:Georgia,serif}
+html[data-v4-font="verdana"] #app-shell.dz-luminous-v4{--dz-named-font:Verdana,sans-serif}
+html[data-v4-font="courier_new"] #app-shell.dz-luminous-v4{--dz-named-font:"Courier New",Courier,monospace}
+html:is([data-v4-font="times_new_roman"],[data-v4-font="arial"],[data-v4-font="georgia"],[data-v4-font="verdana"],[data-v4-font="courier_new"]) #app-shell.dz-luminous-v4 :is(.message-content,.workspace-breadcrumb strong,.v4-chats-title){font-family:var(--dz-named-font)}
+.dz-chat-title-editor{display:flex;align-items:center;gap:6px;min-width:0}
+.dz-chat-title-editor input{min-width:0;max-width:100%;font:inherit;background:var(--v4-panel);color:inherit;border:1px solid var(--v4-line);border-radius:6px;padding:4px}
+.dz-chat-title-editor button{font:inherit;color:inherit;cursor:pointer;background:transparent;border:1px solid var(--v4-line);border-radius:6px;padding:4px}
+.dz-chat-title-editor [role="alert"]{font-size:12px;max-width:180px;overflow-wrap:anywhere}
+
+/* Shared full-size read-only artifact workspace. Native modal is top-layer. */
+.dz-artifact-workspace{box-sizing:border-box;width:min(94vw,1400px);max-width:none;height:min(90dvh,1000px);max-height:none;padding:0;border:1px solid var(--dz-shell-line);border-radius:16px;color:var(--dz-shell-text);background:var(--dz-shell-surface);box-shadow:0 24px 80px #0005}
+.dz-artifact-workspace[open]{display:flex;flex-direction:column}
+.dz-artifact-workspace::backdrop{background:#0009}
+.dz-artifact-workspace-header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 16px;border-bottom:1px solid var(--dz-shell-line)}
+.dz-artifact-workspace-header strong{overflow-wrap:anywhere;min-width:0}
+.dz-artifact-workspace :is(button,a){color:inherit}
+.dz-artifact-workspace-header :is(button,a){padding:8px 12px;border-radius:8px;background:var(--dz-shell-raised);border:1px solid var(--dz-shell-line);font:inherit;text-decoration:none;cursor:pointer}
+.dz-artifact-workspace-body{overflow:auto;flex:1;min-height:0;padding:16px}
+.dz-artifact-workspace-body .dz-preview-text{max-height:none}
+.dz-artifact-workspace-body iframe{height:calc(90dvh - 190px)!important;min-height:250px}
+@media(max-width:600px){.dz-artifact-workspace{width:100vw;height:100dvh;border:0;border-radius:0}.dz-artifact-workspace-body{padding:10px}.dz-artifact-workspace-body iframe{height:calc(100dvh - 210px)!important}}
+
+/* Bundled OFL Google Fonts. No external font API, no eager preload. */
+@font-face{font-family:"DZ Inter";src:url("./fonts/inter.ttf") format("truetype");font-style:normal;font-weight:100 900;font-display:swap}
+@font-face{font-family:"DZ Manrope";src:url("./fonts/manrope.ttf") format("truetype");font-style:normal;font-weight:200 800;font-display:swap}
+@font-face{font-family:"DZ DM Sans";src:url("./fonts/dmsans.ttf") format("truetype");font-style:normal;font-weight:100 1000;font-display:swap}
+@font-face{font-family:"DZ Outfit";src:url("./fonts/outfit.ttf") format("truetype");font-style:normal;font-weight:100 900;font-display:swap}
+@font-face{font-family:"DZ Roboto";src:url("./fonts/roboto.ttf") format("truetype");font-style:normal;font-weight:100 900;font-display:swap}
+@font-face{font-family:"DZ Open Sans";src:url("./fonts/opensans.ttf") format("truetype");font-style:normal;font-weight:300 800;font-display:swap}
+@font-face{font-family:"DZ IBM Plex Sans";src:url("./fonts/ibmplexsans.ttf") format("truetype");font-style:normal;font-weight:100 700;font-display:swap}
+@font-face{font-family:"DZ Lato";src:url("./fonts/lato.ttf") format("truetype");font-style:normal;font-weight:400;font-display:swap}
+@font-face{font-family:"DZ Lora";src:url("./fonts/lora.ttf") format("truetype");font-style:normal;font-weight:400 700;font-display:swap}
+@font-face{font-family:"DZ EB Garamond";src:url("./fonts/ebgaramond.ttf") format("truetype");font-style:normal;font-weight:400 800;font-display:swap}
+@font-face{font-family:"DZ Cinzel";src:url("./fonts/cinzel.ttf") format("truetype");font-style:normal;font-weight:400 900;font-display:swap}
+@font-face{font-family:"DZ Jost";src:url("./fonts/jost.ttf") format("truetype");font-style:normal;font-weight:100 900;font-display:swap}
+@font-face{font-family:"DZ Urbanist";src:url("./fonts/urbanist.ttf") format("truetype");font-style:normal;font-weight:100 900;font-display:swap}
+@font-face{font-family:"DZ Plus Jakarta Sans";src:url("./fonts/plusjakartasans.ttf") format("truetype");font-style:normal;font-weight:200 800;font-display:swap}
+@font-face{font-family:"DZ JetBrains Mono";src:url("./fonts/jetbrainsmono.ttf") format("truetype");font-style:normal;font-weight:100 800;font-display:swap}
+@font-face{font-family:"DZ Fira Code";src:url("./fonts/firacode.ttf") format("truetype");font-style:normal;font-weight:300 700;font-display:swap}
+@font-face{font-family:"DZ Source Code Pro";src:url("./fonts/sourcecodepro.ttf") format("truetype");font-style:normal;font-weight:200 900;font-display:swap}
+@font-face{font-family:"DZ Noto Sans";src:url("./fonts/notosans.ttf") format("truetype");font-style:normal;font-weight:100 900;font-display:swap}
+@font-face{font-family:"DZ Noto Sans Devanagari";src:url("./fonts/notosansdevanagari.ttf") format("truetype");font-style:normal;font-weight:100 900;font-display:swap}
+html[data-v4-appearance="true"]{--dz-font:var(--dz-account-font,system-ui,sans-serif)}
+html[data-v4-appearance="true"] #app-shell.dz-luminous-v4{font-family:var(--dz-font)}
+html[data-v4-font^="google_"] #app-shell.dz-luminous-v4 :is(.message-content,.workspace-breadcrumb strong,.v4-chats-title,#message-input,.v4-generated-ui){font-family:var(--dz-font)}
+html[data-v4-font^="google_"] #app-shell.dz-luminous-v4 :is(pre,code,kbd,samp){font-family:ui-monospace,monospace}
+.dz-font-picker{display:grid;gap:8px;min-width:0}
+.dz-font-picker label{display:grid;gap:4px;min-width:0}
+.dz-font-picker :is(input,select){width:100%;min-width:0}
+.dz-font-sample{border:1px solid currentColor;border-radius:10px;padding:10px;overflow-wrap:anywhere}
+.dz-font-sample p{margin:5px 0;font-size:16px;line-height:1.5}
+.dz-font-license{white-space:pre-wrap;overflow-wrap:anywhere;max-height:200px;overflow:auto;font-size:11px}
+
+/* Native generated tabbed layouts and data exploration. */
+.v4-widget-tabs [role="tablist"]{display:flex;gap:4px;overflow-x:auto;border-bottom:1px solid var(--v4-line);margin-bottom:10px}
+.v4-widget-tabs [role="tab"]{white-space:nowrap;padding:9px 12px;border:0;border-bottom:2px solid transparent;background:transparent;color:inherit;cursor:pointer;font:inherit}
+.v4-widget-tabs [role="tab"][aria-selected="true"]{border-bottom-color:var(--v4-accent);font-weight:650}
+.v4-widget-tabs [role="tabpanel"][hidden]{display:none}
+.v4-data-grid{display:grid;gap:8px}
+.v4-data-grid label{display:grid;gap:4px;min-width:0}
+.v4-data-grid input{min-width:0;width:100%;box-sizing:border-box;color:inherit;background:var(--v4-panel);border:1px solid var(--v4-line);border-radius:8px;padding:8px;font:inherit}
+.v4-data-grid th button{border:0;background:transparent;color:inherit;font:inherit;cursor:pointer;text-align:left;min-height:32px}
+.v4-data-grid>button{justify-self:start}
+.v4-multi-line-legend{display:flex;flex-wrap:wrap;gap:8px 14px;margin:8px 0}
+.v4-multi-line-legend span{display:inline-flex;align-items:center;gap:5px}
+
+/* Native activity projection: use recorded status and semantic glyphs, never fake progress. */
+#app-shell.dz-luminous-v4 .dz-activity-label{display:flex;align-items:center;gap:8px;min-width:0;overflow-wrap:anywhere}
+#app-shell.dz-luminous-v4 .dz-activity-label svg{flex:none;color:var(--v4-muted)}
+#app-shell.dz-luminous-v4 .dz-activity-summary{font-size:12px;color:var(--v4-muted);margin:8px 0}
+#app-shell.dz-luminous-v4 .dz-activity-preview li{gap:12px;flex-wrap:wrap}
+#app-shell.dz-luminous-v4 .dz-execution-tools li:is([data-status="failed"],[data-status="unconfirmed"],[data-outcome="uncertain"],[data-outcome="authorization_required"],[data-outcome="approval_required"]) small{font-weight:650}

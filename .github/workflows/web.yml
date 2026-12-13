@@ -137,6 +137,14 @@ jobs:
         working-directory: web/frontend
         run: |
           npm install --no-audit --no-fund --package-lock=false
+          # The hosted runner's optional Microsoft package feed is unrelated to
+          # Chromium and has returned HTTP 403 during apt update. Remove only
+          # the matching third-party source on this disposable CI runner.
+          for source in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+            if [ -f "$source" ] && grep -qF 'https://packages.microsoft.com/ubuntu/24.04/prod' "$source"; then
+              sudo mv "$source" "$source.disabled"
+            fi
+          done
           npx playwright install --with-deps chromium
       - name: Build the actual React application
         working-directory: web/frontend

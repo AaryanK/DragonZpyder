@@ -3,6 +3,8 @@ import {marked} from "marked";
 import {LiveRecords,validLiveSource} from "./LiveRecords.jsx";
 import {useRememberedWidget,RememberWidget} from "./WidgetState.jsx";
 import {McpActionReview} from "./McpActionReview.jsx";
+import {ReadOnlyArtifactPreview,ArtifactPreviewWorkspace,supportsArtifactPreview} from "./NativeFileLibrary.jsx";
+import {executionStepLabel,executionStepStatus} from "./transcript-store.js";
 
 // Only complete top-level, explicitly labeled code fences are candidates.
 // No generated HTML, URLs, scripts, expressions, arbitrary styles or server actions.
@@ -27,8 +29,17 @@ const operations=["sum","product","difference","ratio","percent_change"];
 const statuses=["pending","active","completed","blocked"];
 const v1Types=["metrics","bar","checklist"];
 
-export function validGenerativeUI(x,nested=false){
-  if(!object(x)||![1,2,3,4,5,6].includes(x.version)||!label(x.title))return false;
+export function validGenerativeUI(x,nested=false,depth=nested?1:0){
+  if(depth>3||!object(x)||![1,2,3,4,5,6,7].includes(x.version)||!label(x.title))return false;
+  if(x.version===7){
+    if(x.type==="tabs")return exact(x,["version","type","title","tabs"])&&bounded(x.tabs,2,6)&&new Set(x.tabs.map(t=>t?.label)).size===x.tabs.length&&x.tabs.every(t=>exact(t,["label","child"])&&label(t.label,80)&&validGenerativeUI(t.child,true,depth+1)&&t.child.version<=x.version);
+    if(x.type==="data_grid")return exact(x,["version","type","title","columns","rows"])&&bounded(x.columns,1,8)&&x.columns.every(v=>label(v,80))&&new Set(x.columns).size===x.columns.length&&bounded(x.rows,1,80)&&x.rows.every(r=>Array.isArray(r)&&r.length===x.columns.length&&r.every(v=>number(v)||typeof v==="string"&&v.length<=240));
+    if(x.type==="multi_line")return exact(x,["version","type","title","labels","series","unit"])&&bounded(x.labels,2,40)&&x.labels.every(v=>label(v,80))&&label(x.unit,40)&&bounded(x.series,2,5)&&new Set(x.series.map(s=>s?.label)).size===x.series.length&&x.series.every(s=>exact(s,["label","values"])&&label(s.label,80)&&Array.isArray(s.values)&&s.values.length===x.labels.length&&s.values.every(number));
+    if(x.type==="artifact_preview")return exact(x,["version","type","title","artifact_id"])&&typeof x.artifact_id==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x.artifact_id);
+    if(x.type==="text")return exact(x,["version","type","title","body"])&&label(x.body,1600);
+    if(x.type==="scatter")return exact(x,["version","type","title","xLabel","yLabel","points"])&&label(x.xLabel)&&label(x.yLabel)&&bounded(x.points,2,100)&&x.points.every(p=>exact(p,["x","y","label"])&&number(p.x)&&number(p.y)&&label(p.label));
+    if(x.type==="progress")return exact(x,["version","type","title","value","maximum","unit"])&&nonnegative(x.value)&&number(x.maximum)&&x.maximum>0&&x.value<=x.maximum&&label(x.unit,32);
+  }
   if(x.version===1&&!v1Types.includes(x.type))return false;
   if(v1Types.includes(x.type)){
     if(!exact(x,["version","type","title","items"])||!bounded(x.items,1,12))return false;
@@ -50,11 +61,14 @@ export function validGenerativeUI(x,nested=false){
   if(x.type==="cards"||x.type==="accordion")return exact(x,["version","type","title","items"])&&bounded(x.items,1,8)&&x.items.every(i=>exact(i,["label","detail"])&&label(i.label)&&label(i.detail,400));
   if(x.type==="form")return exact(x,["version","type","title","fields"])&&bounded(x.fields,1,6)&&x.fields.every(field)&&new Set(x.fields.map(f=>f.label)).size===x.fields.length;
   if(x.type==="calculator")return exact(x,["version","type","title","operation","inputs","resultLabel"])&&operations.includes(x.operation)&&label(x.resultLabel)&&bounded(x.inputs,2,["sum","product"].includes(x.operation)?4:2)&&x.inputs.every(calculationInput)&&new Set(x.inputs.map(i=>i.label)).size===x.inputs.length;
-  if(x.type==="layout")return !nested&&exact(x,["version","type","title","columns","children"])&&[1,2].includes(x.columns)&&bounded(x.children,1,4)&&x.children.every(i=>validGenerativeUI(i,true)&&i.version<=x.version);
+  if(x.type==="layout")return (x.version===7||!nested)&&exact(x,["version","type","title","columns","children"])&&[1,2].includes(x.columns)&&bounded(x.children,1,x.version===7?8:4)&&x.children.every(i=>validGenerativeUI(i,true,depth+1)&&i.version<=x.version);
   return false;
 }
 
-const previewTypes=new Set(["metrics","bar","table","line","donut","timeline","cards"]);
+const previewTypes=new Set(["metrics","bar","table","line","donut","timeline","cards","text","scatter","progress","multi_line"]);
+// Charge for data density and nested children, retaining byte and depth bounds.
+const renderCost=d=>1+Math.ceil(Math.max(d.items?.length||0,d.rows?.length||0,d.fields?.length||0,d.points?.length||0,d.options?.length||0,d.inputs?.length||0,d.type==="multi_line"?d.labels.length*d.series.length:0)/8)+(d.type==="layout"?d.children.reduce((n,c)=>n+renderCost(c),0):d.type==="tabs"?d.tabs.reduce((n,t)=>n+renderCost(t.child),0):0);
+const responseRenderBudget=64;
 const previewSafe=d=>previewTypes.has(d.type)||d.type==="layout"&&d.children.every(previewSafe);
 export function extractGenerativeUI(input,{preview=false}={}){
   // Preserve the top-level token order; use only reviewed, bounded JSON.
@@ -66,13 +80,13 @@ export function extractGenerativeUI(input,{preview=false}={}){
   try{tokens=marked.lexer(source);}catch{return fallback(source);}
   if(!tokens||tokens.map(t=>t.raw||"").join("")!==source)return fallback(source);
   const widgets=[],parts=[];
-  let pendingMarkdown="",accepted=0;
+  let pendingMarkdown="",accepted=0,usedBudget=0;
   const flush=()=>{
     if(pendingMarkdown.trim())parts.push({kind:"markdown",text:pendingMarkdown});
     pendingMarkdown="";
   };
   for(const t of tokens){
-    if(t.type!=="code"||t.lang!=="dz-ui"||accepted>=3||typeof t.text!=="string"||t.text.length>8192||!/^ {0,3}\x60{3}dz-ui[ \t]*\n/.test(t.raw)){
+    if(t.type!=="code"||t.lang!=="dz-ui"||typeof t.text!=="string"||t.text.length>8192||!/^ {0,3}\x60{3}dz-ui[ \t]*\n/.test(t.raw)){
       pendingMarkdown+=t.raw;continue;
     }
     // Never mount an incomplete fence. During streaming, show a neutral
@@ -84,7 +98,8 @@ export function extractGenerativeUI(input,{preview=false}={}){
     }
     let data;
     try{data=JSON.parse(t.text);}catch{pendingMarkdown+=t.raw;continue;}
-    if(!validGenerativeUI(data)){pendingMarkdown+=t.raw;continue;}
+    if(!validGenerativeUI(data)||usedBudget+renderCost(data)>responseRenderBudget){pendingMarkdown+=t.raw;continue;}
+    usedBudget+=renderCost(data);
     const index=accepted++;
     flush();
     if(preview&&!previewSafe(data)){
@@ -122,6 +137,37 @@ function Bars({items}){
 function DataTable({columns,rows}){
   return <div className="v4-generated-table-scroll" tabIndex={0} role="region" aria-label="Scrollable data table"><table><thead><tr>{columns.map((c,i)=><th scope="col" key={i}>{c}</th>)}</tr></thead><tbody>{rows.map((row,i)=><tr key={i}>{row.map((cell,j)=><td key={j}>{typeof cell==="number"?String(cell):cell}</td>)}</tr>)}</tbody></table></div>;
 }
+function DataGrid({data}){
+  const [query,setQuery]=React.useState(""),[sort,setSort]=React.useState(null);
+  const needle=query.trim().toLocaleLowerCase();
+  const rows=data.rows.map((cells,index)=>({cells,index})).filter(r=>!needle||r.cells.some(v=>String(v).toLocaleLowerCase().includes(needle)));
+  const compare=(a,b)=>typeof a==="number"&&typeof b==="number"?a-b:String(a).localeCompare(String(b),undefined,{numeric:true,sensitivity:"base"});
+  if(sort)rows.sort((a,b)=>sort.dir*compare(a.cells[sort.column],b.cells[sort.column])||a.index-b.index);
+  return <div className="v4-data-grid"><label>Filter rows<input type="search" value={query} maxLength={160} onChange={e=>setQuery(e.target.value)} placeholder="Search table"/></label><p role="status">{rows.length} of {data.rows.length} rows</p>
+    <div className="v4-generated-table-scroll" tabIndex={0} role="region" aria-label="Scrollable data grid"><table><thead><tr>{data.columns.map((c,i)=><th key={i} scope="col" aria-sort={sort?.column===i?(sort.dir===1?"ascending":"descending"):"none"}><button type="button" onClick={()=>setSort(s=>({column:i,dir:s?.column===i?-s.dir:1}))}>{c}{sort?.column===i?(sort.dir===1?" ↑":" ↓"):""}</button></th>)}</tr></thead><tbody>{rows.map(r=><tr key={r.index}>{r.cells.map((v,i)=><td key={i}>{String(v)}</td>)}</tr>)}</tbody></table>{!rows.length&&<p>No matching rows.</p>}</div><button type="button" onClick={()=>{setQuery("");setSort(null)}}>Reset table</button></div>;
+}
+function MultiLine({data}){
+  const all=data.series.flatMap(s=>s.values),lo=Math.min(...all),hi=Math.max(...all),span=hi-lo||1;
+  const colors=["#2877b5","#d97706","#25865a","#9666c6","#be4567"],dashes=["","6 3","2 3","10 3 2 3","1 3"];
+  const xy=(v,i)=>[24+i/(data.labels.length-1)*272,lo===hi?75:132-(v-lo)/span*112];
+  return <><p className="v4-generated-caption">{data.unit} · {format(lo)} to {format(hi)} · ordered equally spaced labels</p>
+    <svg className="v4-generated-line" viewBox="0 0 320 150" role="img" aria-label="Multi-series line chart; exact data in the table">
+    {[20,76,132].map(y=><line key={y} className="v4-generated-gridline" x1="24" x2="296" y1={y} y2={y}/>)}
+    {data.series.map((s,n)=><g key={n}><polyline points={s.values.map((v,i)=>xy(v,i).join(",")).join(" ")} stroke={colors[n]} strokeDasharray={dashes[n]} fill="none" strokeWidth="2.5" strokeLinejoin="round"/><title>{s.label}</title></g>)}</svg>
+    <div className="v4-generated-chart-labels"><span>{data.labels[0]}</span><span>{data.labels.at(-1)}</span></div>
+    <div className="v4-multi-line-legend">{data.series.map((s,i)=><span key={i}><svg width="26" height="12" aria-hidden="true"><line x1="1" y1="6" x2="25" y2="6" stroke={colors[i]} strokeDasharray={dashes[i]} strokeWidth="3"/></svg>{s.label}</span>)}</div>
+    <details className="v4-generated-details"><summary>View data values</summary><DataTable columns={["Label",...data.series.map(s=>s.label)]} rows={data.labels.map((label,i)=>[label,...data.series.map(s=>s.values[i])])}/></details></>;
+}
+function WidgetTabs({data,onStage,origin,onNavigate,path,evidence}){
+  const id=React.useId(),[selected,setSelected]=React.useState(0),refs=React.useRef([]);
+  function keys(e,i){
+    const last=data.tabs.length-1;
+    const next=e.key==="ArrowRight"?(i+1)%data.tabs.length:e.key==="ArrowLeft"?(i+last)%data.tabs.length:e.key==="Home"?0:e.key==="End"?last:null;
+    if(next!==null){e.preventDefault();setSelected(next);refs.current[next]?.focus();}
+  }
+  return <div className="v4-widget-tabs"><div role="tablist" aria-label={data.title+" tabs"}>{data.tabs.map((t,i)=><button type="button" ref={el=>{refs.current[i]=el;}} role="tab" key={i} id={id+"-tab-"+i} aria-selected={i===selected} aria-controls={id+"-panel-"+i} tabIndex={i===selected?0:-1} onKeyDown={e=>keys(e,i)} onClick={()=>setSelected(i)}>{t.label}</button>)}</div>
+    {data.tabs.map((t,i)=><div key={i} role="tabpanel" id={id+"-panel-"+i} aria-labelledby={id+"-tab-"+i} hidden={selected!==i}>{selected===i&&<GenerativeUI data={t.child} nested onStage={onStage} origin={origin} onNavigate={onNavigate} path={path+"."+i} evidence={evidence}/>}</div>)}</div>;
+}
 function Values({items}){
   return <details className="v4-generated-details"><summary>View data values</summary><DataTable columns={["Label","Value"]} rows={items.map(i=>[i.label,i.value])}/></details>;
 }
@@ -134,6 +180,23 @@ function Line({items}){
     <polyline className="v4-generated-series" points={xy.map(p=>p.join(",")).join(" ")} fill="none" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round"/>
     {xy.map(([cx,cy],n)=><circle className="v4-generated-point" key={n} cx={cx} cy={cy} r="3.5"><title>{items[n].label}: {format(items[n].value)}</title></circle>)}
     </svg><div className="v4-generated-chart-labels"><span>{items[0].label}</span><span>{items[items.length-1].label}</span></div><Values items={items}/></>;
+}
+function Scatter({data}){
+  const {points,xLabel,yLabel}=data;
+  const xmin=Math.min(...points.map(p=>p.x)),xmax=Math.max(...points.map(p=>p.x));
+  const ymin=Math.min(...points.map(p=>p.y)),ymax=Math.max(...points.map(p=>p.y));
+  const sx=x=>xmin===xmax?160:30+260*(x-xmin)/(xmax-xmin);
+  const sy=y=>ymin===ymax?75:130-110*(y-ymin)/(ymax-ymin);
+  return <><div className="v4-generated-chart-axis"><span>{yLabel}: {format(ymin)} to {format(ymax)}</span></div>
+    <svg className="v4-generated-line" viewBox="0 0 320 150" role="img" aria-label={xLabel+" versus "+yLabel+" scatter plot; exact data below"}>
+      {[20,75,130].map(y=><line key={y} className="v4-generated-gridline" x1="30" x2="290" y1={y} y2={y}/>)}
+      <line className="v4-generated-gridline" x1="30" x2="30" y1="20" y2="130"/>
+      {points.map((p,i)=><circle key={i} className="v4-generated-point" cx={sx(p.x)} cy={sy(p.y)} r="3.5"><title>{p.label}: {format(p.x)}, {format(p.y)}</title></circle>)}
+    </svg><div className="v4-generated-chart-labels"><span>{format(xmin)}</span><span>{xLabel}</span><span>{format(xmax)}</span></div>
+    <details className="v4-generated-details"><summary>View data values</summary><DataTable columns={["Label",xLabel,yLabel]} rows={points.map(p=>[p.label,p.x,p.y])}/></details></>;
+}
+function DataProgress({data}){
+  return <><p>{format(data.value)} / {format(data.maximum)} {data.unit}</p><progress aria-label={data.title} value={data.value} max={data.maximum}/></>;
 }
 function Donut({items}){
   const total=items.reduce((sum,i)=>sum+i.value,0);
@@ -246,10 +309,16 @@ function ExecutionRecords({store,receipt}){
       {names.length>0&&<div className="v4-generated-live-list">{names.map((name,i)=><article key={i}><strong>{name}</strong><small>Reported successful</small></article>)}</div>}
       {failed.length>0&&<p>Reported failed tools: {failed.join(", ")}</p>}
       <p className="v4-generated-caption">Receipt status: {receipt.status}. Objective not independently verified.</p></>:!steps.length&&<p>No execution receipt is available for this response.</p>}
-    {steps.length>0&&<details className="v4-generated-details" open={!snapshot.finished}><summary>Recorded lifecycle events</summary><div className="v4-generated-live-list">{steps.map((step,i)=><article key={i}><strong>{step.name}</strong><small>{step.status}{Number.isFinite(step.elapsed_ms)?" · "+(step.elapsed_ms/1000).toFixed(1)+" s":""}</small></article>)}</div></details>}
+    {steps.length>0&&<details className="v4-generated-details" open={!snapshot.finished}><summary>Recorded lifecycle events</summary><div className="v4-generated-live-list">{steps.map((step,i)=><article key={i}><strong>{executionStepLabel(step)}</strong><small>{executionStepStatus(step)}{Number.isFinite(step.elapsed_ms)?" · "+(step.elapsed_ms/1000).toFixed(1)+" s":""}</small></article>)}</div></details>}
   </div>;
 }
-const renderers={metrics:d=><Metrics items={d.items}/>,bar:d=><Bars items={d.items}/>,checklist:(d,onStage,origin,onNavigate,path)=><Checklist data={d} origin={origin} path={path}/>,table:d=><DataTable columns={d.columns} rows={d.rows}/>,line:d=><Line items={d.items}/>,donut:d=><Donut items={d.items}/>,timeline:d=><Timeline items={d.items}/>,cards:d=><Cards items={d.items}/>,accordion:d=><Accordion items={d.items}/>,form:(d,onStage,origin,onNavigate,path)=><LocalForm data={d} origin={origin} path={path}/>,reply_form:(d,onStage,origin,onNavigate,path)=><LocalForm data={d} onStage={onStage} origin={origin} path={path}/>,reply_choices:(d,onStage,origin,onNavigate,path)=><ReplyChoices data={d} onStage={onStage} origin={origin} path={path}/>,reply_checklist:(d,onStage,origin,onNavigate,path)=><ReplyChecklist data={d} onStage={onStage} origin={origin} path={path}/>,calculator:(d,onStage,origin,onNavigate,path)=><Calculator data={d} origin={origin} path={path}/>,live_records:(d,onStage,origin,onNavigate)=><LiveRecords source={d.source} origin={origin} onNavigate={onNavigate}/>,action_review:(d,onStage,origin)=><McpActionReview inline origin={origin}/>,execution_records:(d,onStage,origin,onNavigate,path,evidence)=><ExecutionRecords store={evidence?.store} receipt={evidence?.receipt}/>,layout:(d,onStage,origin,onNavigate,path,evidence)=><div className={"v4-generated-layout v4-generated-cols-"+d.columns}>{d.children.map((child,i)=><GenerativeUI key={i} data={child} nested onStage={onStage} origin={origin} onNavigate={onNavigate} path={path+"."+i} evidence={evidence}/>)}</div>};
+function ArtifactPreviewWidget({data,artifacts}){
+  const [open,setOpen]=React.useState(false),[expanded,setExpanded]=React.useState(false);
+  const file=Array.isArray(artifacts)?artifacts.find(f=>f&&f.id===data.artifact_id):null;
+  if(!file||!supportsArtifactPreview(file))return <p>Preview is not associated with a supported artifact from this response.</p>;
+  return <div><p>{file.filename}</p><button type="button" aria-expanded={open} onClick={()=>setOpen(v=>!v)}>{open?"Close artifact preview":"Open artifact preview"}</button>{open&&<><button type="button" onClick={()=>setExpanded(true)}>Expand preview</button>{!expanded&&<ReadOnlyArtifactPreview file={file}/>}</>}{expanded&&<ArtifactPreviewWorkspace file={file} onClose={()=>setExpanded(false)}/>}</div>;
+}
+const renderers={tabs:(d,onStage,origin,onNavigate,path,evidence)=><WidgetTabs data={d} onStage={onStage} origin={origin} onNavigate={onNavigate} path={path} evidence={evidence}/>,data_grid:d=><DataGrid data={d}/>,multi_line:d=><MultiLine data={d}/>,artifact_preview:(d,onStage,origin,onNavigate,path,evidence)=><ArtifactPreviewWidget data={d} artifacts={evidence?.artifacts}/>,text:d=><p>{d.body}</p>,scatter:d=><Scatter data={d}/>,progress:d=><DataProgress data={d}/>,metrics:d=><Metrics items={d.items}/>,bar:d=><Bars items={d.items}/>,checklist:(d,onStage,origin,onNavigate,path)=><Checklist data={d} origin={origin} path={path}/>,table:d=><DataTable columns={d.columns} rows={d.rows}/>,line:d=><Line items={d.items}/>,donut:d=><Donut items={d.items}/>,timeline:d=><Timeline items={d.items}/>,cards:d=><Cards items={d.items}/>,accordion:d=><Accordion items={d.items}/>,form:(d,onStage,origin,onNavigate,path)=><LocalForm data={d} origin={origin} path={path}/>,reply_form:(d,onStage,origin,onNavigate,path)=><LocalForm data={d} onStage={onStage} origin={origin} path={path}/>,reply_choices:(d,onStage,origin,onNavigate,path)=><ReplyChoices data={d} onStage={onStage} origin={origin} path={path}/>,reply_checklist:(d,onStage,origin,onNavigate,path)=><ReplyChecklist data={d} onStage={onStage} origin={origin} path={path}/>,calculator:(d,onStage,origin,onNavigate,path)=><Calculator data={d} origin={origin} path={path}/>,live_records:(d,onStage,origin,onNavigate)=><LiveRecords source={d.source} origin={origin} onNavigate={onNavigate}/>,action_review:(d,onStage,origin)=><McpActionReview inline origin={origin}/>,execution_records:(d,onStage,origin,onNavigate,path,evidence)=><ExecutionRecords store={evidence?.store} receipt={evidence?.receipt}/>,layout:(d,onStage,origin,onNavigate,path,evidence)=><div className={"v4-generated-layout v4-generated-cols-"+d.columns}>{d.children.map((child,i)=><GenerativeUI key={i} data={child} nested onStage={onStage} origin={origin} onNavigate={onNavigate} path={path+"."+i} evidence={evidence}/>)}</div>};
 export function GenerativeUI({data,nested=false,onStage,origin,onNavigate,path="0",evidence}){
   if(!validGenerativeUI(data,nested))return null;
   return <section className={"v4-generated-ui"+(nested?" v4-generated-nested":"")} aria-label={data.title}>

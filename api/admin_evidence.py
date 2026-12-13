@@ -5,7 +5,7 @@ exception strings. Missing evidence is never interpreted as zero activity.
 """
 import asyncio
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from uuid import UUID
 
 CATALOG = """
@@ -34,6 +34,40 @@ RECENT = "SELECT " + REQUEST_FIELDS + """
 FROM dz_first_party_chat_requests WHERE created_at >= now()-interval '30 days'
 ORDER BY created_at DESC, request_id LIMIT 101
 """
+FILTERED_RECENT = "SELECT " + REQUEST_FIELDS + """
+FROM dz_first_party_chat_requests
+WHERE created_at >= $1 AND created_at < $2
+AND ($3::uuid IS NULL OR conversation_id=$3)
+ORDER BY created_at DESC, request_id, owner_id LIMIT 101 OFFSET $4
+"""
+
+
+def recent_filters(params):
+    """Validate operator filters, using a fixed exclusive UTC upper bound."""
+    start, end = params.get("start"), params.get("end")
+    if bool(start) != bool(end):
+        raise ValueError("Both UTC dates are required")
+    if start:
+        first, last = date.fromisoformat(start), date.fromisoformat(end)
+        if start != first.isoformat() or end != last.isoformat():
+            raise ValueError("Expected ISO dates")
+        if not 0 <= (last-first).days < 90:
+            raise ValueError("Date range must contain 1–90 days")
+    else:
+        last = datetime.now(timezone.utc).date()
+        first = last-timedelta(days=29)
+    raw = params.get("offset", "0")
+    if not raw.isascii() or not raw.isdecimal() or len(raw)>6:
+        raise ValueError("Invalid offset")
+    offset = int(raw)
+    if not 0 <= offset <= 100000 or offset % 100:
+        raise ValueError("Invalid offset")
+    conversation = params.get("conversation_id")
+    return (datetime.combine(first,time.min,timezone.utc),
+            datetime.combine(last+timedelta(days=1),time.min,timezone.utc),
+            UUID(conversation) if conversation else None,offset)
+
+
 REQUEST = "SELECT " + REQUEST_FIELDS + """
 FROM dz_first_party_chat_requests WHERE request_id=$1
 ORDER BY created_at DESC LIMIT 21
@@ -1111,7 +1145,7 @@ async def _origin_key(connect, request_id):
     return None
 
 
-async def evidence(ledger, view, request_id=None):
+async def evidence(ledger, view, request_id=None, *, filters=None):
     from agent_platform.first_party_chat import _conversation_db
     from identity.http_bridge import _identity_db
 
@@ -1137,8 +1171,16 @@ async def evidence(ledger, view, request_id=None):
                           "Public schema metadata only; counts are PostgreSQL estimates; "
                           "column visibility depends on grants. Hatchet and runner-only stores not included.")
     elif view == "recent":
-        result["sources"]["requests"] = await _read(_conversation_db, RECENT)
-        result["note"] = ("Latest 100 persisted requests in 30 days, not a live request census. "
+        if filters is None:
+            result["sources"]["requests"] = await _read(_conversation_db, RECENT)
+        else:
+            start,end,conversation,offset = filters
+            report = await _read(_conversation_db,FILTERED_RECENT,start,end,conversation,offset)
+            result["sources"]["requests"] = report
+            result["pagination"] = {"offset":offset,"next_offset":offset+100 if report["truncated"] and offset<100000 else None,
+                                    "start":start.date().isoformat(),"end":(end-timedelta(days=1)).date().isoformat(),
+                                    "conversation_id":str(conversation) if conversation else None}
+        result["note"] = ("Up to 100 persisted requests per page; not a live request census. "
                           "Ledger completed means a response was stored, not that its objective succeeded. "
                           "Ledger elapsed time is creation to last update, not end-user latency.")
     elif view == "request":

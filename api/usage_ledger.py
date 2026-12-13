@@ -11,7 +11,7 @@ import hashlib
 import json
 import logging
 import os
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from uuid import UUID
 
@@ -19,6 +19,38 @@ import asyncpg
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 log = logging.getLogger(__name__)
+
+def observation_filters(params):
+    """Fixed UTC date window and keyset cursor, for operator-only queries."""
+    import re
+    start,end=params.get("start"),params.get("end")
+    if bool(start)!=bool(end):
+        raise ValueError("Both dates are required")
+    if start:
+        first,last=date.fromisoformat(start),date.fromisoformat(end)
+        if first.isoformat()!=start or last.isoformat()!=end or not 0<=(last-first).days<90:
+            raise ValueError("Invalid UTC date window")
+    else:
+        last=datetime.now(timezone.utc).date()
+        first=last-timedelta(days=29)
+    lower=datetime.combine(first,time.min,timezone.utc)
+    upper=datetime.combine(last+timedelta(days=1),time.min,timezone.utc)
+    cursor_at,cursor_id=params.get("before_at"),params.get("before_id")
+    if bool(cursor_at)!=bool(cursor_id):
+        raise ValueError("Both cursor fields are required")
+    before=None
+    if cursor_at:
+        stamp=datetime.fromisoformat(cursor_at)
+        if stamp.tzinfo is None or not lower<=stamp<upper:
+            raise ValueError("Invalid cursor timestamp")
+        before=(stamp,UUID(cursor_id))
+    app=params.get("app") or None
+    if app and not re.fullmatch(r"[a-z0-9_-]{2,60}",app):
+        raise ValueError("Invalid application")
+    raw=params.get("request_id") or None
+    return {"request_id":UUID(raw) if raw else None,"app_id":app,
+            "bounds":(lower,upper),"before":before}
+
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS model_usage_events (
@@ -219,11 +251,15 @@ class UsageLedger:
                 raise
             return False
 
-    async def observations(self, *, origin_key=None, request_id=None, days=30, app_id=None, limit=200):
+    async def observations(self, *, origin_key=None, request_id=None, days=30, app_id=None, limit=200, bounds=None, before=None):
         if not self.pool:
             return None
         if type(limit) is not int or not 1<=limit<=500:
             raise ValueError("Invalid observation limit")
+        lower,upper=bounds or (None,None)
+        cursor_at,cursor_id=before or (None,None)
+        if before and not bounds:
+            raise ValueError("Keyset cursor requires fixed date bounds")
         async with self.pool.acquire() as con:
             rows=await con.fetch("""SELECT request_id,origin_request_id,occurred_at,app_id,trace_id,
                 agent_role,workflow_phase,operation,requested_model,served_model,provider,served_provider,
@@ -233,17 +269,24 @@ class UsageLedger:
                 WHERE ($1::text IS NULL OR origin_key=$1)
                   AND ($2::uuid IS NULL OR origin_request_id=$2)
                   AND ($3::text IS NULL OR app_id=$3)
-                  AND ($1::text IS NOT NULL OR occurred_at>=now()-($4::int*interval '1 day'))
-                ORDER BY occurred_at DESC,request_id DESC LIMIT $5""",origin_key,request_id,app_id,days,limit+1)
+                  AND ($6::timestamptz IS NOT NULL OR $1::text IS NOT NULL OR occurred_at>=now()-($4::int*interval '1 day'))
+                  AND ($6::timestamptz IS NULL OR occurred_at >= $6)
+                  AND ($7::timestamptz IS NULL OR occurred_at < $7)
+                  AND ($8::timestamptz IS NULL OR (occurred_at,request_id) < ($8,$9::uuid))
+                ORDER BY occurred_at DESC,request_id DESC LIMIT $5""",origin_key,request_id,app_id,days,limit+1,lower,upper,cursor_at,cursor_id)
         def safe(row):
             return {k: (v.isoformat() if isinstance(v,datetime) else str(v) if isinstance(v,(UUID,Decimal)) else v) for k,v in dict(row).items()}
         events=[safe(row) for row in rows[:limit]]
         costs=[Decimal(row["provider_cost_usd"]) for row in events if row["provider_cost_usd"] is not None]
-        return {"observations":events,"truncated":len(rows)>limit,"recorded_calls":len(events),
+        result={"observations":events,"truncated":len(rows)>limit,"recorded_calls":len(events),
                 "missing_cost":sum(row["provider_cost_usd"] is None for row in events),
                 "missing_token_usage":sum(row["total_tokens"] is None for row in events),
                 "provider_cost_usd":str(sum(costs,Decimal(0))) if costs else None,
                 "source":"gateway_usage_ledger","historical_unlinked_calls_excluded":origin_key is not None or request_id is not None}
+        if bounds:
+            result["pagination"]={"start":lower.date().isoformat(),"end":(upper-timedelta(days=1)).date().isoformat(),
+                                  "next_cursor":{"before_at":events[-1]["occurred_at"],"before_id":events[-1]["request_id"]} if len(rows)>limit else None}
+        return result
 
     async def summary(self, *, days: int = 30, app_id: str | None = None):
         if not self.pool:

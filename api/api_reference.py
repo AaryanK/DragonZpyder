@@ -205,9 +205,11 @@ def gateway_operations():
             params.append(field("app", "query", False, "Optional application ID."))
         if path.endswith("/observations"):
             params.append(field("request_id", "query", False, "Optional origin request UUID.", {"type":"string","format":"uuid"}))
+            params.extend([field("start","query",False,"Inclusive UTC start date, paired with end.",{"type":"string","format":"date"}),field("end","query",False,"Inclusive UTC end date; maximum 90 days.",{"type":"string","format":"date"}),field("app","query",False,"Exact application ID."),field("before_at","query",False,"Keyset cursor timestamp from previous page.",{"type":"string","format":"date-time"}),field("before_id","query",False,"Keyset cursor inference UUID from previous page.",{"type":"string","format":"uuid"})])
         if path.endswith("/evidence"):
             params.append(field("view", "query", False, "Bounded read-only view; defaults to coverage.", {"type":"string","enum":["catalog","recent","request","coverage","tools","workflows","product","incidents","hatchet","resources","costs","capabilities","live","delivery","alerts","invoices"]}))
             params.append(field("request_id", "query", False, "Required for request view only.", {"type":"string","format":"uuid"}))
+            params.extend([field("start", "query", False, "Recent view: inclusive UTC start date, paired with end.", {"type":"string","format":"date"}),field("end", "query", False, "Recent view: inclusive UTC end date; maximum 90 days.", {"type":"string","format":"date"}),field("conversation_id", "query", False, "Recent view: exact conversation UUID.", {"type":"string","format":"uuid"}),field("offset", "query", False, "Recent view: page offset in increments of 100.", {"type":"integer","minimum":0,"maximum":100000})])
         add(path,"get",title,"Admin","AdminBearer",AUTH+"; operator/admin scope only.",params=params)
     agent_body = object_body({"model":{"type":"string"},"messages":{"type":"array","items":{"type":"object"}},
                               "tools":{"type":"array","items":{"type":"object"}},"tool_choice":{},

@@ -1,11 +1,12 @@
 import React,{useEffect,useRef,useState} from "react";
 import {requestJson} from "./runtime.jsx";
 import {applyUiPreferences,readUiPreferences} from "./ui-preferences.js";
+import {fontIds,fontChoice} from "./FontCatalog.js";
 
 // Authoritative account snapshots are never stored in the device-wide localStorage.
 // The only style values accepted here are enumerations, bounded numbers and hex colors.
 export const defaultAppearance=Object.freeze({theme:"light",accent:null,ambient:null,glow:100,font:"system",fontScale:100,density:"comfortable",navPosition:"auto",sidebarWidth:265,cornerRadius:20,glassBlur:18,messageWidth:800,navLabels:true});
-const enums={theme:["light","dark","system"],font:["system","editorial","humanist","mono"],density:["comfortable","compact","spacious"],navPosition:["auto","left","top","bottom"]};
+const enums={theme:["light","dark","system"],font:fontIds,density:["comfortable","compact","spacious"],navPosition:["auto","left","top","bottom"]};
 const limits={glow:[0,150],fontScale:[85,125],sidebarWidth:[210,340],cornerRadius:[12,32],glassBlur:[0,32],messageWidth:[600,1100]};
 export function validateSnapshot(raw){
  if(!raw||!Number.isSafeInteger(raw.revision)||raw.revision<0||!raw.preferences||typeof raw.preferences!=="object"||Array.isArray(raw.preferences))throw Error("Invalid appearance receipt");
@@ -25,6 +26,7 @@ function apply(p){
  const local=readUiPreferences();
  const theme=p.theme==="system"?(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"):p.theme;
  applyUiPreferences({...local,theme,density:p.density==="compact"?"compact":"comfortable"});
+ root.style.setProperty("--dz-account-font",fontChoice(p.font).stack);
  root.dataset.v4Appearance="true";root.dataset.v4Nav=p.navPosition;root.dataset.v4Font=p.font;root.dataset.v4Density=p.density;root.dataset.v4Labels=String(p.navLabels);
  for(const [key,value] of Object.entries({"--v4-pref-accent":p.accent,"--v4-pref-ambient":p.ambient,"--v4-pref-glow":String(p.glow/100),"--v4-pref-font-scale":String(p.fontScale/100),"--v4-pref-sidebar":p.sidebarWidth+"px","--v4-pref-radius":p.cornerRadius+"px","--v4-pref-blur":p.glassBlur+"px","--v4-pref-message-width":p.messageWidth+"px"})){
   if(value===null)root.style.removeProperty(key);else root.style.setProperty(key,value);
@@ -33,6 +35,7 @@ function apply(p){
 }
 function clear(){
  const root=document.documentElement;
+ root.style.removeProperty("--dz-account-font");
  for(const key of ["v4Appearance","v4Nav","v4Font","v4Density","v4Labels"])delete root.dataset[key];
  for(const key of ["accent","ambient","glow","font-scale","sidebar","radius","blur","message-width"])root.style.removeProperty("--v4-pref-"+key);
  applyUiPreferences(readUiPreferences());

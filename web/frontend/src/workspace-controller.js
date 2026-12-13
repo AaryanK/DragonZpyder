@@ -1,6 +1,6 @@
 import {ApiError,getCookie,errorDetail,requestJson,workspaceState as state,patchWorkspace,setWorkspaceDraft,clearWorkspaceConsent,readMcpSelection,clearMcpSelection} from "./runtime.jsx";
 import {clearRememberedWidgets} from "./WidgetState.jsx";
-import { createExecutionProgress, clearTranscript, setTranscriptVisibility, setTranscriptFiles, setTranscriptNotice, addTranscriptRow, appendWorkflowResults, applyMcpActionUpdates, retainTranscript, restoreTranscript, releaseTranscript } from "./transcript-store.js";
+import { createExecutionProgress, restoreExecutionProgress, clearTranscript, setTranscriptVisibility, setTranscriptFiles, setTranscriptNotice, addTranscriptRow, appendWorkflowResults, applyMcpActionUpdates, retainTranscript, restoreTranscript, releaseTranscript } from "./transcript-store.js";
 
 // Browser transport orchestration. React owns the workspace presentation.
 // Initialize only after the workspace has mounted, never during prerender.
@@ -260,6 +260,18 @@ function setArchiveMode(active) {
 }
 
 let historyLoadVersion=0;
+async function renameCurrentConversation(id,title){
+  const session=state.session;
+  if(!state.firstParty||!session||state.archiveSelected||state.conversationId!==id)throw Error("Conversation changed.");
+  const receipt=await api("/dz/v2/personal/conversations/"+encodeURIComponent(id),{method:"PATCH",body:{title}});
+  if(receipt?.id!==id||typeof receipt.title!=="string")throw Error("Rename outcome not confirmed.");
+  if(state.session===session){
+    patchWorkspace({conversations:state.conversations.map(c=>!c.archived&&c.id===id?{...c,title:receipt.title}:c)});
+    await loadConversations();
+  }
+  return receipt;
+}
+
 async function loadConversations({ restoreLatest = false } = {}) {
   const session = state.session,loadVersion=++historyLoadVersion;
   patchWorkspace({historyState:"loading"});
@@ -352,7 +364,7 @@ async function openConversation(id, { archived = false } = {}) {
     for (const row of Array.isArray(history) ? history : []) {
       if (row.role !== "user" && row.role !== "assistant") continue;
       if(typeof row.content!=="string"||!row.content.trim())continue;
-      appendMessage(row.role === "user" ? "user" : "assistant", row.content, { restoring: true, sourceHashes:state.firstParty?row.source_hashes:undefined,widgetRequestId:state.firstParty&&validRequestId(row.widget_request_id)?row.widget_request_id:undefined,receipts:state.firstParty?row.execution_receipts:undefined,mcpConnectionRequest:state.firstParty?row.mcp_connection_request:undefined,recoveredResponse:state.firstParty&&row.recovered_response===true });
+      appendMessage(row.role === "user" ? "user" : "assistant", row.content, { restoring: true, sourceHashes:state.firstParty?row.source_hashes:undefined,widgetRequestId:state.firstParty&&validRequestId(row.widget_request_id)?row.widget_request_id:undefined,receipts:state.firstParty?row.execution_receipts:undefined,progress:state.firstParty&&row.role==="assistant"?restoreExecutionProgress(row.recorded_progress):undefined,artifacts:state.firstParty&&Array.isArray(row.artifacts)?row.artifacts:[],mcpConnectionRequest:state.firstParty?row.mcp_connection_request:undefined,recoveredResponse:state.firstParty&&row.recovered_response===true });
     }
     if(state.firstParty&&Array.isArray(rows.artifacts)&&rows.artifacts.length){
       setTranscriptFiles(rows.artifacts);
@@ -580,7 +592,7 @@ async function streamNativeRequest(body,requestId,onEvent,session){
     if(!csrf)throw new ApiError("Sign in again.",{status:401});
     const response=await fetch("/dz/v2/personal/chat/stream",{
       method:"POST",credentials:"same-origin",redirect:"error",
-      headers:{"Content-Type":"application/json","Accept":"text/event-stream","X-DZ-CSRF":csrf},
+      headers:{"Content-Type":"application/json","Accept":"text/event-stream","X-DZ-CSRF":csrf,"X-DZ-Client-Surface":"web"},
       body:JSON.stringify(body)
     });
     if(!response.ok){
@@ -720,8 +732,8 @@ async function sendMessage(message, { companion = false, fromComposer = false } 
     clearTrackedExecution(requestId);
     let meta="";
     const trusted=result.dispatch==="dragonzpyder_personal_mcp"||result.dispatch==="dragonzpyder_first_party";
-    if(trusted){
-      const raw=result.dispatch==="dragonzpyder_first_party"?result.execution_receipts?.tool_names:result.capability_calls;
+    if(trusted&&result.dispatch!=="dragonzpyder_first_party"){
+      const raw=result.capability_calls;
       const tools=Array.isArray(raw)?raw.filter(name=>typeof name==="string"&&/^[A-Za-z_][A-Za-z0-9_-]{0,79}$/.test(name)).slice(0,20):[];
       meta="DragonZpyder harness · "+(tools.length?"Reported tools: "+tools.join(", "):"No reported tool calls")+(result.run_id?" · Run: "+String(result.run_id).slice(0,90):"");
     }
@@ -1006,7 +1018,7 @@ listen(window,"online", () => {
 });
 listen(window,"offline", () => setRuntimeStatus("error", "Offline"));
 
-patchWorkspace({retryWorkflowSync:()=>void refreshConversationWorkflowResults(state.session),jumpLatest:()=>scrollToBottom(true),openConversation,removeAttachment,newChat:clearConversationSelection,returnToRunning,openRecoveredRequest,openApprovals,refreshApprovals,approve:approveAction,reject:rejectAction,logout,submitDraft,stageWidgetReply,prompt:usePrompt,stopRequest:()=>{if(state.sending)void inspectHarnessRequest(true);}});
+patchWorkspace({retryWorkflowSync:()=>void refreshConversationWorkflowResults(state.session),jumpLatest:()=>scrollToBottom(true),openConversation,renameCurrentConversation,removeAttachment,newChat:clearConversationSelection,returnToRunning,openRecoveredRequest,openApprovals,refreshApprovals,approve:approveAction,reject:rejectAction,logout,submitDraft,stageWidgetReply,prompt:usePrompt,stopRequest:()=>{if(state.sending)void inspectHarnessRequest(true);}});
 autoSizeInput();
 void bootstrapAuth();
 

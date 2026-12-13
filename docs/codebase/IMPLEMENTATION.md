@@ -646,3 +646,12 @@ Backend architecture retirement and frontend capability stack are integrated on 
 ### MCP fixed execution substrate
 
 API-owned reviewed grants and OAuth operations may dispatch via the existing private, nonce-signed namespace execution host (`ScopedComputerTransport.mcp_operation`). The host invokes only `mcp_network_boundary --runner` under separate uid 10002, which uses the same per-operation isolated relay and SDK as the local transport. No Computer lease, user shell, or model authority crosses this route. The explicit host/API flags default off; production preflight and account lifecycle qualification are required.
+
+## Web Surface discovery and composition
+The native Web chat proxy stamps a presentation-only marker; authenticated ordinary chat binds `surface_web_describe` in the existing capability hub. The tool gives Web renderer schemas on demand, not a rendering receipt. Native, MCP and Computer authority is unchanged. Direct, delegated and Android calls do not inherit the Web tool. GenUI v7 adds text, XY scatter, measured progress and depth-bounded layouts; a weighted 64-unit response budget replaces three-block admission. CI/live qualification pending.
+
+## Web artifact preview and source evidence
+The existing owner-scoped file preview can render bounded HTML in a sandboxed iframe; the default is sanitized and non-executing, while explicit Run scripts enables inline script execution without parent privileges, forms, popups or an action bridge. CSP blocks external subresources/connections; this is not full network isolation and self-navigation remains possible. Download and source revisions use existing artifact IDs. The transcript lists only observed retrieval links and leaves ordinary links in prose. CI/live verification pending.
+
+## Explicit surface routing and public execution outcomes
+Web chat explicitly marks its surface; the gateway forwards recognized markers only on canonical chat paths. Android and unmarked callers do not get Web capabilities by sharing that gateway. Root tool lifecycle retains transport status while projecting a separate conservative outcome and validated operation name from server-owned MCP envelopes. Provider response does not verify external effect. The Web transcript and GenUI share labels; raw aliases are available behind disclosure. No raw tool arguments/results or account identifiers are projected.

@@ -75,6 +75,7 @@ _CAPABILITY_DESCRIPTIONS = {
     "external_apps": "Selected authenticated MCP/API app tools, subject to their own permissions.",
     "memory": "Consent-scoped saved memory reads.",
     "account": "Current personal context, conversation lookup and supported appearance settings.",
+    "surface": "Current client presentation capabilities; no additional account or execution authority.",
 }
 
 

@@ -15,7 +15,7 @@ function current(origin){
   return Boolean(origin&&origin.session&&s.session===origin.session&&s.firstParty&&s.conversationId===origin.conversationId&&s.selectionVersion===origin.selectionVersion&&!s.archiveSelected&&uuid(origin.conversationId)&&uuid(origin.requestId));
 }
 function keyFor(origin,path,schema){
-  if(!current(origin)||typeof path!=="string"||!/^[0-2](?:\.[0-3])?$/.test(path)||typeof schema!=="string"||schema.length>8192)return null;
+  if(!current(origin)||typeof path!=="string"||!/^(?:[0-9]|[1-5][0-9]|6[0-3])(?:\.[0-7]){0,3}$/.test(path)||typeof schema!=="string"||schema.length>8192)return null;
   return JSON.stringify([origin.conversationId,origin.requestId,path,schema]);
 }
 function get(key,session,valid,fallback){

@@ -181,3 +181,22 @@ Native browser voice uses the canonical session contract exclusively; ordinary t
 
 `transcript-store.js` owns native transcript and execution evidence independent of React. Native Approvals and trusted inline receipt review reuse the exact-action reviewer with explicit load and digest-backed decisions. Context Execution displays existing selected-transcript evidence; no speculative state. CI/live acceptance pending.
 
+## Web Surface and GenUI v7
+The same renderer accepts v7 text, scatter with exact accessible values, measured progress and layouts nested to depth three. The response budget charges one unit per widget plus one per eight data items, recursively for layouts, capped at 64. Existing byte limits and fallback behavior remain. Widget session memory accepts bounded nested paths. The Web chat harness discovers schemas with `surface_web_describe`. No custom JS runtime or Android renderer claim.
+
+## HTML previews and evidence presentation
+`NativeFileLibrary.jsx` reuses verified owner-scoped artifact bytes for bounded HTML visual, source and explicit interactive previews. No same-origin or parent action privileges; CSP limits resource loads, but the frame can navigate itself. `PersonalTemplate.jsx` normalizes known file links, shows recorded retrieval evidence only, explains empty tool receipts and places model routing details behind disclosure. Browser regressions and CI qualification pending.
+
+## Explicit surface and tool outcome presentation
+The Web request adapters explicitly mark Web chat; sharing a proxy does not imply Web. Transcript state stores the additive server-projected operation/outcome fields, and both execution cards and GenUI use the same labels. A provider response is not independent effect verification; waiting authorization and uncertainty remain distinct. CI/live qualification pending.
+
+## Curated typography
+The Web font catalog accepts bounded account preference IDs and supplies the same font stack to the picker and Web rendering. `fonts/README.md` lists pinned upstream blobs and notices. Font files are emitted by Vite and loaded on selection, not preloaded. Search and previews do not persist changes; existing revision-checked appearance save remains authoritative. Font styling may synthesize unavailable styles; Android requires its own rendering implementation.
+
+## Web exploration widgets
+Version 7 adds nested tabs, same-unit multi-series charts and local sortable/filterable data grids. All validate exact keys and consume the existing rendering budget. Keyboard tab navigation is supported; inactive panels unmount. Authored HTML frames request credentialless behavior where supported and deny camera, microphone, location and other delegated browser features; self-navigation remains possible and no tool or account authority is granted.
+
+The Web schema guide is maintained in `api/agent_platform/surfaces/web.py`, registered through the server-owned Surface registry. The generic harness consumes only the selected surface's tools and guidance; transport adapters must explicitly identify the client.
+
+### Frontend production-readiness increment
+Submitted user text uses the existing neutral outer bubble; the inner content has no accent-derived fill or border. Recorded tool events now map to semantic activity labels and icons, aggregate routine calls across intervening operations, show at most six summary rows, preserve failure/authorization counts and provide full operations and technical diagnostics. Only actual recorded events are used. Artifact cards remain bound to published response evidence. Browser regressions cover accent isolation and long recorded execution. Live source-result cards, Android parity and authenticated acceptance remain separate gates.

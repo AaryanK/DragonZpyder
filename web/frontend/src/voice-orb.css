@@ -1,4 +1,4 @@
-@import url("https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap");
+/* Use the existing self-hosted font catalog; no third-party request on chat startup. */
 
 /* Match the uploaded voice preview's original fullscreen stage.
    React owns the complete UI; only the original fluid artwork is drawn on
@@ -11,7 +11,7 @@
 .dz-voice-orb-shell{
   position:absolute;inset:0;overflow:hidden;isolation:isolate;
   background:#08090d;color:#e8f3f8;
-  font-family:"DM Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  font-family:"DZ DM Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
   font-size:14px;
 }
 .dz-voice-original-canvas{
@@ -39,7 +39,7 @@
 }
 .dz-voice-orb-brand{
   min-width:0;display:flex;align-items:center;gap:13px;
-  color:#e8f3f8;font-family:"Space Grotesk",system-ui,sans-serif;
+  color:#e8f3f8;font-family:"Space Grotesk","DZ DM Sans",system-ui,sans-serif;
   font-size:clamp(12px,1.4vw,16px);font-weight:700;
   letter-spacing:.09em;white-space:nowrap;
 }
@@ -94,7 +94,7 @@
   color:#e8f3f8;text-align:center;
 }
 .dz-voice-orb-conversation h2{
-  margin:0;font:500 clamp(22px,2.6vw,34px)/1.22 "Space Grotesk",system-ui,sans-serif;
+  margin:0;font:500 clamp(22px,2.6vw,34px)/1.22 "Space Grotesk","DZ DM Sans",system-ui,sans-serif;
   letter-spacing:-.04em;color:#e8f3f8;
 }
 .dz-voice-orb-conversation #companion-status{

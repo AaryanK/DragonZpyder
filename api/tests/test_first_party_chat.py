@@ -201,3 +201,36 @@ def test_history_restores_committed_recovery_without_replaying_or_guessing_turn(
     assert restored[3]["widget_request_id"]==str(rid2)
     assert restored[-1]["recovered_response"] is True
     assert restored[-1]["widget_request_id"]==str(legacy)
+
+
+def test_history_artifacts_require_exact_committed_request_and_ready_owner_output():
+    rid,other,aid,foreign=uuid4(),uuid4(),uuid4(),uuid4()
+    rows=[{"role":"assistant","content":"report","widget_request_id":str(rid)},{"role":"assistant","content":"other","widget_request_id":str(other)},{"role":"assistant","content":"unassociated"}]
+    output={"id":str(aid),"filename":"report.html","size":20}
+    evidence=[{"request_id":rid,"response_artifacts":[{"id":str(aid),"filename":"forged.html"},{"id":str(foreign)}]},{"request_id":other,"response_artifacts":[{"id":str(foreign)}]}]
+    native._attach_history_artifacts(rows,evidence,[output])
+    assert rows[0]["artifacts"]==[output]
+    assert all("artifacts" not in row for row in rows[1:])
+    duplicate=[{"role":"assistant","widget_request_id":str(rid)},{"role":"assistant","widget_request_id":str(rid)}]
+    native._attach_history_artifacts(duplicate,evidence,[output])
+    assert all("artifacts" not in row for row in duplicate)
+
+
+def test_history_progress_is_exact_request_bound_and_does_not_expose_raw_events():
+    rid,other=uuid4(),uuid4()
+    rows=[{"role":"assistant","widget_request_id":str(rid)},{"role":"assistant","widget_request_id":str(other)}]
+    receipt={"request_id":rid,"response_status":"incomplete","response_stream_metrics":{"collector_to_stop_ms":1234,"private":"secret"},
+             "response_progress":[{"type":"tool_status","sequence":3,"id":"one","name":"invoke_tool","status":"returned","operation":"get_pull_request","outcome":"provider_response","elapsed_ms":42,"arguments":{"secret":"private"}},
+                                  {"type":"artifact_status","sequence":4,"artifact":{"filename":"private"}},
+                                  {"type":"tool_status","sequence":5,"id":"two","name":"prepare_mcp_action","status":"returned","outcome":"authorization_required"}]}
+    native._attach_history_progress(rows,[receipt])
+    recorded=rows[0]["recorded_progress"]
+    assert recorded["elapsed_ms"]==1234 and recorded["truncated"] is True
+    assert recorded["status"]=="incomplete" and len(recorded["events"])==2
+    assert recorded["events"][0]["operation"]=="get_pull_request"
+    assert recorded["events"][1]["outcome"]=="authorization_required"
+    assert "private" not in str(recorded) and "secret" not in str(recorded)
+    assert "recorded_progress" not in rows[1]
+    duplicate=[{"role":"assistant","widget_request_id":str(rid)} for _ in range(2)]
+    native._attach_history_progress(duplicate,[receipt])
+    assert all("recorded_progress" not in row for row in duplicate)

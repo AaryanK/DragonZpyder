@@ -1,0 +1,79 @@
+"""Surface declarations bind exactly one registered client and modality."""
+import asyncio
+import pytest
+from langchain_core.tools import tool
+from agent_platform.surfaces import SURFACES
+from agent_platform.surfaces.registry import SurfaceDefinition, SurfaceRegistry
+
+
+def test_builtin_surface_binding():
+    web = SURFACES.bind(product="dragonzpyder", name="web", modality="text")
+    assert [t.name for t in web.tools] == ["surface_web_describe"]
+    assert "surface.web" in web.guidance
+    assert asyncio.run(web.tools[0].ainvoke({}))["schema_version"] == 7
+    for name, modality in [(None, "text"), ("web", "voice"), ("android", "text"), ("android", "voice")]:
+        binding = SURFACES.bind(product="dragonzpyder", name=name, modality=modality)
+        assert not binding.tools and not binding.guidance
+    assert not SURFACES.recognizes("operly", "web")
+    assert not SURFACES.recognizes("dragonzpyder", "unknown")
+    with pytest.raises(ValueError):
+        SURFACES.bind(product="operly", name="web", modality="text")
+
+
+def test_new_surface_registration_requires_no_harness_change():
+    @tool
+    async def surface_desktop_describe() -> dict:
+        """Describe the desktop presentation surface."""
+        return {"surface": "desktop"}
+
+    definition = SurfaceDefinition("desktop", "dragonzpyder", frozenset({"text"}),
+                                   (surface_desktop_describe,), "Desktop guidance")
+    registry = SurfaceRegistry((definition,))
+    assert registry.recognizes("dragonzpyder", "desktop")
+    assert registry.bind(product="dragonzpyder", name="desktop", modality="text").tools == (surface_desktop_describe,)
+    assert not registry.bind(product="dragonzpyder", name=None, modality="text").tools
+    assert not registry.bind(product="dragonzpyder", name="desktop", modality="voice").tools
+    with pytest.raises(ValueError, match="Duplicate surface"):
+        SurfaceRegistry((definition, definition))
+    with pytest.raises(ValueError, match="namespace"):
+        SurfaceRegistry((SurfaceDefinition("android", "dragonzpyder", frozenset({"text"}), (surface_desktop_describe,)),))
+
+
+def test_ingress_can_recognize_surfaces_without_agent_dependencies():
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    subprocess.run(
+        [sys.executable, "-c", """
+import sys
+sys.modules["langchain_core"] = None
+from agent_platform.surfaces import SURFACES
+assert SURFACES.recognizes("dragonzpyder", "web")
+assert not SURFACES.recognizes("operly", "web")
+assert not SURFACES.bind(product="dragonzpyder", name="web", modality="voice").tools
+assert not SURFACES.bind(product="dragonzpyder", name="android", modality="text").tools
+"""],
+        cwd=Path(__file__).resolve().parents[1], check=True,
+    )
+
+
+def test_factory_is_only_called_for_selected_surface():
+    calls = []
+
+    @tool
+    async def surface_demo_describe() -> str:
+        """Describe the demonstration surface."""
+        return "demo"
+
+    def factory():
+        calls.append(True)
+        return (surface_demo_describe,)
+
+    registry = SurfaceRegistry((SurfaceDefinition("demo", "dragonzpyder",
+        frozenset({"text"}), tool_factory=factory),))
+    assert registry.recognizes("dragonzpyder", "demo")
+    assert not registry.bind(product="dragonzpyder", name="demo", modality="voice").tools
+    assert calls == []
+    assert registry.bind(product="dragonzpyder", name="demo", modality="text").tools == (surface_demo_describe,)
+    assert calls == [True]
