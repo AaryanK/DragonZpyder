@@ -2,7 +2,7 @@ import React from "react";
 import {AppearanceEditor} from "./AppearanceSettings.jsx";
 import {useWorkspaceState,workspaceState} from "./runtime.jsx";
 import {marked} from "marked";
-import {validDeskLayout,validApplicationLayout,componentId,DESK_COMPONENTS,deskTree,bindingKey,projectRecordedDataset,deriveNumericDataset,buildDatasetArguments} from "./workspace-layout.js";
+import {validDeskLayout,validApplicationLayout,normalizeProposalLayout,componentId,DESK_COMPONENTS,deskTree,bindingKey,projectRecordedDataset,deriveNumericDataset,buildDatasetArguments} from "./workspace-layout.js";
 import {useSharedWorksheet} from "./workspace-state.js";
 import {LiveRecords,validLiveSource} from "./LiveRecords.jsx";
 import {useRememberedWidget,RememberWidget} from "./WidgetState.jsx";
@@ -46,7 +46,7 @@ function validApplication(x){
    return ((c.view==="import"&&!Object.hasOwn(c,"input_argument"))||(c.view==="exchange"&&bindingKey(c.input_argument)))&&ds.some(d=>d.id===c.dataset)&&typeof c.result_id==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(c.result_id)&&Array.isArray(c.path)&&c.path.length<=8&&c.path.every(bindingKey)&&bindingKey(c.label_key)&&bindingKey(c.value_key)&&c.label_key!==c.value_key;
   }
   if(exact(c,["id","title","datasets","view","operation"])){
-   return c.view==="compare"&&Array.isArray(c.datasets)&&c.datasets.length===2&&new Set(c.datasets).size===2&&c.datasets.every(id=>ds.some(d=>d.id===id&&d.kind==="numeric"))&&["sum","difference","ratio"].includes(c.operation);
+   return c.view==="compare"&&Array.isArray(c.datasets)&&c.datasets.length===2&&new Set(c.datasets).size===2&&c.datasets.every(id=>ds.some(d=>d.id===id&&d.kind==="numeric"))&&["sum","difference","ratio","profit_margin"].includes(c.operation);
   }
   if(!exact(c,["id","title","dataset","view"]))return false;
   const d=ds.find(d=>d.id===c.dataset);
@@ -132,6 +132,10 @@ export function extractGenerativeUI(input,{preview=false}={}){
     }
     let data;
     try{data=JSON.parse(t.text);}catch{pendingMarkdown+=t.raw;continue;}
+    if(data?.version===7&&["workspace_layout","workspace_layout_auto",...applicationTypes].includes(data.type)){
+      const ids=applicationTypes.includes(data.type)?(Array.isArray(data.components)?data.components.map(c=>c?.id):[]):null;
+      data={...data,layout:normalizeProposalLayout(data.layout,ids)};
+    }
     if(!validGenerativeUI(data)||usedBudget+renderCost(data)>responseRenderBudget){pendingMarkdown+=t.raw;continue;}
     usedBudget+=renderCost(data);
     const index=accepted++;
@@ -421,7 +425,7 @@ function DerivedDatasetView({application,component,origin,index}){
  const b=useSharedWorksheet({version:7,type:"workspace_sheet",title:right.title,items:right.items},origin,index+"."+application.datasets.indexOf(right));
  const items=deriveNumericDataset(left,right,a.values,b.values,component.operation);
  if(!items)return <p role="status">Matching valid numeric values are required in both datasets.</p>;
- return <div><p>{left.title} · {component.operation} · {right.title}</p><dl className="dz-bound-records">{items.map(item=><React.Fragment key={item.label}><dt>{item.label}</dt><dd>{format(item.value)}</dd></React.Fragment>)}</dl><Line items={items}/></div>;
+ return <div><p>{left.title} · {component.operation} · {right.title}</p><dl className="dz-bound-records">{items.map(item=><React.Fragment key={item.label}><dt>{item.label}</dt><dd>{format(item.value)}{component.operation==="profit_margin"?"%":""}</dd></React.Fragment>)}</dl><Line items={items}/></div>;
 }
 export function ApplicationPane({application,component,origin,index,evidence}){
  const dataset=application.datasets.find(d=>d.id===component.dataset);

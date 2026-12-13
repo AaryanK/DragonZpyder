@@ -1,7 +1,7 @@
 import {evaluateWorkbook} from "../src/workbook-calc.js";
 import test from "node:test";
 import assert from "node:assert/strict";
-import {buildDatasetArguments,deriveNumericDataset,projectRecordedDataset,validDeskLayout,deskGrid,dockDesk,editDesk,DEFAULT_DESK} from "../src/workspace-layout.js";
+import {normalizeProposalLayout,buildDatasetArguments,deriveNumericDataset,projectRecordedDataset,validDeskLayout,deskGrid,dockDesk,editDesk,DEFAULT_DESK} from "../src/workspace-layout.js";
 test("recursive layouts, tabs, docking and legacy compatibility",()=>{
  const tree={panels:DEFAULT_DESK.panels,tree:{type:"split",axis:"horizontal",children:[{type:"split",axis:"vertical",children:[{type:"panel",id:"work"},{type:"panel",id:"sources"}]},{type:"panel",id:"chat"}]}};
  assert.ok(validDeskLayout(DEFAULT_DESK));assert.ok(validDeskLayout(tree));
@@ -71,4 +71,22 @@ test("outbound MCP exchange preserves recorded scalar argument shape and denies 
  assert.equal(buildDatasetArguments(record,"items",data,["NaN","4"]),null);
  assert.equal(buildDatasetArguments(record,"items",{...data,kind:"text"},["x","y"]),null);
  assert.deepEqual(buildDatasetArguments({arguments:{items:[true,false]}},"items",{...data,kind:"toggle"},["0","1"]),{items:[false,true]});
+});
+
+
+test("tree-only proposals normalize safely and profit margin reacts to edited values",()=>{
+ const layout={"tree":{"type":"split","axis":"horizontal","children":[{"type":"panel","id":"chat"},{"type":"split","axis":"vertical","children":[{"type":"panel","id":"files"},{"type":"tabs","children":[{"type":"panel","id":"activity"},{"type":"panel","id":"apps"}]}]}]}};
+ const normalized=normalizeProposalLayout(layout);
+ assert.ok(validDeskLayout(normalized));
+ assert.deepEqual(normalized.panels.map(p=>p.id),["chat","files","activity","apps"]);
+ const bad={tree:{type:"tabs",children:[{type:"panel",id:"chat"},{type:"panel",id:"chat"}]}};
+ assert.equal(normalizeProposalLayout(bad),bad);
+ const authority={...layout,owner:"fake"};assert.equal(normalizeProposalLayout(authority),authority);
+ const app={"version":7,"type":"workspace_application_auto","title":"Revenue and expenses (sample data)","layout":{"tree":{"type":"split","axis":"horizontal","children":[{"type":"panel","id":"chat"},{"type":"split","axis":"vertical","children":[{"type":"tabs","children":[{"type":"panel","id":"c_revenue"},{"type":"panel","id":"c_expenses"}]},{"type":"tabs","children":[{"type":"panel","id":"c_profit"},{"type":"panel","id":"c_margin"}]}]}]}},"datasets":[{"id":"d_revenue","title":"Revenue","kind":"numeric","items":[{"label":"Jan","value":100},{"label":"Feb","value":150}]},{"id":"d_expenses","title":"Expenses","kind":"numeric","items":[{"label":"Jan","value":60},{"label":"Feb","value":90}]}],"components":[{"id":"c_revenue","title":"Edit revenue","dataset":"d_revenue","view":"grid"},{"id":"c_expenses","title":"Edit expenses","dataset":"d_expenses","view":"grid"},{"id":"c_profit","title":"Profit","datasets":["d_revenue","d_expenses"],"view":"compare","operation":"difference"},{"id":"c_margin","title":"Profit margin (%)","datasets":["d_revenue","d_expenses"],"view":"compare","operation":"profit_margin"}]};
+ const valid=normalizeProposalLayout(app.layout,app.components.map(c=>c.id));
+ assert.equal(valid.panels.length,5);
+ const [a,b]=app.datasets;
+ assert.deepEqual(deriveNumericDataset(a,b,["100","150"],["60","90"],"profit_margin"),[{label:"Jan",value:40},{label:"Feb",value:40}]);
+ assert.equal(deriveNumericDataset(a,b,["120","150"],["60","90"],"profit_margin")[0].value,50);
+ assert.equal(deriveNumericDataset(a,b,["0","150"],["60","90"],"profit_margin"),null);
 });
