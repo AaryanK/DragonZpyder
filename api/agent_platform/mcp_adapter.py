@@ -146,6 +146,11 @@ def reviewed_public_catalog_entries(*, enabled_flag="DRAGONZPYDER_MCP_PERSONAL_P
                     or not isinstance(description, str)
                     or len(description) > 500):
                 raise ValueError("Bad MCP manifest")
+            from .mcp_connections import _safe_https, ConnectionDenied
+            try:
+                _safe_https(url)
+            except ConnectionDenied as exc:
+                raise ValueError("Unreviewed public MCP endpoint") from exc
             parsed = urlsplit(url)
             if (parsed.scheme != "https" or not parsed.hostname
                     or parsed.hostname not in hosts or parsed.port not in (None, 443)
@@ -164,6 +169,7 @@ def reviewed_public_catalog_entries(*, enabled_flag="DRAGONZPYDER_MCP_PERSONAL_P
                 McpGrant(provider, url, frozenset({parsed.hostname}), {}, exact_names, isolated=isolated),
                 exact_names, description,
             ))
+        McpRunCatalog(entries)  # Reject invalid/duplicate entries before binding any tools.
         return entries
     except (KeyError, ValueError, TypeError) as exc:
         raise CapabilityHubError("Invalid reviewed MCP catalog configuration") from exc
