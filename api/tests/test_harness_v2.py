@@ -490,3 +490,43 @@ def test_objective_evidence_keeps_missing_outputs_separate():
     assert [c["status"] for c in checks]==["verified","unconfirmed","observed"]
     receipt=execution_receipt_report({"status":"incomplete","objective_checks":checks})
     assert receipt["objective_verified"] is False and receipt["objective_checks"]==checks
+
+def test_pure_discovery_coalesces_only_successful_graph_local_reads():
+    import asyncio
+    from types import SimpleNamespace
+    from langchain_core.messages import ToolMessage
+    from agent_platform.harness import reuse_pure_discovery
+
+    async def exercise():
+        events = []
+        calls = []
+        telemetry = SimpleNamespace(record_boundary=lambda *args, **kwargs: events.append((args, kwargs)))
+        middleware = reuse_pure_discovery(telemetry)
+
+        def request(name, call_id, args=None):
+            return SimpleNamespace(tool_call={"name": name, "id": call_id, "args": args or {}})
+
+        async def handler(req):
+            call = req.tool_call
+            calls.append(call["id"])
+            await asyncio.sleep(0)
+            return ToolMessage(content="result", tool_call_id=call["id"],
+                               status="error" if call["args"].get("fail") else "success")
+
+        a, b = await asyncio.gather(
+            middleware.awrap_tool_call(request("surface_web_describe", "a"), handler),
+            middleware.awrap_tool_call(request("surface_web_describe", "b"), handler),
+        )
+        assert len(calls) == 1
+        assert [a.tool_call_id, b.tool_call_id] == ["a", "b"]
+        assert {entry[0][1] for entry in events} == {"returned", "retained"}
+        for call_id in ("c", "d"):
+            await middleware.awrap_tool_call(request("surface_web_describe", call_id, {"fail": True}), handler)
+        for call_id in ("e", "f"):
+            await middleware.awrap_tool_call(request("mcp_invoke", call_id), handler)
+        fresh = reuse_pure_discovery()
+        await fresh.awrap_tool_call(request("surface_web_describe", "g"), handler)
+        assert calls[1:] == ["c", "d", "e", "f", "g"]
+
+    asyncio.run(exercise())
+
