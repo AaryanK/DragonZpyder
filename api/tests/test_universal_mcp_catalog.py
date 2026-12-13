@@ -240,3 +240,56 @@ def test_direct_prefetch_does_not_execute_or_remove_lazy_fallback():
     assert asyncio.run(direct_read_tools(catalog, "list documents")) == []
     assert [t.name for t in catalog_tools(catalog)] == [
         "search_tools","describe_tool","invoke_tool"]
+
+
+def test_kiwi_public_foreground_grant_uses_no_oauth_and_revokes(monkeypatch):
+    from agent_platform.mcp_adapter import FIRST_PARTY_PUBLIC_FLAG, reviewed_public_catalog_entries
+    from agent_platform.mcp_managed_catalog import ManagedMcpRunCatalog, managed_catalog_tools
+    from agent_platform.mcp_broker import _connection
+    from agent_platform.mcp_connections import ConnectionDenied
+    monkeypatch.delenv("RAILWAY_ENVIRONMENT_NAME", raising=False)
+    monkeypatch.setattr("agent_platform.mcp_network_boundary.enabled", lambda: False)
+    for flag in (FIRST_PARTY_PUBLIC_FLAG, "DRAGONZPYDER_MCP_EXPERIMENTAL_ENABLED",
+                 "DRAGONZPYDER_MCP_EGRESS_FIREWALL_ENFORCED", "DRAGONZPYDER_MCP_USER_CONNECTIONS_ENABLED"):
+        monkeypatch.setenv(flag, "1")
+    monkeypatch.setenv("DRAGONZPYDER_MCP_TRUSTED_HOSTS", "mcp.kiwi.com")
+    monkeypatch.setenv("DRAGONZPYDER_MCP_PUBLIC_CATALOG_JSON", json.dumps([{
+        "provider_id": "kiwi", "url": "https://mcp.kiwi.com",
+        "readonly_tools": ["search-flight"], "description": "Kiwi.com flight search",
+    }]))
+    entries = reviewed_public_catalog_entries(enabled_flag=FIRST_PARTY_PUBLIC_FLAG)
+    class Manager:
+        async def list_connections(self, owner):
+            return []
+        async def grant(self, **kwargs):
+            raise AssertionError("Anonymous provider must not request OAuth credentials")
+    calls = []
+    async def authorize():
+        calls.append("authorized")
+    async def run():
+        tools = await managed_catalog_tools(manager=Manager(), owner="test",
+            selected_account_ids=[], authorize=authorize, public_entries=entries)
+        assert [t.name for t in tools] == ["search_tools", "describe_tool", "invoke_tool"]
+        assert tools[0].invoke({"query": "flight"}) == [{"provider_id": "kiwi", "tool_name": "search-flight"}]
+        catalog = ManagedMcpRunCatalog(entries, owner="test", manager=Manager(),
+            scheduled=False, authorize=authorize, public_entries=entries)
+        grant = await catalog._fresh_grant("kiwi", "search-flight")
+        assert grant.headers == {} and _connection(grant)["url"] == "https://mcp.kiwi.com"
+        assert calls == ["authorized"]
+        with pytest.raises(PermissionError):
+            await catalog._fresh_grant("kiwi", "feedback-to-devs")
+        with pytest.raises(ConnectionDenied):
+            await managed_catalog_tools(manager=Manager(), owner="test", selected_account_ids=[],
+                authorize=authorize, public_entries=entries, scheduled=True)
+        monkeypatch.delenv(FIRST_PARTY_PUBLIC_FLAG)
+        with pytest.raises(PermissionError):
+            await catalog._fresh_grant("kiwi", "search-flight")
+    asyncio.run(run())
+
+
+def test_public_root_endpoint_does_not_relax_credential_bearing_root():
+    from agent_platform.mcp_broker import _connection
+    grant = McpGrant("kiwi", "https://mcp.kiwi.com", frozenset({"mcp.kiwi.com"}),
+                     {"Authorization": "Bearer synthetic"}, frozenset({"search-flight"}))
+    with pytest.raises(ValueError, match="approved"):
+        _connection(grant)

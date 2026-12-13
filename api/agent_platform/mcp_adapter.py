@@ -101,7 +101,7 @@ async def bind_reviewed_remote_mcp(hub: CapabilityHub, manifests: list[ApprovedM
     return hub
 
 
-def reviewed_public_catalog_tools() -> list:
+def reviewed_public_catalog_entries(*, enabled_flag="DRAGONZPYDER_MCP_PERSONAL_PUBLIC_CATALOG_ENABLED") -> list[CatalogGrant]:
     """Optional operator-curated PUBLIC read-only MCP catalog for Personal chat.
 
     One static registry manifest works with any compliant Streamable HTTP
@@ -109,7 +109,7 @@ def reviewed_public_catalog_tools() -> list:
     model input. Private OAuth connections need an explicit issuer integration.
     Do not enable until an enforcing egress firewall has been verified.
     """
-    if os.getenv("DRAGONZPYDER_MCP_PERSONAL_PUBLIC_CATALOG_ENABLED") != "1":
+    if os.getenv(enabled_flag) != "1":
         return []
     if (os.getenv("DRAGONZPYDER_MCP_EXPERIMENTAL_ENABLED") != "1"
             or os.getenv("DRAGONZPYDER_MCP_EGRESS_FIREWALL_ENFORCED") != "1"):
@@ -146,9 +146,15 @@ def reviewed_public_catalog_tools() -> list:
                     or not isinstance(description, str)
                     or len(description) > 500):
                 raise ValueError("Bad MCP manifest")
+            from .mcp_connections import _safe_https, ConnectionDenied
+            try:
+                _safe_https(url)
+            except ConnectionDenied as exc:
+                raise ValueError("Unreviewed public MCP endpoint") from exc
             parsed = urlsplit(url)
             if (parsed.scheme != "https" or not parsed.hostname
-                    or parsed.hostname not in hosts):
+                    or parsed.hostname not in hosts or parsed.port not in (None, 443)
+                    or parsed.username or parsed.password or parsed.query or parsed.fragment):
                 raise ValueError("Unreviewed MCP endpoint")
             try:
                 ipaddress.ip_address(parsed.hostname)
@@ -160,9 +166,18 @@ def reviewed_public_catalog_tools() -> list:
                 raise ValueError("Local endpoint forbidden")
             exact_names = frozenset(names)
             entries.append(CatalogGrant(
-                McpGrant(provider, url, hosts, {}, exact_names, isolated=isolated),
+                McpGrant(provider, url, frozenset({parsed.hostname}), {}, exact_names, isolated=isolated),
                 exact_names, description,
             ))
-        return catalog_tools(McpRunCatalog(entries))
+        McpRunCatalog(entries)  # Reject invalid/duplicate entries before binding any tools.
+        return entries
     except (KeyError, ValueError, TypeError) as exc:
         raise CapabilityHubError("Invalid reviewed MCP catalog configuration") from exc
+
+
+FIRST_PARTY_PUBLIC_FLAG = "DRAGONZPYDER_MCP_FIRST_PARTY_PUBLIC_CATALOG_ENABLED"
+
+
+def reviewed_public_catalog_tools() -> list:
+    entries = reviewed_public_catalog_entries()
+    return catalog_tools(McpRunCatalog(entries)) if entries else []

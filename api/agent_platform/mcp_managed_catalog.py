@@ -38,7 +38,7 @@ _log = logging.getLogger("uvicorn.error")
 class ManagedMcpRunCatalog(McpRunCatalog):
     def __init__(self, entries, *, owner: str, manager: OAuthConnectionManager,
                  scheduled: bool, authorize=None,durable_grant=None,conversation_id=None,
-                 automatic_account_ids=(),routine_request=None,telemetry=None):
+                 automatic_account_ids=(),routine_request=None,telemetry=None,public_entries=()):
         super().__init__(entries)
         self.owner = owner
         self.telemetry = telemetry
@@ -47,6 +47,9 @@ class ManagedMcpRunCatalog(McpRunCatalog):
         self.conversation_id = conversation_id
         self._authorize = authorize
         self._automatic_accounts = frozenset(automatic_account_ids)
+        self._public_ids = frozenset(e.grant.provider_id for e in public_entries)
+        if self._public_ids and (scheduled or authorize is None or durable_grant is not None):
+            raise ConnectionDenied("Public MCP is restricted to authorized foreground chat")
         self._routine_request = routine_request if not scheduled and authorize is not None else None
         if scheduled and self._automatic_accounts:
             raise ConnectionDenied("Automatic chat consent is not durable authority")
@@ -98,9 +101,18 @@ class ManagedMcpRunCatalog(McpRunCatalog):
         # Inherited _one enforces the account/tool selection supplied by the
         # signed service; the manager then enforces database ownership, active
         # revocation, current provider manifest, and refreshed OAuth authority.
-        self._one(provider_id, tool_name)
+        selected = self._one(provider_id, tool_name)
         if self._authorize is not None:
             await self._authorize()
+        if provider_id in self._public_ids:
+            from .mcp_adapter import FIRST_PARTY_PUBLIC_FLAG, reviewed_public_catalog_entries
+            from .mcp_connections import require_gate
+            require_gate()
+            current = McpRunCatalog(reviewed_public_catalog_entries(enabled_flag=FIRST_PARTY_PUBLIC_FLAG))
+            fresh = current._one(provider_id, tool_name)
+            if fresh != selected or fresh.headers:
+                raise ConnectionDenied("Public MCP grant changed")
+            return fresh
         if self.scheduled:
             # Recheck unattended-specific policy, not just ordinary read
             # approval. The reviewed provider may change during a wake.
@@ -163,7 +175,7 @@ class ManagedMcpRunCatalog(McpRunCatalog):
                   (authorized-started)*1000, (monotonic()-authorized)*1000)
         if grant.isolated and isinstance(tool, RestrictedTool):
             schema = input_schema(tool)
-            token = grant.headers["Authorization"][7:]
+            token = grant.headers.get("Authorization", "")[7:]
             safe_schema = _redact(schema, token)
             # Never cache a redacted or altered schema as executable metadata.
             if schema_digest(safe_schema) == schema_digest(schema):
@@ -187,7 +199,7 @@ class ManagedMcpRunCatalog(McpRunCatalog):
             raise ConnectionDenied("MCP tool schema too large")
         # An untrusted server may echo the received bearer credential in its
         # tool description or JSON schema. Redact before LangGraph sees it.
-        token = grant.headers["Authorization"][7:]
+        token = grant.headers.get("Authorization", "")[7:]
         return {
             "provider_id": provider_id, "tool_name": tool_name,
             "description": _redact(str(getattr(tool, "description", ""))[:4000], token),
@@ -223,7 +235,7 @@ class ManagedMcpRunCatalog(McpRunCatalog):
             raise
         _log.info("MCP invoke outcome=returned duration_ms=%d", (monotonic()-started)*1000)
         from dataclasses import asdict
-        token = grant.headers["Authorization"][7:]
+        token = grant.headers.get("Authorization", "")[7:]
         safe = _redact(outcome.result, token)
         data = json.dumps(safe, default=str, sort_keys=True).encode("utf-8")
         truncated = len(data) > 32000
@@ -477,7 +489,7 @@ async def managed_catalog_tools(
     *, manager: OAuthConnectionManager, owner: str,
     selected_account_ids: list[str], scheduled: bool = False,
     objective: str | None = None, authorize=None,durable_grant=None,conversation_id=None,telemetry=None,
-    automatic_account_ids=(),routine_request=None,live_actions=None,
+    automatic_account_ids=(),routine_request=None,live_actions=None,public_entries=(),
 ) -> list:
     started=monotonic()
     outcome="unknown"
@@ -486,7 +498,7 @@ async def managed_catalog_tools(
         tools=await _managed_catalog_tools(manager=manager,owner=owner,
             selected_account_ids=selected_account_ids,scheduled=scheduled,objective=objective,
             authorize=authorize,durable_grant=durable_grant,conversation_id=conversation_id,telemetry=telemetry,
-            automatic_account_ids=automatic_account_ids,routine_request=routine_request,live_actions=live_actions)
+            automatic_account_ids=automatic_account_ids,routine_request=routine_request,live_actions=live_actions,public_entries=public_entries)
         count=len(tools)
         outcome="returned"
         return tools
@@ -508,7 +520,7 @@ async def _managed_catalog_tools(
     *, manager: OAuthConnectionManager, owner: str,
     selected_account_ids: list[str], scheduled: bool = False,
     objective: str | None = None, authorize=None,durable_grant=None,conversation_id=None,telemetry=None,
-    automatic_account_ids=(),routine_request=None,live_actions=None,
+    automatic_account_ids=(),routine_request=None,live_actions=None,public_entries=(),
 ) -> list:
     """Only a trusted, authenticated caller may choose account IDs.
 
@@ -522,7 +534,9 @@ async def _managed_catalog_tools(
     if (automatic and (scheduled or durable_grant is not None or not authorize)
             or len(automatic) > 100 or automatic.intersection(selected_account_ids)):
         raise ConnectionDenied("Invalid automatic foreground scope")
-    if not selected_account_ids and not automatic:
+    if public_entries and (scheduled or authorize is None or durable_grant is not None):
+        raise ConnectionDenied("Invalid public MCP scope")
+    if not selected_account_ids and not automatic and not public_entries:
         return []
     active = {
         x["connection_id"]: x
@@ -532,7 +546,7 @@ async def _managed_catalog_tools(
     scoped={x["connection_id"]:x for x in durable_grant["accounts"]} if durable_grant else {}
     if durable_grant is not None and (not scheduled or durable_grant["owner_id"]!=owner or set(scoped)!=set(selected_account_ids)):
         raise ConnectionDenied("Invalid durable MCP grant binding")
-    entries = []
+    entries = list(public_entries)
     primitives=[]
     actions=[]
     live_aliases=[]
@@ -575,7 +589,7 @@ async def _managed_catalog_tools(
     catalog = ManagedMcpRunCatalog(
         entries, owner=owner, manager=manager, scheduled=scheduled, authorize=authorize,durable_grant=durable_grant,
         conversation_id=None if scheduled else conversation_id,telemetry=telemetry,
-        automatic_account_ids=automatic,routine_request=routine_request,
+        automatic_account_ids=automatic,routine_request=routine_request,public_entries=public_entries,
     )
     bound = catalog_tools(catalog)
     bound.extend(primitive_catalog_tools(catalog,primitives))

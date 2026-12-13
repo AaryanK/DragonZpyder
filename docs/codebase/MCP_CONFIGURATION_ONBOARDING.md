@@ -48,3 +48,36 @@ new tool discovery across conversations, schema and provider-denial behavior.
 This is the OAuth registration increment; no generic API-key or anonymous
 server onboarding, hot reload, edit/remove UI, universal resource/prompt
 discovery, or provider-specific OAuth cross-origin/elicitation qualification.
+
+
+## Anonymous foreground pilot: Kiwi.com
+
+The existing operator-reviewed public manifest now feeds the same progressive
+catalog as authenticated providers in signed-in foreground text chat. This is
+not yet anonymous admin CRUD, automatic public tool authorization, workflow
+support, or Connected Apps directory parity. Existing OAuth registration stays
+unchanged. Do not enable the legacy Personal catalog just to enable this path.
+
+After verifying provider terms and rate limits, deployed revision parity on
+API and private namespace execution host, egress and live discovery, configure
+these API-only settings (merge rather than overwrite any existing manifest or
+trusted host list):
+
+- `DRAGONZPYDER_MCP_FIRST_PARTY_PUBLIC_CATALOG_ENABLED=1`
+- `DRAGONZPYDER_MCP_EXPERIMENTAL_ENABLED=1`
+- `DRAGONZPYDER_MCP_TRUSTED_HOSTS=mcp.kiwi.com` (include other reviewed hosts)
+- `DRAGONZPYDER_MCP_PUBLIC_CATALOG_JSON`:
+
+```json
+[{"provider_id":"kiwi","url":"https://mcp.kiwi.com","description":"Kiwi.com flight search and booking links","readonly_tools":["search-flight"]}]
+```
+
+Official announcement: https://media.kiwi.com/company-news/kiwi-com-releases-mcp-server-prototype/ .
+The existing MCP gates and production namespace isolation remain mandatory.
+Do not fake OAuth or forward credentials to public servers. Disable the pilot
+flag to revoke new public reads, including in already-bound foreground runs.
+The published search-flight name is not live verification. Test initialize,
+tools/list, schema and a real search before production activation. A flight
+booking link is not a completed booking. No feedback mutation is authorized by
+this manifest. The public provider should be found via search_tools; app directory
+and admin registration still require follow-up under #371.
