@@ -1024,3 +1024,17 @@ Existing paths: `web/main.py`, `web/frontend/src/runtime.jsx`, `web/frontend/src
 - [`api/agent_platform/google_workspace_mcp.py`](../../api/agent_platform/google_workspace_mcp.py) — Pinned opt-in Google service profiles and OAuth parameters; live qualification pending.
 - [`api/tests/test_google_workspace_mcp.py`](../../api/tests/test_google_workspace_mcp.py) — Offline provider registry and token endpoint boundary tests.
 - [`docs/codebase/GOOGLE_WORKSPACE_MCP_ROLLOUT.md`](../../docs/codebase/GOOGLE_WORKSPACE_MCP_ROLLOUT.md) — Deployment prerequisites and remaining qualification.
+
+
+### Workflow capability contracts
+
+- [`api/tests/test_workflow_capability_bindings.py`](../../api/tests/test_workflow_capability_bindings.py) — Provider-neutral execution and durable plan acceptance tests.
+- [`docs/workflow-capability-resolution.md`](../../docs/workflow-capability-resolution.md) — Incremental capability migration and remaining qualification.
+
+- [`api/agent_platform/external_callers.py`](../../api/agent_platform/external_callers.py) — Authenticated external MCP tool injection and request fencing.
+- [`api/tests/test_external_callers.py`](../../api/tests/test_external_callers.py) — External caller configuration and isolation tests.
+
+- [`api/agent_platform/workflow_providers.py`](../../api/agent_platform/workflow_providers.py) — Trusted durable provider composition and scoped reconstruction.
+
+- [`api/agent_platform/external_workflows.py`](../../api/agent_platform/external_workflows.py) — Caller-owned renewable grant and durable workflow ledger adapter.
+- [`api/tests/test_external_workflows.py`](../../api/tests/test_external_workflows.py) — Exact grant and external workflow scope regression tests.

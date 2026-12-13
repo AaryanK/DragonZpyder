@@ -191,6 +191,17 @@ class MediaRun:
                 "objective_verified":False}
 
 
+from .capability_hub import WorkflowContract, with_workflow_contract
+
+# Even observations use metered inference; never replay uncertain paid calls.
+MEDIA_WORKFLOW_CONTRACTS = {
+    "inspect_image": WorkflowContract("Metered image observation and receipt","write",("file_id","question")),
+    "transcribe_audio": WorkflowContract("Metered audio transcript and receipt","write",("file_id",)),
+    "generate_image": WorkflowContract("Generated image artifact and receipt","write",("prompt",)),
+    "generate_speech": WorkflowContract("Generated speech artifact and receipt","write",("text",)),
+}
+
+
 def media_tools(run):
     from langchain_core.tools import tool,ToolException
     if not isinstance(run,MediaRun):
@@ -281,4 +292,4 @@ def media_tools(run):
     for item in selected:
         item.handle_tool_error=True
         item.handle_validation_error="Invalid media tool arguments"
-    return selected
+    return [with_workflow_contract(t,MEDIA_WORKFLOW_CONTRACTS[t.name]) for t in selected]

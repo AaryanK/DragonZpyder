@@ -160,7 +160,9 @@ def build_web_surface_tools() -> tuple:
                     "mcp_apps_host_enabled":apps_enabled,
                 }}
 
-    return (surface_web_describe,)
+    from ..capability_hub import WorkflowContract, with_workflow_contract
+    return (with_workflow_contract(surface_web_describe,
+            WorkflowContract("Web presentation schema and guidance", "pure")),)
 
 
 WEB_SURFACE = SurfaceDefinition(

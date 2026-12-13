@@ -377,3 +377,18 @@ def test_github_setup_rejects_foreign_or_revoked_account():
     with pytest.raises(c.ConnectionDenied):
         asyncio.run(_github_setup_status(manager, "owner-one", alias))
     manager.inspect_provider_access.assert_not_awaited()
+
+
+def test_wire_diagnostics_classify_nested_errors_without_remote_text():
+    import httpx
+    request = httpx.Request("POST", "https://example.com")
+    for status, category in ((403, "http_auth_denied"), (404, "http_not_found"),
+                             (429, "http_rate_limited"), (502, "http_server_error")):
+        failure = httpx.HTTPStatusError("untrusted secret", request=request,
+                                        response=httpx.Response(status, request=request))
+        grouped = ExceptionGroup("untrusted group", [ExceptionGroup("nested", [failure])])
+        assert b.child_failure(grouped) == category
+        assert b.launcher_failure(b"DZ_MCP_CHILD_CATEGORY=" + category.encode() + b"\n") == category
+    assert b.child_failure(httpx.ConnectError("untrusted secret", request=request)) == "transport_connect"
+    assert b.child_failure(RuntimeError("untrusted secret")) == "child_rejected"
+    assert b.child_failure(RuntimeError("No approved MCP tools were available")) == "tool_unavailable"

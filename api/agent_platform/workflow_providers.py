@@ -1,0 +1,104 @@
+"""Composition root for durable provider adapters."""
+from dataclasses import dataclass
+from typing import Any
+from .capability_hub import (DurableCapabilityProvider, DurableCapabilityRegistry,
+                            declared_workflow_contracts)
+
+
+@dataclass(frozen=True, repr=False)
+class BindingContext:
+    owner: str
+    authorize: Any
+    db_factory: Any
+    app_state: Any
+    run_id: Any
+    attachment_ids: tuple
+    telemetry: Any = None
+
+
+def surface_contracts(plan):
+    from .surfaces import SURFACES
+    return declared_workflow_contracts(SURFACES.bind(
+        product="dragonzpyder",name=plan.client_surface,modality="text").tools)
+
+
+async def bind_surface(plan,context,names):
+    from .surfaces import SURFACES
+    return SURFACES.bind(product="dragonzpyder",name=plan.client_surface,modality="text").tools
+
+
+def appearance_contracts(plan):
+    from .product_appearance import APPEARANCE_WORKFLOW_CONTRACTS
+    return APPEARANCE_WORKFLOW_CONTRACTS if plan.allow_appearance else {}
+
+
+async def bind_appearance(plan,context,names):
+    from .product_appearance import appearance_tools
+    if not getattr(context.app_state,"personal_appearance_ready",False):
+        raise PermissionError("Appearance capability unavailable")
+    return appearance_tools(owner=context.owner,db_factory=context.db_factory,authorize=context.authorize)
+
+
+def memory_contracts(plan):
+    from .memory import MEMORY_WORKFLOW_CONTRACTS
+    return MEMORY_WORKFLOW_CONTRACTS
+
+
+async def bind_memory(plan,context,names):
+    import os
+    from .memory import native_memory_tools
+    if (not getattr(context.app_state,"personal_memory_ready",False)
+            or os.getenv("DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED","1")!="1"):
+        raise PermissionError("Memory recall unavailable")
+    return native_memory_tools(owner=context.owner,db_factory=context.db_factory,
+                               authorize=context.authorize,telemetry=context.telemetry)
+
+
+def account_contracts(plan):
+    from .user_context import ACCOUNT_WORKFLOW_CONTRACTS
+    return ACCOUNT_WORKFLOW_CONTRACTS
+
+
+async def bind_account(plan,context,names):
+    import os
+    from identity.http_bridge import _identity_db
+    from .user_context import UserContext,user_context_tools
+    return user_context_tools(UserContext(
+        owner=context.owner,authorize=context.authorize,identity_db=_identity_db,
+        conversation_db=context.db_factory,connections=getattr(context.app_state,"mcp_connections",None),
+        selected_connections=tuple(plan.mcp_connection_ids),
+        interaction_modality="scheduled",conversation_id=str(plan.conversation_id),
+        appearance_ready=bool(getattr(context.app_state,"personal_appearance_ready",False)),
+        memory_recall_ready=bool(getattr(context.app_state,"personal_memory_ready",False)
+            and os.getenv("DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED","1")=="1")))
+
+
+def media_contracts(plan):
+    from .media_tools import MEDIA_WORKFLOW_CONTRACTS
+    return MEDIA_WORKFLOW_CONTRACTS if plan.allow_media else {}
+
+
+async def bind_media(plan,context,names):
+    from .media_tools import MediaRun,media_tools
+    run=MediaRun(owner=context.owner,run_id=context.run_id,allowed_ids=list(context.attachment_ids),
+                 db_factory=context.db_factory,authorize=context.authorize,http=context.app_state.http)
+    return media_tools(run)
+
+
+def mcp_contracts(plan):
+    if not plan.mcp_connection_ids:
+        return {}
+    from .mcp_managed_catalog import MCP_READ_WORKFLOW_CONTRACTS
+    from .mcp_actions import WORKFLOW_ACTION_NAME,WORKFLOW_ACTION_CONTRACT
+    return {**MCP_READ_WORKFLOW_CONTRACTS,WORKFLOW_ACTION_NAME:WORKFLOW_ACTION_CONTRACT}
+
+
+REGISTRY=DurableCapabilityRegistry((
+    DurableCapabilityProvider("surface",surface_contracts,bind_surface),
+    DurableCapabilityProvider("appearance",appearance_contracts,bind_appearance),
+    DurableCapabilityProvider("memory",memory_contracts,bind_memory),
+    DurableCapabilityProvider("account",account_contracts,bind_account),
+    DurableCapabilityProvider("media",media_contracts,bind_media),
+    # MCP is already rebound under its phase-specific grants.
+    DurableCapabilityProvider("mcp",mcp_contracts),
+))

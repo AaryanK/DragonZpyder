@@ -27,7 +27,9 @@ def build_android_surface_tools() -> tuple:
                 "presentation": ["markdown", "tables", "math", "code", "artifact_receipts",
                                  "recorded_execution_activity"]}
 
-    return (surface_android_describe,)
+    from ..capability_hub import WorkflowContract, with_workflow_contract
+    return (with_workflow_contract(surface_android_describe,
+            WorkflowContract("Android presentation schema and guidance", "pure")),)
 
 
 ANDROID_SURFACE = SurfaceDefinition(

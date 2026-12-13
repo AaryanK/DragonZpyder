@@ -115,8 +115,17 @@ async def update_appearance(db, *, owner, payload: AppearanceInput):
         await record_appearance_change(db,owner=owner,revision=result["revision"])
         return result
 
+from .capability_hub import WorkflowContract, with_workflow_contract
+
+APPEARANCE_WORKFLOW_CONTRACTS = {
+    "appearance_get": WorkflowContract("Persisted preferences and revision", "read"),
+    "appearance_update": WorkflowContract(
+        "Committed preferences and revision", "write", ("expected_revision",)),
+}
+
+
 def appearance_tools(*, owner, db_factory, authorize):
-    """Bind only to a trusted interactive Personal run; recheck live authority each call."""
+    """Bind to a trusted owner-scoped run; recheck live authority each call."""
     from langchain_core.tools import tool
 
     @tool("appearance_get")
@@ -137,4 +146,5 @@ def appearance_tools(*, owner, db_factory, authorize):
                 if exc.status_code != 409:
                     raise
                 return {"error": "revision_conflict", "message": "Read latest appearance; do not blindly retry."}
-    return [read,change]
+    return [with_workflow_contract(t, APPEARANCE_WORKFLOW_CONTRACTS[t.name])
+            for t in (read, change)]

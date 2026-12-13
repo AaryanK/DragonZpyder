@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-12-13 — UI integration reconciliation with durable capability registry
+
+- Reconcile develop's external workflow delegation, live MCP discovery and safe wire diagnostics with result-bound Apps, native workspace layouts, and editor changes. Retain existing finite-only appearance changes, literal patch validation, exact plan confirmation and live Personal session checks; use the shared durable registry for binding. No production qualification inferred from reconciliation.
+
 ## 2026-12-13 — UI12 real-session workspace acceptance runner
 
 - `web/frontend/scripts/live-acceptance.mjs`: add staging-only workspace case with explicit dedicated unassigned conversation, independent same-owner desktop/mobile-emulated logins, real project revision and owner isolation checks, and verified temporary-project cleanup. No live run yet; physical-device and native Android acceptance remain separate.
@@ -13,6 +17,14 @@
 - Preserve develop's adapter, universal catalog tests and onboarding notes. No merge to develop, flag changes or deployment.
 
 14 isolated parser checks passed before integration. Browser, full CI, provider interoperability, cross-device and production qualification remain pending.
+
+## 2026-12-13 — Isolated MCP wire diagnostics
+
+- `api/agent_platform/mcp_network_boundary.py`: classify bounded nested SDK exceptions into fixed HTTP, transport, protocol and validation categories without logging remote text, credentials or URLs; preserve fail-closed behavior.
+- `apps/sandbox_runner/mcp_runner.mjs`: retain the expanded fixed category allowlist in execution-host logs.
+- `api/tests/test_mcp_github_boundary.py`: cover nested HTTP errors, transport failures, unknown error redaction and absent tool classification.
+
+Production evidence: Kiwi DNS and TLS-port traffic observed, but SDK discovery rejected. This diagnostic change does not establish the underlying provider error or successful flight search.
 
 ## 2026-12-13 — MCP namespace host dependency packaging correction
 
@@ -3471,3 +3483,99 @@ Source-grounded discovery only, not native interactive GenUI or signed APK accep
 - `api/agent_platform/mcp_connections.py`: Integrate pinned Google profiles with existing owner/session-bound PKCE, encrypted token persistence and refresh; preserve generic provider discovery and resource parameters. Offline regression checks added; live grant and callback tests pending.
 - `api/agent_platform/mcp_network_boundary.py`: Admit the exact Google token POST endpoint only for a pinned Workspace provider, preserving unrelated issuer rules and signed namespace execution. Test unreviewed host/path/method rejection; live execution-host verification pending.
 - `api/tests/test_google_workspace_mcp.py`: Exercise opt-in registry behavior, scopes, offline parameters and token endpoint restrictions without real secrets or network calls. API and MCP security CI passed on initial revision; latest checks pending.
+
+
+## 2026-12-13 — Provider-neutral durable capability contracts and finite appearance
+
+- `api/agent_platform/capability_hub.py`: add trusted workflow contract declarations, plan context, worker binding or deterministic receipt regression coverage for the unified capability increment.
+- `api/agent_platform/workflow_chains.py`: add trusted workflow contract declarations, plan context, worker binding or deterministic receipt regression coverage for the unified capability increment.
+- `api/agent_platform/native_workflows.py`: add trusted workflow contract declarations, plan context, worker binding or deterministic receipt regression coverage for the unified capability increment.
+- `api/agent_platform/first_party_chat.py`: add trusted workflow contract declarations, plan context, worker binding or deterministic receipt regression coverage for the unified capability increment.
+- `api/agent_platform/product_appearance.py`: add trusted workflow contract declarations, plan context, worker binding or deterministic receipt regression coverage for the unified capability increment.
+- `api/agent_platform/surfaces/web.py`: add trusted workflow contract declarations, plan context, worker binding or deterministic receipt regression coverage for the unified capability increment.
+- `api/agent_platform/surfaces/android.py`: add trusted workflow contract declarations, plan context, worker binding or deterministic receipt regression coverage for the unified capability increment.
+- `api/agent_platform/mcp_managed_catalog.py`: add trusted workflow contract declarations, plan context, worker binding or deterministic receipt regression coverage for the unified capability increment.
+- `api/agent_platform/mcp_durable_grants.py`: add trusted workflow contract declarations, plan context, worker binding or deterministic receipt regression coverage for the unified capability increment.
+- `api/tests/test_workflow_capability_bindings.py`: add trusted workflow contract declarations, plan context, worker binding or deterministic receipt regression coverage for the unified capability increment.
+- `api/agent_platform/harness.py`: inventory bound capabilities after all provider families are constructed.
+
+
+## 2026-12-13 — Exact finite MCP action execution
+
+- `api/agent_platform/mcp_actions.py`: connect exact finite workflow action authorization and live schema/account checks without expanding foreground routine approval.
+- `api/agent_platform/mcp_managed_catalog.py`: connect exact finite workflow action authorization and live schema/account checks without expanding foreground routine approval.
+- `api/agent_platform/native_workflows.py`: connect exact finite workflow action authorization and live schema/account checks without expanding foreground routine approval.
+- `api/agent_platform/harness.py`: connect exact finite workflow action authorization and live schema/account checks without expanding foreground routine approval.
+- `api/agent_platform/first_party_chat.py`: connect exact finite workflow action authorization and live schema/account checks without expanding foreground routine approval.
+- `api/agent_platform/mcp_durable_grants.py`: connect exact finite workflow action authorization and live schema/account checks without expanding foreground routine approval.
+- `api/agent_platform/hatchet_cron.py`: connect exact finite workflow action authorization and live schema/account checks without expanding foreground routine approval.
+- `api/agent_platform/hatchet_library_events.py`: connect exact finite workflow action authorization and live schema/account checks without expanding foreground routine approval.
+- `api/tests/test_workflow_capability_bindings.py`: connect exact finite workflow action authorization and live schema/account checks without expanding foreground routine approval.
+
+
+## 2026-12-13 — Generic external caller API and native checkpoint boundary
+
+- `api/main.py`: add provider-neutral external API delegation, exact request fencing, or native checkpoint separation from the legacy app bridge.
+- `api/agent_platform/harness.py`: add provider-neutral external API delegation, exact request fencing, or native checkpoint separation from the legacy app bridge.
+- `api/agent_platform/tool_outcomes.py`: add provider-neutral external API delegation, exact request fencing, or native checkpoint separation from the legacy app bridge.
+- `api/agent_platform/execution_contract.py`: add provider-neutral external API delegation, exact request fencing, or native checkpoint separation from the legacy app bridge.
+- `api/agent_platform/first_party_chat.py`: add provider-neutral external API delegation, exact request fencing, or native checkpoint separation from the legacy app bridge.
+- `api/agent_platform/native_workflows.py`: add provider-neutral external API delegation, exact request fencing, or native checkpoint separation from the legacy app bridge.
+- `api/agent_platform/personal_bridge.py`: add provider-neutral external API delegation, exact request fencing, or native checkpoint separation from the legacy app bridge.
+- `api/agent_platform/external_callers.py`: add provider-neutral external API delegation, exact request fencing, or native checkpoint separation from the legacy app bridge.
+- `api/tests/test_external_callers.py`: add provider-neutral external API delegation, exact request fencing, or native checkpoint separation from the legacy app bridge.
+
+
+## 2026-12-13 — Durable provider registry and contract pins
+
+- `api/agent_platform/capability_hub.py`: compose durable provider declarations and current bindings with contract pins and scoped media/account access.
+- `api/agent_platform/native_workflows.py`: compose durable provider declarations and current bindings with contract pins and scoped media/account access.
+- `api/agent_platform/first_party_chat.py`: compose durable provider declarations and current bindings with contract pins and scoped media/account access.
+- `api/agent_platform/memory.py`: compose durable provider declarations and current bindings with contract pins and scoped media/account access.
+- `api/agent_platform/media_tools.py`: compose durable provider declarations and current bindings with contract pins and scoped media/account access.
+- `api/agent_platform/user_context.py`: compose durable provider declarations and current bindings with contract pins and scoped media/account access.
+- `api/agent_platform/workflow_chains.py`: compose durable provider declarations and current bindings with contract pins and scoped media/account access.
+- `api/agent_platform/workflow_providers.py`: compose durable provider declarations and current bindings with contract pins and scoped media/account access.
+- `api/tests/test_workflow_capability_bindings.py`: compose durable provider declarations and current bindings with contract pins and scoped media/account access.
+
+
+## 2026-12-13 — Bounded recurring and event capability execution
+
+- `api/agent_platform/native_workflows.py`: permit exact approved deterministic trigger plans with current connector authority and retain scope boundaries for unattended operations.
+- `api/agent_platform/hatchet_cron.py`: permit exact approved deterministic trigger plans with current connector authority and retain scope boundaries for unattended operations.
+- `api/agent_platform/hatchet_library_events.py`: permit exact approved deterministic trigger plans with current connector authority and retain scope boundaries for unattended operations.
+- `api/agent_platform/first_party_chat.py`: permit exact approved deterministic trigger plans with current connector authority and retain scope boundaries for unattended operations.
+- `api/agent_platform/harness.py`: permit exact approved deterministic trigger plans with current connector authority and retain scope boundaries for unattended operations.
+- `api/agent_platform/mcp_durable_grants.py`: permit exact approved deterministic trigger plans with current connector authority and retain scope boundaries for unattended operations.
+- `api/tests/test_workflow_capability_bindings.py`: permit exact approved deterministic trigger plans with current connector authority and retain scope boundaries for unattended operations.
+
+
+## 2026-12-13 — Renewable external workflow delegation and CI qualification
+
+- `api/agent_platform/external_callers.py`: add caller-owned renewable workflow delegation using shared Hatchet wake and deterministic chain execution, or enroll its regression tests in CI.
+- `api/agent_platform/native_workflows.py`: add caller-owned renewable workflow delegation using shared Hatchet wake and deterministic chain execution, or enroll its regression tests in CI.
+- `api/main.py`: add caller-owned renewable workflow delegation using shared Hatchet wake and deterministic chain execution, or enroll its regression tests in CI.
+- `.github/workflows/dragonzpyder-api.yml`: add caller-owned renewable workflow delegation using shared Hatchet wake and deterministic chain execution, or enroll its regression tests in CI.
+- `api/agent_platform/external_workflows.py`: add caller-owned renewable workflow delegation using shared Hatchet wake and deterministic chain execution, or enroll its regression tests in CI.
+- `api/tests/test_external_workflows.py`: add caller-owned renewable workflow delegation using shared Hatchet wake and deterministic chain execution, or enroll its regression tests in CI.
+
+
+## 2026-12-13 — Generic external migration compatibility
+
+- `api/agent_platform/external_callers.py`: support caller-neutral scoped proof, optional durable conversation checkpoints and verified receipts without widening Personal authority.
+- `api/agent_platform/external_workflows.py`: support caller-neutral scoped proof, optional durable conversation checkpoints and verified receipts without widening Personal authority.
+- `api/agent_platform/mcp_network_boundary.py`: support caller-neutral scoped proof, optional durable conversation checkpoints and verified receipts without widening Personal authority.
+- `api/tests/test_external_callers.py`: support caller-neutral scoped proof, optional durable conversation checkpoints and verified receipts without widening Personal authority.
+
+## 2026-12-13 — Google Workspace foreground read authorization
+
+- `api/agent_platform/google_workspace_mcp.py`: Register exact provider-documented read-only capability IDs for all nine Workspace services. Production Gmail discovery succeeded but the empty reviewed read set prevented ordinary search. Preserve existing OAuth scopes, owner/session checks, live schema and provider authorization; do not grant scheduled permissions or classify write tools as reads. Source: https://developers.google.com/workspace/guides/mcp-server-tools (2026-12-12). Live read execution pending.
+- `api/tests/test_google_workspace_mcp.py`: Require registered read sets and verify common read tools, explicit mutation exclusions and absence of background grants. CI and end-to-end testing pending.
+
+## 2026-12-13 — Consistent full foreground MCP discovery
+
+- `api/agent_platform/mcp_managed_catalog.py`: Include currently discovered exact dynamic actions in the action discovery tool as well as the app inventory; direct the harness to the existing describe/prepare path for user-authorized writes. No new grants, no scheduled-write authority, no provider approval bypass; live scope, ownership and schema revalidation remain mandatory.
+- `api/tests/test_mcp_connections.py`: Extend connected-provider inventory regression to exercise action discovery after live enumeration, exclusion of reviewed reads and unrelated accounts, and the full synthetic inventory after foreground write consent.
+
+- `.github/workflows/mcp-connections.yml`: Explicitly trigger security CI for Workspace profile changes and run Workspace tests in the offline job.
+- `api/tests/test_google_workspace_mcp.py`: Exercise dynamic foreground action policy for representative Workspace write capabilities, without expanding OAuth scope or authorizing scheduled writes. This is policy-level coverage, not live provider acceptance.

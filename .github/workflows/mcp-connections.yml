@@ -4,6 +4,9 @@ on:
   pull_request:
     paths:
       - "api/agent_platform/mcp_*"
+      - "api/agent_platform/google_workspace_mcp.py"
+      - "api/tests/test_google_workspace_mcp.py"
+      - "apps/sandbox_runner/Dockerfile.namespace"
       - "api/agent_platform/personal_bridge.py"
       - "api/agent_platform/personal_goal_tools.py"
       - "api/agent_platform/migrations/20261122_mcp_connections.sql"
@@ -57,7 +60,8 @@ jobs:
           python -m pytest -q api/tests/test_mcp_connections.py \
             api/tests/test_mcp_schedule_selection.py api/tests/test_mcp_egress_probe.py api/tests/test_mcp_github_boundary.py \
             api/tests/test_mcp_broker.py api/tests/test_universal_mcp_catalog.py \
-            api/tests/test_mcp_host.py api/tests/test_mcp_actions.py api/tests/test_mcp_interactive.py
+            api/tests/test_mcp_host.py api/tests/test_mcp_actions.py api/tests/test_mcp_interactive.py \
+            api/tests/test_google_workspace_mcp.py
 
   sdk-v2-conformance:
     runs-on: ubuntu-latest

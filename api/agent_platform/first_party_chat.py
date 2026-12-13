@@ -604,7 +604,7 @@ async def messages(conversation_id: UUID, request: Request):
     runtime = getattr(request.app.state, "agent_runtime", None)
     if runtime is None or runtime._checkpointer is None:
         raise HTTPException(503, "Agent checkpoints unavailable")
-    from .personal_bridge import personal_thread
+    from .execution_contract import personal_thread
     from .runtime import build_agent
     from .runtime import model_client
     agent = build_agent(model_client(), runtime._checkpointer)
@@ -1468,7 +1468,8 @@ def _workflow_command(message, action):
 def _make_workflow_draft(kind,plan,cron=None):
     from . import native_workflows as native
     native.require_acceptance(plan)
-    native.validate_plan(plan)
+    frozen=native.validate_plan(plan)
+    plan=plan.model_copy(update={"capability_contracts":frozen.get("capability_contracts",{})})
     if plan.workspace_snapshot or plan.origin_artifacts or plan.acceptance_version:
         raise ValueError("Draft cannot contain server-authored state")
     if any(phase.required_workspace_paths for phase in plan.phases):
@@ -1482,9 +1483,9 @@ def _make_workflow_draft(kind,plan,cron=None):
                 or type(cron["max_runs"]) is not int or type(cron["days"]) is not int
                 or not 1<=cron["max_runs"]<=MAX_RUNS or not 1<=cron["days"]<=MAX_DAYS
                 or plan.start_at is not None or plan.start_after_minutes!=1
-                or plan.attachment_ids or plan.mcp_connection_ids or plan.allow_computer
-                or any(p.wait_for_mcp_action_id is not None for p in plan.phases)):
+                ):
             raise ValueError("Invalid bounded recurring proposal")
+        native.trigger_scope(plan)
     if plan.start_at is not None and plan.start_at<=datetime.now(timezone.utc)+timedelta(seconds=10):
         raise ValueError("Requested absolute start has passed")
     record={"kind":kind,"plan":plan.model_dump(mode="json"),"cron":cron,
@@ -1516,8 +1517,11 @@ def _validate_workflow_draft(record,draft_id,conversation_id):
 def _workflow_draft_message(record):
     plan=record["plan"]
     scope={"isolated_computer":plan["allow_computer"],
+           **({"metered_media":True} if plan.get("allow_media") else {}),
            "selected_attachment_ids":plan["attachment_ids"],
-           "selected_mcp_connections":plan["mcp_connection_ids"]}
+           "selected_mcp_connections":plan["mcp_connection_ids"],
+           **({"appearance":True} if plan.get("allow_appearance") else {}),
+           **({"surface":plan["client_surface"]} if plan.get("client_surface") else {})}
     trigger=(record["cron"] if record["kind"]=="cron" else
         ({"start_at":plan["start_at"]} if plan.get("start_at") else
          {"start_after_confirmation_minutes":plan["start_after_minutes"]}))
@@ -1887,7 +1891,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     if runtime is None or runtime._checkpointer is None:
         raise HTTPException(503, "Agent checkpoints unavailable")
 
-    from .personal_bridge import personal_thread
+    from .execution_contract import personal_thread
     from .execution_contract import execution_receipt_report
     from .runtime import model_client
     from .runtime import build_agent
@@ -2135,13 +2139,21 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         dispatch_allowed=direct_consent and not recurring_consent,
                         prepare_draft=prepare_workflow_draft,claim=claim_workflow,
                         cancel_allowed=lambda goal:_workflow_command(payload.message,"cancel")==goal,
-                        draft_computer=computer_run is not None)
+                        draft_computer=computer_run is not None,
+                        client_surface=(request.headers.get("x-dz-client-surface")
+                            if SURFACES.recognizes("dragonzpyder",request.headers.get("x-dz-client-surface")) else None),
+                        appearance_ready=bool(getattr(request.app.state,"personal_appearance_ready",False)),
+                        media_allowed=bool(payload.allow_media and media_run is not None))
                     from .hatchet_cron import ready as cron_ready, tools as cron_tools
-                    if cron_ready() and not payload.attachment_ids and not payload.mcp_connection_ids:
+                    if cron_ready() and not payload.attachment_ids:
                         workflow_tools.extend(cron_tools(owner=user,session_hash=session_hash,
                             conversation_id=conversation_id,request_id=payload.request_id,
                             grant=explicit_cron_grant(payload.message) if recurring_consent else None,
-                            prepare_draft=prepare_workflow_draft,claim=claim_workflow))
+                            prepare_draft=prepare_workflow_draft,claim=claim_workflow,
+                            mcp_connection_ids=payload.mcp_connection_ids,
+                            client_surface=(request.headers.get("x-dz-client-surface")
+                                if SURFACES.recognizes("dragonzpyder",request.headers.get("x-dz-client-surface")) else None),
+                            appearance_ready=bool(getattr(request.app.state,"personal_appearance_ready",False))))
                 else:
                     @tool
                     async def confirm_workflow()->dict:
@@ -2174,11 +2186,13 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     confirm_workflow.handle_tool_error=True
                     workflow_tools=[confirm_workflow]
                 from .hatchet_library_events import ready as event_ready, tools as event_tools
-                if (confirmation_id is None and event_ready() and not payload.attachment_ids
-                        and not payload.mcp_connection_ids):
+                if confirmation_id is None and event_ready() and not payload.attachment_ids:
                     bound_events=event_tools(owner=user,session_hash=session_hash,
                         conversation_id=conversation_id,request_id=payload.request_id,message=payload.message,
-                        claim=claim_workflow)
+                        claim=claim_workflow,mcp_connection_ids=payload.mcp_connection_ids,
+                        client_surface=(request.headers.get("x-dz-client-surface")
+                            if SURFACES.recognizes("dragonzpyder",request.headers.get("x-dz-client-surface")) else None),
+                        appearance_ready=bool(getattr(request.app.state,"personal_appearance_ready",False)))
                     workflow_tools=bound_events if event_confirmation_id else [*workflow_tools,*bound_events]
             selected_model=model_client()
             memory_tools=[]

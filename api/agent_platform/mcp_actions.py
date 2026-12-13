@@ -423,3 +423,107 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
     if result_sink is not None and state=="completed" and provider_result is not None:
         result_sink.update(provider_result)
     return approval_view(manager,owner,final)
+
+
+# A scheduled action is not a foreground routine action. Its authority is
+# supplied by the exact authenticated, immutable finite workflow plan.
+from .capability_hub import WorkflowContract, with_workflow_contract
+
+WORKFLOW_ACTION_NAME = "invoke_workflow_mcp_action"
+WORKFLOW_ACTION_CONTRACT = WorkflowContract(
+    "Observed MCP invocation receipt and bounded provider result", "write", ("arguments",))
+
+_WORKFLOW_ACTION_IDENTITY_FIELDS = (
+    "provider_id", "tool_name", "schema_sha256", "policy_sha256",
+    "description_sha256", "account_sha256", "dynamic",
+)
+
+
+def workflow_account_digest(record):
+    # Only non-secret, stable account metadata participates in the identity.
+    return digest({"connection_id": record["connection_id"],
+                   "provider_id": record["provider_id"],
+                   "label": record["label"], "scopes": sorted(record["scopes"])})
+
+
+def workflow_action_key(arguments):
+    import re
+    values = tuple(arguments.get(field) for field in _WORKFLOW_ACTION_IDENTITY_FIELDS)
+    alias, name, schema, policy, description, account, dynamic = values
+    if (not isinstance(alias, str) or not re.fullmatch(r"c[a-f0-9]{30}", alias)
+            or not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,160}", name)
+            or any(not isinstance(x, str) or not re.fullmatch(r"[a-f0-9]{64}", x)
+                   for x in (schema, policy, description, account))
+            or type(dynamic) is not bool):
+        raise ValueError("Exact workflow action identity required")
+    return values
+
+
+def workflow_action_identity(record, policy, remote):
+    return {
+        "schema_sha256": schema_digest(input_schema(remote)),
+        "policy_sha256": digest(policy),
+        "description_sha256": digest(str(getattr(remote, "description", ""))),
+        "account_sha256": workflow_account_digest(record),
+        "dynamic": bool(policy.get("dynamic_action")),
+    }
+
+
+def workflow_action_tools(*, manager=None, owner=None, allowed=(), authorize=None):
+    """Bind an exact-plan action adapter, or an inert discovery-only schema.
+
+    The preview is never inserted into the ordinary foreground tool registry.
+    Runtime calls require an immutable approved identity and live owner grant.
+    """
+    from langchain_core.tools import ToolException, tool
+
+    allowed = frozenset(allowed)
+
+    @tool(WORKFLOW_ACTION_NAME)
+    async def invoke_workflow_mcp_action(provider_id: str, tool_name: str,
+            schema_sha256: str, policy_sha256: str, description_sha256: str,
+            account_sha256: str, dynamic: bool, arguments: dict) -> dict:
+        """Schedule this deterministic step only in an exact finite workflow.
+        Use identity fields returned by describe_mcp_action; do not guess hashes.
+        A connected arbitrary modern MCP action uses dynamic=true when described
+        that way. Only the data arguments may be bound from an earlier result.
+        Approval covers the exact plan and selected account, not arbitrary
+        future actions. A receipt proves a provider response, not business effect.
+        """
+        identity = locals().copy()
+        try:
+            key = workflow_action_key(identity)
+            if manager is None or owner is None or authorize is None or key not in allowed:
+                raise ConnectionDenied("Action outside approved workflow plan")
+            await authorize()
+            record, policy, grant, remote = await resolve(
+                manager, owner, provider_id, tool_name, dynamic=dynamic)
+            if policy.get("interactive_form"):
+                raise ConnectionDenied("Interactive action needs live user participation")
+            actual = workflow_action_identity(record, policy, remote)
+            if any(identity[field] != value for field, value in actual.items()):
+                raise ConnectionDenied("Approved action identity changed")
+            if type(arguments) is not dict or len(canonical(arguments)) > 16000:
+                raise ConnectionDenied("Action arguments exceed bound")
+            validate_arguments(remote, arguments)
+            token = grant.headers.get("Authorization", "")[7:]
+            if token and token in canonical(arguments).decode():
+                raise ConnectionDenied("Credential echo in action arguments")
+            await authorize()
+            outcome = await invoke_granted_mcp_tool(
+                tools=[remote], provider_id=provider_id, capability_id=tool_name,
+                approved_ids=grant.capability_ids, arguments=arguments,
+                expected_schema_sha256=schema_sha256, timeout_seconds=30)
+            from .mcp_managed_catalog import _redact
+            safe = _redact(outcome.result, token)
+            data = json.dumps(safe, default=str, sort_keys=True).encode("utf-8")
+            truncated = len(data) > 32000
+            return {"receipt": asdict(outcome.receipt),
+                    "result": data[:32000].decode("utf-8", errors="replace") if truncated else safe,
+                    "result_truncated": truncated, "provider_response_observed": True,
+                    "effect_verified": False}
+        except Exception:
+            # A rejected or interrupted write is never automatically replayed.
+            raise ToolException("Workflow action unavailable or outcome unconfirmed") from None
+
+    return [with_workflow_contract(invoke_workflow_mcp_action, WORKFLOW_ACTION_CONTRACT)]

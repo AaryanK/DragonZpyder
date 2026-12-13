@@ -251,20 +251,56 @@ _CHILD_FAILURES = {
 }
 
 
+_WIRE_FAILURE_CATEGORIES = frozenset({
+    "http_auth_denied", "http_not_found", "http_rate_limited", "http_client_error",
+    "http_server_error", "http_redirect", "transport_connect", "transport_timeout",
+    "transport_protocol", "sdk_validation", "sdk_protocol", "child_import",
+    "tool_unavailable", "endpoint_rejected", "child_rejected",
+})
+
+
 def child_failure(error):
     from .mcp_host import McpHostUnavailable
-    # Never emit remote exception text, even if it contains a known prefix.
-    if type(error) in (McpHostUnavailable, BoundaryDenied, ValueError, RuntimeError):
-        return _CHILD_FAILURES.get(str(error), "child_rejected")
-    if type(error) is TimeoutError:
-        return "provider_timeout"
-    return "child_rejected"
+    from pydantic import ValidationError
+    # SDK task groups may wrap the actual HTTP/protocol failure. Only traverse
+    # bounded exception objects; never emit exception text, URLs or remote data.
+    def classify(exc, depth=0):
+        if depth >= 8:
+            return "child_rejected"
+        if isinstance(exc, BaseExceptionGroup):
+            categories = {classify(e, depth+1) for e in exc.exceptions[:16]}
+            categories.discard("child_rejected")
+            return next(iter(categories)) if len(categories)==1 else "child_rejected"
+        if isinstance(exc, httpx.HTTPStatusError):
+            status = exc.response.status_code
+            if status in (401,403): return "http_auth_denied"
+            if status == 404: return "http_not_found"
+            if status == 429: return "http_rate_limited"
+            if 300 <= status < 400: return "http_redirect"
+            if 400 <= status < 500: return "http_client_error"
+            if 500 <= status < 600: return "http_server_error"
+        if isinstance(exc, httpx.TimeoutException): return "transport_timeout"
+        if isinstance(exc, (httpx.ConnectError, httpx.ProxyError)): return "transport_connect"
+        if isinstance(exc, httpx.TransportError): return "transport_protocol"
+        if isinstance(exc, ValidationError): return "sdk_validation"
+        if isinstance(exc, ImportError): return "child_import"
+        if type(exc).__module__ == "mcp.shared.exceptions" and type(exc).__name__ == "McpError":
+            return "sdk_protocol"
+        if type(exc) in (McpHostUnavailable, BoundaryDenied, ValueError, RuntimeError):
+            fixed = _CHILD_FAILURES.get(str(exc))
+            if fixed: return fixed
+            if str(exc) == "No approved MCP tools were available": return "tool_unavailable"
+            if str(exc) == "MCP endpoint is not explicitly approved": return "endpoint_rejected"
+        if type(exc) is TimeoutError: return "provider_timeout"
+        cause = exc.__cause__
+        return classify(cause, depth+1) if cause is not None else "child_rejected"
+    return classify(error)
 
 
 def launcher_failure(stderr):
     """Fixed categories only: never log child stderr, request data or credentials."""
     data = stderr.lower()
-    for category in sorted(set(_CHILD_FAILURES.values())):
+    for category in sorted(set(_CHILD_FAILURES.values()) | _WIRE_FAILURE_CATEGORIES | {"provider_timeout"}):
         if b"DZ_MCP_CHILD_CATEGORY=" + category.encode() + b"\n" in stderr:
             return category
     for needles, category in (
@@ -483,9 +519,13 @@ def _grant_payload(grant, *, metadata_only=False):
     host = _public_host(grant.url)
     headers=set(grant.headers)
     delegated=grant.provider_id=="operly" and host=="operly.dragonzpyder.xyz"
+    external=grant.provider_id.startswith("ext_")
     if (host not in grant.allowed_hosts
-            or headers not in (set(), {"Authorization"}, {"Authorization","X-Operly-Agent-Service"})
+            or headers not in (set(), {"Authorization"}, {"Authorization","X-Operly-Agent-Service"},
+                               {"Authorization","X-Delegated-Service-Proof"})
             or ("X-Operly-Agent-Service" in headers and not delegated)
+            or ("X-Delegated-Service-Proof" in headers and (not external or
+                len(grant.headers["X-Delegated-Service-Proof"])<40))
             or ("Authorization" in headers and not grant.headers["Authorization"].startswith("Bearer "))):
         raise BoundaryDenied("External MCP grant denied")
     return {"provider_id":grant.provider_id,"url":grant.url,

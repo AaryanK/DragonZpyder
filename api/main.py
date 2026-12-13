@@ -147,6 +147,24 @@ async def lifespan(app: FastAPI):
             agent_runtime = AgentRuntime()
             await agent_runtime.start()
             app.state.agent_runtime = agent_runtime
+        app.state.external_callers_ready=False
+        if agent_runtime is not None and os.getenv("DRAGONZPYDER_EXTERNAL_CALLERS_ENABLED")=="1":
+            try:
+                from agent_platform.external_callers import prepare
+                async with asyncio.timeout(10):
+                    await prepare()
+                app.state.external_callers_ready=True
+            except Exception:
+                log.warning("External caller API unavailable; native chat unaffected")
+        app.state.external_workflows_ready=False
+        if app.state.external_callers_ready:
+            try:
+                from agent_platform.external_workflows import prepare as prepare_external_workflows
+                async with asyncio.timeout(10):
+                    await prepare_external_workflows()
+                app.state.external_workflows_ready=True
+            except Exception:
+                log.warning("External durable workflow storage unavailable")
         app.state.personal_memory_ready=False
         if (agent_runtime is not None and os.getenv("DRAGONZPYDER_FIRST_PARTY_CHAT_ENABLED")=="1"
                 and os.getenv("DRAGONZPYDER_IDENTITY_HTTP_ENABLED")=="1"):
@@ -239,6 +257,10 @@ app.include_router(native_recovery_router)
 app.include_router(active_recovery_router)
 app.include_router(relying_party_status_router)
 app.include_router(agent_router)
+from agent_platform.external_callers import router as external_caller_router
+app.include_router(external_caller_router)
+from agent_platform.external_workflows import router as external_workflow_router
+app.include_router(external_workflow_router)
 app.include_router(operly_personal_bridge_router)
 app.include_router(first_party_chat_router)
 from agent_platform.artifact_http import router as artifact_router
