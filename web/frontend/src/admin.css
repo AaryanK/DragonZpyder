@@ -103,3 +103,32 @@ button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{ou
  .admin-layout{padding:18px 14px 60px}
  .ops-content .table-box{padding:12px}
 }
+
+.admin-assistant{max-width:1000px}
+.admin-assistant-intro,.admin-investigation{border:1px solid var(--line);background:var(--panel);border-radius:14px;padding:18px;margin:16px 0}
+.admin-assistant-intro h3,.admin-investigation h3{font-size:17px;margin:0 0 8px}
+.admin-assistant-intro p,.admin-investigation p{margin:8px 0}
+.admin-examples{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:10px;margin:16px 0}
+.admin-examples button{text-align:left;line-height:1.5;padding:14px;white-space:normal}
+.admin-chat-log{display:flex;flex-direction:column;gap:14px;margin:18px 0;min-width:0}
+.admin-chat-message{border:1px solid var(--line);border-radius:14px;padding:16px;overflow-wrap:anywhere;max-width:100%}
+.admin-chat-message.user{background:var(--panel);align-self:flex-end;max-width:90%}
+.admin-chat-message.assistant{background:var(--panel)}
+.admin-chat-message h3{font-size:13px;color:var(--muted);margin:0 0 8px}
+.admin-chat-text{white-space:pre-wrap;font-size:14px;line-height:1.7}
+.admin-source-links{display:flex;flex-wrap:wrap;gap:8px;align-items:center;border-top:1px solid var(--line);padding-top:12px;margin-top:12px}
+.admin-source-links strong{width:100%;font-size:12px;color:var(--muted)}
+.admin-source-links button{font-size:12px;color:var(--accent)}
+.admin-question{display:flex;flex-direction:column;gap:8px;border:1px solid var(--line);background:var(--panel);border-radius:14px;padding:14px}
+.admin-question label{font-size:13px;color:var(--muted)}
+.admin-question textarea{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:12px;width:100%;resize:vertical;min-height:82px}
+.admin-question textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.admin-question .admin-inline-actions{margin:0}
+.admin-question button[type=submit]{border-color:var(--accent);color:var(--accent);font-weight:650}
+.admin-timeline{list-style:none;padding:0;margin:16px 0}
+.admin-timeline li{display:flex;align-items:flex-start;gap:12px;position:relative;padding:0 0 18px;min-width:0}
+.admin-timeline li:not(:last-child):before{content:"";position:absolute;left:5px;top:13px;bottom:0;width:1px;background:var(--line)}
+.admin-timeline-dot{width:11px;height:11px;border:2px solid var(--accent);border-radius:50%;flex:none;margin-top:6px;background:var(--panel);z-index:1}
+.admin-timeline li div{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;flex:1;min-width:0}
+.admin-timeline strong,.admin-timeline span{overflow-wrap:anywhere;font-size:13px}
+.admin-timeline small{grid-column:1/-1;color:var(--muted)}
