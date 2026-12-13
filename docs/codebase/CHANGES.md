@@ -3594,3 +3594,15 @@ Source-grounded discovery only, not native interactive GenUI or signed APK accep
 - `api/tests/test_first_party_chat.py`, `api/tests/test_mcp_interactive.py` and `web/frontend/tests/native-routing.spec.js`: add continuation, scope, enum label, diagnostic and browser request identity regression coverage.
 
 Qualification: draft implementation; CI and live Workspace testing required before deployment. The Google form route remains opt-in and requires separate quota/protocol validation. Provider HTTP categories currently improve execution-host diagnostics, not complete user-facing error propagation. Google OAuth scopes remain provider-defined; onboarding selection narrows local permissions only. Native Workspace-specific result cards and consolidated multi-service authorization remain outstanding.
+
+
+## 2026-12-13 — Workspace executable integration and native results
+
+- Pinned Google Workspace stateless JSON-RPC transport with protocol metadata, JSON/SSE parsing, explicit form capability, exact opaque continuation and the existing isolated runner.
+- Signed runner propagates allowlisted error categories to the broker; reviewed read retry is bounded to transient transport failures and renewed authorization. Write outcomes remain conservative.
+- Workspace creation chain preflights both provider accounts and schemas, binds the Drive-returned native ID, fences create and populate stages by original request, and reads the editor result back.
+- Calendar argument and event result validation; successful Gmail/Calendar/Drive/editor responses project bounded native result cards, persisted and restored with the exact request.
+- Consolidated selection of Workspace services, local access and exact OAuth scope subsets; authorization remains separate per provider and uses a single sequential popup. Existing Google sign-in credentials unchanged.
+- Regression fixtures cover stateless JSON/SSE, exact continuation, Calendar, result links and typed errors. No tests are claimed as passed until CI reports results.
+
+Qualification gaps: production Drive/People/Calendar/Docs/Sheets/Slides/Gmail calls and provider approvals must be exercised with actual authorized accounts. Validate native file creation inputs against live tool schemas, real browser onboarding, and the runner/API compatibility before rollout. Existing approval feature gates remain in place. No deployment or production configuration change in this PR.
