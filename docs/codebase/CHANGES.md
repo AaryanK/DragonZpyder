@@ -1,5 +1,17 @@
 # Codebase change records
 
+## 2026-12-13 — FE15 second increment: workflow editing and live computer controls
+
+- `web/frontend/src/WorkflowReview.jsx`: Graph-like local editor for objectives, phase ordering, dependencies and timing; edited draft is placed in chat for fresh agent validation and review, never sent automatically or substituted for the frozen confirmed proposal.
+- `web/frontend/src/design-tokens.css`: Style the workflow draft nodes, selected phase and keyboard-accessible form controls.
+- `api/agent_platform/first_party_chat.py`: Add owner-scoped on-demand signed runner status projection, limited to four recent known allocations, and mutation-authenticated one-allocation idle/stale reconciliation. No raw runner credentials or identifiers exposed; unconfirmed status remains unknown. No general session start, arbitrary stop, terminal or telemetry added.
+- `web/frontend/src/PersonalTemplate.jsx`: Explicit live status checks and confirmed idle/stale reconciliation action, with session-scoped cancellation and recorded status kept separate from signed runtime evidence.
+- `web/frontend/tests/native-routing.spec.js`: Test graph edits without submission and preserve exact frozen proposal confirmation; expand computer disclosure before assertions and check the live status fixture.
+- `web/tests/test_native_first_party_proxy.py`: Exercise owner-route proxy and mutation origin rejection for computer controls.
+- `api/tests/test_fastapi_gateway.py`: Verify new routes, signed status projection and owner-only reconciliation delegation.
+- Qualification: code changes and tests committed; CI and real runner acceptance pending. The editor does not edit a registered workflow in place.
+
+
 ## 2026-12-13 — FE15 product experience consolidation, first increment
 
 - `web/frontend/src/UiIcon.jsx`: Shared provider display names, local service-specific Google pictograms and file-type icons; no third-party asset requests or changes to provider identifiers.
