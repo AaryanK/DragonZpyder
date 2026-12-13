@@ -19,7 +19,7 @@ const expected=env.DZ_ACCEPTANCE_SHA||"";
 const config=async()=>{
   check(env.DZ_ACCEPTANCE_ENVIRONMENT==="staging","Explicit isolated staging required");
   check(/^[a-f0-9]{40}$/.test(expected),"Exact candidate SHA required");
-  check(["auth","computer","voice","frontend","workspace","adaptive"].includes(caseName),"Unsupported acceptance case");
+  check(["auth","computer","voice","frontend","workspace","adaptive","collaboration"].includes(caseName),"Unsupported acceptance case");
   const u=new URL(env.DZ_ACCEPTANCE_ORIGIN||"");
   check(u.protocol==="https:"&&!u.username&&!u.password&&u.pathname==="/"&&!u.search&&!u.hash&&/(^|[.-])staging([.-]|$)/i.test(u.hostname),"Explicit HTTPS staging origin required");
   const credentials=[["A",env.DZ_ACCEPTANCE_EMAIL_A,env.DZ_ACCEPTANCE_PASSWORD_A],["B",env.DZ_ACCEPTANCE_EMAIL_B,env.DZ_ACCEPTANCE_PASSWORD_B]];
@@ -386,6 +386,89 @@ async function adaptiveCase(cfg){
   }
 }
 
+async function collaborationCase(cap){
+  check(cap.shared_applications_enabled&&cap.extensions_enabled,"Shared data or extensions unavailable");
+  const root="/dz/v2/personal",appId=randomUUID(),app=root+"/applications/"+appId;
+  const extId="acceptance."+randomUUID().replaceAll("-",""),ext=root+"/extensions/"+extId;
+  const data={columns:[{label:"Item",kind:"text"},{label:"Value",kind:"number"}],rows:[["Fixture","1"]]};
+  const changed={...data,rows:[["Fixture","2"]]};
+  const html="<p>Disposable acceptance extension</p>";
+  const manifest={sdk_version:1,identifier:extId,version:"1.0.0",title:"Acceptance extension",description:"Temporary local fixture",capabilities:["shared_table_read","shared_table_stage"],html};
+  let created=false,installed=false,goal=null,requestId=null;
+  try{
+    stage="collaboration_create";
+    const start=Date.now();
+    const first=await json(await req(owner.ctx,root+"/applications",{method:"POST",data:{id:appId,title:"Acceptance "+appId,data}}),"Create independent app");
+    created=true;check(first.id===appId&&first.role==="owner"&&first.revision===1,"Invalid app receipt");
+    await deny(other,app);
+    const denied=await req(other.ctx,app,{method:"PATCH",data:{expected_revision:1,data:changed}});
+    check([401,403,404].includes(denied.status()),"Cross-owner write accepted");
+    stage="collaboration_grant";
+    const invite=await json(await req(owner.ctx,app+"/invites",{method:"POST",data:{role:"editor"}}),"Create editor invitation");
+    const joined=await json(await req(other.ctx,root+"/applications/join",{method:"POST",data:{token:invite.token,label:"Acceptance editor"}}),"Redeem invitation");
+    check(joined.id===appId&&joined.role==="editor","Editor grant mismatch");
+    check((await req(other.ctx,root+"/applications/join",{method:"POST",data:{token:invite.token,label:"Replay"}})).status()===404,"Invitation replay accepted");
+    const edit=await json(await req(other.ctx,app,{method:"PATCH",data:{expected_revision:1,data:changed}}),"Editor write");
+    check(edit.revision===2,"Editor revision mismatch");
+    check((await req(owner.ctx,app,{method:"PATCH",data:{expected_revision:1,data}})).status()===409,"Stale update accepted");
+    const observed=await json(await req(owner.ctx,app),"Owner readback");
+    check(JSON.stringify(observed.data)===JSON.stringify(changed),"Owner did not see shared change");
+    const members=await json(await req(owner.ctx,app+"/members"),"Member inventory");
+    const member=members.members.find(m=>m.label==="Acceptance editor");
+    check(member?.principal_id,"Member identity missing");
+    await json(await req(owner.ctx,app+"/members/"+encodeURIComponent(member.principal_id),{method:"DELETE"}),"Revoke editor");
+    await deny(other,app);
+    check([401,403,404].includes((await req(other.ctx,app,{method:"PATCH",data:{expected_revision:2,data}})).status()),"Revoked writer retained access");
+    report("collaboration",{owner_isolation:true,editor_write:true,stale_rejected:true,invitation_replay_rejected:true,revocation:true,elapsed_ms:Date.now()-start});
+    stage="extension_lifecycle";
+    const saved=await json(await req(owner.ctx,root+"/extensions",{method:"POST",data:{manifest,expected_revision:0,expected_sha256:hash(Buffer.from(html))}}),"Install extension");
+    installed=true;check(saved.enabled===false,"Extension installed enabled");
+    check((await req(owner.ctx,ext)).status()===409,"Disabled code was served");
+    const enabled=await json(await req(owner.ctx,ext,{method:"PATCH",data:{expected_revision:saved.revision,enabled:true}}),"Enable extension");
+    await deny(other,ext);
+    const read=await json(await req(owner.ctx,ext+"/read",{method:"POST",data:{extension_revision:enabled.revision,app_id:appId}}),"Bound app read");
+    check(read.revision===2,"Extension readback mismatch");
+    const applied=await json(await req(owner.ctx,ext+"/apply",{method:"POST",data:{extension_revision:enabled.revision,app_id:appId,expected_revision:2,data}}),"Reviewed host write");
+    check(applied.revision===3&&JSON.stringify(applied.data)===JSON.stringify(data),"Extension write mismatch");
+    const disabled=await json(await req(owner.ctx,ext,{method:"PATCH",data:{expected_revision:enabled.revision,enabled:false}}),"Disable extension");
+    check((await req(owner.ctx,ext+"/read",{method:"POST",data:{extension_revision:enabled.revision,app_id:appId}})).status()===409,"Disabled capability still accessible");
+    check(disabled.enabled===false,"Disable not confirmed");
+    report("extension_lifecycle",{disabled_by_default:true,owner_isolation:true,verified_readback:true,revoked_revision:true});
+    stage="collaboration_performance";
+    const samples=[];
+    for(let i=0;i<10;i++){const t=Date.now();await json(await req(owner.ctx,app),"Application latency read");samples.push(Date.now()-t);}
+    samples.sort((a,b)=>a-b);
+    const p95=samples[Math.ceil(samples.length*.95)-1],budget=Number(env.DZ_ACCEPTANCE_READ_P95_MS||3000);
+    check(Number.isFinite(budget)&&budget>0&&p95<=budget,"Staging app read latency budget exceeded");
+    report("collaboration_performance",{samples:samples.length,p95_ms:p95,budget_ms:budget});
+    if(env.DZ_ACCEPTANCE_DURABLE==="1"){
+      stage="collaboration_durable";
+      const cid=env.DZ_ACCEPTANCE_CONVERSATION_ID;
+      check(uuid(cid),"Dedicated fixture conversation required for durable test");
+      requestId=randomUUID();
+      const chain={steps:[{id:"read",tool:"shared_application_get",arguments:{app_id:appId}},
+        {id:"write",tool:"shared_application_update",arguments:{app_id:appId,data:changed},bindings:{expected_revision:{source:"read",path:["result","revision"]}}}],
+        result:{source:"write",path:["result","data"]}};
+      const plan={objective:"Disposable shared application acceptance",conversation_id:cid,request_id:requestId,start_after_minutes:1,phases:[{id:"update",objective:"Update disposable shared table",tool_chain:chain,required_tool_steps:["write"]}]};
+      const scheduled=await json(await req(owner.ctx,root+"/workflows",{method:"POST",data:plan}),"Schedule shared application workflow");
+      check(uuid(scheduled.goal_id),"Missing goal");goal=scheduled.goal_id;
+      await owner.page.close();await other.page.close();
+      const deadline=Date.now()+240000;let status;
+      while(Date.now()<deadline){status=await json(await req(owner.ctx,root+"/workflows/"+goal),"Workflow state");if(["completed","blocked","failed","cancelled","uncertain"].includes(status.state))break;await delay(5000);}
+      check(status?.state==="completed"&&status.completed_phases===1,"Actual shared app workflow did not complete");
+      const latest=await json(await req(owner.ctx,app),"Durable app readback");
+      check(latest.revision===4&&JSON.stringify(latest.data)===JSON.stringify(changed),"Durable app mutation mismatch");
+      report("collaboration_durable",{actual_workflow_wake:true,browser_pages_closed:true,revision_readback:true});
+    }else report("collaboration_durable",{executed:false,reason:"explicit_operator_opt_in_required"});
+  }finally{
+    if(requestId&&!goal){const q=await req(owner.ctx,root+"/workflows/by-request/"+requestId);if(q.ok()){const row=await q.json();if(uuid(row.goal_id))goal=row.goal_id;}}
+    if(goal)await req(owner.ctx,root+"/workflows/"+goal+"/cancel",{method:"POST"});
+    if(installed){const list=await json(await req(owner.ctx,root+"/extensions"),"Extension cleanup inventory");const item=list.extensions.find(x=>x.manifest.identifier===extId);if(item)await json(await req(owner.ctx,ext+"?expected_revision="+item.revision,{method:"DELETE"}),"Delete acceptance extension");}
+    if(created){const latest=await json(await req(owner.ctx,app),"App cleanup revision");await json(await req(owner.ctx,app+"?expected_revision="+latest.revision,{method:"DELETE"}),"Delete acceptance app");}
+    report("collaboration_cleanup",{temporary_objects_removed:true});
+  }
+}
+
 async function main(){
   const cfg=await config();origin=cfg.origin;
   stage="release_attestation";
@@ -407,6 +490,7 @@ async function main(){
   if(caseName==="frontend")await frontendCase();
   if(caseName==="workspace")await workspaceCase(cfg);
   if(caseName==="adaptive")await adaptiveCase(cfg);
+  if(caseName==="collaboration")await collaborationCase(cap);
   check(!owner.legacy.length&&!other.legacy.length,"Legacy route used during live acceptance");
   report("acceptance",{case:caseName,passed:true});
 }

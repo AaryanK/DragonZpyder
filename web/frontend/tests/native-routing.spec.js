@@ -857,6 +857,11 @@ test("V4 account appearance reads remote revision and updates through same-origi
   await expect(page.locator("html")).toHaveAttribute("data-v4-nav","bottom",{timeout:12000});
   await expect.poll(()=>page.evaluate(()=>document.documentElement.style.getPropertyValue("--v4-pref-accent"))).toBe("#438cf0");
   expect(updates).toHaveLength(1);
+  snapshot={revision:4,preferences:{...snapshot.preferences,locale:"ar"}};
+  const nav=page.getByRole("navigation",{name:"التنقل الرئيسي"});
+  await expect(nav).toHaveAttribute("dir","rtl",{timeout:12000});
+  await expect(nav.getByRole("button",{name:"المشاريع"})).toBeVisible();
+  await expect(page.locator("#message-input")).toHaveAttribute("dir","auto");
 });
 
 test("V4 project folders use persisted owner-scoped API and keep chat available",async({page})=>{

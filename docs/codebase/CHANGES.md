@@ -4431,3 +4431,8 @@ Production acceptance after PR #387 showed repeated schema failures, including p
 - `web/frontend/src/PersonalTemplate.jsx`: connect owner-specific adaptive feedback to existing desk.
 - `web/frontend/src/LuminousShell.jsx`: localized language/direction attributes, mark untranslated quick actions English.
 - `api/tests/test_product_appearance.py`: exercise consent, bounded feedback, owner isolation and erasure on opt-out.
+
+- `api/agent_platform/workflow_chains.py`: add deterministic projection of explicitly selected external JSON records into bounded typed shared application tables; no inferred data or executable mapping.
+- `api/tests/test_workflow_capability_bindings.py`: test projection and missing field rejection.
+- `web/frontend/scripts/live-acceptance.mjs`: add non-mocked two-principal staging collaboration, extension lifecycle, bounded read latency and optional actual durable wake acceptance with disposable cleanup.
+- `web/frontend/tests/native-routing.spec.js`: verify account locale refresh, Arabic navigation direction and bidirectional composer.

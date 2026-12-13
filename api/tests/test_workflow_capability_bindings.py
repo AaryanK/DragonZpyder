@@ -400,3 +400,13 @@ def test_shared_application_workflow_requires_same_target_revision():
     chain.steps[1].arguments["app_id"]=str(uuid4())
     with pytest.raises(ChainRejected,match="chain_shared_application_invalid"):
         validate_chain(chain,dependencies=[],allow_computer=False)
+
+
+def test_external_structured_result_can_be_projected_without_inference():
+    from agent_platform.workflow_chains import pure_tools
+    from langchain_core.tools import ToolException
+    tool=next(t for t in pure_tools() if t.name=="workflow_table")
+    columns=[{"field":"title","label":"Item","kind":"text"},{"field":"amount","label":"Amount","kind":"number"}]
+    assert tool.invoke({"columns":columns,"records":[{"title":"record","amount":21}]})=={"data":{"columns":[{"label":"Item","kind":"text"},{"label":"Amount","kind":"number"}],"rows":[["record","21"]]}}
+    with pytest.raises(ToolException):
+        tool.invoke({"columns":columns,"records":[{"title":"missing amount"}]})

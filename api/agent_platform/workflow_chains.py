@@ -24,6 +24,7 @@ CONTRACTS = {
     "workflow_compare": ("value (boolean)", "pure", ("left", "right")),
     "workflow_sum": ("value (numeric sum)", "pure", ("values",)),
     "workflow_assert": ("value=true; rejects false", "pure", ("condition",)),
+    "workflow_table": ("Validated shared application table from selected JSON records", "pure", ("records",)),
     "web_search": ("Search report: results, source_reads, sources_read", "read", ("query",)),
     "web_fetch": ("Granted source read: url, text, ok, digest when present", "read", ("url",)),
     "inspect_attachment": ("Selected file metadata and text chunk, next_offset", "read", ("file_id", "offset")),
@@ -54,6 +55,7 @@ PURE_RESULT_PROPERTIES = {
     "workflow_compare": {"value": {"type": "boolean"}},
     "workflow_sum": {"value": {"type": "number"}},
     "workflow_assert": {"value": {"type": "boolean", "const": True}},
+    "workflow_table": {"data": {}},
 }
 STEP_ENVELOPE_FIELDS = frozenset({"ok", "result", "skipped", "error"})
 REFERENCE_HELP = (
@@ -352,7 +354,34 @@ def pure_tools():
         if condition is not True:
             raise ToolException("Workflow assertion failed")
         return {"value":True}
-    return [workflow_clock,workflow_value,workflow_compare,workflow_sum,workflow_assert]
+    @tool
+    def workflow_table(records:list[dict[str,Any]],columns:list[dict[str,str]])->dict:
+        """Project exact top-level JSON record fields into a bounded shared table. Each literal column has field, label and kind (text or number). Missing fields fail; no inferred values, expressions, or executable mappings."""
+        from .first_party_chat import SharedTable
+        if not 1<=len(columns)<=12 or len(records)>200 or any(set(c)!={"field","label","kind"} or not c["field"] or len(c["field"])>120 or c["kind"] not in ("text","number") for c in columns):
+            raise ToolException("Invalid table projection schema")
+        rows=[]
+        for record in records:
+            row=[]
+            for col in columns:
+                if col["field"] not in record:
+                    raise ToolException("Projected source field unavailable")
+                value=record[col["field"]]
+                if value is None:
+                    row.append("")
+                elif type(value) is str:
+                    row.append(value)
+                elif type(value) in (int,float) and math.isfinite(value):
+                    row.append(str(value))
+                elif type(value) is bool and col["kind"]=="text":
+                    row.append("true" if value else "false")
+                else:
+                    raise ToolException("Only scalar source fields can enter a table")
+            rows.append(row)
+        data=SharedTable.model_validate({"columns":[{"label":c["label"],"kind":c["kind"]} for c in columns],"rows":rows})
+        packed(data.model_dump(mode="json"))
+        return {"data":data.model_dump(mode="json")}
+    return [workflow_clock,workflow_value,workflow_compare,workflow_sum,workflow_assert,workflow_table]
 
 def workflow_bindings(tools):
     return resolve_workflow_bindings({"workflow_primitives": pure_tools(), "bound": tools},
