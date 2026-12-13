@@ -3242,3 +3242,13 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `web/frontend/scripts/check-build.mjs`: keep cross-service font-enum parity mandatory in full repository CI and validate all bundled fonts and local assets in the explicit web-only image build.
 - `web/Dockerfile`: declare its restricted build context explicitly for the tests instead of attempting to read API source outside the image context.
 - `.github/workflows/web.yml`: build the actual production Docker image from the deployed web/ service root on CI to catch context-only build failures.
+
+## 2026-12-12 — FE-05/09 Android Surface discovery increment
+- `api/agent_platform/surfaces/android.py`: Describe only native Compose-supported presentation capabilities, explicitly excluding Web GenUI.
+- `api/agent_platform/surfaces/__init__.py`: Register Android text Surface independently from Web and voice.
+- `api/tests/test_surface_registry.py`: Verify Android text discovery, voice exclusion and lazy identity import boundary.
+- `api/tests/test_native_harness_extensions.py`: Assert Android tools are isolated from Web, direct API, voice and Operly harnesses.
+- `android/app/src/main/java/xyz/dragonzpyder/android/DragonApi.java`: Identify the Android client on native ordinary and streaming Personal chat requests.
+- `android/app/src/main/java/xyz/dragonzpyder/android/ApiRoutePolicy.java`: Restrict the presentation marker to native first-party chat routes.
+- `android/app/src/test/java/xyz/dragonzpyder/android/DesignContractTest.kt`: Test Android marker selection and exclusion from unrelated routes.
+Source-grounded discovery only, not native interactive GenUI or signed APK acceptance. Voice remains separate. Existing APKs without a marker retain ordinary text behavior.

@@ -2,11 +2,11 @@
 
 Presentation markers never grant account, tool, or execution authority.
 """
-from .registry import SurfaceDefinition, SurfaceRegistry
+from .registry import SurfaceRegistry
+from .android import ANDROID_SURFACE
 from .web import WEB_SURFACE
 
 SURFACES = SurfaceRegistry((
     WEB_SURFACE,
-    SurfaceDefinition(name="android", product="dragonzpyder",
-                      modalities=frozenset({"text", "voice"})),
+    ANDROID_SURFACE,
 ))
