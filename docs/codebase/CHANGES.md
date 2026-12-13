@@ -1,5 +1,11 @@
 # Codebase change records
 
+## 2026-12-13 — Application regression and graph-local discovery reuse
+
+- `web/frontend/tests/native-routing.spec.js`: Require stopped status after incomplete execution and exercise independent reactive panes and response-bound restoration.
+- `web/frontend/src/workspace-layout.js`: Align maximum dynamic component count with the backend.
+- `api/agent_platform/harness.py`: Reuse identical successful pure documentation reads within one bound graph; never reuse provider responses, grants or mutations.
+
 ## 2026-12-13 — Response-bound application composition
 
 - `api/agent_platform/first_party_chat.py`: Validate response-bound component layout and require completed owner/conversation request for explicit saves.

@@ -36,7 +36,7 @@ function validateLayout(v,extra=null){
  if(v.panels.length<2||v.panels.length>limit||!v.panels.every(p=>exact(p,["id","size"])&&allowed.includes(p.id)&&Number.isInteger(p.size)&&p.size>=1&&p.size<=4))return false;
  const ids=v.panels.map(p=>p.id),dynamic=ids.filter(componentId);
  if(new Set(ids).size!==ids.length||!ids.includes("chat"))return false;
- if(bound&&!dynamic.length||extra!==null&&(dynamic.length!==extra.length||extra.some(id=>!dynamic.includes(id))))return false;
+ if(bound&&(!dynamic.length||dynamic.length>8)||extra!==null&&(dynamic.length!==extra.length||extra.some(id=>!dynamic.includes(id))))return false;
  const keys=bound?["panels","application"]:["panels"];
  if(exact(v,keys))return true;
  let flat;

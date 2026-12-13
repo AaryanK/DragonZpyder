@@ -267,6 +267,29 @@ def specialist_specs(models: dict | None = None, search_tools=None) -> list[dict
     return specs
 
 
+def reuse_pure_discovery():
+    """Memoize only graph-local, non-authorizing documentation reads."""
+    import json
+    from langchain.agents.middleware import wrap_tool_call
+    from langchain_core.messages import ToolMessage
+    cache = {}
+
+    @wrap_tool_call
+    async def reuse(request, handler):
+        call = request.tool_call
+        name = call.get("name")
+        if name not in {"surface_web_describe", "describe_workflow_engine"}:
+            return await handler(request)
+        key = (name, json.dumps(call.get("args", {}), sort_keys=True))
+        if key in cache:
+            return cache[key].model_copy(update={"tool_call_id": call["id"]}, deep=True)
+        result = await handler(request)
+        if isinstance(result, ToolMessage) and result.status == "success" and len(cache) < 16:
+            cache[key] = result.model_copy(deep=True)
+        return result
+    return reuse
+
+
 def compact_duplicate_research():
     """Compact exact duplicate source responses for inference only."""
     from langchain.agents.middleware import wrap_model_call
@@ -810,6 +833,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             stop_repeating_agent,
             *([reject_unsupported_research] if allow_search else []),
             compact_duplicate_research(),
+            reuse_pure_discovery(),
             *([bounded_inference_recovery(telemetry)] if os.getenv("DRAGONZPYDER_AGENT_USE_GATEWAY") == "1" else []),
             *computer_failure_guard,
             *interpreter,
