@@ -11,7 +11,7 @@ from .computer_run import _path
 
 # The program is executed inside the sandbox, never in the API process.
 _PROGRAM = r'''
-import hashlib, json, math, subprocess, tempfile, time
+import hashlib, json, math, re, subprocess, tempfile, time
 from pathlib import Path
 
 cfg = json.loads(CONFIG)
@@ -80,10 +80,16 @@ def validate_video():
     if not video or not all(type(video.get(k)) is int and 0<video[k]<=8192 for k in ("width","height")):
         raise ValueError("No supported video stream")
     audio=first(info,"audio")
-    progress=run(["ffmpeg","-nostdin","-v","error","-xerror","-threads","1",
+    decoded=subprocess.run(["ffmpeg","-nostdin","-v","info","-xerror","-threads","1",
                   "-protocol_whitelist","file,pipe","-f",demuxer,"-i",path,
-                  "-map","0:v:0","-map","0:a:0?","-nostats","-progress","pipe:1",
-                  "-f","null","-"],42)
+                  "-map","0:v:0","-map","0:a:0?",*(["-af","volumedetect"] if audio else []),
+                  "-nostats","-progress","pipe:1","-f","null","-"],
+                  stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=42,check=True)
+    progress=decoded.stdout
+    peak=re.findall(r"max_volume:\s*(-?\d+(?:\.\d+)?)\s*dB",decoded.stderr)
+    # A stream of silence is not evidence of narration. This measures signal,
+    # not spoken words or semantic synchronization.
+    audio_signal=bool(audio and peak and float(peak[-1])>-60.0)
     frames=[int(line.split("=",1)[1]) for line in progress.splitlines()
             if line.startswith("frame=") and line.split("=",1)[1].strip().isdigit()]
     if not frames or max(frames)<1 or "progress=end" not in progress.splitlines() or identity()!=digest:
@@ -91,6 +97,7 @@ def validate_video():
     print(json.dumps({"status":"validated","path":cfg["path"],"sha256":digest,
                       "decode_checked":True,"video_frames":max(frames),
                       "duration_ms":round(info["duration"]*1000),"audio_stream":audio is not None,
+                      "audio_signal":audio_signal,
                       "width":video["width"],"height":video["height"],"semantic_verified":False}))
 
 def storyboard():
