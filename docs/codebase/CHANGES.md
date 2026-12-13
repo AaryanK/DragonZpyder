@@ -4062,3 +4062,24 @@ Qualification gaps: production Drive/People/Calendar/Docs/Sheets/Slides/Gmail ca
 
 Production acceptance after PR #387 showed repeated schema failures, including previously working Gmail. The exact underlying remote rejection is not established; this containment restores the previous ordinary SDK path and adds fixed diagnostics. No credential, scope, deployment or approval-flag changes. Live Google verification is required; previous Drive/Contacts failures may remain.
 
+## CPU workstation reconciliation (2026-12-13)
+
+- `.github/workflows/cpu-workstation.yml`: Build exact CPU workstation image and run credential-free media, runner and namespace qualification.
+- `api/agent_platform/computer.py`: Carry explicit signed durable command grants and isolated workspace selection in one valid allocation payload.
+- `api/agent_platform/computer_artifacts.py`: Review video frames and audio signals; bind review evidence to published bytes while retaining effect receipts.
+- `api/agent_platform/computer_capabilities.py`: Describe verified-at-runtime CPU application inventory, offline wheels and output checks.
+- `api/agent_platform/computer_run.py`: Enforce trusted command deadline budgets and retain default foreground bounds.
+- `api/agent_platform/harness.py`: Guide task-specific rendered artifact inspection and correction without unverified quality claims.
+- `api/agent_platform/native_workflows.py`: Bound longer authorized compute phases and separately schedule continuation while preserving checkpoint recovery.
+- `api/agent_platform/video_review.py`: Sample decoded video frames and bounded audio diagnostics with exact source digest and restricted demuxers.
+- `api/tests/test_native_harness_extensions.py`: Exercise long-compute grant policy and real media diagnostics with synthetic fixtures.
+- `api/tests/test_workstation_video_review.py`: Test low frame rates, mismatched audio duration and rejection of disguised playlists.
+- `apps/sandbox_runner/Dockerfile.namespace`: Build CPU-only scientific, animation and CAD tooling with reviewed offline wheel cache.
+- `apps/sandbox_runner/computer_tool.py`: Support bounded longer namespace execution without widening legacy VM limits.
+- `apps/sandbox_runner/namespace_backend.mjs`: Select per-session long-command authorization, mount reviewed runtime assets read-only and preserve disk separation.
+- `apps/sandbox_runner/namespace_guest.py`: Apply bounded command watchdog and CPU allowance while preserving private guest isolation.
+- `apps/sandbox_runner/namespace_launch.py`: Extend the fixed host launcher watchdog bound for authorized long computation.
+- `apps/sandbox_runner/scope.mjs`: Validate signed long-command allocation requests and preserve explicit snapshot filesystem selection.
+- `apps/sandbox_runner/scope.test.mjs`: Verify long commands are denied by default and bounded when explicitly authorized.
+- `apps/sandbox_runner/workstation_extended_qualification.mjs`: Exercise CAD, ManimGL, offline packages and multi-minute execution in a synthetic namespace.
+- `apps/sandbox_runner/workstation_qualification.mjs`: Verify CPU package imports, Cairo math rendering, LaTeX and decode inside a synthetic namespace.
