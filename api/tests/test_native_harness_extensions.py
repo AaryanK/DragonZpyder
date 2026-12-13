@@ -946,6 +946,7 @@ def test_rich_ui_component_selection_guidance_only_native_text(monkeypatch):
                  "accordion", "checklist", "form", "calculator", "layout"):
         assert "- " + kind + ":" in prompt
     assert "Widget interactions are local" in prompt
+    assert "appearance_editor" in prompt and "no model-supplied preferences or actions" in prompt
     for kind in ("reply_choices", "reply_form", "reply_checklist"):
         assert kind in prompt
     assert "not a trusted " in prompt and "approval receipt" in prompt
@@ -971,6 +972,9 @@ def test_rich_ui_component_selection_guidance_only_native_text(monkeypatch):
     for result in (direct, android, operly):
         assert "surface_web_describe" not in {t.name for t in result["tools"]}
         assert "OPTIONAL GENERATIVE UI" not in result["system_prompt"]
+    assert "surface_android_describe" in {t.name for t in android["tools"]}
+    for result in (direct, native, voice, operly):
+        assert "surface_android_describe" not in {t.name for t in result["tools"]}
     assert "Version 7 adds text" in prompt
     assert {t.name for t in native["tools"]} - {"surface_web_describe"} == {t.name for t in voice["tools"]}
     import pytest

@@ -19,7 +19,7 @@ const expected=env.DZ_ACCEPTANCE_SHA||"";
 const config=async()=>{
   check(env.DZ_ACCEPTANCE_ENVIRONMENT==="staging","Explicit isolated staging required");
   check(/^[a-f0-9]{40}$/.test(expected),"Exact candidate SHA required");
-  check(["auth","computer","voice"].includes(caseName),"Unsupported acceptance case");
+  check(["auth","computer","voice","frontend"].includes(caseName),"Unsupported acceptance case");
   const u=new URL(env.DZ_ACCEPTANCE_ORIGIN||"");
   check(u.protocol==="https:"&&!u.username&&!u.password&&u.pathname==="/"&&!u.search&&!u.hash&&/(^|[.-])staging([.-]|$)/i.test(u.hostname),"Explicit HTTPS staging origin required");
   const credentials=[["A",env.DZ_ACCEPTANCE_EMAIL_A,env.DZ_ACCEPTANCE_PASSWORD_A],["B",env.DZ_ACCEPTANCE_EMAIL_B,env.DZ_ACCEPTANCE_PASSWORD_B]];
@@ -154,6 +154,49 @@ async function voiceCase(cap){
   voiceClosed=true;
   report("voice",{session_id:voiceId,transcription_verified:true,committed_answer_verified:true,tts_bytes:audio.length,browser_decoded_seconds:duration,other_owner_denied:true,hangup_verified:true,physical_playback_verified:false});
 }
+async function frontendCase(){
+  stage="returning_login";
+  await owner.page.goto(origin+"/login",{waitUntil:"domcontentloaded"});
+  await owner.page.waitForURL(u=>u.origin===origin&&u.pathname==="/app",{timeout:60000});
+  stage="draft_reload";
+  const marker="Unsent acceptance draft "+randomUUID();
+  await owner.page.locator("#message-input").fill(marker);
+  await owner.page.reload();
+  await owner.page.waitForFunction(value=>document.querySelector("#message-input")?.value===value,marker,{timeout:30000});
+  await owner.page.locator("#message-input").fill("");
+  stage="appearance_revision";
+  const route="/dz/v2/personal/appearance";
+  const prior=await json(await req(owner.ctx,route),"Owner appearance");
+  const otherPrior=await json(await req(other.ctx,route),"Other appearance");
+  check(Number.isSafeInteger(prior.revision)&&prior.preferences,"Appearance snapshot invalid");
+  const target=prior.preferences.accent==="#008000"?"#6096ef":"#008000";
+  let changed;
+  try{
+    await owner.page.getByRole("button",{name:"Customize",exact:true}).click();
+    const editor=owner.page.locator("#dz-appearance");
+    const color=editor.locator('input[type="color"]').first();
+    await color.waitFor({state:"visible"});
+    await color.fill(target);
+    const unsaved=await json(await req(owner.ctx,route),"Unsaved appearance readback");
+    check(unsaved.revision===prior.revision,"Preview wrote account settings");
+    const response=owner.page.waitForResponse(r=>new URL(r.url()).pathname===route&&r.request().method()==="PATCH",{timeout:30000});
+    await editor.getByRole("button",{name:"Save appearance"}).click();
+    check((await response).ok(),"Appearance save not confirmed");
+    changed=await json(await req(owner.ctx,route),"Saved appearance readback");
+    check(changed.revision>prior.revision&&changed.preferences.accent===target,"Appearance save mismatch");
+    await owner.page.waitForFunction(value=>document.documentElement.style.getPropertyValue("--v4-pref-accent")===value,target,{timeout:30000});
+    const otherAfter=await json(await req(other.ctx,route),"Other appearance readback");
+    check(JSON.stringify(otherAfter)===JSON.stringify(otherPrior),"Other account appearance changed");
+    report("frontend",{returning_login_verified:true,draft_reload_verified:true,preview_local_verified:true,appearance_revision_verified:true,other_owner_unchanged:true});
+  }finally{
+    if(changed){
+      stage="appearance_cleanup";
+      const restored=await json(await req(owner.ctx,route,{method:"PATCH",data:{expected_revision:changed.revision,patch:{accent:prior.preferences.accent??null}}}),"Restore appearance");
+      check(restored.preferences.accent===(prior.preferences.accent??null),"Appearance cleanup mismatch");
+      report("appearance_cleanup",{verified:true});
+    }
+  }
+}
 async function main(){
   const cfg=await config();origin=cfg.origin;
   stage="release_attestation";
@@ -172,6 +215,7 @@ async function main(){
   await authCase();
   if(caseName==="computer")await computerCase(cap);
   if(caseName==="voice")await voiceCase(cap);
+  if(caseName==="frontend")await frontendCase();
   check(!owner.legacy.length&&!other.legacy.length,"Legacy route used during live acceptance");
   report("acceptance",{case:caseName,passed:true});
 }

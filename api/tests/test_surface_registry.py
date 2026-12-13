@@ -11,7 +11,12 @@ def test_builtin_surface_binding():
     assert [t.name for t in web.tools] == ["surface_web_describe"]
     assert "surface.web" in web.guidance
     assert asyncio.run(web.tools[0].ainvoke({}))["schema_version"] == 7
-    for name, modality in [(None, "text"), ("web", "voice"), ("android", "text"), ("android", "voice")]:
+    android = SURFACES.bind(product="dragonzpyder", name="android", modality="text")
+    assert [t.name for t in android.tools] == ["surface_android_describe"]
+    description=asyncio.run(android.tools[0].ainvoke({}))
+    assert description["surface"]=="android" and description["web_genui_supported"] is False
+    assert "surface.android" in android.guidance
+    for name, modality in [(None, "text"), ("web", "voice"), ("android", "voice")]:
         binding = SURFACES.bind(product="dragonzpyder", name=name, modality=modality)
         assert not binding.tools and not binding.guidance
     assert not SURFACES.recognizes("operly", "web")
@@ -52,7 +57,8 @@ from agent_platform.surfaces import SURFACES
 assert SURFACES.recognizes("dragonzpyder", "web")
 assert not SURFACES.recognizes("operly", "web")
 assert not SURFACES.bind(product="dragonzpyder", name="web", modality="voice").tools
-assert not SURFACES.bind(product="dragonzpyder", name="android", modality="text").tools
+assert SURFACES.recognizes("dragonzpyder", "android")
+assert not SURFACES.bind(product="dragonzpyder", name="android", modality="voice").tools
 """],
         cwd=Path(__file__).resolve().parents[1], check=True,
     )

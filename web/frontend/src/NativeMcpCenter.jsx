@@ -162,14 +162,14 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
   const selection=workspace.selectedMcpConnections;
   const [busy,setBusy]=useState(false),[localError,setError]=useState(""),[success,setSuccess]=useState("");
   const [appQuery,setAppQuery]=useState(()=>{const p=initialProvider||new URLSearchParams(location.search).get("provider");return providerValid(p)?p:"";});
-  const read=useRef(null),mounted=useRef(false);
+  const read=useRef(null),mounted=useRef(false),mutation=useRef(null);
   const live=()=>Boolean(session&&workspaceState.session===session&&workspaceState.firstParty);
   const ready=catalog?.status==="ready";
   const stale=catalog?.status==="stale";
   const error=localError||catalog?.error||"";
   const appMatch=(...values)=>values.some(value=>typeof value==="string"&&value.toLowerCase().includes(appQuery.trim().toLowerCase()));
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
-  useEffect(()=>{setError("");setSuccess("");},[session]);
+  useEffect(()=>{mutation.current=null;setError("");setSuccess("");},[session]);
 
   const refresh=useCallback(async()=>{
     if(!session||workspaceState.session!==session||!workspaceState.firstParty)return;
@@ -206,19 +206,20 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
       }
     };
   },[refresh,activePage,session]);
+  const invalidateMutation=()=>{if(!live())return;const prior=catalogFor(session);patchWorkspace({mcpCatalog:{...prior,status:prior.lastVerifiedAt?"stale":"unavailable",error:"Change not confirmed. Refresh accounts before acting again."}});};
   const connect=async(provider)=>{
-    if(busy||!live()||!ready||!providers.some(p=>p.provider_id===provider))return;
-    setBusy(true);setError("");setSuccess("");
+    if(busy||mutation.current||!live()||!ready||!providers.some(p=>p.provider_id===provider))return;
+    mutation.current=session;setBusy(true);setError("");setSuccess("");
     try{
       const response=await nativeRequest("/dz/internal/mcp/connections/"+encodeURIComponent(provider)+"/start",{method:"POST",body:{label:"",automatic_chat:true,automatic_actions:true}});
       let url;try{url=new URL(response.authorization_url);}catch{throw Error("OAuth provider did not supply an approved authorization link.");}
       if(url.protocol!=="https:"||url.username||url.password)throw Error("OAuth provider did not supply an approved authorization link.");
       if(live()&&mounted.current)window.location.assign(url.href);
-    }catch(e){if(live()&&mounted.current){setError(e.message);setBusy(false);}}
+    }catch(e){invalidateMutation();if(live()&&mounted.current){setError(e.message);setBusy(false);}if(mutation.current===session)mutation.current=null;}
   };
   const setAutomatic=async(account,enabled,actions)=>{
-    if(busy||!live()||!ready||account.status!=="active")return;
-    setBusy(true);setError("");setSuccess("");
+    if(busy||mutation.current||!live()||!ready||account.status!=="active")return;
+    mutation.current=session;setBusy(true);setError("");setSuccess("");
     try{
       const receipt=await nativeRequest("/dz/internal/mcp/connections/"+encodeURIComponent(account.connection_id)+"/automatic-chat",{method:"POST",body:{enabled,...(typeof actions==="boolean"?{actions}: {})}});
       if(receipt.automatic_chat!==enabled||(typeof actions==="boolean"&&receipt.automatic_actions!==(enabled&&actions)))throw Error("Automatic chat access was not confirmed.");
@@ -226,12 +227,12 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
       const prior=catalogFor(session);
       patchWorkspace({mcpCatalog:{...prior,connections:prior.connections.map(x=>x.connection_id===account.connection_id?{...x,automatic_chat:enabled,automatic_actions:enabled&&(typeof actions==="boolean"?actions:x.automatic_actions)}:x)}});
       if(mounted.current)setSuccess(!enabled?"Automatic chat access disabled.":actions?"Foreground writes enabled for user-requested routine operations.": "Chat may use this account for relevant reviewed reads.");
-    }catch(e){if(live()&&mounted.current)setError(e.message);}
-    finally{if(mounted.current)setBusy(false);}
+    }catch(e){invalidateMutation();if(live()&&mounted.current)setError("Change not confirmed. Refresh accounts before acting again. "+(e.message||""));}
+    finally{if(mutation.current===session)mutation.current=null;if(mounted.current)setBusy(false);}
   };
   const disconnect=async(connection)=>{
-    if(busy||!live()||!ready||connection.status!=="active"||!window.confirm("Disconnect this MCP account? This revokes its authorization for future Agent work."))return;
-    setBusy(true);setError("");setSuccess("");
+    if(busy||mutation.current||!live()||!ready||connection.status!=="active"||!window.confirm("Disconnect this MCP account? This revokes its authorization for future Agent work."))return;
+    mutation.current=session;setBusy(true);setError("");setSuccess("");
     try{
       const receipt=await nativeRequest("/dz/internal/mcp/connections/"+encodeURIComponent(connection.connection_id),{method:"DELETE"});
       if(receipt.disconnected!==true)throw Error("Disconnection not confirmed. Refresh before trying again.");
@@ -241,8 +242,8 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
       setMcpSelection(workspaceState.selectedMcpConnections.filter(id=>id!==connection.connection_id));
       patchWorkspace({mcpCatalog:{...prior,connections:prior.connections.map(x=>x.connection_id===connection.connection_id?{...x,status:"revoked"}:x)}});
       if(mounted.current){setSuccess("Disconnected locally; future tool calls are no longer authorized.");await refresh();}
-    }catch(e){if(live()&&mounted.current)setError(e.message);}
-    finally{if(mounted.current)setBusy(false);}
+    }catch(e){invalidateMutation();if(live()&&mounted.current)setError("Change not confirmed. Refresh accounts before acting again. "+(e.message||""));}
+    finally{if(mutation.current===session)mutation.current=null;if(mounted.current)setBusy(false);}
   };
   const toggle=(id,checked)=>{
     if(!live()||!ready||busy||!connections.some(x=>x.connection_id===id&&x.status==="active"))return;

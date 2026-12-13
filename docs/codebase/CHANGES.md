@@ -3242,3 +3242,29 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `web/frontend/scripts/check-build.mjs`: keep cross-service font-enum parity mandatory in full repository CI and validate all bundled fonts and local assets in the explicit web-only image build.
 - `web/Dockerfile`: declare its restricted build context explicitly for the tests instead of attempting to read API source outside the image context.
 - `.github/workflows/web.yml`: build the actual production Docker image from the deployed web/ service root on CI to catch context-only build failures.
+
+## 2026-12-12 — FE-05/09 Android Surface discovery increment
+- `api/agent_platform/surfaces/android.py`: Describe only native Compose-supported presentation capabilities, explicitly excluding Web GenUI.
+- `api/agent_platform/surfaces/__init__.py`: Register Android text Surface independently from Web and voice.
+- `api/tests/test_surface_registry.py`: Verify Android text discovery, voice exclusion and lazy identity import boundary.
+- `api/tests/test_native_harness_extensions.py`: Assert Android tools are isolated from Web, direct API, voice and Operly harnesses.
+- `android/app/src/main/java/xyz/dragonzpyder/android/DragonApi.java`: Identify the Android client on native ordinary and streaming Personal chat requests.
+- `android/app/src/main/java/xyz/dragonzpyder/android/ApiRoutePolicy.java`: Restrict the presentation marker to native first-party chat routes.
+- `android/app/src/test/java/xyz/dragonzpyder/android/DesignContractTest.kt`: Test Android marker selection and exclusion from unrelated routes.
+Source-grounded discovery only, not native interactive GenUI or signed APK acceptance. Voice remains separate. Existing APKs without a marker retain ordinary text behavior.
+
+### FE08 — Native appearance editor and local preview
+- `web/frontend/src/AppearanceSettings.jsx`: shared local preview and explicit discard control for account preferences, including embedded editor mode.
+- `web/frontend/src/GenerativeUI.jsx`: allowlisted top-level native editor with origin checks and no generated mutation parameters.
+- `web/frontend/src/PersonalTemplate.jsx`: supply the existing account appearance controller to authorized response widgets and account settings.
+- `web/frontend/src/design-tokens.css`: scoped preview style tokens that never modify the real workspace before save.
+- `api/agent_platform/surfaces/web.py`: document the precise Web-only appearance editor contract and explicit save requirement.
+- `web/frontend/tests/native-routing.spec.js`: browser regression for local preview, discard, revision-checked save and rejection of injected patch values.
+- `api/tests/test_native_harness_extensions.py`: verify the Web-only appearance editor is advertised without generated mutation values.
+
+### FE06/07/10/11 — Mutation uncertainty, evidence filters and staging frontend acceptance
+- `web/frontend/src/NativeMcpCenter.jsx`: single-flight account changes and stale catalog after an unconfirmed mutation, requiring fresh provider records before another change.
+- `web/frontend/src/NativeGoals.jsx`: visibly distinguish stale phase receipts and block repeating uncertain stop or resume until a fresh workflow read.
+- `web/frontend/src/admin.jsx`: validate correlation identifiers and date range locally before submitting read-only evidence requests.
+- `web/frontend/scripts/live-acceptance.mjs`: opt-in staging-only frontend case for returning login, draft reload, local appearance edits, revision readback, cross-owner isolation and cleanup.
+- `web/frontend/tests/native-routing.spec.js`: regression that prevents replaying uncertain workflow stop and requires refreshed records.

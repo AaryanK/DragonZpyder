@@ -109,6 +109,8 @@ public final class DragonApi {
         connection.setReadTimeout(telemetry?3000:150000);
         connection.setRequestProperty("Accept", "application/json");
         connection.setRequestProperty("Cache-Control", "no-store");
+        String clientSurface=ApiRoutePolicy.clientSurface(firstParty,path);
+        if(clientSurface!=null)connection.setRequestProperty("X-DZ-Client-Surface",clientSurface);
         connection.setRequestMethod(method);
         try {
             String cookieHeader = discovery?"":cookies.header();
@@ -362,7 +364,9 @@ public final class DragonApi {
         c.setRequestMethod("POST");c.setDoOutput(true);
         c.setRequestProperty("Content-Type","application/json");c.setRequestProperty("Accept","text/event-stream");
         c.setRequestProperty("Origin",ORIGIN.toString());c.setRequestProperty("X-DZ-CSRF",token);c.setRequestProperty("Cookie",cookie);
-        c.setRequestProperty("Cache-Control","no-store");cancelContext=new CancelContext(id,cookie,token);
+        c.setRequestProperty("Cache-Control","no-store");
+        c.setRequestProperty("X-DZ-Client-Surface",ApiRoutePolicy.clientSurface(true,"/dz/v2/personal/chat/stream"));
+        cancelContext=new CancelContext(id,cookie,token);
         try{
             try(OutputStream out=c.getOutputStream()){out.write(body.toString().getBytes(StandardCharsets.UTF_8));}
             int status=c.getResponseCode();cookies.receive(c.getHeaderFields());
