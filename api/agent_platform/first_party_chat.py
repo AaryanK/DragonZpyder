@@ -1039,8 +1039,7 @@ async def write_project_layout(project_id: UUID, payload: DeskLayoutPatch, reque
         return await _write_desk(db, owner, project_id, payload)
 
 
-@router.get("/status")
-async def status(request: Request):
+async def status():
     """Non-authority-bearing rollout signal for the web/Android shells."""
     enabled = (os.getenv("DRAGONZPYDER_FIRST_PARTY_CHAT_ENABLED") == "1"
                and os.getenv("DRAGONZPYDER_IDENTITY_HTTP_ENABLED") == "1"
@@ -1052,7 +1051,6 @@ async def status(request: Request):
     staging = ({"staging_release": {"environment": "staging", "commit_sha": sha if len(sha)==40 and all(c in "0123456789abcdef" for c in sha) else None}}
                if os.getenv("RAILWAY_ENVIRONMENT_NAME")=="staging" else {})
     return {**staging, "native_chat_enabled": enabled,
-            "named_workspaces_enabled": enabled and bool(getattr(request.app.state,"personal_named_workspaces_ready",False)),
             "web_search_enabled": enabled and os.getenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED") == "1",
             "modular_voice_enabled": False,  # Retired transport; compatibility field.
             "openrouter_voice_enabled": enabled and openrouter_voice_enabled(),
@@ -1079,6 +1077,14 @@ async def status(request: Request):
             "goal_management_enabled": enabled and os.getenv("DRAGONZPYDER_FIRST_PARTY_GOAL_MANAGEMENT_ENABLED") == "1",
             "web_cutover_enabled": (enabled and
                 os.getenv("DRAGONZPYDER_FIRST_PARTY_WEB_CUTOVER_ENABLED") == "1")}
+
+
+@router.get("/status")
+async def native_status(request:Request):
+    # Keep the existing internal capability helper callable without an HTTP
+    # request; attach isolated storage readiness only at the surface boundary.
+    capabilities=await status()
+    return {**capabilities,"named_workspaces_enabled":bool(capabilities["native_chat_enabled"] and getattr(request.app.state,"personal_named_workspaces_ready",False))}
 
 
 @router.get("/computer/allocations")

@@ -1,5 +1,15 @@
 # Codebase change records
 
+## 2026-12-13 — Preserve capability helper compatibility and explicit file records
+
+- `api/agent_platform/first_party_chat.py`: Preserve the no-argument status helper used by native identity, computer and voice paths. Add named workspace readiness at the HTTP route wrapper only; direct callers retain their established contract.
+- `api/main.py`: Initialize the owner-scoped named workspace storage independently so migration failure does not disable ordinary chat or existing layout persistence.
+- `web/frontend/src/PersonalTemplate.jsx`: Mount the capability-gated named workspace library in the existing sidebar and pass the canonical desk controls.
+- `web/frontend/src/WorkspaceDesk.jsx`: Clear pending named launch after a completed preview attempt, report an opening attempt without claiming completed rendering, and enforce explicit lock controls.
+- `api/agent_platform/surfaces/web.py`: Describe optional locked panel metadata and preservation requirements to the existing harness.
+- `api/tests/test_product_appearance.py`: Verify named workspace ownership, revisions and persisted layout locks using deterministic regression fixtures.
+- `web/frontend/scripts/test-workspace-runtime.mjs`: Exercise lock and conflict reconciliation invariants in the existing runtime test suite.
+
 ## 2026-12-13 — Persist and enforce workspace panel locks
 
 - `api/agent_platform/first_party_chat.py`, `api/agent_platform/surfaces/web.py`: Backward-compatible optional panel lock metadata; durable layout writes reject removal or altered order, placement, size or source of locked panels. User can explicitly unlock via foreground controls.
