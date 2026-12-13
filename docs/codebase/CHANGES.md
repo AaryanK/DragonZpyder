@@ -1,4 +1,15 @@
 # Codebase change records
+
+## 2026-12-13 — Reactive workspace runtime follow-up
+
+- `api/agent_platform/harness.py`, `api/tests/test_harness_v2.py`: Correct discovery middleware constructor and initialize graph-local locks/timing; exercise coalescing, failures, telemetry and graph isolation.
+- `api/agent_platform/office_package_editor.py`, `api/tests/test_shared_artifacts.py`: Preserve standard PPTX printer-settings parts with exact content-type checks; retain active-package rejection.
+- `api/agent_platform/artifact_formats.py`, `api/agent_platform/artifacts.py`, `web/frontend/src/workbook-calc.js`: Support bounded local AVERAGE, MIN, MAX and COUNT ranges in addition to SUM/arithmetic, with backend value checking, dependency validation and browser recalculation.
+- `web/frontend/src/NativeFileLibrary.jsx`: Add retained-source document sections/table editing, slide ordering and chart-data editing, and workbook column number formats.
+- `web/frontend/src/workspace-state.js`: Refresh clean saved datasets on focus or a bounded visible-view interval, retain dirty drafts, and avoid duplicate shared reads.
+- `web/frontend/scripts/test-workspace-runtime.mjs`, `web/frontend/tests/native-routing.spec.js`, `api/tests/test_shared_artifacts.py`: Add workbook range and document section/table regression fixtures.
+- Verification: changes committed to draft PR #388; exact-head CI, real-account qualification, visual review and performance benchmarks remain required. No production deployment or new authorization grant. General imported Office layout editing, generalized native/MCP binding, and durable application mutations remain open.
+
 - `web/frontend/tests/native-routing.spec.js`: Update mobile homepage browser test for current capability grid, production availability and no horizontal overflow; replace obsolete chip-group assertions. Browser CI pending.
 
 ## 2026-12-13 — Public product positioning refresh
