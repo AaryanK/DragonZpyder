@@ -413,7 +413,14 @@ def execution_receipt_report(report: dict) -> dict:
     if type(failures) is not int or failures < 0:
         failures = 0
     readbacks = report.get("artifact_readback_paths", [])
+    checks = validated_objective_checks(report.get("objective_checks", []))
+    retained = report.get("independent_content_retained") is True
+    incomplete = report.get("status") == "incomplete"
     return {
+        # Independent presentation is not a tool result or semantic oracle.
+        "presentation_status": "independent_content_retained" if retained else "not_evaluated",
+        "tool_execution_status": "unconfirmed" if failures or incomplete else "returned" if names else "not_used",
+        "objective_status": "requirements_unconfirmed" if any(c["status"]=="unconfirmed" for c in checks) else "not_independently_verified",
         "tool_names": names,
         "failed_tool_count": min(100, failures),
         **({"failed_tool_names": [n for n in report["failed_tool_names"] if isinstance(n,str) and 1 <= len(n) <= 80 and n.replace("_","").replace("-","").isalnum()][:40]} if report.get("failed_tool_names") else {}),
