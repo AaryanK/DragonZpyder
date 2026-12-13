@@ -35,7 +35,8 @@ def digest(p):
     return h.hexdigest()
 before = digest(source)
 probe = json.loads(subprocess.check_output(
-    ["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(source)],
+    ["ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe",
+     "-format_whitelist", "mov,matroska,webm", "-show_streams", "-show_format", "-of", "json", str(source)],
     timeout=8))
 v = next(s for s in probe["streams"] if s["codec_type"] == "video")
 duration = float(probe["format"]["duration"])
@@ -58,7 +59,7 @@ except (TypeError, ValueError):
 if not math.isfinite(picture_duration) or picture_duration <= 0:
     picture_duration = duration
 last = max(0, min(duration, picture_duration) - (1/fps if fps > 0 else 0.1))
-targets = [last * p for p in (0.02, 0.20, 0.40, 0.60, 0.80, 0.95)]
+targets = [last * p for p in (0.0, 0.20, 0.40, 0.60, 0.80, 1.0)]
 positions = []
 frame_stats = []
 sheet = Image.new("RGB", (1200, 780), (25, 25, 25))
@@ -72,7 +73,8 @@ for i, requested in enumerate(targets):
             raise TimeoutError("Video frame sampling budget exhausted")
         result = subprocess.run([
             "ffmpeg", "-nostdin", "-v", "info", "-nostats", "-threads", "1",
-            "-ss", str(seek), "-copyts", "-i", str(source), "-map", "0:v:0",
+            "-ss", str(seek), "-copyts", "-protocol_whitelist", "file,pipe",
+            "-format_whitelist", "mov,matroska,webm", "-i", str(source), "-map", "0:v:0",
             "-frames:v", "1", "-vf", "showinfo,scale=590:230:force_original_aspect_ratio=decrease",
             "-f", "image2pipe", "-vcodec", "png", "-threads", "1", "-"
         ], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=min(6, remaining), check=True)
@@ -103,7 +105,8 @@ decode = {"status": "not_checked", "black_intervals": [], "silence_intervals": [
 budget = min(18, 44 - (time.monotonic() - started))
 if budget >= 2:
     command = ["ffmpeg", "-nostdin", "-v", "info", "-xerror", "-threads", "1",
-               "-filter_threads", "1", "-i", str(source),
+               "-filter_threads", "1", "-protocol_whitelist", "file,pipe",
+               "-format_whitelist", "mov,matroska,webm", "-i", str(source),
                "-map", "0:v:0", "-vf", "blackdetect=d=0.3:pix_th=0.10"]
     if audio:
         command += ["-map", "0:a:0", "-af", "silencedetect=n=-45dB:d=0.5"]
@@ -139,7 +142,8 @@ print(json.dumps({"path": OUTPUT, "source_sha256": before,
                   "image_sha256": digest(target), "duration_seconds": duration,
                   "width": int(v["width"]), "height": int(v["height"]),
                   "has_audio": any(s["codec_type"] == "audio" for s in probe["streams"]),
-                  "sample_times": positions, "sample_target_offsets": targets, "frame_stats": frame_stats,
+                  "sample_times": positions, "sample_target_offsets": targets,
+                  "distinct_sample_count": len(set(positions)), "frame_stats": frame_stats,
                   "decode": decode, "video_stream_duration": video_duration,
                   "audio_stream_duration": audio_duration,
                   "audio_video_duration_difference": abs(audio_duration-video_duration)
