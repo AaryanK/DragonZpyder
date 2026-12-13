@@ -2313,6 +2313,13 @@ test("research desk previews, rearranges, preserves edits, saves project and rel
  await expect(sources.getByRole("link",{name:"Unverified"})).toHaveCount(0);
  const cell=work.getByRole("textbox",{name:"Weight row 1"});
  await cell.fill("6");
+ await work.getByRole("button",{name:"Use working table in chat"}).click();
+ await expect(work.getByRole("status")).toContainText("existing draft");
+ await expect(chat).toHaveValue("Unsent research draft");
+ await chat.fill("");
+ await work.getByRole("button",{name:"Use working table in chat"}).click();
+ await expect(chat).toHaveValue(/Workspace selection for my next request[\s\S]*"Carbon","6"/);
+ await chat.fill("Unsent research draft");
  const move=controls.getByRole("button",{name:"Move Work Area earlier"});
  await move.focus();await page.keyboard.press("Enter");
  await expect(cell).toHaveValue("6");

@@ -3344,3 +3344,11 @@ Source-grounded discovery only, not native interactive GenUI or signed APK accep
 - `apps/sandbox_runner/mcp_runner.mjs`: permit the signed app catalog/resource/read operations without widening shell or network permissions.
 - `web/frontend/package-lock.json`: preserve the actual npm-resolved official SDK dependency graph and integrity records.
 - `web/frontend/package.json`: pin the official MCP Apps SDK release used by the browser host.
+
+## 2026-12-13 — Workspace selection and existing editor reuse
+- `web/frontend/src/WorkspaceDesk.jsx`: stage the edited working table in the existing chat composer with explicit user intent and expose the existing file editor for recorded conversation files.
+- `web/frontend/src/NativeFileLibrary.jsx`: optional conversation-scoped owned file/revision inventory and scope guard; reuse structured document, slide, spreadsheet and text editors, not a duplicate editor.
+- `web/frontend/src/workspace-controller.js`: allow bounded untrusted workspace selections through the existing origin-bound draft staging path; no automatic dispatch or draft replacement.
+- `web/frontend/src/LuminousShell.jsx`: gate capability prompts against the current native capability receipt.
+- `web/frontend/src/PersonalTemplate.jsx`: pass current native capabilities to welcome prompts.
+- `web/frontend/tests/native-routing.spec.js`: verify table edits can be staged for user review without overwriting an existing draft.

@@ -262,7 +262,7 @@ export function PersonalTemplate() {
       </header>
       <main className="chat-main" id="chat-main">
         <section className="empty-state" id="empty-state" hidden={state.welcomeVisible===false} style={state.welcomeVisible===false?{display:"none"}:undefined}>
-          {v4?<LuminousWelcome disabled={unavailable||busy} onPrompt={prompt=>state.prompt?.(prompt)}/>:<>
+          {v4?<LuminousWelcome disabled={unavailable||busy} capabilities={state.firstParty?state.nativeCapabilities:{}} onPrompt={prompt=>state.prompt?.(prompt)}/>:<>
           <div className="welcome-emblem"><img src="/brand-icon.png" alt="" className="hero-logo"/></div>
           <div className="eyebrow">YOUR SPACE TO THINK AND MAKE</div>
           <h1>What shall we work on?</h1>

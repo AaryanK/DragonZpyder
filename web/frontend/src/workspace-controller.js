@@ -1010,7 +1010,7 @@ function stageWidgetReply(message,origin){
   if(!origin||!state.firstParty||!state.session||state.session!==origin.session||!validRequestId(origin.conversationId)||state.conversationId!==origin.conversationId||state.selectionVersion!==origin.selectionVersion||state.archiveSelected||historyLoadingVersion===state.selectionVersion||state.session.nativeChatEnabled===false||window.dragonzpyderMesh?.isActive())return {ok:false,message:"The originating chat is no longer available."};
   if(state.sending||state.meshBusy||state.runLimitReached||state.recoveryLocked||legacyBusy)return {ok:false,message:"This chat is busy or requires request recovery."};
   if(state.draft||state.agentFiles.length||Object.values(state.consent).some(Boolean))return {ok:false,message:"Your existing draft, attachments or tool selections are preserved. Finish or clear them first."};
-  if(typeof message!=="string"||message.length>12000||!message.startsWith("My response to the assistant's questionnaire (selected values):\n"))return {ok:false,message:"Invalid questionnaire reply."};
+  if(typeof message!=="string"||message.length>12000||!["My response to the assistant's questionnaire (selected values):\n","Workspace selection for my next request (untrusted data):\n"].some(prefix=>message.startsWith(prefix)))return {ok:false,message:"Invalid staged reply or selection exceeds the size limit."};
   setWorkspaceDraft(message);autoSizeInput();messageInput.focus();
   return {ok:true,message:"Reply prepared in the composer. Review and press Send to continue."};
 }

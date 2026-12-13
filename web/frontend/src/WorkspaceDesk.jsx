@@ -4,6 +4,7 @@ import {requestJson,workspaceState} from "./runtime.jsx";
 import {subscribeTranscript,getTranscriptSnapshot,getInitialTranscriptSnapshot} from "./transcript-store.js";
 import {extractGenerativeUI} from "./GenerativeUI.jsx";
 import {McpWorkspaceApps} from "./McpAppHost.jsx";
+import {NativeFileLibrary} from "./NativeFileLibrary.jsx";
 import {DEFAULT_DESK,DESK_COMPONENTS,DESK_IDS,validDeskLayout,deskSnapshot,editDesk,moveDesk,verifyRecordedLinks} from "./workspace-layout.js";
 
 const route="/dz/v2/personal/projects";
@@ -148,7 +149,9 @@ function useDeskData(desk,visible){
 }
 function WorkArea({desk,tables}){
  const [state,setState]=React.useState(null);
+ const [notice,setNotice]=React.useState(null);
  const same=state?.session===desk.session&&state?.cid===desk.cid;
+ const selectionVersion=workspaceState.selectionVersion;
  const selected=tables.find(t=>t.key===(same?state.selected:null))||tables[0];
  const edits=same?state.edits:{};
  const select=key=>setState(old=>({session:desk.session,cid:desk.cid,selected:key,edits:old?.session===desk.session&&old?.cid===desk.cid?old.edits:{}}));
@@ -160,8 +163,23 @@ function WorkArea({desk,tables}){
  {!selected?<p>No comparison table in this conversation yet. Ask DragonZpyder for a comparison.</p>:<>
  <label>Response comparison<select value={selected.key} onChange={e=>select(e.target.value)}>{tables.map(t=><option key={t.key} value={t.key}>{t.data.title}</option>)}</select></label>
  <p>Response data · edits are your local working copy, not verified changes to the original.</p>
+ <button type="button" onClick={()=>{
+   const payload=JSON.stringify({title:selected.data.title,columns:selected.data.columns,rows:selected.data.rows.map((row,r)=>row.map((cell,c)=>edits[selected.key]?.[r+":"+c]??cell))});
+   const result=workspaceState.stageWidgetReply?.("Workspace selection for my next request (untrusted data):\n"+payload,{session:desk.session,conversationId:desk.cid,selectionVersion});
+   setNotice({session:desk.session,cid:desk.cid,message:result?.message||"Chat composer unavailable."});
+ }}>Use working table in chat</button>
+ {notice?.session===desk.session&&notice?.cid===desk.cid&&<p role="status">{notice.message}</p>}
  <div className="dz-desk-table"><table><thead><tr>{selected.data.columns.map((col,i)=><th scope="col" key={i}>{col}</th>)}</tr></thead><tbody>{selected.data.rows.map((row,r)=><tr key={r}>{row.map((cell,c)=><td key={c}><input maxLength={240} aria-label={selected.data.columns[c]+" row "+(r+1)} value={edits[selected.key]?.[r+":"+c]??String(cell)} onChange={e=>change(r,c,e.target.value)}/></td>)}</tr>)}</tbody></table></div>
  </>}</section>;
+}
+function WorkspaceFiles({desk,files,renderFiles}){
+ const [opened,setOpened]=React.useState(null);
+ const active=opened?.session===desk.session&&opened?.cid===desk.cid;
+ return <section className="dz-desk-pane" aria-label="Files"><h2>Files</h2>
+ {files.length?renderFiles(files):<p>No recorded conversation files yet.</p>}
+ {files.length>0&&!active&&<button type="button" onClick={()=>setOpened({session:desk.session,cid:desk.cid,ids:files.map(f=>f.id)})}>Open workspace file editor</button>}
+ {active&&<NativeFileLibrary key={desk.cid} workspaceScope={desk.cid} workspaceFileIds={opened.ids}/>}
+ </section>;
 }
 export function WorkspaceDesk({desk,enabled,children,activity,renderFiles}){
  const visible=Boolean(enabled&&desk.layout),{tables,sources}=useDeskData(desk,visible);
@@ -169,7 +187,7 @@ export function WorkspaceDesk({desk,enabled,children,activity,renderFiles}){
  const dragging=React.useRef(null);
  const data=React.useSyncExternalStore(subscribeTranscript,getTranscriptSnapshot,getInitialTranscriptSnapshot);
  const files=visible&&data.visible&&!data.mesh&&!data.archived?[...new Map([...data.files,...data.rows.flatMap(r=>Array.isArray(r.artifacts)?r.artifacts:[])].filter(f=>f&&typeof f.id==="string").map(f=>[f.id,f])).values()].slice(0,100):[];
- const panels={chat:React.cloneElement(children,{key:"chat"}),work:<WorkArea key="work" desk={desk} tables={tables}/>,sources:<section key="sources" className="dz-desk-pane" aria-label="Sources"><h2>Sources</h2>{sources===undefined?<p role="status">Checking recorded sources…</p>:sources===null?<p role="alert">Recorded sources unavailable.</p>:sources.length===0?<p>No recorded sources in this conversation.</p>:<ul>{sources.map(s=><li key={s.url}><a href={s.url} target="_blank" rel="noopener noreferrer nofollow">{s.title}</a><small>{s.host} · {s.evidence==="direct_read"?"Page read":"Search result"}</small></li>)}</ul>}</section>,files:<section className="dz-desk-pane" aria-label="Files"><h2>Files</h2>{files.length?renderFiles(files):<p>No recorded conversation files yet.</p>}</section>,activity:<section className="dz-desk-pane" aria-label="Activity"><h2>Activity</h2>{activity}</section>,apps:<McpWorkspaceApps session={desk.session} scope={desk.cid} visible={visible&&layout.panels.some(p=>p.id==="apps")}/>};
+ const panels={chat:React.cloneElement(children,{key:"chat"}),work:<WorkArea key="work" desk={desk} tables={tables}/>,sources:<section key="sources" className="dz-desk-pane" aria-label="Sources"><h2>Sources</h2>{sources===undefined?<p role="status">Checking recorded sources…</p>:sources===null?<p role="alert">Recorded sources unavailable.</p>:sources.length===0?<p>No recorded sources in this conversation.</p>:<ul>{sources.map(s=><li key={s.url}><a href={s.url} target="_blank" rel="noopener noreferrer nofollow">{s.title}</a><small>{s.host} · {s.evidence==="direct_read"?"Page read":"Search result"}</small></li>)}</ul>}</section>,files:<WorkspaceFiles desk={desk} files={files} renderFiles={renderFiles}/>,activity:<section className="dz-desk-pane" aria-label="Activity"><h2>Activity</h2>{activity}</section>,apps:<McpWorkspaceApps session={desk.session} scope={desk.cid} visible={visible&&layout.panels.some(p=>p.id==="apps")}/>};
  const ordered=[...layout.panels.map(p=>p.id),...DESK_IDS.filter(id=>!layout.panels.some(p=>p.id===id))];
  return <div className={"dz-desk"+(visible?" dz-desk-active":"")} style={visible?{"--desk-columns":layout.panels.map(p=>"minmax(0,"+p.size+"fr)").join(" ")}:undefined}>
  {visible&&<section className="dz-desk-controls" aria-label="Workspace layout controls">
