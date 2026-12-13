@@ -282,3 +282,37 @@ def test_public_traffic_scope_rejects_arbitrary_projects_and_services(monkeypatc
             assert client.get("/admin/api/operations?source=traffic_history&project=unknown",headers=h).status_code==400
         finally:
             client.app.state.http=old
+
+
+def test_admin_assistant_requires_native_session_csrf_and_service_bearer(monkeypatch):
+    monkeypatch.setenv("DRAGONZPYDER_ADMIN_TOKEN","A"*48)
+    async def allowed(request):
+        request.state.admin_subject="fixture-admin"
+        return "allowed"
+    monkeypatch.setattr(main,"admin_auth_status",allowed)
+    calls=[]
+    def upstream(request):
+        calls.append(request)
+        assert request.url.path=="/internal/admin/assistant"
+        assert request.headers["authorization"]=="Bearer "+"A"*48
+        assert request.headers.get("cookie","")==""
+        assert len(request.headers["x-dz-admin-actor"])==24
+        return httpx.Response(200,json={"answer":"Fixture","sources":[]})
+    with TestClient(app) as client:
+        original=client.app.state.http
+        client.app.state.http=httpx.AsyncClient(transport=httpx.MockTransport(upstream))
+        try:
+            path="/admin/api/assistant"
+            assert client.post(path,json={"question":"hello"}).status_code==403
+            cookies="__Host-dz_identity=fixture; __Host-dz_csrf=csrf"
+            assert client.post(path,json={"question":"hello"},headers={"cookie":cookies,"origin":"https://evil.example","x-dz-csrf":"csrf"}).status_code==403
+            assert client.post(path,json={"question":"hello"},headers={"cookie":cookies,"origin":"https://dragonzpyder.xyz","x-dz-csrf":"wrong"}).status_code==403
+            h={"cookie":cookies,"origin":"https://dragonzpyder.xyz","x-dz-csrf":"csrf"}
+            result=client.post(path,json={"question":"hello"},headers=h)
+            assert result.status_code==200
+            assert "A"*48 not in result.text
+            assert len(calls)==1
+            assert client.get("/internal/admin/operations?source=github",headers=h).status_code==403
+            assert client.post("/internal/admin/operations?source=github",headers={"authorization":"Bearer "+"A"*48,"x-dz-admin-actor":"a"*24}).status_code==403
+        finally:
+            client.app.state.http=original
