@@ -1,5 +1,33 @@
 # Codebase change records
 
+## 2026-12-13 — UI08 specialized editing and integration reconciliation
+
+- `web/frontend/src/NativeFileLibrary.jsx`: Add bounded CSV grid editing, source-preserving top-level JSON value edits and sanitized Markdown live preview. Reuse owner-scoped immutable revision publication; retain raw source fallback. CSV grid normalizes quoting/record separators; formula-like values are never evaluated. JSON field edits need explicit apply/discard before save. Markdown preview disallows active and external elements.
+- `web/frontend/tests/native-routing.spec.js`: Exercise quoted/multiline CSV, duplicate JSON keys and exact large integers, explicit save/cancel and sanitized Markdown preview with synthetic authenticated file receipts.
+- `api/agent_platform/first_party_chat.py`, `api/agent_platform/harness.py`, `api/agent_platform/mcp_broker.py`, `api/agent_platform/mcp_managed_catalog.py`: Reconcile develop's credential-free public foreground MCP catalog with existing authenticated result-bound Apps and mixed-read discovery. Anonymous reads do not create app-view result receipts or grant unattended authority.
+- Preserve develop's adapter, universal catalog tests and onboarding notes. No merge to develop, flag changes or deployment.
+
+14 isolated parser checks passed before integration. Browser, full CI, provider interoperability, cross-device and production qualification remain pending.
+
+## 2026-12-13 — Public MCP discovery parity and named-service routing
+
+- `api/agent_platform/first_party_chat.py`: load reviewed public entries before binding the app directory.
+- `api/agent_platform/mcp_managed_catalog.py`: expose configured anonymous reads in app search, service inventory and connection status without inventing live metadata or OAuth grants.
+- `api/agent_platform/harness.py`: direct explicit named-provider requests to authorized MCP discovery before generic web search.
+- `api/tests/test_universal_mcp_catalog.py`: exercise anonymous directory search, inventory and no-sign-in status.
+
+Live provider invocation remains to be qualified; existing execution authorization remains unchanged.
+
+## 2026-12-13 — Shared anonymous MCP foreground pilot (Kiwi)
+
+- `api/agent_platform/first_party_chat.py`: load explicitly enabled reviewed public entries into signed-in foreground chat's existing managed catalog; preserve account-scoped connectors and avoid duplicate tool names.
+- `api/agent_platform/mcp_adapter.py`: reuse the reviewed public manifest parser, validate exact public HTTPS authority and isolate allowed hosts per grant.
+- `api/agent_platform/mcp_broker.py`: permit reviewed credential-free HTTPS root endpoints while retaining credential-bearing endpoint restrictions.
+- `api/agent_platform/mcp_managed_catalog.py`: combine public and authenticated entries, recheck current public grant and user session on every operation, preserve quotas and deny public scheduled authority.
+- `api/tests/test_universal_mcp_catalog.py`: exercise public grant selection, no OAuth lookup, revocation, feedback denial and credential-bearing root restrictions.
+
+Opt-in foreground pilot only. Live provider access, production deployment, admin onboarding and workflows are not yet qualified; see MCP_CONFIGURATION_ONBOARDING.md.
+
 ## 2026-12-12 — Workflow review browser qualification
 
 - `web/frontend/tests/native-routing.spec.js`: select the visible proposal heading instead of hidden plan JSON, and wait for the authenticated runtime before exercising the existing revision recovery fixture.

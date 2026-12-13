@@ -38,7 +38,7 @@ _log = logging.getLogger("uvicorn.error")
 class ManagedMcpRunCatalog(McpRunCatalog):
     def __init__(self, entries, *, owner: str, manager: OAuthConnectionManager,
                  scheduled: bool, authorize=None,durable_grant=None,conversation_id=None,
-                 automatic_account_ids=(),routine_request=None,telemetry=None,app_results=None,app_policies=None):
+                 automatic_account_ids=(),routine_request=None,telemetry=None,app_results=None,app_policies=None,public_entries=()):
         super().__init__(entries)
         self.owner = owner
         self.telemetry = telemetry
@@ -47,6 +47,9 @@ class ManagedMcpRunCatalog(McpRunCatalog):
         self.conversation_id = conversation_id
         self._authorize = authorize
         self._automatic_accounts = frozenset(automatic_account_ids)
+        self._public_ids = frozenset(e.grant.provider_id for e in public_entries)
+        if self._public_ids and (scheduled or authorize is None or durable_grant is not None):
+            raise ConnectionDenied("Public MCP is restricted to authorized foreground chat")
         self._routine_request = routine_request if not scheduled and authorize is not None else None
         self._app_results = app_results if not scheduled and authorize is not None else None
         self._app_policies = app_policies or {}
@@ -101,9 +104,18 @@ class ManagedMcpRunCatalog(McpRunCatalog):
         # Inherited _one enforces the account/tool selection supplied by the
         # signed service; the manager then enforces database ownership, active
         # revocation, current provider manifest, and refreshed OAuth authority.
-        self._one(provider_id, tool_name)
+        selected = self._one(provider_id, tool_name)
         if self._authorize is not None:
             await self._authorize()
+        if provider_id in self._public_ids:
+            from .mcp_adapter import FIRST_PARTY_PUBLIC_FLAG, reviewed_public_catalog_entries
+            from .mcp_connections import require_gate
+            require_gate()
+            current = McpRunCatalog(reviewed_public_catalog_entries(enabled_flag=FIRST_PARTY_PUBLIC_FLAG))
+            fresh = current._one(provider_id, tool_name)
+            if fresh != selected or fresh.headers:
+                raise ConnectionDenied("Public MCP grant changed")
+            return fresh
         if self.scheduled:
             # Recheck unattended-specific policy, not just ordinary read
             # approval. The reviewed provider may change during a wake.
@@ -166,7 +178,7 @@ class ManagedMcpRunCatalog(McpRunCatalog):
                   (authorized-started)*1000, (monotonic()-authorized)*1000)
         if grant.isolated and isinstance(tool, RestrictedTool):
             schema = input_schema(tool)
-            token = grant.headers["Authorization"][7:]
+            token = grant.headers.get("Authorization", "")[7:]
             safe_schema = _redact(schema, token)
             # Never cache a redacted or altered schema as executable metadata.
             if schema_digest(safe_schema) == schema_digest(schema):
@@ -190,7 +202,7 @@ class ManagedMcpRunCatalog(McpRunCatalog):
             raise ConnectionDenied("MCP tool schema too large")
         # An untrusted server may echo the received bearer credential in its
         # tool description or JSON schema. Redact before LangGraph sees it.
-        token = grant.headers["Authorization"][7:]
+        token = grant.headers.get("Authorization", "")[7:]
         return {
             "provider_id": provider_id, "tool_name": tool_name,
             "description": _redact(str(getattr(tool, "description", ""))[:4000], token),
@@ -226,11 +238,11 @@ class ManagedMcpRunCatalog(McpRunCatalog):
             raise
         _log.info("MCP invoke outcome=returned duration_ms=%d", (monotonic()-started)*1000)
         from dataclasses import asdict
-        token = grant.headers["Authorization"][7:]
+        token = grant.headers.get("Authorization", "")[7:]
         safe = _redact(outcome.result, token)
         data = json.dumps(safe, default=str, sort_keys=True).encode("utf-8")
         truncated = len(data) > 32000
-        if not truncated and self._app_results is not None:
+        if not truncated and self._app_results is not None and provider_id not in self._public_ids:
             await self._capture_app_result(grant,provider_id,tool_name,arguments,safe,outcome.receipt)
         return {
             "receipt": asdict(outcome.receipt),
@@ -578,7 +590,7 @@ async def managed_catalog_tools(
     *, manager: OAuthConnectionManager, owner: str,
     selected_account_ids: list[str], scheduled: bool = False,
     objective: str | None = None, authorize=None,durable_grant=None,conversation_id=None,telemetry=None,
-    automatic_account_ids=(),routine_request=None,live_actions=None,app_results=None,
+    automatic_account_ids=(),routine_request=None,live_actions=None,app_results=None,public_entries=(),
 ) -> list:
     started=monotonic()
     outcome="unknown"
@@ -587,7 +599,7 @@ async def managed_catalog_tools(
         tools=await _managed_catalog_tools(manager=manager,owner=owner,
             selected_account_ids=selected_account_ids,scheduled=scheduled,objective=objective,
             authorize=authorize,durable_grant=durable_grant,conversation_id=conversation_id,telemetry=telemetry,
-            automatic_account_ids=automatic_account_ids,routine_request=routine_request,live_actions=live_actions,app_results=app_results)
+            automatic_account_ids=automatic_account_ids,routine_request=routine_request,live_actions=live_actions,app_results=app_results,public_entries=public_entries)
         count=len(tools)
         outcome="returned"
         return tools
@@ -609,7 +621,7 @@ async def _managed_catalog_tools(
     *, manager: OAuthConnectionManager, owner: str,
     selected_account_ids: list[str], scheduled: bool = False,
     objective: str | None = None, authorize=None,durable_grant=None,conversation_id=None,telemetry=None,
-    automatic_account_ids=(),routine_request=None,live_actions=None,app_results=None,
+    automatic_account_ids=(),routine_request=None,live_actions=None,app_results=None,public_entries=(),
 ) -> list:
     """Only a trusted, authenticated caller may choose account IDs.
 
@@ -623,7 +635,9 @@ async def _managed_catalog_tools(
     if (automatic and (scheduled or durable_grant is not None or not authorize)
             or len(automatic) > 100 or automatic.intersection(selected_account_ids)):
         raise ConnectionDenied("Invalid automatic foreground scope")
-    if not selected_account_ids and not automatic:
+    if public_entries and (scheduled or authorize is None or durable_grant is not None):
+        raise ConnectionDenied("Invalid public MCP scope")
+    if not selected_account_ids and not automatic and not public_entries:
         return []
     active = {
         x["connection_id"]: x
@@ -633,7 +647,7 @@ async def _managed_catalog_tools(
     scoped={x["connection_id"]:x for x in durable_grant["accounts"]} if durable_grant else {}
     if durable_grant is not None and (not scheduled or durable_grant["owner_id"]!=owner or set(scoped)!=set(selected_account_ids)):
         raise ConnectionDenied("Invalid durable MCP grant binding")
-    entries = []
+    entries = list(public_entries)
     primitives=[]
     actions=[]
     live_aliases=[]
@@ -679,7 +693,7 @@ async def _managed_catalog_tools(
     catalog = ManagedMcpRunCatalog(
         entries, owner=owner, manager=manager, scheduled=scheduled, authorize=authorize,durable_grant=durable_grant,
         conversation_id=None if scheduled else conversation_id,telemetry=telemetry,
-        automatic_account_ids=automatic,routine_request=routine_request,app_results=app_results,app_policies=app_policies,
+        automatic_account_ids=automatic,routine_request=routine_request,app_results=app_results,app_policies=app_policies,public_entries=public_entries,
     )
     bound = catalog_tools(catalog)
     bound.extend(primitive_catalog_tools(catalog,primitives))
@@ -746,10 +760,21 @@ async def _discover_metadata_batch(manager,owner,targets,automatic):
     return await asyncio.gather(*(one(pid,alias) for pid,alias in targets[:2]))
 
 
-def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_actions=None):
+def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_actions=None,public_entries=()):
     """One bounded metadata retrieval tool, even when no app is connected."""
     from langchain_core.tools import tool, ToolException
     from .tool_relevance import rank_candidates, terms
+
+    public_snapshot = {e.grant.provider_id: e for e in public_entries}
+
+    def current_public():
+        if not public_snapshot:
+            return {}
+        from .mcp_adapter import FIRST_PARTY_PUBLIC_FLAG, reviewed_public_catalog_entries
+        from .mcp_connections import require_gate
+        require_gate()
+        return {e.grant.provider_id: e for e in reviewed_public_catalog_entries(enabled_flag=FIRST_PARTY_PUBLIC_FLAG)
+                if public_snapshot.get(e.grant.provider_id) == e and e.grant.provider_id not in reviewed_providers()}
 
     @tool("search_apps")
     async def search_apps(query: str = "", limit: int = 10, offset: int = 0) -> list[dict]:
@@ -768,8 +793,9 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
             active = [r for r in rows if r["status"] == "active"]
             selected = set(selected_account_ids)
             automatic = set(automatic_chat_accounts(rows, selected, reviewed))
+            public = current_public()
             if not query.strip():
-                services=[]
+                services=[{"service": pid, "mode":"service_inventory", "access":"available", "authentication":"none", "active_accounts":0, "foreground_write_authorized":False} for pid in sorted(public)]
                 for p in sorted(reviewed.values(),key=lambda p:p.provider_id):
                     accounts=[r for r in active if r["provider_id"]==p.provider_id]
                     eligible=[r for r in accounts if r["connection_id"] in selected|automatic]
@@ -836,9 +862,15 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
                         names.add(key)
                         categories[(p.provider_id, key)] = (kind, identifier)
                 entries.append((p.provider_id, p.description, names))
+            entries.extend((pid, e.description, e.readonly_ids) for pid,e in public.items())
             ranked = rank_candidates(query, entries, capability_descriptions=descriptions)
             result = []
             for candidate in ranked[offset:offset+limit]:
+                if candidate.provider_id in public:
+                    result.append({"service":candidate.provider_id,"provider_id":candidate.provider_id,
+                        "tool_name":candidate.tool_name,"access":"available","mode":"read",
+                        "authentication":"none","catalog_source":"configured_only"})
+                    continue
                 p = reviewed[candidate.provider_id]
                 capability = candidate.tool_name
                 kind, identifier = categories.get((p.provider_id, capability),
@@ -898,6 +930,11 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
             await authorize()
             pid=service.lower()
             reviewed=reviewed_providers()
+            public=current_public()
+            if pid in public:
+                return {"service":pid,"provider_id":pid,"status":"configured_only","complete":False,
+                        "authentication":"none","reviewed_reads":sorted(public[pid].readonly_ids),
+                        "note":"Use describe_tool for the current remote schema; live inventory not verified."}
             p=reviewed.get(pid)
             if p is None:
                 return {"service":pid,"status":"unknown_service","complete":False}
@@ -985,6 +1022,8 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
         """
         try:
             await authorize()
+            if service in current_public():
+                return {"status":"available","service":service,"authentication":"none"}
             p=reviewed_providers().get(service)
             if p is None:
                 raise ConnectionDenied("Unknown provider")
