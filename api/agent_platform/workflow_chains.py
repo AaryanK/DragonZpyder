@@ -42,6 +42,7 @@ CONTRACTS = {
     "computer_publish_file": ("Verified published artifact metadata", "publish", ()),
     "computer_probe_media": ("Actual media stream types, codecs and durations", "computer", ("path",)),
     "computer_mux_media": ("Validated new audiovisual MP4; no semantic approval", "computer", ("video","audio","output")),
+    "computer_compose_storyboard": ("Narration-timed storyboard MP4 and verified scene timeline", "computer", ("scenes","output")),
 }
 MAX_RESULT_BYTES = 64000
 

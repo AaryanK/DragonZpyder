@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-13 — Narration-timed storyboard composition
+
+- `api/agent_platform/media_composition.py`: Compose ordered visual and narration pairs using measured per-scene durations and verify final streams.
+- `api/agent_platform/workflow_chains.py`: Compose ordered visual and narration pairs using measured per-scene durations and verify final streams.
+- `api/agent_platform/harness.py`: Compose ordered visual and narration pairs using measured per-scene durations and verify final streams.
+- `api/tests/test_cross_capability_media.py`: Compose ordered visual and narration pairs using measured per-scene durations and verify final streams.
+
+Structural timeline evidence only; semantic review remains separate.
+
 ## 2026-12-13 — Artifact delivery roles and explicit continuation
 
 - `api/agent_platform/artifacts.py`: Persist run-scoped delivery classifications or recover explicitly requested incomplete-run artifacts without replaying uncertain execution.

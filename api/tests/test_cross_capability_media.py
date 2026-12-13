@@ -175,3 +175,22 @@ def test_continuation_requires_observed_incomplete_result(monkeypatch):
     for db in (DB("uncertain",None),DB("completed",{"status":"completed"})):
         with pytest.raises(HTTPException):
             asyncio.run(recover(db))
+
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="FFmpeg required")
+def test_storyboard_uses_each_narration_duration(tmp_path):
+    from PIL import Image
+    for i,color in enumerate(("red","blue")):
+        Image.new("RGB",(160,120),color).save(tmp_path/f"scene{i}.png")
+        subprocess.run(["ffmpeg","-nostdin","-v","error","-y","-f","lavfi","-i",
+                        f"sine=frequency=440:duration={i+1}",f"scene{i}.wav"],
+                       cwd=tmp_path,check=True,capture_output=True,timeout=10)
+    scenes=[{"image":f"scene{i}.png","audio":f"scene{i}.wav"} for i in range(2)]
+    result=subprocess.run([sys.executable,"-c",media_program("storyboard",scenes=scenes,output="final.mp4")],
+                          cwd=tmp_path,check=True,capture_output=True,text=True,timeout=60)
+    info=json.loads(result.stdout)
+    assert info["decode_checked"] and info["semantic_sync_verified"] is False
+    assert info["scene_timeline"][0]["end"]==pytest.approx(1,abs=0.05)
+    assert info["scene_timeline"][1]["end"]==pytest.approx(3,abs=0.05)
+    assert info["duration"]==pytest.approx(3,abs=0.25)
