@@ -66,6 +66,9 @@ class ChatLabTests(unittest.TestCase):
                 assert url.endswith("/internal/provider/chat/completions")
                 assert json["model"] == "google/gemini-2.5-flash"
                 assert json["messages"][-1] == {"role":"user","content":"Hi"}
+                assert json["messages"][0]["role"] == "system"
+                assert "You are DragonZpyder" in json["messages"][0]["content"]
+                assert "not ChatGPT" in json["messages"][0]["content"]
                 assert headers["Authorization"] == "Bearer " + "c" * 48
                 class Result:
                     status_code = 200
