@@ -171,10 +171,65 @@ def test_typed_provider_failures_do_not_authorize_write_retries():
     assert failure(ProviderOperationFailure("http_auth_denied"),read=True)["retryable"] is False
 
 
-def test_google_transport_preserves_ordinary_sdk_path_until_approval_is_enabled():
+def test_google_transport_is_stateless_for_reviewed_endpoints_only():
     from agent_platform.google_workspace_mcp import endpoint,SERVICES
     for service in SERVICES:
         grant=SimpleNamespace(url=endpoint(service))
-        assert not host.use_google_stateless_transport(grant)
+        assert host.use_google_stateless_transport(grant)
         assert host.use_google_stateless_transport(grant,interactive_form=True)
     assert not host.use_google_stateless_transport(SimpleNamespace(url="https://example.com/mcp/v1"),interactive_form=True)
+
+
+@pytest.mark.parametrize("service", ["gmail", "people", "docs", "sheets", "calendar", "drive"])
+def test_workspace_ordinary_discovery_and_invocation_without_session_or_approval(service):
+    import httpx, json
+    from agent_platform import google_workspace_mcp as google
+    tool = google.READ_TOOLS[service][0]
+    if service == "calendar":
+        tool = "list_calendars"
+    grant = SimpleNamespace(url=google.endpoint(service), capability_ids=frozenset({tool}))
+    seen = []
+    def handler(request):
+        data = json.loads(request.content)
+        seen.append(data["method"])
+        assert request.headers["authorization"] == "Bearer fixture"
+        assert request.headers["MCP-Protocol-Version"] == "2026-07-28"
+        assert data["params"]["_meta"]["io.modelcontextprotocol/clientCapabilities"] == {}
+        if data["method"] == "tools/list":
+            result = {"tools": [{"name": tool, "inputSchema": {"type": "object"}}]}
+        elif data["method"] == "tools/call":
+            assert data["params"]["name"] == tool
+            result = {"content": [], "structuredContent": {"calendars": []} if service == "calendar" else {"fixture": True}}
+        else:
+            pytest.fail("unexpected session handshake")
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": data["id"], "result": result})
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler), headers={"Authorization": "Bearer fixture"}) as http:
+            client = host.GoogleStatelessClient(http, grant, False)
+            assert tool in await host.list_approved(client, grant.capability_ids)
+            assert "structuredContent" in await host._call_tool_once(client, tool, {})
+            with pytest.raises(host.McpHostUnavailable):
+                await client.call_tool("ungranted_tool", {})
+    asyncio.run(run())
+    assert seen == ["tools/list", "tools/call"]
+
+
+def test_workspace_ordinary_call_preserves_http_auth_failure_and_requires_approval():
+    import httpx, json
+    from agent_platform import google_workspace_mcp as google
+    from agent_platform.mcp_network_boundary import child_failure
+    grant = SimpleNamespace(url=google.endpoint("drive"), capability_ids=frozenset({"search_files"}))
+    async def run(status):
+        def handler(request):
+            data = json.loads(request.content)
+            if status == 403:
+                return httpx.Response(403, text="provider secret fixture")
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": data["id"], "result": response()})
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+            client = host.GoogleStatelessClient(http, grant, False)
+            with pytest.raises(host.McpHostUnavailable) as exc:
+                await host._call_tool_once(client, "search_files", {})
+            assert "provider secret fixture" not in str(exc.value)
+            return child_failure(exc.value)
+    assert asyncio.run(run(403)) == "http_auth_denied"
+    assert asyncio.run(run(200)) == "approval_required"
