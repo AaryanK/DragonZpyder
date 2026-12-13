@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-12-13 — Authenticated adaptive workspace acceptance case
+
+- `web/frontend/scripts/live-acceptance.mjs`: Add exact-staging adaptive fixture acceptance for native rendering, reactive margin, atomic saves, stale-batch rollback, cross-owner denial, independent mobile-emulated session and optional real finite Hatchet update with browser pages closed. Explicit disposable fixture and operator credentials required; no live execution claimed.
+
 ## 2026-12-13 — Direct manipulation and canonical layout readback
 
 - `web/frontend/src/workspace-layout.js`: Compare canonical layout structure independently of JSON property order, enumerate direct sibling splitters, and resize paired bounded weights without changing identities.

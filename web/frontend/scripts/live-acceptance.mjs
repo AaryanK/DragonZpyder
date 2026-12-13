@@ -19,14 +19,15 @@ const expected=env.DZ_ACCEPTANCE_SHA||"";
 const config=async()=>{
   check(env.DZ_ACCEPTANCE_ENVIRONMENT==="staging","Explicit isolated staging required");
   check(/^[a-f0-9]{40}$/.test(expected),"Exact candidate SHA required");
-  check(["auth","computer","voice","frontend","workspace"].includes(caseName),"Unsupported acceptance case");
+  check(["auth","computer","voice","frontend","workspace","adaptive"].includes(caseName),"Unsupported acceptance case");
   const u=new URL(env.DZ_ACCEPTANCE_ORIGIN||"");
   check(u.protocol==="https:"&&!u.username&&!u.password&&u.pathname==="/"&&!u.search&&!u.hash&&/(^|[.-])staging([.-]|$)/i.test(u.hostname),"Explicit HTTPS staging origin required");
   const credentials=[["A",env.DZ_ACCEPTANCE_EMAIL_A,env.DZ_ACCEPTANCE_PASSWORD_A],["B",env.DZ_ACCEPTANCE_EMAIL_B,env.DZ_ACCEPTANCE_PASSWORD_B]];
   check(credentials.every(([,email,password])=>identity.test(email||"")&&typeof password==="string"&&password.length>=32),"Two expiring operator-test principals required");
   check(credentials[0][1]!==credentials[1][1],"Distinct principals required");
   if(caseName==="voice")check(env.DZ_ACCEPTANCE_WAV&&typeof env.DZ_ACCEPTANCE_EXPECTED_TRANSCRIPT==="string"&&env.DZ_ACCEPTANCE_EXPECTED_TRANSCRIPT.trim().length>=4,"Voice requires an operator-supplied non-sensitive WAV and expected transcript");
-  if(caseName==="workspace")check(uuid(env.DZ_ACCEPTANCE_CONVERSATION_ID),"Dedicated unassigned staging fixture conversation required");
+  if(caseName==="workspace"||caseName==="adaptive")check(uuid(env.DZ_ACCEPTANCE_CONVERSATION_ID),"Dedicated unassigned staging fixture conversation required");
+  if(caseName==="adaptive")check(uuid(env.DZ_ACCEPTANCE_REQUEST_ID),"Exact completed adaptive fixture response required");
   return {origin:u.origin,credentials};
 };
 let origin;
@@ -272,6 +273,119 @@ async function workspaceCase(cfg){
   }
 }
 
+
+async function adaptiveCase(cfg){
+  // Only a dedicated operator-test conversation with a known completed
+  // application response. No mocking, generated replacement, provider action
+  // or mutation of an ordinary user's conversation.
+  stage="adaptive_fixture";
+  const root="/dz/v2/personal",cid=env.DZ_ACCEPTANCE_CONVERSATION_ID,rid=env.DZ_ACCEPTANCE_REQUEST_ID;
+  const inventory=await json(await req(owner.ctx,root+"/conversations"),"Fixture inventory");
+  const fixture=inventory.conversations?.find(c=>c.id===cid);
+  check(fixture?.title?.startsWith("Acceptance "), "Dedicated fixture title required");
+  const route=root+"/conversations/"+cid,layoutRoute=route+"/layout";
+  const prior=await json(await req(owner.ctx,layoutRoute),"Initial conversation layout");
+  check(prior.layout===null,"Adaptive fixture must start without a saved layout");
+  const messages=await json(await req(owner.ctx,route+"/messages"),"Recorded fixture response");
+  const records=messages.messages?.filter(r=>r.role==="assistant"&&r.widget_request_id===rid)||[];
+  check(records.length===1,"Exact completed application response not available");
+  const block=String(records[0].content).match(/(?:^|\n)\x60{3}dz-ui[ \t]*\n([\s\S]*?)\n\x60{3}(?:\n|$)/g);
+  check(block?.length===1,"Exactly one native application block required");
+  const spec=JSON.parse(block[0].replace(/^\n?\x60{3}dz-ui[ \t]*\n/,"").replace(/\n\x60{3}\n?$/,""));
+  check(spec.version===7&&["workspace_application","workspace_application_auto"].includes(spec.type)&&spec.title==="Acceptance analysis","Unexpected fixture application");
+  const a=spec.datasets?.[0],b=spec.datasets?.[1];
+  check(spec.datasets.length===2&&a?.title==="Revenue"&&b?.title==="Expenses"&&a.kind==="numeric"&&b.kind==="numeric","Fixture datasets mismatch");
+  check(JSON.stringify(a.items)===JSON.stringify([{label:"January",value:100},{label:"February",value:300}])&&JSON.stringify(b.items)===JSON.stringify([{label:"January",value:80},{label:"February",value:150}]),"Fixture sample data mismatch");
+  const analysis=spec.components?.find(c=>c.view==="analysis"&&c.operation==="profit_margin"&&c.title==="Acceptance margin");
+  check(analysis&&analysis.datasets?.[0]===a.id&&analysis.datasets?.[1]===b.id,"Fixture analysis binding mismatch");
+  const schemas=[a,b].map(d=>JSON.stringify({version:7,type:"workspace_sheet",title:d.title,items:d.items}));
+  const targets=schemas.map((raw,i)=>({request_id:rid,path:"0."+i,digest:hash(Buffer.from(raw)),schema_json:raw}));
+  const endpoint=t=>route+"/widgets/"+t.request_id+"/"+t.path+"/"+t.digest;
+  const original=await Promise.all(targets.map(t=>req(owner.ctx,endpoint(t)).then(r=>json(r,"Initial dataset"))));
+  check(original.every(r=>r.revision===0&&r.values===null),"Use a fresh disposable adaptive fixture");
+  let savedLayout=false,goal=null,goalRequest=null;
+  try{
+    stage="adaptive_browser";
+    await owner.page.locator("#sidebar").getByRole("button",{name:fixture.title,exact:true}).click({timeout:30000});
+    await owner.page.getByRole("region",{name:"Acceptance analysis",exact:true}).getByRole("button",{name:"Preview workspace layout",exact:true}).click({timeout:30000});
+    const pane=owner.page.getByRole("region",{name:"Acceptance margin",exact:true});
+    const revenue=pane.getByRole("spinbutton",{name:"January Revenue"});
+    await revenue.waitFor({state:"visible",timeout:30000});
+    check(await pane.getByLabel("Margin aggregate").textContent()==="42.5%","Initial margin mismatch");
+    await revenue.fill("200");
+    await owner.page.waitForFunction(()=>Array.from(document.querySelectorAll('output[aria-label="Margin aggregate"]')).some(n=>n.textContent==="54%"),null,{timeout:30000});
+    const saved=owner.page.waitForResponse(r=>new URL(r.url()).pathname===route+"/workspace-values/batch"&&r.request().method()==="PATCH",{timeout:30000});
+    await pane.getByRole("button",{name:"Save all changes",exact:true}).click();
+    check((await saved).ok(),"Atomic dataset save failed");
+    const receipts=await Promise.all(targets.map(t=>req(owner.ctx,endpoint(t)).then(r=>json(r,"Saved dataset"))));
+    check(receipts[0].revision===1&&JSON.stringify(receipts[0].values)===JSON.stringify(["200","300"])&&receipts[1].revision===1,"Atomic readback mismatch");
+    const layoutSaved=owner.page.waitForResponse(r=>new URL(r.url()).pathname===layoutRoute&&r.request().method()==="PATCH",{timeout:30000});
+    await owner.page.getByRole("button",{name:"Keep for this chat",exact:true}).click();
+    check((await layoutSaved).ok(),"Conversation layout save failed");savedLayout=true;
+    const canonical=await json(await req(owner.ctx,layoutRoute),"Saved conversation layout");
+    check(canonical.layout?.application?.request_id===rid,"Saved layout source mismatch");
+    stage="adaptive_conflict_and_isolation";
+    await deny(other,endpoint(targets[0]));await deny(other,layoutRoute);
+    const rejected=await req(other.ctx,endpoint(targets[0]),{method:"PATCH",data:{expected_revision:1,values:["999","999"]}});
+    check([401,403,404].includes(rejected.status()),"Cross-owner dataset mutation not denied");
+    const stale=await req(owner.ctx,route+"/workspace-values/batch",{method:"PATCH",data:{datasets:[
+       {...targets[0],expected_revision:1,values:["201","300"]},
+       {...targets[1],expected_revision:0,values:["80","150"]}]}});
+    check(stale.status()===409,"Stale batch not rejected");
+    const unchanged=await json(await req(owner.ctx,endpoint(targets[0])),"Rollback readback");
+    check(unchanged.revision===1&&unchanged.values[0]==="200","Stale batch partially committed");
+    stage="adaptive_second_session";
+    secondDevice=await login(["A-mobile",...cfg.credentials[0].slice(1)],{viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:2});
+    check(secondDevice.me.id===owner.me.id,"Second session owner mismatch");
+    await secondDevice.page.locator("#sidebar").getByRole("button",{name:fixture.title,exact:true}).click({timeout:30000});
+    const mobile=secondDevice.page.getByRole("region",{name:"Acceptance margin",exact:true});
+    await mobile.waitFor({state:"visible",timeout:30000});
+    await secondDevice.page.waitForFunction(()=>Array.from(document.querySelectorAll('output[aria-label="Margin aggregate"]')).some(n=>n.textContent==="54%"),null,{timeout:30000});
+    check(await secondDevice.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"Mobile workspace overflow");
+    report("adaptive_workspace",{native_model_response:true,atomic_save:true,stale_rollback:true,other_owner_denied:true,second_session:true,mobile_emulated:true});
+    if(env.DZ_ACCEPTANCE_DURABLE==="1"){
+      stage="adaptive_durable";
+      // An explicitly enabled operator test submits a finite reviewed-equivalent
+      // deterministic chain using the authenticated schedule API. No model/provider.
+      goalRequest=randomUUID();
+      const target={request_id:rid,path:targets[0].path,digest:targets[0].digest};
+      const chain={steps:[{id:"read",tool:"workspace_values_get",arguments:target},
+        {id:"write",tool:"workspace_values_update",arguments:{...target,values:["250","300"]},bindings:{expected_revision:{source:"read",path:["result","revision"]}}}],
+        result:{source:"write",path:["result","values"]}};
+      const plan={objective:"Acceptance adaptive saved dataset update",conversation_id:cid,request_id:goalRequest,start_after_minutes:1,
+        phases:[{id:"update",objective:"Update acceptance dataset",tool_chain:chain,required_tool_steps:["write"]}]};
+      const scheduled=await json(await req(owner.ctx,root+"/workflows",{method:"POST",data:plan}),"Schedule acceptance workflow");
+      check(uuid(scheduled.goal_id),"Workflow goal identity missing");goal=scheduled.goal_id;
+      await owner.page.close();await secondDevice.page.close();
+      const deadline=Date.now()+240000;let status;
+      while(Date.now()<deadline){
+        status=await json(await req(owner.ctx,root+"/workflows/"+goal),"Workflow receipt");
+        if(["completed","blocked","failed","cancelled","uncertain"].includes(status.state))break;
+        await delay(5000);
+      }
+      check(status?.state==="completed"&&status.completed_phases===1,"Actual durable workflow not completed");
+      const after=await json(await req(owner.ctx,endpoint(targets[0])),"Durable dataset readback");
+      check(after.revision>1&&after.values[0]==="250","Durable update not observed");
+      report("adaptive_durable",{actual_workflow_wake:true,closed_browser_pages:true,revision_readback:true});
+    }else report("adaptive_durable",{executed:false,reason:"explicit_operator_opt_in_required"});
+  }finally{
+    stage="adaptive_cleanup";
+    if(goalRequest&&!goal){
+      const q=await req(owner.ctx,root+"/workflows/by-request/"+goalRequest);
+      if(q.ok()){const state=await q.json();if(uuid(state.goal_id))goal=state.goal_id;}
+    }
+    if(goal){const q=await req(owner.ctx,root+"/workflows/"+goal+"/cancel",{method:"POST"});check(q.ok(),"Workflow cancellation request not confirmed");}
+    // Restore sample values if written. Revisions cannot be reset; this is
+    // a disposable fixture, not a reusable clean account.
+    for(let i=0;i<targets.length;i++){
+      const t=targets[i],r=await json(await req(owner.ctx,endpoint(t)),"Dataset cleanup state");
+      if(r.revision>0)await json(await req(owner.ctx,endpoint(t),{method:"PATCH",data:{expected_revision:r.revision,values:(i===0?a:b).items.map(x=>String(x.value)),schema_json:t.schema_json}}),"Restore sample values");
+    }
+    if(savedLayout){const latest=await json(await req(owner.ctx,layoutRoute),"Layout cleanup state");await json(await req(owner.ctx,layoutRoute,{method:"PATCH",data:{expected_revision:latest.revision,layout:null}}),"Restore conversation layout");}
+    report("adaptive_cleanup",{sample_values_restored:true,disposable_fixture:true});
+  }
+}
+
 async function main(){
   const cfg=await config();origin=cfg.origin;
   stage="release_attestation";
@@ -292,6 +406,7 @@ async function main(){
   if(caseName==="voice")await voiceCase(cap);
   if(caseName==="frontend")await frontendCase();
   if(caseName==="workspace")await workspaceCase(cfg);
+  if(caseName==="adaptive")await adaptiveCase(cfg);
   check(!owner.legacy.length&&!other.legacy.length,"Legacy route used during live acceptance");
   report("acceptance",{case:caseName,passed:true});
 }
