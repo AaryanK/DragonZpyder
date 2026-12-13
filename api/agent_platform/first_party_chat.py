@@ -456,7 +456,7 @@ async def computer_allocations(request: Request):
 async def computer_sessions(request: Request):
     """Bounded, on-demand signed status probes for the caller's recorded allocations."""
     owner = await _owner(request, changing=False)
-    from .computer import ComputerScope, ScopedComputerTransport
+    from .computer import ComputerScope, ScopedComputerTransport, namespace_allocation_id
     async with _conversation_db() as db:
         rows = await db.fetch(
             """SELECT run_id, owner_id, client_session_id, sandbox_id, runtime_backend,
@@ -466,7 +466,8 @@ async def computer_sessions(request: Request):
                           AND r.request_id=dz_computer_allocations.run_id
                           AND r.status='accepted' AND NOT r.cancel_requested) AS can_request_stop
                FROM dz_computer_allocations
-               WHERE owner_id=$1 AND state IN ('active','uncertain') AND sandbox_id IS NOT NULL
+               WHERE owner_id=$1 AND state IN ('reserved','active','uncertain')
+                 AND (sandbox_id IS NOT NULL OR (dispatch_started IS TRUE AND runtime_backend LIKE 'namespace:%'))
                ORDER BY updated_at DESC LIMIT 5""", owner, timeout=5)
     async def probe(row):
         result = {"run_id": str(row["run_id"]), "recorded_state": row["state"],
@@ -476,9 +477,13 @@ async def computer_sessions(request: Request):
         try:
             scope = ComputerScope("personal", owner, row["client_session_id"])
             transport = ScopedComputerTransport.from_backend(row["runtime_backend"])
+            # Direct-process dispatch has a deterministic signed scope ID but
+            # may not yet have returned an allocated runtime ID to the ledger.
+            # Probe the exact derived ID; absence/error remains unconfirmed.
+            sandbox_id = row["sandbox_id"] or namespace_allocation_id(scope,row["runtime_backend"])
             async with asyncio.timeout(8):
-                status = await transport.status(row["sandbox_id"], scope=scope)
-            if (status.get("id") != row["sandbox_id"]
+                status = await transport.status(sandbox_id, scope=scope)
+            if (status.get("id") != sandbox_id
                     or status.get("state") not in ("active", "expired", "stopped", "pending", "running", "failed", "terminated", "destroyed", "creating", "ready", "busy")):
                 return result
             result.update(live_verified=True, live_state=status["state"])
