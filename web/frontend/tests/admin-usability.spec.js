@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 
-const id="8e92dec4-2b70-4dc1-b7d3-c7bfce57aba8";
+const id="22222222-2222-4222-8222-222222222222";
 const record={request_id:id,conversation_id:"11111111-1111-4111-8111-111111111111",status:"completed",execution_status:"incomplete",created_at:"2026-12-13T10:00:00Z",updated_at:"2026-12-13T10:01:00Z"};
 const available=rows=>({state:"available",rows,truncated:false});
 async function mockAdmin(page){
