@@ -2,6 +2,8 @@
 
 ## CPU workstation expansion (candidate)
 
+The default guest retains its 1 GiB virtual address-space hard limit. For native CAD/GL libraries that require larger mappings, an operator may opt into `DRAGONZPYDER_NAMESPACE_WORKSTATION_ENABLED=1` only after real qualification. The trusted launcher requires a finite 2–4 GiB aggregate cgroup memory cap and single-session configuration before using a fixed 3 GiB virtual address-space limit. This is not a per-task physical memory reservation or cgroup. Process, CPU, file, disk, network, credentials and cleanup boundaries remain unchanged. The expanded qualification uses a real 2 GiB Docker memory cap, no swap and two CPUs. No production activation is included.
+
 The namespace image adds Manim Community 0.19 (Cairo), TeX/dvisvgm, ImageMagick,
 Pandoc and general-purpose scientific, imaging, video, audio and spreadsheet
 libraries. Existing FFmpeg, Python, Node and document tools remain. No GPU,
