@@ -261,17 +261,22 @@ class ScopedComputerTransport(ComputerTransport):
         return await self._call("POST", "/v2/computer/mcp-operation", operation, timeout=55)
 
     async def create(self, *, scope: ComputerScope, profile: str = "general",
-                     ttl_seconds: int = 900) -> dict:
+                     ttl_seconds: int = 900, long_commands: bool = False) -> dict:
+        if (type(long_commands) is not bool or (long_commands and (self.durable_command_deadline_limit != 480 or not isinstance(scope, ComputerScope) or scope.kind != "personal" or ttl_seconds < 635))):
+            raise ValueError("Long command allocation not approved")
         if (not isinstance(scope, ComputerScope)
                 or profile not in {"general", "coding", "data"}
                 or type(ttl_seconds) is not int or not 60 <= ttl_seconds <= 1800):
             raise ValueError("Invalid scoped computer allocation")
         result = await self._call("POST", "/v2/computer/sessions",
             {"scope": scope.wire(), "profile": profile, "networkPolicy": "off",
-             "ttlSeconds": ttl_seconds, **({"personalFiles": True} if self.personal_files else {})}, timeout=120)
+             "ttlSeconds": ttl_seconds, **({"personalFiles": True} if self.personal_files else {}),
+             **({"longCommands": True} if long_commands else {})}, timeout=120)
         if (self.backend != "railway_vm" and (result.get("id") != namespace_allocation_id(scope, self.backend)
                 or result.get("provider") != "railway-service" or result.get("isolation") != "railway_linux_namespace_v1")):
             raise RuntimeError("Namespace provider receipt mismatch")
+        if long_commands and result.get("long_commands") is not True:
+            raise RuntimeError("Long command allocation unconfirmed")
         if (self.personal_files and result.get("personal_files") is not True
                 or not self.personal_files and result.get("personal_files") is True):
             raise RuntimeError("Personal filesystem mode unconfirmed")
