@@ -23,9 +23,19 @@ GMAIL_ENDPOINT = "https://gmailmcp.googleapis.com/mcp/v1"
 ADAPTERS = {(GMAIL_ENDPOINT, "send_message"): "gmail_attachment_v1"}
 
 
+def artifact_form_allowed(policy):
+    if not policy.get("interactive_form"):
+        return True
+    # The reviewed Google stateless form path can retain exact binary
+    # arguments across explicit user-approved legs. No app/legacy callbacks.
+    from .google_workspace_mcp import is_google_workspace
+    return (policy.get("provider_driven_form") is True and not policy.get("provider_read")
+            and is_google_workspace(policy.get("provider"),policy.get("issuer"),policy.get("endpoint")))
+
+
 def adapter_for_policy(policy):
     if (policy.get("provider") != "googlegmail" or policy.get("mode") != "sdk_auto"
-            or policy.get("interactive_form") or policy.get("app_view")):
+            or not artifact_form_allowed(policy) or policy.get("app_view")):
         return None
     return ADAPTERS.get((policy.get("endpoint"), policy.get("tool")))
 
@@ -139,11 +149,24 @@ def operation_input_limit(operation, ordinary_limit=128000):
     if "artifact_bound" not in operation:
         return ordinary_limit
     grant = operation.get("grant", {})
-    if (operation.get("op") != "invoke"
+    kind=operation.get("op")
+    name=operation.get("name")
+    arguments=operation.get("arguments")
+    if kind=="interactive":
+        payload=operation.get("payload")
+        policy=payload.get("policy",{}) if isinstance(payload,dict) else {}
+        if (policy.get("interactive_form") is not True or not artifact_form_allowed(policy)
+                or policy.get("app_view") or policy.get("mode")!="sdk_auto"
+                or policy.get("tool")!=name or policy.get("endpoint")!=grant.get("url")
+                or payload.get("connection_id")!=grant.get("provider_id")
+                or grant.get("capabilities")!=[name] or "artifact_binding" in payload):
+            raise PermissionError("Invalid binary MCP interactive operation")
+        arguments=payload.get("arguments")
+    if (kind not in ("invoke","interactive")
             or operation.get("audience","model") != "model" or grant.get("sdk_mode") != "sdk_auto"
-            or operation.get("name") not in grant.get("capabilities", ())):
+            or name not in grant.get("capabilities", ())):
         raise PermissionError("Invalid binary MCP operation")
-    validate_wire_artifacts(grant.get("url"),operation.get("name"),operation.get("arguments"),operation["artifact_bound"])
+    validate_wire_artifacts(grant.get("url"),name,arguments,operation["artifact_bound"])
     return MAX_ARTIFACT_WIRE_BYTES
 
 
@@ -151,8 +174,8 @@ def operation_input_limit(operation, ordinary_limit=128000):
 # encoding. A trusted action policy, live schema and pinned artifact scope
 # authorize it; no provider names or field-name heuristics are needed.
 def schema_binding_allowed(policy):
-    return (policy.get("mode")=="sdk_auto" and not policy.get("interactive_form")
-            and not policy.get("app_view"))
+    return (policy.get("mode")=="sdk_auto" and artifact_form_allowed(policy)
+            and not policy.get("provider_read") and not policy.get("app_view"))
 
 
 def _validate_path(path):
