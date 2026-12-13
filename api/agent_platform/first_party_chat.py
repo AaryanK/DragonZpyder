@@ -560,6 +560,63 @@ async def _write_workspace_values(db,owner,cid,rid,path,digest,payload):
         return {"revision":revision,"values":payload.values}
 
 
+# Durable workspace operations target existing saved datasets in one bound
+# conversation. Neither the model nor an external provider selects the owner.
+from .capability_hub import WorkflowContract, with_workflow_contract
+
+WORKSPACE_VALUE_CONTRACTS={
+    "workspace_values_get":WorkflowContract("Saved dataset identity, revision and scalar values","read"),
+    "workspace_values_update":WorkflowContract("Committed saved dataset revision and exact scalar values","write",("expected_revision",)),
+}
+
+
+def workspace_value_tools(*,owner,conversation_id,db_factory,authorize,durable=False):
+    from langchain_core.tools import tool, ToolException
+
+    @tool
+    async def workspace_values_list()->dict:
+        """List saved dataset identities and current revisions for this conversation only."""
+        await authorize()
+        async with db_factory() as db:
+            await _require_conversation(db,user=owner,conversation_id=conversation_id)
+            rows=await db.fetch("""SELECT request_id,widget_path,schema_hash,revision
+                FROM dz_personal_workspace_values WHERE owner_id=$1 AND conversation_id=$2
+                ORDER BY request_id,widget_path,schema_hash LIMIT 128""",owner,conversation_id)
+        return {"datasets":[{"request_id":str(row["request_id"]),"path":row["widget_path"],
+            "digest":str(row["schema_hash"]),"revision":int(row["revision"])} for row in rows]}
+
+    @tool
+    async def workspace_values_get(request_id:UUID,path:str,digest:str)->dict:
+        """Read an exact existing saved dataset in the bound conversation. Use list to discover identities."""
+        await authorize()
+        async with db_factory() as db:
+            key=await _workspace_value_key(db,owner,conversation_id,request_id,path,digest)
+            receipt=await _read_workspace_values(db,key)
+        if receipt["revision"]==0:
+            raise ToolException("Saved dataset not found")
+        return {"request_id":str(request_id),"path":path,"digest":digest,**receipt}
+
+    @tool
+    async def workspace_values_update(request_id:UUID,path:str,digest:str,expected_revision:int,values:list[str],value_kind:Literal["numeric","text","toggle","tasks"]="numeric")->dict:
+        """For a confirmed finite workflow only: replace the exact saved dataset values with the supplied values. Preserve its length and revision. Never create a dataset or mutate an external app."""
+        if not durable:
+            raise ToolException("Use an explicitly confirmed finite workflow for unattended dataset updates; the foreground editor is unchanged")
+        await authorize()
+        payload=WorkspaceValuesPatch(expected_revision=expected_revision,values=values,value_kind=value_kind)
+        async with db_factory() as db:
+            key=await _workspace_value_key(db,owner,conversation_id,request_id,path,digest)
+            prior=await _read_workspace_values(db,key)
+            if prior["revision"]==0 or prior["revision"]!=expected_revision or len(prior["values"])!=len(payload.values):
+                raise ToolException("Saved dataset missing, changed or incompatible; no update")
+            # Existing values must also satisfy the same bounded scalar contract.
+            WorkspaceValuesPatch(expected_revision=expected_revision,values=prior["values"],value_kind=value_kind)
+            receipt=await _write_workspace_values(db,owner,conversation_id,request_id,path,digest,payload)
+        return {"request_id":str(request_id),"path":path,"digest":digest,**receipt}
+
+    bound=[with_workflow_contract(t,WORKSPACE_VALUE_CONTRACTS[t.name]) for t in (workspace_values_get,workspace_values_update)]
+    return bound if durable else [workspace_values_list,*bound]
+
+
 @router.get("/conversations/{conversation_id}/widgets/{request_id}/{path}/{digest}")
 async def read_workspace_values(conversation_id:UUID,request_id:UUID,path:str,digest:str,request:Request):
     owner=await _owner(request,changing=False)
@@ -2540,6 +2597,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 product_tools=user_context_tools(user_context)
                 if user_context.appearance_ready:
                     product_tools.extend(appearance_tools(owner=user,db_factory=_conversation_db,authorize=authorize_product_context,foreground_message=payload.message))
+                if getattr(request.app.state,"personal_workspace_values_ready",False):
+                    product_tools.extend(workspace_value_tools(owner=user,conversation_id=conversation_id,db_factory=_conversation_db,authorize=authorize_product_context))
             if computer_run is not None and (memory_tools or product_tools) and getattr(computer_run, 'warm_reuse_enabled', False):
                 computer_run.disable_warm_reuse()
             agent = build_agent(
