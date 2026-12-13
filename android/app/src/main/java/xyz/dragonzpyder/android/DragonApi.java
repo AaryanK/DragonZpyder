@@ -111,6 +111,7 @@ public final class DragonApi {
         connection.setRequestProperty("Cache-Control", "no-store");
         String clientSurface=ApiRoutePolicy.clientSurface(firstParty,path);
         if(clientSurface!=null)connection.setRequestProperty("X-DZ-Client-Surface",clientSurface);
+        if(firstParty && (clientSurface!=null || path.matches("/dz/v2/personal/voice/(sessions|openrouter)/[0-9a-f-]{36}/turn")))connection.setRequestProperty("X-DZ-Client-Timezone",TimeZone.getDefault().getID());
         connection.setRequestMethod(method);
         try {
             String cookieHeader = discovery?"":cookies.header();
@@ -366,6 +367,7 @@ public final class DragonApi {
         c.setRequestProperty("Origin",ORIGIN.toString());c.setRequestProperty("X-DZ-CSRF",token);c.setRequestProperty("Cookie",cookie);
         c.setRequestProperty("Cache-Control","no-store");
         c.setRequestProperty("X-DZ-Client-Surface",ApiRoutePolicy.clientSurface(true,"/dz/v2/personal/chat/stream"));
+        c.setRequestProperty("X-DZ-Client-Timezone",TimeZone.getDefault().getID());
         cancelContext=new CancelContext(id,cookie,token);
         try{
             try(OutputStream out=c.getOutputStream()){out.write(body.toString().getBytes(StandardCharsets.UTF_8));}
