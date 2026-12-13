@@ -194,3 +194,47 @@ def test_storyboard_uses_each_narration_duration(tmp_path):
     assert info["scene_timeline"][0]["end"]==pytest.approx(1,abs=0.05)
     assert info["scene_timeline"][1]["end"]==pytest.approx(3,abs=0.05)
     assert info["duration"]==pytest.approx(3,abs=0.25)
+
+
+def test_continuation_recovers_final_outputs_and_original_objective_across_turns(monkeypatch):
+    from uuid import uuid4
+    from agent_platform import artifacts, first_party_chat
+    owner="owner"
+    cid,root,previous,video,pdf,draft= [uuid4() for _ in range(6)]
+    original="Create a narrated video and send the video and PDF to the specified recipient."
+    monkeypatch.setattr(artifacts,"enabled",lambda:True)
+    monkeypatch.setattr(artifacts,"metadata",lambda row:{"id":str(row["id"]),"filename":row["filename"]})
+    class DB:
+        async def fetchrow(self,sql,user,conversation,request):
+            assert user==owner and conversation==cid
+            responses={
+                previous:{"status":"incomplete","resumed_from_request_id":str(root)},
+                root:{"status":"incomplete","incomplete_resume":{"root_request_id":str(root),"message":original}},
+            }
+            if request not in responses:
+                return None
+            return {"status":"completed","response":responses[request],"cancel_requested":False}
+        async def fetch(self,sql,user,runs):
+            assert user==owner and runs==[previous,root]
+            assert "<>'intermediate'" in sql
+            return [{"id":video,"filename":"final.mp4","delivery_role":"final"},
+                    {"id":draft,"filename":"variant.mp4","delivery_role":"unclassified"},
+                    {"id":pdf,"filename":"guide.pdf","delivery_role":"unclassified"}]
+    ids,info=asyncio.run(first_party_chat._continuation_context(DB(),owner=owner,
+        conversation_id=cid,previous_id=previous,selected=[]))
+    assert ids==[video,pdf,draft]
+    assert info["ancestor_count"]==2
+    assert info["original_objective"]=={"root_request_id":str(root),"message":original}
+
+
+def test_failed_external_action_cannot_be_completed_by_successful_discovery():
+    from agent_platform.runtime import summarize_agent_result
+    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+    report=summarize_agent_result({"messages":[
+        HumanMessage(content="Send the existing video."),
+        ToolMessage(content="{}",tool_call_id="discovery",name="describe_mcp_action",status="success"),
+        ToolMessage(content='{"status":"failed","executed":false}',tool_call_id="send",name="prepare_mcp_action"),
+        AIMessage(content="Successfully completed!")]})
+    assert report["status"]=="incomplete"
+    assert report["termination_reason"]=="external_action_failed"
+    assert "Successfully completed!" not in report["answer"]
