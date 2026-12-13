@@ -1,5 +1,29 @@
 # DragonZpyder isolated computer execution plane
 
+## CPU workstation expansion (candidate)
+
+The namespace image adds Manim Community 0.19 (Cairo), TeX/dvisvgm, ImageMagick,
+Pandoc and general-purpose scientific, imaging, video, audio and spreadsheet
+libraries. Existing FFmpeg, Python, Node and document tools remain. No GPU,
+network policy change, new provider, or privileged user installation.
+
+Build from the repository root using Dockerfile.namespace. Image build checks
+pip dependency consistency, imports and CLI presence. On a separate,
+credential-free qualification service, run the existing namespace qualification
+and then `DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 node workstation_qualification.mjs`
+from /app. The latter uses the actual filtered guest Python path, checks package
+versions, renders a small original Euler identity clip with MathTex and Cairo,
+and checks dimensions, duration and full decoding. Both checks must pass before
+rollout. Check image size, cold start, memory and existing MCP/Computer regression
+tests before deploying. Build-time imports alone do not prove guest execution.
+
+ManimGL (3Blue1Brown's manimlib), graphical applications, dynamic package fetching,
+larger rendering limits and a live multimodal correction loop are separate
+increments. The guest denies UNIX sockets as well as Internet sockets, so
+installing GUI binaries alone does not qualify their execution. Keep the current
+offline boundary and user separation; any future package broker must be designed
+and qualified separately. No production availability is claimed by this change.
+
 ## Shared namespace execution host for MCP (2026-12-10)
 
 The existing private Computer service can additionally host the fixed MCP protocol executor. Build `apps/sandbox_runner/Dockerfile.namespace` from the repository root so the API's canonical MCP code is packaged directly. The exact signed `/v2/computer/mcp-operation` route requires durable nonce coordination and `DRAGONZPYDER_MCP_EXECUTION_HOST_ENABLED=1`; it is not a user Computer tool or session. UID/GID 10002 is separate from all Computer guests (10001); credentials are transient stdin and only enter the isolated SDK child after namespace attestation. The API keeps identity, grants, approvals and encrypted durable credentials. No direct-connect fallback. The existing Computer guest stays offline. The API must explicitly set `DRAGONZPYDER_MCP_REMOTE_RUNNER_ENABLED=1` only after the host is deployed; actual signed preflight, OAuth and Computer regression acceptance remain necessary.
