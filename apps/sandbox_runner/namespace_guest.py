@@ -118,7 +118,10 @@ def capture():
 def resource_limits(cpu_seconds=75):
     # Railway caps aggregate service CPU/RAM. One invocation at a time; the
     # additional per-process limits are not misrepresented as task cgroups.
-    for kind, value in ((resource.RLIMIT_AS, 1024**3), (resource.RLIMIT_NPROC, 96),
+    # Passed only by the trusted namespace launcher after checking a finite
+    # aggregate cgroup memory cap; arbitrary guest arguments cannot select it.
+    address_space=(3 if os.environ.get("DZ_NAMESPACE_WORKSTATION_PROFILE")=="1" else 1)*1024**3
+    for kind, value in ((resource.RLIMIT_AS, address_space), (resource.RLIMIT_NPROC, 96),
                         (resource.RLIMIT_NOFILE, 256), (resource.RLIMIT_FSIZE, 32 * 1024**2),
                         (resource.RLIMIT_CPU, cpu_seconds), (resource.RLIMIT_CORE, 0)):
         resource.setrlimit(kind, (value, value))
