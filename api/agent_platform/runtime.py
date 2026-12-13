@@ -283,6 +283,81 @@ def controlled_termination_reason(exc: Exception) -> str | None:
     }.get(name)
 
 
+# Recovery is presentation-only: never carry generated action controls or claims of
+# delivery through a failed effect. The client still validates every widget.
+_RECOVERY_UI_TYPES = frozenset({"bar", "line", "donut", "scatter", "multi_line", "table", "data_grid", "metrics", "text", "timeline", "cards", "accordion", "progress", "scientific_view", "chart"})
+_RECOVERY_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})([^\n]*)\n([\s\S]*?)^ {0,3}\1[ \t]*$", re.M)
+
+def preserve_independent_presentation(content: str, notice: str) -> str:
+    """Keep bounded inert visual results, without treating them as effect proof."""
+    if not isinstance(content, str) or len(content) > 131072:
+        return notice
+    blocks = []
+    for match in _RECOVERY_FENCE.finditer(content):
+        fence, language, raw = match.groups()
+        if fence != "```" or language.strip() not in {"dz-ui", "dz-recovery"} or len(raw) > 8192:
+            continue
+        try:
+            data = json.loads(raw)
+            if language.strip() == "dz-recovery":
+                if (not isinstance(data, dict) or set(data) != {"answer"}
+                        or not isinstance(data["answer"], str)
+                        or not 0 < len(data["answer"].strip()) <= 6000):
+                    continue
+                # A recovery draft is plain text, not an action, attachment,
+                # link, or authoritative receipt. Escape Markdown punctuation.
+                plain = re.sub(r"([\\\\`*_[\]<>~!|])", r"\\\1", data["answer"].strip())
+                block = "\n".join("> " + line for line in plain.splitlines())
+                if block not in blocks:
+                    blocks.append(block)
+                if len(blocks) >= 8:
+                    break
+                continue
+            if (not isinstance(data, dict) or type(data.get("version")) is not int
+                    or data["version"] not in range(1, 8)
+                    or not isinstance(data.get("type"), str)
+                    or data["type"] not in _RECOVERY_UI_TYPES
+                    or not isinstance(data.get("title"), str)
+                    or not 0 < len(data["title"]) <= 120):
+                continue
+            encoded = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        except (ValueError, TypeError, RecursionError, OverflowError):
+            continue
+        if len(encoded) > 8192:
+            continue
+        block = "```dz-ui\n" + encoded + "\n```"
+        if block not in blocks:
+            blocks.append(block)
+        if len(blocks) >= 8:
+            break
+    if not blocks:
+        return notice
+    return notice + "\n\nIndependent presentation from available data (not evidence of successful execution or publication):\n\n" + "\n\n".join(blocks)
+
+def reconcile_failure_response(report: dict, reason: str, notice: str) -> None:
+    """Keep trusted blocker receipts distinct from independent answer content.
+
+    Reconciliation is repeatable without reinterpreting an earlier safe draft
+    or upgrading an uncertain action to completed.
+    """
+    prior = report.get("answer", "")
+    retained = report.get("independent_content_retained") is True
+    if retained:
+        answer = prior if notice in prior else notice + "\n\n" + prior
+    else:
+        answer = preserve_independent_presentation(prior, notice)
+        retained = answer != notice
+    # A pending external action retains precedence over a later local error.
+    if report.get("termination_reason") in {
+        "external_connection_required", "external_approval_required", "external_outcome_unconfirmed"
+    }:
+        if not retained:
+            answer = prior + "\n\n" + notice if notice not in prior else prior
+        reason = report["termination_reason"]
+    report.update(answer=answer, status="incomplete", termination_reason=reason,
+                  independent_content_retained=retained)
+
+
 def summarize_agent_result(result: dict) -> dict:
     """Extract UI/evaluator-safe evidence without exposing model tool arguments."""
     messages = result.get("messages", []) if isinstance(result, dict) else []
@@ -298,6 +373,8 @@ def summarize_agent_result(result: dict) -> dict:
         raise RuntimeError("Agent returned an empty final answer")
     from .progress_guard import STOP_PREFIX
     incomplete = content.startswith(STOP_PREFIX)
+    original_content = content
+    independent_content_retained = False
     # Checkpointed messages contain every prior conversation turn. Reporting
     # old successful MCP calls on a new answer is misleading and can make a
     # tool-free response appear to have executed a fresh capability.
@@ -317,6 +394,10 @@ def summarize_agent_result(result: dict) -> dict:
         content = ("An external action requires approval; review the pending action."
                    if external_blocker == "external_approval_required" else
                    "An external action has an unconfirmed outcome; reconcile before retrying.")
+    if external_blocker:
+        notice = content
+        content = preserve_independent_presentation(original_content, notice)
+        independent_content_retained = content != notice
     for message in turn_messages:
         if getattr(message, "type", None) != "tool":
             continue
@@ -339,7 +420,10 @@ def summarize_agent_result(result: dict) -> dict:
         terminal_failure=("media_not_delivered","The requested media was not successfully delivered. Check the generation and publication receipts before retrying.")
     if terminal_failure and not external_blocker:
         incomplete=True
-        content=terminal_failure[1]
+        # Preserve independent work without treating model prose as an
+        # authoritative receipt for publication, media, or a scheduled action.
+        content=preserve_independent_presentation(content, terminal_failure[1])
+        independent_content_retained = content != terminal_failure[1]
     files = result.get("files", {})
     artifacts = list(files.keys())[:30] if isinstance(files, dict) else []
     from .artifact_evidence import artifact_readback_paths
@@ -364,9 +448,11 @@ def summarize_agent_result(result: dict) -> dict:
     if missing and not incomplete:
         incomplete=True
         terminal_failure=("execution_requirements_unmet", "Requested execution method not confirmed: "+", ".join(missing)+".")
-        content=terminal_failure[1]
+        content=preserve_independent_presentation(content, terminal_failure[1])
+        independent_content_retained = content != terminal_failure[1]
     return {
         "answer": content,
+        "independent_content_retained": independent_content_retained,
         "status": "incomplete" if incomplete else "completed",
         "termination_reason": (
             external_blocker or (terminal_failure[0] if terminal_failure else None) or (content[len(STOP_PREFIX):].split(";", 1)[0].strip()

@@ -2,6 +2,34 @@
 // Keep the server surface contract mirror in sync; full-repo CI checks parity.
 export const WIDGET_CONTRACTS=Object.freeze([
   {
+    "id": "scientific_view",
+    "versions": [
+      7
+    ],
+    "placement": "inline_panel",
+    "state": "conversation_revision",
+    "source": "generated",
+    "interactions": [
+      "inspect",
+      "edit",
+      "save",
+      "reload"
+    ]
+  },
+  {
+    "id": "chart",
+    "versions": [
+      7
+    ],
+    "placement": "inline_panel",
+    "state": "view_local",
+    "source": "generated",
+    "interactions": [
+      "inspect",
+      "filter"
+    ]
+  },
+  {
     "id": "metrics",
     "versions": [
       1,

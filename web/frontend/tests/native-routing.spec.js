@@ -3218,6 +3218,56 @@ test("legacy tab selection and grid filters stay synchronized between chat and w
  expect(writes).toBe(0);expect(chatWrites).toBe(0);expect(legacyWrites).toBe(0);
 });
 
+test("Scientific and chart GenUI compose with shared controls and one animation clock",async({page})=>{
+ const cid="00000000-0000-4000-8000-000000000951",rid="00000000-0000-4000-8000-000000000952",rid2="00000000-0000-4000-8000-000000000953";
+ const science={version:7,type:"scientific_view",title:"Shared simulation",columns:1,controls:[{id:"t",label:"Time",min:0,max:100,step:1,initial:1,unit:"s"}],panels:[{kind:"value",title:"Elapsed",expr:"t",unit:"s"}]};
+ const chart={version:7,type:"chart",title:"Shared chart",kind:"bar",xLabel:"Group",yLabel:"Units",series:[{label:"Actual",points:[{x:"A",y:4}]},{label:"Plan",points:[{x:"A",y:5}]}]};
+ const fence=d=>["\x60\x60\x60dz-ui",JSON.stringify(d),"\x60\x60\x60"].join("\n");
+ let saved={revision:0,values:null},writes=0;
+ await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+ await page.setViewportSize({width:1560,height:900});
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,artifacts_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"science-owner",display_name:"Science fixture"}}));
+ await page.route("**/dz/v2/personal/appearance",r=>r.fulfill({json:{revision:0,preferences:{workspacePreset:"auto"}}}));
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Shared science fixture"}]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/projects",r=>r.fulfill({json:{projects:[],conversation_layouts_enabled:true}}));
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/layout",r=>r.fulfill({json:{revision:0,layout:null,previous_layout:null}}));
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",widget_request_id:rid,content:fence(science)},{role:"assistant",widget_request_id:rid2,content:fence(chart)}]}}));
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/widgets/"+rid+"/**",r=>{if(r.request().method()==="PATCH"){const body=r.request().postDataJSON();expect(body.expected_revision).toBe(saved.revision);writes++;saved={revision:saved.revision+1,values:body.values};}return r.fulfill({json:saved});});
+ await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[]}}));
+ await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
+ await page.goto("/app");
+ await page.locator("#sidebar").getByRole("button",{name:"Shared science fixture",exact:true}).click();
+ const inline=page.locator(".v4-generated-ui[aria-label=\"Shared simulation\"]").filter({has:page.getByRole("button",{name:"Open in workspace",exact:true})});
+ await inline.getByRole("slider",{name:"Time",exact:true}).fill("5");
+ await inline.getByRole("button",{name:"Open in workspace",exact:true}).click();
+ const pane=page.locator(".dz-application-pane").filter({has:page.getByRole("slider",{name:"Time",exact:true})});
+ await expect(pane.getByRole("slider",{name:"Time",exact:true})).toHaveValue("5");
+ await pane.getByRole("button",{name:"Play animation",exact:true}).click();
+ await expect(inline.getByRole("button",{name:"Pause animation",exact:true})).toBeVisible();
+ await expect(inline.getByRole("button",{name:"Save parameters",exact:true})).toBeDisabled();
+ await inline.getByRole("button",{name:"Pause animation",exact:true}).click();
+ await expect(pane.getByRole("button",{name:"Play animation",exact:true})).toBeVisible();
+ await pane.getByRole("slider",{name:"Time",exact:true}).fill("12");
+ await expect(inline.getByRole("slider",{name:"Time",exact:true})).toHaveValue("12");
+ await expect(inline.locator("output")).toHaveText("12 s");
+ await pane.getByRole("button",{name:"Save parameters",exact:true}).click();
+ await expect(inline.getByText(/Saved to this conversation/)).toBeVisible();
+ expect(saved.values).toEqual(["12"]);expect(writes).toBe(1);
+ await page.getByText("Customize layout",{exact:true}).click();
+ await page.getByRole("combobox",{name:"Add recorded application"}).selectOption(rid2+":0");
+ const chartPane=page.locator(".dz-application-pane").filter({has:page.getByRole("combobox",{name:"Inspect chart point"})});
+ const chartInline=page.locator(".v4-generated-ui[aria-label=\"Shared chart\"]").filter({has:page.getByRole("button",{name:"Open in workspace",exact:true})});
+ await chartPane.getByRole("button",{name:/Actual/}).click();
+ await expect(chartInline.getByRole("button",{name:/Actual/})).toHaveAttribute("aria-pressed","false");
+ await chartInline.getByRole("combobox",{name:"Inspect chart point"}).selectOption("1:0");
+ await expect(chartPane.getByRole("status")).toContainText("Plan");
+ expect(writes).toBe(1);
+});
+
 test("semantic matrix and analysis share edits, sorting, undo and initial save",async({page})=>{
  const cid="00000000-0000-4000-8000-000000000811",other="00000000-0000-4000-8000-000000000812",rid="00000000-0000-4000-8000-000000000813";
  const proposal={"version":7,"type":"workspace_application","title":"Unified analysis","layout":{"panels":[{"id":"chat","size":1},{"id":"c_matrix","size":3},{"id":"c_analysis","size":3}],"columns":[["chat"],["c_matrix","c_analysis"]]},"datasets":[{"id":"d_revenue","title":"Revenue","kind":"numeric","items":[{"label":"January","value":100},{"label":"February","value":300}]},{"id":"d_cost","title":"Expenses","kind":"numeric","items":[{"label":"February","value":150},{"label":"January","value":80}]}],"components":[{"id":"c_matrix","title":"Editable records","view":"matrix","datasets":["d_revenue","d_cost"]},{"id":"c_analysis","title":"Analysis","view":"analysis","datasets":["d_revenue","d_cost"],"operation":"profit_margin"}]};
@@ -3367,4 +3417,137 @@ test("binary STL artifact preview retains source bounds even without WebGL",asyn
  await expect(bounds.getByRole("row").nth(2).getByRole("cell").last()).toHaveText("3");
  await expect(inspector.getByRole("button",{name:"Rotate left"})).toBeDisabled();
  expect(reads).toBe(1);
+});
+
+test("Independent chart survives failed execution reconciliation and conversation reload",async({page})=>{
+  const id="00000000-0000-4000-8000-000000000398";
+  const rid="00000000-0000-4000-8000-000000000399";
+  const chart={version:2,type:"bar",title:"FDI inflows (NPR billion)",items:[{label:"2023/24",value:8.5},{label:"2024/25",value:12}]};
+  const fence=["```dz-ui",JSON.stringify(chart),"```"].join("\n");
+  const answer="Computer execution unconfirmed. Independent presentation; not evidence of publication.\n\n"+fence;
+  let history=[];
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,agent_stream_enabled:true,automatic_tools_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Recovery fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id,title:"FDI recovery"}]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/conversations/"+id+"/messages",r=>r.fulfill({json:{messages:history}}));
+  await page.route("**/dz/v2/personal/chat/stream",r=>{
+    history=[{role:"user",content:"Make a chart"},{role:"assistant",content:answer,widget_request_id:rid}];
+    const events=[{type:"delta",text:fence},{type:"reset"},{type:"done",response:{dispatch:"dragonzpyder_first_party",conversation_id:id,status:"incomplete",error_code:"computer_execution_unconfirmed",message:answer,execution_receipts:{tool_names:["computer_python"],failed_tool_count:1,status:"incomplete",objective_verified:false}}}];
+    return r.fulfill({status:200,contentType:"text/event-stream",body:events.map(e=>"data: "+JSON.stringify(e)+"\n\n").join("")});
+  });
+  await page.goto("/app");
+  await page.getByRole("button",{name:"FDI recovery",exact:true}).click();
+  await page.locator("#message-input").fill("Make a chart");
+  await page.locator("#composer").evaluate(form=>form.requestSubmit());
+  const panel=page.getByRole("region",{name:chart.title,exact:true});
+  await expect(panel).toBeVisible();
+  await expect(panel.locator("meter")).toHaveCount(2);
+  await panel.getByRole("button",{name:"Inspect value"}).first().click();
+  await expect(panel.getByRole("status")).toContainText("8.5");
+  await page.reload();
+  await page.getByRole("button",{name:"FDI recovery",exact:true}).click();
+  await expect(panel).toBeVisible();
+  await panel.getByText("View data values",{exact:true}).click();
+  await expect(panel.getByRole("cell",{name:"12",exact:true})).toBeVisible();
+});
+
+
+test("Revoked Google service exposes reconnect and selects only its own explicit scopes",async({page})=>{
+  const alias="c"+"d".repeat(30),gmail="c"+"e".repeat(30);
+  const scope="https://www.googleapis.com/auth/contacts.readonly";
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Apps fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/internal/mcp/providers",r=>r.fulfill({json:{providers:[
+    {provider_id:"googlepeople",description:"Google Contacts",requested_scopes:[scope]},
+    {provider_id:"googledrive",description:"Google Drive",requested_scopes:["https://www.googleapis.com/auth/drive.readonly"]},
+    {provider_id:"googlegmail",description:"Gmail",requested_scopes:["https://www.googleapis.com/auth/gmail.readonly"]}
+  ]}}));
+  await page.route("**/dz/internal/mcp/connections",r=>r.fulfill({json:{connections:[
+    {connection_id:alias,status:"revoked",provider_id:"googlepeople",label:"Google Contacts",scopes:[scope]},
+    {connection_id:gmail,status:"active",provider_id:"googlegmail",label:"Gmail",scopes:["https://www.googleapis.com/auth/gmail.readonly"]}
+  ]}}));
+  let starts=0;
+  await page.route("**/dz/internal/mcp/connections/*/start",r=>{starts++;return r.fulfill({status:400,json:{detail:"Unexpected authorization"}});});
+  await page.goto("/app");
+  await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Apps",exact:true}).click();
+  const apps=page.getByRole("region",{name:"DragonZpyder MCP connections"});
+  const setup=apps.getByRole("region",{name:"Google Workspace setup"});
+  await setup.getByRole("checkbox",{name:"Google Drive",exact:true}).check();
+  await apps.getByRole("button",{name:"Reconnect (new authorization)",exact:true}).click();
+  await expect(setup.getByRole("checkbox",{name:"Google Contacts",exact:true})).toBeChecked();
+  await expect(setup.getByRole("checkbox",{name:"Google Contacts",exact:true})).toBeFocused();
+  await expect(setup.getByRole("checkbox",{name:"Google Drive",exact:true})).not.toBeChecked();
+  await expect(setup.getByRole("checkbox",{name:"contacts.readonly",exact:true})).toBeChecked();
+  await expect(setup.getByRole("button",{name:"Authorize selected Workspace services"})).toBeEnabled();
+  await expect(apps.getByRole("checkbox",{name:"Gmail",exact:true})).toBeEnabled();
+  expect(starts).toBe(0);
+});
+
+
+test("Scientific view shares parameters across vector diagrams, function plots and computed MathML",async({page})=>{
+ const id="00000000-0000-4000-8000-000000000915";
+ const rid="00000000-0000-4000-8000-000000000916";
+ const science={version:7,type:"scientific_view",title:"Interactive force model",columns:1,controls:[{id:"force",label:"Force",min:0,max:40,step:5,initial:20,unit:"N"},{id:"mass",label:"Mass",min:1,max:10,step:1,initial:5,unit:"kg"}],panels:[
+  {kind:"scene",title:"Force diagram",width:320,height:140,shapes:[{kind:"rect",color:"blue",x:60,y:45,w:80,h:50},{kind:"arrow",color:"red",x1:140,y1:70,x2:["add",145,["mul",2,"force"]],y2:70},{kind:"text",color:"ink",x:100,y:75,text:"Mass"}]},
+  {kind:"value",title:"Acceleration",expr:["div","force","mass"],unit:"m/s²"},
+  {kind:"plot",title:"Position over time",xLabel:"Time (s)",yLabel:"Position (m)",domain:[0,5],range:[0,100],series:[{label:"Position",color:"teal",expr:["mul",["div","force",["mul",2,"mass"]],["pow","x",2]]}]}
+ ]};
+ const invalid={...science,title:"Invalid expression widget",panels:[{kind:"value",title:"Invalid operation",expr:["constructor",1],unit:""}]};
+ const line={version:7,type:"line",title:"FDI history",unit:"NPR billion",xLabel:"Fiscal year",items:[{label:"2021",value:19.5},{label:"2022",value:18.5},{label:"2023",value:6}]};
+ const fence=d=>["\x60\x60\x60dz-ui",JSON.stringify(d),"\x60\x60\x60"].join("\n");
+ const chart2={version:7,type:"chart",title:"Grouped comparison",kind:"bar",xLabel:"Group",yLabel:"Units",series:[{label:"Actual",points:[{x:"A",y:4},{x:"B",y:-2}]},{label:"Plan",points:[{x:"A",y:3},{x:"B",y:5}]}]};
+ const calc={version:7,type:"scientific_view",title:"Calculus",columns:1,controls:[],panels:[{kind:"value",title:"Integral",expr:["integral",["pow","x",2],0,3],unit:""},{kind:"value",title:"Finite series",expr:["sum","x",1,5],unit:""},{kind:"value",title:"Piecewise",expr:["if",["lt",1,2],7,["div",1,0]],unit:""}]};
+ const answer="The diagram and graph share the same parameters.\n\n"+[science,line,invalid,chart2,calc].map(fence).join("\n\n");
+ let widget={revision:0,values:null};
+ await page.route("**/dz/v2/personal/conversations/"+id+"/widgets/"+rid+"/**",r=>{if(r.request().method()==="PATCH"){const body=r.request().postDataJSON();expect(body.expected_revision).toBe(widget.revision);widget={revision:widget.revision+1,values:body.values};}return r.fulfill({json:widget});});
+ await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,artifacts_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"science-owner",display_name:"Science fixture"}}));
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id,title:"Science conversation"}]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/conversations/"+id+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",widget_request_id:rid,content:answer}]}}));
+ await page.route("**/dz/v2/personal/projects",r=>r.fulfill({json:{projects:[]}}));
+ await page.route("**/dz/v2/personal/conversations/"+id+"/layout",r=>r.fulfill({json:{revision:0,layout:null,previous_layout:null}}));
+ await page.goto("/app");
+ const view=page.getByRole("region",{name:science.title,exact:true});
+ await expect(view).toBeVisible();
+ const accel=view.getByRole("region",{name:"Acceleration",exact:true});
+ await expect(accel.locator("output")).toHaveText("4 m/s²");
+ await expect(accel.locator("math mfrac")).toHaveCount(1);
+ const diagram=view.getByRole("img",{name:"Force diagram diagram"});
+ await expect(diagram.locator("line[marker-end]")).toHaveAttribute("x2","185");
+ const plot=view.getByRole("img",{name:"Position over time function plot"});
+ const original=await plot.locator("g[clip-path] path").getAttribute("d");
+ await view.getByRole("slider",{name:"Force",exact:true}).fill("40");
+ await expect(accel.locator("output")).toHaveText("8 m/s²");
+ await expect(diagram.locator("line[marker-end]")).toHaveAttribute("x2","225");
+ await expect.poll(()=>plot.locator("g[clip-path] path").getAttribute("d")).not.toBe(original);
+ await view.getByRole("button",{name:"Save parameters",exact:true}).click();
+ await expect(view.getByText(/Saved to this conversation/)).toBeVisible();
+ expect(widget.values).toEqual(["40","5"]);
+ const chart=page.getByRole("region",{name:"FDI history",exact:true});
+ await expect(chart).toBeVisible();
+ await chart.getByRole("combobox",{name:"Inspect data point"}).selectOption("1");
+ await expect(chart.getByRole("status")).toContainText("18.5 NPR billion");
+ await expect(page.getByRole("region",{name:invalid.title,exact:true})).toHaveCount(0);
+ const grouped=page.getByRole("region",{name:chart2.title,exact:true});await expect(grouped).toBeVisible();await grouped.getByRole("combobox",{name:"Inspect chart point"}).selectOption("0:1");await expect(grouped.getByRole("status")).toContainText("-2");await grouped.getByRole("button",{name:"Actual"}).click();await expect(grouped.getByRole("button",{name:"Actual"})).toHaveAttribute("aria-pressed","false");
+ await expect(page.getByRole("region",{name:"Integral",exact:true}).locator("output")).toHaveText("9");
+ await expect(page.getByRole("region",{name:"Finite series",exact:true}).locator("output")).toHaveText("15");
+ await expect(page.getByRole("region",{name:"Piecewise",exact:true}).locator("output")).toHaveText("7");
+ await page.setViewportSize({width:390,height:844});
+ await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+ await page.reload();
+ await expect(view).toBeVisible();
+ await expect(accel.locator("output")).toHaveText("8 m/s²");
+ await view.getByRole("button",{name:"Reset parameters",exact:true}).click();
+ await expect(accel.locator("output")).toHaveText("4 m/s²");
 });

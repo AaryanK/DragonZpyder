@@ -5,6 +5,34 @@ from .registry import SurfaceDefinition
 # Metadata for the existing GenUI renderer, mirrored in the Web build context.
 WIDGET_CONTRACTS = json.loads(r'''[
   {
+    "id": "scientific_view",
+    "versions": [
+      7
+    ],
+    "placement": "inline_panel",
+    "state": "conversation_revision",
+    "source": "generated",
+    "interactions": [
+      "inspect",
+      "edit",
+      "save",
+      "reload"
+    ]
+  },
+  {
+    "id": "chart",
+    "versions": [
+      7
+    ],
+    "placement": "inline_panel",
+    "state": "view_local",
+    "source": "generated",
+    "interactions": [
+      "inspect",
+      "filter"
+    ]
+  },
+  {
     "id": "metrics",
     "versions": [
       1,
@@ -506,8 +534,43 @@ WIDGET_CONTRACTS = json.loads(r'''[
   }
 ]''')
 
+SCIENTIFIC_UI_GUIDE = (
+    "\nScientific composition (version 7, type scientific_view) is a local native widget, not a file or computer execution. "
+    "Top-level exact keys: {version:7,type:\"scientific_view\",title,columns:1|2,controls:[...],panels:[...]}. "
+    "Controls: 0–6 {id,label,min,max,step,initial,unit}, numeric values with min<max, step>0, <=10000 steps, initial on step grid. "
+    "IDs are lowercase letters/digits/underscores, start with a letter, <=20 characters; x, pi, e, constructor, prototype reserved. unit may be empty. "
+    "All panels share the controls; t is an optional animation parameter with explicit local Play/Pause and reset; playback advances one step every 100ms (not automatically physical real time). "
+    "Numbers or expression trees: a finite number, a control ID, pi, e, or [operator,arg,...]. "
+    "Binary add,sub,mul,div,pow,min,max; unary sin,cos,tan,sqrt,abs,exp,ln,log10,neg,floor,ceil. Trigonometry in radians. x only inside function plot expressions. "
+    "Additional unary: round, asin, acos, atan, sinh, cosh, tanh, cbrt, sign, not; binary: mod, atan2, log (value,base), hypot, lt,lte,gt,gte,eq,and,or. Conditionals: [\"if\",condition,true_expr,false_expr] (lazy branches, 0=false). Calculus: [\"derivative\",function_of_x,at], [\"integral\",function_of_x,lo,hi], [\"sum\",function_of_x,lo_integer,hi_integer], [\"product\",function_of_x,lo_integer,hi_integer]. These bind x in the function body. Derivative and integral are numerical approximations, sum/product allow at most 257 terms. Label approximations and undefined values. "
+    "Expression depth <=10, <=1200 expression nodes across a widget. No executable code, strings interpreted as formulas, external actions or resources. "
+    "Panels (1–6), all have kind and title; exact keys for each kind:\n"
+    "- scene: {kind:\"scene\",title,width,height,shapes}, integer width 100–1000, height 80–700, 1–60 shapes. Coordinate origin top left. "
+    "Shapes all have kind,color; color ink|muted|blue|teal|green|orange|red|purple|yellow. "
+    "line or arrow: x1,y1,x2,y2; rect: x,y,w,h; circle: x,y,r; text: x,y,text (<=160 chars); polyline: points:[[x,y],...] (2–40). Coordinates may be expressions. Arrowheads point toward x2,y2. Handle: {kind:\"handle\",color,x,y}, where x and y are two distinct control IDs for SVG-coordinate dragging; equivalent sliders remain accessible. "
+    "Compose free-body diagrams, geometry, circuits, networks, particle trajectories and educational illustrations using shapes and labels. Use meaningful coordinates and avoid overlaps. "
+    "- plot: {kind:\"plot\",title,xLabel,yLabel,domain:[min,max],range:null or [min,max],series:[{label,color,expr}]} (1–4). "
+    "Use real numeric x domains, same y units per plot. The renderer samples the expressions, breaks undefined values, and provides axes, legends and an inspection slider. Explicit y range is preferable near poles. "
+    "- value: {kind:\"value\",title,expr,unit}; shows a native MathML expression and computed result. "
+    "- text: {kind:\"text\",title,body} (<=1000 chars). "
+    "Example: {\"version\":7,\"type\":\"scientific_view\",\"title\":\"Newton's second law\",\"columns\":1,\"controls\":[{\"id\":\"force\",\"label\":\"Force\",\"min\":0,\"max\":40,\"step\":5,\"initial\":20,\"unit\":\"N\"},{\"id\":\"mass\",\"label\":\"Mass\",\"min\":1,\"max\":10,\"step\":1,\"initial\":5,\"unit\":\"kg\"}],\"panels\":[{\"kind\":\"scene\",\"title\":\"Applied force\",\"width\":320,\"height\":140,\"shapes\":[{\"kind\":\"rect\",\"color\":\"blue\",\"x\":60,\"y\":45,\"w\":80,\"h\":50},{\"kind\":\"arrow\",\"color\":\"red\",\"x1\":140,\"y1\":70,\"x2\":[\"add\",145,[\"mul\",2,\"force\"]],\"y2\":70},{\"kind\":\"text\",\"color\":\"ink\",\"x\":100,\"y\":75,\"text\":\"Mass\"},{\"kind\":\"text\",\"color\":\"red\",\"x\":190,\"y\":45,\"text\":\"Net force\"}]},{\"kind\":\"value\",\"title\":\"Acceleration\",\"expr\":[\"div\",\"force\",\"mass\"],\"unit\":\"m/s²\"}]}. "
+    "For static diagrams use controls:[]; for interactive math or simulations use shared controls with plot/scene/value panels. Parameter changes can be explicitly saved to the current conversation, then restored after refresh. Use standard LaTeX delimiters \\( ... \\) or \\[ ... \\] in ordinary Markdown. "
+    "For mathematical operations outside the native numeric expression language, use authorized computation (Python, symbolic algebra or numerical libraries) and show the results as native charts, diagrams, Markdown mathematics or artifacts as requested. Do not approximate an exact symbolic answer silently. Native UI must never execute unrestricted code in the authenticated page. "
+    "Do not claim sampled mathematical models are full physics engines or verified experimental data. Use Markdown explanation and native visuals together. "
+    "Do not substitute ASCII art or a workspace layout for a supported explicit scientific diagram request. "
+    "Keep simple visuals inline; use workspace layout only for substantial multi-pane tasks or explicit requests. "
+    "Use the existing dz-ui fence, maximum 8192 characters, 64-unit overall budget. "
+)
+
+CHART_UI_GUIDE = (
+    "\nNative chart (version 7, type chart): exact keys {version:7,type:\"chart\",title,kind,xLabel,yLabel,series:[{label,points:[{x,y}]}]}. "
+    "kind line|area|bar|stacked_bar|scatter|histogram|donut. 1–6 uniquely labeled series; 1–100 points per series, <=240 total. x is a category string for bar, stacked_bar and donut; numeric for line, area, scatter and histogram. y finite numeric. "
+    "line and area require at least two strictly increasing x per series; stacked_bar requires identical ordered category labels, nonnegative values; donut one nonnegative series with positive total. Histogram one series, at least two equally spaced strictly increasing numeric bin centers, y nonnegative bin counts. "
+    "Use axis labels with units, accurate data, meaningful series labels, zero baseline for bars and areas, and explicit hypothetical labels for simulated data. Native controls inspect points and toggle series; no fabricated evidence. "
+)
+
 WEB_UI_GUIDE = (
-    "\nOPTIONAL GENERATIVE UI: choose the smallest helpful component by semantic intent, "
+    SCIENTIFIC_UI_GUIDE + CHART_UI_GUIDE + "\nOPTIONAL GENERATIVE UI: choose the smallest helpful component by semantic intent, "
     "not a keyword or fixed tool routing rule. Ordinary prose, Markdown tables, lists "
     "and code are the default; do not add a widget just for decoration. Keep the answer "
     "useful in plain text. Choose from this version-2 catalog; version 1 metrics/bar/checklist "
@@ -522,7 +585,7 @@ WEB_UI_GUIDE = (
     "in the same units; state units in title/labels).\n"
     "- line: trend over ordered time or ordered numeric categories, items=[{label,value}] "
     "(2–24 numbers in chronological/meaningful order; equally spaced categorical points, "
-    "not an irregular-time or numeric scatter plot).\n"
+    "not an irregular-time or numeric scatter plot). Version 7 line optionally uses both unit (<=40 chars) and xLabel (<=80 chars) for labeled axes.\n"
     "- donut: part-to-whole shares of one total, items=[{label,value}] (2–8 nonnegative numbers "
     "with positive total; mutually exclusive parts, same units; never use for arbitrary rankings).\n"
     "- table: precise multi-attribute comparison or small dataset, columns=[string] (1–6), "
@@ -678,12 +741,17 @@ def build_web_surface_tools() -> tuple:
     from langchain_core.tools import tool
 
     @tool
-    async def surface_web_describe() -> dict:
+    async def surface_web_describe(component: str = "") -> dict:
         """Discover Web GenUI schemas and constraints for the current request.
+        Optional component: scientific_view, diagram, plot, simulation or math for a focused scientific schema; omit for the full catalog.
         A schema guide is not a rendering or execution receipt.
         """
         from ..mcp_connection_http import app_views_enabled
         apps_enabled=app_views_enabled()
+        if component.strip().lower() in {"chart", "charts", "histogram", "scatter", "area", "stacked_bar"}:
+            return {"surface": "web", "schema_version": 7, "guidance": CHART_UI_GUIDE}
+        if component.strip().lower() in {"scientific_view", "diagram", "plot", "simulation", "math"}:
+            return {"surface": "web", "schema_version": 7, "guidance": SCIENTIFIC_UI_GUIDE}
         return {"surface": "web", "schema_version": 7, "guidance": WEB_UI_GUIDE,
                 "component_contract_version": 1,
                 "widget_contracts": WIDGET_CONTRACTS,
@@ -717,8 +785,16 @@ WEB_SURFACE = SurfaceDefinition(
     modalities=frozenset({"text"}),
     tool_factory=build_web_surface_tools,
     guidance=(
-        "\nOPTIONAL GENERATIVE UI — surface.web: use semantic intent to choose useful presentation. "
-        "Discover exact schemas with surface_web_describe before generating rich UI. For explicit native workspace and reactive dashboard requests, use the native GenUI schema, not a downloadable HTML file. "
-        "Emit supported dz-ui blocks in the written response. Keep prose useful and never claim a client rendered anything without evidence."
+        "\nNATIVE GENERATIVE UI — surface.web: choose presentation by semantic intent. "
+        "When a user requests a conversational chart, diagram, visual comparison, calculator or dashboard, use supported native UI first; reuse established conversation data with its uncertainty. "
+        "Do not allocate a computer, repeat research or publish a file merely to display known data. Compute or retrieve missing data only as needed; use computer/file tools when explicitly requested or when native presentation cannot meet the objective. "
+        "Emit a complete top-level fenced dz-ui JSON object. Core schema: {version:2,type,title,...fields}; all keys quoted, title/labels nonempty <=120 characters, numbers finite and |value|<=1e12. "
+        "bar: items:[{label,value}], 1–12 nonnegative numbers, same units; line: items:[{label,value}], 2–24 ordered numeric values; donut: items:[{label,value}], 2–8 nonnegative parts of a positive total; metrics: items:[{label,value}], 1–6 string values <=80; table: columns:[string], 1–6 headers <=80, rows:[[string or number]], 1–20 rows, exact width, strings <=240. "
+        "Example: {\"version\":2,\"type\":\"bar\",\"title\":\"Investment (NPR billion)\",\"items\":[{\"label\":\"2023/24\",\"value\":8.5},{\"label\":\"2024/25\",\"value\":12}]}. "
+        "For polished labeled charts with interactive legend and inspection, use version 7 chart (discover surface_web_describe(component=chart)); ordinary prose supports LaTeX delimiters \\( ... \\) and \\[ ... \\]. "
+        "The core schemas need no discovery call. Discover richer schemas with surface_web_describe when needed, including interactive calculators, scatter, nested layouts and reactive workspace applications. "
+        "Scientific diagrams, function plots, simulations and vector drawings: use scientific_view. Discover its exact focused schema with surface_web_describe(component=scientific_view) when needed; do not default to ASCII art, a file, or a computer for a supported diagram. Use native controls, shapes, expressions and panels. Keep ordinary conversational visuals inline unless a workspace is warranted. "
+        "If an optional execution method fails, complete any independent presentation that remains possible, without retrying uncertain effects or claiming unverified delivery. "
+        "Keep prose useful, label unknowns, and never claim a client rendered anything without evidence."
     ),
 )

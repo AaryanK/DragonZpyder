@@ -352,7 +352,12 @@ class ComputerRun:
                 raise
             except BaseException as error:
                 self.failure_code = ('computer_operation_unconfirmed' if self._allocation_attempted else 'computer_preallocation_failed')
-                log.warning('DZ_COMPUTER_FAILURE code=%s exception_type=%s',self.failure_code,type(error).__name__)
+                status=getattr(getattr(error,"response",None),"status_code",None)
+                log.warning('DZ_COMPUTER_FAILURE code=%s exception_type=%s operation=%s http_status=%s',
+                            self.failure_code,type(error).__name__,tool_id if tool_id in (
+                                "terminal.exec","python.exec","files.list","files.read","files.write","files.mkdir",
+                                "files.search","git.status","git.diff","artifact.import","artifact.export","environment.info"
+                            ) else "unknown",status if type(status) is int and 100<=status<=599 else "unknown")
                 # Cancellation, network failures and unknown provider outcomes
                 # do not authorize another operation or a second allocation.
                 self._blocked = True

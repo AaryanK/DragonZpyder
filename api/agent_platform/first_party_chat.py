@@ -524,7 +524,7 @@ async def write_conversation_layout(conversation_id:UUID,payload:ConversationLay
 class WorkspaceValuesPatch(BaseModel):
     model_config=ConfigDict(extra="forbid")
     expected_revision:int=Field(ge=0,le=9007199254740990,strict=True)
-    values:list[str]=Field(min_length=2,max_length=24)
+    values:list[str]=Field(min_length=1,max_length=24)
     value_kind:Literal["numeric","text","toggle","tasks"]="numeric"
     schema_json:str|None=Field(default=None,max_length=8192)
 
@@ -718,7 +718,7 @@ def workspace_layout_tools(*,owner,conversation_id,db_factory,authorize,durable=
 
 def _workspace_scalar_values(values,kind):
     """Convert JSON scalars only, preserving the declared dataset type."""
-    if not isinstance(values,list) or not 2<=len(values)<=24:
+    if not isinstance(values,list) or not 1<=len(values)<=24:
         raise ValueError("Invalid dataset values")
     result=[]
     for value in values:
@@ -1558,8 +1558,9 @@ def _attach_history_source_evidence(rows, evidence_rows):
                 items = execution.get(key)
                 return [n for n in items[:40] if isinstance(n, str)
                         and re.fullmatch(r"[A-Za-z0-9_-]{1,80}", n)] if isinstance(items, list) else []
-            from .execution_contract import validated_objective_checks
+            from .execution_contract import validated_objective_checks, validated_reconciliation_fields
             execution_by_message[message] = {
+                **validated_reconciliation_fields(execution),
                 "tool_names": names("tool_names"),
                 "failed_tool_names": names("failed_tool_names"),
                 "failed_tool_count": execution["failed_tool_count"],
@@ -3328,9 +3329,9 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 if emit is not None:
                     emit({"type":"reset"})
     if computer_run is not None and computer_run.failure_code and workflow_draft is None and not (workflow or cron or event_subscription):
-        report["status"]="incomplete"
-        report["termination_reason"]="computer_execution_unconfirmed"
-        report["answer"]="Native computer execution was blocked or could not be confirmed ("+computer_run.failure_code+"). Any completed output is listed separately; do not treat this as successful execution."
+        from .runtime import reconcile_failure_response
+        notice="Native computer execution was blocked or could not be confirmed ("+computer_run.failure_code+"). Any completed output is listed separately; do not treat this as successful execution."
+        reconcile_failure_response(report, "computer_execution_unconfirmed", notice)
         if emit is not None:
             emit({"type":"reset"})
     from .execution_contract import (
@@ -3379,16 +3380,15 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     pass
     delivery = artifact_delivery_evidence(requirements, verified_outputs)
     delivery["structure"] = native_structure_evidence(payload.message, requirements, verified_outputs, quality_receipts)
-    if (delivery["missing"] or delivery["structure"]["missing"]) and report["status"] == "completed":
-        report["status"] = "incomplete"
-        report["termination_reason"] = "artifact_requirements_unmet"
+    if delivery["missing"] or delivery["structure"]["missing"]:
+        from .runtime import reconcile_failure_response
         missing = ", ".join(req.get("filename", req.get("format", "file"))
                             for req in delivery["missing"])
         structure = ", ".join(f"{item['output']}: {item['metric']} >= {item['minimum']}" for item in delivery["structure"]["missing"])
         missing = "; ".join(part for part in (missing, structure) if part)
-        report["answer"] = ("Requested downloadable output was not fully verified. "
-                            "Missing or unconfirmed: " + missing +
-                            ". Any published files are listed separately.")
+        reconcile_failure_response(report, report.get("termination_reason") or "artifact_requirements_unmet",
+                                   "Requested downloadable output was not fully verified. Missing or unconfirmed: " + missing +
+                                   ". Any published files are listed separately.")
         if emit is not None:
             emit({"type":"reset"})
     research = run_telemetry.research_evidence()
@@ -3397,9 +3397,9 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     if (not deferred_request and "web_retrieval" in methods.get("expected",[]) and research["unique_sources"]==0
             and not any(report.get("research_evidence",{}).get(k,0) for k in ("snippet_sources","direct_sources"))
             and report["status"]=="completed"):
-        report["status"]="incomplete"
-        report["termination_reason"]="research_evidence_missing"
-        report["answer"]="No usable source evidence was observed for the requested web retrieval. The requested research is not verified."
+        from .runtime import reconcile_failure_response
+        reconcile_failure_response(report, "research_evidence_missing",
+                                   "No usable source evidence was observed for the requested web retrieval. The requested research is not verified.")
         if emit is not None:
             emit({"type":"reset"})
     report["objective_checks"]=objective_checks(delivery,methods)

@@ -1,5 +1,11 @@
 # Codebase change records
 
+## 2026-12-13 — Integrate scientific GenUI into the adaptive runtime
+
+- Reconcile PR #402 with #398 through a two-parent merge candidate. Preserve both prior histories and concurrently merged develop changes; add both modern chart and scientific renderer contracts on the client and server.
+- Share chart filter/inspection state, scientific parameter values and single-owner local playback across eligible inline/workspace mounts. Use existing revisioned worksheet infrastructure, validate scientific receipts and controls; simulation parameter records remain response-bound rather than exposed as generic worksheet aliases.
+- Keep all existing renderer types, native state transactions, authorization, LaTeX sanitization, failure recovery and chart functionality. Add cross-view science and chart browser regression. Exact integrated CI and live acceptance required.
+
 ## 2026-12-13 — Adaptive specification correspondence and legacy view synchronization
 
 - `web/frontend/src/GenerativeUI.jsx`: Share transient grid sort/filter and tab selection through the existing exact-response mounted widget state. No automatic persistence, execution, or provider access.
@@ -146,6 +152,85 @@
 - `web/frontend/src/GenerativeUI.jsx`: Format financial margin results to at most two decimal places.
 - `web/frontend/scripts/test-workspace-runtime.mjs`: Verify focus projection and restoration without persisted layout mutation.
 - `web/frontend/tests/native-routing.spec.js`: Exercise application focus and restoration with an edited shared dataset and verify no layout write.
+
+## 2026-12-13 — General charts and mathematical expression composition
+
+- `web/frontend/src/GenerativeUI.jsx`: Add a common labeled chart schema for numeric, categorical and distribution data; include signed/grouped bars, stacked bars, area, scatter, line, histogram and donut, data inspection, series toggles and bounded mathematical composition with piecewise functions and numerical calculus.
+- `api/agent_platform/surfaces/web.py`: Expose focused chart and expanded mathematical schemas, standard LaTeX and explicit simulation persistence; route unsupported symbolic and numerical computation through authorized tools.
+- `api/agent_platform/runtime.py`: Retain the modern chart component as independent presentation during failure recovery.
+
+## 2026-12-13 — Persistent scientific parameters
+
+- `api/agent_platform/first_party_chat.py`: Support single-value workspace records for one-parameter scientific widgets with the existing owner and revision checks.
+- `api/tests/test_product_appearance.py`: Cover the single-parameter persistence contract alongside bounded numeric validation.
+- `web/frontend/src/workspace-state.js`: Permit model-specific receipt validation for parameter ranges without relaxing the numeric storage contract.
+- `web/frontend/src/GenerativeUI.jsx`: Reuse explicit, conversation-scoped revisioned persistence for simulation parameters and restore their shared state across refresh.
+
+## 2026-12-13 — Markdown mathematical typesetting
+
+- `web/frontend/package.json`: Pin KaTeX for locally bundled mathematical typesetting rather than fetching executable code from a CDN.
+- `web/frontend/package-lock.json`: Record pinned renderer and CLI dependency package metadata for reproducible installs.
+- `web/frontend/src/markdown.js`: Tokenize display and inline TeX before Markdown consumes delimiters; render sanitized MathML with trust disabled and bounded macro expansion.
+- `web/frontend/scripts/test-markdown.mjs`: Cover equations, code spans, currency text and untrusted TeX links or external images.
+
+## 2026-12-13 — Scientific browser acceptance and chart inspection
+
+- `web/frontend/tests/native-routing.spec.js`: Exercise scientific scene arrows, reactive plot paths, computed MathML, reset, invalid expression rejection, chart value inspection, responsive rendering and history restoration in the native chat fixture.
+- `web/frontend/src/GenerativeUI.jsx`: Improve categorical line chart labels, numeric ticks and accessible inspection; allow scene handles to bind to bounded local controls.
+- `api/agent_platform/surfaces/web.py`: Document optional line axes and scene handles in the scientific discovery contract.
+
+## 2026-12-13 — Composable scientific Web presentation
+
+- `api/agent_platform/surfaces/web.py`: Describe focused native scientific scenes, mathematical expression plots, animation controls and shared reactive values; route explicit diagram requests away from ASCII and unnecessary computer allocation.
+- `web/frontend/src/GenerativeUI.jsx`: Validate and render bounded expression trees, SVG drawing primitives, function plots, MathML values and local shared controls; account for scientific panels in the existing rendering budget.
+- `api/agent_platform/runtime.py`: Preserve independently useful scientific widgets during failed-operation reconciliation, with frontend validation and no external actions.
+- `api/tests/test_native_harness_extensions.py`: Verify focused scientific catalog guidance and independent scientific widget recovery.
+
+## 2026-12-13 — Google Workspace reconnect recovery
+
+- `web/frontend/src/NativeMcpCenter.jsx`: Expose reconnect on inactive Google accounts when no active connection exists for that service; focus its explicit scope chooser and reset the authorization selection to that service only. Do not start OAuth or grant scopes until the user confirms.
+- `web/frontend/tests/native-routing.spec.js`: Cover revoked Contacts recovery, focus, read-only defaults, preservation of Gmail, and no premature authorization.
+
+## 2026-12-13 — Google Workspace stateless routing repair
+
+- `api/agent_platform/mcp_host.py`: Use stateless transport for pinned Google endpoints and send Mcp-Method and applicable Mcp-Name routing headers; safely classify known HTTP 400 JSON-RPC failures; preserve signed grants, schema checks and explicit provider approval.
+- `api/agent_platform/mcp_network_boundary.py`: Preserve fixed protocol rejection categories and provider/stage diagnostics without raw provider text.
+- `apps/sandbox_runner/mcp_runner.mjs`: Accept fixed header mismatch and unsupported protocol-version receipts across the isolated execution boundary.
+- `api/tests/test_mcp_interactive.py`: Assert exact routing headers on six service fixtures and known HTTP 400 classifications.
+- `api/tests/mcp_egress_authenticated_ci.py`: Qualify six real public catalogs through isolated egress.
+- `api/tests/mcp_egress_ci_fixture.py`: Pin six Google hosts in the disposable CI relay.
+- `api/tests/mcp_egress_linux_canary.sh`: Run credential-free Workspace discovery alongside existing authenticated GitHub checks.
+
+Supersedes the Google transport portion of PR #395 on current develop. No Langfuse, OAuth scope, account, or production configuration changes. Live authenticated execution remains a separate qualification gate.
+
+## 2026-12-13 — Independent answer and effect reconciliation
+
+- `api/agent_platform/harness.py`: Request a bounded independent answer draft after a failed operation, without replay or unsupported success claims.
+- `api/agent_platform/runtime.py`: Retain structured independent prose and inert native presentation across multiple authoritative blockers, without exposing raw execution receipts.
+- `api/agent_platform/execution_contract.py`: Separate presentation availability, observed tool execution and machine-checkable objective obligations in the receipt contract; preserve semantic verification limits.
+- `api/agent_platform/first_party_chat.py`: Use the shared recovery path for computer, artifact and research failures; retain validated reconciliation enums on history restore.
+- `web/frontend/src/GenerativeUI.jsx`: Permit additional validated inert explanation, comparison and progress widgets during failure recovery.
+- `web/frontend/src/PersonalTemplate.jsx`: Display retained independent answers separately from unresolved operation and objective status.
+- `api/tests/test_native_harness_extensions.py`: Verify repeatable prose recovery, separate execution and objective statuses, external approval precedence and closed receipt enums.
+
+## 2026-12-13 — Native recovery path-specific qualification
+
+- `api/agent_platform/first_party_chat.py`: Retain independent native response content when the computer execution outcome is unconfirmed.
+- `api/agent_platform/runtime.py`: Extract bounded independent presentation after unsuccessful artifact delivery, retaining explicit failure receipts.
+- `api/tests/test_native_harness_extensions.py`: Test native recovery and core schema availability without discovery.
+- `apps/sandbox_runner/namespace_backend.test.mjs`: Exercise artifact export during concurrent read-only reaper polling.
+- `web/frontend/src/GenerativeUI.jsx`: Admit inert recovery visuals and add interactive chart value inspection.
+- `web/frontend/src/PersonalTemplate.jsx`: Render validated read-only recovery content in incomplete assistant responses.
+- `web/frontend/tests/native-routing.spec.js`: Exercise chart recovery after a stream reset and restore it from conversation history.
+
+## 2026-12-13 — Conversational visualization and independent recovery
+
+- `api/agent_platform/surfaces/web.py`: Expose bounded core visual schemas directly; prefer native conversation visuals when adequate and discover advanced schemas on demand.
+- `api/agent_platform/runtime.py` and `api/agent_platform/first_party_chat.py`: Preserve independent inert charts and tables after unconfirmed file/computer operations without claiming execution or delivery; retain conservative incomplete receipts.
+- `web/frontend/src/GenerativeUI.jsx` and `web/frontend/src/PersonalTemplate.jsx`: Render validated read-only recovery visuals even after an execution blocker, with numeric scale, value inspection and accessible chart data.
+- `apps/sandbox_runner/namespace_backend.mjs`: Avoid exclusive session locks during routine reaper reads; retain local and database fencing when reclaiming expired sessions. Log bounded conflict stages without raw provider data.
+- `api/agent_platform/computer_run.py`: Log bounded operation and HTTP status for computer errors.
+- `api/tests/test_native_harness_extensions.py`, `web/frontend/tests/native-routing.spec.js` and `apps/sandbox_runner/namespace_backend.test.mjs`: Add recovery, refresh and runner contention regression coverage; CI and live qualification required. Historical HTTP 409 is observed, but its exact cause is unconfirmed.
 
 ## 2026-12-13 — Slide layout accessibility
 

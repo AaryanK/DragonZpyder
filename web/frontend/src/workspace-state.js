@@ -44,8 +44,8 @@ async function endpoint(data,origin,path){
  const hash=Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,"0")).join("");
  return "/dz/v2/personal/conversations/"+origin.conversationId+"/widgets/"+origin.requestId+"/"+path+"/"+hash;
 }
-function validReceipt(r,n,data){
- return r&&Number.isSafeInteger(r.revision)&&r.revision>=0&&(r.revision===0?r.values===null:Array.isArray(r.values)&&r.values.length===n&&r.values.every(v=>validValue(data,v)));
+function validReceipt(r,n,data,validateValues){
+ return r&&Number.isSafeInteger(r.revision)&&r.revision>=0&&(r.revision===0?r.values===null:Array.isArray(r.values)&&r.values.length===n&&r.values.every(v=>validValue(data,v))&&(!validateValues||validateValues(r.values)));
 }
 
 export async function saveWorkspaceBatch(states){
@@ -81,11 +81,19 @@ export async function saveWorkspaceBatch(states){
  }
 }
 
-export function useSharedWorksheet(data,origin,path){
+export function useSharedWorksheet(data,origin,path,{validateValues}={}){
  const entry=entryFor(data,origin,path);
  const [local,setLocal]=React.useState(()=>({values:data.items.map(i=>String(i.value)),revision:null,dirty:false,status:"Local preview"}));
  const localSnapshot=()=>local;
  const state=React.useSyncExternalStore(entry?.subscribe||idle,entry?.snapshot||localSnapshot,entry?.snapshot||localSnapshot);
+ // One transient animation clock per shared object, even with multiple mounted views.
+ // Clock ownership is never part of a persisted dataset or an external action.
+ const clockId=React.useId();
+ const setClock=next=>{if(entry){if(current(origin)&&entryFor(data,origin,path)===entry)entry.update({clockOwner:next(entry.state.clockOwner)});}else if(!origin)setLocal(old=>({...old,clockOwner:next(old.clockOwner)}));};
+ const toggleClock=()=>setClock(owner=>owner?null:clockId);
+ const stopClock=()=>setClock(()=>null);
+ React.useEffect(()=>()=>{if(entry?.state.clockOwner===clockId)entry.update({clockOwner:null});},[entry,clockId]);
+ const clockActive=Boolean(state.clockOwner),clockOwned=state.clockOwner===clockId;
  async function load(force=false,background=false){
   if(!entry||!current(origin)||entry.busy||entry.loaded&&!force||background&&(entry.state.dirty||Date.now()-(entry.lastRefresh||0)<10000))return;
   entry.busy=true;entry.background=background;entry.lastRefresh=Date.now();
@@ -95,7 +103,7 @@ export function useSharedWorksheet(data,origin,path){
    if(!current(origin))return;
    const r=await requestJson(url);
    if(!current(origin))return;
-   if(!validReceipt(r,data.items.length,data))throw Error("Invalid workspace receipt");
+   if(!validReceipt(r,data.items.length,data,validateValues))throw Error("Invalid workspace receipt");
    entry.loaded=true;
    if(background&&entry.state.dirty)return;
    if(background&&entry.state.revision!==null&&r.revision<entry.state.revision)return;
@@ -117,24 +125,24 @@ export function useSharedWorksheet(data,origin,path){
   return()=>{window.removeEventListener("focus",refresh);document.removeEventListener("visibilitychange",refresh);window.clearInterval(timer);};
  },[entry,origin?.selectionVersion]);
  const setValues=next=>{
-  if(!entry){if(!origin)setLocal(old=>({...old,values:typeof next==="function"?next(old.values):next}));return;}
+  if(!entry){if(!origin)setLocal(old=>{const values=typeof next==="function"?next(old.values):next;return !validateValues||validateValues(values)?{...old,values}:old;});return;}
   if(!current(origin)||entryFor(data,origin,path)!==entry||entry.busy&&!entry.background&&entry.state.revision!==null)return;
   const result=typeof next==="function"?next(entry.state.values):next;
-  if(!Array.isArray(result)||result.length!==data.items.length||result.some(v=>typeof v!=="string"||v.length>(kindOf(data)==="text"?500:32)))return;
+  if(!Array.isArray(result)||result.length!==data.items.length||result.some(v=>typeof v!=="string"||v.length>(kindOf(data)==="text"?500:32))||validateValues&&!validateValues(result))return;
   if(JSON.stringify(result)===JSON.stringify(entry.state.values))return;
   entry.history=datasetHistoryChange(entry.history,entry.state.values,result);
   const dirty=JSON.stringify(result)!==JSON.stringify(entry.baseline);
   entry.update({values:result.slice(),dirty,status:dirty?"Unsaved changes":entry.state.revision?"Saved values restored":"Not saved"});
  };
  async function save(){
-  if(!entry||!current(origin)||entry.busy||entry.state.revision===null||(!entry.state.dirty&&entry.state.revision!==0)||!entry.state.values.every(v=>validValue(data,v)))return;
+  if(!entry||!current(origin)||entry.busy||entry.state.revision===null||(!entry.state.dirty&&entry.state.revision!==0)||!entry.state.values.every(v=>validValue(data,v))||validateValues&&!validateValues(entry.state.values)||entry.state.clockOwner)return;
   entry.busy=true;entry.update({status:"Saving…"});
   try{
    const url=await endpoint(data,origin,path);
    if(!current(origin))return;
-   const r=await requestJson(url,{method:"PATCH",body:{expected_revision:entry.state.revision,values:entry.state.values,schema_json:JSON.stringify(data),...(kindOf(data)!=="numeric"?{value_kind:kindOf(data)}:{})}});
+   const r=await requestJson(url,{method:"PATCH",body:{expected_revision:entry.state.revision,values:entry.state.values,...(data.type==="workspace_sheet"?{schema_json:JSON.stringify(data)}:{}),...(kindOf(data)!=="numeric"?{value_kind:kindOf(data)}:{})}});
    if(!current(origin))return;
-   if(!validReceipt(r,data.items.length,data)||JSON.stringify(r.values)!==JSON.stringify(entry.state.values))throw Error("Save not confirmed");
+   if(!validReceipt(r,data.items.length,data,validateValues)||JSON.stringify(r.values)!==JSON.stringify(entry.state.values))throw Error("Save not confirmed");
    entry.baseline=r.values.slice();
    entry.update({revision:r.revision,dirty:false,status:"Saved to this conversation"});
   }catch(e){if(current(origin))entry.update({status:e.status===409?"Conflict: saved values changed on another device. Reload saved values or keep your unsaved draft.":"Save not confirmed; draft retained",revision:e.status===409?null:entry.state.revision});}
@@ -147,5 +155,5 @@ export function useSharedWorksheet(data,origin,path){
   const dirty=JSON.stringify(next.values)!==JSON.stringify(entry.baseline);
   entry.update({values:next.values,dirty,status:dirty?"Unsaved changes":entry.state.revision?"Saved values restored":"Not saved"});
  }
- return {values:state.values,setValues,status:state.status,needsSave:!!entry&&(state.dirty||state.revision===0),batchTarget:()=>entry&&current(origin)&&!entry.busy&&entry.state.revision!==null&&(entry.state.dirty||entry.state.revision===0)&&entry.state.values.every(v=>validValue(data,v))?{entry,data,origin,path}:null,canUndo:!!entry&&!entry.busy&&state.revision!==null&&entry.history.past.length>0,canRedo:!!entry&&!entry.busy&&state.revision!==null&&entry.history.future.length>0,undo:()=>historyMove("undo"),redo:()=>historyMove("redo"),canSave:!!entry&&state.revision!==null&&(state.dirty||state.revision===0)&&state.values.every(v=>validValue(data,v))&&!entry.busy,save,canReload:!!entry&&!entry.busy,reload:()=>{if(!entry?.state.dirty||window.confirm("Discard unsaved values and reload the saved worksheet?"))void load(true);}};
+ return {values:state.values,setValues,status:state.status,clockActive,clockOwned,toggleClock,stopClock,needsSave:!!entry&&(state.dirty||state.revision===0),batchTarget:()=>entry&&current(origin)&&!entry.busy&&entry.state.revision!==null&&(entry.state.dirty||entry.state.revision===0)&&entry.state.values.every(v=>validValue(data,v))&&(!validateValues||validateValues(entry.state.values))&&!entry.state.clockOwner&&data.type==="workspace_sheet"?{entry,data,origin,path}:null,canUndo:!!entry&&!entry.busy&&state.revision!==null&&entry.history.past.length>0,canRedo:!!entry&&!entry.busy&&state.revision!==null&&entry.history.future.length>0,undo:()=>historyMove("undo"),redo:()=>historyMove("redo"),canSave:!!entry&&state.revision!==null&&(state.dirty||state.revision===0)&&state.values.every(v=>validValue(data,v))&&(!validateValues||validateValues(state.values))&&!entry.busy&&!clockActive,save,canReload:!!entry&&!entry.busy,reload:()=>{if(!entry?.state.dirty||window.confirm("Discard unsaved values and reload the saved worksheet?"))void load(true);}};
 }

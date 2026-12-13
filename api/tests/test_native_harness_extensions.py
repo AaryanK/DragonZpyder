@@ -1047,3 +1047,86 @@ def test_persistent_computer_releases_physical_lease_between_calls():
         assert events[1][1]!=events[4][1]
         assert await run.close()
     asyncio.run(scenario())
+
+
+def test_failed_optional_publication_preserves_independent_native_chart():
+    from agent_platform.runtime import summarize_agent_result, preserve_independent_presentation
+    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+    import json
+    chart={"version":2,"type":"bar","title":"Investment (NPR billion)",
+           "items":[{"label":"2023/24","value":8.5},{"label":"2024/25","value":12}]}
+    active={"version":5,"type":"action_review","title":"Approve action"}
+    def fence(data):
+        return "```dz-ui\n"+json.dumps(data)+"\n```"
+    model_output="Successfully published!\n\n"+fence(chart)+"\n\n"+fence(active)
+    report=summarize_agent_result({"messages":[HumanMessage(content="Make a chart"),
+        ToolMessage(content="Unconfirmed",tool_call_id="test",name="computer_publish_file",status="error"),
+        AIMessage(content=model_output)]})
+    assert report["status"]=="incomplete"
+    assert report["termination_reason"]=="artifact_not_delivered"
+    assert "Investment (NPR billion)" in report["answer"]
+    assert "Successfully published!" not in report["answer"]
+    assert "action_review" not in report["answer"]
+    final=preserve_independent_presentation(report["answer"],"Computer execution unconfirmed")
+    assert "Investment (NPR billion)" in final
+    assert final.count("```dz-ui")==1
+    assert "not evidence of successful execution" in final
+    assert preserve_independent_presentation(fence(active),"Failed")=="Failed"
+    assert preserve_independent_presentation("```dz-ui\n{bad json}\n```","Failed")=="Failed"
+
+def test_web_core_presentation_available_without_discovery():
+    from agent_platform.surfaces.web import WEB_SURFACE
+    prompt=WEB_SURFACE.guidance
+    assert "use supported native UI first" in prompt
+    assert "core schemas need no discovery call" in prompt
+    assert "Do not allocate a computer" in prompt
+    assert "surface_web_describe" in prompt
+
+
+def test_independent_prose_survives_multiple_blockers_without_effect_success():
+    import json
+    from agent_platform.runtime import summarize_agent_result, reconcile_failure_response
+    from agent_platform.execution_contract import execution_receipt_report
+    from langchain_core.messages import HumanMessage, AIMessage, ToolMessage
+    draft="The two values differ by 3.5 billion. The increase is 41.2%."
+    result=summarize_agent_result({"messages":[HumanMessage(content="Explain the change and create a chart"),
+        ToolMessage(content="Unconfirmed",tool_call_id="test",name="computer_publish_file",status="error"),
+        AIMessage(content="Successfully published!\n\n```dz-recovery\n"+json.dumps({"answer":draft})+"\n```")]})
+    assert result["status"]=="incomplete"
+    assert draft in result["answer"]
+    assert "Successfully published!" not in result["answer"]
+    reconcile_failure_response(result,"computer_execution_unconfirmed","Computer operation unconfirmed.")
+    assert result["answer"].count(draft)==1
+    assert "No downloadable artifact" in result["answer"]
+    receipt=execution_receipt_report(result)
+    assert receipt["presentation_status"]=="independent_content_retained"
+    assert receipt["tool_execution_status"]=="unconfirmed"
+    assert receipt["objective_status"]=="independent_answer_available"
+    assert receipt["objective_verified"] is False
+    result["objective_checks"]=[{"kind":"artifact","label":"pdf","status":"unconfirmed"}]
+    assert execution_receipt_report(result)["objective_status"]=="requirements_unconfirmed"
+
+def test_recovery_cannot_override_external_blocker_or_add_active_widget():
+    from agent_platform.runtime import reconcile_failure_response
+    from agent_platform.execution_contract import validated_reconciliation_fields
+    report={"answer":"An external action requires approval; review the pending action.",
+            "status":"incomplete","termination_reason":"external_approval_required"}
+    reconcile_failure_response(report,"computer_execution_unconfirmed","Computer operation unconfirmed.")
+    assert report["termination_reason"]=="external_approval_required"
+    assert "requires approval" in report["answer"]
+    assert "Computer operation unconfirmed" in report["answer"]
+    assert validated_reconciliation_fields({"objective_status":"verified","tool_execution_status":"unconfirmed"})=={"tool_execution_status":"unconfirmed"}
+
+
+def test_scientific_surface_schema_and_recovery():
+    import json
+    from agent_platform.surfaces.web import WEB_SURFACE, SCIENTIFIC_UI_GUIDE, WEB_UI_GUIDE
+    from agent_platform.runtime import preserve_independent_presentation
+    assert "scientific_view" in WEB_SURFACE.guidance
+    assert "scientific_view" in WEB_UI_GUIDE
+    assert "scene" in SCIENTIFIC_UI_GUIDE and "plot" in SCIENTIFIC_UI_GUIDE
+    assert "No executable code" in SCIENTIFIC_UI_GUIDE
+    panel={"version":7,"type":"scientific_view","title":"Force","columns":1,"controls":[],
+           "panels":[{"kind":"value","title":"Acceleration","expr":["div",20,5],"unit":"m/s²"}]}
+    content="\n".join(["```dz-ui",json.dumps(panel),"```"])
+    assert "scientific_view" in preserve_independent_presentation(content,"Optional operation failed.")
