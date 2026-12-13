@@ -187,3 +187,32 @@ export function deriveNumericDataset(left,right,leftValues,rightValues,operation
  return result;
 }
 
+
+
+// An outbound MCP read can replace only an existing scalar-array argument.
+// Preserve the actual recorded argument shape and never invent provider inputs.
+export function buildDatasetArguments(record,argument,dataset,values){
+ if(!record||!bindingKey(argument)||!record.arguments||typeof record.arguments!=="object"||Array.isArray(record.arguments)||!Object.hasOwn(record.arguments,argument)||!Array.isArray(values)||values.length!==dataset.items.length)return null;
+ const original=record.arguments[argument];
+ if(!Array.isArray(original)||original.length!==values.length)return null;
+ const result=[];
+ for(let i=0;i<values.length;i++){
+  const value=values[i],prior=original[i];
+  if(typeof value!=="string")return null;
+  if(dataset.kind==="text"){
+   if(typeof prior!=="string"||value.length>500||/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(value))return null;
+   result.push(value);
+  }else{
+   if(value.trim()===""||!Number.isFinite(Number(value))||Math.abs(Number(value))>1e12)return null;
+   const n=Number(value);
+   if(dataset.kind==="toggle"&&![0,1].includes(n)||dataset.kind==="tasks"&&![0,1,2].includes(n))return null;
+   if(typeof prior==="number")result.push(n);
+   else if(typeof prior==="boolean"&&dataset.kind==="toggle")result.push(n===1);
+   else if(typeof prior==="string")result.push(value);
+   else return null;
+  }
+ }
+ const args={...record.arguments,[argument]:result};
+ try{if(new TextEncoder().encode(JSON.stringify(args)).length>16000)return null;}catch{return null;}
+ return args;
+}

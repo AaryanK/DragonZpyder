@@ -1,7 +1,7 @@
 import {evaluateWorkbook} from "../src/workbook-calc.js";
 import test from "node:test";
 import assert from "node:assert/strict";
-import {deriveNumericDataset,projectRecordedDataset,validDeskLayout,deskGrid,dockDesk,editDesk,DEFAULT_DESK} from "../src/workspace-layout.js";
+import {buildDatasetArguments,deriveNumericDataset,projectRecordedDataset,validDeskLayout,deskGrid,dockDesk,editDesk,DEFAULT_DESK} from "../src/workspace-layout.js";
 test("recursive layouts, tabs, docking and legacy compatibility",()=>{
  const tree={panels:DEFAULT_DESK.panels,tree:{type:"split",axis:"horizontal",children:[{type:"split",axis:"vertical",children:[{type:"panel",id:"work"},{type:"panel",id:"sources"}]},{type:"panel",id:"chat"}]}};
  assert.ok(validDeskLayout(DEFAULT_DESK));assert.ok(validDeskLayout(tree));
@@ -60,4 +60,15 @@ test("nested tab groups expose only active descendants and preserve independent 
  assert.deepEqual([...grid.visible],["files"]);
  assert.equal(grid.tabGroups.length,2);
  assert.ok(validDeskLayout(dockDesk(layout,"work","files","above")));
+});
+
+
+test("outbound MCP exchange preserves recorded scalar argument shape and denies invented keys",()=>{
+ const record={arguments:{items:[1,2],query:"original"}};
+ const data={kind:"numeric",items:[{label:"A"},{label:"B"}]};
+ assert.deepEqual(buildDatasetArguments(record,"items",data,["3","4"]),{items:[3,4],query:"original"});
+ assert.equal(buildDatasetArguments(record,"new",data,["3","4"]),null);
+ assert.equal(buildDatasetArguments(record,"items",data,["NaN","4"]),null);
+ assert.equal(buildDatasetArguments(record,"items",{...data,kind:"text"},["x","y"]),null);
+ assert.deepEqual(buildDatasetArguments({arguments:{items:[true,false]}},"items",{...data,kind:"toggle"},["0","1"]),{items:[false,true]});
 });
