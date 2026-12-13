@@ -68,3 +68,27 @@ def test_sdk_qualified_resolver_identifier_stays_private_and_exact():
         raw["inputRequests"]={bad:request}
         with pytest.raises(connections.ConnectionDenied):
             forms.parse_input_required(raw,1)
+
+
+def test_provider_approval_labels_are_display_only_and_answers_are_exact():
+    raw=response()
+    field=raw["inputRequests"]["region"]["params"]["requestedSchema"]["properties"]["region"]
+    field["enumNames"]=["United States","Europe"]
+    parsed=forms.parse_input_required(raw,1)
+    forms.validate_answers(parsed,{"region":"eu","replicas":2,"confirmed":True})
+    with pytest.raises(connections.ConnectionDenied):
+        forms.validate_answers(parsed,{"region":"Europe","replicas":2,"confirmed":True})
+    for labels in (["Only one"],["Good","Enter password"],"not a list"):
+        field["enumNames"]=labels
+        with pytest.raises(connections.ConnectionDenied):
+            forms.parse_input_required(raw,1)
+
+
+def test_httpx2_transport_error_categories_are_sanitized():
+    from agent_platform import mcp_network_boundary as boundary
+    status_error=type("HTTPStatusError",(Exception,),{"__module__":"httpx2"})
+    exc=status_error("private response")
+    exc.response=SimpleNamespace(status_code=429)
+    classified=host._sdk_transport_failure(ExceptionGroup("private wrapper",[exc]))
+    assert boundary.child_failure(classified)=="http_rate_limited"
+    assert "private" not in str(classified)
