@@ -104,7 +104,8 @@ const previewTypes=new Set(["metrics","bar","table","line","donut","timeline","c
 const renderCost=d=>1+(d.type==="appearance_editor"?8:0)+Math.ceil(Math.max(d.items?.length||0,d.rows?.length||0,d.fields?.length||0,d.points?.length||0,d.options?.length||0,d.inputs?.length||0,d.type==="multi_line"?d.labels.length*d.series.length:0)/8)+(applicationTypes.includes(d.type)?d.components.reduce((n,c)=>n+(c.widget?renderCost(c.widget):1),0)+d.datasets.reduce((n,x)=>n+Math.ceil(x.items.length/8),0):0)+(d.type==="layout"?d.children.reduce((n,c)=>n+renderCost(c),0):d.type==="tabs"?d.tabs.reduce((n,t)=>n+renderCost(t.child),0):0);
 const responseRenderBudget=64;
 const previewSafe=d=>previewTypes.has(d.type)||d.type==="layout"&&d.children.every(previewSafe);
-export function extractGenerativeUI(input,{preview=false}={}){
+const recoveryTypes=new Set(["bar","line","donut","scatter","multi_line","table","data_grid","metrics","text","timeline","cards","accordion","progress"]);
+export function extractGenerativeUI(input,{preview=false,recovery=false}={}){
   // Preserve the top-level token order; use only reviewed, bounded JSON.
   const original=String(input||"");
   const fallback=source=>({markdown:source,widgets:[],parts:[{kind:"markdown",text:source}]});
@@ -137,6 +138,7 @@ export function extractGenerativeUI(input,{preview=false}={}){
       data={...data,layout:normalizeProposalLayout(data.layout,ids)};
     }
     if(!validGenerativeUI(data)||usedBudget+renderCost(data)>responseRenderBudget){pendingMarkdown+=t.raw;continue;}
+    if(recovery&&!recoveryTypes.has(data.type)){continue;}
     usedBudget+=renderCost(data);
     const index=accepted++;
     flush();
@@ -170,7 +172,11 @@ function Metrics({items}){
 }
 function Bars({items}){
   const max=Math.max(...items.map(i=>i.value))||1;
-  return <div className="v4-generated-bars">{items.map((item,i)=><div key={i} className="v4-generated-bar"><div><span>{item.label}</span><strong>{format(item.value)}</strong></div><meter min={0} max={max} value={item.value} aria-label={item.label}/></div>)}</div>;
+  const [selected,setSelected]=React.useState(null);
+  return <><div className="v4-generated-chart-axis" aria-hidden="true"><span>0</span><span>{format(max/2)}</span><span>{format(max)}</span></div>
+    <div className="v4-generated-bars">{items.map((item,i)=><div key={i} className="v4-generated-bar"><div><span>{item.label}</span><strong>{format(item.value)}</strong></div><meter min={0} max={max} value={item.value} aria-label={item.label}/><button type="button" className="dz-chart-value-button" aria-pressed={selected===i} onClick={()=>setSelected(old=>old===i?null:i)}>{selected===i?"Hide details":"Inspect value"}</button></div>)}</div>
+    {selected!==null&&items[selected]&&<p role="status" className="v4-generated-caption">{items[selected].label}: {format(items[selected].value)} · {format(items[selected].value/max*100)}% of displayed maximum</p>}
+    <Values items={items}/></>;
 }
 function DataTable({columns,rows}){
   return <div className="v4-generated-table-scroll" tabIndex={0} role="region" aria-label="Scrollable data table"><table><thead><tr>{columns.map((c,i)=><th scope="col" key={i}>{c}</th>)}</tr></thead><tbody>{rows.map((row,i)=><tr key={i}>{row.map((cell,j)=><td key={j}>{typeof cell==="number"?String(cell):cell}</td>)}</tr>)}</tbody></table></div>;

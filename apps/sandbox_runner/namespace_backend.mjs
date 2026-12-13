@@ -286,10 +286,12 @@ export class NamespaceComputerBackend{
   async execute(id,scope,tool,rawArgs){
     const hash=this.identity(id,scope),session=this.sessions.get(id);
     const args=parseToolArguments(tool,rawArgs,session?.longCommands===true&&this.longCommandsEnabled?480:this.maxDeadline);
-    if(this.busy.has(id)||!session||session.hash!==hash)throw fail("Namespace operation unavailable",409);
+    if(this.busy.has(id)){console.warn("DZ_NAMESPACE_CONFLICT stage=local_busy");throw fail("Namespace operation unavailable",409);}
+    if(!session||session.hash!==hash){console.warn("DZ_NAMESPACE_CONFLICT stage=local_session_unavailable");throw fail("Namespace operation unavailable",409);}
     this.busy.add(id);let token=null,exited=false;
     try{
-      token=await this.db.beginNamespaceTool(id,hash,this.boot);
+      try{token=await this.db.beginNamespaceTool(id,hash,this.boot);}
+      catch(error){if(error?.statusCode===409)console.warn("DZ_NAMESPACE_CONFLICT stage=coordination_begin");throw error;}
       const started=performance.now();
       let result;
       const timeoutSeconds=Math.max(90,(args.timeout_seconds??30)+30);
@@ -323,11 +325,17 @@ export class NamespaceComputerBackend{
   async reap(){
     for(const [id,session] of this.sessions){
       if(this.busy.has(id))continue;
+      // A read-only liveness check must not reject an otherwise valid tool
+      // request. Only take the exclusive lock when reclamation is necessary.
+      const row=await this.db.namespaceStatus(id,session.hash);
+      const gone=!row||row.state==="destroyed";
+      if(!gone&&new Date(row.expires_at).getTime()>Date.now())continue;
+      if(this.busy.has(id)||this.sessions.get(id)!==session)continue;
       this.busy.add(id);
       try{
-        const row=await this.db.namespaceStatus(id,session.hash);
-        if(!row||row.state==="destroyed"){this.sessions.delete(id);continue;}
-        if(new Date(row.expires_at).getTime()<=Date.now()&&await this.db.destroyNamespace(id,session.hash,this.boot))this.sessions.delete(id);
+        if(gone){this.sessions.delete(id);continue;}
+        // DB transition still atomically fences running work and checks scope.
+        if(await this.db.destroyNamespace(id,session.hash,this.boot))this.sessions.delete(id);
       }finally{this.busy.delete(id);}
     }
   }
