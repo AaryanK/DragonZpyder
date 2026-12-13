@@ -267,12 +267,15 @@ def specialist_specs(models: dict | None = None, search_tools=None) -> list[dict
     return specs
 
 
-def reuse_pure_discovery():
+def reuse_pure_discovery(telemetry=None):
     """Memoize only graph-local, non-authorizing documentation reads."""
+    import asyncio
     import json
+    from time import monotonic
     from langchain.agents.middleware import wrap_tool_call
     from langchain_core.messages import ToolMessage
     cache = {}
+    locks = {}
 
     @wrap_tool_call
     async def reuse(request, handler):
