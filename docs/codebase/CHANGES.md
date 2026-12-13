@@ -1,5 +1,10 @@
 # Codebase change records
 
+## 2026-12-13 — Cross-turn MCP action resolution
+
+- `api/agent_platform/mcp_managed_catalog.py`: Rebuild missing run-local dynamic action membership for a currently selected or automatic account via authorized provider metadata, before describe or prepare. Preserve live schema checks, account ownership, write consent and receipt handling; distinguish unadvertised capabilities from account-policy rejection. No recipient allowlist or provider permission changes.
+- `api/tests/test_dynamic_mcp_onboarding.py`: Regress follow-up action reuse with a different recipient, current grant checks on cached metadata, unadvertised tools, unselected accounts and revoked automatic access. Provider dispatch is mocked; live external delivery and previous-turn artifact attachment remain production acceptance checks.
+
 ## 2026-12-13 — FE15 release reconciliation and strict visual gate
 
 - `api/agent_platform/first_party_chat.py`: Include dispatched namespace operation records with no persisted runtime ID in bounded owner-scoped signed status checks. Derive the exact namespace ID from recorded trusted scope; missing or mismatched runner evidence remains unknown.
