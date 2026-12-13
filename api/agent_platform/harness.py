@@ -127,8 +127,8 @@ from .capability_hub import model_capability_selector, collect_authorized_tools
 
 def current_research_context() -> str:
     today = datetime.now(timezone.utc).date().isoformat()
-    return (f"\nAuthoritative current UTC date: {today}. Interpret latest/recent/today "
-            "relative to this date, not your training cutoff. Never invent a date. "
+    return (f"\nAuthoritative current UTC date: {today}. For current facts use the current clock, "
+            "not your training cutoff. Use the supplied local clock for relative calendar dates. Never invent a date. "
             "For current facts, require relevant dated source evidence; a generic "
             "homepage, completed todo, or successful tool call is not evidence. "
             "If retrieval is inadequate, reformulate around named entities and "
@@ -188,7 +188,7 @@ Return actionable corrections and a clear pass/fail/unknown.
 """
 
 
-def specialist_specs(models: dict | None = None, search_tools=None) -> list[dict]:
+def specialist_specs(models: dict | None = None, search_tools=None, client_timezone=None) -> list[dict]:
     """Delegation profiles. Optional operator-approved model specialization."""
     models = models or {}
     # Extended reasoning budgets require explicit metered-operator opt-in.
@@ -262,7 +262,9 @@ def specialist_specs(models: dict | None = None, search_tools=None) -> list[dict
                 ),
             ],
         })
+    from .client_clock import clock_guidance
     for spec in specs:
+        spec["system_prompt"] += clock_guidance(client_timezone)
         if spec["name"] in models:
             spec["model"] = models[spec["name"]]
     return specs
@@ -935,6 +937,6 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
                 )
             ] if allow_search else []),
         ],
-        subagents=[] if product_surface=="admin" else specialist_specs(specialist_models, search_tools=search_tools),
+        subagents=[] if product_surface=="admin" else specialist_specs(specialist_models, search_tools=search_tools, client_timezone=client_timezone),
         system_prompt=prompt,
     )
