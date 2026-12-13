@@ -366,6 +366,10 @@ def reviewed_providers() -> dict[str, ReviewedProvider]:
             "routine_action_tools": ["create_or_update_file","push_files","create_branch","create_pull_request","issue_write"] if modern else [],
             "description": "Use authorized GitHub repositories and issues; routine requested changes can execute; other modifications require approval",
         })
+    from .google_workspace_mcp import provider_rows
+    rows.extend(provider_rows())
+    if len(rows) > 100:
+        raise ConnectionDenied("Invalid operator registry")
     providers = [ReviewedProvider.parse(row) for row in rows]
     if len({p.provider_id for p in providers}) != len(providers):
         raise ConnectionDenied("Duplicate reviewed provider")
@@ -464,6 +468,9 @@ def _issuer_metadata_urls(issuer: str) -> tuple[str, str, str]:
 
 async def discover_oauth(provider: ReviewedProvider, client: httpx.AsyncClient) -> dict:
     """RFC 9728 + RFC 8414/OIDC discovery; exact issuer pinned by operator."""
+    from .google_workspace_mcp import provider_is_google, authorization_metadata
+    if provider_is_google(provider):
+        return authorization_metadata()
     resource = None
     for url in _resource_metadata_urls(provider.mcp_url):
         try:
@@ -589,9 +596,10 @@ class OAuthConnectionManager:
                 timeout=10,
                 **_oauth_transport_kwargs(provider, AsyncOAuth2Client),
             ) as oauth:
+                from .google_workspace_mcp import authorization_parameters
                 url, _ = oauth.create_authorization_url(
                     meta["authorization_endpoint"], state=state, code_verifier=verifier,
-                    resource=provider.mcp_url,
+                    **authorization_parameters(provider),
                 )
             details = {"verifier": verifier, "issuer": provider.issuer,
                        "token_url": meta["token_endpoint"], "client": info,
@@ -698,7 +706,12 @@ class OAuthConnectionManager:
         details = self.cipher.open(owner, state_hash, row["encrypted_flow"])
         if details["issuer"] != provider.issuer or (issuer_response and issuer_response != provider.issuer):
             raise ConnectionDenied("OAuth issuer mix-up rejected")
-        _same_origin(details["token_url"], provider.issuer)
+        from .google_workspace_mcp import provider_is_google, TOKEN, token_parameters
+        if provider_is_google(provider):
+            if details["token_url"] != TOKEN:
+                raise ConnectionDenied("Google OAuth token endpoint is not pinned")
+        else:
+            _same_origin(details["token_url"], provider.issuer)
         from authlib.integrations.httpx_client import AsyncOAuth2Client
         info = details["client"]
         async with AsyncOAuth2Client(
@@ -710,7 +723,7 @@ class OAuthConnectionManager:
         ) as oauth:
             result = await oauth.fetch_token(
                 details["token_url"], code=code, code_verifier=details["verifier"],
-                resource=provider.mcp_url,
+                **token_parameters(provider),
             )
         return await self._persist_token(owner, provider, details["label"], result,
                                          automatic_chat=details.get("automatic_chat") is True,
@@ -888,9 +901,10 @@ class OAuthConnectionManager:
                 follow_redirects=False, trust_env=False, timeout=10,
                 **_oauth_transport_kwargs(provider, AsyncOAuth2Client),
             ) as oauth:
+                from .google_workspace_mcp import token_parameters
                 updated = await oauth.refresh_token(
                     meta["token_endpoint"], refresh_token=refresh,
-                    resource=provider.mcp_url,
+                    **token_parameters(provider),
                 )
         except Exception as error:
             # Fail closed, leave encrypted old credentials for a later transient

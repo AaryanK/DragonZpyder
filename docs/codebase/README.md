@@ -17,3 +17,5 @@ None.
 | [`IMPLEMENTATION.md`](IMPLEMENTATION.md) | New documentation or navigation infrastructure; inspect its own contents. | Indexed |
 
 Reviewed entries are source-inspected summaries; indexed entries are navigation only. Neither proves deployment.
+
+- [GOOGLE_WORKSPACE_MCP_ROLLOUT.md](GOOGLE_WORKSPACE_MCP_ROLLOUT.md): Google agent OAuth setup, deployment flags and outstanding qualification.

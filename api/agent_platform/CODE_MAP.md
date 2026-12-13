@@ -218,3 +218,6 @@ Web Surface schema discovery uses the existing harness and capability hub; `surf
 First-party chat accepts explicit Web or Android presentation context on ordinary authenticated chat, without changing authority. Public tool lifecycle projects conservative outcomes and bounded operation names from trusted MCP wrappers; transport status is retained for older consumers.
 
 Surface declarations live in `surfaces/`: the immutable registry binds only explicit product/client/modality combinations; `web.py` owns the Web schema guide and tool. The harness only consumes the selected binding, and the personal ingress recognizes registered client identifiers. Surface tools remain subject to the existing capability hub; no client marker grants permissions. New transport adapters must explicitly forward their supported markers.
+
+### Google Workspace provider profiles
+- [google_workspace_mcp.py](google_workspace_mcp.py): Dedicated service profiles and fixed Google OAuth endpoints, integrated with the existing managed connection lifecycle and namespace transport. Opt-in; live qualification pending.
