@@ -13,7 +13,7 @@ DEFAULTS = {"theme": "light", "accent": None, "ambient": None, "glow": 100,
             "font": "system", "fontScale": 100, "density": "comfortable",
             "navPosition": "auto", "sidebarWidth": 265, "cornerRadius": 20,
             "glassBlur": 18, "messageWidth": 800, "navLabels": True,
-            "workspacePreset": "auto", "locale": "en", "adaptiveSuggestions": True}
+            "workspacePreset": "auto", "locale": "en", "adaptiveSuggestions": True, "adaptiveLearning": False}
 Color = Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
 Revision = Annotated[int, Field(strict=True, ge=0, le=2147483647)]
 SCHEMA = """
@@ -54,6 +54,7 @@ class AppearancePatch(BaseModel):
 
     locale: Literal["en", "es", "ar", "ne", "hi"] | None = None
     adaptiveSuggestions: bool | None = None
+    adaptiveLearning: bool | None = None
 
     @model_validator(mode="after")
     def check_patch(self):
@@ -93,7 +94,58 @@ def snapshot(row):
     value = row["preferences"]
     if isinstance(value, str):
         value = json.loads(value)
-    return {"revision": row["revision"], "preferences": {**DEFAULTS, **AppearancePatch.model_validate(value).changes()}}
+    values=dict(value)
+    feedback=values.pop("_adaptiveFeedback",{})
+    preferences={**DEFAULTS,**AppearancePatch.model_validate(values).changes()}
+    result={"revision":row["revision"],"preferences":preferences}
+    if preferences["adaptiveLearning"]:
+        result["adaptive_feedback"]=normalize_feedback(feedback)
+    return result
+
+PRESETS=("research","documents","development","apps")
+
+def normalize_feedback(value):
+    if not isinstance(value,dict):
+        return {}
+    out={}
+    for name in PRESETS:
+        row=value.get(name)
+        if isinstance(row,dict) and set(row)=={"accepted","dismissed"} and all(type(n) is int and 0<=n<=20 for n in row.values()):
+            out[name]=dict(row)
+    return out
+
+class LayoutFeedback(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True)
+    preset:Literal["research","documents","development","apps"]
+    choice:Literal["accepted","dismissed"]
+
+async def record_layout_feedback(db,*,owner,payload=None):
+    """Only explicit user feedback is learned; no prompt, activity history or identifiers."""
+    async with db.transaction():
+        await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1,0))","dz-personal-appearance:"+owner)
+        current=await get_appearance(db,owner=owner)
+        if not current["preferences"]["adaptiveLearning"]:
+            if payload is not None:
+                raise HTTPException(409,"Adaptive learning is disabled")
+            return current
+        history=normalize_feedback(current.get("adaptive_feedback"))
+        if payload is None:
+            history={}
+        else:
+            counts=history.get(payload.preset,{"accepted":0,"dismissed":0})
+            if sum(counts.values())>=20:
+                counts={k:v//2 for k,v in counts.items()}
+            counts[payload.choice]+=1
+            history[payload.preset]=counts
+        if history==current.get("adaptive_feedback",{}):
+            return current
+        row=await db.fetchrow("""INSERT INTO dz_personal_appearance(owner_id,revision,preferences)
+            VALUES($1,$2,$3::jsonb) ON CONFLICT(owner_id) DO UPDATE SET
+            revision=EXCLUDED.revision,preferences=EXCLUDED.preferences,updated_at=now()
+            RETURNING revision,preferences""",owner,current["revision"]+1,
+            json.dumps({**current["preferences"],"_adaptiveFeedback":history}))
+        # Feedback does not dispatch an appearance-change workflow.
+        return snapshot(row)
 
 async def get_appearance(db, *, owner):
     row = await db.fetchrow("SELECT revision,preferences FROM dz_personal_appearance WHERE owner_id=$1", owner)
@@ -111,7 +163,7 @@ async def update_appearance(db, *, owner, payload: AppearanceInput):
         row = await db.fetchrow("""INSERT INTO dz_personal_appearance(owner_id,revision,preferences)
             VALUES($1,$2,$3::jsonb) ON CONFLICT(owner_id) DO UPDATE SET
             revision=EXCLUDED.revision,preferences=EXCLUDED.preferences,updated_at=now()
-            RETURNING revision,preferences""", owner, current["revision"]+1, json.dumps(updated))
+            RETURNING revision,preferences""", owner, current["revision"]+1, json.dumps({**updated,**({"_adaptiveFeedback":current.get("adaptive_feedback",{})} if updated["adaptiveLearning"] else {})}))
         result=snapshot(row)
         # The event outbox is part of this same committed mutation. Disabled
         # event infrastructure leaves the existing appearance path unchanged.

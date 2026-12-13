@@ -4422,3 +4422,12 @@ Production acceptance after PR #387 showed repeated schema failures, including p
 - `api/agent_platform/workflow_chains.py`: validate literal app identity and same-target revision bindings, constrain dynamic data to earlier structured results.
 - `api/agent_platform/native_workflows.py`: check capability readiness, require current revision for recurring mutations, revalidate owner authority on scheduled execution.
 - `api/tests/test_workflow_capability_bindings.py`: exercise accepted shared application chains and reject cross-application revision references.
+
+- `api/agent_platform/product_appearance.py`: implement opt-in bounded layout feedback learning, reset, and erase on disable; preserve learned counts across normal revisions.
+- `api/agent_platform/first_party_chat.py`: owner-authenticated feedback and reset routes without message or task content.
+- `web/frontend/src/ProductAppearance.jsx`: reconcile feedback receipts and scope language to translated UI instead of untranslated document content.
+- `web/frontend/src/AppearanceSettings.jsx`: learning opt-in, inspect counts and reset.
+- `web/frontend/src/WorkspaceDesk.jsx`: learn from explicit accept/dismiss actions and reduce repeatedly dismissed built-in previews without mutating saved layouts.
+- `web/frontend/src/PersonalTemplate.jsx`: connect owner-specific adaptive feedback to existing desk.
+- `web/frontend/src/LuminousShell.jsx`: localized language/direction attributes, mark untranslated quick actions English.
+- `api/tests/test_product_appearance.py`: exercise consent, bounded feedback, owner isolation and erasure on opt-out.

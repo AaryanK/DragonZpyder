@@ -26,7 +26,7 @@ export function LuminousShell({enabled,surface,onNavigate,onSearch,approvalCount
         <a href="/" className="v4-brand"><img src="/brand-icon.png" alt=""/><strong>DragonZpyder</strong></a>
         <button type="button" className="v4-global-search" onClick={onSearch}><UiIcon name="search" size={17}/><span>{shellText(locale,"Search")}</span><kbd>Ctrl/⌘ K</kbd></button>
       </header>
-      <nav className="v4-rail" dir={locale==="ar"?"rtl":"ltr"} aria-label={shellText(locale,"Main navigation")}>
+      <nav className="v4-rail" lang={locale} dir={locale==="ar"?"rtl":"ltr"} aria-label={shellText(locale,"Main navigation")}>
         {primary.map(entry)}<div className="v4-spacer"/>{secondary.map(entry)}
         <a href="/account" aria-label={shellText(locale,"Settings")}><UiIcon name="settings"/><span>{shellText(locale,"Settings")}</span></a>
       </nav>
@@ -46,14 +46,14 @@ const quickActions=[
 export function LuminousWelcome({disabled,onPrompt,capabilities={},locale="en"}) {
   const actions=quickActions.filter(([icon])=>icon==="computer"?capabilities.computer_enabled===true:icon==="tasks"?capabilities.durable_workflows_enabled===true:icon==="file"?capabilities.artifacts_enabled===true:true);
   if(capabilities.agent_stream_enabled===true&&capabilities.request_ledger_enabled===true)actions.push(["idea","Compare information","Use an editable comparison and recorded sources.","Compare my options using a working table and sources."]);
-  return <div className="v4-welcome-content" dir={locale==="ar"?"rtl":"ltr"}>
+  return <div className="v4-welcome-content" lang={locale} dir={locale==="ar"?"rtl":"ltr"}>
     <div className="v4-welcome-eyebrow"><i aria-hidden="true"/> {shellText(locale,"Your AI assistant")}</div>
     <h1>{shellText(locale,"What can I help you with?")}</h1>
     <p>{shellText(locale,"Ask a question")}{capabilities.artifacts_enabled===true?shellText(locale,", create a file"):""}{capabilities.durable_workflows_enabled===true?shellText(locale,", or set a task to run later"):""}.</p>
     <div className="v4-quick-grid">
       {actions.map(([icon,title,description,prompt])=><button key={title} type="button" className="v4-quick-card" disabled={disabled} onClick={()=>onPrompt(prompt)}>
         <span className="v4-quick-icon"><UiIcon name={icon}/></span>
-        <span className="v4-quick-copy"><strong>{title}</strong><small>{description}</small></span><span aria-hidden="true" className="v4-quick-arrow">↗</span>
+        <span className="v4-quick-copy" lang="en" dir="ltr"><strong>{title}</strong><small>{description}</small></span><span aria-hidden="true" className="v4-quick-arrow">↗</span>
       </button>)}
     </div>
   </div>;

@@ -596,3 +596,25 @@ def test_locale_and_adaptive_preferences():
         AppearancePatch(locale="javascript:")
     with pytest.raises(ValidationError):
         AppearancePatch(adaptiveSuggestions="false")
+
+
+def test_opt_in_layout_learning_is_bounded_and_erased_on_disable():
+    from agent_platform.product_appearance import LayoutFeedback,record_layout_feedback
+    async def run():
+        db=DB()
+        event=LayoutFeedback(preset="research",choice="dismissed")
+        with pytest.raises(HTTPException):
+            await record_layout_feedback(db,owner="a",payload=event)
+        await update_appearance(db,owner="a",payload=AppearanceInput(expected_revision=0,patch=AppearancePatch(adaptiveLearning=True)))
+        for _ in range(32):
+            latest=await record_layout_feedback(db,owner="a",payload=event)
+        assert 1<=latest["adaptive_feedback"]["research"]["dismissed"]<=20
+        assert "adaptive_feedback" not in await get_appearance(db,owner="b")
+        latest=await update_appearance(db,owner="a",payload=AppearanceInput(expected_revision=latest["revision"],patch=AppearancePatch(theme="dark")))
+        assert latest["adaptive_feedback"]["research"]["dismissed"]>0
+        latest=await record_layout_feedback(db,owner="a")
+        assert latest["adaptive_feedback"]=={}
+        latest=await record_layout_feedback(db,owner="a",payload=event)
+        latest=await update_appearance(db,owner="a",payload=AppearanceInput(expected_revision=latest["revision"],patch=AppearancePatch(adaptiveLearning=False)))
+        assert "adaptive_feedback" not in latest and "_adaptiveFeedback" not in db.rows["a"]["preferences"]
+    asyncio.run(run())

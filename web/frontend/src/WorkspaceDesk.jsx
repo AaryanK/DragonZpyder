@@ -14,7 +14,7 @@ const uuid=v=>typeof v==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 const names=Object.fromEntries(DESK_IDS.map(id=>[id,DESK_COMPONENTS[id].title]));
 const projectPath=id=>route+"/"+encodeURIComponent(id)+"/layout";
 const chatPath=id=>"/dz/v2/personal/conversations/"+encodeURIComponent(id)+"/layout";
-export function useWorkspaceDesk(state,enabled,accountPreset="auto",adaptiveSuggestions=true){
+export function useWorkspaceDesk(state,enabled,accountPreset="auto",adaptiveSuggestions=true,feedback={},learnChoice=null){
  const session=enabled&&state.firstParty&&!state.archiveSelected&&uuid(state.conversationId)?state.session:null;
  const cid=session?state.conversationId:null;
  const [loaded,setLoaded]=React.useState(null),[draft,setDraft]=React.useState(null),[local,setLocal]=React.useState(null),[error,setError]=React.useState(null),[busy,setBusy]=React.useState(false),[reload,setReload]=React.useState(0);
@@ -84,8 +84,11 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto",adaptiveSugg
    const proposal=proposals.length===1?proposals[0]:null;
    const next=proposal?(proposal.data.type==="workspace_application_auto"?bindApplicationLayout(proposal.data,proposal.index,row.widgetRequestId):proposal.data.layout):appResults.length?DESK_PRESETS.apps:null;
    if(!next)return;
-   setDraft({session,cid,layout:next,base:receipt.snapshot?.revision??null,projectId:receipt.project?.id??null,chatBase:receipt.chatSnapshot?.revision??null,automatic:true});
- },[session,cid,receipt,transcript,autoAllowed,saved,busy,preview]);
+   const category=Object.keys(DESK_PRESETS).find(k=>sameDeskLayout(DESK_PRESETS[k],next))||null;
+   const history=category?feedback[category]:null;
+   if(history&&history.dismissed>=3&&history.dismissed>2*history.accepted)return;
+   setDraft({session,cid,layout:next,category,base:receipt.snapshot?.revision??null,projectId:receipt.project?.id??null,chatBase:receipt.chatSnapshot?.revision??null,automatic:true});
+ },[session,cid,receipt,transcript,autoAllowed,saved,busy,preview,feedback]);
  // A saved workspace keeps its original source conversation and revisioned
  // data. Opening it is an explicit preview, not a duplicate or implicit save.
  function openNamed(item){
@@ -128,10 +131,11 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto",adaptiveSugg
    if(next===layout)return;
    propose(next,{preserveBase:true});
  }
- function cancel(){if(current()&&!busy){if(preview?.automatic&&autoAllowed)toggleAutomatic();setDraft(null);setError(null);}}
+ function cancel(){if(current()&&!busy){if(preview?.automatic&&preview.category)void learnChoice?.(preview.category,"dismissed");if(preview?.automatic&&autoAllowed)toggleAutomatic();setDraft(null);setError(null);}}
  function keep(){
    if(!preview||!receipt||!current()||busy)return;
-   if(receipt.chatSnapshot){if(!chatConflict)void writeChat(preview.layout,preview.chatBase);return;}
+   if(receipt.chatSnapshot){if(!chatConflict)void writeChat(preview.layout,preview.chatBase,preview.automatic?preview.category:null);return;}
+   if(preview.automatic&&preview.category)void learnChoice?.(preview.category,"accepted");
    setLocal(old=>{const chats=new Map(old?.session===session?old.chats:[]);chats.set(cid,{layout:preview.layout,previous:chats.get(cid)?.layout});return {session,chats};});
    setDraft(null);setError(null);
  }
@@ -147,7 +151,7 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto",adaptiveSugg
    if(!preview||!receipt?.project||!current()||busy)return;
    setDraft({...preview,base:receipt.snapshot.revision,projectId:receipt.project.id});setError(null);
  }
- async function writeChat(value,revision){
+ async function writeChat(value,revision,category=null){
    const ctx=active.current;
    if(!receipt?.chatSnapshot||!current()||!ctx||ctx.writing||busy||!Number.isSafeInteger(revision)||ctx.c.signal.aborted)return;
    ctx.writing=true;setBusy(true);setError(null);
@@ -156,6 +160,7 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto",adaptiveSugg
      if(!current()||active.current!==ctx)return;
      if(!sameDeskLayout(chatSnapshot.layout,value))throw Error("Conversation layout save was not confirmed.");
      setLoaded({...receipt,chatSnapshot});setDraft(null);
+     if(category)void learnChoice?.(category,"accepted");
    }catch(e){
      if(current()&&active.current===ctx){
        setError({session,cid,message:e.status===409?"Conversation layout changed. Your draft is preserved. Review the latest revision before saving.":e.message||"Conversation layout save not confirmed."});

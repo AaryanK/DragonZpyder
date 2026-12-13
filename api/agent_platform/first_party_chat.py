@@ -33,7 +33,7 @@ from auth.dependencies import resolve_browser_principal
 from .execution_contract import graph_superstep_limit
 from .surfaces import SURFACES
 from .gateway_protocol import MAX_AGENT_RESPONSE_TEXT
-from .product_appearance import AppearanceInput, get_appearance, update_appearance, appearance_tools
+from .product_appearance import AppearanceInput, get_appearance, update_appearance, appearance_tools, LayoutFeedback, record_layout_feedback
 from .user_context import UserContext, user_context_tools, ConversationTitleInput, rename_conversation
 
 router = APIRouter(prefix="/v2/personal", tags=["first-party-personal"])
@@ -162,6 +162,23 @@ async def change_appearance(payload: AppearanceInput, request: Request):
         raise HTTPException(503, "Appearance storage unavailable")
     async with _conversation_db() as db:
         return await update_appearance(db, owner=owner, payload=payload)
+
+@router.post("/appearance/feedback")
+async def learn_layout_choice(payload:LayoutFeedback,request:Request):
+    owner=await _owner(request,changing=True)
+    if not getattr(request.app.state,"personal_appearance_ready",False):
+        raise HTTPException(503,"Appearance unavailable")
+    async with _conversation_db() as db:
+        return await record_layout_feedback(db,owner=owner,payload=payload)
+
+@router.delete("/appearance/feedback")
+async def reset_layout_learning(request:Request):
+    owner=await _owner(request,changing=True)
+    if not getattr(request.app.state,"personal_appearance_ready",False):
+        raise HTTPException(503,"Appearance unavailable")
+    async with _conversation_db() as db:
+        return await record_layout_feedback(db,owner=owner)
+
 
 
 def _native_library_events_ready():

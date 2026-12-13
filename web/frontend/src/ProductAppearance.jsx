@@ -5,7 +5,7 @@ import {fontIds,fontChoice} from "./FontCatalog.js";
 
 // Authoritative account snapshots are never stored in the device-wide localStorage.
 // The only style values accepted here are enumerations, bounded numbers and hex colors.
-export const defaultAppearance=Object.freeze({theme:"light",accent:null,ambient:null,glow:100,font:"system",fontScale:100,density:"comfortable",navPosition:"auto",sidebarWidth:265,cornerRadius:20,glassBlur:18,messageWidth:800,navLabels:true,workspacePreset:"auto",locale:"en",adaptiveSuggestions:true});
+export const defaultAppearance=Object.freeze({theme:"light",accent:null,ambient:null,glow:100,font:"system",fontScale:100,density:"comfortable",navPosition:"auto",sidebarWidth:265,cornerRadius:20,glassBlur:18,messageWidth:800,navLabels:true,workspacePreset:"auto",locale:"en",adaptiveSuggestions:true,adaptiveLearning:false});
 const enums={theme:["light","dark","system"],font:fontIds,density:["comfortable","compact","spacious"],navPosition:["auto","left","top","bottom"],workspacePreset:["auto","chat","research","documents","development","apps"],locale:["en","es","ar","ne","hi"]};
 const limits={glow:[0,150],fontScale:[85,125],sidebarWidth:[210,340],cornerRadius:[12,32],glassBlur:[0,32],messageWidth:[600,1100]};
 export function validateSnapshot(raw){
@@ -16,10 +16,15 @@ export function validateSnapshot(raw){
   if(enums[key]&&!enums[key].includes(v))throw Error("Invalid "+key);
   if(limits[key]&&(!Number.isInteger(v)||v<limits[key][0]||v>limits[key][1]))throw Error("Invalid "+key);
   if(["accent","ambient"].includes(key)&&v!==null&&(typeof v!=="string"||!/^#[0-9a-f]{6}$/i.test(v)))throw Error("Invalid color");
-  if(["navLabels","adaptiveSuggestions"].includes(key)&&typeof v!=="boolean")throw Error("Invalid navigation labels");
+  if(["navLabels","adaptiveSuggestions","adaptiveLearning"].includes(key)&&typeof v!=="boolean")throw Error("Invalid navigation labels");
   out[key]=v;
  }
- return {revision:raw.revision,preferences:out};
+ const feedback={};
+ if(out.adaptiveLearning)for(const key of ["research","documents","development","apps"]){
+  const v=raw.adaptive_feedback?.[key];
+  if(v&&["accepted","dismissed"].every(k=>Number.isInteger(v[k])&&v[k]>=0&&v[k]<=20))feedback[key]={accepted:v.accepted,dismissed:v.dismissed};
+ }
+ return {revision:raw.revision,preferences:out,feedback};
 }
 function apply(p){
  const root=document.documentElement;
@@ -27,7 +32,7 @@ function apply(p){
  const theme=p.theme==="system"?(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"):p.theme;
  applyUiPreferences({...local,theme,density:p.density==="compact"?"compact":"comfortable"});
  root.style.setProperty("--dz-account-font",fontChoice(p.font).stack);
- root.dataset.dzLocale=p.locale;root.lang=p.locale;
+ root.dataset.dzLocale=p.locale;
  root.dataset.v4Appearance="true";root.dataset.v4Nav=p.navPosition;root.dataset.v4Font=p.font;root.dataset.v4Density=p.density;root.dataset.v4Labels=String(p.navLabels);
  for(const [key,value] of Object.entries({"--v4-pref-accent":p.accent,"--v4-pref-ambient":p.ambient,"--v4-pref-glow":String(p.glow/100),"--v4-pref-font-scale":String(p.fontScale/100),"--v4-pref-sidebar":p.sidebarWidth+"px","--v4-pref-radius":p.cornerRadius+"px","--v4-pref-blur":p.glassBlur+"px","--v4-pref-message-width":p.messageWidth+"px"})){
   if(value===null)root.style.removeProperty(key);else root.style.setProperty(key,value);
@@ -37,7 +42,7 @@ function apply(p){
 function clear(){
  const root=document.documentElement;
  root.style.removeProperty("--dz-account-font");
- delete root.dataset.dzLocale;root.lang="en";
+ delete root.dataset.dzLocale;
  for(const key of ["v4Appearance","v4Nav","v4Font","v4Density","v4Labels"])delete root.dataset[key];
  for(const key of ["accent","ambient","glow","font-scale","sidebar","radius","blur","message-width"])root.style.removeProperty("--v4-pref-"+key);
  applyUiPreferences(readUiPreferences());
@@ -69,6 +74,12 @@ export function useProductAppearance(sessionKey){
   catch(e){if(!ctx.c.signal.aborted&&active.current===ctx){setError(e.message);if(e.status===409){ctx.writing=false;void ctx.refresh();}}return false;}
   finally{if(active.current===ctx&&!ctx.c.signal.aborted){ctx.writing=false;setPending(false);}}
  }
+ async function feedback(preset,choice){
+  const ctx=active.current;
+  if(!ctx?.current?.preferences?.adaptiveLearning||ctx.writing)return false;
+  try{const raw=await requestJson(route+"/feedback",{method:preset?"POST":"DELETE",...(preset?{body:{preset,choice}}:{}),signal:ctx.c.signal});if(active.current!==ctx||ctx.c.signal.aborted)return false;ctx.accept(raw);return true;}
+  catch(e){if(active.current===ctx&&!ctx.c.signal.aborted)setError(e.message||"Layout feedback not saved.");return false;}
+ }
  function reapply(){const ctx=active.current;if(ctx?.current)setEffectiveTheme(apply(ctx.current.preferences));}
- return {receipt:active.current?.sessionKey===sessionKey?receipt:null,error,pending,update,effectiveTheme,reapply};
+ return {receipt:active.current?.sessionKey===sessionKey?receipt:null,error,pending,update,effectiveTheme,reapply,feedback};
 }
