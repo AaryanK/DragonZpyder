@@ -1,0 +1,68 @@
+name: CPU workstation qualification
+
+on:
+  pull_request:
+    paths:
+      - "apps/sandbox_runner/**"
+      - "api/agent_platform/computer*.py"
+      - "api/agent_platform/video_review.py"
+      - "api/agent_platform/native_workflows.py"
+      - "api/agent_platform/harness.py"
+      - "api/tests/test_workstation_video_review.py"
+      - ".github/workflows/cpu-workstation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  contracts-and-media:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Compile changed Python sources
+        run: |
+          python -m compileall -q api/agent_platform apps/sandbox_runner
+      - name: Install test-only media dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python -m pip install pytest Pillow
+      - name: Real video regression cases
+        run: PYTHONPATH=api python -m pytest -q api/tests/test_workstation_video_review.py
+      - name: Runner contract tests
+        working-directory: apps/sandbox_runner
+        run: |
+          npm ci
+          npm test
+          node --check workstation_qualification.mjs
+          node --check workstation_extended_qualification.mjs
+
+  image-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build exact Computer image
+        run: docker build -f apps/sandbox_runner/Dockerfile.namespace -t dz-workstation-ci .
+      - name: Check image inventory without network or service credentials
+        run: |
+          docker run --rm --network none --entrypoint /opt/operly-py/bin/python dz-workstation-ci -m pip check
+          docker run --rm --network none --entrypoint /opt/dz-manimgl/bin/python dz-workstation-ci -m pip check
+          docker image inspect dz-workstation-ci --format '{{.Size}}'
+      - name: Existing isolation and real namespace software qualification
+        run: |
+          docker run --rm --network none -e DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 dz-workstation-ci
+          docker run --rm --network none -e DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 --entrypoint node dz-workstation-ci workstation_qualification.mjs
+          docker run --rm --network none -e DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 --entrypoint node dz-workstation-ci workstation_extended_qualification.mjs
