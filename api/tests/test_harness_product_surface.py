@@ -60,3 +60,25 @@ def test_harness_rejects_duplicate_root_tool_names_before_graph_build(monkeypatc
     with pytest.raises(CapabilityHubError, match="Duplicate"):
         harness.build_frontier_agent(object(), object(), product_surface="operly",
             delegated_tools=[SimpleNamespace(name="external_read"), SimpleNamespace(name="external_read")])
+
+@pytest.mark.parametrize("surface", ["dragonzpyder", "external", "operly"])
+@pytest.mark.parametrize("modality", ["text", "voice"])
+def test_agent_identity_is_server_owned_for_every_product_surface(monkeypatch, surface, modality):
+    from agent_platform.agent_identity import AGENT_IDENTITY
+    monkeypatch.setattr(harness, "create_deep_agent", lambda **kwargs: kwargs)
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED", "0")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_QUICKJS_ENABLED", "0")
+    configured = harness.build_frontier_agent(
+        object(), object(), product_surface=surface, interaction_modality=modality)
+    assert configured["system_prompt"].startswith(AGENT_IDENTITY)
+    assert "not ChatGPT" in AGENT_IDENTITY
+    assert "only verified information" in AGENT_IDENTITY
+    assert all(s["system_prompt"].startswith(AGENT_IDENTITY)
+               for s in configured["subagents"])
+
+
+def test_research_specialist_preserves_identity():
+    from agent_platform.agent_identity import AGENT_IDENTITY
+    specs = harness.specialist_specs(search_tools=[object()])
+    assert {s["name"] for s in specs} >= {"analyst", "builder", "verifier", "researcher"}
+    assert all(s["system_prompt"].startswith(AGENT_IDENTITY) for s in specs)
