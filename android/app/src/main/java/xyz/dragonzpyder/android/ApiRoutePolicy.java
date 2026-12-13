@@ -34,6 +34,9 @@ final class ApiRoutePolicy {
         if(value.matches("/dz/internal/mcp/connections/[a-z][a-z0-9_-]{1,30}/native/start"))return value;
         return null;
     }
+    static String clientSurface(boolean firstParty,String path){
+        return firstParty&&("/dz/v2/personal/chat".equals(path)||"/dz/v2/personal/chat/stream".equals(path))?"android":null;
+    }
     static boolean nativePreauth(boolean firstParty,String path){return firstParty&&FIRST_PARTY_PREAUTH.contains(path);}
     static String csrfHeader(boolean firstParty){return firstParty?"X-DZ-CSRF":"X-CSRF-Token";}
 }

@@ -1,5 +1,17 @@
 # Codebase change records
 
+## 2026-12-12 — FE-05/09 Android Surface discovery increment
+
+- `api/agent_platform/surfaces/android.py`: Describe only native Compose-supported presentation capabilities, explicitly excluding Web GenUI.
+- `api/agent_platform/surfaces/__init__.py`: Register Android text Surface independently from Web and voice.
+- `api/tests/test_surface_registry.py`: Verify Android text discovery, voice exclusion and lazy identity import boundary.
+- `api/tests/test_native_harness_extensions.py`: Assert Android tools are isolated from Web, direct API, voice and Operly harnesses.
+- `android/app/src/main/java/xyz/dragonzpyder/android/DragonApi.java`: Identify the Android client on native ordinary and streaming Personal chat requests.
+- `android/app/src/main/java/xyz/dragonzpyder/android/ApiRoutePolicy.java`: Restrict the presentation marker to native first-party chat routes.
+- `android/app/src/test/java/xyz/dragonzpyder/android/DesignContractTest.kt`: Test Android marker selection and exclusion from unrelated routes.
+
+Source-grounded discovery only, not native interactive GenUI or signed APK acceptance. Voice remains separate. Existing APKs without a marker retain ordinary text behavior.
+
 ## 2026-12-12 — FE-01 and FE-02 native startup and draft recovery increment
 
 - `web/frontend/src/runtime.jsx`: Persist only editable native text against the verified account and conversation.

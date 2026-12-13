@@ -42,6 +42,13 @@ class DesignContractTest {
         assertFalse(previous.busy)
         assertFalse(previous.streaming)
     }
+    @Test fun nativeSurfaceMarkerIsRestrictedToPersonalChat(){
+        assertEquals("android",ApiRoutePolicy.clientSurface(true,"/dz/v2/personal/chat"))
+        assertEquals("android",ApiRoutePolicy.clientSurface(true,"/dz/v2/personal/chat/stream"))
+        assertNull(ApiRoutePolicy.clientSurface(false,"/dz/v2/personal/chat"))
+        assertNull(ApiRoutePolicy.clientSurface(true,"/dz/v2/personal/session"))
+        assertNull(ApiRoutePolicy.clientSurface(true,"/mesh/chat-stream"))
+    }
     @Test fun filenamesRejectPathTraversalAndControlCharacters(){
         for(name in listOf("../x","a/b","a\\b","\u202Eevil.exe","\u0000x","..",".")){
             assertFalse(name,AgentFileRepository.safeFilename(name))
