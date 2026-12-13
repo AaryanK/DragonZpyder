@@ -1,5 +1,5 @@
-// Bounded local arithmetic and SUM only. No eval, network, external references,
-// functions other than SUM, or spreadsheet code execution.
+// Bounded local arithmetic and reviewed range functions. No eval, network,
+// external references or spreadsheet code execution.
 export function workbookAddress(r,c){
  return (c<26?String.fromCharCode(65+c):"A"+String.fromCharCode(65+c-26))+(r+1);
 }
@@ -27,15 +27,23 @@ export function evaluateWorkbook(spec){
   visiting.add(ref);
   try{
    let result;
-   const sum=/^=SUM\(([A-Z]{1,2}[1-9][0-9]{0,2}):([A-Z]{1,2}[1-9][0-9]{0,2})\)$/.exec(formula);
+   const sum=/^=(SUM|AVERAGE|MIN|MAX|COUNT)\(([A-Z]{1,2}[1-9][0-9]{0,2}):([A-Z]{1,2}[1-9][0-9]{0,2})\)$/.exec(formula);
    if(sum){
-    const [r1,c1]=coordinate(sum[1]),[r2,c2]=coordinate(sum[2]);
+    const [r1,c1]=coordinate(sum[2]),[r2,c2]=coordinate(sum[3]);
     if(r1>r2||c1>c2)throw Error("Invalid range");
-    result=0;
+    let count=0,total=0,min=Infinity,max=-Infinity;
     for(let r=r1;r<=r2;r++)for(let c=c1;c<=c2;c++){
      const v=read(workbookAddress(r,c));
-     if(typeof v==="number")result=finite(result+finite(v));
+     if(typeof v==="number"){
+      finite(v);count++;if(sum[1]==="SUM"||sum[1]==="AVERAGE")total=finite(total+v);
+      min=Math.min(min,v);max=Math.max(max,v);
+     }
     }
+    if(sum[1]==="COUNT")result=count;
+    else if(sum[1]==="MIN")result=count?min:0;
+    else if(sum[1]==="MAX")result=count?max:0;
+    else if(sum[1]==="AVERAGE"){if(!count)throw Error("Numeric result unavailable");result=total/count;}
+    else result=total;
    }else{
     const src=formula.slice(1).trim();
     const tokens=src.match(/[A-Z]{1,2}[1-9][0-9]{0,2}|(?:0|[1-9]\d*)(?:\.\d*)?|\.\d+|[()+*/-]| +/g)||[];
