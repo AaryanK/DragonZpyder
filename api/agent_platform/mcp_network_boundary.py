@@ -487,8 +487,9 @@ def _grant_payload(grant, *, metadata_only=False):
 
 class RestrictedTool:
     response_format = "content"
-    def __init__(self, grant, data):
+    def __init__(self, grant, data, *, audience="model"):
         self._grant=grant
+        self._audience=audience
         self._remote_name=data["name"]
         self.name=self._remote_name
         self.args_schema=data["schema"]
@@ -498,12 +499,12 @@ class RestrictedTool:
         from .mcp_broker import schema_digest
         return await run_operation({"op":"invoke","grant":_grant_payload(self._grant),
             "name":self._remote_name,"arguments":arguments,
-            "digest":schema_digest(self.args_schema)})
+            "digest":schema_digest(self.args_schema),**({"audience":"app"} if self._audience=="app" else {})})
 
 
-async def discover(grant):
-    data=await run_operation({"op":"discover","grant":_grant_payload(grant)})
-    return [RestrictedTool(grant,x) for x in data]
+async def discover(grant,*,audience="model"):
+    data=await run_operation({"op":"discover","grant":_grant_payload(grant),**({"audience":"app"} if audience=="app" else {})})
+    return [RestrictedTool(grant,x,audience=audience) for x in data]
 
 
 def as_langchain_tool(tool):
@@ -558,6 +559,9 @@ async def _mcp(operation):
                    raw["headers"], frozenset(raw["capabilities"]), raw["sdk_mode"],
                    raw["primitive_kind"], raw["primitive_id"])
     _grant_payload(grant, metadata_only=operation["op"] in ("catalog","app_catalog"))
+    audience=operation.get("audience","model")
+    if audience not in ("model","app") or (audience=="app" and (grant.sdk_mode!="sdk_auto" or operation["op"] not in ("discover","invoke"))):
+        raise BoundaryDenied("Invalid restricted tool audience")
     # No inherited proxy or gate flags. The official legacy adapter uses
     # HTTPX proxy environment; no direct-connect fallback is reachable.
     os.environ.update(HTTPS_PROXY=PROXY, HTTP_PROXY=PROXY, NO_PROXY="")
@@ -580,9 +584,9 @@ async def _mcp(operation):
     if operation["op"]=="invoke" and grant.sdk_mode=="sdk_auto":
         from .mcp_host import modern_invoke
         outcome=await modern_invoke(grant,name=operation["name"],arguments=operation["arguments"],
-                                    expected_schema_sha256=operation["digest"])
+                                    expected_schema_sha256=operation["digest"],**({"audience":"app"} if audience=="app" else {}))
         return outcome.result
-    tools=await discover_granted_mcp_tools([grant],max_tools=len(grant.capability_ids))
+    tools=await discover_granted_mcp_tools([grant],max_tools=len(grant.capability_ids),**({"audience":"app"} if audience=="app" else {}))
     if operation["op"]=="discover":
         rows=[]
         for name in sorted(grant.capability_ids):

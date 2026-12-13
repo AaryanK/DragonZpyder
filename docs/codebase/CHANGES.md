@@ -3385,3 +3385,12 @@ Source-grounded discovery only, not native interactive GenUI or signed APK accep
 - `web/frontend/src/workspace-controller.js`: admit only exact current response result records to native transcript.
 - `web/frontend/src/McpAppHost.jsx`: open the exact bound view, compare resource identity and deliver recorded tool arguments then result through official AppBridge lifecycle, no replay.
 - `web/frontend/src/WorkspaceDesk.jsx`: reversible automatic Apps layout on actual current read evidence and show recorded result views without executing external HTML automatically.
+
+## 2026-12-13 — Reviewed app actions through existing approval ledger
+- `api/agent_platform/mcp_host.py`: explicit app versus model audience in modern exact schema discovery and invocation; default model visibility unchanged.
+- `api/agent_platform/mcp_network_boundary.py`: signed internal app audience transport for exact discover/invoke only.
+- `api/agent_platform/mcp_broker.py`: allow app audience only for modern grants, preserving existing schema/receipt broker.
+- `api/agent_platform/mcp_actions.py`: bind reviewed app action drafts and approval-time rechecks to exact current app resource association; no automatic iframe mutation, no interactive form or dynamic app write expansion; return bounded provider result to trusted approval caller only.
+- `api/agent_platform/mcp_connection_http.py`: authenticated view-bound action preparation into existing one-shot ledger and result delivery from existing approve route.
+- `web/frontend/src/McpActionReview.jsx`: reuse exact review UI in embedded host, single explicit approval and result callback.
+- `web/frontend/src/McpAppHost.jsx`: route reviewed app action requests to visible host review; bounded waiting, return confirmed provider response or uncertainty, never auto-replay.

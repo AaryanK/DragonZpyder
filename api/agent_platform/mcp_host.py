@@ -340,7 +340,7 @@ async def _call_tool_once(client, name, arguments):
 
 class ModernTool:
     """Small broker-compatible binding; all wire operations use official SDK."""
-    def __init__(self,grant,name,schema,description,*,verified_client=None):
+    def __init__(self,grant,name,schema,description,*,verified_client=None,audience="model"):
         self._grant=grant
         self._remote_name=name
         self.name=name
@@ -348,6 +348,7 @@ class ModernTool:
         self.description=description
         self.response_format="content"
         self._verified_client=verified_client
+        self._audience=audience
     async def ainvoke(self,arguments):
         from .mcp_broker import schema_digest,validate_arguments
         validate_arguments(self,arguments)
@@ -357,7 +358,7 @@ class ModernTool:
             return normalize_result(await _call_tool_once(self._verified_client,self._remote_name,arguments))
         async with asyncio.timeout(MAX_OPERATION_SECONDS):
             async with open_sdk_client(self._grant) as client:
-                live=await list_approved(client,frozenset({self._remote_name}))
+                live=await list_approved(client,frozenset({self._remote_name}),audience=self._audience)
                 if self._remote_name not in live or schema_digest(live[self._remote_name][0])!=schema_digest(self.args_schema):
                     raise McpHostUnavailable("MCP schema changed before invocation")
                 return normalize_result(await _call_tool_once(client,self._remote_name,arguments))
@@ -395,7 +396,7 @@ async def advertised_tool_catalog(grant):
             for x in names if not secret or secret not in x["name"]]
 
 
-async def modern_invoke(grant, *, name, arguments, expected_schema_sha256):
+async def modern_invoke(grant, *, name, arguments, expected_schema_sha256,audience="model"):
     """One SDK session and one live schema check per isolated invocation.
 
     Preserve the broker's grant, digest, argument, failure and receipt checks.
@@ -406,11 +407,11 @@ async def modern_invoke(grant, *, name, arguments, expected_schema_sha256):
         raise McpHostUnavailable("MCP tool outside signed grant")
     async with asyncio.timeout(MAX_OPERATION_SECONDS):
         async with open_sdk_client(grant) as client:
-            selected=await list_approved(client,frozenset({name}))
+            selected=await list_approved(client,frozenset({name}),audience=audience)
             if name not in selected:
                 raise McpHostUnavailable("MCP tool not advertised")
             schema,description=selected[name]
-            tool=ModernTool(grant,name,schema,description,verified_client=client)
+            tool=ModernTool(grant,name,schema,description,verified_client=client,audience=audience)
             tool.name=tool_alias(grant.provider_id,name)
             return await invoke_granted_mcp_tool(
                 tools=[tool],provider_id=grant.provider_id,capability_id=name,
@@ -418,13 +419,13 @@ async def modern_invoke(grant, *, name, arguments, expected_schema_sha256):
                 expected_schema_sha256=expected_schema_sha256,timeout_seconds=30)
 
 
-async def modern_discover(grant):
+async def modern_discover(grant,*,audience="model"):
     async with asyncio.timeout(MAX_OPERATION_SECONDS):
         async with open_sdk_client(grant) as client:
             if not profile(client.protocol_version,client.server_capabilities,backend=MODERN)["advertised"]["tools"]:
                 raise McpHostUnavailable("MCP server did not advertise tools")
-            selected=await list_approved(client,grant.capability_ids)
-    return [ModernTool(grant,name,schema,description) for name,(schema,description) in selected.items()]
+            selected=await list_approved(client,grant.capability_ids,audience=audience)
+    return [ModernTool(grant,name,schema,description,audience=audience) for name,(schema,description) in selected.items()]
 
 
 async def probe_grant(grant):

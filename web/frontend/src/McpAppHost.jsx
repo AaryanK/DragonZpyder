@@ -1,6 +1,7 @@
 import React from "react";
 import {AppBridge,PostMessageTransport} from "@modelcontextprotocol/ext-apps/app-bridge";
 import {requestJson,useWorkspaceState,workspaceState} from "./runtime.jsx";
+import {McpActionReview} from "./McpActionReview.jsx";
 
 const aliasValid=v=>typeof v==="string"&&/^c[a-f0-9]{30}$/.test(v);
 const toolValid=v=>typeof v==="string"&&/^[A-Za-z0-9_.:-]{1,160}$/.test(v);
@@ -25,13 +26,15 @@ export function sandboxDocument(origin){
 async function verifyView(v,tool){
  if(!v||v.tool_name!==tool||typeof v.html!=="string"||bytes(v.html)>1048576||!v.html.trim()||
     !/^[a-f0-9]{64}$/.test(v.sha256)||typeof v.view_token!=="string"||v.view_token.length>2048||
-    !Array.isArray(v.read_tools)||v.read_tools.length>40||!v.read_tools.every(toolValid)||!globalThis.crypto?.subtle)throw Error("Invalid app view receipt.");
+    !Array.isArray(v.read_tools)||v.read_tools.length>40||!v.read_tools.every(toolValid)||v.action_tools!==undefined&&(!Array.isArray(v.action_tools)||v.action_tools.length>40||!v.action_tools.every(toolValid))||!globalThis.crypto?.subtle)throw Error("Invalid app view receipt.");
  const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(v.html))),b=>b.toString(16).padStart(2,"0")).join("");
  if(digest!==v.sha256)throw Error("App resource integrity check failed.");
  return v;
 }
 export function McpAppFrame({view,alias,session,scope,onClose,initialResult=null}){
- const iframe=React.useRef(null);
+ const iframe=React.useRef(null),pendingAction=React.useRef(null);
+ const [review,setReview]=React.useState(null);
+ const finishAction=React.useCallback(result=>{const pending=pendingAction.current;if(!pending||pending.id!==result.action_id)return;clearTimeout(pending.timer);pendingAction.current=null;const out=result.app_result?.result;const valid=result.state==="completed"&&result.app_result?.result_truncated===false&&out&&Array.isArray(out.content)&&out.content.every(x=>x?.type==="text"&&typeof x.text==="string");pending.resolve(valid?{content:out.content.map(x=>({type:"text",text:x.text})),...(out.structuredContent&&typeof out.structuredContent==="object"&&!Array.isArray(out.structuredContent)?{structuredContent:out.structuredContent}:{})}:errorResult());},[]);
  const [status,setStatus]=React.useState("Starting isolated app"),[height,setHeight]=React.useState(340),[reads,setReads]=React.useState(0);
  React.useEffect(()=>{
    const node=iframe.current,controller=new AbortController();let active=true,initialized=false,loaded=false,remaining=12,inflight=0;
@@ -42,27 +45,40 @@ export function McpAppFrame({view,alias,session,scope,onClose,initialResult=null
    bridge.oninitialized=()=>{if(current()&&!initialized){initialized=true;clearTimeout(timer);setStatus("Connected · reviewed reads only");if(initialResult){void bridge.sendToolInput({arguments:initialResult.arguments}).then(()=>current()?bridge.sendToolResult(initialResult.result):undefined).then(()=>{if(current())setStatus("Connected · recorded result loaded");}).catch(fail);}}};
    bridge.onsizechange=({height:h})=>{if(current()&&Number.isFinite(h))setHeight(Math.max(220,Math.min(720,Math.round(h))));};
    bridge.oncalltool=async params=>{
-     if(!current()||!initialized||!view.read_tools.includes(params.name)||remaining<=0||inflight>=2)return errorResult();
+     const isRead=view.read_tools.includes(params.name),isAction=(view.action_tools||[]).includes(params.name);
+     if(!current()||!initialized||(!isRead&&!isAction)||remaining<=0||inflight>=2||isAction&&pendingAction.current)return errorResult();
      const args=params.arguments??{};
      try{if(!args||typeof args!=="object"||Array.isArray(args)||bytes(JSON.stringify(args))>16000)return errorResult();}catch{return errorResult();}
      remaining--;inflight++;
      try{
+       if(isAction&&!isRead){
+         // The app asks for a draft. The trusted host review is the only
+         // authority to execute the exact recorded external mutation.
+         pendingAction.current={preparing:true};
+         const action=await requestJson(route(alias)+"/action",{method:"POST",body:{view_token:view.view_token,tool_name:params.name,arguments:args,...(scope?{conversation_id:scope}:{})},signal:controller.signal});
+         if(!current()||action?.state!=="pending"||action.connection_id!==alias||action.tool_name!==params.name||!/^[-a-f0-9]{36}$/i.test(action.action_id)){pendingAction.current=null;return errorResult();}
+         return await new Promise(resolve=>{
+           const timer=setTimeout(()=>{if(pendingAction.current?.id===action.action_id){pendingAction.current=null;resolve(errorResult());}},45000);
+           pendingAction.current={id:action.action_id,resolve,timer};setReview(action.action_id);
+         });
+       }
        const answer=await requestJson(route(alias)+"/read",{method:"POST",body:{view_token:view.view_token,tool_name:params.name,arguments:args},signal:controller.signal});
        if(!current()||answer?.receipt?.status!=="completed"||answer.receipt.capability_id!==params.name||answer.receipt.provider_id!==alias)return errorResult();
        const result=answer.result;
        if(!result||!Array.isArray(result.content)||!result.content.every(x=>x?.type==="text"&&typeof x.text==="string"))return errorResult();
        setReads(n=>n+1);
        return {content:result.content.map(x=>({type:"text",text:x.text})),...(result.structuredContent!==undefined?{structuredContent:result.structuredContent}:{})};
-     }catch{return errorResult();}finally{inflight--;}
+     }catch{if(pendingAction.current?.preparing)pendingAction.current=null;return errorResult();}finally{inflight--;}
    };
    const timer=setTimeout(fail,12000);
    // The SDK validates MCP messages and binds transport to the exact outer frame.
    // No direct server client, OAuth token, arbitrary host tool or global context.
    void bridge.connect(new PostMessageTransport(node.contentWindow,node.contentWindow)).then(()=>{if(current())node.srcdoc=sandboxDocument(location.origin);}).catch(fail);
-   return()=>{active=false;controller.abort();clearTimeout(timer);void bridge.close().catch(()=>{});};
+   return()=>{active=false;controller.abort();clearTimeout(timer);const pending=pendingAction.current;pendingAction.current=null;if(pending?.resolve){clearTimeout(pending.timer);pending.resolve(errorResult());}void bridge.close().catch(()=>{});};
  },[view,alias,session,scope,initialResult]);
  return <section className="dz-app-frame" aria-label={"Interactive app "+view.tool_name}>
    <div className="dz-app-frame-head"><strong>{view.tool_name}</strong><small role="status">{status}{reads>0?" · "+reads+" confirmed reads":""}</small><button type="button" onClick={onClose}>Close view</button></div>
+   {review&&<McpActionReview key={review} targetActionId={review} embeddedApp onDecision={finishAction}/>}
    <iframe ref={iframe} sandbox="allow-scripts" title={"MCP App sandbox: "+view.tool_name} referrerPolicy="no-referrer" style={{height,width:"100%",border:0}}/>
  </section>;
 }

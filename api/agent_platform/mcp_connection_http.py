@@ -153,6 +153,10 @@ class AppViewRead(BaseModel):
     arguments:dict=Field(default_factory=dict)
 
 
+class AppViewAction(AppViewRead):
+    conversation_id:UUID|None=None
+
+
 @router.get("/connections/{alias}/app-views")
 async def app_views(alias:str,request:Request):
     _app_gate()
@@ -184,10 +188,12 @@ async def open_app_view(alias:str,payload:OpenAppView,request:Request):
         data=await read_reviewed_app_resource(grant,tool_name=payload.tool_name)
         # Initial host is reviewed-read-only. No mutation grant or arbitrary
         # provider tools enter the view; all calls reauthorize below.
+        from .mcp_actions import action_enabled
+        action_tools=sorted(name for name,_ in getattr(provider,"approval_tools",()) if name not in getattr(provider,"interactive_action_tools",())) if action_enabled() else []
         return JSONResponse({"tool_name":payload.tool_name,"html":data["html"],
             "sha256":data["sha256"],"resource_id_sha256":hashlib.sha256(uri.encode()).hexdigest(),
             "view_token":_view_token(owner,session,alias,payload.tool_name,uri),
-            "read_tools":sorted(provider.readonly_tools)},
+            "read_tools":sorted(provider.readonly_tools),"action_tools":action_tools},
             headers={"Cache-Control":"no-store","Referrer-Policy":"no-referrer"})
     except ConnectionDenied:
         raise HTTPException(403,"Interactive app view not authorized") from None
@@ -217,6 +223,34 @@ async def app_view_read(alias:str,payload:AppViewRead,request:Request):
         raise HTTPException(403,"App view read not authorized or expired") from None
     except Exception:
         raise HTTPException(503,"App read outcome unavailable; do not replay automatically") from None
+
+
+@router.post("/connections/{alias}/app-views/action")
+async def app_view_action(alias:str,payload:AppViewAction,request:Request):
+    _app_gate()
+    owner,session=await _session(request,changing=True)
+    manager=_manager(request)
+    from .mcp_actions import prepare
+    try:
+        view=_verify_view_token(payload.view_token,owner,session,alias)
+        provider,views=await _reviewed_app_views(manager,owner,alias)
+        uri=views.get(view["tool"])
+        if (not uri or hashlib.sha256(uri.encode()).hexdigest()!=view["resource_sha256"]
+                or payload.tool_name not in dict(provider.approval_tools)
+                or payload.tool_name in provider.interactive_action_tools):
+            raise ConnectionDenied("App action not reviewed")
+        if payload.conversation_id is not None:
+            from .first_party_chat import _conversation_db,_require_conversation
+            async with _conversation_db() as db:
+                await _require_conversation(db,user=owner,conversation_id=payload.conversation_id)
+        result=await prepare(manager,owner=owner,alias=alias,capability=payload.tool_name,
+            arguments=payload.arguments,conversation_id=payload.conversation_id,
+            app_view={"tool":view["tool"],"resource_sha256":view["resource_sha256"]})
+        return JSONResponse(result,headers={"Cache-Control":"no-store"})
+    except (ConnectionDenied,HTTPException):
+        raise HTTPException(403,"App action not authorized") from None
+    except Exception:
+        raise HTTPException(503,"App action preparation outcome unavailable; inspect approvals") from None
 
 
 @router.get("/providers")
@@ -471,9 +505,10 @@ async def approve_action(action_id:UUID,payload:ConfirmAction,request:Request):
         if live_owner!=owner:
             raise ConnectionDenied("Action owner changed")
     try:
+        app_result={}
         result=await approve(_manager(request),owner=owner,aid=action_id,
-                             approval_digest=payload.approval_digest,authorize=authorize,answers=payload.answers)
-        return JSONResponse(result,headers={"Cache-Control":"no-store"})
+                             approval_digest=payload.approval_digest,authorize=authorize,answers=payload.answers,result_sink=app_result)
+        return JSONResponse({**result,**({"app_result":app_result} if app_result else {})},headers={"Cache-Control":"no-store"})
     except ConnectionDenied:
         raise HTTPException(409,"Action expired, changed, denied or already consumed") from None
     except Exception:
