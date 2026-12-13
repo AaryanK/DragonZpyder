@@ -42,12 +42,13 @@ export function parseCreate(value) {
   if(value.personalFiles!==undefined&&typeof value.personalFiles!=="boolean")fail("Invalid personal filesystem mode");
   return {scope, profile, networkPolicy:"off", ttlSeconds,...(value.personalFiles===true?{personalFiles:true}:{})};
 }
-export function parseToolArguments(tool, value) {
+export function parseToolArguments(tool, value, maxDeadline=60) {
+  if (![60,120].includes(maxDeadline)) fail("Invalid trusted deadline policy");
   if (!allowed.has(tool)) fail("Tool not approved in scoped runner",404);
   if (!value || typeof value !== "object" || Array.isArray(value)) fail("Tool arguments must be an object");
   if ("background" in value || "env" in value) fail("Background execution and arbitrary environment overrides are not approved");
   if ("timeout_seconds" in value &&
-      (!Number.isInteger(value.timeout_seconds) || value.timeout_seconds < 1 || value.timeout_seconds > 60))
+      (!Number.isInteger(value.timeout_seconds) || value.timeout_seconds < 1 || value.timeout_seconds > maxDeadline))
     fail("Invalid tool deadline");
   const result = {...value};
   if (["terminal.exec","python.exec"].includes(tool)) result.timeout_seconds = value.timeout_seconds ?? 30;
