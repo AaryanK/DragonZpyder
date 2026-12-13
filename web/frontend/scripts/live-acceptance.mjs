@@ -13,19 +13,20 @@ const uuid=value=>typeof value==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}
 const identity=/^acceptance-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}@dragonzpyder\.invalid$/;
 let browser,stage="configuration";
 const contexts=[],ownedFiles=[];
-let owner,other,voiceId=null,voiceClosed=false;
+let owner,other,secondDevice,voiceId=null,voiceClosed=false;
 const caseName=env.DZ_ACCEPTANCE_CASE||"auth";
 const expected=env.DZ_ACCEPTANCE_SHA||"";
 const config=async()=>{
   check(env.DZ_ACCEPTANCE_ENVIRONMENT==="staging","Explicit isolated staging required");
   check(/^[a-f0-9]{40}$/.test(expected),"Exact candidate SHA required");
-  check(["auth","computer","voice","frontend"].includes(caseName),"Unsupported acceptance case");
+  check(["auth","computer","voice","frontend","workspace"].includes(caseName),"Unsupported acceptance case");
   const u=new URL(env.DZ_ACCEPTANCE_ORIGIN||"");
   check(u.protocol==="https:"&&!u.username&&!u.password&&u.pathname==="/"&&!u.search&&!u.hash&&/(^|[.-])staging([.-]|$)/i.test(u.hostname),"Explicit HTTPS staging origin required");
   const credentials=[["A",env.DZ_ACCEPTANCE_EMAIL_A,env.DZ_ACCEPTANCE_PASSWORD_A],["B",env.DZ_ACCEPTANCE_EMAIL_B,env.DZ_ACCEPTANCE_PASSWORD_B]];
   check(credentials.every(([,email,password])=>identity.test(email||"")&&typeof password==="string"&&password.length>=32),"Two expiring operator-test principals required");
   check(credentials[0][1]!==credentials[1][1],"Distinct principals required");
   if(caseName==="voice")check(env.DZ_ACCEPTANCE_WAV&&typeof env.DZ_ACCEPTANCE_EXPECTED_TRANSCRIPT==="string"&&env.DZ_ACCEPTANCE_EXPECTED_TRANSCRIPT.trim().length>=4,"Voice requires an operator-supplied non-sensitive WAV and expected transcript");
+  if(caseName==="workspace")check(uuid(env.DZ_ACCEPTANCE_CONVERSATION_ID),"Dedicated unassigned staging fixture conversation required");
   return {origin:u.origin,credentials};
 };
 let origin;
@@ -42,9 +43,9 @@ async function req(ctx,path,{method="GET",data,contentType="application/json",cs
   return await ctx.request.fetch(origin+path,{method,headers,data,maxRedirects:0,timeout:240000});
 }
 async function json(res,label){check(res.ok(),label+" HTTP "+res.status());return await res.json();}
-async function login([name,email,password]){
+async function login([name,email,password],options={}){
   stage="browser_login_"+name;
-  const ctx=await browser.newContext({acceptDownloads:true});
+  const ctx=await browser.newContext({acceptDownloads:true,...options});
   contexts.push(ctx);
   const page=await ctx.newPage();
   const legacy=[];
@@ -60,6 +61,8 @@ async function login([name,email,password]){
   check(me.email===email&&me.identity_origin==="operator_test"&&typeof me.id==="string","Unexpected identity origin");
   const session=await json(await req(ctx,"/dz/v2/personal/session"),"Native session");
   check(session.authenticated===true&&session.native_chat_enabled===true,"Native session not ready");
+  const sidebar=page.getByRole("button",{name:"Open sidebar",exact:true});
+  if(await sidebar.isVisible())await sidebar.click();
   await page.getByRole("navigation",{name:"Main navigation"}).waitFor({state:"visible"});
   check(!legacy.length,"Native browser called a legacy route");
   report("browser_login",{principal:name,verified:true});
@@ -197,6 +200,78 @@ async function frontendCase(){
     }
   }
 }
+async function workspaceCase(cfg){
+  stage="workspace_fixture";
+  const root="/dz/v2/personal",cid=env.DZ_ACCEPTANCE_CONVERSATION_ID,pid=randomUUID(),name="Acceptance "+pid;
+  const inventory=await json(await req(owner.ctx,root+"/conversations"),"Fixture inventory");
+  const fixture=inventory.conversations?.find(c=>c.id===cid);
+  check(fixture&&typeof fixture.title==="string"&&fixture.title.startsWith("Acceptance "), "Dedicated fixture title required");
+  const projects=await json(await req(owner.ctx,root+"/projects"),"Existing projects");
+  check(Array.isArray(projects.projects)&&projects.projects.every(p=>Array.isArray(p.conversations)&&!p.conversations.some(c=>c.id===cid)),"Fixture already assigned");
+  const project=root+"/projects/"+pid,layout=project+"/layout";
+  const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+  let attempted=false;
+  try{
+    attempted=true;
+    const made=await json(await req(owner.ctx,root+"/projects",{method:"POST",data:{id:pid,name}}),"Create test project");
+    check(made.id===pid&&made.name===name,"Project receipt mismatch");
+    await json(await req(owner.ctx,project+"/conversations/"+cid,{method:"PUT"}),"Assign fixture");
+    secondDevice=await login(["A-mobile",...cfg.credentials[0].slice(1)],{viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:2});
+    check(secondDevice.me.id===owner.me.id,"Second session owner mismatch");
+    const mobile=secondDevice,desktop=owner;
+    stage="workspace_browser";
+    for(const person of [desktop,mobile]){
+      await person.page.reload({waitUntil:"domcontentloaded"});
+      const sidebar=person.page.getByRole("button",{name:"Open sidebar",exact:true});
+      if(await sidebar.isVisible())await sidebar.click();
+      const folder=person.page.locator(".v4-sidebar-folder").filter({hasText:name});
+      await folder.locator("summary").click({timeout:30000});
+      await folder.getByRole("button",{name:fixture.title,exact:true}).click({timeout:30000});
+      await person.page.getByRole("button",{name:"Preview research desk",exact:true}).waitFor({state:"visible",timeout:30000});
+    }
+    const prior=await json(await req(mobile.ctx,layout),"Mobile initial layout");
+    check(prior.revision===0&&prior.layout===null,"New project initial revision mismatch");
+    await desktop.page.getByRole("button",{name:"Preview research desk",exact:true}).click();
+    const controls=desktop.page.getByRole("region",{name:"Workspace layout controls"});
+    await controls.getByRole("button",{name:"Refresh project"}).click();
+    const rebase=controls.getByRole("button",{name:"Use latest revision for this draft"});
+    if(await rebase.isVisible())await rebase.click();
+    const save=controls.getByRole("button",{name:"Save to this project"});
+    // Wait for receipt before deciding whether a stale preview needs rebasing.
+    await desktop.page.waitForFunction(()=>Array.from(document.querySelectorAll(".dz-desk-controls button")).some(b=>b.textContent==="Use latest revision for this draft"&&!b.disabled||b.textContent==="Save to this project"&&!b.disabled),null,{timeout:30000});
+    if(await rebase.isVisible())await rebase.click();
+    const response=desktop.page.waitForResponse(r=>new URL(r.url()).pathname===layout&&r.request().method()==="PATCH",{timeout:30000});
+    await save.click();
+    check((await response).ok(),"Desktop layout save failed");
+    const first=await json(await req(mobile.ctx,layout),"Mobile shared layout readback");
+    check(first.revision===1&&first.layout?.panels?.map(p=>p.id).join(",")==="chat,work,sources","Desktop save not visible to mobile");
+    const mobileLayout={panels:[{id:"chat",size:2},{id:"files",size:3},{id:"activity",size:2}]};
+    const stale=await req(mobile.ctx,layout,{method:"PATCH",data:{expected_revision:0,layout:mobileLayout,conversation_id:cid}});
+    check(stale.status()===409,"Stale layout write was not rejected");
+    check(same(await json(await req(desktop.ctx,layout),"Post-conflict readback"),first),"Stale write modified layout");
+    await deny(other,layout);
+    const denied=await req(other.ctx,layout,{method:"PATCH",data:{expected_revision:1,layout:mobileLayout,conversation_id:cid}});
+    check([401,403,404].includes(denied.status()),"Cross-owner layout write not denied");
+    const changed=await json(await req(mobile.ctx,layout,{method:"PATCH",data:{expected_revision:1,layout:mobileLayout,conversation_id:cid}}),"Mobile revision save");
+    check(changed.revision===2&&same(changed.layout,mobileLayout)&&same(changed.previous_layout,first.layout),"Mobile revision receipt mismatch");
+    await controls.getByRole("button",{name:"Refresh project"}).click();
+    await desktop.page.getByRole("region",{name:"Files",exact:true}).waitFor({state:"visible",timeout:30000});
+    await desktop.page.getByRole("region",{name:"Work Area",exact:true}).waitFor({state:"hidden",timeout:30000});
+    check(same(await json(await req(desktop.ctx,layout),"Desktop latest layout"),changed),"Desktop revision did not converge");
+    check(!secondDevice.legacy.length,"Mobile session used legacy route");
+    report("workspace",{independent_same_owner_sessions:true,mobile_emulated:true,desktop_ui_save:true,mobile_api_save:true,stale_write_denied:true,other_owner_read_write_denied:true,desktop_ui_converged:true,physical_device_verified:false});
+  }finally{
+    if(attempted){
+      stage="workspace_cleanup";
+      const result=await req(owner.ctx,project,{method:"DELETE"});
+      check(result.ok()||result.status()===404,"Test project cleanup failed");
+      const after=await json(await req(owner.ctx,root+"/projects"),"Cleanup inventory");
+      check(!after.projects.some(p=>p.id===pid||p.conversations.some(c=>c.id===cid)),"Test project cleanup not confirmed");
+      report("workspace_cleanup",{verified:true});
+    }
+  }
+}
+
 async function main(){
   const cfg=await config();origin=cfg.origin;
   stage="release_attestation";
@@ -216,6 +291,7 @@ async function main(){
   if(caseName==="computer")await computerCase(cap);
   if(caseName==="voice")await voiceCase(cap);
   if(caseName==="frontend")await frontendCase();
+  if(caseName==="workspace")await workspaceCase(cfg);
   check(!owner.legacy.length&&!other.legacy.length,"Legacy route used during live acceptance");
   report("acceptance",{case:caseName,passed:true});
 }
@@ -226,7 +302,7 @@ finally{
     if(voiceId&&!voiceClosed){try{const r=await req(owner.ctx,"/dz/v2/personal/voice/sessions/"+voiceId+"/end",{method:"POST"});report("voice_cleanup",{status:r.status()});}catch{report("voice_cleanup",{unconfirmed:true});}}
     for(const id of ownedFiles){try{const r=await req(owner.ctx,"/dz/v2/personal/files/"+id,{method:"DELETE"});report("artifact_cleanup",{status:r.status()});if(!r.ok())process.exitCode=1;}catch{report("artifact_cleanup",{unconfirmed:true});process.exitCode=1;}}
   }
-  for(const person of [owner,other].filter(Boolean)){try{const r=await req(person.ctx,"/dz/identity/v1/logout",{method:"POST",data:{}});report("logout",{status:r.status()});if(!r.ok())process.exitCode=1;}catch{report("logout",{unconfirmed:true});process.exitCode=1;}}
+  for(const person of [owner,other,secondDevice].filter(Boolean)){try{const r=await req(person.ctx,"/dz/identity/v1/logout",{method:"POST",data:{}});report("logout",{status:r.status()});if(!r.ok())process.exitCode=1;}catch{report("logout",{unconfirmed:true});process.exitCode=1;}}
   for(const ctx of contexts)await ctx.close().catch(()=>{});
   await browser?.close();
 }

@@ -1,5 +1,10 @@
 # Codebase change records
 
+## 2026-12-13 — UI12 real-session workspace acceptance runner
+
+- `web/frontend/scripts/live-acceptance.mjs`: add staging-only workspace case with explicit dedicated unassigned conversation, independent same-owner desktop/mobile-emulated logins, real project revision and owner isolation checks, and verified temporary-project cleanup. No live run yet; physical-device and native Android acceptance remain separate.
+- `web/frontend/scripts/README.md`: document isolated fixture prerequisites and precise evidence scope.
+
 ## 2026-12-13 — UI08 specialized editing and integration reconciliation
 
 - `web/frontend/src/NativeFileLibrary.jsx`: Add bounded CSV grid editing, source-preserving top-level JSON value edits and sanitized Markdown live preview. Reuse owner-scoped immutable revision publication; retain raw source fallback. CSV grid normalizes quoting/record separators; formula-like values are never evaluated. JSON field edits need explicit apply/discard before save. Markdown preview disallows active and external elements.
