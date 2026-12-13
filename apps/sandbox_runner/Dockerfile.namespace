@@ -14,6 +14,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     pkg-config python3-dev libcairo2-dev libpango1.0-dev libgl1 libegl1 \
     fonts-dejavu fonts-liberation texlive-latex-base texlive-latex-extra \
     texlive-fonts-recommended texlive-science dvisvgm imagemagick pandoc \
+    libegl-mesa0 libgl1-mesa-dri libgles2 blender openscad freecad \
     && rm -rf /var/lib/apt/lists/* \
     && chmod u-s,g-s /usr/bin/bwrap
 RUN /usr/bin/python3 -m venv --copies /opt/operly-py \
@@ -28,6 +29,16 @@ RUN /usr/bin/python3 -m venv --copies /opt/operly-py \
 RUN /opt/operly-py/bin/pip check \
     && /opt/operly-py/bin/python -c "import manim, cv2, sympy, sklearn, skimage, seaborn, plotly, networkx, trimesh, moviepy, pydub, xlsxwriter" \
     && command -v latex && command -v dvisvgm && command -v pandoc && command -v ffprobe
+RUN /usr/bin/python3 -m venv --copies /opt/dz-manimgl \
+    && /opt/dz-manimgl/bin/pip install --no-cache-dir 'manimgl==1.7.2' \
+    && /opt/dz-manimgl/bin/pip check \
+    && chmod -R a+rX,go-w /opt/dz-manimgl \
+    && command -v blender && command -v openscad && command -v freecadcmd
+# A small reviewed offline package cache. Install into user workspace only.
+RUN mkdir -p /opt/dz-wheelhouse \
+    && /opt/operly-py/bin/pip download --only-binary=:all: --dest /opt/dz-wheelhouse \
+       'humanize==4.11.0' 'python-dateutil==2.9.0.post0' 'six==1.17.0' 'packaging==24.2' \
+    && chmod -R a+rX,go-w /opt/dz-wheelhouse
 RUN useradd --uid 10001 --user-group --no-create-home --home-dir /workspace/work --shell /bin/bash operly \
     && printf '%s\n' '{"networkPolicy":"off","profile":"coding","isolation":"railway_linux_namespace_v1"}' > /opt/dz-computer-public.json \
     && chmod 0444 /opt/dz-computer-public.json
