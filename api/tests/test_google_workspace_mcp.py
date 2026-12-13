@@ -69,3 +69,15 @@ def test_non_google_providers_retain_resource_parameter_and_origin_check():
         boundary._oauth_target("POST", google.TOKEN, policy)
     assert not google.is_google_workspace("googlegmail", google.ISSUER,
                                          "https://evil.example/mcp")
+
+
+def test_computer_image_packages_google_policy_in_both_runtimes():
+    dockerfile = (Path(__file__).resolve().parents[2] / "apps/sandbox_runner/Dockerfile.namespace").read_text()
+    copies = [line for line in dockerfile.splitlines()
+              if line.startswith("COPY ") and "api/agent_platform/mcp_network_boundary.py" in line]
+    assert len(copies) == 1
+    assert "api/agent_platform/google_workspace_mcp.py" in copies[0]
+    imports = [line for line in dockerfile.splitlines()
+               if "PYTHONPATH=/opt/dz-mcp" in line and " -c " in line]
+    assert len(imports) >= 2
+    assert all("agent_platform.google_workspace_mcp" in line for line in imports)
