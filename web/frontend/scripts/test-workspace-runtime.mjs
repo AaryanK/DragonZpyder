@@ -1,3 +1,4 @@
+import {evaluateWorkbook} from "../src/workbook-calc.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {validDeskLayout,deskGrid,dockDesk,editDesk,DEFAULT_DESK} from "../src/workspace-layout.js";
@@ -11,4 +12,13 @@ test("recursive layouts, tabs, docking and legacy compatibility",()=>{
  assert.ok(validDeskLayout(editDesk(tabs,"work","resize",1)));
  assert.equal(validDeskLayout({...tree,tree:{type:"panel",id:"chat"}}),false);
  assert.equal(validDeskLayout({...tree,columns:[["chat","work","sources"]]}),false);
+});
+
+test("range formulas recalculate with typed inputs and reject cycles and external calls",()=>{
+ const spec={rows:[[2],[4],["text"],[null],[false]],formulas:{B1:"=AVERAGE(A1:A5)",B2:"=MIN(A1:A5)",B3:"=MAX(A1:A5)",B4:"=COUNT(A1:A5)",B5:"=SUM(B1:B4)"}};
+ assert.deepEqual(evaluateWorkbook(spec),{values:{B1:3,B2:2,B3:4,B4:2,B5:11},errors:{}});
+ spec.rows[0][0]=6;
+ assert.equal(evaluateWorkbook(spec).values.B5,17);
+ const invalid=evaluateWorkbook({rows:[["text"]],formulas:{B1:"=AVERAGE(A1:A2)",B2:"=SUM(B2:B3)",B3:"=WEBSERVICE(A1)",B4:"=COUNT(A1:ZZ500)"}});
+ assert.equal(Object.keys(invalid.errors).length,4);
 });
