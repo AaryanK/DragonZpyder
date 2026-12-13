@@ -5,7 +5,7 @@ import {subscribeTranscript,getTranscriptSnapshot,getInitialTranscriptSnapshot,v
 import {extractGenerativeUI,GenerativeUI} from "./GenerativeUI.jsx";
 import {McpWorkspaceApps} from "./McpAppHost.jsx";
 import {NativeFileLibrary} from "./NativeFileLibrary.jsx";
-import {DEFAULT_DESK,DESK_PRESETS,DESK_COMPONENTS,DESK_IDS,validDeskLayout,deskSnapshot,editDesk,moveDesk,verifyRecordedLinks} from "./workspace-layout.js";
+import {DEFAULT_DESK,DESK_PRESETS,DESK_COMPONENTS,DESK_IDS,validDeskLayout,deskSnapshot,editDesk,moveDesk,verifyRecordedLinks,deskGrid} from "./workspace-layout.js";
 
 const route="/dz/v2/personal/projects";
 const uuid=v=>typeof v==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
@@ -233,14 +233,14 @@ function WorkspaceFiles({desk,files,renderFiles}){
 }
 export function WorkspaceDesk({desk,enabled,children,activity,renderFiles}){
  const visible=Boolean(enabled&&desk.layout),{tables,visuals,sources}=useDeskData(desk,visible);
- const layout=visible?desk.layout:DEFAULT_DESK;
+ const layout=visible?desk.layout:DEFAULT_DESK,grid=deskGrid(layout);
  const dragging=React.useRef(null);
  const data=React.useSyncExternalStore(subscribeTranscript,getTranscriptSnapshot,getInitialTranscriptSnapshot);
  const files=visible&&data.visible&&!data.mesh&&!data.archived?[...new Map([...data.files,...data.rows.flatMap(r=>Array.isArray(r.artifacts)?r.artifacts:[])].filter(f=>f&&typeof f.id==="string").map(f=>[f.id,f])).values()].slice(0,100):[];
  const appResults=visible&&data.visible&&!data.mesh&&!data.archived?[...new Map(data.rows.filter(r=>r.role==="assistant"&&uuid(r.widgetRequestId)&&!r.pending&&!r.error&&!r.recoveredResponse).flatMap(r=>validMcpAppResults(r.mcpAppResults)).map(r=>[r.id,r])).values()].slice(-10).reverse():[];
  const panels={chat:React.cloneElement(children,{key:"chat"}),work:<WorkArea key="work" desk={desk} tables={tables} visuals={visuals}/>,sources:<section key="sources" className="dz-desk-pane" aria-label="Sources"><h2>Sources</h2>{sources===undefined?<p role="status">Checking recorded sources…</p>:sources===null?<p role="alert">Recorded sources unavailable.</p>:sources.length===0?<p>No recorded sources in this conversation.</p>:<ul>{sources.map(s=><li key={s.url}><a href={s.url} target="_blank" rel="noopener noreferrer nofollow">{s.title}</a><small>{s.host} · {s.evidence==="direct_read"?"Page read":"Search result"}</small></li>)}</ul>}</section>,files:<WorkspaceFiles desk={desk} files={files} renderFiles={renderFiles}/>,activity:<section className="dz-desk-pane" aria-label="Activity"><h2>Activity</h2>{activity}</section>,apps:<McpWorkspaceApps session={desk.session} scope={desk.cid} visible={visible&&layout.panels.some(p=>p.id==="apps")} results={appResults}/>};
  const ordered=[...layout.panels.map(p=>p.id),...DESK_IDS.filter(id=>!layout.panels.some(p=>p.id===id))];
- return <div className={"dz-desk"+(visible?" dz-desk-active":"")} style={visible?{"--desk-columns":layout.panels.map(p=>"minmax(0,"+p.size+"fr)").join(" ")}:undefined}>
+ return <div className={"dz-desk"+(visible?" dz-desk-active":"")} style={visible?{"--desk-columns":grid.columns,"--desk-rows":grid.rows,"--desk-chat-column":grid.cells.chat.gridColumn,"--desk-chat-row":grid.cells.chat.gridRow}:undefined}>
  {visible&&<section className="dz-desk-controls" aria-label="Workspace layout controls">
  <div className="dz-desk-toolbar"><strong>{desk.preview?.automatic?"Automatic task layout · not saved":desk.preview?"Layout preview · not saved":desk.chatOverride?"This chat layout":desk.personalDefault?"Account default layout":"Project layout"}</strong><span>{desk.receipt?.project?"Project: "+desk.receipt.project.name:"This chat is not assigned to a verified project."}</span>{desk.chatOverride&&!desk.receipt?.chatSnapshot&&<span>Chat layout is local to this tab.</span>}{desk.preview&&desk.receipt?.chatSnapshot?.layout&&desk.receipt?.project&&<span>Saving a project layout preserves your separate chat override.</span>}
  {desk.preview?<><button disabled={desk.busy||!desk.receipt||desk.chatConflict} onClick={desk.keep}>Keep for this chat</button><button disabled={desk.busy||desk.conflict||!desk.receipt?.project||desk.preview.base===null} onClick={desk.save}>Save to this project</button><button disabled={desk.busy} onClick={desk.cancel}>Cancel</button></>:<>{desk.chatOverride&&<button disabled={desk.busy} onClick={desk.resetChat}>Undo chat layout</button>}{desk.receipt?.snapshot?.revision>0&&<button disabled={desk.busy} onClick={desk.undo}>Undo project layout</button>}</>}
@@ -251,6 +251,6 @@ export function WorkspaceDesk({desk,enabled,children,activity,renderFiles}){
  {desk.error&&<p role="alert">{desk.error}</p>}
  <div className="dz-desk-arrange">{layout.panels.map((p,i)=><div key={p.id} onDragOver={e=>{if(dragging.current&&!desk.busy)e.preventDefault();}} onDrop={e=>{e.preventDefault();if(dragging.current&&!desk.busy)desk.edit(dragging.current,"drag",p.id);dragging.current=null;}}><strong draggable={!desk.busy} title="Drag to rearrange" onDragStart={e=>{dragging.current=p.id;e.dataTransfer.effectAllowed="move";e.dataTransfer.setData("text/plain",p.id);}} onDragEnd={()=>{dragging.current=null;}}>{names[p.id]}</strong><button aria-label={"Move "+names[p.id]+" earlier"} disabled={desk.busy||i===0} onClick={()=>desk.edit(p.id,"move",-1)}>←</button><button aria-label={"Move "+names[p.id]+" later"} disabled={desk.busy||i===layout.panels.length-1} onClick={()=>desk.edit(p.id,"move",1)}>→</button><button aria-label={"Resize "+names[p.id]+" smaller"} disabled={desk.busy||p.size===1} onClick={()=>desk.edit(p.id,"resize",-1)}>−</button><button aria-label={"Resize "+names[p.id]+" larger"} disabled={desk.busy||p.size===4} onClick={()=>desk.edit(p.id,"resize",1)}>+</button></div>)}</div>
  </section>}
- {ordered.map(id=>id==="chat"?panels.chat:<div key={id} className="dz-desk-slot" hidden={!visible||!layout.panels.some(p=>p.id===id)}>{panels[id]}</div>)}
+ {ordered.map(id=>id==="chat"?panels.chat:<div key={id} className="dz-desk-slot" style={visible?grid.cells[id]:undefined} hidden={!visible||!layout.panels.some(p=>p.id===id)}>{panels[id]}</div>)}
  </div>;
 }

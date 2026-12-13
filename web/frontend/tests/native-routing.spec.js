@@ -2727,6 +2727,7 @@ test("nested worksheet shares working state between chat and work area without a
  const nested={version:7,type:"layout",title:"Working results",columns:1,children:[sheet,{version:7,type:"data_grid",title:"Comparison",columns:["Item","Value"],rows:[["A",7],["B",8]]}]};
  const proposal={version:7,type:"workspace_layout",title:"Worksheet layout",layout:{panels:[{id:"work",size:3},{id:"chat",size:2}]}};
  const fence=d=>["\x60\x60\x60dz-ui",JSON.stringify(d),"\x60\x60\x60"].join("\n");
+ await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
  let writes=0,chatWrites=0;
  let snapshot={revision:0,layout:null,previous_layout:null};
  await page.setViewportSize({width:1560,height:900});

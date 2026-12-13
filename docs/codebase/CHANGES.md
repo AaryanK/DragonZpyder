@@ -1,5 +1,11 @@
 # Codebase change records
 
+## 2026-12-13 — Workspace runtime incremental qualification
+
+- `api/agent_platform/artifacts.py`, `api/agent_platform/first_party_chat.py`, `api/agent_platform/harness.py`, `api/agent_platform/product_appearance.py`, `api/agent_platform/surfaces/web.py`, `api/agent_platform/tool_outcomes.py`, `api/main.py`, `api/tests/test_product_appearance.py`: retained-source metadata, scoped layout and revision APIs, model guidance and failure classification.
+- `web/frontend/src/GenerativeUI.jsx`, `web/frontend/src/NativeFileLibrary.jsx`, `web/frontend/src/PersonalTemplate.jsx`, `web/frontend/src/WorkspaceDesk.jsx`, `web/frontend/src/workbook-calc.js`, `web/frontend/src/workspace-state.js`, `web/frontend/tests/native-routing.spec.js`: reactive worksheets, artifact editor, calculation and scope regression. Add missing CSRF fixture cookie rather than bypassing auth.
+- `web/frontend/src/workspace-layout.js`, `api/agent_platform/first_party_chat.py`: optional validated columns of vertically stacked registered panels, preserving legacy flat layouts.
+
 ## 2026-12-13 — Reactive workspace foundation (increment 1)
 
 - `api/agent_platform/product_appearance.py`, `first_party_chat.py`: fence foreground task layout requests from account-wide workspace preset writes. Explicit global defaults and manual Customize remain available; existing approved durable workflow scope is unchanged.

@@ -329,12 +329,17 @@ class DeskPanel(BaseModel):
 class DeskLayout(BaseModel):
     model_config = ConfigDict(extra="forbid")
     panels: list[DeskPanel] = Field(min_length=2, max_length=6)
+    columns: list[list[Literal["chat","work","sources","files","activity","apps"]]] | None = Field(default=None,min_length=1,max_length=6)
 
     @model_validator(mode="after")
     def unique_panels(self):
         ids = {p.id for p in self.panels}
         if len(ids) != len(self.panels) or "chat" not in ids:
             raise ValueError("Include chat exactly once and do not repeat any panel")
+        if self.columns is not None:
+            flat=[p for column in self.columns for p in column]
+            if any(not column or len(column)>6 for column in self.columns) or len(flat)!=len(ids) or set(flat)!=ids:
+                raise ValueError("Every panel must occur in exactly one nonempty column")
         return self
 
 class DeskLayoutPatch(BaseModel):
@@ -349,7 +354,7 @@ def _desk_snapshot(row):
     def decode(value):
         if value is None:
             return None
-        return DeskLayout.model_validate(json.loads(value) if isinstance(value, str) else value).model_dump()
+        return DeskLayout.model_validate(json.loads(value) if isinstance(value, str) else value).model_dump(exclude_none=True)
     return {"revision": int(row["revision"]), "layout": decode(row["layout"]),
             "previous_layout": decode(row["previous_layout"])}
 
@@ -367,7 +372,7 @@ async def _write_desk(db, owner, project_id, payload):
             raise HTTPException(409, "Conversation is no longer in this project")
         if prior["revision"] != payload.expected_revision:
             raise HTTPException(409, "Project layout changed; refresh before saving")
-        layout = payload.layout.model_dump() if payload.layout is not None else None
+        layout = payload.layout.model_dump(exclude_none=True) if payload.layout is not None else None
         if layout == prior["layout"]:
             return prior
         revision = prior["revision"] + 1
@@ -397,7 +402,7 @@ async def _write_conversation_desk(db, owner, cid, payload):
         prior=await _read_conversation_desk(db,owner,cid)
         if prior["revision"]!=payload.expected_revision:
             raise HTTPException(409,"Conversation layout changed; refresh before saving")
-        layout=payload.layout.model_dump() if payload.layout is not None else None
+        layout=payload.layout.model_dump(exclude_none=True) if payload.layout is not None else None
         if layout==prior["layout"]:
             return prior
         revision=prior["revision"]+1

@@ -675,3 +675,7 @@ html.dz-sidebar-collapsed:is([data-v4-nav="top"],[data-v4-nav="bottom"]) #app-sh
 .dz-layout-option>button,.dz-sheet-actions>button{border:1px solid var(--v4-line);background:var(--v4-fill);color:var(--v4-ink);border-radius:8px;padding:7px 12px;font:inherit;cursor:pointer}
 .dz-work-visuals{display:grid;gap:12px;margin-bottom:16px;min-width:0}
 .dz-reactive-sheet{display:grid;gap:12px;min-width:0}.dz-reactive-sheet table{border-collapse:collapse;width:100%;text-align:left}.dz-reactive-sheet :is(td,th){padding:8px;border-bottom:1px solid var(--v4-line)}.dz-reactive-sheet input{width:100%;min-width:0;color:inherit;background:var(--v4-panel);border:1px solid var(--v4-line);border-radius:6px;padding:6px}.dz-sheet-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.dz-sheet-actions span{font-size:12px;color:var(--v4-muted);flex:1}
+
+/* Optional stacked columns share one grid without remounting chat. */
+@media(min-width:1201px){#app-shell.dz-luminous-v4 .dz-desk-active{grid-template-rows:var(--desk-rows,auto minmax(0,1fr))}#app-shell.dz-luminous-v4 .dz-desk-active>.workspace{grid-column:var(--desk-chat-column,auto)!important;grid-row:var(--desk-chat-row,2)!important}}
+.dz-layout-thumbnail>.dz-layout-thumbnail-column{display:flex;flex-direction:column;gap:4px;padding:0;border:0;background:none}.dz-layout-thumbnail-column>div{display:grid;place-items:center;flex:1;padding:5px;border:1px solid var(--v4-line);border-radius:5px;background:var(--v4-panel);min-width:0}

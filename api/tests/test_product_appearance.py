@@ -240,3 +240,12 @@ def test_conversation_layout_revision_and_owner_isolation():
         restored=await _write_conversation_desk(db,"a",cid,ConversationLayoutPatch(expected_revision=1,layout=None))
         assert restored=={"revision":2,"layout":None,"previous_layout":layout}
     asyncio.run(run())
+
+
+def test_stacked_workspace_layout_contract():
+    from agent_platform.first_party_chat import DeskLayout
+    panels=[{"id":"chat","size":2},{"id":"work","size":3},{"id":"sources","size":1}]
+    assert DeskLayout(panels=panels,columns=[["work","sources"],["chat"]]).model_dump(exclude_none=True)=={"panels":panels,"columns":[["work","sources"],["chat"]]}
+    for columns in [[["work"],["chat"]],[["chat","work","work"],["sources"]],[[],["chat","work","sources"]]]:
+        with pytest.raises(ValidationError):
+            DeskLayout(panels=panels,columns=columns)
