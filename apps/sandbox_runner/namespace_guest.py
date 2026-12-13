@@ -194,7 +194,7 @@ def main():
     # The trusted supervisor is nondumpable and PID 1. User code is launched
     # only by the existing helper, which installs inherited seccomp first.
     requested = packet["arguments"].get("timeout_seconds", 30)
-    if type(requested) is not int or not 1 <= requested <= 120:
+    if type(requested) is not int or not 1 <= requested <= 480:
         raise ValueError("Invalid guest deadline")
     code, data = call_helper([packet["tool"], str(request)], max(80, requested+15), max(75, requested+10))
     result = json.loads(data)
