@@ -674,7 +674,7 @@ def test_published_conversation_artifact_scope_real_postgres(monkeypatch):
             # without changing production migration state or other test records.
             await db.execute("""CREATE TEMP TABLE dz_first_party_chat_requests(
                 owner_id text,request_id uuid,conversation_id uuid,status text,
-                cancel_requested boolean DEFAULT false,response jsonb)""")
+                cancel_requested boolean DEFAULT false,response jsonb,created_at timestamptz DEFAULT now())""")
             final=await artifacts.put(db,owner=owner,name="lesson.txt",mime="text/plain",
                 data=b"fixture video bytes",direction="generated",run_id=prior)
             hidden=await artifacts.put(db,owner=owner,name="draft.txt",mime="text/plain",
