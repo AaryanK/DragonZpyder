@@ -265,6 +265,11 @@ class GoogleStatelessClient:
         return raw
 
 
+def use_google_stateless_transport(grant, *, interactive_form=False):
+    from .google_workspace_mcp import endpoint,SERVICES
+    return bool(interactive_form and grant.url in {endpoint(service) for service in SERVICES})
+
+
 @asynccontextmanager
 async def open_sdk_client(grant,*,interactive_form=False,metadata_only=False):
     """Use SDK negotiation on an already reviewed, authorized HTTPS endpoint.
@@ -297,8 +302,7 @@ async def open_sdk_client(grant,*,interactive_form=False,metadata_only=False):
                 **({"proxy":"http://127.0.0.1:18443"} if os.getenv("DRAGONZPYDER_MCP_ISOLATED_CHILD")=="1" else {}),
                 event_hooks={"request":[check_request]},
                 limits=httpx.Limits(max_connections=4,max_keepalive_connections=2)) as http:
-            from .google_workspace_mcp import endpoint,SERVICES
-            if interactive_form and grant.url in {endpoint(service) for service in SERVICES}:
+            if use_google_stateless_transport(grant,interactive_form=interactive_form):
                 # Keep ordinary discovery/invocation on the already deployed
                 # SDK path. The unqualified stateless implementation is only
                 # used by the separately gated approval service. No automatic
