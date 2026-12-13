@@ -68,7 +68,7 @@ export async function runNamespace(input,{timeoutSeconds=90,ownerDisk=null}={}){
   if(Boolean(ownerDisk)!==(input?.persistent===true))throw fail("Namespace disk mode mismatch");
   const raw=Buffer.from(JSON.stringify(input));
   if(raw.length>MAX_PACKET)throw fail("Namespace request exceeds bound");
-  if(!Number.isInteger(timeoutSeconds)||timeoutSeconds<10||timeoutSeconds>155)throw fail("Invalid namespace deadline");
+  if(!Number.isInteger(timeoutSeconds)||timeoutSeconds<10||timeoutSeconds>515)throw fail("Invalid namespace deadline");
   return new Promise((resolve,reject)=>{
     // GNU timeout is a separate watchdog. bwrap ties guest PID 1 to its
     // parent's lifetime. Closing the PID namespace kills all descendants.
@@ -170,7 +170,7 @@ export class NamespaceComputerBackend{
     this.host=host;this.db=coordination;this.executeNamespace=execute;this.boot=crypto.randomUUID();
     if(personalFilesKey!==null&&(!Buffer.isBuffer(personalFilesKey)||personalFilesKey.length!==32))throw fail("Personal filesystem key unavailable");
     this.personalFilesKey=personalFilesKey;this.prepareDisk=prepareDisk;
-    this.maxDeadline=process.env.DRAGONZPYDER_COMPUTER_EXTENDED_COMMANDS_ENABLED==="1"?120:60;
+    this.maxDeadline=process.env.DRAGONZPYDER_COMPUTER_DURABLE_LONG_COMMANDS_ENABLED==="1"?480:process.env.DRAGONZPYDER_COMPUTER_EXTENDED_COMMANDS_ENABLED==="1"?120:60;
     this.maxSessions=maxSessions;this.sessions=new Map();this.busy=new Set();this.creating=new Set();
   }
   expected(scope){return namespaceId(this.host,scope);}
@@ -233,7 +233,7 @@ export class NamespaceComputerBackend{
        Object.keys(payload).some(k=>!["scope","tool","arguments"].includes(k)))throw fail("Personal process request rejected",422);
     const scope=parseScope(payload.scope),tool=payload.tool;
     if(scope.scopeKind!=="personal")throw fail("Personal process scope rejected",403);
-    const args=parseToolArguments(tool,payload.arguments,this.maxDeadline);
+    const args=parseToolArguments(tool,payload.arguments,Math.min(120,this.maxDeadline));
     // The signed per-operation scope is an execution lease, not a computer.
     // Existing durable claims enforce the physical slot and no replay.
     const allocation=await this.create({scope,profile:"coding",ttlSeconds:240,personalFiles:true});
