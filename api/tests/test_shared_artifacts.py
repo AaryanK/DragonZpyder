@@ -439,3 +439,22 @@ def test_word_native_rich_runs_and_inline_image_readback():
         render_document("docx",{**spec,"images":[{**image,"data_base64":"not an image"}]})
     with pytest.raises(ValueError,match="Word run"):
         render_document("docx",{**spec,"rich_paragraphs":[{"alignment":"center","runs":[{**run,"size":200}]}]})
+
+
+def test_native_slide_elements_and_blank_layout_readback():
+    from pptx import Presentation
+    from pptx.util import Inches
+    element={"type":"rectangle","text":"Custom text","x":1,"y":2,"w":3,"h":1,"fill":"#D9E9ED","color":"#17354A","size":18,"bold":True}
+    spec={"title":"Composition","slides":[{"title":"Canvas","layout":"blank","elements":[element]},
+          {"title":"Standard","bullets":["Body"],"elements":[{**element,"type":"ellipse","text":"Circle"}]}]}
+    deck=Presentation(BytesIO(render_document("pptx",spec)))
+    assert len(deck.slides)==2
+    shape=next(x for x in deck.slides[0].shapes if x.name=="DZ authored element 1")
+    assert (shape.left,shape.top,shape.width,shape.height)==tuple(Inches(n) for n in (1,2,3,1))
+    assert shape.text=="Custom text"
+    assert shape.text_frame.paragraphs[0].font.bold
+    assert str(shape.fill.fore_color.rgb)=="D9E9ED"
+    with pytest.raises(ValueError,match="slide element position"):
+        render_document("pptx",{"slides":[{"title":"Outside","elements":[{**element,"x":13}]}]})
+    with pytest.raises(ValueError,match="slide layout"):
+        render_document("pptx",{"slides":[{"title":"Invalid","layout":"blank","bullets":["Hidden content"]}]})

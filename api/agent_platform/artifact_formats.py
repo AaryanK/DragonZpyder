@@ -362,6 +362,60 @@ def _verify_word_rich_content(doc,data,expected,images):
             raise ValueError("Word image readback failed")
 
 
+def _slide_elements(slide, elements, slide_width, slide_height):
+    from pptx.util import Inches,Pt
+    from pptx.dml.color import RGBColor
+    from pptx.enum.shapes import MSO_SHAPE
+    if not isinstance(elements,list) or len(elements)>20:
+        raise ValueError("Invalid slide elements")
+    expected=[]
+    for i,entry in enumerate(elements):
+        if not isinstance(entry,dict) or set(entry)!={"type","text","x","y","w","h","fill","color","size","bold"}:
+            raise ValueError("Invalid slide element")
+        kind=entry["type"]
+        if (kind not in ("textbox","rectangle","ellipse") or not isinstance(entry["text"],str)
+                or len(entry["text"])>500 or type(entry["size"]) is not int or not 8<=entry["size"]<=60
+                or type(entry["bold"]) is not bool or not isinstance(entry["color"],str)
+                or not re.fullmatch(r"#[0-9a-fA-F]{6}",entry["color"])
+                or (entry["fill"] is not None and (not isinstance(entry["fill"],str)
+                    or not re.fullmatch(r"#[0-9a-fA-F]{6}",entry["fill"])))):
+            raise ValueError("Invalid slide element")
+        if any(type(entry[k]) not in (int,float) or not math.isfinite(entry[k]) for k in ("x","y","w","h")):
+            raise ValueError("Invalid slide element position")
+        x,y,w,h=[Inches(entry[k]) for k in ("x","y","w","h")]
+        if min(x,y)<0 or min(w,h)<Inches(.25) or x+w>slide_width or y+h>slide_height:
+            raise ValueError("Invalid slide element position")
+        shape=(slide.shapes.add_textbox(x,y,w,h) if kind=="textbox"
+               else slide.shapes.add_shape(MSO_SHAPE.RECTANGLE if kind=="rectangle" else MSO_SHAPE.OVAL,x,y,w,h))
+        name="DZ authored element "+str(i+1)
+        shape.name=name
+        if entry["fill"] is None:
+            shape.fill.background()
+        else:
+            shape.fill.solid()
+            shape.fill.fore_color.rgb=RGBColor.from_string(entry["fill"][1:].upper())
+        shape.line.fill.background()
+        tf=shape.text_frame
+        tf.word_wrap=True
+        tf.text=entry["text"]
+        for paragraph in tf.paragraphs:
+            paragraph.font.size=Pt(entry["size"])
+            paragraph.font.bold=entry["bold"]
+            paragraph.font.color.rgb=RGBColor.from_string(entry["color"][1:].upper())
+        expected.append((name,(x,y,w,h),entry["text"]))
+    return expected
+
+
+def _verify_slide_elements(slide,expected):
+    actual={shape.name:shape for shape in slide.shapes if shape.name.startswith("DZ authored element ")}
+    if len(actual)!=len(expected):
+        raise ValueError("Slide element readback failed")
+    for name,bounds,text in expected:
+        shape=actual.get(name)
+        if shape is None or (shape.left,shape.top,shape.width,shape.height)!=bounds or shape.text!=text:
+            raise ValueError("Slide element readback failed")
+
+
 def render_document(kind: str, spec: dict) -> bytes:
     if kind not in MIME or not isinstance(spec,dict):
         raise ValueError("Unsupported document type or invalid specification")
@@ -584,12 +638,20 @@ def render_document(kind: str, spec: dict) -> bytes:
         deck.slide_width=Inches(13.3333)
         deck.slide_height=Inches(7.5)
         deck.core_properties.title=title
+        expected_elements=[]
         for entry in slides:
             if not isinstance(entry,dict) or not isinstance(entry.get("title"),str) or len(entry["title"])>100:
                 raise ValueError("Invalid slide title")
             bullets=strings(entry.get("bullets",[]),6)
             if any(len(b)>180 for b in bullets):
                 raise ValueError("Slide bullet too long")
+            layout=entry.get("layout","standard")
+            if layout not in ("standard","blank") or layout=="blank" and (bullets or "chart" in entry):
+                raise ValueError("Invalid slide layout")
+            if layout=="blank":
+                slide=deck.slides.add_slide(deck.slide_layouts[6])
+                expected_elements.append(_slide_elements(slide,entry.get("elements",[]),deck.slide_width,deck.slide_height))
+                continue
             slide=deck.slides.add_slide(deck.slide_layouts[1])
             heading=slide.shapes.title
             heading.left,heading.top,heading.width,heading.height=Inches(.65),Inches(.55),Inches(12),Inches(1.0)
@@ -637,10 +699,13 @@ def render_document(kind: str, spec: dict) -> bytes:
             p.text=str(len(deck.slides))
             p.font.size=Pt(10)
             p.font.color.rgb=RGBColor.from_string("64748B")
+            expected_elements.append(_slide_elements(slide,entry.get("elements",[]),deck.slide_width,deck.slide_height))
         deck.save(out)
         checked=Presentation(BytesIO(out.getvalue()))
         if len(checked.slides)!=len(slides) or sum(s.has_chart for sl in checked.slides for s in sl.shapes)!=sum("chart" in s for s in slides):
             raise ValueError("PPTX readback failed")
+        for slide,expected in zip(checked.slides,expected_elements):
+            _verify_slide_elements(slide,expected)
     data=out.getvalue()
     if len(data)>10*1024*1024:
         raise ValueError("Generated artifact exceeds limit")
