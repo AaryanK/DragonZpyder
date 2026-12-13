@@ -1,5 +1,21 @@
 # Codebase change records
 
+## 2026-12-13 — Objective reliability integration and precise recovery
+
+- `api/agent_platform/mcp_managed_catalog.py`: Integrate #394's current-account action resolution before describe/prepare. Live metadata cache remains authority-rechecked; current exact schemas still gate dispatch.
+- `api/tests/test_dynamic_mcp_onboarding.py`: Integrate cross-turn discovery, external-recipient, unknown-tool and revocation regressions.
+- `api/admin_evidence.py`: Integrate #395 independent aggregate gateway coverage when application lookup cannot establish a unique correlation; retain newer develop transport implementation; expose missing advertised action code.
+- `api/tests/test_admin_evidence.py`: Cover absent, unavailable and ambiguous application ledger correlation without leaking owner/call IDs.
+- `api/observability.py`: Send the reviewed Langfuse ingestion version header.
+- `apps/sandbox_runner/trace_export.mjs`: Send the same ingestion version header from the isolated runner.
+- `api/agent_platform/first_party_chat.py`: Retain effective objective/selected artifacts through approval resumes; reject superseded continuation requests under the conversation lock; propagate reconciliation requirements from ancestors.
+- `api/agent_platform/runtime.py`: Clear only an exact proven pre-dispatch failure after a subsequent observed matching action receipt; retain unresolved/uncertain effects.
+- `api/agent_platform/execution_contract.py`: Keep objective status unconfirmed on an external action failure even when artifacts are verified.
+- `api/agent_platform/run_telemetry.py`: Include missing advertised action in the closed diagnostic code set.
+- `api/tests/test_cross_capability_media.py`: Cover exact matching, unrelated actions, reserved effects and approval ancestry.
+
+Retain newer pinned Google routing implementation from develop rather than reintroducing superseded #395 transport. Original CI: #393 image build and isolation passed but Manim/PyAV encoder failed; #395 authenticated GitHub reads passed both SDKs, public Workspace discovery blocked five services. Latest integrated CI and real authorized attachment send/readback remain required. No production scope expansion or deployment.
+
 ## 2026-12-13 — Objective reliability and artifact continuity
 
 - `api/admin_evidence.py`: Project closed failure categories in per-request callback evidence, excluding raw provider content.
