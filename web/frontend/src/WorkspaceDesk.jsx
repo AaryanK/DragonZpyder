@@ -16,7 +16,8 @@ export function useWorkspaceDesk(state,enabled){
  const active=React.useRef(null);
  const scoped=x=>x?.session===session&&x?.cid===cid;
  const receipt=scoped(loaded)?loaded:null,preview=scoped(draft)?draft:null;
- const chatLayout=local?.session===session&&local.chats.has(cid)?local.chats.get(cid):undefined;
+ const chatEntry=local?.session===session?local.chats.get(cid):undefined;
+ const chatLayout=chatEntry?.layout;
  const saved=chatLayout!==undefined?chatLayout:receipt?.snapshot?.layout??null;
  const layout=preview?.layout??saved;
  const current=()=>Boolean(session&&workspaceState.session===session&&workspaceState.conversationId===cid&&!workspaceState.archiveSelected);
@@ -51,12 +52,12 @@ export function useWorkspaceDesk(state,enabled){
  function cancel(){if(current()&&!busy){setDraft(null);setError(null);}}
  function keep(){
    if(!preview||!current()||busy)return;
-   setLocal(old=>{const chats=new Map(old?.session===session?old.chats:[]);chats.set(cid,preview.layout);return {session,chats};});
+   setLocal(old=>{const chats=new Map(old?.session===session?old.chats:[]);chats.set(cid,{layout:preview.layout,previous:chats.get(cid)?.layout});return {session,chats};});
    setDraft(null);setError(null);
  }
  function resetChat(){
    if(!current()||busy)return;
-   setLocal(old=>{const chats=new Map(old?.session===session?old.chats:[]);chats.delete(cid);return {session,chats};});
+   setLocal(old=>{const chats=new Map(old?.session===session?old.chats:[]);const entry=chats.get(cid);if(entry?.previous)chats.set(cid,{layout:entry.previous,previous:entry.layout});else chats.delete(cid);return {session,chats};});
  }
  const conflict=Boolean(preview&&receipt?.snapshot&&(preview.base!==receipt.snapshot.revision||preview.projectId!==receipt.project?.id));
  function rebase(){
@@ -72,11 +73,11 @@ export function useWorkspaceDesk(state,enabled){
      const projects=await requestJson(route,{signal:ctx.c.signal});
      if(!projects.projects?.some(p=>p.id===receipt.project.id&&p.conversations?.some(x=>x.id===cid)))throw Error("Chat is no longer in the displayed project. Refresh before saving.");
      if(!current()||active.current!==ctx)return;
-     const snapshot=deskSnapshot(await requestJson(projectPath(receipt.project.id),{method:"PATCH",body:{expected_revision:revision,layout:value},signal:ctx.c.signal}));
+     const snapshot=deskSnapshot(await requestJson(projectPath(receipt.project.id),{method:"PATCH",body:{expected_revision:revision,layout:value,conversation_id:cid},signal:ctx.c.signal}));
      if(!current()||active.current!==ctx)return;
      if(JSON.stringify(snapshot.layout)!==JSON.stringify(value))throw Error("Layout save was not confirmed.");
-     setLoaded({...receipt,snapshot});setDraft(null);resetChat();
-     // resetChat's busy closure is false at invocation; remove any chat override explicitly.
+     setLoaded({...receipt,snapshot});setDraft(null);
+     // A confirmed project save clears only this chat override.
      setLocal(old=>{const chats=new Map(old?.session===session?old.chats:[]);chats.delete(cid);return {session,chats};});
    }catch(e){
      if(current()&&active.current===ctx){setError({session,cid,message:e.status===409?"Project layout changed. Your draft is preserved. Review the latest revision before saving.":e.message||"Layout save not confirmed."});
