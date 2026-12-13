@@ -1017,3 +1017,5 @@ Existing paths: `web/main.py`, `web/frontend/src/runtime.jsx`, `web/frontend/src
 
 - [`web/frontend/src/workspace-layout.js`](../../web/frontend/src/workspace-layout.js) — Bounded layout and source verification helpers.
 - [`web/frontend/src/WorkspaceDesk.jsx`](../../web/frontend/src/WorkspaceDesk.jsx) — Research desk presentation controller and trusted panels.
+
+- [`web/frontend/src/McpAppHost.jsx`](../../web/frontend/src/McpAppHost.jsx) — Official MCP Apps bridge, isolated view lifecycle and reviewed browser read actions.
