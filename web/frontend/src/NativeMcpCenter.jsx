@@ -19,6 +19,11 @@ async function nativeRequest(path,options={}){
     throw Error(e.status===404?"Connected apps are not available for this request. Core chat is still available.":e.status===401?"Your session expired. Sign in again to manage connected apps.":e.status===503?"Connected apps are temporarily unavailable. Try refreshing.":e.message||"Connection request failed.");
   }
 }
+// Keep provider identity opaque for requests; display names are presentation only.
+const appNames = Object.freeze({googlegmail:"Gmail",googledrive:"Google Drive",googledocs:"Google Docs",googlesheets:"Google Sheets",googleslides:"Google Slides",googlecalendar:"Google Calendar",googlechat:"Google Chat",googletasks:"Google Tasks",googlepeople:"Google Contacts",github:"GitHub",notion:"Notion",linear:"Linear",operly:"Operly"});
+export function mcpProviderName(provider){
+  return Object.prototype.hasOwnProperty.call(appNames,provider)?appNames[provider]:String(provider||"App").split(/[-_]/).filter(Boolean).map(word=>word[0]?.toUpperCase()+word.slice(1)).join(" ");
+}
 const aliasValid=v=>typeof v==="string"&&/^c[a-f0-9]{30}$/.test(v);
 const providerValid=v=>typeof v==="string"&&/^[a-z][a-z0-9_-]{1,30}$/.test(v);
 const scopesOf=v=>Array.isArray(v)?v.filter(x=>typeof x==="string"&&x.length<=160).slice(0,100):null;
@@ -74,20 +79,25 @@ function GitHubSetup({accountId,session,onReady}){
 export function McpConnectionInline({request,origin}){
   const s=useWorkspaceState();
   const [busy,setBusy]=useState(false),[note,setNote]=useState(""),[githubAlias,setGithubAlias]=useState(null);
-  const guard=useRef(null);
+  const guard=useRef(null),popupRef=useRef(null);
   const provider=request?.provider_id,mode=request?.mode,alias=request?.connection_id;
+  const name=mcpProviderName(provider);
+  const [phase,setPhase]=useState("idle");
+  const closePopup=()=>{try{popupRef.current?.close();}catch{}popupRef.current=null;};
+  const cancel=()=>{guard.current?.abort();guard.current=null;closePopup();setBusy(false);setPhase("cancelled");setNote("Connection not confirmed. You can try again when ready.");};
   const valid=providerValid(provider)&&(mode==="connect"&&!alias||mode==="enable"&&aliasValid(alias));
   const current=()=>Boolean(origin&&workspaceState.session===origin.session&&workspaceState.conversationId===origin.conversationId&&workspaceState.selectionVersion===origin.selectionVersion&&!workspaceState.archiveSelected);
-  useEffect(()=>()=>guard.current?.abort(),[origin?.session,origin?.conversationId,origin?.selectionVersion,provider,mode,alias]);
+  useEffect(()=>()=>{guard.current?.abort();guard.current=null;closePopup();},[origin?.session,origin?.conversationId,origin?.selectionVersion,provider,mode,alias]);
   async function connect(){
     if(!valid||!current()||guard.current&&!guard.current.signal.aborted||s.sending)return;
     const popup=mode==="connect"?window.open("about:blank","_blank","popup,width=540,height=700"):null;
-    if(mode==="connect"&&!popup){setNote("Allow the sign-in window, then try again.");return;}
+    if(mode==="connect"&&!popup){setPhase("error");setNote("Your browser blocked the sign-in window. Allow pop-ups for this site, then retry.");return;}
+    popupRef.current=popup;
     if(popup)try{popup.opener=null;}catch{}
     const controller=new AbortController();guard.current=controller;
     const signal=controller.signal;
     const live=()=>!signal.aborted&&current();
-    setBusy(true);setNote("");
+    setBusy(true);setPhase("starting");setNote("");setGithubAlias(null);
     try{
       const [p,c]=await Promise.all([nativeRequest("/dz/internal/mcp/providers",{signal}),nativeRequest("/dz/internal/mcp/connections",{signal})]);
       if(!live())return;
@@ -105,7 +115,8 @@ export function McpConnectionInline({request,origin}){
         const url=new URL(start.authorization_url);
         if(url.protocol!=="https:"||url.username||url.password)throw Error("Invalid provider authorization URL.");
         popup.location.replace(url.href);
-        setNote("Complete sign-in and grant access in the provider window.");
+        setPhase("authorizing");
+        setNote("Finish authorization in the "+name+" window. If access is blocked, close that window, cancel here, and try again after resolving the provider error.");
         let connected=false;
         for(let i=0;i<120&&live();i++){
           await new Promise(resolve=>setTimeout(resolve,2500));
@@ -115,36 +126,40 @@ export function McpConnectionInline({request,origin}){
           if(accounts.length===1&&accounts[0].automatic_chat&&accounts[0].automatic_actions){connected=true;break;}
           if(accounts.length>1)throw Error("Multiple accounts connected. Select the intended one in Connected Apps.");
         }
-        if(!connected)throw Error("Connection not confirmed. Check Connected Apps before trying again.");
+        if(!connected)throw Error("Authorization was not confirmed. If the provider denied access, check account eligibility and permissions, then retry.");
       }
       if(!live())return;
       if(provider==="github"){
         const id=mode==="enable"?alias:accounts[0]?.connection_id;
         if(!aliasValid(id))throw Error("GitHub account not confirmed.");
-        setGithubAlias(id);
+        setGithubAlias(id);setPhase("connected");
         setNote("GitHub account saved. Verify repository access before continuing.");
         return;
       }
       // The original objective and previous receipts remain in the same
       // conversation. Start a fresh authorized turn; do not replay the old request.
       if(popup)try{popup.close();}catch{}
-      setNote("Access confirmed. Continuing in this conversation.");
+      setPhase("connected");setNote("Access confirmed. Continuing in this conversation.");
       if(typeof workspaceState.prompt==="function"&&!workspaceState.sending&&!workspaceState.recoveryLocked&&!workspaceState.runLimitReached){
         workspaceState.prompt("The requested "+provider+" account is now authorized. Continue my previous task in this conversation from the recorded results. Check the actual provider state first; do not replay completed or uncertain operations, and retain all original constraints.");
       }else setNote("Access confirmed. Send a follow-up to continue the previous task.");
     }catch(error){
-      if(live())setNote(error.message||"Connection was not confirmed.");
+      if(live()){setPhase("error");setNote(error.message||"Connection was not confirmed.");}
     }finally{
-      if(popup)try{popup.close();}catch{}
+      if(popupRef.current===popup)closePopup();
       if(guard.current===controller){guard.current=null;if(live())setBusy(false);}
     }
   }
   if(!valid||!origin)return null;
-  return <section className="approval-inline" aria-label="Connect app to continue">
-    <b>{mode==="connect"?"Connect ":"Enable access to "}{provider}</b>
-    <p>Authorize this account once for requested foreground reads and writes, including live-discovered tools within provider permissions. You can revoke access in Connected Apps. Explicit provider review requirements still apply.</p>
-    <button type="button" className="approve-btn" disabled={busy||s.sending||s.recoveryLocked} onClick={()=>void connect()}>{busy?"Checking connection…":mode==="connect"?"Connect and continue":"Enable and continue"}</button>
-    {note&&<p role="status">{note}</p>}
+  return <section className="dz-connect-card" aria-label={name+" connection"} aria-busy={busy}>
+    <div className="dz-connect-header"><span className="dz-connect-icon" aria-hidden="true"><UiIcon name="plug" size={25}/></span><div><span className="dz-connect-kicker">{phase==="connected"?"Connected":phase==="authorizing"?"Waiting for authorization":phase==="error"?"Connection needs attention":"App access required"}</span><h3>{mode==="connect"?"Connect "+name:"Enable "+name}</h3></div></div>
+    <p>Allow DragonZpyder to use {name} for your requested tasks, within the permissions you approve. You can change access or disconnect in Connected Apps.</p>
+    {note&&<div className={"dz-connect-note"+(phase==="error"?" is-error":"")} role={phase==="error"?"alert":"status"}>{note}</div>}
+    <div className="dz-connect-actions">
+      {phase!=="connected"&&<button type="button" className="approve-btn dz-connect-primary" disabled={busy||s.sending||s.recoveryLocked} onClick={()=>void connect()}>{busy?(phase==="authorizing"?"Waiting for "+name+"…":"Preparing connection…"):phase==="error"||phase==="cancelled"?"Try again":mode==="connect"?"Connect "+name:"Enable access"}</button>}
+      {busy&&<button type="button" className="dz-connect-secondary" onClick={cancel}>Cancel</button>}
+    </div>
+    {mode==="connect"&&phase!=="connected"&&<small>Opens the provider’s secure sign-in window. Your task stays in this chat.</small>}
     {githubAlias&&current()&&<GitHubSetup key={githubAlias} accountId={githubAlias} session={origin.session} onReady={()=>{
       if(current()&&typeof workspaceState.prompt==="function"&&!workspaceState.sending&&!workspaceState.recoveryLocked&&!workspaceState.runLimitReached)workspaceState.prompt("My GitHub repository access is verified. Continue my previous task from recorded results; retain the original constraints and do not replay completed or uncertain operations.");
     }}/>}
@@ -285,8 +300,8 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
               <label><input type="checkbox" disabled={busy||!ready||account.status!=="active"||(!selection.includes(account.connection_id)&&selection.length>=10)}
                 checked={selection.includes(account.connection_id)}
                 onChange={e=>toggle(account.connection_id,e.target.checked)}/>
-                {" "}<strong>{account.label||account.provider_id}</strong></label>
-              <small>{account.provider_id} · {statusLabel(account.status)}{account.status==="active"?(account.automatic_chat?" · Automatic chat reads enabled":" · Manual access only"):""}</small>
+                {" "}<strong>{account.label&&account.label!==account.provider_id?account.label:mcpProviderName(account.provider_id)}</strong></label>
+              <small>{mcpProviderName(account.provider_id)} · {statusLabel(account.status)}{account.status==="active"?(account.automatic_chat?" · Automatic chat reads enabled":" · Manual access only"):""}</small>
               {account.status==="active"&&<label><input type="checkbox" aria-label={"Allow automatic chat reads for "+(account.label||account.provider_id)} checked={account.automatic_chat} disabled={busy||!ready} onChange={e=>void setAutomatic(account,e.target.checked)}/> Allow automatic chat reads</label>}
               {account.status==="active"&&<label><input type="checkbox" aria-label={"Allow foreground writes for "+(account.label||account.provider_id)} checked={account.automatic_actions} disabled={busy||!ready} onChange={e=>void setAutomatic(account,e.target.checked||account.automatic_chat,e.target.checked)}/> Allow foreground writes for requested operations</label>}
               <ScopeDetails scopes={account.scopes}/>
@@ -302,7 +317,7 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
             for this deployment.</p>}
           <div className={embedded?"v4-app-grid":"dz-center-list"}>{providers.filter(p=>(!embedded||appMatch(p.provider_id,p.description))&&!connections.some(a=>a.provider_id===p.provider_id&&a.status==="active")).map(p => <div className={"dz-center-row"+(embedded?" v4-app-card":"")} key={p.provider_id}>
             {embedded&&<div className="v4-app-symbol"><UiIcon name="plug"/><span>Provider</span></div>}
-            <div className="dz-center-row-body"><strong>{p.provider_id}</strong>
+            <div className="dz-center-row-body"><strong>{mcpProviderName(p.provider_id)}</strong>
               <small>{p.description || "MCP provider"}</small><ScopeDetails scopes={p.requested_scopes} requested/></div>
             <button className="dz-center-small-button" type="button" disabled={busy||!ready} onClick={() => void connect(p.provider_id)}>Connect</button>
           </div>)}</div>
