@@ -287,11 +287,23 @@ async def _bound_receipt(manager,*,owner,conversation_id,aid,allowed_actions=Non
             or (allowed_actions is not None and (payload["connection_id"],payload["policy"]["tool"]) not in allowed_actions)):
         raise ConnectionDenied("Action receipt unavailable")
     state=row["visible_state"]
+    readback={}
+    if state=="completed":
+        stored=row.get("receipt")
+        if isinstance(stored,str):
+            try:
+                stored=json.loads(stored)
+            except ValueError:
+                stored=None
+        value=stored.get("sent_readback") if isinstance(stored,dict) else None
+        if isinstance(value,dict) and value.get("status") in ("sent_metadata_verified","unconfirmed"):
+            readback={"sent_readback":{"status":value["status"],
+                "attachment_bytes_verified":False,"recipient_delivery_verified":False}}
     # Only server-generated status fields. No opaque state, user answers,
     # argument values, provider response content, approval digest or credentials.
     return {"action_id":str(aid),"state":state,"expires_at":row["expires_at"].isoformat(),
             "provider_response_observed":state=="completed","effect_verified":False,
-            "requires_user_approval":state=="pending",
+            "requires_user_approval":state=="pending",**readback,
             "review_location":"Connected Apps > Pending actions" if state=="pending" else None,
             **(payload["provider_result"] if state=="completed" and allowed_actions is not None
                and payload["policy"].get("provider_driven_form") and isinstance(payload.get("provider_result"),dict) else {})}
@@ -602,8 +614,12 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
     # Persist the send receipt first. Verification is read-only; a failed
     # readback cannot erase a confirmed provider response or authorize replay.
     if state=="completed" and send_result is not None and payload.get("artifact_binding"):
-        evidence=await _verify_sent_attachment_metadata(manager,owner=owner,payload=payload,
-            sent=send_result,arguments=dispatch_arguments,authorize=authorize)
+        try:
+            evidence=await _verify_sent_attachment_metadata(manager,owner=owner,payload=payload,
+                sent=send_result,arguments=dispatch_arguments,authorize=authorize)
+        except Exception:
+            evidence={"status":"unconfirmed","reason":"readback_unavailable",
+                      "attachment_bytes_verified":False,"recipient_delivery_verified":False}
         if evidence is not None:
             try:
                 stored=json.loads(final["receipt"]) if isinstance(final["receipt"],str) else final["receipt"]
