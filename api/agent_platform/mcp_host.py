@@ -181,7 +181,32 @@ async def open_sdk_client(grant,*,interactive_form=False,metadata_only=False):
         raise McpHostUnavailable("Modern MCP connection or operation unsuccessful") from None
 
 
-async def list_approved(client,allowed):
+def _ui_discovery(item):
+    """Project only model visibility and a non-authoritative UI presence flag.
+
+    UI resource identifiers remain opaque, never fetched or exposed to the
+    model in this increment. A malformed explicit visibility fails closed.
+    """
+    meta = _wire(item).get("_meta") if hasattr(item,"model_dump") else getattr(item,"meta",None)
+    if meta is None:
+        return True, False
+    if not isinstance(meta,dict):
+        return False, False
+    ui=meta.get("ui",{})
+    if not isinstance(ui,dict):
+        return False, False
+    visibility=ui.get("visibility",["model","app"])
+    if (not isinstance(visibility,list) or not visibility or
+            any(v not in ("model","app") for v in visibility)):
+        return False, False
+    uri=ui.get("resourceUri",meta.get("ui/resourceUri"))
+    legacy=meta.get("ui/resourceUri",uri)
+    advertised=(uri==legacy and isinstance(uri,str) and uri.startswith("ui://")
+                and valid_primitive_id("resource",uri))
+    return "model" in visibility, advertised
+
+
+async def list_approved(client,allowed,*,ui_discovery=None):
     """Bound pagination, validate exact approved names, never auto-authorize."""
     selected={}
     seen=set()
@@ -200,6 +225,11 @@ async def list_approved(client,allowed):
             if name in seen:
                 raise McpHostUnavailable("Duplicate approved MCP tool name")
             seen.add(name)
+            model_visible,app_advertised=_ui_discovery(item)
+            if not model_visible:
+                continue
+            if ui_discovery is not None and app_advertised:
+                ui_discovery.add(name)
             if allowed is None:
                 # Metadata discovery does not depend on every schema being invocable.
                 selected[name]=({},str(item.description or "")[:4000])
@@ -331,12 +361,13 @@ async def advertised_tool_catalog(grant):
     if grant.isolated:
         from .mcp_network_boundary import advertised_catalog
         return await advertised_catalog(grant)
+    ui_discovery=set()
     if grant.sdk_mode==MODERN:
         async with asyncio.timeout(MAX_OPERATION_SECONDS):
             async with open_sdk_client(grant, metadata_only=True) as client:
                 if not profile(client.protocol_version,client.server_capabilities,backend=MODERN)["advertised"]["tools"]:
                     return []
-                tools=await list_approved(client,None)
+                tools=await list_approved(client,None,ui_discovery=ui_discovery)
         names=[{"name":name,"description":description[:300]} for name,(_,description) in tools.items()]
     else:
         from .mcp_broker import _connection
@@ -352,7 +383,8 @@ async def advertised_tool_catalog(grant):
     if any(not re.fullmatch(r"[A-Za-z0-9_.:-]{1,160}",x["name"]) for x in names):
         raise McpHostUnavailable("Invalid advertised tool name")
     secret=grant.headers.get("Authorization","")[7:]
-    return [{"name":x["name"],"description":x["description"].replace(secret,"[redacted]") if secret else x["description"]}
+    return [{"name":x["name"],"description":x["description"].replace(secret,"[redacted]") if secret else x["description"],
+             **({"mcp_app_advertised":True} if x["name"] in ui_discovery else {})}
             for x in names if not secret or secret not in x["name"]]
 
 
