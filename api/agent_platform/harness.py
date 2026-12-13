@@ -592,6 +592,8 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         artifact_tools.append(authoring_skill_tool())
         from .file_skills import file_skill_tool
         artifact_tools.append(file_skill_tool())
+        if any(t.name=="designate_artifact_delivery" for t in artifact_tools):
+            prompt += "\nClassify generated draft versions and temporary assets as intermediate with designate_artifact_delivery; classify requested, content-validated deliverables as final. Do not hide user-requested assets. Intermediates remain in the user's library."
         prompt += "\nUse load_file_skill for the actual format and operation (read, transform, generate, verify). For scanned PDF pages use computer_read_pdf_page with OCR; for figures and equations use computer_inspect_pdf_visual when authorized. Preserve page references and report partial coverage. Never infer unread content."
         if os.getenv("DRAGONZPYDER_AGENT_ARTIFACTS_ENABLED") != "1":
             raise ValueError("Artifact tools disabled")

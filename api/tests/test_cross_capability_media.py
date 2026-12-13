@@ -133,3 +133,45 @@ def test_adaptive_output_budget_never_exceeds_configured_model_cap(monkeypatch):
     assert adaptive_output_schedule(request)==(4096,8192,{"max_tokens":8192})
     request.model_settings={"max_tokens":2048}
     assert adaptive_output_schedule(request) is None
+
+
+
+def test_artifact_delivery_roles_are_run_scoped(monkeypatch):
+    from uuid import uuid4
+    from agent_platform import artifacts
+    run,fid=uuid4(),uuid4()
+    class DB:
+        async def fetchrow(self,sql,owner,actual_run,actual_fid):
+            return {"id":fid} if owner=="owner" and actual_run==run and actual_fid==fid else None
+        async def fetchval(self,sql,owner,actual_run,actual_fid,role):
+            assert "direction='generated'" in sql and role in ("final","intermediate")
+            return actual_fid
+    async def get(db,*,owner,file_id):
+        return {"id":str(file_id)},b"bytes"
+    monkeypatch.setattr(artifacts,"get",get)
+    assert asyncio.run(artifacts.mark_delivery_role(DB(),owner="owner",run_id=run,file_id=fid,role="final"))["delivery_role"]=="final"
+    with pytest.raises(PermissionError):
+        asyncio.run(artifacts.mark_delivery_role(DB(),owner="other",run_id=run,file_id=fid,role="intermediate"))
+
+
+def test_continuation_requires_observed_incomplete_result(monkeypatch):
+    from uuid import uuid4
+    from fastapi import HTTPException
+    from agent_platform import artifacts,first_party_chat
+    owner="owner"
+    cid,rid=uuid4(),uuid4()
+    monkeypatch.setattr(artifacts,"enabled",lambda:False)
+    class DB:
+        def __init__(self,status,response):
+            self.status,self.response=status,response
+        async def fetchrow(self,sql,user,conversation,request):
+            assert user==owner and conversation==cid and request==rid
+            return {"status":self.status,"response":self.response,"cancel_requested":False}
+    async def recover(db):
+        return await first_party_chat._continuation_context(db,owner=owner,
+            conversation_id=cid,previous_id=rid,selected=[])
+    ids,info=asyncio.run(recover(DB("completed",{"status":"incomplete","termination_reason":"output_limit"})))
+    assert ids==[] and info["previous_request_id"]==str(rid)
+    for db in (DB("uncertain",None),DB("completed",{"status":"completed"})):
+        with pytest.raises(HTTPException):
+            asyncio.run(recover(db))

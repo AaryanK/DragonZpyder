@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-13 — Artifact delivery roles and explicit continuation
+
+- `api/agent_platform/artifacts.py`: Persist run-scoped delivery classifications or recover explicitly requested incomplete-run artifacts without replaying uncertain execution.
+- `api/agent_platform/first_party_chat.py`: Persist run-scoped delivery classifications or recover explicitly requested incomplete-run artifacts without replaying uncertain execution.
+- `api/agent_platform/harness.py`: Persist run-scoped delivery classifications or recover explicitly requested incomplete-run artifacts without replaying uncertain execution.
+- `api/tests/test_cross_capability_media.py`: Persist run-scoped delivery classifications or recover explicitly requested incomplete-run artifacts without replaying uncertain execution.
+
+Client continuation UI and crash-resume authority remain separate acceptance gates.
+
 ## 2026-12-13 — Durable artifact-to-MCP actions
 
 - `api/agent_platform/mcp_actions.py`: Bind immutable approved workflow action identity and selected/generated file references without putting bytes into the plan.
