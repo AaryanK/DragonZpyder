@@ -3137,11 +3137,9 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 if emit is not None:
                     emit({"type":"reset"})
     if computer_run is not None and computer_run.failure_code and workflow_draft is None and not (workflow or cron or event_subscription):
-        report["status"]="incomplete"
-        report["termination_reason"]="computer_execution_unconfirmed"
-        from .runtime import preserve_independent_presentation
+        from .runtime import reconcile_failure_response
         notice="Native computer execution was blocked or could not be confirmed ("+computer_run.failure_code+"). Any completed output is listed separately; do not treat this as successful execution."
-        report["answer"]=preserve_independent_presentation(report["answer"], notice)
+        reconcile_failure_response(report, "computer_execution_unconfirmed", notice)
         if emit is not None:
             emit({"type":"reset"})
     from .execution_contract import (
@@ -3190,16 +3188,15 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     pass
     delivery = artifact_delivery_evidence(requirements, verified_outputs)
     delivery["structure"] = native_structure_evidence(payload.message, requirements, verified_outputs, quality_receipts)
-    if (delivery["missing"] or delivery["structure"]["missing"]) and report["status"] == "completed":
-        report["status"] = "incomplete"
-        report["termination_reason"] = "artifact_requirements_unmet"
+    if delivery["missing"] or delivery["structure"]["missing"]:
+        from .runtime import reconcile_failure_response
         missing = ", ".join(req.get("filename", req.get("format", "file"))
                             for req in delivery["missing"])
         structure = ", ".join(f"{item['output']}: {item['metric']} >= {item['minimum']}" for item in delivery["structure"]["missing"])
         missing = "; ".join(part for part in (missing, structure) if part)
-        report["answer"] = ("Requested downloadable output was not fully verified. "
-                            "Missing or unconfirmed: " + missing +
-                            ". Any published files are listed separately.")
+        reconcile_failure_response(report, report.get("termination_reason") or "artifact_requirements_unmet",
+                                   "Requested downloadable output was not fully verified. Missing or unconfirmed: " + missing +
+                                   ". Any published files are listed separately.")
         if emit is not None:
             emit({"type":"reset"})
     research = run_telemetry.research_evidence()
@@ -3208,9 +3205,9 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     if (not deferred_request and "web_retrieval" in methods.get("expected",[]) and research["unique_sources"]==0
             and not any(report.get("research_evidence",{}).get(k,0) for k in ("snippet_sources","direct_sources"))
             and report["status"]=="completed"):
-        report["status"]="incomplete"
-        report["termination_reason"]="research_evidence_missing"
-        report["answer"]="No usable source evidence was observed for the requested web retrieval. The requested research is not verified."
+        from .runtime import reconcile_failure_response
+        reconcile_failure_response(report, "research_evidence_missing",
+                                   "No usable source evidence was observed for the requested web retrieval. The requested research is not verified.")
         if emit is not None:
             emit({"type":"reset"})
     report["objective_checks"]=objective_checks(delivery,methods)
