@@ -459,8 +459,9 @@ def catalog_tools(catalog: McpRunCatalog) -> list:
             return await catalog.describe(provider_id, tool_name)
         except PermissionError:
             raise ToolException("MCP capability not authorized") from None
-        except Exception:
-            raise ToolException("MCP description unavailable") from None
+        except Exception as exc:
+            from .workspace_results import failure
+            return failure(exc,read=True)
 
     @tool("invoke_tool")
     async def invoke_tool(provider_id: str, tool_name: str, arguments: dict,
@@ -476,8 +477,9 @@ def catalog_tools(catalog: McpRunCatalog) -> list:
             raise ToolException("MCP capability not authorized") from None
         except ValueError:
             raise ToolException("MCP schema or arguments rejected; describe the tool again") from None
-        except Exception:
-            raise ToolException("MCP invocation unsuccessful; no completion receipt emitted") from None
+        except Exception as exc:
+            from .workspace_results import failure
+            return failure(exc,read=True)
 
     bound = [search_tools, describe_tool, invoke_tool]
     for item in bound:

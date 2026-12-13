@@ -422,16 +422,14 @@ test("Library lists authenticated files with real download destinations and filt
 });
 
 
-test("home preserves word boundaries and wrapping chip groups",async({page})=>{
+test("home preserves word boundaries and responsive capability navigation",async({page})=>{
   await page.setViewportSize({width:390,height:844});
   await page.goto("/");
-  await expect(page.getByRole("heading",{name:/We need to connect them/})).toBeVisible();
-  const status=page.locator(".dz-status-strip b").first();
-  await expect(status).toContainText("Personal AI Early access");
-  const chips=page.locator(".dz-model-pills");
-  await expect(chips.locator(".model-pill")).toHaveCount(4);
-  await expect(chips).toHaveCSS("flex-wrap","wrap");
-  await expect(chips).toHaveCSS("gap","8px");
+  await expect(page.getByRole("heading",{name:/Put intelligence to work/})).toBeVisible();
+  await expect(page.locator(".dz-status-strip b").first()).toContainText("Personal workspace Live in production");
+  await expect(page.locator("#capabilities .product-card")).toHaveCount(6);
+  await expect(page.locator("#workflows")).toBeVisible();
+  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
 });
 
 
@@ -1736,6 +1734,7 @@ test("MCP selection survives Account to Chat navigation and refresh, but not ide
 
 test("inline MCP account consent continues the same conversation without replaying the original prompt",async({page})=>{
   const cid="00000000-0000-4000-8000-000000000197",alias="c"+"a".repeat(30);
+  const resumeId="00000000-0000-5000-8000-000000000198";
   const requests=[];let enabled=false,consentCalls=0,installed=false;
   await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
   await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
@@ -1755,7 +1754,7 @@ test("inline MCP account consent continues the same conversation without replayi
   });
   await page.route("**/dz/v2/personal/chat/stream",r=>{
     const body=r.request().postDataJSON();requests.push(body);
-    const response=requests.length===1?{dispatch:"dragonzpyder_first_party",conversation_id:cid,message:"Enable GitHub to continue.",status:"incomplete",termination_reason:"external_connection_required",mcp_connection_request:{provider_id:"github",mode:"enable",connection_id:alias}}:{dispatch:"dragonzpyder_first_party",conversation_id:cid,message:"Continuation returned",status:"completed"};
+    const response=requests.length===1?{dispatch:"dragonzpyder_first_party",conversation_id:cid,message:"Enable GitHub to continue.",status:"incomplete",termination_reason:"external_connection_required",mcp_connection_request:{provider_id:"github",mode:"enable",connection_id:alias,resume_id:resumeId}}:{dispatch:"dragonzpyder_first_party",conversation_id:cid,message:"Continuation returned",status:"completed"};
     return r.fulfill({contentType:"text/event-stream",body:"data: "+JSON.stringify({type:"done",response})+"\n\n"});
   });
   await page.goto("/app");
@@ -1777,8 +1776,10 @@ test("inline MCP account consent continues the same conversation without replayi
   expect(consentCalls).toBe(1);
   expect(requests).toHaveLength(2);
   expect(requests[1].conversation_id).toBe(cid);
-  expect(requests[1].message).toContain("do not replay completed or uncertain operations");
-  expect(requests[1].request_id).not.toBe(requests[0].request_id);
+  expect(requests[1].message).toBe("Resume authorized app request.");
+  expect(requests[1].resume_request_id).toBe(requests[0].request_id);
+  expect(requests[1].request_id).toBe(resumeId);
+  await expect(page.getByText("Resume authorized app request.",{exact:true})).toHaveCount(0);
 });
 
 

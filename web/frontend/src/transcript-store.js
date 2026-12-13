@@ -177,9 +177,10 @@ export function applyMcpActionUpdates(updates,conversationId){
     const old=transcript.rows.find(row=>row.mcpActionId===item.action_id);
     const content=labels[item.state];
     const mcpRequestId=typeof item.request_id==="string"&&/^[0-9a-f-]{36}$/i.test(item.request_id)?item.request_id:undefined;
-    if(old?.mcpActionState===item.state)continue;
-    if(old)publishTranscript({rows:transcript.rows.map(row=>row.id===old.id?{...row,content,mcpActionState:item.state,mcpRequestId}:row)});
-    else addTranscriptRow("assistant",content,{mcpActionId:item.action_id,mcpActionState:item.state,mcpRequestId,meta:"MCP action · "+item.action_id.slice(0,8),restoring:true});
+    const mcpResumeId=typeof item.resume_id==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(item.resume_id)?item.resume_id:undefined;
+    if(old?.mcpActionState===item.state&&old?.mcpResumeId===mcpResumeId)continue;
+    if(old)publishTranscript({rows:transcript.rows.map(row=>row.id===old.id?{...row,content,mcpActionState:item.state,mcpRequestId,mcpResumeId}:row)});
+    else addTranscriptRow("assistant",content,{mcpActionId:item.action_id,mcpActionState:item.state,mcpRequestId,mcpResumeId,meta:"MCP action · "+item.action_id.slice(0,8),restoring:true});
     count++;
   }
   return count;

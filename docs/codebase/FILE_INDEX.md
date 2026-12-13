@@ -1039,6 +1039,9 @@ Existing paths: `web/main.py`, `web/frontend/src/runtime.jsx`, `web/frontend/src
 - [`api/agent_platform/external_workflows.py`](../../api/agent_platform/external_workflows.py) — Caller-owned renewable grant and durable workflow ledger adapter.
 - [`api/tests/test_external_workflows.py`](../../api/tests/test_external_workflows.py) — Exact grant and external workflow scope regression tests.
 
+- [`api/agent_platform/workspace_results.py`](../../api/agent_platform/workspace_results.py) — Workspace result validation, fixed error categories and bounded native card projection.
+- [`web/frontend/src/WorkspaceResultCards.jsx`](../../web/frontend/src/WorkspaceResultCards.jsx) — Native receipt-derived Gmail, Calendar and document presentation.
+
 ## Universal artifact and media interoperability
 
 - [`api/agent_platform/mcp_artifact_binding.py`](../../api/agent_platform/mcp_artifact_binding.py) — Define reviewed provider-specific artifact binding and bounded Gmail attachment materialization.

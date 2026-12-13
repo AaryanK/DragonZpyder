@@ -16,7 +16,7 @@ from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from time import monotonic_ns
 from datetime import datetime, timedelta, timezone
-from uuid import UUID, uuid4, uuid5
+from uuid import UUID, uuid4, uuid5, NAMESPACE_URL
 
 import asyncpg
 from fastapi import APIRouter, HTTPException, Request
@@ -47,7 +47,9 @@ class ChatInput(BaseModel):
     allow_durable: bool = Field(default=False, strict=True)
     conversation_id: UUID | None = None
     request_id: UUID | None = None
+    # An owner-bound prior connection-blocked request, not a new user objective.
     resume_request_id: UUID | None = None
+    resume_incomplete_request_id: UUID | None = None
     # Aliases must belong to the authenticated user and are rechecked at use.
     mcp_connection_ids: list[str] = Field(default_factory=list, max_length=10)
 
@@ -687,6 +689,7 @@ async def messages(conversation_id: UUID, request: Request):
                         response->>'recovery_requires_reconciliation' AS recovery_requires_reconciliation,
                         response->'mcp_connection_request' AS mcp_connection_request,
                         response->'workflow_draft' AS workflow_draft,
+                        CASE WHEN row_number() OVER (ORDER BY (response ? 'workspace_cards') DESC,updated_at DESC,request_id)<=10 THEN response->'workspace_cards' END AS workspace_cards,
                         CASE WHEN row_number() OVER (ORDER BY (response ? 'mcp_app_results') DESC,updated_at DESC,request_id)<=10
                              THEN response->'mcp_app_results' END AS mcp_app_results
                     FROM dz_first_party_chat_requests
@@ -728,7 +731,7 @@ def _restore_ledger_answers(rows, evidence_rows):
             row["_history_turn_id"]=tid
         if recovered:
             row["recovered_response"]=True
-        if receipt.get("response_status")=="incomplete":
+        if receipt.get("response_status")=="incomplete" and not receipt.get("mcp_connection_request") and not receipt.get("mcp_approval_request"):
             row["continuation_available"]=True
             row["recovery_requires_reconciliation"]=receipt.get("recovery_requires_reconciliation")=="true"
         # This control was projected by the trusted server and persisted
@@ -762,13 +765,21 @@ def _restore_ledger_answers(rows, evidence_rows):
             records=validated_app_results(receipt.get("mcp_app_results"))
             if records:
                 row["mcp_app_results"]=records
+            cards=receipt.get("workspace_cards")
+            if isinstance(cards,str):
+                try:cards=json.loads(cards)
+                except (ValueError,TypeError):cards=[]
+            if isinstance(cards,list):row["workspace_cards"]=cards[:24]
         return row
     restored=[]
     present=set()
     for row in rows:
         tid=row.get("_history_turn_id")
         if row["role"]=="user" and tid in by_turn:
-            restored.extend([row,answer(by_turn[tid],tid)])
+            # Only the server-created continuation turn marker can hide a synthetic input.
+            if not tid.startswith("connection-resume:"):
+                restored.append(row)
+            restored.append(answer(by_turn[tid],tid))
             present.add(tid)
         elif row["role"]=="assistant" and tid in present:
             continue
@@ -955,6 +966,8 @@ def _fingerprint(payload: ChatInput) -> str:
     exclude = {"request_id"}
     if payload.resume_request_id is None:
         exclude.add("resume_request_id")
+    if payload.resume_incomplete_request_id is None:
+        exclude.add("resume_incomplete_request_id")
     if payload.interaction_modality == "text":
         exclude.add("interaction_modality")  # preserve existing text request fingerprints
     if not payload.attachment_ids:
@@ -978,6 +991,7 @@ _progress_ready = False
 _failure_evidence_ready = False
 # Bound only after the request reservation, private to this execution context.
 _failure_capture = ContextVar("dz_request_failure_capture", default=None)
+_resume_root = ContextVar("dz_connection_resume_root", default=None)
 
 
 def _failure_snapshot(exc, capture):
@@ -1202,7 +1216,8 @@ def _ledger_response(row, fingerprint: str | None = None):
               "cancel_requested": bool(row.get("cancel_requested", False))}
     if row["status"] == "completed":
         value = row["response"]
-        result["response"] = json.loads(value) if isinstance(value, str) else value
+        decoded = json.loads(value) if isinstance(value, str) else value
+        result["response"] = {k:v for k,v in decoded.items() if k!="connection_resume"} if isinstance(decoded,dict) else decoded
     return result
 
 
@@ -1218,11 +1233,11 @@ def recoverable_checkpoint_turn(values,request_id):
     if not isinstance(messages,list):
         return None
     matching=[m for m in messages if getattr(m,"type",None)=="human"
-              and getattr(m,"id",None)==turn_id]
+              and getattr(m,"id",None) in (turn_id,"connection-resume:"+turn_id)]
     if len(matching)!=1 or not isinstance(matching[0].content,str):
         return None
     try:
-        return exact_turn_state(values,turn_id=turn_id,prompt=matching[0].content,require_answer=False)
+        return exact_turn_state(values,turn_id=matching[0].id,prompt=matching[0].content,require_answer=False)
     except ValueError:
         return None
 
@@ -1672,10 +1687,36 @@ def _workflow_draft_message(record):
             +plan["request_id"]+"\nApproval expires at "+record["expires_at"]+" UTC (offset shown).")
 
 
+def _connection_resume_id(parent: UUID) -> UUID:
+    # A stable child identity makes concurrent/repeated resume clicks idempotent.
+    return uuid5(NAMESPACE_URL, "dragonzpyder:mcp-connection-resume:" + str(parent))
+
+
+def _resume_payload(incoming: ChatInput, saved: dict) -> tuple[ChatInput, UUID]:
+    """Recover exactly the original request; never accept client-added scope."""
+    parent=incoming.resume_request_id
+    if (parent is None or incoming.request_id != _connection_resume_id(parent)
+            or incoming.conversation_id is None or incoming.interaction_modality!="text"
+            or saved.get("termination_reason") not in ("external_connection_required","external_approval_required")
+            or saved.get("conversation_id")!=str(incoming.conversation_id)
+            or not isinstance(saved.get("mcp_connection_request") if saved.get("termination_reason")=="external_connection_required" else saved.get("mcp_approval_request"),dict)):
+        raise HTTPException(409,"Connection continuation is no longer available")
+    snapshot=saved.get("connection_resume")
+    if not isinstance(snapshot,dict):
+        raise HTTPException(409,"Original request cannot be restored; send a new request explicitly")
+    try:
+        original=ChatInput.model_validate(snapshot["payload"])
+        root=UUID(snapshot["root_request_id"])
+    except (KeyError,ValueError,TypeError):
+        raise HTTPException(409,"Original request cannot be restored") from None
+    return original.model_copy(update={"request_id":incoming.request_id,
+        "conversation_id":incoming.conversation_id,"resume_request_id":parent}),root
+
+
 async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None, *, authority=None):
     if authority is not None:
         await authority()
-        if payload.request_id is None or payload.resume_request_id is not None or payload.automatic_tools or payload.allow_computer or payload.allow_media or payload.allow_durable:
+        if payload.request_id is None or payload.resume_incomplete_request_id is not None or payload.automatic_tools or payload.allow_computer or payload.allow_media or payload.allow_durable:
             raise HTTPException(403, "Voice turn outside granted scope")
     if not payload.message.strip():
         raise HTTPException(422, "Message cannot be blank")
@@ -1685,9 +1726,45 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
     if (authority is None and payload.request_id is None
             and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") == "1"):
         payload = payload.model_copy(update={"request_id": uuid4()})
-    if payload.resume_request_id is not None and (
-            payload.conversation_id is None or payload.request_id is None
-            or payload.resume_request_id==payload.request_id
+    submitted=payload
+    resume_root=None
+    if payload.resume_request_id is not None:
+        if authority is not None or os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED")!="1":
+            raise HTTPException(403,"Connection continuation unavailable")
+        async with _conversation_db() as db:
+            row=await db.fetchrow("""SELECT response FROM dz_first_party_chat_requests
+                WHERE owner_id=$1 AND request_id=$2 AND conversation_id=$3 AND status='completed'""",
+                user,payload.resume_request_id,payload.conversation_id)
+        if row is None:
+            raise HTTPException(409,"Connection continuation unavailable")
+        saved=json.loads(row["response"]) if isinstance(row["response"],str) else row["response"]
+        payload,resume_root=_resume_payload(payload,saved or {})
+        manager=getattr(request.app.state,"mcp_connections",None)
+        if manager is None:
+            raise HTTPException(503,"Connection service unavailable")
+        if saved["termination_reason"]=="external_approval_required":
+            from .mcp_actions import _bound_receipt
+            try:
+                receipt=await _bound_receipt(manager,owner=user,conversation_id=payload.conversation_id,
+                    aid=saved["mcp_approval_request"]["action_id"])
+            except Exception:
+                raise HTTPException(409,"Provider approval not confirmed") from None
+            if receipt.get("state")!="completed":
+                raise HTTPException(409,"Provider action has not completed")
+        else:
+            requirement=saved["mcp_connection_request"]
+            try:
+                accounts=await manager.list_connections(user)
+            except Exception:
+                raise HTTPException(503,"Connection status unavailable") from None
+            matches=[a for a in accounts if a.get("provider_id")==requirement.get("provider_id")
+                and a.get("status")=="active" and a.get("automatic_chat") is True
+                and (requirement.get("mode")!="enable" or a.get("connection_id")==requirement.get("connection_id"))]
+            if len(matches)!=1:
+                raise HTTPException(409,"Required account access is not confirmed")
+    if payload.resume_incomplete_request_id is not None and (
+            payload.resume_request_id is not None or payload.conversation_id is None or payload.request_id is None
+            or payload.resume_incomplete_request_id==payload.request_id
             or os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED")!="1"):
         raise HTTPException(422,"Continuation requires a different request ID in the original conversation")
     if payload.attachment_ids:
@@ -1718,11 +1795,21 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
     if os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") != "1":
         raise HTTPException(503, "Request ledger is not enabled")
     request_id = payload.request_id
-    fingerprint = _fingerprint(payload)
+    fingerprint = _fingerprint(submitted)
     conversation_id = payload.conversation_id or uuid4()
     async with _conversation_db() as db:
         if payload.conversation_id is not None:
             await _require_conversation(db, user=user, conversation_id=conversation_id)
+        if payload.resume_request_id is not None:
+            # A later independent turn supersedes the old connection prompt.
+            # The stable child request ID remains recoverable through the ledger.
+            newer=await db.fetchval("""SELECT EXISTS(SELECT 1 FROM dz_first_party_chat_requests child
+                JOIN dz_first_party_chat_requests parent ON parent.owner_id=child.owner_id
+                WHERE parent.owner_id=$1 AND parent.request_id=$2 AND child.conversation_id=$3
+                AND child.request_id<>$4 AND child.created_at>parent.created_at)""",
+                user,payload.resume_request_id,conversation_id,request_id)
+            if newer:
+                raise HTTPException(409,"This task has advanced; review the current conversation")
         inserted = await db.fetchval(
             """INSERT INTO dz_first_party_chat_requests
                (owner_id, request_id, fingerprint, conversation_id, status)
@@ -1752,6 +1839,7 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
     capture = {"stage":"execution","collector":None,
                "progress":progress if isinstance(progress,ExecutionProgress) else None}
     capture_token = _failure_capture.set(capture)
+    resume_token = _resume_root.set(resume_root)
     journal = None
     journal_outcome = "scope_ended_unconfirmed"
     try:
@@ -1769,6 +1857,15 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
                 result = await (_execute_chat(payload, request, user, conversation_id, emit) if emit is not None else _execute_chat(payload, request, user, conversation_id))
         capture["stage"] = "persistence"
         result["request_id"] = str(request_id)
+        if payload.resume_request_id is not None:
+            result["resume_of"]=str(payload.resume_request_id)
+        if ((result.get("termination_reason")=="external_connection_required" and isinstance(result.get("mcp_connection_request"),dict))
+                or (result.get("termination_reason")=="external_approval_required" and isinstance(result.get("mcp_approval_request"),dict))):
+            # Original user input and consent flags only; no credentials or tool data.
+            snapshot=payload.model_dump(mode="json",exclude={"resume_request_id"})
+            result["connection_resume"]={"payload":snapshot,"root_request_id":str(resume_root or request_id)}
+            control="mcp_connection_request" if result.get("termination_reason")=="external_connection_required" else "mcp_approval_request"
+            result[control]={**result[control],"resume_id":str(_connection_resume_id(request_id))}
         if isinstance(progress, ExecutionProgress):
             await progress.stop()
             result["progress_events"] = progress.events
@@ -1791,7 +1888,7 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
                        WHERE owner_id=$1 AND request_id=$2 AND status='accepted'""",
                     user, request_id, json.dumps(result))
         journal_outcome = "scope_returned"
-        return result
+        return {k:v for k,v in result.items() if k!="connection_resume"}
     except BaseException as exc:
         journal_outcome = "scope_cancelled" if isinstance(exc,asyncio.CancelledError) else "scope_raised"
         if isinstance(progress, ExecutionProgress) and progress.active:
@@ -1813,6 +1910,7 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
             if journal is not None:
                 await journal.close(journal_outcome)
         finally:
+            _resume_root.reset(resume_token)
             _failure_capture.reset(capture_token)
 
 
@@ -1993,7 +2091,7 @@ async def _run_checkpointed_turn(agent, prompt, config, db, user, request_id, em
                           summarize_checkpoint_evidence)
     from .execution_contract import inference_recovery_reason
 
-    turn_id = checkpoint_turn_id(request_id) if request_id is not None else str(uuid4())
+    turn_id = ("connection-resume:" if _resume_root.get() else "") + (checkpoint_turn_id(request_id) if request_id is not None else str(uuid4()))
     reason = None
     try:
         result = await _invoke_cancellable(agent, {
@@ -2080,11 +2178,13 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     quality_receipts = {}
     message = payload.message
     if payload.resume_request_id is not None:
+        message += "\n\n[Server continuation of the original task after app authorization or provider approval. Check actual account state and prior receipts, including get_mcp_action_status for any approved operation. Complete only outstanding work; never repeat completed or uncertain writes. A failed read can be retried when safe. Retain the original constraints.]"
+    if payload.resume_incomplete_request_id is not None:
         if authority is not None:
             raise HTTPException(403,"Continuation outside granted scope")
         async with _conversation_db() as db:
             selected,context=await _continuation_context(db,owner=user,conversation_id=conversation_id,
-                previous_id=payload.resume_request_id,selected=payload.attachment_ids)
+                previous_id=payload.resume_incomplete_request_id,selected=payload.attachment_ids)
         payload=payload.model_copy(update={"attachment_ids":selected})
         message += ("\n\nThis is an explicitly requested new continuation, not a replay. "
                     "Reuse recovered files and the existing conversation evidence. Reconcile any prior external "
@@ -2166,6 +2266,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             computer_run = computer_artifacts = None
     from .mcp_connection_http import app_views_enabled
     app_results=[] if authority is None and payload.interaction_modality=="text" and payload.request_id and request.headers.get("x-dz-client-surface")=="web" and app_views_enabled() else None
+    workspace_cards=[] if authority is None and payload.interaction_modality=="text" and payload.request_id else None
     chosen = payload.mcp_connection_ids
     if len(chosen) != len(set(chosen)):
         raise HTTPException(400, "Duplicate MCP account selection")
@@ -2211,7 +2312,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     scheduled=False, objective=payload.message, conversation_id=conversation_id,
                     automatic_account_ids=automatic,live_actions=live_actions, telemetry=run_telemetry,
                     **({"public_entries":public_entries} if public_entries else {}),
-                    routine_request=(payload.request_id,payload.message) if discover_apps and payload.request_id else None,
+                    routine_request=(_resume_root.get() or payload.request_id,payload.message) if discover_apps and payload.request_id else None,
+                    origin_request_id=payload.request_id,workspace_cards=workspace_cards,
                      **({"artifact_context":{"run_id":artifact_run,"selected_ids":tuple(payload.attachment_ids)}} if artifacts.enabled() and discover_apps and payload.request_id else {}),
                     **({"app_results":app_results} if app_results is not None else {}),
                     **({"authorize":authority or authorize_apps} if authority or discover_apps else {}),
@@ -2682,8 +2784,9 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     return {
         "artifacts": generated,
         **({"intermediate_artifacts":intermediate_artifacts} if intermediate_artifacts else {}),
-        **({"resumed_from_request_id":str(payload.resume_request_id)} if payload.resume_request_id else {}),
+        **({"resumed_from_request_id":str(payload.resume_incomplete_request_id)} if payload.resume_incomplete_request_id else {}),
         **({"mcp_app_results":app_results} if app_results else {}),
+        **({"workspace_cards":workspace_cards} if workspace_cards else {}),
         "capability_selection":{"automatic":automatic,"computer_bound":computer_run is not None,"media_bound":media_run is not None,"durable_bound":bool(workflow_tools)},
         "artifact_delivery": delivery,
         "artifact_quality":[{"id":f["id"],**quality_receipts[f["id"]]} for f in generated if f["id"] in quality_receipts],
@@ -2709,6 +2812,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         "continuation_available":report["status"]=="incomplete" and authority is None and payload.request_id is not None,
         "termination_reason": report.get("termination_reason"),
         "mcp_connection_request": report.get("mcp_connection_request"),
+        "mcp_approval_request": report.get("mcp_approval_request"),
         "execution_receipts": execution_receipt_report(report),
         "thread_checkpointed": True,
         "history_turn_id": report.get("history_turn_id"),

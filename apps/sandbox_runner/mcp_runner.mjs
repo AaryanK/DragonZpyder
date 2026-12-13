@@ -84,6 +84,8 @@ export function encodeMcpOperation(operation) {
 export function decodeMcpReceipt(raw,operation) {
   if(!Buffer.isBuffer(raw) || raw.length>outputLimit(operation))throw new Error("Invalid restricted MCP receipt");
   const receipt=JSON.parse(raw.toString("utf8"));
+  const categories=new Set("namespace_creation launcher_permission launcher_path_or_mount launcher_version child_import child_rejected unclassified_child_exit wire_validation output_schema structured_missing protocol_rejected provider_failure unsupported_content result_bound continuation invalid_arguments schema_changed tool_unavailable provider_timeout connection_failure http_auth_denied http_not_found http_rate_limited http_client_error http_server_error http_redirect transport_connect transport_timeout transport_protocol sdk_validation sdk_protocol endpoint_rejected approval_required".split(" "));
+  if(receipt?.ok===false&&categories.has(receipt.error_code)&&Object.keys(receipt).length===2)return {ok:false,error_code:receipt.error_code};
   if(!receipt || receipt.ok!==true || !Object.hasOwn(receipt,"value"))
     throw new Error("Invalid restricted MCP receipt");
   return receipt;

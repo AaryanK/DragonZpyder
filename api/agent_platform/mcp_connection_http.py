@@ -33,6 +33,7 @@ class BeginConnection(BaseModel):
     label: str = Field(default="", max_length=80)
     automatic_chat: bool = False
     automatic_actions: bool = False
+    requested_scopes: list[str] | None = Field(default=None,max_length=40)
 
 
 class BeginNativeConnection(BeginConnection):
@@ -274,6 +275,7 @@ async def start(provider_id: str, payload: BeginConnection, request: Request):
             owner=owner, session_secret=session, provider_id=provider_id,
             label=payload.label, automatic_chat=payload.automatic_chat,
             **({"automatic_actions":True} if payload.automatic_actions else {}),
+            **({"requested_scopes":payload.requested_scopes} if payload.requested_scopes is not None else {}),
         )
         return {"authorization_url": url}
     except (BoundaryDenied, TimeoutError):
@@ -291,7 +293,8 @@ async def native_start(provider_id: str, payload: BeginNativeConnection, request
         url = await _manager(request).begin(owner=owner, session_secret=session,
                                            provider_id=provider_id, label=payload.label,
                                            native_challenge=payload.code_challenge, automatic_chat=payload.automatic_chat,
-                                           **({"automatic_actions":True} if payload.automatic_actions else {}))
+                                           **({"automatic_actions":True} if payload.automatic_actions else {}),
+                                           **({"requested_scopes":payload.requested_scopes} if payload.requested_scopes is not None else {}))
         states = parse_qs(urlsplit(url).query).get("state", [])
         if len(states)!=1 or not re.fullmatch(r"[A-Za-z0-9_-]{43,128}",states[0]):
             raise ConnectionDenied("Authorization state unavailable")

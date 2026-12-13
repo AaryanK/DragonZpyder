@@ -52,6 +52,13 @@ class BoundaryDenied(RuntimeError):
     pass
 
 
+class ProviderOperationFailure(BoundaryDenied):
+    """Only fixed, locally classified failure categories cross the runner."""
+    def __init__(self, category):
+        self.category=category if category in public_failure_categories() else "child_rejected"
+        super().__init__("Restricted provider operation failed")
+
+
 def enabled():
     return os.getenv("DRAGONZPYDER_MCP_NAMESPACE_ENABLED") == "1"
 
@@ -242,11 +249,21 @@ _CHILD_FAILURES = {
     "MCP result exceeds host bound": "result_bound",
     "Operation exceeds output bound": "result_bound",
     "MCP response requires unsupported continuation": "continuation",
+    "Workspace approval capability required": "approval_required",
     "MCP arguments do not satisfy the advertised schema": "invalid_arguments",
     "MCP tool schema changed; describe again before invocation": "schema_changed",
     "MCP schema changed before invocation": "schema_changed",
     "MCP tool not advertised": "tool_unavailable",
     "Modern MCP tool call timed out": "provider_timeout",
+    "Modern MCP HTTP authorization denied": "http_auth_denied",
+    "Modern MCP HTTP endpoint not found": "http_not_found",
+    "Modern MCP HTTP rate limited": "http_rate_limited",
+    "Modern MCP HTTP client error": "http_client_error",
+    "Modern MCP HTTP server error": "http_server_error",
+    "Modern MCP HTTP redirect rejected": "http_redirect",
+    "Modern MCP transport connection failed": "transport_connect",
+    "Modern MCP transport timed out": "transport_timeout",
+    "Modern MCP transport protocol failed": "transport_protocol",
     "Modern MCP connection or operation unsuccessful": "connection_failure",
     "Modern MCP tool call unsuccessful": "connection_failure",
 }
@@ -260,6 +277,10 @@ _WIRE_FAILURE_CATEGORIES = frozenset({
 })
 
 
+def public_failure_categories():
+    return frozenset(_CHILD_FAILURES.values()) | _WIRE_FAILURE_CATEGORIES | {"provider_timeout","namespace_creation","launcher_permission","launcher_path_or_mount","launcher_version","unclassified_child_exit","approval_required"}
+
+
 def child_failure(error):
     from .mcp_host import McpHostUnavailable
     from pydantic import ValidationError
@@ -268,11 +289,17 @@ def child_failure(error):
     def classify(exc, depth=0):
         if depth >= 8:
             return "child_rejected"
+        if isinstance(exc,ProviderOperationFailure):
+            return exc.category
         if isinstance(exc, BaseExceptionGroup):
             categories = {classify(e, depth+1) for e in exc.exceptions[:16]}
             categories.discard("child_rejected")
             return next(iter(categories)) if len(categories)==1 else "child_rejected"
-        if isinstance(exc, httpx.HTTPStatusError):
+        # Modern MCP uses httpx2; legacy workers use httpx.
+        families = {(t.__module__.split(".")[0],t.__name__) for t in type(exc).__mro__}
+        def is_http(name):
+            return ("httpx",name) in families or ("httpx2",name) in families
+        if is_http("HTTPStatusError"):
             status = exc.response.status_code
             if status in (401,403): return "http_auth_denied"
             if status == 404: return "http_not_found"
@@ -280,9 +307,9 @@ def child_failure(error):
             if 300 <= status < 400: return "http_redirect"
             if 400 <= status < 500: return "http_client_error"
             if 500 <= status < 600: return "http_server_error"
-        if isinstance(exc, httpx.TimeoutException): return "transport_timeout"
-        if isinstance(exc, (httpx.ConnectError, httpx.ProxyError)): return "transport_connect"
-        if isinstance(exc, httpx.TransportError): return "transport_protocol"
+        if is_http("TimeoutException"): return "transport_timeout"
+        if is_http("ConnectError") or is_http("ProxyError"): return "transport_connect"
+        if is_http("TransportError"): return "transport_protocol"
         if isinstance(exc, ValidationError): return "sdk_validation"
         if isinstance(exc, ImportError): return "child_import"
         if type(exc).__module__ == "mcp.shared.exceptions" and type(exc).__name__ == "McpError":
@@ -353,13 +380,18 @@ async def run_operation(operation):
                 "namespace:" + os.environ["DRAGONZPYDER_NAMESPACE_HOST_ID"])
             async with _slots:
                 receipt = await transport.mcp_operation(operation)
+            if receipt.get("ok") is False and receipt.get("error_code") in public_failure_categories():
+                raise ProviderOperationFailure(receipt["error_code"])
             if receipt.get("ok") is not True or "value" not in receipt:
                 raise BoundaryDenied("Remote namespace operation rejected")
             if len(_json(receipt["value"])) > output_limit:
                 raise BoundaryDenied("Remote namespace response exceeds bound")
             return receipt["value"]
+        except ProviderOperationFailure as exc:
+            log.warning("MCP signed execution host operation failed op=%s category=%s",operation["op"],exc.category)
+            raise
         except Exception:
-            log.warning("MCP signed execution host operation failed")
+            log.warning("MCP signed execution host operation failed op=%s category=connection_failure",operation["op"])
             raise BoundaryDenied("Restricted provider operation failed") from None
     async with asyncio.timeout(48):
         async with _slots:
@@ -389,12 +421,17 @@ async def run_operation(operation):
                         if not chunk:
                             break
                         result += chunk
-                    if len(result) > output_limit or await proc.wait() != 0:
-                        raise BoundaryDenied("Restricted provider operation failed")
+                    if len(result) > output_limit:
+                        raise ProviderOperationFailure("result_bound")
+                    if await proc.wait() != 0:
+                        category=await asyncio.wait_for(asyncio.shield(diagnostic),timeout=1)
+                        raise ProviderOperationFailure(category)
                     obj = json.loads(result)
                     if not isinstance(obj, dict) or obj.get("ok") is not True:
                         raise BoundaryDenied("Restricted provider operation failed")
                     return obj["value"]
+                except ProviderOperationFailure:
+                    raise
                 except (BoundaryDenied, OSError, ValueError, KeyError):
                     log.warning("MCP restricted operation failed stage=%s", stage)
                     raise BoundaryDenied("Restricted provider operation failed") from None
@@ -718,8 +755,11 @@ async def _runner_entry():
         "check", "oauth", "discover", "invoke", "probe", "primitive", "interactive", "catalog", "app_resource", "app_catalog", "app_read"
     }:
         raise BoundaryDenied("Invalid execution host operation")
-    value = await run_operation(operation)
-    result = _json({"ok": True, "value": value})
+    try:
+        value = await run_operation(operation)
+        result = _json({"ok": True, "value": value})
+    except Exception as exc:
+        result = _json({"ok":False,"error_code":child_failure(exc)})
     if len(result) > _output_limit(operation):
         raise BoundaryDenied("Operation exceeds output bound")
     sys.stdout.buffer.write(result)

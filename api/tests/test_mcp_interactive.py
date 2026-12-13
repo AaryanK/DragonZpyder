@@ -68,3 +68,113 @@ def test_sdk_qualified_resolver_identifier_stays_private_and_exact():
         raw["inputRequests"]={bad:request}
         with pytest.raises(connections.ConnectionDenied):
             forms.parse_input_required(raw,1)
+
+
+def test_provider_approval_labels_are_display_only_and_answers_are_exact():
+    raw=response()
+    field=raw["inputRequests"]["region"]["params"]["requestedSchema"]["properties"]["region"]
+    field["enumNames"]=["United States","Europe"]
+    parsed=forms.parse_input_required(raw,1)
+    forms.validate_answers(parsed,{"region":"eu","replicas":2,"confirmed":True})
+    with pytest.raises(connections.ConnectionDenied):
+        forms.validate_answers(parsed,{"region":"Europe","replicas":2,"confirmed":True})
+    for labels in (["Only one"],["Good","Enter password"],"not a list"):
+        field["enumNames"]=labels
+        with pytest.raises(connections.ConnectionDenied):
+            forms.parse_input_required(raw,1)
+
+
+def test_httpx2_transport_error_categories_are_sanitized():
+    from agent_platform import mcp_network_boundary as boundary
+    status_error=type("HTTPStatusError",(Exception,),{"__module__":"httpx2"})
+    exc=status_error("private response")
+    exc.response=SimpleNamespace(status_code=429)
+    classified=host._sdk_transport_failure(ExceptionGroup("private wrapper",[exc]))
+    assert boundary.child_failure(classified)=="http_rate_limited"
+    assert "private" not in str(classified)
+
+
+def test_workspace_stateless_json_and_sse_protocol():
+    import httpx,json
+    from agent_platform import google_workspace_mcp as google
+    seen=[]
+    grant=SimpleNamespace(url=google.endpoint("calendar"),capability_ids=frozenset({"list_events"}))
+    def handler(request):
+        data=json.loads(request.content);seen.append(data)
+        assert request.url==httpx.URL(grant.url)
+        assert request.headers["MCP-Protocol-Version"]=="2026-07-28"
+        assert request.headers["accept"]=="application/json, text/event-stream"
+        if data["method"]=="server/discover":
+            return httpx.Response(200,json={"jsonrpc":"2.0","id":data["id"],"result":{}})
+        meta=data["params"]["_meta"]
+        assert meta["io.modelcontextprotocol/clientCapabilities"]=={"elicitation":{"form":{}}}
+        if data["method"]=="tools/list":
+            return httpx.Response(200,json={"jsonrpc":"2.0","id":data["id"],"result":{"tools":[{"name":"list_events","inputSchema":{"type":"object"}}]}})
+        result={"jsonrpc":"2.0","id":data["id"],"result":{"content":[{"type":"text","text":"fixture"}],"structuredContent":{"events":[]}}}
+        return httpx.Response(200,headers={"Content-Type":"text/event-stream"},content="data: "+json.dumps(result)+"\r\n\r\n")
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+            client=host.GoogleStatelessClient(http,grant,True)
+            await client.rpc("server/discover",{})
+            assert "list_events" in await host.list_approved(client,grant.capability_ids)
+            assert (await client.call_tool("list_events",{}))["structuredContent"]=={"events":[]}
+            with pytest.raises(host.McpHostUnavailable):
+                await client.call_tool("create_event",{})
+    asyncio.run(run())
+    assert [x["method"] for x in seen]==["server/discover","tools/list","tools/call"]
+
+
+def test_workspace_stateless_continuation_exact_state_and_choices():
+    import httpx,json
+    from agent_platform import google_workspace_mcp as google
+    grant=SimpleNamespace(url=google.endpoint("drive"),capability_ids=frozenset({"create_file"}))
+    opaque='{"elicitationId":"opaque","requestBinding":"exact"}'
+    def handler(request):
+        data=json.loads(request.content)
+        assert data["params"]["name"]=="create_file"
+        assert data["params"]["arguments"]=={"title":"Fixture"}
+        assert data["params"]["requestState"]==opaque
+        assert data["params"]["inputResponses"]=={"approval_choice":{"action":"accept","content":{"approval_choice":"ALLOW_ONCE"}}}
+        return httpx.Response(200,json={"jsonrpc":"2.0","id":data["id"],"result":{"content":[],"structuredContent":{"id":"abc"}}})
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+            client=host.GoogleStatelessClient(http,grant,True)
+            result=await client.call_tool("create_file",{"title":"Fixture"},allow_input_required=True,
+                request_state=opaque,input_responses={"approval_choice":{"action":"accept","content":{"approval_choice":"ALLOW_ONCE"}}})
+            assert result["structuredContent"]["id"]=="abc"
+    asyncio.run(run())
+
+
+def test_workspace_calendar_validation_and_result_cards():
+    from agent_platform.workspace_results import validate_calendar_arguments,validate_calendar_result,cards
+    validate_calendar_arguments("list_events",{"startTime":"2026-12-13T09:00:00","endTime":"2026-12-13T10:00:00","timeZone":"America/Chicago"})
+    with pytest.raises(ValueError):
+        validate_calendar_arguments("list_events",{"startTime":"2026-12-13T10:00:00","endTime":"2026-12-13T09:00:00"})
+    with pytest.raises(ValueError):
+        validate_calendar_arguments("list_events",{"timeZone":"Not/AZone"})
+    with pytest.raises(ValueError):
+        validate_calendar_result("list_events",{"structuredContent":{"calendars":[]}})
+    data={"structuredContent":{"events":[{"id":"fixture","summary":"Meeting","start":{"dateTime":"2026-12-13T09:00:00-06:00"},"end":{"dateTime":"2026-12-13T10:00:00-06:00"},"htmlLink":"https://calendar.google.com/calendar/event?eid=abc"}]}}
+    validate_calendar_result("list_events",data)
+    assert cards("calendar","list_events",{},data)[0]["title"]=="Meeting"
+    email={"structuredContent":{"id":"fixture","subject":"Hello","sender":"a@example.com","plaintextBody":"Fixture","viewUrl":"https://mail.google.com.evil.example/"}}
+    assert cards("gmail","get_message",{},email)[0]["url"]==""
+    assert cards("gmail","get_message",{},email)[0]["preview"]=="Fixture"
+
+
+def test_typed_provider_failures_do_not_authorize_write_retries():
+    from agent_platform.workspace_results import failure
+    from agent_platform.mcp_network_boundary import ProviderOperationFailure
+    err=ProviderOperationFailure("transport_timeout")
+    assert failure(err,read=True)["retryable"] is True
+    assert failure(err)["retryable"] is False and failure(err)["do_not_retry"] is True
+    assert failure(ProviderOperationFailure("http_auth_denied"),read=True)["retryable"] is False
+
+
+def test_google_transport_preserves_ordinary_sdk_path_until_approval_is_enabled():
+    from agent_platform.google_workspace_mcp import endpoint,SERVICES
+    for service in SERVICES:
+        grant=SimpleNamespace(url=endpoint(service))
+        assert not host.use_google_stateless_transport(grant)
+        assert host.use_google_stateless_transport(grant,interactive_form=True)
+    assert not host.use_google_stateless_transport(SimpleNamespace(url="https://example.com/mcp/v1"),interactive_form=True)

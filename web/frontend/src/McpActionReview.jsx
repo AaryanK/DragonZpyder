@@ -36,6 +36,16 @@ function ElicitationForm({action,busy,onApprove,onCancel}){
   const schema=action.question?.schema;
   if(!validQuestion(action.question))return <><p role="alert">Unsupported question. Reject this action.</p><button type="button" disabled={busy} onClick={onCancel}>Stop continuation</button></>;
   const props=Object.entries(schema.properties);
+  const choice=props.length===1&&props[0][0]==="approval_choice"&&props[0][1].type==="string"?props[0][1]:null;
+  if(choice&&Array.isArray(choice.enumNames)&&choice.enumNames.length===choice.enum.length&&choice.enumNames.every(text)){
+    return <section className="dz-center-stack" aria-label="Provider approval">
+      <strong>{escapeControls(action.provider_id)} · {escapeControls(action.tool_name)}</strong>
+      <p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{escapeControls(action.question.message)}</p>
+      <b>{escapeControls(choice.title||"Choose a provider approval option")}</b>
+      <div className="dz-center-row-actions">{choice.enum.map((value,index)=><button key={value} type="button" disabled={busy||Date.parse(action.expires_at)<=Date.now()} onClick={()=>onApprove({approval_choice:value})}>{escapeControls(choice.enumNames[index])}</button>)}</div>
+      <small>Choices are provided by the connected service. Always-allow options can change future approval behavior.</small>
+    </section>;
+  }
   const ready=(schema.required||[]).every(name=>Object.hasOwn(answers,name))&&props.every(([name,spec])=>{
     if(!Object.hasOwn(answers,name))return true;
     const value=answers[name];
@@ -59,7 +69,7 @@ function ElicitationForm({action,busy,onApprove,onCancel}){
   </section>;
 }
 
-export function McpActionReview({inline=false,origin,targetActionId=null,inbox=false,continueTask=false,embeddedApp=false,onDecision}){
+export function McpActionReview({inline=false,origin,targetActionId=null,inbox=false,continueTask=false,embeddedApp=false,onDecision,resumeParent,resumeId}){
   const s=useWorkspaceState();
   const ctx=inline?origin?{...origin,inline:true}:null:{session:s.session,inline:false};
   const available=sameContext(ctx,s)&&(targetActionId===null||uuid(targetActionId));
@@ -101,7 +111,7 @@ export function McpActionReview({inline=false,origin,targetActionId=null,inbox=f
     if(!sameContext(start,workspaceState)||!view?.enabled||busy||loading||inFlight.has(action.action_id)||!["approve","cancel"].includes(decision)||!visibleActions.includes(action)||action.state!=="pending"||!validAction(action))return;
     if(decision==="approve"){
       if(Date.parse(action.expires_at)<=Date.now()||action.question&&!validQuestion(action.question)||Boolean(action.question)!==(answers!==undefined))return;
-      if(!embeddedApp&&!window.confirm(action.question?"Send these exact answers and continue the original external action once?":continueTask?"Execute this exact reviewed action once and continue the current task?":"Execute this exact reviewed external action once?"))return;
+      if(!embeddedApp&&!(action.question?.schema?.properties?.approval_choice&&answers?.approval_choice!==undefined)&&!window.confirm(action.question?"Send these exact answers and continue the original external action once?":continueTask?"Execute this exact reviewed action once and continue the current task?":"Execute this exact reviewed external action once?"))return;
     }
     if(!current()||g!==generation.current||inFlight.has(action.action_id))return;
     inFlight.add(action.action_id);setBusy(true);setError("");
@@ -113,8 +123,8 @@ export function McpActionReview({inline=false,origin,targetActionId=null,inbox=f
         setSnapshot(old=>old?{...old,actions:old.actions.map(a=>a.action_id===result.action_id?result:a)}:old);
         if(embeddedApp&&targetActionId===result.action_id)onDecision?.(result);
         await refresh();
-        if(continueTask&&inline&&targetActionId===result.action_id&&decision==="approve"&&result.state==="completed"&&sameContext(start,workspaceState)&&!workspaceState.sending&&!workspaceState.recoveryLocked&&!workspaceState.runLimitReached&&typeof workspaceState.prompt==="function"){
-          workspaceState.prompt("I approved the external action "+result.action_id+" and the provider returned a response. Continue my previous task in this conversation, first checking the actual provider state. Do not repeat the approved action or replay completed or uncertain operations. Retain my original constraints.");
+        if(continueTask&&inline&&targetActionId===result.action_id&&decision==="approve"&&result.state==="completed"&&sameContext(start,workspaceState)&&!workspaceState.sending&&!workspaceState.recoveryLocked&&!workspaceState.runLimitReached&&typeof workspaceState.resumeConnection==="function"){
+          if(!workspaceState.resumeConnection(resumeParent,resumeId,start))setError("Action completed. The original request cannot be resumed here; send an explicit follow-up if needed.");
         }
       }
     }catch{
