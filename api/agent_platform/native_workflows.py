@@ -441,6 +441,8 @@ async def schedule(*,owner,session_hash,plan,http,origin_budget=None,trigger_fir
     schema. Keep non-default explicit timing and all subsequent phase waits.
     """
     ceiling=require_gate()
+    if trigger_fired and any(p.tool_chain and any(s.tool=="appearance_update" for s in p.tool_chain.steps) for p in plan.phases):
+        raise WorkflowPlanRejected("appearance_change_finite_only")
     if trigger_fired and any(p.wait_for_mcp_action_id is not None for p in plan.phases):
         raise WorkflowPlanRejected("mcp_action_wait_finite_only")
     plan=plan.model_copy(update={"acceptance_version":2})
@@ -767,7 +769,7 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
         do not rely on another phase's conversation memory. Independent phases may be listed separately
         but this engine executes them in stored order, not concurrently. Do not nest new schedules.
         For an explicitly requested dependency on an existing MCP action in this same chat, set wait_for_mcp_action_id to its exact ID; the worker waits for a completed provider receipt, not proof of external effect. Never invent IDs or execute the action from the workflow.
-        No external mutations or unattended media generation. Use selected reviewed read capabilities,
+        Explicitly requested finite personal appearance changes may use the reviewed deterministic appearance chain; the exact frozen plan needs one review and the originating session must remain authorized. No external mutations or unattended media generation. Use selected reviewed read capabilities,
         authorized compute if granted, and publish artifacts for later phases.
         Declare required_workspace_paths for files a phase must read, and
         required_input_artifact_names for stored files it must inspect/import, and
@@ -784,7 +786,8 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
             try:
                 require_gate()
                 await verify_authority(owner,session_hash)
-                direct = dispatch_allowed and (not use_computer or allow_computer)
+                appearance_change=any(p.tool_chain and any(s.tool=="appearance_update" for s in p.tool_chain.steps) for p in phases)
+                direct = dispatch_allowed and (not use_computer or allow_computer) and not appearance_change
                 if not direct:
                     if prepare_draft is None:
                         raise WorkflowAdmissionRejected(403,"workflow_confirmation_required","Explicit workflow authority required")
@@ -841,7 +844,7 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
                 if schedule_attempts>=2:
                     dispatch_closed=True
                 hint = (" " + REFERENCE_HELP if exc.code in {
-                    "chain_reference_path_invalid", "chain_condition_not_boolean"
+                    "chain_reference_path_invalid", "chain_condition_not_boolean", "chain_appearance_patch_invalid"
                 } else "")
                 raise ToolException("Workflow plan rejected before dispatch: "+exc.code+
                                     ". Correct the plan once only; no goal was scheduled."+hint) from None
@@ -1419,6 +1422,15 @@ async def execute_phase(goal_id,app_state):
                     if phase.tool_chain is not None:
                         from .web_research import scoped_research_tools
                         chain_tools=list(native_artifacts)
+                        if any(s.tool in {"appearance_get","appearance_update"} for s in phase.tool_chain.steps):
+                            if not getattr(app_state,"personal_appearance_ready",False):
+                                return await stop("appearance_storage_unavailable")
+                            from .product_appearance import appearance_tools
+                            async def authorize_appearance():
+                                # A durable connector grant does not authorize personal preference changes.
+                                await authorize()
+                                await verify_authority(owner,row["session_hash"])
+                            chain_tools.extend(appearance_tools(owner=owner,db_factory=_conversation_db,authorize=authorize_appearance))
                         if os.getenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED")=="1":
                             chain_tools.extend(t for t in scoped_research_tools() if t.name!="web_fetch" or
                                                os.getenv("DRAGONZPYDER_AGENT_WEB_FETCH_ENABLED")=="1")

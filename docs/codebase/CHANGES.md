@@ -3369,3 +3369,10 @@ Source-grounded discovery only, not native interactive GenUI or signed APK accep
 - `web/frontend/src/WorkspaceDesk.jsx`: precedence chat override > project layout > account default; automatic mode only when account chose auto; reversible preset previews.
 - `web/frontend/src/PersonalTemplate.jsx`: bind account receipt and prevent conflicting local automatic switch when a fixed preset is chosen.
 - `api/tests/test_product_appearance.py`: owner isolation, revision conflict and invalid preset tests.
+
+## 2026-12-13 — Finite workflow-driven account appearance
+- `api/agent_platform/workflow_chains.py`: reviewed deterministic appearance_get/update contracts reuse existing product tools, literal typed preference patches and revision references restricted to earlier appearance receipts; mutations cannot continue on failure.
+- `api/agent_platform/harness.py`: discover appearance chain tools only with trusted foreground product binding; describe finite delayed UI changes and exact plan review.
+- `api/agent_platform/native_workflows.py`: route preference changes through existing frozen finite plan confirmation; rebind the same appearance tools at wake, require the original live identity session, block trigger-based preference mutations and storage-unavailable phases.
+- `web/frontend/src/WorkflowReview.jsx`: expose exact appearance patch and inter-phase delay before confirmation.
+- `api/tests/test_workflow_reference_contract.py`: actual deterministic chain with existing appearance service fixture, live revision binding and rejected untrusted/invalid mutation bindings.

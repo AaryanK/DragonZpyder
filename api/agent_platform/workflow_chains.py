@@ -22,6 +22,8 @@ CONTRACTS = {
     "workflow_compare": ("value (boolean)", "pure", ("left", "right")),
     "workflow_sum": ("value (numeric sum)", "pure", ("values",)),
     "workflow_assert": ("value=true; rejects false", "pure", ("condition",)),
+    "appearance_get": ("Current account appearance: revision, preferences", "read", ()),
+    "appearance_update": ("Committed account appearance: revision, preferences", "preference", ("expected_revision",)),
     "web_search": ("Search report: results, source_reads, sources_read", "read", ("query",)),
     "web_fetch": ("Granted source read: url, text, ok, digest when present", "read", ("url",)),
     "inspect_attachment": ("Selected file metadata and text chunk, next_offset", "read", ("file_id", "offset")),
@@ -176,6 +178,21 @@ def validate_chain(chain: ToolChain, *, dependencies, allow_computer, available=
             raise ChainRejected("chain_computer_not_authorized")
         if set(step.arguments)&set(step.bindings) or not set(step.bindings)<=set(dynamic):
             raise ChainRejected("chain_argument_binding_denied")
+        if step.tool=="appearance_update":
+            from .product_appearance import AppearancePatch, AppearanceInput
+            from pydantic import ValidationError
+            try:
+                if set(step.arguments)-{"patch","expected_revision"} or "patch" not in step.arguments:
+                    raise ValueError("Missing literal patch")
+                AppearancePatch.model_validate(step.arguments["patch"])
+                revision_ref=step.bindings.get("expected_revision")
+                if revision_ref is not None:
+                    if previous_steps.get(revision_ref.source) not in {"appearance_get","appearance_update"} or revision_ref.path!=["result","revision"]:
+                        raise ValueError("Revision must come from earlier appearance operation")
+                else:
+                    AppearanceInput.model_validate(step.arguments)
+            except (ValidationError,ValueError):
+                raise ChainRejected("chain_appearance_patch_invalid") from None
         if step.on_error=="continue" and risk not in {"pure","read"}:
             raise ChainRejected("chain_unsafe_failure_continuation")
         for ref in [*step.bindings.values(),*([step.when] if step.when else [])]:
