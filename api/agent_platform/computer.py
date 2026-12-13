@@ -310,6 +310,10 @@ class ScopedComputerTransport(ComputerTransport):
         return await self._call("POST", f"/v2/computer/sessions/{sandbox_id}/status",
                                 {"scope": scope.wire()})
 
+    @property
+    def command_deadline_limit(self):
+        return 120 if (self.backend.startswith('namespace:') and os.getenv('DRAGONZPYDER_COMPUTER_EXTENDED_COMMANDS_ENABLED') == '1') else 60
+
     async def execute_authorized(self, *, sandbox_id: str, scope: ComputerScope,
                                  tool_id: str, args: dict) -> dict:
         self._session(sandbox_id, scope)
@@ -317,10 +321,10 @@ class ScopedComputerTransport(ComputerTransport):
                 or "background" in args or "env" in args):
             raise ValueError("Invalid scoped computer operation")
         deadline = args.get("timeout_seconds", 30)
-        if type(deadline) is not int or not 1 <= deadline <= 60:
+        if type(deadline) is not int or not 1 <= deadline <= self.command_deadline_limit:
             raise ValueError("Invalid computer tool deadline")
         return await self._call("POST", f"/v2/computer/sessions/{sandbox_id}/tools/{tool_id}",
-                                {"scope": scope.wire(), "arguments": args}, timeout=90)
+                                {"scope": scope.wire(), "arguments": args}, timeout=max(90, deadline+35))
 
     async def run_personal_process(self, *, scope: ComputerScope, tool_id: str, args: dict) -> dict:
         """One signed call: execute a process on the existing personal disk."""
@@ -329,10 +333,10 @@ class ScopedComputerTransport(ComputerTransport):
                 or type(args) is not dict or "background" in args or "env" in args):
             raise ValueError("Invalid personal Computer process")
         deadline=args.get("timeout_seconds",30)
-        if type(deadline) is not int or not 1<=deadline<=60:
+        if type(deadline) is not int or not 1<=deadline<=self.command_deadline_limit:
             raise ValueError("Invalid computer tool deadline")
         result=await self._call("POST","/v2/computer/process",
-            {"scope":scope.wire(),"tool":tool_id,"arguments":args},timeout=120)
+            {"scope":scope.wire(),"tool":tool_id,"arguments":args},timeout=max(120, deadline+45))
         if (result.get("id")!=namespace_allocation_id(scope,self.backend)
                 or result.get("destroyed") is not True or result.get("personal_files") is not True
                 or not isinstance(result.get("output"),dict)):
