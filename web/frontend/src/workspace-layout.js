@@ -34,7 +34,7 @@ function validateLayout(v,extra=null){
  if(multi&&(!Array.isArray(v.bindings)||v.bindings.length<1||v.bindings.length>8||!v.bindings.every(b=>exact(b,["id","request_id","widget_index","component_id"])&&componentId(b.id)&&componentId(b.component_id)&&applicationRef({request_id:b.request_id,widget_index:b.widget_index}))||new Set(v.bindings.map(b=>b.id)).size!==v.bindings.length||new Set(v.bindings.map(b=>JSON.stringify([b.request_id.toLowerCase(),b.widget_index,b.component_id]))).size!==v.bindings.length))return false;
  const allowed=extra!==null?[...DESK_IDS,...extra]:bound?[...DESK_IDS,...v.panels.map(p=>p?.id).filter(componentId)]:DESK_IDS;
  const limit=bound||extra!==null?10:DESK_IDS.length;
- if(v.panels.length<2||v.panels.length>limit||!v.panels.every(p=>exact(p,["id","size"])&&allowed.includes(p.id)&&Number.isInteger(p.size)&&p.size>=1&&p.size<=4))return false;
+ if(v.panels.length<2||v.panels.length>limit||!v.panels.every(p=>(exact(p,["id","size"])||exact(p,["id","size","locked"])&&typeof p.locked==="boolean")&&allowed.includes(p.id)&&Number.isInteger(p.size)&&p.size>=1&&p.size<=4))return false;
  const ids=v.panels.map(p=>p.id),dynamic=ids.filter(componentId);
  if(new Set(ids).size!==ids.length||!ids.includes("chat"))return false;
  if(bound&&(!dynamic.length||dynamic.length>8)||extra!==null&&(dynamic.length!==extra.length||extra.some(id=>!dynamic.includes(id))))return false;
@@ -376,4 +376,32 @@ export function mergeDatasetDraft(baseline,local,remote){
   return value;
  });
  return {values,conflicts};
+}
+
+
+// A lock protects a panel's explicit order, placement, size and original
+// component binding, not the physical pixel size of its responsive container.
+function lockedPanelSignature(layout,id){
+ if(!layout)return null;
+ const index=layout.panels.findIndex(p=>p.id===id);
+ if(index<0)return null;
+ const p=layout.panels[index];
+ function walk(node,route=[]){
+  if(node.type==="panel")return node.id===id?route:null;
+  for(let i=0;i<node.children.length;i++){
+   const found=walk(node.children[i],[...route,[node.type,node.axis??null,i]]);
+   if(found!==null)return found;
+  }
+  return null;
+ }
+ const placement=layout.tree?walk(layout.tree):layout.columns?layout.columns.flatMap((c,i)=>c.includes(id)?[[i,c.indexOf(id)]]:[])[0]:[index];
+ const b=layoutBindings(layout).find(x=>x.id===id);
+ return JSON.stringify([index,p.size,p.locked===true,placement,b?[b.id,b.request_id,b.widget_index,b.component_id]:null]);
+}
+export function layoutRespectsLocks(prior,next,exceptId=null){
+ return !prior||prior.panels.every(p=>!p.locked||p.id===exceptId||lockedPanelSignature(prior,p.id)===lockedPanelSignature(next,p.id));
+}
+export function toggleDeskPanelLock(layout,id){
+ if(!validDeskLayout(layout)||!layout.panels.some(p=>p.id===id))return layout;
+ return {...layout,panels:layout.panels.map(p=>p.id!==id?p:p.locked?{id:p.id,size:p.size}:{...p,locked:true})};
 }

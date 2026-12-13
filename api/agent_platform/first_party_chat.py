@@ -375,6 +375,7 @@ class DeskPanel(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: str = Field(min_length=1,max_length=26)
     size: int = Field(ge=1, le=4, strict=True)
+    locked: bool|None=Field(default=None,strict=True)
 
 class DeskApplicationRef(BaseModel):
     model_config=ConfigDict(extra="forbid")
@@ -494,7 +495,36 @@ async def _read_conversation_desk(db, owner, cid):
         owner,cid))
 
 
-async def _write_conversation_desk(db, owner, cid, payload):
+def _locked_layout_signature(layout,panel_id):
+    if layout is None:
+        return None
+    panels=layout["panels"]
+    index=next((i for i,p in enumerate(panels) if p["id"]==panel_id),None)
+    if index is None:
+        return None
+    panel=panels[index]
+    def path(node,route=()):
+        if node["type"]=="panel":
+            return route if node["id"]==panel_id else None
+        for i,child in enumerate(node["children"]):
+            found=path(child,route+((node["type"],node.get("axis"),i),))
+            if found is not None:
+                return found
+        return None
+    placement=path(layout["tree"]) if "tree" in layout else (
+        next(((i,col.index(panel_id)) for i,col in enumerate(layout["columns"]) if panel_id in col),None)
+        if "columns" in layout else (index,))
+    binding=next((b for b in layout.get("bindings",[]) if b["id"]==panel_id),None)
+    if binding is None and panel_id.startswith("c_") and layout.get("application"):
+        binding={"id":panel_id,**layout["application"],"component_id":panel_id}
+    return (index,panel["size"],panel.get("locked") is True,placement,binding)
+
+def _layout_respects_locks(prior,next_layout):
+    return prior is None or all(
+        not panel.get("locked") or _locked_layout_signature(prior,panel["id"])==_locked_layout_signature(next_layout,panel["id"])
+        for panel in prior["panels"])
+
+async def _write_conversation_desk(db, owner, cid, payload, *,respect_locks=False):
     async with db.transaction():
         await _project_lock(db,owner)
         prior=await _read_conversation_desk(db,owner,cid)
@@ -507,6 +537,8 @@ async def _write_conversation_desk(db, owner, cid, payload):
         if prior["revision"]!=payload.expected_revision:
             raise HTTPException(409,"Conversation layout changed; refresh before saving")
         layout=payload.layout.model_dump(mode="json",exclude_none=True) if payload.layout is not None else None
+        if respect_locks and not _layout_respects_locks(prior["layout"],layout):
+            raise HTTPException(409,"A locked workspace panel would change; unlock it explicitly before scheduling this change")
         if layout==prior["layout"]:
             return prior
         revision=prior["revision"]+1
@@ -835,7 +867,7 @@ def workspace_layout_tools(*,owner,conversation_id,db_factory,authorize,durable=
         await authorize()
         payload=ConversationLayoutPatch(expected_revision=expected_revision,layout=layout)
         async with db_factory() as db:
-            receipt=await _write_conversation_desk(db,owner,conversation_id,payload)
+            receipt=await _write_conversation_desk(db,owner,conversation_id,payload,respect_locks=True)
             checked=await _read_conversation_desk(db,owner,conversation_id)
             if checked!=receipt:
                 raise ToolException("Layout write outcome unconfirmed; do not replay")

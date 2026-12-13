@@ -1,5 +1,11 @@
 # Codebase change records
 
+## 2026-12-13 — Persist and enforce workspace panel locks
+
+- `api/agent_platform/first_party_chat.py`, `api/agent_platform/surfaces/web.py`: Backward-compatible optional panel lock metadata; durable layout writes reject removal or altered order, placement, size or source of locked panels. User can explicitly unlock via foreground controls.
+- `web/frontend/src/workspace-layout.js`, `web/frontend/src/WorkspaceDesk.jsx`: Validate and preserve locks through preview, graphical controls, layout imports and named saves. Block conflicting proposals; direct unlock is explicit. Also include scientific/chart widgets in the existing Work Area.
+- `web/frontend/scripts/test-workspace-runtime.mjs`, `api/tests/test_product_appearance.py`: Cover lock round-trip, resize, removal and explicitly allowed unrelated edits. Exact-head CI required.
+
 ## 2026-12-13 — Explicit shared-data conflict reconciliation
 
 - `web/frontend/src/workspace-layout.js`: Deterministic three-way dataset merge, preserving disjoint edits and requiring a choice for differing concurrent field changes.

@@ -408,3 +408,14 @@ def test_named_workspace_identity_revision_and_owner_boundary():
         assert bad_ref.value.status_code==404
         assert await _named_workspace_get(db,"owner",wid)==updated
     asyncio.run(run())
+
+
+def test_durable_layout_respects_persistent_panel_locks():
+    from agent_platform.first_party_chat import DeskLayout,_layout_respects_locks
+    layout={"panels":[{"id":"chat","size":2},{"id":"work","size":3,"locked":True},{"id":"sources","size":1}]}
+    assert DeskLayout.model_validate(layout).model_dump(mode="json",exclude_none=True)==layout
+    assert _layout_respects_locks(layout,layout)
+    assert not _layout_respects_locks(layout,None)
+    assert not _layout_respects_locks(layout,{**layout,"panels":[layout["panels"][0],{"id":"work","size":4,"locked":True},layout["panels"][2]]})
+    assert not _layout_respects_locks(layout,{**layout,"panels":[layout["panels"][0],{"id":"work","size":3},layout["panels"][2]]})
+    assert _layout_respects_locks(layout,{**layout,"panels":[layout["panels"][0],layout["panels"][1],{"id":"sources","size":2}]})

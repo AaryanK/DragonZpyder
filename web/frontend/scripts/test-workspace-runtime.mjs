@@ -4,7 +4,7 @@ import {readFileSync,existsSync} from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {inspectBinarySTL,inspectASCIISTL,inspectSTL,spatialViewAction} from "../src/spatial-mesh.js";
-import {sameDeskLayout,deskSplitters,resizeDeskPair,layoutBindings,appendRecordedApplication,removeRecordedPanel,exportDeskConfiguration,importDeskConfiguration,datasetMatrix,aggregateDatasetComparison,datasetHistoryChange,datasetHistoryMove,focusDeskGrid,normalizeProposalLayout,buildDatasetArguments,deriveNumericDataset,projectRecordedDataset,validDeskLayout,deskGrid,dockDesk,editDesk,DEFAULT_DESK,reconcileInitialDraftRevision,mergeDatasetDraft} from "../src/workspace-layout.js";
+import {sameDeskLayout,deskSplitters,resizeDeskPair,layoutBindings,appendRecordedApplication,removeRecordedPanel,exportDeskConfiguration,importDeskConfiguration,datasetMatrix,aggregateDatasetComparison,datasetHistoryChange,datasetHistoryMove,focusDeskGrid,normalizeProposalLayout,buildDatasetArguments,deriveNumericDataset,projectRecordedDataset,validDeskLayout,deskGrid,dockDesk,editDesk,DEFAULT_DESK,reconcileInitialDraftRevision,mergeDatasetDraft,layoutRespectsLocks,toggleDeskPanelLock} from "../src/workspace-layout.js";
 test("recursive layouts, tabs, docking and legacy compatibility",()=>{
  const tree={panels:DEFAULT_DESK.panels,tree:{type:"split",axis:"horizontal",children:[{type:"split",axis:"vertical",children:[{type:"panel",id:"work"},{type:"panel",id:"sources"}]},{type:"panel",id:"chat"}]}};
  assert.ok(validDeskLayout(DEFAULT_DESK));assert.ok(validDeskLayout(tree));
@@ -240,4 +240,19 @@ test("three-way dataset reconciliation merges independent edits and surfaces con
  assert.deepEqual(mergeDatasetDraft(baseline,["12","20","30"],["10","21","30"]),{values:["12","21","30"],conflicts:[]});
  assert.equal(mergeDatasetDraft(baseline,["1"],remote),null);
  assert.deepEqual(baseline,["10","20","30"]);
+});
+
+
+test("locked panels retain their identity, placement and size",()=>{
+ const source={panels:[{id:"chat",size:2},{id:"work",size:3},{id:"sources",size:1}]};
+ const locked=toggleDeskPanelLock(source,"work");
+ assert.ok(validDeskLayout(locked));
+ assert.equal(locked.panels[1].locked,true);
+ assert.ok(layoutRespectsLocks(locked,locked));
+ assert.equal(layoutRespectsLocks(locked,editDesk(locked,"work","resize",1)),false);
+ assert.equal(layoutRespectsLocks(locked,moveDesk(locked,"chat","sources")),false);
+ assert.equal(layoutRespectsLocks(locked,null),false);
+ assert.equal(layoutRespectsLocks(locked,toggleDeskPanelLock(locked,"work")),false);
+ assert.ok(layoutRespectsLocks(locked,toggleDeskPanelLock(locked,"work"),"work"));
+ assert.ok(layoutRespectsLocks(locked,editDesk(locked,"sources","resize",1)));
 });
