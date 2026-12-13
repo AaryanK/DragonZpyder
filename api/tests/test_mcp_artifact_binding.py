@@ -146,3 +146,55 @@ def test_google_provider_form_binding_keeps_exact_artifact_scope():
             operation_input_limit({**op,**bad})
     generic={**op,"artifact_bound":[{"path":["attachments",0,"content"],"encoding":"base64"}]}
     assert operation_input_limit(generic)==MAX_ARTIFACT_WIRE_BYTES
+
+
+def test_sent_readback_checks_identity_recipients_and_attachment_metadata():
+    from agent_platform.workspace_results import gmail_sent_metadata
+    args={**ARGS,"attachments":[{"filename":"lesson.mp4","mimeType":"video/mp4","content":"AA=="}]}
+    sent={"structuredContent":{"id":"message-123"}}
+    message={"id":"message-123","labelIds":["SENT"],"subject":ARGS["subject"],
+             "toRecipients":ARGS["to"],"attachments":[{"filename":"lesson.mp4","mimeType":"video/mp4"}]}
+    assert gmail_sent_metadata(sent,{"structuredContent":message},args)
+    for patch in ({"id":"other"},{"labelIds":["DRAFT"]},{"toRecipients":["other@example.com"]},
+                  {"attachments":[]},{"subject":"wrong"}):
+        assert not gmail_sent_metadata(sent,{"structuredContent":{**message,**patch}},args)
+    assert not gmail_sent_metadata(sent,{},args)
+
+
+def test_sent_readback_is_read_only_and_never_replays_send(monkeypatch):
+    from types import SimpleNamespace
+    from agent_platform import mcp_actions
+    from agent_platform.google_workspace_mcp import ISSUER
+    alias="c"+"a"*30
+    payload={"policy":{**POLICY,"issuer":ISSUER},"connection_id":alias,"artifact_binding":{"files":[{}]}}
+    args={**ARGS,"attachments":[{"filename":"lesson.mp4","mimeType":"video/mp4","content":"AA=="}]}
+    sent={"structuredContent":{"id":"message-123"}}
+    calls=[]
+    async def grant(**kw):
+        assert kw["capability"]=="get_message" and kw["alias"]==alias
+        return SimpleNamespace(url=GMAIL_ENDPOINT,capability_ids=frozenset({"get_message"}))
+    async def discover(*a,**kw):
+        return [object()]
+    async def invoke(**kw):
+        calls.append(kw["capability_id"])
+        assert kw["arguments"]=={"messageId":"message-123","messageFormat":"PLAIN_TEXT"}
+        return SimpleNamespace(result={"structuredContent":{"id":"message-123","labelIds":["SENT"],
+            "subject":ARGS["subject"],"toRecipients":ARGS["to"],"attachments":[{"filename":"lesson.mp4","mimeType":"video/mp4"}]}})
+    async def authorize():
+        return None
+    monkeypatch.setattr(mcp_actions,"discover_granted_mcp_tools",discover)
+    monkeypatch.setattr(mcp_actions,"invoke_granted_mcp_tool",invoke)
+    monkeypatch.setattr(mcp_actions,"input_schema",lambda _: {})
+    manager=SimpleNamespace(grant=grant)
+    async def verify():
+        return await mcp_actions._verify_sent_attachment_metadata(manager,owner="owner",payload=payload,
+            sent=sent,arguments=args,authorize=authorize)
+    result=asyncio.run(verify())
+    assert result["status"]=="sent_metadata_verified" and result["attachment_count"]==1
+    assert not result["attachment_bytes_verified"] and not result["recipient_delivery_verified"]
+    assert calls==["get_message"]
+    async def denied(**kw):
+        raise PermissionError()
+    manager.grant=denied
+    result=asyncio.run(verify())
+    assert result["status"]=="unconfirmed" and calls==["get_message"]
