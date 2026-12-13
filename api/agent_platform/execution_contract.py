@@ -227,6 +227,7 @@ def explicit_native_structure(prompt: str, requirements: list[dict]) -> dict:
 def native_structure_evidence(prompt, requirements, verified_files, quality_receipts):
     expected=explicit_native_structure(prompt,requirements)
     missing=[]
+    verified=[]
     for req in requirements:
         kind=req.get("format") or req.get("filename","").rsplit(".",1)[-1].lower()
         metrics=expected.get(kind,{})
@@ -237,9 +238,12 @@ def native_structure_evidence(prompt, requirements, verified_files, quality_rece
                 q=quality_receipts.get(f.get("id"),{})
                 observed=q.get(metric)
                 return q.get("structural_readback") is True and (observed is True if target is True else type(observed) is int and observed>=target)
-            if not any(meets(f) for f in matches):
+            matching_ids=[f["id"] for f in matches if isinstance(f.get("id"),str) and meets(f)]
+            if matching_ids:
+                verified.append({"output":req.get("filename",kind),"metric":metric,"minimum":target})
+            else:
                 missing.append({"output":req.get("filename",kind),"metric":metric,"minimum":target})
-    return {"expected":expected,"missing":missing}
+    return {"expected":expected,"missing":missing,"verified":verified}
 
 
 # Narrow explicit execution-method requirements. A tool receipt establishes
@@ -391,8 +395,8 @@ def objective_checks(delivery,methods):
         kind=req.get("format") or str(req.get("filename","")).rsplit(".",1)[-1].lower()
         structure=delivery.get("structure",{})
         for metric,target in structure.get("expected",{}).get(kind,{}).items():
-            missing=any(m.get("output")==label and m.get("metric")==metric for m in structure.get("missing",[]))
-            result.append({"kind":"structure","label":f"{label}: {metric} ({target})","status":"unconfirmed" if missing else "verified"})
+            confirmed=any(m.get("output")==label and m.get("metric")==metric and m.get("minimum")==target for m in structure.get("verified",[]))
+            result.append({"kind":"structure","label":f"{label}: {metric} ({target})","status":"verified" if confirmed and req in delivery.get("verified",[]) else "unconfirmed"})
     for method in methods.get("expected",[]):
         result.append({"kind":"method","label":method.replace("_"," "),"status":"observed" if method in methods.get("observed",[]) else "unconfirmed"})
     return validated_objective_checks(result)
