@@ -1,5 +1,17 @@
 # Codebase change records
 
+## 2026-12-13 — Bounded native CAD/GL workstation qualification
+
+- `apps/sandbox_runner/namespace_backend.mjs`: Permit the fixed opt-in CAD/GL virtual address-space profile only on an operator-enabled service with a verified finite 2–4 GiB aggregate cgroup memory cap and single-session configuration. Keep the normal 1 GiB profile.
+- `apps/sandbox_runner/namespace_guest.py`: Set 3 GiB virtual address space only when selected by the trusted launcher. Retain hard process, file, core, CPU limits and namespace cleanup.
+- `apps/sandbox_runner/computer_tool.py`: Default bounded native allocator/graphics threads, noninteractive matplotlib and disabled Python bytecode writes; no capability/network expansion.
+- `.github/workflows/cpu-workstation.yml`: Qualify the expanded profile within a real 2 GiB aggregate memory cap, no additional swap and two CPUs.
+- `apps/sandbox_runner/workstation_extended_qualification.mjs`: Check exact hard limits inside the guest before retained CAD/ManimGL/long-command probes.
+- `apps/sandbox_runner/namespace_backend.test.mjs`: Verify fail-closed profile selection, no model parameter or additional mounts.
+- `apps/sandbox_runner/README.md`: Record opt-in contract and qualification limitations.
+
+Exact-head 16fa4165 passed Manim Community Cairo, TeX and MP4 decode, wheelhouse, OpenSCAD, FreeCAD and 65/125-second commands. Blender failed with a file-size signal and ManimGL failed with MemoryError. Larger virtual mappings and reduced allocator/thread overhead are candidate repairs, not proven fixes. The new exact-head image and all tests must pass; no production configuration changed.
+
 ## 2026-12-13 — Constrained workstation encoder repair
 
 - `apps/sandbox_runner/Dockerfile.namespace`: Set the reviewed Manim 0.19 PyAV video encoder thread count to one at image build, with an exact source anchor; avoid automatic encoder thread pressure under the existing sandbox limits.
