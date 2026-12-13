@@ -1,0 +1,40 @@
+name: MCP Apps SDK dependency resolution (one-time probe)
+on:
+  push:
+    branches: [ci/mcp-apps-sdk-lock-probe]
+permissions:
+  contents: read
+jobs:
+  lock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: web/frontend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Resolve pinned official SDK with scripts disabled
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund --save-exact @modelcontextprotocol/ext-apps@2.1.0
+      - name: Export non-secret dependency lock delta
+        run: |
+          node --input-type=module <<'NODE'
+          import { execFileSync } from 'node:child_process';
+          import fs from 'node:fs';
+          const before=JSON.parse(execFileSync('git',['show','HEAD:web/frontend/package-lock.json'],{encoding:'utf8'}));
+          const after=JSON.parse(fs.readFileSync('package-lock.json','utf8'));
+          const delta={set:{},remove:[]};
+          for(const [k,v] of Object.entries(after.packages)) if(JSON.stringify(v)!==JSON.stringify(before.packages[k])) delta.set[k]=v;
+          for(const k of Object.keys(before.packages)) if(!(k in after.packages)) delta.remove.push(k);
+          const payload=Buffer.from(JSON.stringify({manifest:JSON.parse(fs.readFileSync('package.json','utf8')),delta})).toString('base64');
+          for(let i=0;i<payload.length;i+=1200) console.log('DZ_LOCK_CHUNK:'+payload.slice(i,i+1200));
+          console.log('DZ_LOCK_END');
+          NODE
+      - name: Verify official exports without browser or provider credentials
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node --input-type=module -e "import {AppBridge,PostMessageTransport} from '@modelcontextprotocol/ext-apps/app-bridge'; if(typeof AppBridge!=='function'||typeof PostMessageTransport!=='function') throw Error('Missing host exports')"
