@@ -1,7 +1,7 @@
 import React from "react";
 import { createPortal } from "react-dom";
 import { renderMarkdown } from "./markdown.js";
-import { useWorkspaceState, patchWorkspace, setWorkspaceDraft, setWorkspaceConsent } from "./runtime.jsx";
+import { useWorkspaceState, workspaceState, patchWorkspace, setWorkspaceDraft, setWorkspaceConsent } from "./runtime.jsx";
 import {readUiPreferences,saveUiPreferences} from "./ui-preferences.js";
 import { CommandPalette, QuickAddMenu, WorkspaceHub, SidebarToggle, ModeSwitchConfirm, useModalFocus } from "./WorkspaceControls.jsx";
 import { WorkspaceCenter } from "./WorkspaceCenter.jsx";
@@ -16,6 +16,7 @@ import {LuminousShell,LuminousWelcome,LuminousContextPanel} from "./LuminousShel
 import {extractGenerativeUI,GenerativeUI} from "./GenerativeUI.jsx";
 import {McpActionReview} from "./McpActionReview.jsx";
 import {WorkflowReview} from "./WorkflowReview.jsx";
+import {WorkspaceResultCards} from "./WorkspaceResultCards.jsx";
 import {validArtifact,subscribeTranscript,getTranscriptSnapshot,getInitialTranscriptSnapshot,summarizeExecutionSteps,executionStepPresentation,executionStepStatus,validWorkflowReview} from "./transcript-store.js";
 import {requestJson} from "./runtime.jsx";
 import {useWorkspaceDesk,WorkspaceDesk} from "./WorkspaceDesk.jsx";
@@ -509,14 +510,16 @@ function TranscriptRow({row,files,inlineFiles=[],v4=false,onStage,origin,onNavig
   return <article className={"message "+(isUser?"user":"assistant")+(pending?" dz-running":"")}><div className="message-avatar" aria-hidden={v4?true:undefined}>{isUser?(v4?<UiIcon name="user" size={17}/>:"You"):<img className="dz-assistant-mark" src="/brand-icon.png" alt=""/>}</div><div className="message-body"><div className="message-role">{isUser?"You":"DragonZpyder"}{v4&&pending&&!row.progress&&<span className="v4-message-status">Working</span>}{v4&&row.workflowResultId&&<span className="v4-message-status">Background workflow</span>}</div>
     {row.progress&&pending&&<ExecutionCard store={row.progress.store}/> }
     {review?<WorkflowReview row={row} origin={origin} latest={latestTask}/>:pending&&!row.content?<div className="message-content"><span className="thinking"><i/><i/><i/></span></div>:<MarkdownBody text={row.content} plain={isUser||row.plain||row.error} streaming={pending} error={row.error} files={Array.isArray(row.artifacts)&&row.artifacts.length?row.artifacts:files} sourceHashes={row.sourceHashes} allowUI={v4&&!isUser} onStage={!isUser&&!pending&&!row.error?onStage:undefined} origin={!isUser&&!pending&&!row.error&&origin?{...origin,requestId:row.widgetRequestId}:undefined} onNavigate={onNavigate} evidence={!isUser&&!row.error?{store:row.progress?.store,receipt:row.receipts,artifacts:row.artifacts,mcpAppResults:row.mcpAppResults,appearance,onLayoutPreview}:undefined}/>}
+    {v4&&!isUser&&!pending&&!row.error&&<WorkspaceResultCards cards={row.workspaceCards}/>}
     {inlineFiles.length>0&&<section className="v4-message-artifacts" aria-label="Files from this response"><h3>Files from this response</h3><ArtifactLinks files={inlineFiles}/></section>}
     {!isUser&&!pending&&<MessageCopy text={row.content}/>}
     {row.recoveredResponse&&<div className="message-meta">Recovered response · original position unavailable</div>}
     {row.meta&&<div className="message-meta">{row.meta}</div>}
     {!pending&&row.progress?<ExecutionCard store={row.progress.store} collapseCompleted receipt={row.receipts} showFiles={!v4}/>:<ReceiptEvidence receipt={row.receipts}/>}
     {row.approval&&<div className="approval-inline"><b>Approval required</b><p>Review the exact action before allowing execution.</p><button type="button" className="approve-btn" onClick={row.approval}>Review approval</button></div>}
-    {v4&&origin&&row.mcpActionState==="pending"&&row.mcpActionId&&<McpActionReview key={row.mcpActionId} inline origin={origin} targetActionId={row.mcpActionId} continueTask={continueApproval}/>}
-    {v4&&origin&&latestTask&&!pending&&row.mcpConnectionRequest&&<McpConnectionInline request={row.mcpConnectionRequest} origin={origin}/>}
+    {v4&&origin&&row.mcpActionState==="pending"&&row.mcpActionId&&<McpActionReview key={row.mcpActionId} inline origin={origin} targetActionId={row.mcpActionId} continueTask={continueApproval} resumeParent={row.mcpRequestId} resumeId={row.mcpResumeId}/>}
+    {v4&&origin&&latestTask&&!pending&&row.mcpConnectionRequest&&<McpConnectionInline request={row.mcpConnectionRequest} origin={origin} parentRequestId={row.widgetRequestId}/>}
+    {v4&&origin&&continueApproval&&row.mcpActionState==="completed"&&row.mcpRequestId&&row.mcpResumeId&&<button type="button" disabled={pending} onClick={()=>workspaceState.resumeConnection?.(row.mcpRequestId,row.mcpResumeId,origin)}>Continue original task</button>}
     {row.recovery&&<RecoveryActions check={row.recovery}/>}
   </div></article>;
 }
@@ -540,7 +543,8 @@ function NativeTranscript({v4=false,active=true,onNavigate,appearance,onLayoutPr
   const remaining=data.files.filter(f=>!seen.has(f.id));
   const latestTaskRow=data.rows.filter(x=>!x.workflowResultId&&!x.mcpActionId&&!x.recoveredResponse).at(-1);
   const taskActions=data.rows.filter(x=>x.mcpActionId&&x.mcpRequestId&&x.mcpRequestId===latestTaskRow?.widgetRequestId);
-  const continuationAction=taskActions.filter(x=>x.mcpActionState==="pending").length===1&&!taskActions.some(x=>["uncertain","executing"].includes(x.mcpActionState))?taskActions.find(x=>x.mcpActionState==="pending")?.id:null;
+  const pendingActions=taskActions.filter(x=>x.mcpActionState==="pending"),completedActions=taskActions.filter(x=>x.mcpActionState==="completed");
+  const continuationAction=!taskActions.some(x=>["uncertain","executing"].includes(x.mcpActionState))?(pendingActions.length===1?pendingActions[0].id:pendingActions.length===0&&completedActions.length===1?completedActions[0].id:null):null;
   return <section className={"messages"+(data.visible&&!data.mesh?" active":"")} id="messages" aria-live="polite" hidden={data.mesh}>
     {data.archived&&<p className="message-meta">Read-only Operly archive. Start a new chat to use DragonZpyder.</p>}
     {data.rows.map(row=><TranscriptRow key={row.id} row={row} latestTask={row.id===latestTaskRow?.id} continueApproval={row.id===continuationAction} files={data.files} inlineFiles={inlineByRow.get(row.id)} v4={v4} onStage={onStage} origin={origin} onNavigate={origin?onNavigate:undefined} appearance={appearance} onLayoutPreview={onLayoutPreview}/>)}

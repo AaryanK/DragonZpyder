@@ -19,7 +19,7 @@ NATIVE_CONTROL = frozenset({"schedule_workflow", "inspect_workflow", "stop_workf
                             "inspect_image", "transcribe_audio", "generate_image", "generate_speech",
                             "select_capabilities", "discover_workflow_tools", "describe_workflow_engine",
                             "appearance_get", "appearance_update",
-                            "prepare_mcp_action", "request_app_connection", "inspect_app_access",
+                            "prepare_mcp_action", "create_workspace_document", "request_app_connection", "inspect_app_access",
                             "inspect_attachment", "create_text_artifact", "create_document_artifact",
                             "create_spreadsheet_artifact"})
 
@@ -96,7 +96,7 @@ def tool_outcome(message: Any) -> str:
     # Native filesystem and compute tools have their own schemas. Restrict
     # structured business-envelope detection to known broker/capability tools.
     structured = (name.startswith(("operly_", "ext_"))
-                  or name in {"invoke_tool", "search_tools", "describe_tool"})
+                  or name.startswith("mcp_read_") or name in {"invoke_tool", "search_tools", "describe_tool"})
     if name in NATIVE_CONTROL or name.startswith("computer_"):
         # These native tools own their top-level envelope; do not interpret arbitrary business records.
         for value in (getattr(message, "content", None), getattr(message, "artifact", None)):
@@ -136,7 +136,7 @@ def mcp_connection_request(messages: list) -> dict | None:
     requests=[]
     for message in messages:
         if (getattr(message,"type",None)!="tool" or
-                getattr(message,"name",None) not in {"request_app_connection","prepare_mcp_action"}):
+                getattr(message,"name",None) not in {"request_app_connection","prepare_mcp_action","create_workspace_document"}):
             continue
         try:
             payload=getattr(message,"content",None)
@@ -161,6 +161,24 @@ def mcp_connection_request(messages: list) -> dict | None:
     return requests[0] if len(requests)==1 else None
 
 
+def mcp_approval_request(messages: list) -> dict | None:
+    """Only a single exact pending server action may drive auto-continuation."""
+    from uuid import UUID
+    ids=set()
+    for message in messages:
+        name=getattr(message,"name","") or ""
+        if getattr(message,"type",None)!="tool" or not (name in ("prepare_mcp_action","invoke_tool","create_workspace_document") or name.startswith("mcp_read_")):
+            continue
+        try:
+            raw=message.content
+            value=json.loads(raw) if isinstance(raw,str) else raw
+            if isinstance(value,dict) and value.get("status")=="approval_required" and value.get("state")=="pending_user_approval":
+                ids.add(str(UUID(value["action_id"])))
+        except (KeyError,ValueError,TypeError,AttributeError):
+            continue
+    return {"action_id":next(iter(ids))} if len(ids)==1 else None
+
+
 def unresolved_external_control(messages: list) -> str | None:
     """Stop before the next model call if an external action needs intervention.
 
@@ -172,7 +190,7 @@ def unresolved_external_control(messages: list) -> str | None:
         name = getattr(message, "name", None)
         if (getattr(message, "type", None) != "tool"
                 or not isinstance(name, str)
-                or not (name.startswith(("operly_", "ext_")) or name == "invoke_tool" or name in NATIVE_CONTROL)):
+                or not (name.startswith(("operly_", "ext_", "mcp_read_")) or name == "invoke_tool" or name in NATIVE_CONTROL)):
             continue
         outcome = tool_outcome(message)
         if outcome == "approval_required":

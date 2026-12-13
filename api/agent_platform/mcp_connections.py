@@ -571,7 +571,7 @@ class OAuthConnectionManager:
 
     async def begin(self, *, owner: str, session_secret: str, provider_id: str,
                     label: str = "", native_challenge: str | None = None,
-                    automatic_chat: bool = False, automatic_actions: bool = False) -> str:
+                    automatic_chat: bool = False, automatic_actions: bool = False, requested_scopes=None) -> str:
         require_gate()
         if type(automatic_chat) is not bool or type(automatic_actions) is not bool or (automatic_actions and not automatic_chat):
             raise ConnectionDenied("Invalid chat consent")
@@ -580,6 +580,12 @@ class OAuthConnectionManager:
         provider = reviewed_providers().get(provider_id)
         if not provider or not owner or len(session_secret) < 20 or len(label) > 80:
             raise ConnectionDenied("Invalid connection request")
+        from .google_workspace_mcp import provider_is_google
+        scopes=provider.requested_scopes
+        if requested_scopes is not None:
+            if not provider_is_google(provider):raise ConnectionDenied("Scope selection unavailable for this provider")
+            scopes=_scopes(requested_scopes)
+            if not scopes or not set(scopes)<=set(provider.requested_scopes):raise ConnectionDenied("Invalid selected provider scopes")
         own = self.http is None
         http = self._http(provider)
         try:
@@ -591,7 +597,7 @@ class OAuthConnectionManager:
             async with AsyncOAuth2Client(
                 client_id=info["client_id"], client_secret=info["client_secret"] or None,
                 token_endpoint_auth_method=info.get("token_endpoint_auth_method", "none"),
-                redirect_uri=callback_url(), scope=" ".join(provider.requested_scopes),
+                redirect_uri=callback_url(), scope=" ".join(scopes),
                 code_challenge_method="S256", follow_redirects=False, trust_env=False,
                 timeout=10,
                 **_oauth_transport_kwargs(provider, AsyncOAuth2Client),
@@ -604,7 +610,8 @@ class OAuthConnectionManager:
             details = {"verifier": verifier, "issuer": provider.issuer,
                        "token_url": meta["token_endpoint"], "client": info,
                        "label": label or provider.provider_id, "automatic_chat": automatic_chat,
-                       "automatic_actions": automatic_actions}
+                       "automatic_actions": automatic_actions,
+                       **({"requested_scopes":list(scopes)} if requested_scopes is not None else {})}
             async with self.pool.acquire() as db:
                 values = (_digest(state), owner, _digest(session_secret), provider_id,
                           self.cipher.seal(owner, _digest(state), details), _NOW() + timedelta(minutes=10))
@@ -727,17 +734,20 @@ class OAuthConnectionManager:
             )
         return await self._persist_token(owner, provider, details["label"], result,
                                          automatic_chat=details.get("automatic_chat") is True,
-                                         automatic_actions=details.get("automatic_actions") is True)
+                                         automatic_actions=details.get("automatic_actions") is True,
+                                         **({"requested_scopes":details["requested_scopes"]} if "requested_scopes" in details else {}))
 
     async def _persist_token(self, owner: str, provider: ReviewedProvider,
-                             label: str, result: dict, *, automatic_chat: bool = False, automatic_actions: bool = False) -> dict:
+                             label: str, result: dict, *, automatic_chat: bool = False, automatic_actions: bool = False, requested_scopes=None) -> dict:
         if not isinstance(result, dict) or result.get("token_type", "Bearer").lower() != "bearer":
             raise ConnectionDenied("OAuth did not issue a bearer token")
         access = result.get("access_token")
         if not isinstance(access, str) or not 8 <= len(access) <= 8192:
             raise ConnectionDenied("OAuth bearer credential is invalid")
-        granted = _scopes(result.get("scope", list(provider.requested_scopes)))
-        if not set(granted) <= set(provider.requested_scopes):
+        requested=_scopes(requested_scopes) if requested_scopes is not None else provider.requested_scopes
+        if not set(requested)<=set(provider.requested_scopes):raise ConnectionDenied("Provider policy changed")
+        granted = _scopes(result.get("scope", list(requested)))
+        if not set(granted) <= set(requested):
             raise ConnectionDenied("Provider expanded requested scopes")
         expiry = _token_expiry(result)
         identifier = uuid4()

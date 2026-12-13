@@ -25,9 +25,9 @@ COPY --from=mcp-python /usr/local /usr/local
 COPY --from=mcp-python /opt/dz-mcp-sdk2 /opt/dz-mcp-sdk2
 RUN ldconfig && useradd --uid 10002 --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin dzmcp
 RUN mkdir -p /opt/dz-mcp/agent_platform && chmod 0755 /opt/dz-mcp /opt/dz-mcp/agent_platform
-COPY --chown=0:0 --chmod=0444 api/agent_platform/__init__.py api/agent_platform/mcp_network_boundary.py api/agent_platform/mcp_broker.py api/agent_platform/mcp_connections.py api/agent_platform/mcp_host.py api/agent_platform/mcp_interactive.py api/agent_platform/google_workspace_mcp.py /opt/dz-mcp/agent_platform/
-RUN PYTHONPATH=/opt/dz-mcp /usr/local/bin/python3 -c "import agent_platform.mcp_network_boundary,agent_platform.mcp_broker,agent_platform.mcp_connections,agent_platform.mcp_host,agent_platform.google_workspace_mcp,langchain_mcp_adapters" \
-    && PYTHONPATH=/opt/dz-mcp /opt/dz-mcp-sdk2/bin/python -c "import agent_platform.mcp_network_boundary,agent_platform.mcp_host,agent_platform.google_workspace_mcp,mcp"
+COPY --chown=0:0 --chmod=0444 api/agent_platform/__init__.py api/agent_platform/mcp_network_boundary.py api/agent_platform/mcp_broker.py api/agent_platform/mcp_connections.py api/agent_platform/mcp_host.py api/agent_platform/mcp_interactive.py api/agent_platform/google_workspace_mcp.py api/agent_platform/workspace_results.py /opt/dz-mcp/agent_platform/
+RUN PYTHONPATH=/opt/dz-mcp /usr/local/bin/python3 -c "import agent_platform.mcp_network_boundary,agent_platform.mcp_broker,agent_platform.mcp_connections,agent_platform.mcp_host,agent_platform.google_workspace_mcp,agent_platform.workspace_results,langchain_mcp_adapters" \
+    && PYTHONPATH=/opt/dz-mcp /opt/dz-mcp-sdk2/bin/python -c "import agent_platform.mcp_network_boundary,agent_platform.mcp_host,agent_platform.google_workspace_mcp,agent_platform.workspace_results,mcp"
 WORKDIR /app
 COPY apps/sandbox_runner/package.json apps/sandbox_runner/package-lock.json ./
 RUN npm ci --omit=dev

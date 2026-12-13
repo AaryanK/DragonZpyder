@@ -306,7 +306,7 @@ def summarize_agent_result(result: dict) -> dict:
     successful = []
     failed_names = []
     failures = 0
-    from .tool_outcomes import tool_outcome, unresolved_external_control, mcp_connection_request
+    from .tool_outcomes import tool_outcome, unresolved_external_control, mcp_connection_request, mcp_approval_request
     external_blocker = unresolved_external_control(turn_messages)
     connection_request = mcp_connection_request(turn_messages) if external_blocker=="external_connection_required" else None
     incomplete = incomplete or external_blocker is not None
@@ -373,6 +373,7 @@ def summarize_agent_result(result: dict) -> dict:
                                  if content.startswith(STOP_PREFIX) else None)
         ),
         "mcp_connection_request": connection_request,
+        "mcp_approval_request": mcp_approval_request(turn_messages) if external_blocker=="external_approval_required" else None,
         "successful_tools": successful[:80],
         "failed_tool_count": failures,
         "failed_tool_names": failed_names[:80],

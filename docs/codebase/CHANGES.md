@@ -3610,3 +3610,81 @@ Source-grounded discovery only, not native interactive GenUI or signed APK accep
 
 - `.github/workflows/mcp-connections.yml`: Explicitly trigger security CI for Workspace profile changes and run Workspace tests in the offline job.
 - `api/tests/test_google_workspace_mcp.py`: Exercise dynamic foreground action policy for representative Workspace write capabilities, without expanding OAuth scope or authorizing scheduled writes. This is policy-level coverage, not live provider acceptance.
+
+
+## 2026-12-13 — Workspace connection and provider approval continuation
+
+- `api/agent_platform/first_party_chat.py`: restore the original owner-scoped request and its consent/attachment selections after a verified connection or approval; deterministic child request identities and preserved routine lineage; keep private snapshots out of public receipts.
+- `api/agent_platform/runtime.py` and `api/agent_platform/tool_outcomes.py`: project exact pending provider approval controls from trusted tool outcomes.
+- `api/agent_platform/mcp_actions.py`: opt-in provider-driven Google form continuation in the existing encrypted approval ledger; revalidate current authority, preserve exact arguments and bounded results.
+- `api/agent_platform/mcp_interactive.py`: validate provider enum labels and exact submitted choices; preserve terminal result, never auto-answer approval.
+- `api/agent_platform/mcp_managed_catalog.py`: route reviewed reads and foreground actions to the provider-driven approval path when enabled; bounded retry for classified transient foreground read failures only.
+- `api/agent_platform/mcp_host.py` and `api/agent_platform/mcp_network_boundary.py`: preserve fixed modern SDK and httpx2 failure categories without exposing provider response text.
+- `api/agent_platform/harness.py`: guide Workspace file creation through Drive and matching editor, actual Calendar event discovery and timezone/duration, and Contacts identity matching.
+- `web/frontend/src/workspace-controller.js`, `web/frontend/src/NativeMcpCenter.jsx`, `web/frontend/src/PersonalTemplate.jsx`, `web/frontend/src/transcript-store.js` and `web/frontend/src/McpActionReview.jsx`: resume bound requests without a fabricated user turn; present exact provider choices; select local Workspace foreground access at onboarding.
+- `api/tests/test_first_party_chat.py`, `api/tests/test_mcp_interactive.py` and `web/frontend/tests/native-routing.spec.js`: add continuation, scope, enum label, diagnostic and browser request identity regression coverage.
+
+Qualification: draft implementation; CI and live Workspace testing required before deployment. The Google form route remains opt-in and requires separate quota/protocol validation. Provider HTTP categories currently improve execution-host diagnostics, not complete user-facing error propagation. Google OAuth scopes remain provider-defined; onboarding selection narrows local permissions only. Native Workspace-specific result cards and consolidated multi-service authorization remain outstanding.
+
+
+## 2026-12-13 — Workspace executable integration and native results
+
+- Pinned Google Workspace stateless JSON-RPC transport with protocol metadata, JSON/SSE parsing, explicit form capability, exact opaque continuation and the existing isolated runner.
+- Signed runner propagates allowlisted error categories to the broker; reviewed read retry is bounded to transient transport failures and renewed authorization. Write outcomes remain conservative.
+- Workspace creation chain preflights both provider accounts and schemas, binds the Drive-returned native ID, fences create and populate stages by original request, and reads the editor result back.
+- Calendar argument and event result validation; successful Gmail/Calendar/Drive/editor responses project bounded native result cards, persisted and restored with the exact request.
+- Consolidated selection of Workspace services, local access and exact OAuth scope subsets; authorization remains separate per provider and uses a single sequential popup. Existing Google sign-in credentials unchanged.
+- Regression fixtures cover stateless JSON/SSE, exact continuation, Calendar, result links and typed errors. No tests are claimed as passed until CI reports results.
+
+Qualification gaps: production Drive/People/Calendar/Docs/Sheets/Slides/Gmail calls and provider approvals must be exercised with actual authorized accounts. Validate native file creation inputs against live tool schemas, real browser onboarding, and the runner/API compatibility before rollout. Existing approval feature gates remain in place. No deployment or production configuration change in this PR.
+
+- `apps/sandbox_runner/Dockerfile.namespace`: Include Workspace result validators in the isolated runtime and both import checks.
+- `apps/sandbox_runner/mcp_runner.mjs`: Accept fixed typed error receipts without provider text.
+- `api/agent_platform/workspace_results.py`: Validate provider arguments/results and project bounded result cards.
+- `api/agent_platform/mcp_broker.py`: Propagate sanitized error categories.
+- `api/agent_platform/mcp_connections.py`: Bind explicit selected Google scopes to the OAuth attempt.
+- `api/agent_platform/mcp_connection_http.py`: Accept selected scopes in connection start requests.
+- `web/frontend/src/WorkspaceResultCards.jsx`: Render verified provider fields using native cards.
+- `docs/codebase/FILE_INDEX.md`: Index newly added Workspace modules.
+
+
+### Workspace qualification — individual path records
+
+- `api/agent_platform/mcp_host.py`: Add bounded stateless Google MCP transport, schema validation and exact interactive continuation.
+- `api/agent_platform/mcp_network_boundary.py`: Carry fixed provider error codes across signed isolated runner receipts.
+- `api/agent_platform/runtime.py`: Project pending provider approval identity from the current turn.
+- `api/agent_platform/tool_outcomes.py`: Classify Workspace creation and approval outcomes for native continuation.
+- `api/tests/test_first_party_chat.py`: Exercise exact original request recovery, authorization scope and transcript restoration.
+- `api/tests/test_mcp_interactive.py`: Cover Google stateless transport, approval labels, typed errors and Calendar result validation.
+- `web/frontend/src/McpActionReview.jsx`: Render exact provider approval choices and resume the originating request.
+- `web/frontend/src/NativeMcpCenter.jsx`: Consolidate service and OAuth scope selection, and bind connection continuation to request identity.
+- `web/frontend/src/PersonalTemplate.jsx`: Render provider-derived cards and exact continuation controls in the transcript.
+- `web/frontend/src/transcript-store.js`: Preserve server-issued action continuation identity when updating receipts.
+- `web/frontend/src/workspace-controller.js`: Submit server-bound continuation without artificial user messages and restore provider cards.
+- `web/frontend/tests/native-routing.spec.js`: Verify exact browser continuation request identity and hidden synthetic input.
+
+
+## 2026-12-13 — Reactive runtime reconciliation and per-path qualification
+
+- `api/agent_platform/artifacts.py`: Return retained native editor availability only after source persistence succeeds.
+- `api/agent_platform/first_party_chat.py`: Persist owner-scoped conversation layout and numeric widget state, validate tree and preserve editor receipts.
+- `api/agent_platform/harness.py`: Distinguish partial task outcomes and discourage duplicate discovery or publication.
+- `api/agent_platform/product_appearance.py`: Fence foreground task layouts from account-default changes.
+- `api/agent_platform/surfaces/web.py`: Describe bounded recursive composition and exact result-bound presentation capabilities.
+- `api/agent_platform/tool_outcomes.py`: Classify appearance tool failures using native control envelopes.
+- `api/main.py`: Prepare independent conversation layout and widget state storage readiness.
+- `api/tests/test_product_appearance.py`: Cover scope separation, revision checks, recursive layouts and bounded numeric values.
+- `web/frontend/package.json`: Include pure workspace composition tests in existing frontend CI.
+- `web/frontend/scripts/test-workspace-runtime.mjs`: Exercise recursive layout validation, docking, geometry and tab activation.
+- `web/frontend/src/GenerativeUI.jsx`: Render shared worksheet, source-bound artifacts, provider views and recursive previews.
+- `web/frontend/src/McpAppHost.jsx`: Reuse the existing authorized recorded-result host for composed panels.
+- `web/frontend/src/NativeFileLibrary.jsx`: Expose actual retained-source artifact editing and bounded formula calculations.
+- `web/frontend/src/PersonalTemplate.jsx`: Expose direct editor access and unconfirmed completion labels in transcript evidence.
+- `web/frontend/src/WorkspaceDesk.jsx`: Render recursive workspace, docking, scoped persistence and result-derived native cards.
+- `web/frontend/src/design-tokens.css`: Improve application shell, controls, pane hierarchy and responsive visual behavior.
+- `web/frontend/src/workbook-calc.js`: Evaluate only bounded local arithmetic and SUM in native workbook sources.
+- `web/frontend/src/workspace-layout.js`: Validate recursive splits and tabs, compute grid placement and implement docking.
+- `web/frontend/src/workspace-state.js`: Share and explicitly persist revision-checked numeric worksheet values.
+- `web/frontend/tests/native-routing.spec.js`: Exercise conversation isolation, saved worksheet restoration and workbook revisions.
+
+- Reconcile the 63-commit upstream Workspace provider release without replacing its authorization, exact continuation, native receipt or isolated transport changes. Exact-head CI and live acceptance still required.

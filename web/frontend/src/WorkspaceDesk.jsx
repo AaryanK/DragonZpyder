@@ -5,6 +5,7 @@ import {subscribeTranscript,getTranscriptSnapshot,getInitialTranscriptSnapshot,v
 import {extractGenerativeUI,GenerativeUI} from "./GenerativeUI.jsx";
 import {McpWorkspaceApps} from "./McpAppHost.jsx";
 import {NativeFileLibrary} from "./NativeFileLibrary.jsx";
+import {WorkspaceResultCards,validWorkspaceCards} from "./WorkspaceResultCards.jsx";
 import {DEFAULT_DESK,DESK_PRESETS,DESK_COMPONENTS,DESK_IDS,validDeskLayout,deskSnapshot,editDesk,moveDesk,verifyRecordedLinks,deskGrid,dockDesk} from "./workspace-layout.js";
 
 const route="/dz/v2/personal/projects";
@@ -200,9 +201,10 @@ function useDeskData(desk,visible){
    })().catch(()=>{if(active)setSources({session:desk.session,cid:desk.cid,items:null});});
    return()=>{active=false;};
  },[rows,desk.session,desk.cid,visible]);
- return {tables,visuals,sources:sources?.session===desk.session&&sources?.cid===desk.cid?sources.items:undefined};
+ const providerCards=rows.slice().reverse().flatMap(row=>validWorkspaceCards(row.workspaceCards)).slice(0,24);
+ return {tables,visuals,providerCards,sources:sources?.session===desk.session&&sources?.cid===desk.cid?sources.items:undefined};
 }
-function WorkArea({desk,tables,visuals}){
+function WorkArea({desk,tables,visuals,providerCards}){
  const [state,setState]=React.useState(null);
  const [notice,setNotice]=React.useState(null);
  const same=state?.session===desk.session&&state?.cid===desk.cid;
@@ -215,8 +217,9 @@ function WorkArea({desk,tables,visuals}){
    return {session:desk.session,cid:desk.cid,selected:selected.key,edits:{...current,[selected.key]:{...current[selected.key],[r+":"+c]:value}}};
  });
  return <section className="dz-desk-pane" aria-label="Work Area"><h2>Work Area</h2>
+ {providerCards.length>0&&<WorkspaceResultCards cards={providerCards}/>}
  {visuals.length>0&&<div className="dz-work-visuals">{visuals.map(v=><GenerativeUI key={v.key} data={v.data} path={v.path} evidence={{artifacts:v.artifacts,mcpAppResults:v.mcpAppResults,receipt:v.receipt}} origin={uuid(v.requestId)?{session:desk.session,conversationId:desk.cid,selectionVersion,requestId:v.requestId}:undefined}/>)}</div>}
- {!selected?(visuals.length===0?<p>No comparison table in this conversation yet. Ask DragonZpyder for a comparison.</p>:null):<>
+ {!selected?(visuals.length===0&&providerCards.length===0?<p>No comparison table in this conversation yet. Ask DragonZpyder for a comparison.</p>:null):<>
  <label>Response comparison<select value={selected.key} onChange={e=>select(e.target.value)}>{tables.map(t=><option key={t.key} value={t.key}>{t.data.title}</option>)}</select></label>
  <p>Response data · edits are your local working copy, not verified changes to the original.</p>
  <button type="button" onClick={()=>{
@@ -238,7 +241,7 @@ function WorkspaceFiles({desk,files,renderFiles}){
  </section>;
 }
 export function WorkspaceDesk({desk,enabled,children,activity,renderFiles}){
- const visible=Boolean(enabled&&desk.layout),{tables,visuals,sources}=useDeskData(desk,visible);
+ const visible=Boolean(enabled&&desk.layout),{tables,visuals,providerCards,sources}=useDeskData(desk,visible);
  const layout=visible?desk.layout:DEFAULT_DESK;
  const [tabState,setTabState]=React.useState(null),[dockFrom,setDockFrom]=React.useState(""),[dockTo,setDockTo]=React.useState(""),[dockPosition,setDockPosition]=React.useState("right");
  const grid=deskGrid(layout,tabState?.session===desk.session&&tabState?.cid===desk.cid?tabState.choices:{});
@@ -256,7 +259,7 @@ export function WorkspaceDesk({desk,enabled,children,activity,renderFiles}){
  const data=React.useSyncExternalStore(subscribeTranscript,getTranscriptSnapshot,getInitialTranscriptSnapshot);
  const files=visible&&data.visible&&!data.mesh&&!data.archived?[...new Map([...data.files,...data.rows.flatMap(r=>Array.isArray(r.artifacts)?r.artifacts:[])].filter(f=>f&&typeof f.id==="string").map(f=>[f.id,f])).values()].slice(0,100):[];
  const appResults=visible&&data.visible&&!data.mesh&&!data.archived?[...new Map(data.rows.filter(r=>r.role==="assistant"&&uuid(r.widgetRequestId)&&!r.pending&&!r.error&&!r.recoveredResponse).flatMap(r=>validMcpAppResults(r.mcpAppResults)).map(r=>[r.id,r])).values()].slice(-10).reverse():[];
- const panels={chat:React.cloneElement(children,{key:"chat"}),work:<WorkArea key="work" desk={desk} tables={tables} visuals={visuals}/>,sources:<section key="sources" className="dz-desk-pane" aria-label="Sources"><h2>Sources</h2>{sources===undefined?<p role="status">Checking recorded sources…</p>:sources===null?<p role="alert">Recorded sources unavailable.</p>:sources.length===0?<p>No recorded sources in this conversation.</p>:<ul>{sources.map(s=><li key={s.url}><a href={s.url} target="_blank" rel="noopener noreferrer nofollow">{s.title}</a><small>{s.host} · {s.evidence==="direct_read"?"Page read":"Search result"}</small></li>)}</ul>}</section>,files:<WorkspaceFiles desk={desk} files={files} renderFiles={renderFiles}/>,activity:<section className="dz-desk-pane" aria-label="Activity"><h2>Activity</h2>{activity}</section>,apps:<McpWorkspaceApps session={desk.session} scope={desk.cid} visible={visible&&grid.visible.has("apps")} results={appResults}/>};
+ const panels={chat:React.cloneElement(children,{key:"chat"}),work:<WorkArea key="work" desk={desk} tables={tables} visuals={visuals} providerCards={providerCards}/>,sources:<section key="sources" className="dz-desk-pane" aria-label="Sources"><h2>Sources</h2>{sources===undefined?<p role="status">Checking recorded sources…</p>:sources===null?<p role="alert">Recorded sources unavailable.</p>:sources.length===0?<p>No recorded sources in this conversation.</p>:<ul>{sources.map(s=><li key={s.url}><a href={s.url} target="_blank" rel="noopener noreferrer nofollow">{s.title}</a><small>{s.host} · {s.evidence==="direct_read"?"Page read":"Search result"}</small></li>)}</ul>}</section>,files:<WorkspaceFiles desk={desk} files={files} renderFiles={renderFiles}/>,activity:<section className="dz-desk-pane" aria-label="Activity"><h2>Activity</h2>{activity}</section>,apps:<McpWorkspaceApps session={desk.session} scope={desk.cid} visible={visible&&grid.visible.has("apps")} results={appResults}/>};
  const ordered=[...layout.panels.map(p=>p.id),...DESK_IDS.filter(id=>!layout.panels.some(p=>p.id===id))];
  return <div className={"dz-desk"+(visible?" dz-desk-active":"")} data-chat-hidden={visible&&!grid.visible.has("chat")?"true":undefined} onDragOver={e=>{if(visible&&dragging.current&&dropTarget(e)?.id&&!desk.busy)e.preventDefault();}} onDrop={dockDrop} style={visible?{"--desk-columns":grid.columns,"--desk-rows":grid.rows,"--desk-chat-column":grid.cells.chat.gridColumn,"--desk-chat-row":grid.cells.chat.gridRow}:undefined}>
  {visible&&<section className="dz-desk-controls" aria-label="Workspace layout controls">
