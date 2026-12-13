@@ -3169,6 +3169,55 @@ test("legacy GenUI calculator opens in the adaptive workspace with one shared li
  expect(chatWrites).toBe(1);expect(writes).toBe(0);
 });
 
+test("legacy tab selection and grid filters stay synchronized between chat and workspace",async({page})=>{
+ const cid="00000000-0000-4000-8000-000000000811",other="00000000-0000-4000-8000-000000000812",rid="00000000-0000-4000-8000-000000000813";
+ const grid={version:7,type:"data_grid",title:"Records",columns:["Item","Value"],rows:[["Gamma",30],["Alpha",10],["Beta",20]]};
+ const proposal={version:7,type:"tabs",title:"Research view",tabs:[{label:"Table",child:grid},{label:"Notes",child:{version:7,type:"text",title:"Notes",body:"Recorded context"}}]};
+ const fence=d=>["\x60\x60\x60dz-ui",JSON.stringify(d),"\x60\x60\x60"].join("\n");
+ await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+ let writes=0,chatWrites=0;
+ let snapshot={revision:0,layout:null,previous_layout:null},widget={revision:1,values:["12","18"]},objectReads=0,legacyWrites=0;
+ await page.setViewportSize({width:1560,height:900});
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,artifacts_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"worksheet-owner",display_name:"Worksheet fixture"}}));
+ await page.route("**/dz/v2/personal/appearance",r=>{
+   if(r.request().method()!=="GET")writes++;
+   return r.fulfill({json:{revision:0,preferences:{workspacePreset:"auto"}}});
+ });
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Worksheet conversation"},{id:other,title:"Unrelated conversation"}]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/projects",r=>r.fulfill({json:{projects:[],conversation_layouts_enabled:true}}));
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/layout",r=>{
+   if(r.request().method()==="PATCH"){const body=r.request().postDataJSON();expect(body.expected_revision).toBe(snapshot.revision);chatWrites++;snapshot={revision:snapshot.revision+1,layout:body.layout,previous_layout:snapshot.layout};}
+   return r.fulfill({json:snapshot});
+ });
+ await page.route("**/dz/v2/personal/conversations/"+other+"/layout",r=>r.fulfill({json:{revision:0,layout:null,previous_layout:null}}));
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",widget_request_id:rid,content:fence(proposal)}]}}));
+ await page.route("**/dz/v2/personal/conversations/"+other+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"Unrelated chat."}]}}));
+ await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[]}}));
+ await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
+ await page.goto("/app");
+ await page.locator("#sidebar").getByRole("button",{name:"Worksheet conversation",exact:true}).click();
+ const inline=page.locator(".v4-generated-ui[aria-label=\"Research view\"]").filter({has:page.getByRole("button",{name:"Open in workspace",exact:true})});
+ await inline.getByRole("searchbox",{name:"Filter rows"}).fill("beta");
+ await inline.getByRole("button",{name:"Value",exact:true}).click();
+ await inline.getByRole("button",{name:"Open in workspace",exact:true}).click();
+ const pane=page.locator(".dz-application-pane").filter({has:page.getByRole("tab",{name:"Table",exact:true})});
+ await expect(pane.getByRole("searchbox",{name:"Filter rows"})).toHaveValue("beta");
+ await expect(pane.getByRole("columnheader",{name:/Value/})).toHaveAttribute("aria-sort","ascending");
+ await expect(pane.getByRole("status")).toHaveText("1 of 3 rows");
+ await pane.getByRole("button",{name:"Reset table"}).click();
+ await expect(inline.getByRole("searchbox",{name:"Filter rows"})).toHaveValue("");
+ await expect(inline.getByRole("columnheader",{name:/Value/})).toHaveAttribute("aria-sort","none");
+ await pane.getByRole("tab",{name:"Notes",exact:true}).click();
+ await expect(inline.getByRole("tab",{name:"Notes",exact:true})).toHaveAttribute("aria-selected","true");
+ await inline.getByRole("tab",{name:"Table",exact:true}).click();
+ await expect(pane.getByRole("tab",{name:"Table",exact:true})).toHaveAttribute("aria-selected","true");
+ expect(writes).toBe(0);expect(chatWrites).toBe(0);expect(legacyWrites).toBe(0);
+});
+
 test("semantic matrix and analysis share edits, sorting, undo and initial save",async({page})=>{
  const cid="00000000-0000-4000-8000-000000000811",other="00000000-0000-4000-8000-000000000812",rid="00000000-0000-4000-8000-000000000813";
  const proposal={"version":7,"type":"workspace_application","title":"Unified analysis","layout":{"panels":[{"id":"chat","size":1},{"id":"c_matrix","size":3},{"id":"c_analysis","size":3}],"columns":[["chat"],["c_matrix","c_analysis"]]},"datasets":[{"id":"d_revenue","title":"Revenue","kind":"numeric","items":[{"label":"January","value":100},{"label":"February","value":300}]},{"id":"d_cost","title":"Expenses","kind":"numeric","items":[{"label":"February","value":150},{"label":"January","value":80}]}],"components":[{"id":"c_matrix","title":"Editable records","view":"matrix","datasets":["d_revenue","d_cost"]},{"id":"c_analysis","title":"Analysis","view":"analysis","datasets":["d_revenue","d_cost"],"operation":"profit_margin"}]};
