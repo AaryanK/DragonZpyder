@@ -98,7 +98,7 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
   const root="/dz/v2/personal/voice/sessions/"+sessionId;
   async function post(path,body,signal){
     const response=await fetch(root+path,{method:"POST",credentials:"same-origin",redirect:"error",cache:"no-store",
-      headers:{"Content-Type":"application/json","X-DZ-CSRF":csrf},body:JSON.stringify(body),signal});
+      headers:{"Content-Type":"application/json","X-DZ-CSRF":csrf,"X-DZ-Client-Timezone":Intl.DateTimeFormat().resolvedOptions().timeZone||""},body:JSON.stringify(body),signal});
     if(!response.ok){
       const result=await response.json().catch(()=>null);
       const error=Error("Voice request unavailable ("+response.status+")");
