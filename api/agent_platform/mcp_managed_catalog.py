@@ -237,19 +237,26 @@ class ManagedMcpRunCatalog(McpRunCatalog):
                 return await _dispatch_foreground_draft(self,draft,self._routine_request)
 
         started = monotonic()
-        try:
-            outcome = await invoke_granted_mcp_tool(
-                tools=[tool], provider_id=provider_id, capability_id=tool_name,
-                approved_ids=grant.capability_ids, unattended_read_ids=grant.capability_ids,
-                arguments=arguments, expected_schema_sha256=schema_sha256,
-                timeout_seconds=30,
-            )
-        except BaseException:
-            # A stale schema or uncertain remote error requires fresh discovery
-            # next time. No retry and no weakening of the execution boundary.
-            _SCHEMA_CACHE.pop(self._cache_key(grant, provider_id, tool_name), None)
-            _log.info("MCP invoke outcome=failed duration_ms=%d", (monotonic()-started)*1000)
-            raise
+        for attempt in range(2):
+            try:
+                outcome = await invoke_granted_mcp_tool(
+                    tools=[tool], provider_id=provider_id, capability_id=tool_name,
+                    approved_ids=grant.capability_ids, unattended_read_ids=grant.capability_ids,
+                    arguments=arguments, expected_schema_sha256=schema_sha256,
+                    timeout_seconds=30,
+                )
+                break
+            except BaseException as exc:
+                _SCHEMA_CACHE.pop(self._cache_key(grant, provider_id, tool_name), None)
+                # Only this independently reviewed read path can retry. Never
+                # retry mutations, interactive approvals, schema errors or denials.
+                from .mcp_network_boundary import child_failure
+                transient=child_failure(exc) in {"transport_connect","transport_timeout","provider_timeout","http_server_error"}
+                if attempt or self.scheduled or not transient or monotonic()+5>=self._deadline:
+                    _log.info("MCP invoke outcome=failed duration_ms=%d", (monotonic()-started)*1000)
+                    raise
+                _log.info("MCP reviewed read retry=1 category=%s", child_failure(exc))
+                grant,tool=await self._resolve(provider_id,tool_name)
         _log.info("MCP invoke outcome=returned duration_ms=%d", (monotonic()-started)*1000)
         from dataclasses import asdict
         token = grant.headers.get("Authorization", "")[7:]
