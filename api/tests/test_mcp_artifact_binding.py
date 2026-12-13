@@ -115,3 +115,34 @@ def test_provider_neutral_exact_path_and_content_scope(monkeypatch):
         operation_input_limit({**op,"arguments":{**result,"target":"x"*17000}})
     with pytest.raises(PermissionError):
         operation_input_limit({**op,"audience":"app"})
+
+
+def test_google_provider_form_binding_keeps_exact_artifact_scope():
+    from agent_platform.mcp_artifact_binding import adapter_for_policy, schema_binding_allowed
+    from agent_platform.google_workspace_mcp import ISSUER
+    policy={**POLICY,"issuer":ISSUER,"interactive_form":True,"provider_driven_form":True}
+    assert adapter_for_policy(policy)=="gmail_attachment_v1"
+    assert schema_binding_allowed(policy)
+    alias="c"+"a"*30
+    args={**ARGS,"attachments":[{"filename":"lesson.mp4","mimeType":"video/mp4",
+                                  "content":base64.b64encode(b"x"*3900000).decode()}]}
+    op={"op":"interactive","name":"send_message","artifact_bound":True,"answers":None,
+        "grant":{"url":GMAIL_ENDPOINT,"provider_id":alias,"sdk_mode":"sdk_auto","capabilities":["send_message"]},
+        "payload":{"policy":policy,"connection_id":alias,"arguments":args}}
+    assert operation_input_limit(op)==MAX_ARTIFACT_WIRE_BYTES
+    for changed in (
+        {"policy":{**policy,"provider_driven_form":False}},
+        {"policy":{**policy,"provider_read":True}},
+        {"policy":{**policy,"issuer":"https://unreviewed.example"}},
+        {"policy":{**policy,"app_view":{ "tool":"send_message" }}},
+        {"connection_id":"c"+"b"*30},
+        {"artifact_binding":{"files":[]}},
+    ):
+        with pytest.raises(PermissionError):
+            operation_input_limit({**op,"payload":{**op["payload"],**changed}})
+    for bad in ({"audience":"app"},{"name":"other"},
+                {"grant":{**op["grant"],"capabilities":["send_message","other"]}}):
+        with pytest.raises(PermissionError):
+            operation_input_limit({**op,**bad})
+    generic={**op,"artifact_bound":[{"path":["attachments",0,"content"],"encoding":"base64"}]}
+    assert operation_input_limit(generic)==MAX_ARTIFACT_WIRE_BYTES
