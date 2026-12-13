@@ -3338,3 +3338,9 @@ Source-grounded discovery only, not native interactive GenUI or signed APK accep
 - `api/agent_platform/first_party_chat.py`, `surfaces/web.py`: include sixth trusted apps panel with conditional host discovery; presentation persistence only.
 - `api/tests/test_mcp_host.py`, `test_mcp_connections.py`, `test_surface_registry.py`, `test_product_appearance.py`: app visibility, session/account/revocation, read grant and panel policy regression.
 - `web/frontend/tests/native-routing.spec.js`: official SDK App-to-AppBridge browser fixture, nested-frame isolation, reviewed read and denied operation. Synthetic provider data; CI and live provider acceptance pending.
+
+- `api/agent_platform/computer.py`: propagate the three reviewed app operations into the existing Computer transport allowlist.
+- `api/tests/test_mcp_connections.py`: verify browser app-view ownership, token/session binding, revocation, CSRF and reviewed read dispatch.
+- `apps/sandbox_runner/mcp_runner.mjs`: permit the signed app catalog/resource/read operations without widening shell or network permissions.
+- `web/frontend/package-lock.json`: preserve the actual npm-resolved official SDK dependency graph and integrity records.
+- `web/frontend/package.json`: pin the official MCP Apps SDK release used by the browser host.
