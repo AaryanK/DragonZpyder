@@ -114,3 +114,66 @@ derived from these sources. Existing latest-deployment traffic sample remains
 a separate panel. Actual runtime credentials, schema compatibility and
 production verification remain required; provider failures are not represented
 as zero activity.
+
+
+## Adaptive extensions SDK v1 (source candidate)
+
+Extensions are installed per authenticated account in Projects → Extensions.
+The manifest is a JSON object containing exactly these fields:
+
+```json
+{
+  "sdk_version": 1,
+  "identifier": "example.table",
+  "version": "1.0.0",
+  "title": "Example table",
+  "description": "Local component",
+  "capabilities": ["shared_table_read"],
+  "html": "<p>Local component</p>"
+}
+```
+
+The HTML resource is bounded to 256 KiB, reviewed by the installer, and
+SHA-256 pinned. Install is disabled by default; enable explicitly. A changed
+manifest must have a newer version and is disabled until reviewed and enabled.
+Uninstall does not delete application data. There is no remote registry or
+automatic installation, update, or host-code execution.
+
+Use the MCP Apps SDK (bundle its app-side code into the HTML resource; external
+network resources are unavailable). The existing opaque-origin MCP Apps relay
+provides the initialized app bridge. A local app may call these host tools
+only if declared and an application was explicitly selected when opening:
+
+| Tool | Arguments | Result |
+| --- | --- | --- |
+| shared_table_read | empty object | Current bound table, role, revision |
+| shared_table_stage | expected_revision, data | Staged replacement only; the trusted host reviews and applies separately |
+
+Table data consists of columns with label and kind (text or number), and
+rows of strings conforming to that schema. The server rechecks the current
+extension revision, enabled state, declared capability, principal membership,
+edit role, and application revision. No app ID can be selected by the iframe.
+No provider tools, cookies, private artifacts, or chat history are granted by
+the extension. Actual hostile-extension security qualification remains a
+release gate.
+
+## Authenticated collaboration qualification
+
+Run `npm run acceptance:live` with `DZ_ACCEPTANCE_CASE=collaboration` and
+the existing exact-SHA isolated staging configuration, including two expiring
+operator-test identities. The runner creates and removes temporary shared data
+and extensions. It verifies owner isolation, one-time invitation replay,
+revocation, stale writes, disabled code, and host readback. The default staging
+read-latency budget is 3000 ms for the 95th percentile of ten sequential reads;
+override with DZ_ACCEPTANCE_READ_P95_MS only as a documented test budget.
+
+Set DZ_ACCEPTANCE_DURABLE=1 and DZ_ACCEPTANCE_CONVERSATION_ID to a dedicated
+fixture conversation to test a real scheduled wake after browser pages close.
+Optionally set DZ_ACCEPTANCE_MCP_FIXTURE to JSON describing a disposable,
+already-authorized, reviewed-read MCP fixture with provider_id, tool_name,
+arguments, records_path (relative to the raw provider result), columns (literal
+field/label/kind mapping), and expected_table. The workflow reads the real
+schema, invokes the reviewed read, projects exact structured records, and
+writes the disposable application with revision readback. This test must not
+use customer data or production credentials. It is not evidence until executed
+on the exact staging release.

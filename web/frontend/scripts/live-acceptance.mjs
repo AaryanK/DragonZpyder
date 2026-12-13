@@ -449,7 +449,25 @@ async function collaborationCase(cap){
       const chain={steps:[{id:"read",tool:"shared_application_get",arguments:{app_id:appId}},
         {id:"write",tool:"shared_application_update",arguments:{app_id:appId,data:changed},bindings:{expected_revision:{source:"read",path:["result","revision"]}}}],
         result:{source:"write",path:["result","data"]}};
-      const plan={objective:"Disposable shared application acceptance",conversation_id:cid,request_id:requestId,start_after_minutes:1,phases:[{id:"update",objective:"Update disposable shared table",tool_chain:chain,required_tool_steps:["write"]}]};
+      // An optional operator-provided disposable read-only provider fixture
+      // verifies the actual connector → deterministic projection → shared app path.
+      let expectedData=changed,connectionIds=[],required=["write"];
+      if(env.DZ_ACCEPTANCE_MCP_FIXTURE){
+        const fixture=JSON.parse(env.DZ_ACCEPTANCE_MCP_FIXTURE);
+        check(/^c[a-f0-9]{30}$/.test(fixture.provider_id||"")&&typeof fixture.tool_name==="string"&&fixture.tool_name.length<=100,"Exact staging MCP alias and tool required");
+        check(fixture.arguments&&typeof fixture.arguments==="object"&&!Array.isArray(fixture.arguments)&&Array.isArray(fixture.records_path)&&fixture.records_path.length<=8&&fixture.records_path.every(x=>typeof x==="string"||Number.isInteger(x))&&Array.isArray(fixture.columns)&&fixture.expected_table,"Invalid staged read fixture");
+        const target={provider_id:fixture.provider_id,tool_name:fixture.tool_name};
+        connectionIds=[fixture.provider_id];expectedData=fixture.expected_table;
+        check(JSON.stringify(expectedData)!==JSON.stringify(data),"MCP fixture must change the disposable table");
+        chain.steps.splice(1,0,
+          {id:"describe",tool:"describe_tool",arguments:target},
+          {id:"mcp_read",tool:"invoke_tool",arguments:{...target,arguments:fixture.arguments},bindings:{schema_sha256:{source:"describe",path:["result","schema_sha256"]}}},
+          {id:"project",tool:"workflow_table",arguments:{columns:fixture.columns},bindings:{records:{source:"mcp_read",path:["result","result",...fixture.records_path]}}});
+        const write=chain.steps.at(-1);delete write.arguments.data;
+        write.bindings.data={source:"project",path:["result","data"]};
+        required=["mcp_read","write"];
+      }
+      const plan={objective:"Disposable shared application acceptance",conversation_id:cid,request_id:requestId,start_after_minutes:1,mcp_connection_ids:connectionIds,phases:[{id:"update",objective:"Update disposable shared table",tool_chain:chain,required_tool_steps:required}]};
       const scheduled=await json(await req(owner.ctx,root+"/workflows",{method:"POST",data:plan}),"Schedule shared application workflow");
       check(uuid(scheduled.goal_id),"Missing goal");goal=scheduled.goal_id;
       await owner.page.close();await other.page.close();
@@ -457,8 +475,8 @@ async function collaborationCase(cap){
       while(Date.now()<deadline){status=await json(await req(owner.ctx,root+"/workflows/"+goal),"Workflow state");if(["completed","blocked","failed","cancelled","uncertain"].includes(status.state))break;await delay(5000);}
       check(status?.state==="completed"&&status.completed_phases===1,"Actual shared app workflow did not complete");
       const latest=await json(await req(owner.ctx,app),"Durable app readback");
-      check(latest.revision===4&&JSON.stringify(latest.data)===JSON.stringify(changed),"Durable app mutation mismatch");
-      report("collaboration_durable",{actual_workflow_wake:true,browser_pages_closed:true,revision_readback:true});
+      check(latest.revision===4&&JSON.stringify(latest.data)===JSON.stringify(expectedData),"Durable app mutation mismatch");
+      report("collaboration_durable",{actual_workflow_wake:true,browser_pages_closed:true,revision_readback:true,live_mcp_read:connectionIds.length===1});
     }else report("collaboration_durable",{executed:false,reason:"explicit_operator_opt_in_required"});
   }finally{
     if(requestId&&!goal){const q=await req(owner.ctx,root+"/workflows/by-request/"+requestId);if(q.ok()){const row=await q.json();if(uuid(row.goal_id))goal=row.goal_id;}}

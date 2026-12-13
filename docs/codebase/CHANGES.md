@@ -4436,3 +4436,5 @@ Production acceptance after PR #387 showed repeated schema failures, including p
 - `api/tests/test_workflow_capability_bindings.py`: test projection and missing field rejection.
 - `web/frontend/scripts/live-acceptance.mjs`: add non-mocked two-principal staging collaboration, extension lifecycle, bounded read latency and optional actual durable wake acceptance with disposable cleanup.
 - `web/frontend/tests/native-routing.spec.js`: verify account locale refresh, Arabic navigation direction and bidirectional composer.
+
+- `web/frontend/scripts/live-acceptance.mjs`: add optional actual reviewed MCP read, deterministic projection and scheduled application write acceptance using a disposable operator-supplied staging fixture.
