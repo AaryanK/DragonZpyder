@@ -274,7 +274,8 @@ export function WorkspaceDesk({desk,enabled,children,activity,renderFiles}){
  const binding=layout.application;
  const applications=React.useMemo(()=>{
    if(!visible||!data.visible||data.mesh||data.archived)return [];
-   const rows=data.rows.filter(r=>r.role==="assistant"&&uuid(r.widgetRequestId)&&!r.pending&&!r.error&&!r.plain&&!r.recoveredResponse&&!r.restoring);
+   // Restored authenticated history is selectable explicitly, never auto-opened.
+   const rows=data.rows.filter(r=>r.role==="assistant"&&uuid(r.widgetRequestId)&&!r.pending&&!r.error&&!r.plain&&!r.recoveredResponse);
    const counts=new Map();for(const r of rows)counts.set(r.widgetRequestId,(counts.get(r.widgetRequestId)||0)+1);
    return rows.slice().reverse().filter(r=>counts.get(r.widgetRequestId)===1).flatMap(r=>extractGenerativeUI(r.content).parts.filter(p=>p.kind==="widget"&&["workspace_application","workspace_application_auto"].includes(p.data.type)).flatMap(p=>{
       const value=bindApplicationLayout(p.data,p.index,r.widgetRequestId);

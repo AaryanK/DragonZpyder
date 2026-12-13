@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-12-13 — Restore historical application selection
+
+- `web/frontend/src/WorkspaceDesk.jsx`: Include completed authenticated restored responses in explicit application switching while retaining the automatic-preview history exclusion.
+
 ## 2026-12-13 — Durable conversation layout adaptation
 
 - `api/agent_platform/first_party_chat.py`: Bind saved conversation layout discovery and exact reviewed durable mutations to the existing owner revision store and affirmative readback.
