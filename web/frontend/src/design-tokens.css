@@ -753,3 +753,5 @@ body:has(.v4-settings-shell){background:var(--dz-shell-bg)}
 .fe15-terminal textarea,.fe15-terminal pre{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;box-sizing:border-box;max-width:100%;background:var(--dz-shell-bg);color:var(--dz-shell-text);border:1px solid var(--dz-shell-line);border-radius:8px;padding:12px}
 .fe15-terminal textarea{min-height:88px;resize:vertical}
 .fe15-terminal pre{max-height:320px;overflow:auto}
+
+.fe15-workflow-editor select{font:inherit;width:100%;padding:8px;border:1px solid var(--dz-shell-line);border-radius:8px;background:var(--dz-shell-bg);color:var(--dz-shell-text)}
