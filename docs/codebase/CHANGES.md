@@ -1,5 +1,9 @@
 # Codebase change records
 
+- `web/frontend/tests/native-routing.spec.js`: Add authenticated synthetic desktop/mobile screenshot matrix for homepage, composer, apps, files, tasks, computer, customization and account settings; assert no root horizontal overflow and required controls. Captures are review evidence, not approved pixel goldens.
+- `.github/workflows/web.yml`: Publish FE15 screenshot artifacts on success or failure so visual review evidence remains available; no production credential use. CI pending.
+
+
 ## 2026-12-13 — FE15 second increment: workflow editing and live computer controls
 
 - `web/frontend/src/WorkflowReview.jsx`: Graph-like local editor for objectives, phase ordering, dependencies and timing; edited draft is placed in chat for fresh agent validation and review, never sent automatically or substituted for the frozen confirmed proposal.
