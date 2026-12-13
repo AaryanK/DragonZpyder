@@ -3320,3 +3320,9 @@ Source-grounded discovery only, not native interactive GenUI or signed APK accep
 ## 2026-12-13 — Mixed capability graph concurrency
 - `api/agent_platform/harness.py`: instruct the existing graph to batch independent authorized reads, computations and surface discovery only when supported; preserve dependencies, write safety and individual failure evidence.
 - `api/tests/test_harness_tool_acceptance.py`: actual Deep Agents graph fixture issuing two managed MCP reads, native synthetic read and real Web Surface discovery in one message; event barrier proves overlapping reads and shared quota rejects a third operation. Remote transport mocked, no live concurrency claim.
+
+
+## 2026-12-13 — Combined candidate capability discovery and automatic layout regression
+- `api/agent_platform/surfaces/web.py`: machine-readable available workspace components and bounds; honest disabled MCP Apps host flag, in the existing Surface tool.
+- `api/tests/test_surface_registry.py`: verify exact trusted component inventory and disabled host flag.
+- `web/frontend/tests/native-routing.spec.js`: mocked fresh-response native stream fixture for automatic layout activation and cancellation lock without explicit preview click; no live provider claim.
