@@ -235,6 +235,56 @@ def _chart_data(spec):
     return categories,series,title
 
 
+def _workbook_sheets(spec):
+    extra=spec.get("sheets",[])
+    if not isinstance(extra,list) or len(extra)>7:
+        raise ValueError("Invalid workbook sheet list")
+    result=[("Data",spec)]
+    seen={"data"}
+    for item in extra:
+        if not isinstance(item,dict) or set(item)-{"name","rows","formulas","number_formats","expected_values","charts"}:
+            raise ValueError("Invalid workbook sheet")
+        name=item.get("name")
+        if (not isinstance(name,str) or not 1<=len(name)<=31 or name!=name.strip()
+                or re.search(r"[\[\]:*?/\\\x00-\x1f]",name) or name.startswith("'") or name.endswith("'")
+                or name.casefold() in seen):
+            raise ValueError("Invalid workbook sheet name")
+        seen.add(name.casefold())
+        result.append((name,item))
+    return result
+
+
+def _add_workbook_charts(ws, charts):
+    from openpyxl.chart import BarChart,LineChart,Reference
+    from openpyxl.utils import get_column_letter
+    if not isinstance(charts,list) or len(charts)>4:
+        raise ValueError("Invalid workbook charts")
+    for index,entry in enumerate(charts):
+        if not isinstance(entry,dict) or set(entry)!={"type","title","category_column","value_columns","end_row"}:
+            raise ValueError("Invalid workbook chart")
+        kind,title,category,values,end=(entry[k] for k in ("type","title","category_column","value_columns","end_row"))
+        if (kind not in ("bar","line") or not isinstance(title,str) or len(title)>100
+                or type(category) is not int or not 1<=category<=ws.max_column
+                or type(end) is not int or not 2<=end<=ws.max_row
+                or not isinstance(values,list) or not 1<=len(values)<=4
+                or any(type(c) is not int or not 1<=c<=ws.max_column or c==category for c in values)
+                or len(set(values))!=len(values)):
+            raise ValueError("Invalid workbook chart")
+        chart=BarChart() if kind=="bar" else LineChart()
+        chart.title=title
+        chart.height=8
+        chart.width=15
+        for col in values:
+            if not any(type(ws.cell(row,col).value) in (int,float) or ws.cell(row,col).data_type=="f" for row in range(2,end+1)):
+                raise ValueError("Workbook chart requires numeric data")
+            if any(ws.cell(row,col).value is not None and type(ws.cell(row,col).value) not in (int,float)
+                   and ws.cell(row,col).data_type!="f" for row in range(2,end+1)):
+                raise ValueError("Workbook chart requires numeric data")
+            chart.add_data(Reference(ws,min_col=col,min_row=1,max_row=end),titles_from_data=True)
+        chart.set_categories(Reference(ws,min_col=category,min_row=2,max_row=end))
+        ws.add_chart(chart,get_column_letter(ws.max_column+2)+str(2+index*17))
+
+
 def render_document(kind: str, spec: dict) -> bytes:
     if kind not in MIME or not isinstance(spec,dict):
         raise ValueError("Unsupported document type or invalid specification")
@@ -362,73 +412,83 @@ def render_document(kind: str, spec: dict) -> bytes:
         from openpyxl import Workbook, load_workbook
         from openpyxl.styles import Font, PatternFill, Alignment
         from openpyxl.utils import get_column_letter
-        rows=spec.get("rows",[])
-        if not isinstance(rows,list) or not rows or len(rows)>500:
-            raise ValueError("Expected 1-500 spreadsheet rows")
-        formulas=spec.get("formulas",{})
-        if not isinstance(formulas,dict) or len(formulas)>100:
-            raise ValueError("Invalid explicit formulas")
+        sheets=_workbook_sheets(spec)
         book=Workbook()
-        ws=book.active
-        ws.title="Data"
-        for i,row in enumerate(rows,1):
-            if not isinstance(row,list) or len(row)>40:
-                raise ValueError("Invalid spreadsheet row")
-            for j,value in enumerate(row,1):
-                if value is not None and type(value) not in (str,int,float,bool):
-                    raise ValueError("Invalid spreadsheet value")
-                if isinstance(value,str) and len(value)>3000:
-                    raise ValueError("Cell exceeds length limit")
-                cell=ws.cell(i,j,value)
-                # Treat all strings as literal data, not spreadsheet formulas.
-                if isinstance(value,str):
-                    cell.data_type="s"
-                if i==1:
-                    cell.font=Font(bold=True,color="FFFFFF")
-                    cell.fill=PatternFill("solid",fgColor="263746")
-        # Only bounded local range functions and arithmetic; strings remain literal.
-        # Validate all dependencies before inserting any formula.
-        _validate_formulas(formulas)
-        for address,formula in formulas.items():
-            ws[address]=formula
-        formats=spec.get("number_formats",{})
-        allowed_formats={"currency":'"$"#,##0.00;[Red]("$"#,##0.00)',"percent":"0.00%","number":"#,##0.00","integer":"#,##0"}
-        if not isinstance(formats,dict) or len(formats)>40:
-            raise ValueError("Invalid spreadsheet number formats")
-        for col,fmt in formats.items():
-            if not isinstance(col,str) or not re.fullmatch(r"[A-Z]{1,2}",col) or not isinstance(fmt,str) or fmt not in allowed_formats or ws[col+"1"].column>40:
+        for index,(name,sheet_spec) in enumerate(sheets):
+            ws=book.active if index==0 else book.create_sheet()
+            ws.title=name
+            rows=sheet_spec.get("rows",[])
+            if not isinstance(rows,list) or not rows or len(rows)>500:
+                raise ValueError("Expected 1-500 spreadsheet rows")
+            formulas=sheet_spec.get("formulas",{})
+            if not isinstance(formulas,dict) or len(formulas)>100:
+                raise ValueError("Invalid explicit formulas")
+            for i,row in enumerate(rows,1):
+                if not isinstance(row,list) or len(row)>40:
+                    raise ValueError("Invalid spreadsheet row")
+                for j,value in enumerate(row,1):
+                    if value is not None and type(value) not in (str,int,float,bool):
+                        raise ValueError("Invalid spreadsheet value")
+                    if type(value) is float and not math.isfinite(value):
+                        raise ValueError("Invalid spreadsheet value")
+                    if isinstance(value,str) and len(value)>3000:
+                        raise ValueError("Cell exceeds length limit")
+                    cell=ws.cell(i,j,value)
+                    # Treat all strings as literal data, not spreadsheet formulas.
+                    if isinstance(value,str):
+                        cell.data_type="s"
+                    if i==1:
+                        cell.font=Font(bold=True,color="FFFFFF")
+                        cell.fill=PatternFill("solid",fgColor="263746")
+            # Only bounded local range functions and arithmetic; strings remain literal.
+            # Validate all dependencies before inserting any formula.
+            _validate_formulas(formulas)
+            for address,formula in formulas.items():
+                ws[address]=formula
+            formats=sheet_spec.get("number_formats",{})
+            allowed_formats={"currency":'"$"#,##0.00;[Red]("$"#,##0.00)',"percent":"0.00%","number":"#,##0.00","integer":"#,##0"}
+            if not isinstance(formats,dict) or len(formats)>40:
                 raise ValueError("Invalid spreadsheet number formats")
-            for row in range(2,ws.max_row+1):
-                ws[col+str(row)].number_format=allowed_formats[fmt]
-        for j in range(1,ws.max_column+1):
-            width=max((len(str(ws.cell(i,j).value or "")) for i in range(1,ws.max_row+1)),default=0)
-            ws.column_dimensions[get_column_letter(j)].width=min(44,max(12,width+3))
-        for i,row in enumerate(ws.iter_rows(),1):
-            for cell in row:
-                cell.alignment=Alignment(vertical="center",wrap_text=True)
-                if i>1 and i%2==0:
-                    cell.fill=PatternFill("solid",fgColor="EFF4F6")
-        ws.freeze_panes="A2"
-        ws.row_dimensions[1].height=24
-        ws.sheet_view.showGridLines=False
+            for col,fmt in formats.items():
+                if not isinstance(col,str) or not re.fullmatch(r"[A-Z]{1,2}",col) or not isinstance(fmt,str) or fmt not in allowed_formats or ws[col+"1"].column>40:
+                    raise ValueError("Invalid spreadsheet number formats")
+                for row in range(2,ws.max_row+1):
+                    ws[col+str(row)].number_format=allowed_formats[fmt]
+            for j in range(1,ws.max_column+1):
+                width=max((len(str(ws.cell(i,j).value or "")) for i in range(1,ws.max_row+1)),default=0)
+                ws.column_dimensions[get_column_letter(j)].width=min(44,max(12,width+3))
+            for i,row in enumerate(ws.iter_rows(),1):
+                for cell in row:
+                    cell.alignment=Alignment(vertical="center",wrap_text=True)
+                    if i>1 and i%2==0:
+                        cell.fill=PatternFill("solid",fgColor="EFF4F6")
+            ws.freeze_panes="A2"
+            ws.row_dimensions[1].height=24
+            ws.sheet_view.showGridLines=False
+            _add_workbook_charts(ws,sheet_spec.get("charts",[]))
         book.save(out)
         readback=load_workbook(BytesIO(out.getvalue()),read_only=False,keep_links=False)
         try:
-            if "Data" not in readback.sheetnames:
+            if readback.sheetnames!=[name for name,_ in sheets]:
                 raise ValueError("XLSX readback failed")
-            from openpyxl.utils import get_column_letter
-            actual = {(get_column_letter(j)+str(i)):cell for i,row in enumerate(readback["Data"].iter_rows(),1) for j,cell in enumerate(row,1)}
-            for i,row in enumerate(rows,1):
-                for j,expected in enumerate(row,1):
-                    address=get_column_letter(j)+str(i)
+            for name,sheet_spec in sheets:
+                rows=sheet_spec["rows"]
+                formulas=sheet_spec.get("formulas",{})
+                from openpyxl.utils import get_column_letter
+                actual = {(get_column_letter(j)+str(i)):cell for i,row in enumerate(readback[name].iter_rows(),1) for j,cell in enumerate(row,1)}
+                for i,row in enumerate(rows,1):
+                    for j,expected in enumerate(row,1):
+                        address=get_column_letter(j)+str(i)
+                        cell=actual.get(address)
+                        if address not in formulas and not _cell_readback_matches(cell.value if cell else None, expected):
+                            raise ValueError("XLSX cell readback mismatch")
+                for address,formula in formulas.items():
                     cell=actual.get(address)
-                    if address not in formulas and not _cell_readback_matches(cell.value if cell else None, expected):
-                        raise ValueError("XLSX cell readback mismatch")
-            for address,formula in formulas.items():
-                cell=actual.get(address)
-                if cell is None or cell.value != formula or cell.data_type!="f":
-                    raise ValueError("XLSX formula readback mismatch")
-            _verify_expected_values(readback["Data"],spec.get("expected_values",{}))
+                    if cell is None or cell.value != formula or cell.data_type!="f":
+                        raise ValueError("XLSX formula readback mismatch")
+                _verify_expected_values(readback[name],sheet_spec.get("expected_values",{}))
+                if len(readback[name]._charts)!=len(sheet_spec.get("charts",[])):
+                    raise ValueError("XLSX chart readback failed")
         finally:
             readback.close()
     else:
@@ -603,13 +663,17 @@ def native_quality_evidence(kind, data, spec):
         from openpyxl import load_workbook
         book=load_workbook(BytesIO(data),read_only=False,keep_links=False)
         try:
-            ws=book["Data"]
-            formulas={cell.coordinate for row in ws.iter_rows() for cell in row if cell.data_type=="f"}
-            checked=set(spec.get("expected_values",{}))
-            evidence.update(rows=ws.max_row,columns=ws.max_column,formulas=len(formulas),
-                expected_values_checked=len(checked & formulas),
-                all_formula_values_checked=bool(formulas) and formulas<=checked)
-            if formulas and formulas-checked:
+            count=confirmed=0
+            for name,sheet_spec in _workbook_sheets(spec):
+                ws=book[name]
+                formulas={cell.coordinate for row in ws.iter_rows() for cell in row if cell.data_type=="f"}
+                checked=set(sheet_spec.get("expected_values",{}))
+                count+=len(formulas)
+                confirmed+=len(checked & formulas)
+            evidence.update(rows=book["Data"].max_row,columns=book["Data"].max_column,formulas=count,
+                expected_values_checked=confirmed,all_formula_values_checked=bool(count) and count==confirmed,
+                sheets=len(book.sheetnames),charts=sum(len(ws._charts) for ws in book.worksheets))
+            if count!=confirmed:
                 warnings.append("formula_values_not_all_checked")
         finally:
             book.close()

@@ -397,3 +397,26 @@ def test_native_workbook_range_functions_and_dependency_validation():
         render_document("xlsx",{"rows":[["text"]],"formulas":{"B1":"=AVERAGE(A1:A2)"},
                                 "expected_values":{"B1":0}})
 
+
+
+def test_native_workbook_multisheet_and_charts():
+    from openpyxl import load_workbook
+    from openpyxl.chart import BarChart,LineChart
+    chart={"type":"bar","title":"Sales","category_column":1,"value_columns":[2],"end_row":3}
+    spec={"rows":[["Month","Sales"],["Jan",10],["Feb",20]],"charts":[chart],
+          "sheets":[{"name":"Totals","rows":[["Type","Value"],["A",3],["B",4]],"formulas":{"B4":"=SUM(B2:B3)"},"expected_values":{"B4":7},
+                     "charts":[{**chart,"type":"line","title":"Totals"}]}]}
+    book=load_workbook(BytesIO(render_document("xlsx",spec)))
+    assert book.sheetnames==["Data","Totals"]
+    assert book["Data"]["B3"].value==20
+    assert book["Totals"]["B4"].value=="=SUM(B2:B3)"
+    assert isinstance(book["Data"]._charts[0],BarChart)
+    assert isinstance(book["Totals"]._charts[0],LineChart)
+    assert "Data" in book["Data"]._charts[0].series[0].val.numRef.f
+    assert "Totals" in book["Totals"]._charts[0].series[0].val.numRef.f
+    with pytest.raises(ValueError,match="sheet name"):
+        render_document("xlsx",{**spec,"sheets":[{"name":"data","rows":[[1]]}]})
+    with pytest.raises(ValueError,match="workbook chart"):
+        render_document("xlsx",{**spec,"charts":[{**chart,"value_columns":[1]}]})
+    with pytest.raises(ValueError):
+        render_document("xlsx",{**spec,"sheets":[{"name":"Other","rows":[[1]],"formulas":{"A1":"=Data!B2"}}]})
