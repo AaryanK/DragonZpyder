@@ -72,11 +72,12 @@ function GitHubSetup({accountId,session,onReady}){
 }
 
 // Inline control receives only a server-projected connector requirement.
-export function McpConnectionInline({request,origin}){
+export function McpConnectionInline({request,origin,parentRequestId}){
   const s=useWorkspaceState();
   const [busy,setBusy]=useState(false),[note,setNote]=useState(""),[githubAlias,setGithubAlias]=useState(null);
   const guard=useRef(null);
   const provider=request?.provider_id,mode=request?.mode,alias=request?.connection_id;
+  const resume=()=>workspaceState.resumeConnection?.(parentRequestId,request?.resume_id,origin)===true;
   const valid=providerValid(provider)&&(mode==="connect"&&!alias||mode==="enable"&&aliasValid(alias));
   const current=()=>Boolean(origin&&workspaceState.session===origin.session&&workspaceState.conversationId===origin.conversationId&&workspaceState.selectionVersion===origin.selectionVersion&&!workspaceState.archiveSelected);
   useEffect(()=>()=>guard.current?.abort(),[origin?.session,origin?.conversationId,origin?.selectionVersion,provider,mode,alias]);
@@ -130,9 +131,7 @@ export function McpConnectionInline({request,origin}){
       // conversation. Start a fresh authorized turn; do not replay the old request.
       if(popup)try{popup.close();}catch{}
       setNote("Access confirmed. Continuing in this conversation.");
-      if(typeof workspaceState.prompt==="function"&&!workspaceState.sending&&!workspaceState.recoveryLocked&&!workspaceState.runLimitReached){
-        workspaceState.prompt("The requested "+provider+" account is now authorized. Continue my previous task in this conversation from the recorded results. Check the actual provider state first; do not replay completed or uncertain operations, and retain all original constraints.");
-      }else setNote("Access confirmed. Send a follow-up to continue the previous task.");
+      if(!resume())setNote("Access confirmed. The original request cannot be resumed here; send a new task explicitly.");
     }catch(error){
       if(live())setNote(error.message||"Connection was not confirmed.");
     }finally{
@@ -147,7 +146,7 @@ export function McpConnectionInline({request,origin}){
     <button type="button" className="approve-btn" disabled={busy||s.sending||s.recoveryLocked} onClick={()=>void connect()}>{busy?"Checking connection…":mode==="connect"?"Connect and continue":"Enable and continue"}</button>
     {note&&<p role="status">{note}</p>}
     {githubAlias&&current()&&<GitHubSetup key={githubAlias} accountId={githubAlias} session={origin.session} onReady={()=>{
-      if(current()&&typeof workspaceState.prompt==="function"&&!workspaceState.sending&&!workspaceState.recoveryLocked&&!workspaceState.runLimitReached)workspaceState.prompt("My GitHub repository access is verified. Continue my previous task from recorded results; retain the original constraints and do not replay completed or uncertain operations.");
+      if(current()&&!resume())setNote("Access confirmed. The original request cannot be resumed here; send a new task explicitly.");
     }}/>}
   </section>;
 }
