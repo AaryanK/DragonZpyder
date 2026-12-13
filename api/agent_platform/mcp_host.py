@@ -183,7 +183,7 @@ async def open_sdk_client(grant,*,interactive_form=False,metadata_only=False):
         raise McpHostUnavailable("Modern MCP connection or operation unsuccessful") from None
 
 
-def _ui_discovery(item):
+def _ui_discovery(item, *, audience="model"):
     """Project only model visibility and a non-authoritative UI presence flag.
 
     UI resource identifiers remain opaque, never fetched or exposed to the
@@ -205,11 +205,13 @@ def _ui_discovery(item):
     legacy=meta.get("ui/resourceUri",uri)
     advertised=(uri==legacy and isinstance(uri,str) and uri.startswith("ui://")
                 and valid_primitive_id("resource",uri))
-    return "model" in visibility, uri if advertised else None
+    return audience in visibility, uri if advertised else None
 
 
-async def list_approved(client,allowed,*,ui_discovery=None,ui_resources=None):
+async def list_approved(client,allowed,*,ui_discovery=None,ui_resources=None,audience="model"):
     """Bound pagination, validate exact approved names, never auto-authorize."""
+    if audience not in ("model","app"):
+        raise McpHostUnavailable("Invalid MCP tool audience")
     selected={}
     seen=set()
     cursors=set()
@@ -227,7 +229,7 @@ async def list_approved(client,allowed,*,ui_discovery=None,ui_resources=None):
             if name in seen:
                 raise McpHostUnavailable("Duplicate approved MCP tool name")
             seen.add(name)
-            model_visible,app_advertised=_ui_discovery(item)
+            model_visible,app_advertised=_ui_discovery(item,audience=audience)
             if not model_visible:
                 continue
             if ui_discovery is not None and app_advertised:
@@ -549,3 +551,54 @@ async def read_reviewed_app_resource(grant, *, tool_name):
     # policy. HTML is still untrusted and must only reach an isolated view.
     return {"uri":uri,"mime_type":"text/html;profile=mcp-app","html":html,
             "sha256":hashlib.sha256(encoded).hexdigest(),"untrusted_external_data":True}
+
+
+async def app_resource_catalog(grant):
+    """Host-only association inventory, never added to model-facing metadata."""
+    from .mcp_broker import _connection
+    _connection(grant,metadata_only=True)
+    if grant.sdk_mode!=MODERN:
+        return []
+    if grant.isolated:
+        from .mcp_network_boundary import app_catalog
+        return await app_catalog(grant)
+    async with asyncio.timeout(MAX_OPERATION_SECONDS):
+        async with open_sdk_client(grant,metadata_only=True) as client:
+            caps=profile(client.protocol_version,client.server_capabilities,backend=MODERN)["advertised"]
+            if not caps["tools"] or not caps["resources"]:
+                return []
+            resources={}
+            await list_approved(client,None,ui_resources=resources)
+    secret=grant.headers.get("Authorization","")[7:]
+    return [{"tool_name":name,"resource_uri":uri} for name,uri in resources.items()
+            if re.fullmatch(r"[A-Za-z0-9_.:-]{1,160}",name) and not (secret and (secret in name or secret in uri))]
+
+
+async def invoke_app_read(grant, *, name, arguments):
+    """App-audience read via the existing exact grant/schema/result broker.
+
+    Only the browser host issues this operation after validating the view and
+    independently reviewed read policy. Provider annotations alone grant nothing.
+    """
+    from .mcp_broker import _connection, invoke_granted_mcp_tool, tool_alias, schema_digest
+    _connection(grant)
+    if grant.sdk_mode!=MODERN or grant.primitive_kind is not None or grant.capability_ids!=frozenset({name}):
+        raise McpHostUnavailable("Exact MCP app read grant required")
+    if grant.isolated:
+        from .mcp_network_boundary import app_read
+        return await app_read(grant,name=name,arguments=arguments)
+    async with asyncio.timeout(MAX_OPERATION_SECONDS):
+        async with open_sdk_client(grant) as client:
+            selected=await list_approved(client,frozenset({name}),audience="app")
+            if name not in selected:
+                raise McpHostUnavailable("Tool unavailable to app audience")
+            schema,description=selected[name]
+            remote=ModernTool(grant,name,schema,description,verified_client=client)
+            remote.name=tool_alias(grant.provider_id,name)
+            result=await invoke_granted_mcp_tool(tools=[remote],provider_id=grant.provider_id,
+                capability_id=name,approved_ids=grant.capability_ids,arguments=arguments,
+                expected_schema_sha256=schema_digest(schema),timeout_seconds=30)
+            from dataclasses import asdict
+            from .mcp_managed_catalog import _redact
+            return {"receipt":asdict(result.receipt),
+                    "result":_redact(result.result,grant.headers.get("Authorization","")[7:])}
