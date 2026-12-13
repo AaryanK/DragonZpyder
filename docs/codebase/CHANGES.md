@@ -1,5 +1,10 @@
 # Codebase change records
 
+## 2026-12-13 — Production chat workspace binding hotfix
+
+- `api/agent_platform/harness.py`: Admit the complete trusted workspace dataset family alongside existing personal product bindings without relaxing unknown-tool or cross-surface restrictions.
+- `api/tests/test_harness_v2.py`: Build the harness using the actual workspace tool factory and test complete, partial, duplicate, unknown and cross-surface combinations.
+
 ## 2026-12-13 — Path-specific release reconciliation records
 
 - `api/agent_platform/artifact_formats.py`: Add bounded multi-sheet workbooks and charts, formatted Word runs and inline images, and positioned PowerPoint shapes with native readback checks.

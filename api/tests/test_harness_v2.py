@@ -544,3 +544,26 @@ def test_structure_verification_requires_affirmative_receipts():
     assert [c["status"] for c in objective_checks({**delivery,"structure":structure},{})]==["verified","verified"]
     assert [c["status"] for c in objective_checks({**delivery,"structure":{"expected":{"docx":{"tables":1}}}},{})]==["verified","unconfirmed"]
 
+
+
+def test_authenticated_harness_accepts_actual_workspace_product_binding(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from uuid import uuid4
+    from agent_platform import harness
+    from agent_platform.first_party_chat import workspace_value_tools
+    capture=Mock(return_value=object())
+    monkeypatch.setattr(harness,"create_deep_agent",capture)
+    async def authorize():
+        raise AssertionError("Building the harness must not execute account tools")
+    workspace=workspace_value_tools(owner="fixture",conversation_id=uuid4(),db_factory=None,authorize=authorize)
+    context=[SimpleNamespace(name=n) for n in ("user_context_get","user_chats_search","user_chat_rename")]
+    appearance=[SimpleNamespace(name=n) for n in ("appearance_get","appearance_update")]
+    for base in (context,context+appearance):
+        harness.build_frontier_agent(object(),object(),product_tools=base+workspace)
+        assert {t.name for t in workspace}<={t.name for t in capture.call_args.kwargs["tools"]}
+    for invalid in (context+workspace[:1],context+workspace+[workspace[0]],context+workspace+[SimpleNamespace(name="untrusted")]):
+        with pytest.raises(ValueError,match="Trusted Personal product binding required"):
+            harness.build_frontier_agent(object(),object(),product_tools=invalid)
+    with pytest.raises(ValueError,match="Trusted Personal product binding required"):
+        harness.build_frontier_agent(object(),object(),product_tools=context+workspace,product_surface="operly")

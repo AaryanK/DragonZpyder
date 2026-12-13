@@ -723,7 +723,14 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         context_names={"user_context_get","user_chats_search"}
         appearance_names={"appearance_get","appearance_update"}
         context_with_rename=context_names|{"user_chat_rename"}
-        if product_surface!="dragonzpyder" or names not in (context_names,context_with_rename,appearance_names,context_names|appearance_names,context_with_rename|appearance_names) or len(names)!=len(product_tools):
+        workspace_names={"workspace_values_list","workspace_values_get","workspace_values_update"}
+        # The workspace binding is optional and must arrive as a complete trusted
+        # family. Preserve the previous product scope and duplicate-name guard.
+        base_names=names-workspace_names
+        allowed_base=(context_names,context_with_rename,appearance_names,context_names|appearance_names,context_with_rename|appearance_names)
+        if (product_surface!="dragonzpyder" or base_names not in allowed_base
+                or (names & workspace_names and not workspace_names <= names)
+                or len(names)!=len(product_tools)):
             raise ValueError("Trusted Personal product binding required")
         if context_names <= names:
             from .user_context import GUIDANCE as context_guidance
