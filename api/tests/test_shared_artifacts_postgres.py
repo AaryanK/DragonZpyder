@@ -653,3 +653,46 @@ def test_namespace_migration_separates_legacy_exposure_and_persists_expected_id(
             await admin.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
             await admin.close()
     asyncio.run(exercise())
+
+
+def test_published_conversation_artifact_scope_real_postgres(monkeypatch):
+    import json
+    dsn=os.environ.get("DRAGONZPYDER_BUDGET_TEST_DSN")
+    if not dsn:
+        pytest.skip("PostgreSQL integration DSN required")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_ARTIFACTS_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_ARTIFACT_KEY_B64",base64.b64encode(os.urandom(32)).decode())
+    monkeypatch.setenv("DRAGONZPYDER_ARTIFACT_STORAGE_BACKEND","postgres")
+    async def exercise():
+        db=await asyncpg.connect(dsn)
+        owner="conversation-artifact-"+uuid4().hex
+        prior,current,conversation,other_conversation=[uuid4() for _ in range(4)]
+        try:
+            sql=Path(__file__).resolve().parents[1]/"agent_platform/migrations/20261125_shared_artifacts.sql"
+            await db.execute(sql.read_text())
+            # Session-local ledger fixture exercises the real JSONB and owner joins
+            # without changing production migration state or other test records.
+            await db.execute("""CREATE TEMP TABLE dz_first_party_chat_requests(
+                owner_id text,request_id uuid,conversation_id uuid,status text,
+                cancel_requested boolean DEFAULT false,response jsonb)""")
+            final=await artifacts.put(db,owner=owner,name="lesson.mp4",mime="video/mp4",
+                data=b"fixture video bytes",direction="generated",run_id=prior)
+            hidden=await artifacts.put(db,owner=owner,name="draft.mp4",mime="video/mp4",
+                data=b"fixture draft",direction="generated",run_id=prior)
+            await db.execute("""INSERT INTO dz_first_party_chat_requests(owner_id,request_id,conversation_id,status,response)
+                VALUES($1,$2,$3,'completed',$4::jsonb),($1,$5,$3,'accepted',NULL)""",
+                owner,prior,conversation,json.dumps({"artifacts":[final]}),current)
+            scope=dict(owner=owner,run_id=current,selected_ids=(),conversation_id=conversation)
+            fid=UUID(final["id"])
+            assert (await artifacts.get_for_run(db,file_id=fid,**scope))[1]==b"fixture video bytes"
+            for bad in ({"conversation_id":other_conversation},{"owner":owner+"-other"},{"conversation_id":None},
+                        {"file_id":UUID(hidden["id"])}):
+                with pytest.raises(PermissionError):
+                    await artifacts.get_for_run(db,**{**scope,"file_id":fid,**bad})
+            await db.execute("UPDATE dz_first_party_chat_requests SET cancel_requested=true WHERE request_id=$1",current)
+            with pytest.raises(PermissionError):
+                await artifacts.get_for_run(db,file_id=fid,**scope)
+        finally:
+            await db.execute("DELETE FROM dz_agent_artifacts WHERE owner_id=$1",owner)
+            await db.close()
+    asyncio.run(exercise())
