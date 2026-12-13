@@ -356,13 +356,19 @@ def _log_remote_failure(operation, category, stage):
     # Use only reviewed Workspace identifiers and locally classified values.
     # Never record arguments, credentials, URLs, or arbitrary provider text.
     from .google_workspace_mcp import SERVICES
-    from observability import outbound_trace_headers
     raw = operation.get("grant") or {}
     provider = raw.get("provider_id")
     if provider not in {"google" + service for service in SERVICES}:
         provider = "other"
-    parent = outbound_trace_headers().get("traceparent", "")
-    trace_id = parent.split("-")[1] if len(parent.split("-")) == 4 else "none"
+    # The isolated SDK/test runtime need not install the telemetry exporter.
+    trace_id = "none"
+    try:
+        from opentelemetry.trace import get_current_span
+        context = get_current_span().get_span_context()
+        if context.is_valid:
+            trace_id = f"{context.trace_id:032x}"
+    except ImportError:
+        pass
     log.warning("MCP signed execution host operation failed op=%s category=%s stage=%s provider=%s trace_id=%s",
                 operation["op"], category, stage, provider, trace_id)
 
