@@ -489,3 +489,37 @@ def test_personal_command_uses_admitted_owner_scope_and_bounded_runner(monkeypat
     assert calls==[("terminal.exec",{"command":"printf fixture","cwd":".","timeout_seconds":30}),"cleanup"]
     assert receipt["stdout"]=="fixture" and receipt["cleanup_confirmed"] is True
     assert "sandbox_id" not in receipt
+
+
+def test_personal_live_computer_status_probes_dispatched_namespace_without_recorded_id(monkeypatch):
+    import asyncio
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+    from uuid import UUID
+    from agent_platform import first_party_chat, computer
+    owner = "test-owner"
+    run = UUID("00000000-0000-4000-8000-000000000004")
+    backend = "namespace:" + "a"*32
+    expected = computer.namespace_allocation_id(computer.ComputerScope("personal", owner, str(run)), backend)
+    async def auth(request, *, changing):
+        assert changing is False
+        return owner
+    class DB:
+        async def fetch(self, sql, subject, timeout):
+            assert subject == owner and "dispatch_started IS TRUE" in sql
+            return [{"run_id":run,"client_session_id":str(run),"sandbox_id":None,
+                     "runtime_backend":backend,"state":"reserved","warm_until":None}]
+    @asynccontextmanager
+    async def db():
+        yield DB()
+    class Transport:
+        async def status(self, sandbox_id, *, scope):
+            assert sandbox_id==expected and scope.principal_id==owner
+            return {"id":sandbox_id,"state":"running"}
+    monkeypatch.setattr(first_party_chat,"_owner",auth)
+    monkeypatch.setattr(first_party_chat,"_conversation_db",db)
+    monkeypatch.setattr(computer.ScopedComputerTransport,"from_backend",classmethod(lambda cls, backend:Transport()))
+    result=asyncio.run(first_party_chat.computer_sessions(SimpleNamespace()))
+    assert result["sessions"][0]["live_state"]=="running"
+    assert result["sessions"][0]["live_verified"] is True
+    assert "sandbox_id" not in result["sessions"][0]
