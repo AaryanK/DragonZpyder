@@ -208,7 +208,7 @@ def test_continuation_recovers_final_outputs_and_original_objective_across_turns
         async def fetchrow(self,sql,user,conversation,request):
             assert user==owner and conversation==cid
             responses={
-                previous:{"status":"incomplete","resumed_from_request_id":str(root)},
+                previous:{"status":"incomplete","resume_of":str(root)},
                 root:{"status":"incomplete","incomplete_resume":{"root_request_id":str(root),"message":original}},
             }
             if request not in responses:
@@ -263,3 +263,23 @@ def test_local_action_denial_diagnostics_are_bounded():
     assert safe_tool_error_code(ToolMessage(content=json.dumps(info),tool_call_id="a",name="prepare_mcp_action"))=="action_policy_denied"
     assert safe_tool_error_code(ToolMessage(content='{"error_code":"private-value"}',tool_call_id="b",name="prepare_mcp_action")) is None
     assert safe_tool_error_code(ToolMessage(content=json.dumps(info),tool_call_id="c",name="read_file")) is None
+
+
+def test_exact_predispatch_recovery_does_not_clear_unrelated_action():
+    from agent_platform.runtime import unresolved_action_failures
+    from langchain_core.messages import AIMessage, ToolMessage
+    args={"provider_id":"account","tool_name":"send_message","arguments":{"to":["one@example.com"]}}
+    def call(id,arguments):
+        return AIMessage(content="",tool_calls=[{"name":"prepare_mcp_action","args":arguments,"id":id}])
+    failed=ToolMessage(content='{"status":"failed","executed":false}',tool_call_id="a",name="prepare_mcp_action")
+    success=ToolMessage(content='{"state":"completed","executed":true,"provider_response_observed":true}',tool_call_id="b",name="prepare_mcp_action")
+    history=[call("a",args),failed]
+    assert not unresolved_action_failures([*history,call("b",args),success])
+    changed={**args,"arguments":{"to":["two@example.com"]}}
+    assert unresolved_action_failures([*history,call("b",changed),success])
+    claimed=ToolMessage(content='{"status":"failed","executed":false,"action_id":"reserved"}',tool_call_id="a",name="prepare_mcp_action")
+    assert unresolved_action_failures([call("a",args),claimed,call("b",args),success])
+    from agent_platform.execution_contract import execution_receipt_report
+    receipt=execution_receipt_report({"status":"incomplete","termination_reason":"external_action_failed",
+        "objective_checks":[{"kind":"artifact","label":"video","status":"verified"}]})
+    assert receipt["objective_status"]=="requirements_unconfirmed"
