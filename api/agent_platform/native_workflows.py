@@ -319,12 +319,12 @@ def uses_appearance(phases):
 
 
 def workflow_action_keys(phases):
-    from .mcp_actions import WORKFLOW_ACTION_NAME, workflow_action_key
+    from .mcp_actions import WORKFLOW_ACTION_NAMES, workflow_action_key
     keys=[]
     for phase in phases:
         if phase.tool_chain is not None:
             for step in phase.tool_chain.steps:
-                if step.tool==WORKFLOW_ACTION_NAME:
+                if step.tool in WORKFLOW_ACTION_NAMES:
                     try:
                         keys.append(workflow_action_key(step.arguments))
                     except ValueError:
@@ -352,7 +352,7 @@ def trigger_scope(plan, *, dispatched=False):
     if (mutating or plan.mcp_connection_ids) and any(p.tool_chain is None for p in plan.phases):
         raise WorkflowPlanRejected("trigger_private_or_mutating_chain_required")
     if plan.mcp_connection_ids and not any(s.tool in {
-        "describe_tool","invoke_tool","invoke_workflow_mcp_action"} for s in steps):
+        "describe_tool","invoke_tool","invoke_workflow_mcp_action","invoke_workflow_mcp_artifact_action"} for s in steps):
         raise WorkflowPlanRejected("trigger_connector_not_used")
     return bool(mutating or plan.mcp_connection_ids)
 
@@ -892,6 +892,8 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
         invoke_tool use selected accounts and the exact discovered schema hash.
         For an explicitly requested finite external action use describe_mcp_action in
         the current chat, then invoke_workflow_mcp_action in a deterministic plan.
+        For compatible binary/text destinations use invoke_workflow_mcp_artifact_action,
+        with a literal path and encoding and an artifact_file_id bound from a verified dependency.
         Copy exact identity hashes and selected account; only arguments can be data bindings.
         The exact action plan requires user confirmation once, before any wake.
         No interactive actions or automatic replay of uncertain writes.
@@ -1562,7 +1564,9 @@ async def execute_phase(goal_id,app_state):
                                 raise PermissionError("Read-only connector grant cannot authorize actions")
                             from .mcp_actions import workflow_action_tools
                             delegated.extend(workflow_action_tools(manager=manager,owner=owner,
-                                allowed=phase_action_keys,authorize=authorize))
+                                allowed=phase_action_keys,authorize=authorize,
+                                artifact_context={"run_id":run_id,"selected_ids":tuple(selected),
+                                                  "db_factory":_conversation_db}))
                     computer_binding=None
                     if phase_computer:
                         from .computer_artifacts import ComputerArtifacts

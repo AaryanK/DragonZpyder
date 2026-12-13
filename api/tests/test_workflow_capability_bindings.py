@@ -212,3 +212,17 @@ def test_trigger_scope_requires_determinism_for_private_accounts():
         "phases":[{"id":"work","objective":"Run an unspecified action","expected_answer":"done"}]})
     with pytest.raises(WorkflowPlanRejected,match="trigger_private_or_mutating_chain_required"):
         trigger_scope(plan)
+
+
+
+def test_workflow_artifact_action_has_separate_pinned_contract():
+    from agent_platform.mcp_actions import (
+        workflow_action_tools,WORKFLOW_ACTION_CONTRACT,WORKFLOW_ARTIFACT_ACTION_CONTRACT,
+        WORKFLOW_ARTIFACT_ACTION_NAME,
+    )
+    from agent_platform.capability_hub import declared_workflow_contracts
+    bound=declared_workflow_contracts(workflow_action_tools())
+    assert bound["invoke_workflow_mcp_action"]==WORKFLOW_ACTION_CONTRACT
+    assert bound[WORKFLOW_ARTIFACT_ACTION_NAME]==WORKFLOW_ARTIFACT_ACTION_CONTRACT
+    assert "artifact_file_id" in bound[WORKFLOW_ARTIFACT_ACTION_NAME].bindable_arguments
+    assert "artifact_path" not in bound[WORKFLOW_ARTIFACT_ACTION_NAME].bindable_arguments

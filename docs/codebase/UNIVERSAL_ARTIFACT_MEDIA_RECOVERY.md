@@ -24,3 +24,5 @@ The same signed transport accepts exact JSON paths with base64 or UTF-8 content 
 ## Active-turn context and adaptive inference
 
 Older large successful receipts may be compacted in the inference view with a bounded exact paging tool; checkpoint evidence, recent results and failed/unknown receipts remain unchanged. The initial inference budget is configurable and can grow on output-limit errors up to the existing configured per-model maximum. No gateway budget is raised automatically. Finite deterministic workflows expose media probe and mux under existing computer authority; mismatched durations are a rejected result, not successful media generation. Recurring resources, crash resumption, final artifact lifecycle and live qualification remain release gates.
+
+A separate durable `invoke_workflow_mcp_artifact_action` contract binds a single prior output ID to a literal destination path/encoding, retaining existing action identity and old plan contract pins. Worker re-resolves the file in its current phase scope. Finite multimedia workflows can compose and dispatch a compatible attachment; actual provider qualification is outstanding.

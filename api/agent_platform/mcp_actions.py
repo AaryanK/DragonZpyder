@@ -481,6 +481,10 @@ from .capability_hub import WorkflowContract, with_workflow_contract
 WORKFLOW_ACTION_NAME = "invoke_workflow_mcp_action"
 WORKFLOW_ACTION_CONTRACT = WorkflowContract(
     "Observed MCP invocation receipt and bounded provider result", "write", ("arguments",))
+WORKFLOW_ARTIFACT_ACTION_NAME = "invoke_workflow_mcp_artifact_action"
+WORKFLOW_ARTIFACT_ACTION_CONTRACT = WorkflowContract(
+    "Observed MCP response after authorized artifact transfer", "write", ("arguments","artifact_file_id"))
+WORKFLOW_ACTION_NAMES = frozenset({WORKFLOW_ACTION_NAME,WORKFLOW_ARTIFACT_ACTION_NAME})
 
 _WORKFLOW_ACTION_IDENTITY_FIELDS = (
     "provider_id", "tool_name", "schema_sha256", "policy_sha256",
@@ -518,7 +522,7 @@ def workflow_action_identity(record, policy, remote):
     }
 
 
-def workflow_action_tools(*, manager=None, owner=None, allowed=(), authorize=None):
+def workflow_action_tools(*, manager=None, owner=None, allowed=(), authorize=None, artifact_context=None):
     """Bind an exact-plan action adapter, or an inert discovery-only schema.
 
     The preview is never inserted into the ordinary foreground tool registry.
@@ -539,7 +543,28 @@ def workflow_action_tools(*, manager=None, owner=None, allowed=(), authorize=Non
         Approval covers the exact plan and selected account, not arbitrary
         future actions. A receipt proves a provider response, not business effect.
         """
-        identity = locals().copy()
+        return await execute(locals().copy())
+
+    @tool(WORKFLOW_ARTIFACT_ACTION_NAME)
+    async def invoke_workflow_mcp_artifact_action(provider_id: str, tool_name: str,
+            schema_sha256: str, policy_sha256: str, description_sha256: str,
+            account_sha256: str, dynamic: bool, arguments: dict,
+            artifact_file_id: str, artifact_path: list[str|int], artifact_encoding: str) -> dict:
+        """Exact approved workflow action transferring one generated or selected artifact.
+        Copy live identity hashes; put null at the exact destination field in arguments.
+        Use a literal path and encoding (base64 or utf8), and bind artifact_file_id
+        from a previous step's verified artifact metadata. No binary in the plan.
+        """
+        identity=locals().copy()
+        spec={"file_id":artifact_file_id,"path":artifact_path,"encoding":artifact_encoding}
+        return await execute(identity,spec)
+
+    async def execute(identity,spec=None):
+        provider_id=identity["provider_id"]
+        tool_name=identity["tool_name"]
+        dynamic=identity["dynamic"]
+        arguments=identity["arguments"]
+        schema_sha256=identity["schema_sha256"]
         try:
             key = workflow_action_key(identity)
             if manager is None or owner is None or authorize is None or key not in allowed:
@@ -554,6 +579,17 @@ def workflow_action_tools(*, manager=None, owner=None, allowed=(), authorize=Non
                 raise ConnectionDenied("Approved action identity changed")
             if type(arguments) is not dict or len(canonical(arguments)) > 16000:
                 raise ConnectionDenied("Action arguments exceed bound")
+            artifact_bound=False
+            if spec is not None:
+                if artifact_context is None:
+                    raise ConnectionDenied("Workflow artifact scope unavailable")
+                from .mcp_artifact_binding import prepare_schema_binding,materialize_binding,wire_binding
+                binding=await prepare_schema_binding(policy,arguments,[spec],owner=owner,
+                    run_id=artifact_context["run_id"],selected_ids=artifact_context["selected_ids"],
+                    db_factory=artifact_context["db_factory"])
+                arguments=await materialize_binding(policy,arguments,binding,owner=owner,
+                    db_factory=artifact_context["db_factory"])
+                artifact_bound=wire_binding(binding)
             validate_arguments(remote, arguments)
             token = grant.headers.get("Authorization", "")[7:]
             if token and token in canonical(arguments).decode():
@@ -562,9 +598,13 @@ def workflow_action_tools(*, manager=None, owner=None, allowed=(), authorize=Non
             outcome = await invoke_granted_mcp_tool(
                 tools=[remote], provider_id=provider_id, capability_id=tool_name,
                 approved_ids=grant.capability_ids, arguments=arguments,
-                expected_schema_sha256=schema_sha256, timeout_seconds=30)
+                expected_schema_sha256=schema_sha256, timeout_seconds=30,
+                **({"artifact_bound":artifact_bound} if artifact_bound else {}))
             from .mcp_managed_catalog import _redact
             safe = _redact(outcome.result, token)
+            if artifact_bound:
+                from .mcp_artifact_binding import redact_artifact_echo
+                safe=redact_artifact_echo(safe,arguments,artifact_bound)
             data = json.dumps(safe, default=str, sort_keys=True).encode("utf-8")
             truncated = len(data) > 32000
             return {"receipt": asdict(outcome.receipt),
@@ -575,4 +615,5 @@ def workflow_action_tools(*, manager=None, owner=None, allowed=(), authorize=Non
             # A rejected or interrupted write is never automatically replayed.
             raise ToolException("Workflow action unavailable or outcome unconfirmed") from None
 
-    return [with_workflow_contract(invoke_workflow_mcp_action, WORKFLOW_ACTION_CONTRACT)]
+    return [with_workflow_contract(invoke_workflow_mcp_action, WORKFLOW_ACTION_CONTRACT),
+            with_workflow_contract(invoke_workflow_mcp_artifact_action, WORKFLOW_ARTIFACT_ACTION_CONTRACT)]

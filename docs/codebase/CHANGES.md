@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-13 — Durable artifact-to-MCP actions
+
+- `api/agent_platform/mcp_actions.py`: Bind immutable approved workflow action identity and selected/generated file references without putting bytes into the plan.
+- `api/agent_platform/workflow_providers.py`: Bind immutable approved workflow action identity and selected/generated file references without putting bytes into the plan.
+- `api/agent_platform/native_workflows.py`: Bind immutable approved workflow action identity and selected/generated file references without putting bytes into the plan.
+- `api/tests/test_workflow_capability_bindings.py`: Bind immutable approved workflow action identity and selected/generated file references without putting bytes into the plan.
+
+Finite workflows only qualified in design; recurring media and live tests remain pending.
+
 ## 2026-12-13 — Adaptive inference and media workflow composition
 
 - `api/agent_platform/harness.py`: Add bounded adaptive inference, pageable current-turn evidence or deterministic media workflow contracts without replaying effects.
