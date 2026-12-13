@@ -585,7 +585,8 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
     for t in (describe_mcp_action,prepare_mcp_action):
         t.handle_tool_error=True
     bound=[discover_mcp_actions,describe_mcp_action,prepare_mcp_action]
-    if getattr(catalog,"_routine_request",None) and getattr(catalog,"conversation_id",None):
+    from .mcp_interactive import enabled as interactive_enabled
+    if interactive_enabled() and getattr(catalog,"_routine_request",None) and getattr(catalog,"conversation_id",None):
         bound.append(create_workspace_document)
     if getattr(catalog,"conversation_id",None) is not None:
         allowed_actions=frozenset(entries) | frozenset((alias,name) for alias,entry in getattr(catalog,"_entries",{}).items() if alias not in getattr(catalog,"_public_ids",()) for name in entry.readonly_ids)
