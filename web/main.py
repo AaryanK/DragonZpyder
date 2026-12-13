@@ -106,6 +106,12 @@ async def proxy(request: Request, destination: str, rewrite_origin=False, upstre
     # presentation context on chat routes; never infer Web from the route.
     # This marker is not authentication or a permission grant.
     client_surface = headers.pop("x-dz-client-surface", None)
+    client_timezone = headers.pop("x-dz-client-timezone", "")
+    if (destination == API and not proof_only and upstream_path and
+            (upstream_path in ("/v2/personal/chat", "/v2/personal/chat/stream") or
+             re.fullmatch(r"/v2/personal/voice/(?:sessions|openrouter)/[0-9a-f-]{36}/turn", upstream_path)) and
+            len(client_timezone)<=80 and re.fullmatch(r"[A-Za-z0-9_+-]+(?:/[A-Za-z0-9_+-]+)*",client_timezone)):
+        headers["x-dz-client-timezone"]=client_timezone
     if (destination == API and upstream_path in ("/v2/personal/chat", "/v2/personal/chat/stream")
             and not proof_only and client_surface in ("web", "android")):
         headers["x-dz-client-surface"] = client_surface
@@ -1055,7 +1061,8 @@ async def admin_assistant_proxy(request: Request):
     try:
         upstream=await request.app.state.http.post(API+"/internal/admin/assistant",
             content=bytes(raw),headers={"authorization":"Bearer "+secret,"x-dz-admin-actor":actor,
-            "content-type":"application/json","cookie":""},timeout=95,follow_redirects=False)
+            "content-type":"application/json","cookie":"",
+            **({"x-dz-client-timezone":request.headers["x-dz-client-timezone"]} if re.fullmatch(r"[A-Za-z0-9_+-]+(?:/[A-Za-z0-9_+-]+)*",request.headers.get("x-dz-client-timezone","")) and len(request.headers["x-dz-client-timezone"])<=80 else {})},timeout=95,follow_redirects=False)
     except httpx.HTTPError:
         return fail("Admin investigation could not be confirmed; no automatic retry",502)
     if upstream.status_code!=200:
