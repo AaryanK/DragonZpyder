@@ -285,7 +285,7 @@ def controlled_termination_reason(exc: Exception) -> str | None:
 
 # Recovery is presentation-only: never carry generated action controls or claims of
 # delivery through a failed effect. The client still validates every widget.
-_RECOVERY_UI_TYPES = frozenset({"bar", "line", "donut", "scatter", "multi_line", "table", "data_grid", "metrics", "text", "timeline", "cards", "accordion", "progress", "scientific_view"})
+_RECOVERY_UI_TYPES = frozenset({"bar", "line", "donut", "scatter", "multi_line", "table", "data_grid", "metrics", "text", "timeline", "cards", "accordion", "progress", "scientific_view", "chart"})
 _RECOVERY_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})([^\n]*)\n([\s\S]*?)^ {0,3}\1[ \t]*$", re.M)
 
 def preserve_independent_presentation(content: str, notice: str) -> str:
