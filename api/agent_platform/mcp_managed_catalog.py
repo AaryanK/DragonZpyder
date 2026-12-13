@@ -474,11 +474,12 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
                 return {"action_id":draft["action_id"],"state":"pending_user_approval","status":"approval_required",
                         "expires_at":draft["expires_at"],"tool_name":draft["tool_name"],
                         "review_location":"Connected Apps > Pending actions","executed":False}
-        except Exception:
+        except Exception as exc:
+            from .workspace_results import failure
             if dispatch_attempted:
-                return {"action_id":action_id,"state":"uncertain","status":"unknown",
-                        "effect_verified":False,"do_not_retry":True}
-            raise ToolException("Action draft unavailable; no execution authorized") from None
+                return {"action_id":action_id,"state":"uncertain",**failure(exc),
+                        "effect_verified":False}
+            return {**failure(exc,read=True),"retryable":False,"do_not_retry":False,"executed":False}
 
     for t in (describe_mcp_action,prepare_mcp_action):
         t.handle_tool_error=True
@@ -590,8 +591,9 @@ def _direct_read_tool(catalog, info):
             raise ToolException("Read connection no longer authorized") from None
         except ValueError:
             raise ToolException("Arguments or current schema rejected; use describe_tool") from None
-        except Exception:
-            raise ToolException("Authorized read unavailable; no completion receipt") from None
+        except Exception as exc:
+            from .workspace_results import failure
+            return failure(exc,read=True)
 
     return StructuredTool.from_function(
         coroutine=execute, name=alias, args_schema=schema, infer_schema=False,
