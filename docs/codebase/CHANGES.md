@@ -1,5 +1,15 @@
 # Codebase change records
 
+## 2026-12-13 — Reactive workspace release candidate expansion
+
+- Reconciled 24 upstream commits into the draft integration branch, preserving upstream execution checkpoint, delivery-role and FE15 visual acceptance contracts. Verified unchanged and one-sided tree entries by Git object identity; no force push.
+- `web/frontend/src/workspace-layout.js`, `web/frontend/src/WorkspaceDesk.jsx`, `web/frontend/src/GenerativeUI.jsx`, `api/agent_platform/first_party_chat.py`, `api/agent_platform/surfaces/web.py`: Nested tab/split groups with independent pane identity; compatible MCP App structured context import and explicit typed outbound reads through the same reviewed tool. No unrestricted app state sharing or external mutation.
+- `api/agent_platform/artifact_formats.py`, `api/agent_platform/artifacts.py`, `web/frontend/src/NativeFileLibrary.jsx`: Multiple native workbook sheets and local charts, rich Word paragraphs and validated bounded inline images, and blank or standard slides with native positioned textboxes/shapes and approximate drag-to-move preview. Existing imported Office packages remain on their bounded package-preserving path; no arbitrary import-layout fidelity claim.
+- `api/agent_platform/native_workflows.py`, `api/agent_platform/workflow_chains.py`, `api/agent_platform/harness.py`, `api/agent_platform/first_party_chat.py`: Confirmed recurring/event dataset mutations use a same-target revision binding, literal or earlier typed scalar output values and exact persisted readback. Existing authorization checks and no-blind-replay policy retained.
+- `web/frontend/scripts/test-workspace-runtime.mjs`, `web/frontend/tests/native-routing.spec.js`, `api/tests/test_product_appearance.py`, `api/tests/test_shared_artifacts.py`, `api/tests/test_workflow_reference_contract.py`, `api/tests/test_native_workflows_postgres.py`: Add nested layout, typed MCP exchange, native artifact readback, multi-editor browser and real PostgreSQL concurrent-update fixtures.
+- Verification: six pure JavaScript test cases passed in an isolated source-evaluation runtime (UTF-8 encoder shim supplied for the runtime; not a full browser). New API, browser and PostgreSQL fixtures are unexecuted here. Exact-head CI results unavailable. Staging Railway project contains no services. Full production acceptance, live provider testing, semantic acceptance of open-ended objectives and end-to-end performance comparison remain open. No merge or production deployment.
+
+
 ## 2026-12-13 — FE15 release reconciliation and strict visual gate
 
 - `api/agent_platform/first_party_chat.py`: Include dispatched namespace operation records with no persisted runtime ID in bounded owner-scoped signed status checks. Derive the exact namespace ID from recorded trusted scope; missing or mismatched runner evidence remains unknown.
