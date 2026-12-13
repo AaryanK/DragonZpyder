@@ -204,3 +204,53 @@ def test_workspace_dataset_update_disallowed_in_foreground():
         asyncio.run(update.ainvoke({"request_id":str(uuid4()),"path":"0.1","digest":"a"*64,
                                     "expected_revision":1,"values":["2","3"]}))
 
+def test_saved_dataset_workflow_commits_exact_values_and_rejects_stale_and_other_conversations(monkeypatch):
+    from contextlib import asynccontextmanager
+    from uuid import uuid4
+    from fastapi import HTTPException
+    from agent_platform import first_party_chat as chat
+    from agent_platform.workflow_chains import ChainOutcomeUnconfirmed
+    from langchain_core.tools import ToolException
+    cid,rid=uuid4(),uuid4()
+    target={"request_id":str(rid),"path":"0.1","digest":"a"*64}
+    key=("fixture",cid,rid,"0.1","a"*64)
+    rows={key:{"revision":1,"values":["1","2"],"kind":"numeric"}}
+    async def check(db,owner,conversation_id,request_id,path,digest):
+        identity=(owner,conversation_id,request_id,path,digest)
+        if identity not in rows:
+            raise HTTPException(404,"Not found")
+        return identity
+    async def read(db,identity):
+        row=rows[identity]
+        return {"revision":row["revision"],"values":list(row["values"])}
+    async def write(db,owner,conversation_id,request_id,path,digest,payload,*,require_existing_kind=False):
+        identity=(owner,conversation_id,request_id,path,digest)
+        row=rows[identity]
+        assert require_existing_kind
+        if row["revision"]!=payload.expected_revision or row["kind"]!=payload.value_kind:
+            raise HTTPException(409,"Conflict")
+        row.update(revision=row["revision"]+1,values=list(payload.values))
+        return await read(db,identity)
+    monkeypatch.setattr(chat,"_workspace_value_key",check)
+    monkeypatch.setattr(chat,"_read_workspace_values",read)
+    monkeypatch.setattr(chat,"_write_workspace_values",write)
+    @asynccontextmanager
+    async def database():
+        yield object()
+    async def auth():
+        pass
+    bound=chat.workspace_value_tools(owner="fixture",conversation_id=cid,db_factory=database,authorize=auth,durable=True)
+    steps=[{"id":"read","tool":"workspace_values_get","arguments":target},
+        {"id":"write","tool":"workspace_values_update","arguments":{**target,"values":["9","10"]},
+         "bindings":{"expected_revision":ref("read","result","revision")}}]
+    chain=plan(steps,ref("write","result","values"))
+    result=asyncio.run(execute_chain(chain,tools=bound,dependencies={},origin={},authorize=auth,allow_computer=False))
+    assert result["output"]==["9","10"] and rows[key]["revision"]==2
+    stale=plan([{"id":"write","tool":"workspace_values_update","arguments":{**target,"expected_revision":1,"values":["3","4"]}}],ref("write"))
+    with pytest.raises(ChainOutcomeUnconfirmed):
+        asyncio.run(execute_chain(stale,tools=bound,dependencies={},origin={},authorize=auth,allow_computer=False))
+    other=chat.workspace_value_tools(owner="fixture",conversation_id=uuid4(),db_factory=database,authorize=auth,durable=True)
+    with pytest.raises(HTTPException):
+        asyncio.run(next(t for t in other if t.name=="workspace_values_get").ainvoke(target))
+    assert rows[key]["values"]==["9","10"] and rows[key]["revision"]==2
+
