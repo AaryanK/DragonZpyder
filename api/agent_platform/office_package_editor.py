@@ -36,12 +36,22 @@ def _package(data,kind):
             n=i.filename
             if (not n or n.startswith("/") or "\\" in n or "\x00" in n or ".." in n.split("/") or
                 i.flag_bits&1 or i.compress_type not in (0,8) or i.file_size>16*1024*1024 or
-                re.search(r"(^|/)(_xmlsignatures|activeX|embeddings)(/|$)|vbaProject|\.bin$",n,re.I)):
+                re.search(r"(^|/)(_xmlsignatures|activeX|embeddings)(/|$)|vbaProject",n,re.I) or
+                (n.lower().endswith(".bin") and not (kind=="pptx" and re.fullmatch(r"ppt/printerSettings/printerSettings[1-9][0-9]*\.bin",n)))):
                 raise ValueError("Unsupported or active Office package")
         required={"docx":"word/document.xml","xlsx":"xl/workbook.xml","pptx":"ppt/presentation.xml"}[kind]
         if required not in names or "[Content_Types].xml" not in names:
             raise ValueError("Missing Office document parts")
         ct=_xml(z.read("[Content_Types].xml"))
+        # Ordinary PPTX templates include opaque printer settings. Preserve only
+        # this exact non-executable package part type, not arbitrary binary data.
+        ct_ns="http://schemas.openxmlformats.org/package/2006/content-types"
+        printer_type="application/vnd.openxmlformats-officedocument.presentationml.printerSettings"
+        defaults={node.get("Extension","").lower():node.get("ContentType") for node in ct if node.tag==q(ct_ns,"Default")}
+        overrides={node.get("PartName"):node.get("ContentType") for node in ct if node.tag==q(ct_ns,"Override")}
+        for name in names:
+            if name.lower().endswith(".bin") and overrides.get("/"+name,defaults.get("bin"))!=printer_type:
+                raise ValueError("Unsupported binary Office part type")
         if any("macroenabled" in (v or "").lower() for node in ct for v in node.attrib.values()):
             raise ValueError("Macro-enabled documents are not editable")
         return z
