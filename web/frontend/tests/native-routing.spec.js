@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { createHash } from "node:crypto";
 
 test("native Agent mode never calls the Operly proxy and scopes MCP aliases", async ({ page }) => {
   const oldRoutes = [];
@@ -2636,4 +2637,85 @@ test("separate Web sessions reconcile shared project revisions without overwriti
   await expect(a.getByRole("region",{name:"Work Area",exact:true})).not.toBeVisible();
   await expect(b.locator("#message-input")).toHaveValue("Do not lose this draft");
  }finally{await first.close();await second.close();}
+});
+
+
+// UI08 specialized editor fixture. These are real browser interactions with
+// synthetic owner-scoped file records and revision receipts, not live acceptance.
+async function openSpecializedEditor(page,filename,source){
+  const id="00000000-0000-4000-8000-000000000171",revision="00000000-0000-4000-8000-000000000172";
+  const sha256=s=>createHash("sha256").update(s,"utf8").digest("hex");
+  const file={id,filename,direction:"generated",size:Buffer.byteLength(source),sha256:sha256(source)};
+  const files=[file],writes=[];
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"synthetic-native-csrf",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{artifacts_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"UI08 fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/files",r=>r.fulfill({json:{files,next_offset:null}}));
+  await page.route("**/dz/v2/personal/files/"+id,r=>r.fulfill({body:source,contentType:"text/plain; charset=utf-8"}));
+  await page.route("**/dz/v2/personal/files/"+id+"/revisions",r=>{
+    const body=r.request().postDataJSON();
+    expect(r.request().method()).toBe("POST");
+    expect(r.request().headers()["x-dz-csrf"]).toBe("synthetic-native-csrf");
+    writes.push(body);
+    const item={id:revision,filename:body.filename,direction:"upload",size:Buffer.byteLength(body.text),sha256:sha256(body.text),parent_artifact_id:id,integrity_verified:true};
+    files.push(item);
+    return r.fulfill({json:item});
+  });
+  await page.goto("/app");
+  await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Files",exact:true}).click();
+  const library=page.locator('[aria-label="DragonZpyder file library"][role="region"],[aria-label="DragonZpyder file library"][role="dialog"]');
+  await library.getByRole("button",{name:"Preview",exact:true}).click();
+  await library.getByRole("button",{name:"Edit a copy",exact:true}).click();
+  return {library,writes};
+}
+
+test("UI08 CSV grid edits quoted and multiline data without truncation or implicit writes",async({page})=>{
+  const {library,writes}=await openSpecializedEditor(page,"data.csv",'name,note\r\n"Ada","one,\r\ntwo"\r\n');
+  await library.getByRole("button",{name:"CSV grid",exact:true}).click();
+  await expect(library.getByLabel("CSV row 2, column 2",{exact:true})).toHaveValue("one,\ntwo");
+  await library.getByLabel("CSV row 2, column 2",{exact:true}).fill('a,"b"\nc');
+  await library.getByRole("button",{name:"Add CSV row",exact:true}).click();
+  await library.getByLabel("CSV row 3, column 1",{exact:true}).fill("Grace");
+  await expect(library.getByRole("button",{name:"Save edited copy"})).toBeEnabled();
+  expect(writes).toHaveLength(0);
+  await library.getByRole("button",{name:"Save edited copy"}).click();
+  await expect(library.getByText(/Saved a separate copy/)).toBeVisible();
+  expect(writes).toHaveLength(1);
+  expect(writes[0].text).toBe('"name","note"\r\n"Ada","a,""b""\nc"\r\n"Grace",""');
+  await expect(library.getByRole("link",{name:"Download data.csv",exact:true})).toHaveCount(1);
+});
+
+test("UI08 JSON field edits preserve exact untouched literals and require explicit apply",async({page})=>{
+  const {library,writes}=await openSpecializedEditor(page,"data.json",'{"big":9007199254740993, "x":1, "x":2}');
+  await library.getByRole("button",{name:"JSON fields",exact:true}).click();
+  await library.getByLabel("JSON field",{exact:true}).selectOption("2");
+  await library.getByLabel("JSON value",{exact:true}).fill("{");
+  await expect(library.getByRole("button",{name:"Apply JSON value"})).toBeDisabled();
+  await expect(library.getByRole("button",{name:"Save edited copy"})).toBeDisabled();
+  await expect(library.getByRole("button",{name:"Source",exact:true})).toBeDisabled();
+  await library.getByLabel("JSON value",{exact:true}).fill('  {"ok":true}  ');
+  await library.getByRole("button",{name:"Apply JSON value"}).click();
+  await expect(library.getByLabel("JSON value",{exact:true})).toHaveValue('{"ok":true}');
+  expect(writes).toHaveLength(0);
+  await library.getByRole("button",{name:"Save edited copy"}).click();
+  await expect(library.getByText(/Saved a separate copy/)).toBeVisible();
+  expect(writes).toHaveLength(1);
+  expect(writes[0].text).toBe('{"big":9007199254740993, "x":1, "x":{"ok":true}}');
+});
+
+test("UI08 Markdown preview renders formatting without executable or external elements",async({page})=>{
+  const {library,writes}=await openSpecializedEditor(page,"notes.md","# Original");
+  await library.getByRole("button",{name:"Markdown preview",exact:true}).click();
+  await library.getByLabel("Edit text copy",{exact:true}).fill('# Updated\n\n**Bold**\n\n<img src="https://example.invalid/tracker" onerror="alert(1)">\n\n[Link](https://example.invalid)');
+  const preview=library.locator(".dz-preview-paper");
+  await expect(preview.getByRole("heading",{name:"Updated",exact:true})).toBeVisible();
+  await expect(preview.locator("strong")).toHaveText("Bold");
+  await expect(preview.locator("img,script,iframe,[href],[src],[onerror]")).toHaveCount(0);
+  expect(writes).toHaveLength(0);
+  await library.getByRole("button",{name:"Cancel edit",exact:true}).click();
+  expect(writes).toHaveLength(0);
 });
