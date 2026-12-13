@@ -748,3 +748,8 @@ body:has(.v4-settings-shell){background:var(--dz-shell-bg)}
 .fe15-graph-node strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.3}
 .fe15-graph-node small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}
 .fe15-graph-node button:focus-visible{outline:2px solid var(--dz-shell-accent);outline-offset:2px}
+
+.fe15-terminal form,.fe15-terminal label{display:grid;gap:8px;min-width:0}
+.fe15-terminal textarea,.fe15-terminal pre{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;box-sizing:border-box;max-width:100%;background:var(--dz-shell-bg);color:var(--dz-shell-text);border:1px solid var(--dz-shell-line);border-radius:8px;padding:12px}
+.fe15-terminal textarea{min-height:88px;resize:vertical}
+.fe15-terminal pre{max-height:320px;overflow:auto}
