@@ -390,6 +390,15 @@ def oauth_policy(provider):
 def _oauth_target(method, url, policy):
     from .mcp_connections import _issuer_metadata_urls, _resource_metadata_urls, _same_origin
     issuer, resource = policy["issuer"], policy["resource"]
+    from .google_workspace_mcp import is_google_workspace, TOKEN
+    if is_google_workspace(policy["provider_id"], issuer, resource):
+        # Google uses a cross-origin token endpoint. Admit only the exact
+        # documented URL, for pinned Workspace providers; no general exception
+        # to same-origin policy and no redirects or arbitrary credential targets.
+        if method == "POST" and url == TOKEN:
+            _public_host(url)
+            return
+        raise BoundaryDenied("Unreviewed Google Workspace OAuth operation")
     # Fixed, read-only GitHub App user-token introspection endpoints.
     # No arbitrary URL, query parameters, repo content or redirects.
     if (method == "GET" and policy["provider_id"] == "github"
