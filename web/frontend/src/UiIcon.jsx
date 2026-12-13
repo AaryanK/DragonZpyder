@@ -24,10 +24,15 @@ export function UiIcon({name,className="",size=20}) {
 }
 
 /** Provider identity is presentation-only: no external URL, permission or discovery. */
+const providerLabels = Object.freeze({googlegmail:"Gmail",googledrive:"Google Drive",googledocs:"Google Docs",googlesheets:"Google Sheets",googleslides:"Google Slides",googlecalendar:"Google Calendar",googlepeople:"Google Contacts",googletasks:"Google Tasks",googlechat:"Google Chat",github:"GitHub",linear:"Linear",notion:"Notion",slack:"Slack"});
+// Local, service-specific pictograms: no third-party image request or account data.
+const googleMarks = Object.freeze({googlegmail:["#b3261e","M3 6L12 13L21 6 M3 6V19H21V6"],googledrive:["#137333","M12 3L22 20H2L12 3 M7 12L11 20 M17 12H7"],googledocs:["#1967d2","M6 3H14L19 8V21H6Z M14 3V8H19 M9 12H16 M9 16H16"],googlesheets:["#137333","M5 3H19V21H5Z M5 9H19 M5 15H19 M12 9V21"],googleslides:["#ad6800","M5 3H19V21H5Z M8 9H16V16H8Z"],googlecalendar:["#1967d2","M4 5H20V21H4Z M8 2V7 M16 2V7 M4 10H20 M8 14H10 M14 14H16 M8 18H10"],googlepeople:["#1967d2","M12 3A4 4 0 1 0 12 11A4 4 0 1 0 12 3 M4 21V19A8 8 0 0 1 20 19V21"],googletasks:["#1967d2","M4 12L9 17L20 6 M12 3A9 9 0 1 0 21 12"],googlechat:["#137333","M3 4H21V17H10L3 22Z M7 9H17 M7 13H14"]});
 export function providerName(id) {
-  return id==="github"?"GitHub":String(id||"").split(/[-_]/).map(v=>v.charAt(0).toUpperCase()+v.slice(1)).join(" ");
+  return Object.hasOwn(providerLabels,id)?providerLabels[id]:String(id||"").split(/[-_]/).map(v=>v.charAt(0).toUpperCase()+v.slice(1)).join(" ");
 }
 export function ProviderIcon({provider,size=20}) {
+  const mark=Object.hasOwn(googleMarks,provider)?googleMarks[provider]:null;
+  if(mark)return <svg className="dz-ui-icon dz-provider-brand" data-provider-brand={provider} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={mark[0]} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d={mark[1]}/></svg>;
   if(provider!=="github")return <UiIcon name="plug" size={size}/>;
   return <svg className="dz-ui-icon dz-provider-brand" data-provider-brand="github" width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M12 .75a11.25 11.25 0 0 0-3.56 21.92c.56.1.77-.24.77-.54v-2.08c-3.13.68-3.79-1.33-3.79-1.33-.51-1.3-1.25-1.65-1.25-1.65-1.02-.7.08-.69.08-.69 1.13.08 1.73 1.16 1.73 1.16 1 1.72 2.63 1.22 3.27.93.1-.73.39-1.22.71-1.5-2.5-.28-5.13-1.25-5.13-5.56 0-1.23.44-2.23 1.16-3.02-.12-.28-.5-1.43.11-2.98 0 0 .95-.3 3.09 1.15a10.8 10.8 0 0 1 5.63 0c2.15-1.45 3.09-1.15 3.09-1.15.62 1.55.23 2.7.12 2.98.72.79 1.15 1.79 1.15 3.02 0 4.32-2.64 5.27-5.15 5.55.4.35.76 1.03.76 2.08v3.09c0 .3.2.65.77.54A11.25 11.25 0 0 0 12 .75Z"/></svg>;
 }
