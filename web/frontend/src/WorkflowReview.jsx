@@ -18,11 +18,12 @@ export function WorkflowDependencyGraph({nodes,selected,onSelect,onReorder}){
   </div>;
 }
 // A graph is a local draft, never a change to a digest-bound server proposal.
-function WorkflowGraphDraft({record,origin,onClose}){
+export function WorkflowGraphDraft({record,origin,onClose,onPrepared}){
   const state=useWorkspaceState();
-  const [nodes,setNodes]=React.useState(()=>record.plan.phases.map((p,i)=>({id:typeof p.id==="string"?p.id:"phase_"+(i+1),objective:p.objective,depends_on:Array.isArray(p.depends_on)?p.depends_on:[],wait_after_previous_minutes:p.wait_after_previous_minutes||0})));
+  const [nodes,setNodes]=React.useState(()=>record.plan.phases.map((p,i)=>({id:typeof p.id==="string"?p.id:"phase_"+(i+1),objective:p.objective,depends_on:Array.isArray(p.depends_on)?p.depends_on:[],wait_after_previous_minutes:p.wait_after_previous_minutes||0,chainSource:p.tool_chain?JSON.stringify(p.tool_chain,null,2):"",required_artifact_names:Array.isArray(p.required_artifact_names)?p.required_artifact_names:[],expected_answer:typeof p.expected_answer==="string"?p.expected_answer:""})));
   const [objective,setObjective]=React.useState(record.plan.objective);
   const [timing,setTiming]=React.useState(record.kind==="cron"?record.cron.expression_utc+" UTC; "+record.cron.max_runs+" runs maximum in "+record.cron.days+" days":record.plan.start_at||record.plan.start_after_minutes+" minutes after confirmation");
+  const [trigger,setTrigger]=React.useState(record.kind==="cron"?"recurring":record.kind==="event"?"event":"once");
   const [error,setError]=React.useState("");
   const [selected,setSelected]=React.useState(nodes[0]?.id);
   const scope=React.useRef(state.session);
@@ -30,25 +31,27 @@ function WorkflowGraphDraft({record,origin,onClose}){
   const active=state.session===scope.current&&state.conversationId===origin.conversationId&&!state.archiveSelected&&!state.sending&&!state.meshBusy;
   const patch=fields=>setNodes(old=>old.map(n=>n.id===selected?{...n,...fields}:n));
   const remove=()=>{setNodes(old=>old.filter(n=>n.id!==selected).map(n=>({...n,depends_on:n.depends_on.filter(id=>id!==selected)})));setSelected(nodes.find(n=>n.id!==selected)?.id);};
-  const add=()=>{let i=1;while(nodes.some(n=>n.id==="phase_"+i))i++;const id="phase_"+i;setNodes(old=>[...old,{id,objective:"",depends_on:old.length?[old.at(-1).id]:[],wait_after_previous_minutes:0}]);setSelected(id);};
+  const add=()=>{let i=1;while(nodes.some(n=>n.id==="phase_"+i))i++;const id="phase_"+i;setNodes(old=>[...old,{id,objective:"",depends_on:old.length?[old.at(-1).id]:[],wait_after_previous_minutes:0,chainSource:"",required_artifact_names:[],expected_answer:""}]);setSelected(id);};
   const reorder=(from,to)=>{const i=nodes.findIndex(n=>n.id===from),j=nodes.findIndex(n=>n.id===to);if(i<0||j<0||i===j)return;const next=[...nodes];const [node]=next.splice(i,1);next.splice(j,0,node);if(next.some((n,k)=>n.depends_on.some(d=>!next.slice(0,k).some(p=>p.id===d)))){setError("Remove or change dependencies before reordering.");return;}setNodes(next);setError("");};
   const move=offset=>{const i=nodes.findIndex(n=>n.id===selected),j=i+offset;if(j>=0&&j<nodes.length)reorder(selected,nodes[j].id);};
   const valid=objective.trim()&&timing.trim()&&nodes.length>=1&&nodes.length<=6&&nodes.every((n,i)=>n.objective.trim()&&Number.isInteger(n.wait_after_previous_minutes)&&n.wait_after_previous_minutes>=0&&n.wait_after_previous_minutes<=10080&&n.depends_on.every(d=>nodes.slice(0,i).some(p=>p.id===d)));
   const prepare=()=>{
     if(!active||!valid||workspaceState.session!==scope.current||workspaceState.conversationId!==origin.conversationId)return;
-    const message="Prepare a NEW workflow proposal for review, without scheduling or modifying the previous proposal. Use this edited graph and timing; preserve the original authorized scope only if still valid. Re-evaluate tool arguments, bindings, output acceptance and permissions for every changed phase.\n"+JSON.stringify({objective,timing,phases:nodes},null,2);
+    let phases;
+    try{phases=nodes.map(({chainSource,expected_answer,...n})=>{let tool_chain=null;if(chainSource.trim()){tool_chain=JSON.parse(chainSource);if(!tool_chain||!Array.isArray(tool_chain.steps)||tool_chain.steps.length<1||tool_chain.steps.length>12||!tool_chain.steps.every(s=>s&&typeof s.id==="string"&&typeof s.tool==="string")||!tool_chain.result||typeof tool_chain.result.source!=="string")throw Error("Invalid tool chain in "+n.id);}return {...n,required_artifact_names:n.required_artifact_names.map(x=>x.trim()).filter(Boolean),expected_answer:expected_answer.trim()||null,...(tool_chain?{tool_chain}:{})};});}catch(e){setError("Correct the deterministic chain JSON: "+e.message);return;}
+    const message="Prepare a NEW workflow proposal for review, without scheduling or modifying an existing proposal or registered workflow. Use this graph and trigger; re-evaluate all available tool contracts, bindings, output acceptance and current permissions. Do not assume previously authorized scope is reusable.\n"+JSON.stringify({objective,trigger:{type:trigger,detail:timing},phases},null,2);
     if(message.length>12000){setError("Draft is too long for the composer. Shorten the phase instructions.");return;}
     if(workspaceState.draft?.trim()&&!window.confirm("Replace your current unsent chat draft?"))return;
-    setWorkspaceDraft(message);document.getElementById("message-input")?.focus();onClose();
+    setWorkspaceDraft(message);if(onPrepared)onPrepared();else{document.getElementById("message-input")?.focus();onClose();}
   };
   return <section className="fe15-workflow-editor" aria-label="Workflow graph editor">
     <p>Draft changes only. Preparing a revision does not schedule work or alter the frozen proposal. The agent must validate the new graph and issue a fresh review.</p>
     <label>Workflow objective<textarea maxLength={4000} value={objective} onChange={e=>setObjective(e.target.value)}/></label>
-    <label>Schedule or timing<input maxLength={200} value={timing} onChange={e=>setTiming(e.target.value)}/></label>
+    <label>Trigger type<select value={trigger} onChange={e=>setTrigger(e.target.value)}><option value="once">One time / delayed</option><option value="recurring">Recurring schedule</option><option value="event">Supported event trigger</option></select></label><label>Schedule or timing<input maxLength={200} value={timing} onChange={e=>setTiming(e.target.value)}/></label>
     <p>Drag phases to reorder, or use the keyboard-accessible move controls. Lines show actual declared dependencies, not parallel-execution guarantees.</p>
     <WorkflowDependencyGraph nodes={nodes} selected={selected} onSelect={id=>{setSelected(id);setError("");}} onReorder={reorder}/>
     {selectedNode&&<fieldset><legend>Edit selected phase</legend><label>Phase instructions<textarea maxLength={2000} value={selectedNode.objective} onChange={e=>patch({objective:e.target.value})}/></label><label>Wait after previous phase (minutes)<input type="number" min="0" max="10080" value={selectedNode.wait_after_previous_minutes} onChange={e=>patch({wait_after_previous_minutes:e.target.value===""?0:Number(e.target.value)})}/></label>
-    <div>Dependencies {nodes.slice(0,nodes.findIndex(n=>n.id===selected)).map(n=><label key={n.id}><input type="checkbox" checked={selectedNode.depends_on.includes(n.id)} onChange={e=>patch({depends_on:e.target.checked?[...selectedNode.depends_on,n.id]:selectedNode.depends_on.filter(id=>id!==n.id)})}/> {n.id}</label>)}</div>
+    <label>Required output filenames (one per line)<textarea maxLength={1000} value={selectedNode.required_artifact_names.join("\n")} onChange={e=>patch({required_artifact_names:e.target.value.split("\n").slice(0,5)})}/></label><label>Expected answer<textarea maxLength={2000} value={selectedNode.expected_answer} onChange={e=>patch({expected_answer:e.target.value})}/></label><details><summary>Advanced deterministic tool chain</summary><p>Optional exact tool, arguments, bindings, conditions and result references. The server reviews capabilities and permissions before scheduling.</p><label>Tool chain JSON<textarea spellCheck={false} maxLength={8000} value={selectedNode.chainSource} onChange={e=>patch({chainSource:e.target.value})}/></label></details><div>Dependencies {nodes.slice(0,nodes.findIndex(n=>n.id===selected)).map(n=><label key={n.id}><input type="checkbox" checked={selectedNode.depends_on.includes(n.id)} onChange={e=>patch({depends_on:e.target.checked?[...selectedNode.depends_on,n.id]:selectedNode.depends_on.filter(id=>id!==n.id)})}/> {n.id}</label>)}</div>
     <div className="dz-workflow-review-actions"><button type="button" onClick={()=>move(-1)} disabled={nodes[0].id===selected}>Move earlier</button><button type="button" onClick={()=>move(1)} disabled={nodes.at(-1).id===selected}>Move later</button><button type="button" onClick={remove} disabled={nodes.length===1}>Remove phase</button></div></fieldset>}
     <div className="dz-workflow-review-actions"><button type="button" disabled={nodes.length>=6} onClick={add}>Add phase</button><button type="button" disabled={!active||!valid} onClick={prepare}>Prepare revised proposal in chat</button><button type="button" onClick={onClose}>Cancel edits</button></div>{error&&<p role="alert">{error}</p>}
   </section>;
