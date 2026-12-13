@@ -1,5 +1,21 @@
 # Codebase change records
 
+## 2026-12-13 — FE15 interactive graph, provider artwork, isolated command console and pixel comparisons
+
+- `web/frontend/src/WorkflowReview.jsx`: Draw actual declared dependency edges, add drag reorder with topological validation and keyboard fallback; preserve explicit fresh-review boundary for edits.
+- `web/frontend/src/NativeGoals.jsx`: Display recorded workflow dependency graphs alongside phase receipts.
+- `api/agent_platform/native_workflows.py`: Return declared phase dependencies in the owner-scoped status projection.
+- `web/frontend/src/UiIcon.jsx`: Vendor 11 source-pinned SVG artwork copies from theSVG, including 2026 Google Workspace refresh, Linear, Notion and Slack. Render as data-image assets, never inline untrusted markup or external browser requests. Google Contacts remains a pictogram; provider trademark terms still apply.
+- `api/agent_platform/first_party_chat.py`: Add authenticated one-command isolated console using existing computer feature gates, admission policy, signed transport and cleanup receipts. No interactive PTY, host shell, automatic replay or arbitrary provider identifier.
+- `web/frontend/src/PersonalTemplate.jsx`: Add explicit command console, bounded output, cleanup outcome and uncertain-operation messaging.
+- `web/frontend/src/design-tokens.css`: Style actual graph edges/nodes and isolated command output.
+- `web/frontend/tests/native-routing.spec.js`: Test graph topology and direct command interaction without implicit writes; retain all screenshot fixture surfaces.
+- `web/tests/test_native_first_party_proxy.py`: Cover the new command proxy and cross-origin rejection.
+- `api/tests/test_fastapi_gateway.py`: Cover route mount, owner-scoped bounded command execution and sanitized output projection.
+- `.github/workflows/web.yml`: Compare all sixteen screenshots against the immutable prior passing reference (run 49093871971), produce pixel-difference PNGs and summary. Initial intentionally changed surfaces require review; set DZ_VISUAL_BASELINE_RUN_ID to a reviewed run for strict comparison of every surface. Reference artifacts expire; renew explicitly after review, never silently update. 
+- Qualification: latest changes need CI and production acceptance. Registered workflows are still immutable; arbitrary runtime termination and resource telemetry are not implemented.
+
+
 - `web/frontend/tests/native-routing.spec.js`: Update mobile homepage browser test for current capability grid, production availability and no horizontal overflow; replace obsolete chip-group assertions. Browser CI pending.
 
 ## 2026-12-13 — Public product positioning refresh
