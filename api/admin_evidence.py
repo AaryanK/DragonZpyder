@@ -248,7 +248,7 @@ SELECT r.source,r.goal_id,r.phase,r.recorded_at,
            'discover_workflow_tools','discover_mcp_actions','describe_mcp_action','prepare_mcp_action','discover_events','other')
             THEN e.event->>'family' ELSE 'other' END AS family,
        e.event->>'outcome' AS outcome,
-       CASE WHEN e.event->>'error_code' IN ('action_policy_denied','local_permission_denied','invalid_arguments','http_auth_denied','http_not_found','http_rate_limited','http_client_error','http_server_error','http_redirect','transport_connect','transport_timeout','transport_protocol','provider_timeout','sdk_validation','sdk_protocol','tool_unavailable','endpoint_rejected','child_rejected','schema_changed','output_schema','connection_failure','approval_required')
+       CASE WHEN e.event->>'error_code' IN ('mcp_action_not_advertised','action_policy_denied','local_permission_denied','invalid_arguments','http_auth_denied','http_not_found','http_rate_limited','http_client_error','http_server_error','http_redirect','transport_connect','transport_timeout','transport_protocol','provider_timeout','sdk_validation','sdk_protocol','tool_unavailable','endpoint_rejected','child_rejected','schema_changed','output_schema','connection_failure','approval_required')
             THEN e.event->>'error_code' END AS error_code,
        CASE WHEN e.event->>'started_offset_ms' ~ '^[0-9]{1,10}([.][0-9]{1,3})?$'
             THEN (e.event->>'started_offset_ms')::double precision END AS started_offset_ms,
