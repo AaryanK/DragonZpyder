@@ -3232,3 +3232,8 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `api/agent_platform/mcp_connection_http.py`: Redirect successful browser OAuth's clean authenticated landing to the native Apps page instead of returning raw HTML; existing state, PKCE, session checks and native completion remain intact.
 - `api/tests/test_mcp_connections.py`: Assert callback redirect chain and clean native Apps destination without token exposure.
 - `web/frontend/tests/native-routing.spec.js`: Verify connected and available app discovery/filtering and collapsed historical action review; retain existing permission and continuation tests. CI and live acceptance pending.
+
+## 2026-12-12 — FE-00 reproducible frontend dependency graph
+- `web/frontend/package-lock.json`: commit the actual npm-generated lockfile, verified against the CI SHA-256 4df1d70394fa41b5996aa72edb48ac7cc179b98987baac5fa2fe5a923a787e8d and unchanged root package manifest.
+- `.github/workflows/web.yml`: use npm ci consistently in Linux and Windows build and browser qualification; remove the temporary lock generation step.
+- `web/Dockerfile`: copy the manifest and lockfile before npm ci so the production build resolves the same dependency graph.
