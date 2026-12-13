@@ -101,6 +101,11 @@ export function McpConnectionInline({request,origin,parentRequestId}){
         const result=await nativeRequest("/dz/internal/mcp/connections/"+encodeURIComponent(alias)+"/automatic-chat",{method:"POST",body:{enabled:true,actions:true},signal});
         if(result.automatic_chat!==true||result.automatic_actions!==true)throw Error("Account access was not confirmed.");
       }else{
+        if(accounts.length===1&&accounts[0].automatic_chat&&accounts[0].automatic_actions){
+          if(provider==="github"){setGithubAlias(accounts[0].connection_id);setNote("Verify repository access before continuing.");return;}
+          if(!resume())setNote("Account already authorized. The original request cannot be resumed here.");
+          return;
+        }
         if(accounts.length)throw Error("An active account already exists. Use Connected Apps to select or enable it.");
         const start=await nativeRequest("/dz/internal/mcp/connections/"+encodeURIComponent(provider)+"/start",{method:"POST",body:{label:"",automatic_chat:true,automatic_actions:true},signal});
         if(!live())return;
@@ -339,7 +344,7 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
               {account.expires_at&&<small>Recorded access-token expiry: {new Date(account.expires_at).toLocaleString()}</small>}
             </div>
             {account.status==="active"?<button className="dz-center-small-button" type="button" disabled={busy||!ready} onClick={()=>void disconnect(account)}>Disconnect</button>:
-              providers.some(p=>p.provider_id===account.provider_id)&&<button className="dz-center-small-button" type="button" disabled={busy||!ready} onClick={()=>void connect(account.provider_id)}>Reconnect (new authorization)</button>}
+              !googleProvider(account.provider_id)&&providers.some(p=>p.provider_id===account.provider_id)&&<button className="dz-center-small-button" type="button" disabled={busy||!ready} onClick={()=>void connect(account.provider_id)}>Reconnect (new authorization)</button>}
           </div>)}</div>
           {workspaceProviders.length>0&&<section className="dz-center-stack" aria-label="Google Workspace setup">
             <h3>Google Workspace</h3><p>Choose the services and exact Google permissions you want. Each selected service is authorized in sequence using the same Google sign-in window; no unselected service is connected.</p>
