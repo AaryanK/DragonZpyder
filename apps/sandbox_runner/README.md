@@ -41,6 +41,30 @@ correctness; the harness must repair identified issues and re-review.
 No production availability is claimed. Image build, real namespace tests,
 capacity and regression checks remain rollout gates.
 
+### Durable multi-minute compute and stronger artifact review (candidate)
+Set DRAGONZPYDER_COMPUTER_DURABLE_LONG_COMMANDS_ENABLED=1 on runner, API and
+Hatchet worker only after qualification. Existing pre-reserved authorized
+workflow phases may run for 600 seconds, with individual commands capped at
+480 seconds and remaining-time headroom. Foreground commands remain at 60 or
+opt-in 120 seconds. Hatchet's wake transport is bounded at 660 seconds and
+queues the next persisted phase separately. For longer workloads, split into
+checkpointed phases with explicit artifact handoffs. Existing cancellation
+checks, admission, spend reservations, no-replay fences and watchdog remain.
+A cancellation during a running command does not yet guarantee immediate guest
+termination: it can run until its watchdog expires and cleanup is confirmed.
+This is not arbitrary hours-long single-process execution or resumable process
+memory. Qualify actual multi-minute compute, authority revocation, cancellation,
+phase continuation, restart and timeout behavior on a separate service.
+
+Video review also reports bounded full-stream decoding when time permits,
+black/silent intervals, sampled luminance and audio/video stream durations.
+The vision tool accepts task-specific criteria and ties review evidence to the
+published source digest; changed bytes invalidate the review. These are advisory
+signals, not full frame-by-frame or semantic audio review. Model-guided correction
+requires rerendering and reviewing again. No arbitrary online dependency fetching,
+privileged install, host/device access or new network entitlement is introduced.
+
+
 ## 2026-12-04 — Railway-native Computer service (qualification pending)
 
 The dedicated Railway Computer service uses Bubblewrap and Linux namespaces, not a host Docker socket, nested Docker daemon or per-task Railway Sandbox VM. The image build recipe is packaging only. It uses a single live session per service, an unprivileged PID-1 supervisor, private bounded tmpfs workspace, sanitized environment, read-only curated image paths, inherited offline syscall filter and independent watchdog/parent-death handling. Only bounded workspace snapshots cross the process boundary; no guest content is extracted on the controller filesystem. Railway's service CPU and memory limits bound aggregate resources; per-task cgroup delegation was not available in the live probe, so do not claim per-task cgroups or VM-equivalent isolation.
