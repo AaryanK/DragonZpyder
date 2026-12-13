@@ -128,3 +128,13 @@ test("runner trace export preserves authenticated ancestry, bounds and privacy",
   try{assert.equal(disabled.health().configured,false);assert.equal(disabled.enqueue(event),false);}
   finally{disabled.close();}
 });
+
+
+test("long compute is trusted opt-in, bounded and remains offline",()=>{
+  assert.throws(()=>parseToolArguments("terminal.exec",{command:"echo ok",timeout_seconds:480}));
+  assert.throws(()=>parseToolArguments("terminal.exec",{command:"echo ok",timeout_seconds:480},120));
+  assert.equal(parseToolArguments("terminal.exec",{command:"echo ok",timeout_seconds:480},480).timeout_seconds,480);
+  assert.throws(()=>parseToolArguments("terminal.exec",{timeout_seconds:481},480));
+  assert.throws(()=>parseToolArguments("terminal.exec",{background:true},480));
+  assert.throws(()=>parseToolArguments("web.fetch",{url:"https://example.org"},480));
+});
