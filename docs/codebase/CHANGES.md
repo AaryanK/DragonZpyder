@@ -1,5 +1,12 @@
 # Codebase change records
 
+## 2026-12-13 — Persistent scientific parameters
+
+- `api/agent_platform/first_party_chat.py`: Support single-value workspace records for one-parameter scientific widgets with the existing owner and revision checks.
+- `api/tests/test_product_appearance.py`: Cover the single-parameter persistence contract alongside bounded numeric validation.
+- `web/frontend/src/workspace-state.js`: Permit model-specific receipt validation for parameter ranges without relaxing the numeric storage contract.
+- `web/frontend/src/GenerativeUI.jsx`: Reuse explicit, conversation-scoped revisioned persistence for simulation parameters and restore their shared state across refresh.
+
 ## 2026-12-13 — Markdown mathematical typesetting
 
 - `web/frontend/package.json`: Pin KaTeX for locally bundled mathematical typesetting rather than fetching executable code from a CDN.
