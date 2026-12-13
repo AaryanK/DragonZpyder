@@ -405,6 +405,8 @@ test("Library lists authenticated files with real download destinations and filt
   await expect(dialog.getByRole("link",{name:"Download report.pdf"})).toHaveAttribute("href","/dz/v2/personal/files/"+id);
   await expect(dialog.getByText("2 of 2 files")).toBeVisible();
   await expect(dialog.locator(".v4-file-card")).toHaveCount(2);
+  await expect(dialog.locator(".fe15-file-visual[data-file-kind=file]")).toHaveCount(2);
+  await expect(dialog.locator(".fe15-file-visual").first()).toContainText(/PDF document|File/);
   await dialog.getByRole("button",{name:"Spreadsheets",exact:true}).click();
   await expect(dialog.getByText("No matching files")).toBeVisible();
   await dialog.getByRole("group",{name:"File category"}).getByRole("button",{name:"Documents",exact:true}).click();
@@ -2204,6 +2206,8 @@ test("native appearance widget previews locally and saves only an explicit revis
  await expect(accent).toHaveValue("#ed7a3c");
  await accent.fill("#008000");
  await expect(widget.locator(".dz-appearance-sample")).toHaveCSS("--sample-accent","#008000");
+ await expect(widget.getByText("Workspace preview",{exact:true})).toBeVisible();
+ await expect(widget.getByText("Workspace and navigation",{exact:true})).toBeVisible();
  expect(writes).toHaveLength(0);
  await expect.poll(()=>page.locator("html").evaluate(el=>el.style.getPropertyValue("--v4-pref-accent"))).toBe("#ed7a3c");
  await widget.getByRole("button",{name:"Cancel edits"}).click();
