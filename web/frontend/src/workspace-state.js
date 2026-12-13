@@ -47,9 +47,10 @@ export function useSharedWorksheet(data,origin,path){
  const [local,setLocal]=React.useState(()=>({values:data.items.map(i=>String(i.value)),revision:null,dirty:false,status:"Local preview"}));
  const localSnapshot=()=>local;
  const state=React.useSyncExternalStore(entry?.subscribe||idle,entry?.snapshot||localSnapshot,entry?.snapshot||localSnapshot);
- async function load(force=false){
-  if(!entry||!current(origin)||entry.busy||entry.loaded&&!force)return;
-  entry.busy=true;entry.update({status:"Checking saved values…"});
+ async function load(force=false,background=false){
+  if(!entry||!current(origin)||entry.busy||entry.loaded&&!force||background&&(entry.state.dirty||Date.now()-(entry.lastRefresh||0)<10000))return;
+  entry.busy=true;entry.lastRefresh=Date.now();
+  if(!background)entry.update({status:"Checking saved values…"});
   try{
    const url=await endpoint(data,origin,path);
    if(!current(origin))return;
@@ -57,12 +58,23 @@ export function useSharedWorksheet(data,origin,path){
    if(!current(origin))return;
    if(!validReceipt(r,data.items.length,data))throw Error("Invalid workspace receipt");
    entry.loaded=true;
+   if(background&&entry.state.dirty)return;
+   if(background&&entry.state.revision!==null&&r.revision<entry.state.revision)return;
+   if(background&&r.revision===entry.state.revision&&JSON.stringify(r.values)===JSON.stringify(entry.state.revision?entry.state.values:null))return;
    if(entry.state.dirty&&!force){entry.update({revision:r.revision===0?0:null,status:r.revision===0?"Unsaved changes":"Saved values already exist; reload to review before saving your draft"});return;}
    entry.update({revision:r.revision,values:r.values||data.items.map(i=>String(i.value)),dirty:false,status:r.revision?"Saved values restored":"Not saved"});
-  }catch{if(current(origin)){entry.loaded=true;entry.update({status:"Saved values unavailable; local edits only"});}}
+  }catch{if(current(origin)&&!background){entry.loaded=true;entry.update({status:"Saved values unavailable; local edits only"});}}
   finally{entry.busy=false;entry.update({});}
  }
- React.useEffect(()=>{void load();},[entry,origin?.selectionVersion]);
+ React.useEffect(()=>{
+  void load();
+  if(!entry)return;
+  const refresh=()=>{if(document.visibilityState==="visible")void load(true,true);};
+  window.addEventListener("focus",refresh);
+  document.addEventListener("visibilitychange",refresh);
+  const timer=window.setInterval(refresh,30000);
+  return()=>{window.removeEventListener("focus",refresh);document.removeEventListener("visibilitychange",refresh);window.clearInterval(timer);};
+ },[entry,origin?.selectionVersion]);
  const setValues=next=>{
   if(!entry){if(!origin)setLocal(old=>({...old,values:typeof next==="function"?next(old.values):next}));return;}
   if(!current(origin)||entryFor(data,origin,path)!==entry||entry.busy&&entry.state.revision!==null)return;
