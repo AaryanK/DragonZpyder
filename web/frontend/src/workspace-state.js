@@ -1,6 +1,6 @@
 import React from "react";
 import {workspaceState,requestJson} from "./runtime.jsx";
-import {datasetHistoryChange,datasetHistoryMove} from "./workspace-layout.js";
+import {datasetHistoryChange,datasetHistoryMove,reconcileInitialDraftRevision} from "./workspace-layout.js";
 
 // Bounded shared working data; persistence is an explicit owner-scoped numeric
 // save. Neither a file mutation nor a model/tool dispatch.
@@ -108,7 +108,7 @@ export function useSharedWorksheet(data,origin,path,{validateValues}={}){
    if(background&&entry.state.dirty)return;
    if(background&&entry.state.revision!==null&&r.revision<entry.state.revision)return;
    if(background&&r.revision===entry.state.revision&&JSON.stringify(r.values)===JSON.stringify(entry.state.revision?entry.state.values:null))return;
-   if(entry.state.dirty&&!force){entry.update({revision:r.revision===0?0:null,status:r.revision===0?"Unsaved changes":"Saved values already exist; reload to review before saving your draft"});return;}
+   if(entry.state.dirty&&!force){const revision=reconcileInitialDraftRevision(entry.baseline,r);entry.update({revision,status:revision!==null?"Unsaved changes":"Saved values differ from your draft baseline; reload to review before saving"});return;}
    const restored=r.values||data.items.map(i=>String(i.value));
    entry.baseline=restored.slice();entry.history={past:[],future:[]};
    entry.update({revision:r.revision,values:restored,dirty:false,status:r.revision?"Saved values restored":"Not saved"});

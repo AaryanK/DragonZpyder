@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-12-13 — Correct integrated chart and shared dataset browser regressions
+
+- Integrated head `8dbe63a` passed API/general/documentation, but Web failed: selected legacy line point omitted its declared unit, and a restored object could retain a draft without an available save revision when its first read raced the edit. Fix renderer propagation of unit/xLabel and adopt the first server revision only for an exactly matching draft baseline (or genuinely empty record). Different values still block save, preserving the draft and requiring explicit review. Test matching, stale, malformed and empty baseline cases; existing browser fixtures remain intact. Exact-head verification pending.
+
 ## 2026-12-13 — Expand validated STL and accessible deterministic camera actions
 
 - `spatial-mesh.js`: Accept bounded standard ASCII STL alongside strict binary STL, including binary headers beginning with `solid`. Validate complete facets, finite coordinates, triangle count and source bounds; retain original bytes and units caveat.

@@ -353,3 +353,12 @@ export function resizeDeskPair(layout,splitter,delta){
  if(!amount)return layout;
  return {...layout,panels:layout.panels.map(p=>p.id===a.id?{...p,size:p.size+amount}:p.id===b.id?{...p,size:p.size-amount}:p)};
 }
+
+// Adopt a first read revision for an already edited draft only when no saved
+// data exists or the server values exactly equal the user's original baseline.
+// Never rebase a draft silently onto a different set of saved values.
+export function reconcileInitialDraftRevision(baseline,receipt){
+ if(!Array.isArray(baseline)||!receipt||!Number.isSafeInteger(receipt.revision)||receipt.revision<0)return null;
+ if(receipt.revision===0)return receipt.values===null?0:null;
+ return Array.isArray(receipt.values)&&receipt.values.length===baseline.length&&receipt.values.every((v,i)=>typeof v==="string"&&v===baseline[i])?receipt.revision:null;
+}

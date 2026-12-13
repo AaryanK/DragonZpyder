@@ -4,7 +4,7 @@ import {readFileSync,existsSync} from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {inspectBinarySTL,inspectASCIISTL,inspectSTL,spatialViewAction} from "../src/spatial-mesh.js";
-import {sameDeskLayout,deskSplitters,resizeDeskPair,layoutBindings,appendRecordedApplication,removeRecordedPanel,exportDeskConfiguration,importDeskConfiguration,datasetMatrix,aggregateDatasetComparison,datasetHistoryChange,datasetHistoryMove,focusDeskGrid,normalizeProposalLayout,buildDatasetArguments,deriveNumericDataset,projectRecordedDataset,validDeskLayout,deskGrid,dockDesk,editDesk,DEFAULT_DESK} from "../src/workspace-layout.js";
+import {sameDeskLayout,deskSplitters,resizeDeskPair,layoutBindings,appendRecordedApplication,removeRecordedPanel,exportDeskConfiguration,importDeskConfiguration,datasetMatrix,aggregateDatasetComparison,datasetHistoryChange,datasetHistoryMove,focusDeskGrid,normalizeProposalLayout,buildDatasetArguments,deriveNumericDataset,projectRecordedDataset,validDeskLayout,deskGrid,dockDesk,editDesk,DEFAULT_DESK,reconcileInitialDraftRevision} from "../src/workspace-layout.js";
 test("recursive layouts, tabs, docking and legacy compatibility",()=>{
  const tree={panels:DEFAULT_DESK.panels,tree:{type:"split",axis:"horizontal",children:[{type:"split",axis:"vertical",children:[{type:"panel",id:"work"},{type:"panel",id:"sources"}]},{type:"panel",id:"chat"}]}};
  assert.ok(validDeskLayout(DEFAULT_DESK));assert.ok(validDeskLayout(tree));
@@ -219,4 +219,14 @@ test("layout readback ignores property ordering; direct splitters retain bounds 
  assert.deepEqual(next.panels.map(p=>p.size),[3,1]);
  assert.deepEqual(resizeDeskPair(next,pair,-3).panels.map(p=>p.size),[1,3]);
  assert.equal(resizeDeskPair(layout,{...pair,second:"sources"},1),layout);
+});
+
+test("early draft adopts only an exactly matching server baseline revision",()=>{
+ const baseline=["12","18"];
+ assert.equal(reconcileInitialDraftRevision(baseline,{revision:0,values:null}),0);
+ assert.equal(reconcileInitialDraftRevision(baseline,{revision:4,values:["12","18"]}),4);
+ assert.equal(reconcileInitialDraftRevision(baseline,{revision:4,values:["13","18"]}),null);
+ assert.equal(reconcileInitialDraftRevision(baseline,{revision:4,values:["12"]}),null);
+ assert.equal(reconcileInitialDraftRevision(baseline,{revision:-1,values:baseline}),null);
+ assert.deepEqual(baseline,["12","18"]);
 });
