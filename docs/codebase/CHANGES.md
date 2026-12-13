@@ -1,5 +1,12 @@
 # Codebase change records
 
+## 2026-12-13 — Composable scientific Web presentation
+
+- `api/agent_platform/surfaces/web.py`: Describe focused native scientific scenes, mathematical expression plots, animation controls and shared reactive values; route explicit diagram requests away from ASCII and unnecessary computer allocation.
+- `web/frontend/src/GenerativeUI.jsx`: Validate and render bounded expression trees, SVG drawing primitives, function plots, MathML values and local shared controls; account for scientific panels in the existing rendering budget.
+- `api/agent_platform/runtime.py`: Preserve independently useful scientific widgets during failed-operation reconciliation, with frontend validation and no external actions.
+- `api/tests/test_native_harness_extensions.py`: Verify focused scientific catalog guidance and independent scientific widget recovery.
+
 ## 2026-12-13 — Google Workspace stateless routing repair
 
 - `api/agent_platform/mcp_host.py`: Use stateless transport for pinned Google endpoints and send Mcp-Method and applicable Mcp-Name routing headers; safely classify known HTTP 400 JSON-RPC failures; preserve signed grants, schema checks and explicit provider approval.
