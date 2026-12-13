@@ -200,3 +200,5 @@ The Web schema guide is maintained in `api/agent_platform/surfaces/web.py`, regi
 
 ### Frontend production-readiness increment
 Submitted user text uses the existing neutral outer bubble; the inner content has no accent-derived fill or border. Recorded tool events now map to semantic activity labels and icons, aggregate routine calls across intervening operations, show at most six summary rows, preserve failure/authorization counts and provide full operations and technical diagnostics. Only actual recorded events are used. Artifact cards remain bound to published response evidence. Browser regressions cover accent isolation and long recorded execution. Live source-result cards, Android parity and authenticated acceptance remain separate gates.
+
+Provider presentation uses `UiIcon.jsx`'s local mark and display-name helper in both app discovery and the quick-add picker. Unrecognized providers retain generic marks; authorization and discovery remain backend-owned. Compact menu descriptions are ellipsized, not allowed to overlap. Mocked and live verification pending.
