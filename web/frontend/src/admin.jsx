@@ -346,6 +346,7 @@ const evidenceUuid=value=>typeof value==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-
 const ADMIN_GROUPS=[
  ["Start here",[
  ["overview","Home","Find what you need and check connected data sources."],
+ ["assistant","Ask the admin assistant","Ask DragonZpyder to investigate real administrative records for you."],
  ["evidence/recent","Find a request","Browse recent requests and inspect their execution."],
  ["evidence/incidents","What went wrong?","Find failed, incomplete or potentially stalled work."],
  ["evidence/live","Live activity","See recent recorded requests, models and workflows."],
@@ -399,7 +400,7 @@ function AdminNavigation({route,choose}){
  <a className="admin-lab-link" href="/tests">Run AI capability tests ↗</a></nav>;
 }
 function AdminHome({choose}){
- const tasks=[["evidence/recent","Find a conversation request"],["evidence/incidents","Investigate a failure"],["evidence/live","See what is happening now"],["usage","Check how much the AI costs"],["evidence/workflows","Check scheduled work"],["configuration","Manage connected apps"],["activity","See who uses the product"],["railway","Check servers and deployments"]];
+ const tasks=[["assistant","Ask the AI to investigate"],["evidence/recent","Find a conversation request"],["evidence/incidents","Investigate a failure"],["evidence/live","See what is happening now"],["usage","Check how much the AI costs"],["evidence/workflows","Check scheduled work"],["configuration","Manage connected apps"],["activity","See who uses the product"],["railway","Check servers and deployments"]];
  return <section className="admin-home"><h3>What do you want to do?</h3><div className="admin-task-grid">{tasks.map(([id,label])=><button key={id} className="admin-task" onClick={()=>choose(id)}><strong>{label}<span aria-hidden="true"> →</span></strong><span>{adminPage(id)[2]}</span></button>)}</div>
  <p className="data-note">The checks below show whether connected data sources respond. Availability alone does not prove product health.</p><Operations source="overview"/></section>;
 }
@@ -413,6 +414,56 @@ function RequestSummary({data,requestId}){
  const metrics=[["Request record",r.status||"Unknown"],["Reported task outcome",r.execution_status||"Unknown"],["Recorded tool events",tools?.state==="available"?String(tools.rows?.length??0)+(tools.truncated?" (partial)":""):"Unknown"],["Recorded model calls",calls?.recorded_calls==null?"Unknown":String(calls.recorded_calls)+(calls.truncated?" (partial)":"")],["Response acknowledgment",ack?"Received by client":"Not confirmed"]];
  return <div className="admin-request-summary"><div className="admin-request-heading"><div><h3>Request at a glance</h3><p className="data-note">Created: {r.created_at||"Unknown"} · Last update: {r.updated_at||"Unknown"}</p></div><button onClick={async()=>{try{await navigator.clipboard.writeText(requestId);setCopy("Copied");}catch{setCopy("Copy unavailable");}}}>{copy||"Copy request ID"}</button></div>
  <div className="stats">{metrics.map(([label,value])=><article className="stat" key={label}><span>{label}</span><strong>{value}</strong></article>)}</div><p className="data-note">A stored response or returned tool is not proof that the task succeeded. A client acknowledgment does not prove that a file or external action was delivered. Tool events may include multiple events per call.</p></div>;
+}
+
+
+const ADMIN_EXAMPLES=["What went wrong in recent requests?","How much have model calls cost in the last 7 days?","Are any scheduled tasks stuck or failing?","What changed in the latest deployments?","Which tools have been failing most often?"];
+function AdminAssistant({choose}){
+ const [messages,setMessages]=useState([]),[question,setQuestion]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState("");
+ const lock=React.useRef(false);
+ async function ask(text){
+   const q=text.trim();if(!q||lock.current)return;
+   lock.current=true;setBusy(true);setError("");setQuestion("");
+   const history=messages.slice(-6).map(m=>({role:m.role,text:m.text.slice(0,2500)}));
+   setMessages(old=>[...old,{role:"user",text:q}]);
+   try{
+     const csrf=document.cookie.split("; ").find(x=>x.startsWith("__Host-dz_csrf="))?.split("=").slice(1).join("=")||"";
+     const response=await fetch("/admin/api/assistant",{method:"POST",credentials:"same-origin",cache:"no-store",redirect:"error",headers:{"content-type":"application/json","x-dz-csrf":csrf},body:JSON.stringify({question:q,history})});
+     if(!response.ok)throw Error("The investigation could not be completed (HTTP "+response.status+"). Check admin access or the agent service. No automatic retry.");
+     const result=await response.json();
+     if(typeof result.answer!=="string"||!Array.isArray(result.sources))throw Error("The assistant returned an invalid result.");
+     setMessages(old=>[...old,{role:"assistant",text:result.answer,sources:result.sources,status:result.status,reads:result.admin_reads}]);
+   }catch(e){setError(e.message||"Investigation unavailable.");setQuestion(q);}
+   finally{lock.current=false;setBusy(false)}
+ }
+ function openSource(route){
+   if(typeof route!=="string"||!route.startsWith("#"))return;
+   const id=route.slice(1),parts=id.split("/");
+   if(ADMIN_PAGES.some(([key])=>key===id)||(parts.length===3&&parts[0]==="evidence"&&parts[1]==="request"&&evidenceUuid(parts[2])))choose(id);
+ }
+ return <section className="admin-assistant">
+   <div className="admin-assistant-intro"><h3>Ask in your own words</h3><p>DragonZpyder can look up the same recorded data you see in the control center and explain it. It can investigate and compare records, but cannot change production settings from this chat.</p>
+   <p className="data-note">Uses paid model calls through the existing gateway. This conversation stays in this open page, separate from personal chats. Findings depend on available records.</p></div>
+   {!messages.length&&<div className="admin-examples">{ADMIN_EXAMPLES.map(q=><button key={q} disabled={busy} onClick={()=>ask(q)}>{q} →</button>)}</div>}
+   <div className="admin-chat-log" aria-live="polite">{messages.map((m,i)=><article key={i} className={"admin-chat-message "+m.role}><h3>{m.role==="user"?"You":"DragonZpyder"}</h3><div className="admin-chat-text">{m.text}</div>{m.role==="assistant"&&<><p className="data-note">{m.status==="completed"?"Answer returned":"Investigation incomplete"} · {m.reads??"Unknown"} admin read attempts</p>{m.sources?.length>0?<div className="admin-source-links"><strong>Open supporting records</strong>{m.sources.map((s,j)=><button key={j} onClick={()=>openSource(s.route)}>{s.label} ↗</button>)}</div>:<p className="data-note">No supporting admin reads were returned for this answer.</p>}</>}</article>)}</div>
+   {busy&&<p role="status">Investigating recorded admin data…</p>}{error&&<p className="error" role="alert">{error}</p>}
+   <form className="admin-question" onSubmit={e=>{e.preventDefault();ask(question)}}><label htmlFor="admin-question">Your question</label><textarea id="admin-question" rows={3} maxLength={4000} value={question} onChange={e=>setQuestion(e.target.value)} placeholder="For example: why did the last video request fail?" disabled={busy}/><div className="admin-inline-actions"><button type="submit" disabled={busy||!question.trim()}>{busy?"Investigating…":"Ask DragonZpyder"}</button><button type="button" disabled={busy||!messages.length} onClick={()=>{setMessages([]);setError("");setQuestion("")}}>New investigation</button></div></form>
+ </section>;
+}
+const FAILURE_HELP={cancelled:"The execution was cancelled. This does not establish whether any external action already occurred.",timeout:"An execution deadline was reached. Check the last recorded tool and whether its effect was confirmed.",http_client_error:"An upstream request was rejected. Inspect available provider and tool receipts before retrying.",http_server_error:"A server-side request failed. Inspect correlated model and subsystem records.",http_other:"An HTTP operation did not complete normally. Review available receipts.",database_error:"A database operation failed; the execution or saved result may be incomplete.",permission_error:"An operation was not authorized. Inspect the selected tool and account permissions.",unclassified:"The recorded failure category does not identify a root cause."};
+function RequestInvestigation({data,requestId,choose}){
+ const reports=data.sources||{},events=reports.tool_events?.rows||[],diagnostics=reports.failure_diagnostic?.rows||[];
+ const inferred=data.inference?.observations||[];
+ const known=inferred.filter(x=>x.provider_cost_usd!=null&&Number.isFinite(Number(x.provider_cost_usd)));
+ const cost=known.length?known.reduce((s,x)=>s+Number(x.provider_cost_usd),0):null;
+ return <>
+ <section className="admin-investigation"><h3>What happened?</h3>
+ {diagnostics.length?diagnostics.map((d,i)=><p key={i}>{FAILURE_HELP[d.failure_category]||"A diagnostic record exists; the exact cause is not confirmed."}{d.failure_stage?" Stage: "+d.failure_stage+".":""}</p>):<p>No matching failure diagnostic was returned. This does not establish that the request succeeded.</p>}
+ <div className="admin-inline-actions"><button onClick={()=>choose("assistant")}>Ask the admin assistant →</button><button onClick={()=>choose("observations")}>Browse model calls →</button></div></section>
+ <section className="admin-investigation"><h3>Recorded tool timeline</h3><p className="data-note">Sequence of retained root tool events, not a complete distributed trace. Multiple events may describe one call.</p>
+ {reports.tool_events?.state!=="available"?<p>Tool history unavailable.</p>:events.length?<><ol className="admin-timeline">{events.slice(0,40).map((e,i)=><li key={i}><span className="admin-timeline-dot" aria-hidden="true"/><div><strong>{String(e.tool||"Unknown tool").replaceAll("_"," ")}</strong><span>{String(e.status||"Unknown").replaceAll("_"," ")}</span><small>{e.sequence!=null?"Sequence "+e.sequence:""}{e.elapsed_ms!=null?" · "+formatInteger(e.elapsed_ms)+" ms":""}{e.observed_at?" · "+e.observed_at:""}</small></div></li>)}</ol>{(events.length>40||reports.tool_events.truncated)&&<p className="data-note">Timeline is partial. Open recorded tool activity below for all returned records.</p>}</>:<p>No matching tool events were returned.</p>}</section>
+ <section className="admin-investigation"><h3>Recorded model cost</h3><p><strong>{formatUsd(cost)}</strong> · {known.length} of {inferred.length} returned calls have known costs.</p><p className="data-note">Not the full request cost when model receipts are missing or truncated. Does not include infrastructure or external service charges.</p></section>
+ </>;
 }
 
 function EvidencePanel({route,choose}){
@@ -446,7 +497,7 @@ function EvidencePanel({route,choose}){
     {view==="request"&&<form className="toolbar" onSubmit={e=>{e.preventDefault();const id=input.trim();if(!evidenceUuid(id)){setError("Enter a valid request UUID.");return;}inspectRequest(id)}}><label>Request ID (UUID) <input required value={input} onChange={e=>setInput(e.target.value)} maxLength={36}/></label><button disabled={busy}>Inspect</button></form>}
     {view==="recent"&&<form className="toolbar" onSubmit={e=>{e.preventDefault();if(recentDraft.conversation_id.trim()&&!evidenceUuid(recentDraft.conversation_id.trim())){setError("Enter a valid conversation UUID or leave it blank.");return;}if(recentDraft.start&&recentDraft.end&&recentDraft.start>recentDraft.end){setError("The start date must not follow the end date.");return;}setOffset(0);setRecentFilter(Object.fromEntries(Object.entries(recentDraft).filter(([,v])=>v.trim()).map(([k,v])=>[k,v.trim()])))}}><label>From (UTC)<input type="date" value={recentDraft.start} onChange={e=>setRecentDraft(d=>({...d,start:e.target.value}))}/></label><label>Through (UTC)<input type="date" value={recentDraft.end} onChange={e=>setRecentDraft(d=>({...d,end:e.target.value}))}/></label><label>Conversation ID (optional)<input maxLength={36} value={recentDraft.conversation_id} onChange={e=>setRecentDraft(d=>({...d,conversation_id:e.target.value}))}/></label><button disabled={busy}>Apply filters</button><button type="button" disabled={busy} onClick={()=>{setRecentDraft({start:"",end:"",conversation_id:""});setRecentFilter({});setOffset(0)}}>Clear</button></form>}
     {busy&&<p role="status">Loading recorded activity…</p>}{error&&<p role="alert">{error}</p>}
-    {currentData&&<><p className="data-note">Observed at {data.observed_at}</p>{view==="request"&&<RequestSummary key={requestId} data={data} requestId={requestId}/>}
+    {currentData&&<><p className="data-note">Observed at {data.observed_at}</p>{view==="request"&&<><RequestSummary key={requestId} data={data} requestId={requestId}/><RequestInvestigation data={data} requestId={requestId} choose={choose}/></>}
       <div className="toolbar"><button onClick={()=>downloadEvidence(data)}>Download diagnostic data (JSONL)</button>{data.pagination&&<><button disabled={busy||offset===0} onClick={()=>setOffset(o=>Math.max(0,o-100))}>Previous page</button><span>Page {Math.floor(offset/100)+1}</span><button disabled={busy||data.pagination.next_offset==null} onClick={()=>setOffset(data.pagination.next_offset)}>Next page</button></>}</div>
       {view==="request"?<>
         {["failure_diagnostic","tool_events","browser_delivery","workflows"].map(name=><EvidenceTable key={name} title={friendlyEvidenceName(name)} report={data.sources?.[name]} onRequestInspect={inspectRequest}/>)}
@@ -502,7 +553,8 @@ function AdminPage() {
         <a href="/account" className="account-link">Account ↗</a>
       </header>
       <div className="ops-shell"><AdminNavigation route={route} choose={choose}/><div className="ops-content"><div className="admin-page-heading"><h2 className="ops-page-title">{page[1]}</h2><p>{page[2]}</p></div>
-      {tab==="overview" ? <AdminHome choose={choose}/> : tab==="evidence" ? <EvidencePanel route={route} choose={choose}/> : tab==="observations" ? <ObservationPanel/> : tab!=="usage" ? <Operations key={tab} source={tab}/> : <>
+      <div hidden={tab!=="assistant"}><AdminAssistant choose={choose}/></div>
+      {tab==="assistant" ? null : tab==="overview" ? <AdminHome choose={choose}/> : tab==="evidence" ? <EvidencePanel route={route} choose={choose}/> : tab==="observations" ? <ObservationPanel/> : tab!=="usage" ? <Operations key={tab} source={tab}/> : <>
       <form className="toolbar" onSubmit={e => {
         e.preventDefault();
         if (!filter || /^[a-z0-9_-]{2,60}$/.test(filter)) setApplied(filter);
@@ -534,7 +586,7 @@ function AdminPage() {
           Missing token reports: {formatInteger(totals?.missing_token_usage)} · Missing cost reports: {formatInteger(totals?.missing_cost)}.
           These are not assumed to be zero. Costs shown are provider-reported, not customer billing amounts.
         </p>
-        {data.daily && <><Distribution title="Model calls by UTC day" values={Object.fromEntries(data.daily.map(r=>[r.day,r.calls]))}/><OpsTable title="Daily usage" rows={data.daily} columns={[["day","Day"],["calls","Calls"],["failures","Failures"],["total_tokens","Tokens"],["provider_cost_usd","Provider cost (USD)"],["missing_cost","Missing cost"],["p95_duration_ms","P95 (ms)"]]}/></>}
+        {data.daily && <><div className="ops-distributions"><SeriesChart title="Model calls over time" rows={data.daily} field="calls"/><SeriesChart title="Recorded provider cost over time" rows={data.daily} field="provider_cost_usd" unit="USD"/></div><Distribution title="Model calls by UTC day" values={Object.fromEntries(data.daily.map(r=>[r.day,r.calls]))}/><OpsTable title="Daily usage" rows={data.daily} columns={[["day","Day"],["calls","Calls"],["failures","Failures"],["total_tokens","Tokens"],["provider_cost_usd","Provider cost (USD)"],["missing_cost","Missing cost"],["p95_duration_ms","P95 (ms)"]]}/></>}
         <section className="table-box"><h2>Usage by application and model</h2>
           <div className="table-scroll"><table><thead><tr>
             <th>Application</th><th>Requested model</th><th>Calls</th><th>Input</th>
