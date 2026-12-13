@@ -142,7 +142,7 @@ def approval_view(manager,owner,row):
             "question":payload["continuation"]["question"] if state=="pending" and payload.get("continuation") else None}
 
 
-async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=None,automatic_chat=False,routine_request=None,dynamic=False,app_view=None,provider_read=False,origin_request_id=None):
+async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=None,automatic_chat=False,routine_request=None,dynamic=False,app_view=None,provider_read=False,origin_request_id=None,operation_key=None):
     require_action_gate()
     if type(arguments) is not dict or len(canonical(arguments))>16000:
         raise ConnectionDenied("Action arguments exceed bound")
@@ -184,7 +184,15 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
         payload["routine_request_id"]=str(UUID(str(routine_request[0])))
         payload["routine_automatic_chat"]=bool(automatic_chat)
         stable={**payload,"origin_request_id":payload["routine_request_id"]}
-        aid=uuid5(NAMESPACE_URL,digest({"owner":owner,"payload":stable}))
+        if operation_key is not None:
+            if operation_key not in ("workspace-create","workspace-populate"):
+                raise ConnectionDenied("Invalid internal operation key")
+            payload["operation_key"]=operation_key
+            # One deterministic stage per original request; changed parameters
+            # may not produce a new mutation on a continuation.
+            aid=uuid5(NAMESPACE_URL,digest({"owner":owner,"request":payload["routine_request_id"],"stage":operation_key}))
+        else:
+            aid=uuid5(NAMESPACE_URL,digest({"owner":owner,"payload":stable}))
     fingerprint=digest(payload)
     sealed=manager.cipher.seal(owner,"action:"+str(aid),payload)
     async with manager.pool.acquire() as db:
@@ -193,6 +201,10 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
             if "routine_request_id" in payload:
                 existing=await db.fetchrow("SELECT * FROM dz_mcp_action_approvals WHERE owner_id=$1 AND id=$2",owner,aid)
                 if existing is not None:
+                    if operation_key is not None:
+                        prior=manager.cipher.open(owner,"action:"+str(aid),existing["encrypted_payload"])
+                        if any(prior.get(k)!=payload.get(k) for k in ("connection_id","policy","arguments","schema_sha256","description_sha256","conversation_id","operation_key")):
+                            raise ConnectionDenied("Workspace continuation arguments changed; inspect original action")
                     return approval_view(manager,owner,existing)
             count=await db.fetchval("""SELECT count(*) FROM dz_mcp_action_approvals WHERE owner_id=$1
                 AND (created_at>now()-interval '1 day')""",owner)
