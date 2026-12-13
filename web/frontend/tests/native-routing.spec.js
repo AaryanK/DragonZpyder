@@ -2492,9 +2492,10 @@ test("recorded MCP app result adapts once, loads actual SDK data, stages context
  const app=new App({name:"Recorded result fixture",version:"1.0.0"});
  app.ontoolinput=params=>{document.getElementById("args").textContent=params.arguments.query;};
  app.ontoolresult=result=>{document.getElementById("result").textContent=result.content[0].text+" "+result.structuredContent.value;};
+ document.getElementById("select").onclick=async()=>{await app.updateModelContext({content:[{type:"text",text:"Selected row"}],structuredContent:{value:42}});};
  app.connect(new PostMessageTransport(window.parent,window.parent));
  `,resolveDir:process.cwd(),loader:"js"},bundle:true,write:false,format:"iife",platform:"browser",minify:true});
- const html='<html><body><div id="args"></div><div id="result"></div><script>'+script.outputFiles[0].text.replace(/<\/script/gi,"<\\/script")+'</'+'script></body></html>';
+ const html='<html><body><div id="args"></div><div id="result"></div><button id="select">Select row</button><script>'+script.outputFiles[0].text.replace(/<\/script/gi,"<\\/script")+'</'+'script></body></html>';
  const sha256=createHash("sha256").update(html).digest("hex"),base="**/dz/internal/mcp/connections/"+alias+"/app-views";
  let requestId=null,opens=0,reads=0,dispatches=0,mismatch=false;
  await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
@@ -2534,6 +2535,12 @@ test("recorded MCP app result adapts once, loads actual SDK data, stages context
  const inner=page.frameLocator('iframe[title="MCP App sandbox: dashboard"]').frameLocator('iframe[title="Provider app view"]');
  await expect(inner.locator("#args")).toHaveText("fixture");
  await expect(inner.locator("#result")).toHaveText("Recorded initial result 42");
+ await inner.getByRole("button",{name:"Select row"}).click();
+ const selection=page.getByRole("region",{name:"App selection for chat"});
+ await expect(selection).toBeVisible();await expect(input).toHaveValue("");
+ await selection.getByRole("button",{name:"Use app selection in chat"}).click();
+ await expect(input).toHaveValue(/Workspace selection for my next request[\s\S]*Selected row/);
+ await input.fill("");
  expect(reads).toBe(0);expect(opens).toBe(1);expect(dispatches).toBe(1);
  await page.reload();
  await expect(page.getByText("Completed app read",{exact:true})).toBeVisible();

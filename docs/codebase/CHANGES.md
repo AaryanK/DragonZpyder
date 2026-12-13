@@ -3415,3 +3415,8 @@ Source-grounded discovery only, not native interactive GenUI or signed APK accep
 
 - `web/frontend/src/McpAppHost.jsx`: freeze the exact selected presentation record for the opened view, preventing unrelated React rerenders from restarting the SDK session.
 - `web/frontend/tests/native-routing.spec.js`: official SDK result-input and result-output lifecycle fixture, automatic layout, preserved draft, explicit context staging, no root read replay, history reload, changed resource denial and conversation isolation.
+
+## 2026-12-13 — MCP Apps context interoperability
+- `web/frontend/src/McpAppHost.jsx`: advertise supported text/structured context updates only in a scoped chat, receive official SDK update-model-context requests as bounded untrusted local previews, expose explicit use/discard controls and reuse the guarded composer; do not support automatic ui/message dispatch, sampling or arbitrary resources.
+- `web/frontend/tests/native-routing.spec.js`: official SDK context update fixture verifies no automatic composer mutation or dispatch before the user stages the selection.
+- Reference: https://apps.extensions.modelcontextprotocol.io/api/classes/app-bridge.AppBridge.html (AppBridge onupdatemodelcontext and sendToolInput lifecycle).

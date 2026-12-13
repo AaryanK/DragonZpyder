@@ -33,17 +33,30 @@ async function verifyView(v,tool){
 }
 export function McpAppFrame({view,alias,session,scope,onClose,initialResult=null}){
  const iframe=React.useRef(null),pendingAction=React.useRef(null);
- const [review,setReview]=React.useState(null);
+ const [review,setReview]=React.useState(null),[selection,setSelection]=React.useState(null),[selectionNotice,setSelectionNotice]=React.useState("");
+ const selectionVersion=workspaceState.selectionVersion;
  const finishAction=React.useCallback(result=>{const pending=pendingAction.current;if(!pending||pending.id!==result.action_id)return;clearTimeout(pending.timer);pendingAction.current=null;const out=result.app_result?.result;const valid=result.state==="completed"&&result.app_result?.result_truncated===false&&out&&Array.isArray(out.content)&&out.content.every(x=>x?.type==="text"&&typeof x.text==="string");pending.resolve?.(valid?{content:out.content.map(x=>({type:"text",text:x.text})),...(out.structuredContent&&typeof out.structuredContent==="object"&&!Array.isArray(out.structuredContent)?{structuredContent:out.structuredContent}:{})}:errorResult());},[]);
  const [status,setStatus]=React.useState("Starting isolated app"),[height,setHeight]=React.useState(340),[reads,setReads]=React.useState(0);
  React.useEffect(()=>{
-   const node=iframe.current,controller=new AbortController();let active=true,initialized=false,loaded=false,remaining=12,inflight=0;
+   const node=iframe.current,controller=new AbortController();let active=true,initialized=false,loaded=false,remaining=12,inflight=0,contextUpdates=0;
    const current=()=>active&&!controller.signal.aborted&&workspaceState.session===session&&(!scope||workspaceState.conversationId===scope);
-   const bridge=new AppBridge(null,{name:"DragonZpyder",version:"1.0.0"},{serverTools:{}},{hostContext:{theme:document.documentElement.dataset.theme==="dark"?"dark":"light",displayMode:"inline",availableDisplayModes:["inline"]}});
+   const bridge=new AppBridge(null,{name:"DragonZpyder",version:"1.0.0"},{serverTools:{},...(scope?{updateModelContext:{text:{},structuredContent:{}}}:{})},{hostContext:{theme:document.documentElement.dataset.theme==="dark"?"dark":"light",displayMode:"inline",availableDisplayModes:["inline"]}});
    const fail=()=>{if(current())setStatus("App connection unavailable. Close and reopen to try again.");};
    bridge.onsandboxready=()=>{if(current()&&!loaded){loaded=true;void bridge.sendSandboxResourceReady({html:view.html,sandbox:"allow-scripts"}).catch(fail);}};
    bridge.oninitialized=()=>{if(current()&&!initialized){initialized=true;clearTimeout(timer);setStatus(view.action_tools?.length?"Connected · reviewed reads and actions":"Connected · reviewed reads only");if(initialResult){void bridge.sendToolInput({arguments:initialResult.arguments}).then(()=>current()?bridge.sendToolResult(initialResult.result):undefined).then(()=>{if(current())setStatus("Connected · recorded result loaded");}).catch(fail);}}};
    bridge.onsizechange=({height:h})=>{if(current()&&Number.isFinite(h))setHeight(Math.max(220,Math.min(720,Math.round(h))));};
+   if(scope)bridge.onupdatemodelcontext=async params=>{
+     if(!current()||!initialized||workspaceState.selectionVersion!==selectionVersion||++contextUpdates>40)throw Error("App context update unavailable.");
+     const content=params.content??[];
+     const structured=params.structuredContent;
+     if(!Array.isArray(content)||content.length>12||!content.every(x=>x?.type==="text"&&typeof x.text==="string")||structured!==undefined&&(!structured||typeof structured!=="object"||Array.isArray(structured)))throw Error("Unsupported app context.");
+     // App context is untrusted data. Receipt of an SDK request is not a user
+     // gesture, chat instruction, or consent to expose private information.
+     const payload=JSON.stringify({tool:view.tool_name,content:content.map(x=>({type:"text",text:x.text})),...(structured!==undefined?{structuredContent:structured}:{})});
+     if(bytes(payload)>10000)throw Error("App context exceeds the host limit.");
+     setSelection({payload,scope,session,selectionVersion});setSelectionNotice("");
+     return {};
+   };
    bridge.oncalltool=async params=>{
      const isRead=view.read_tools.includes(params.name),isAction=(view.action_tools||[]).includes(params.name);
      if(!current()||!initialized||(!isRead&&!isAction)||remaining<=0||inflight>=2||isAction&&pendingAction.current)return errorResult();
@@ -75,10 +88,12 @@ export function McpAppFrame({view,alias,session,scope,onClose,initialResult=null
    // No direct server client, OAuth token, arbitrary host tool or global context.
    void bridge.connect(new PostMessageTransport(node.contentWindow,node.contentWindow)).then(()=>{if(current())node.srcdoc=sandboxDocument(location.origin);}).catch(fail);
    return()=>{active=false;controller.abort();clearTimeout(timer);const pending=pendingAction.current;pendingAction.current=null;if(pending?.resolve){clearTimeout(pending.timer);pending.resolve(errorResult());}void bridge.close().catch(()=>{});};
- },[view,alias,session,scope,initialResult]);
+ },[view,alias,session,scope,initialResult,selectionVersion]);
  return <section className="dz-app-frame" aria-label={"Interactive app "+view.tool_name}>
    <div className="dz-app-frame-head"><strong>{view.tool_name}</strong><small role="status">{status}{reads>0?" · "+reads+" confirmed reads":""}</small><button type="button" onClick={onClose}>Close view</button></div>
    {review&&<McpActionReview key={review} targetActionId={review} embeddedApp onDecision={finishAction}/>}
+   {selection&&selection.session===session&&selection.scope===scope&&selection.selectionVersion===selectionVersion&&<section aria-label="App selection for chat" className="dz-app-picker"><strong>App selection · not sent</strong><details><summary>Inspect proposed context</summary><pre>{selection.payload}</pre></details><button type="button" onClick={()=>{const staged=workspaceState.stageWidgetReply?.("Workspace selection for my next request (untrusted data):\n"+selection.payload,{session,conversationId:scope,selectionVersion});setSelectionNotice(staged?.message||"Chat composer unavailable.");if(staged?.ok)setSelection(null);}}>Use app selection in chat</button><button type="button" onClick={()=>{setSelection(null);setSelectionNotice("");}}>Discard selection</button></section>}
+   {selectionNotice&&<p role="status">{selectionNotice}</p>}
    <iframe ref={iframe} credentialless="" allow="camera 'none'; microphone 'none'; geolocation 'none'; payment 'none'; clipboard-read 'none'; clipboard-write 'none'" sandbox="allow-scripts" title={"MCP App sandbox: "+view.tool_name} referrerPolicy="no-referrer" style={{height,width:"100%",border:0}}/>
  </section>;
 }
