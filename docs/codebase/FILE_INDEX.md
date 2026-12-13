@@ -1006,3 +1006,5 @@ Existing paths: `web/main.py`, `web/frontend/src/runtime.jsx`, `web/frontend/src
 - [`api/tests/test_surface_registry.py`](../../api/tests/test_surface_registry.py) — Surface binding and lazy dependency regression tests.
 - [`api/agent_platform/surfaces/__init__.py`](../../api/agent_platform/surfaces/__init__.py) — Server-owned Surface declarations and scoped discovery.
 - [`api/agent_platform/surfaces/README.md`](../../api/agent_platform/surfaces/README.md) — Surface directory guide and dependency boundary.
+
+- [`web/frontend/src/draft-storage.js`](../../web/frontend/src/draft-storage.js) — Tab-local account-scoped unsent text recovery; no attachment or permission persistence.
