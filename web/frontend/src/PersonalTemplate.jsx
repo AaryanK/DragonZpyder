@@ -1,7 +1,7 @@
 import React from "react";
 import { createPortal } from "react-dom";
 import { renderMarkdown } from "./markdown.js";
-import { useWorkspaceState, patchWorkspace, setWorkspaceDraft, setWorkspaceConsent } from "./runtime.jsx";
+import { useWorkspaceState, workspaceState, patchWorkspace, setWorkspaceDraft, setWorkspaceConsent } from "./runtime.jsx";
 import {readUiPreferences,saveUiPreferences} from "./ui-preferences.js";
 import { CommandPalette, QuickAddMenu, WorkspaceHub, SidebarToggle, ModeSwitchConfirm, useModalFocus } from "./WorkspaceControls.jsx";
 import { WorkspaceCenter } from "./WorkspaceCenter.jsx";
@@ -517,6 +517,7 @@ function TranscriptRow({row,files,inlineFiles=[],v4=false,onStage,origin,onNavig
     {row.approval&&<div className="approval-inline"><b>Approval required</b><p>Review the exact action before allowing execution.</p><button type="button" className="approve-btn" onClick={row.approval}>Review approval</button></div>}
     {v4&&origin&&row.mcpActionState==="pending"&&row.mcpActionId&&<McpActionReview key={row.mcpActionId} inline origin={origin} targetActionId={row.mcpActionId} continueTask={continueApproval} resumeParent={row.mcpRequestId} resumeId={row.mcpResumeId}/>}
     {v4&&origin&&latestTask&&!pending&&row.mcpConnectionRequest&&<McpConnectionInline request={row.mcpConnectionRequest} origin={origin} parentRequestId={row.widgetRequestId}/>}
+    {v4&&origin&&continueApproval&&row.mcpActionState==="completed"&&row.mcpRequestId&&row.mcpResumeId&&<button type="button" disabled={pending} onClick={()=>workspaceState.resumeConnection?.(row.mcpRequestId,row.mcpResumeId,origin)}>Continue original task</button>}
     {row.recovery&&<RecoveryActions check={row.recovery}/>}
   </div></article>;
 }
@@ -540,7 +541,8 @@ function NativeTranscript({v4=false,active=true,onNavigate,appearance,onLayoutPr
   const remaining=data.files.filter(f=>!seen.has(f.id));
   const latestTaskRow=data.rows.filter(x=>!x.workflowResultId&&!x.mcpActionId&&!x.recoveredResponse).at(-1);
   const taskActions=data.rows.filter(x=>x.mcpActionId&&x.mcpRequestId&&x.mcpRequestId===latestTaskRow?.widgetRequestId);
-  const continuationAction=taskActions.filter(x=>x.mcpActionState==="pending").length===1&&!taskActions.some(x=>["uncertain","executing"].includes(x.mcpActionState))?taskActions.find(x=>x.mcpActionState==="pending")?.id:null;
+  const pendingActions=taskActions.filter(x=>x.mcpActionState==="pending"),completedActions=taskActions.filter(x=>x.mcpActionState==="completed");
+  const continuationAction=!taskActions.some(x=>["uncertain","executing"].includes(x.mcpActionState))?(pendingActions.length===1?pendingActions[0].id:pendingActions.length===0&&completedActions.length===1?completedActions[0].id:null):null;
   return <section className={"messages"+(data.visible&&!data.mesh?" active":"")} id="messages" aria-live="polite" hidden={data.mesh}>
     {data.archived&&<p className="message-meta">Read-only Operly archive. Start a new chat to use DragonZpyder.</p>}
     {data.rows.map(row=><TranscriptRow key={row.id} row={row} latestTask={row.id===latestTaskRow?.id} continueApproval={row.id===continuationAction} files={data.files} inlineFiles={inlineByRow.get(row.id)} v4={v4} onStage={onStage} origin={origin} onNavigate={origin?onNavigate:undefined} appearance={appearance} onLayoutPreview={onLayoutPreview}/>)}
