@@ -238,3 +238,28 @@ def test_failed_external_action_cannot_be_completed_by_successful_discovery():
     assert report["status"]=="incomplete"
     assert report["termination_reason"]=="external_action_failed"
     assert "Successfully completed!" not in report["answer"]
+
+
+def test_video_objective_is_not_satisfied_by_html_or_audio():
+    from agent_platform.execution_contract import explicit_artifact_requirements,artifact_delivery_evidence
+    req=explicit_artifact_requirements("Make a interactive animative video explaining math.")
+    assert req==[{"format":"video"}]
+    files=[{"filename":"lesson.html","content_type":"text/html"},
+           {"filename":"speech.mp3","content_type":"audio/mpeg"},
+           {"filename":"fake.mp4","content_type":"text/html"}]
+    assert artifact_delivery_evidence(req,files)["missing"]==req
+    files.append({"filename":"lesson.mp4","content_type":"video/mp4"})
+    assert artifact_delivery_evidence(req,files)["missing"]==[]
+
+
+def test_local_action_denial_diagnostics_are_bounded():
+    from agent_platform.workspace_results import failure
+    from agent_platform.mcp_connections import ConnectionDenied
+    from agent_platform.run_telemetry import safe_tool_error_code
+    from langchain_core.messages import ToolMessage
+    info=failure(ConnectionDenied("private exception data"),read=True)
+    assert info["error_code"]=="action_policy_denied"
+    assert "private exception data" not in json.dumps(info)
+    assert safe_tool_error_code(ToolMessage(content=json.dumps(info),tool_call_id="a",name="prepare_mcp_action"))=="action_policy_denied"
+    assert safe_tool_error_code(ToolMessage(content='{"error_code":"private-value"}',tool_call_id="b",name="prepare_mcp_action")) is None
+    assert safe_tool_error_code(ToolMessage(content=json.dumps(info),tool_call_id="c",name="read_file")) is None
