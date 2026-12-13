@@ -1,9 +1,16 @@
 // Shared bounded presentation contract. Never accepts CSS, URLs or authority.
-export const DESK_IDS=Object.freeze(["chat","work","sources"]);
+export const DESK_COMPONENTS=Object.freeze({
+ chat:Object.freeze({title:"Chat",source:"conversation",kind:"native"}),
+ work:Object.freeze({title:"Work Area",source:"response_table",kind:"genui"}),
+ sources:Object.freeze({title:"Sources",source:"recorded_retrieval",kind:"native"}),
+ files:Object.freeze({title:"Files",source:"conversation_artifacts",kind:"native"}),
+ activity:Object.freeze({title:"Activity",source:"execution_receipts",kind:"native"})
+});
+export const DESK_IDS=Object.freeze(Object.keys(DESK_COMPONENTS));
 export const DEFAULT_DESK=Object.freeze({panels:Object.freeze([{id:"chat",size:2},{id:"work",size:3},{id:"sources",size:1}].map(Object.freeze))});
 const exact=(v,keys)=>v!==null&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
 export function validDeskLayout(v){
- return exact(v,["panels"])&&Array.isArray(v.panels)&&v.panels.length===3&&v.panels.every(p=>exact(p,["id","size"])&&DESK_IDS.includes(p.id)&&Number.isInteger(p.size)&&p.size>=1&&p.size<=4)&&new Set(v.panels.map(p=>p.id)).size===3;
+ return exact(v,["panels"])&&Array.isArray(v.panels)&&v.panels.length>=2&&v.panels.length<=DESK_IDS.length&&v.panels.every(p=>exact(p,["id","size"])&&DESK_IDS.includes(p.id)&&Number.isInteger(p.size)&&p.size>=1&&p.size<=4)&&new Set(v.panels.map(p=>p.id)).size===v.panels.length&&v.panels.some(p=>p.id==="chat");
 }
 export function deskSnapshot(v){
  if(!exact(v,["revision","layout","previous_layout"])||!Number.isSafeInteger(v.revision)||v.revision<0||![v.layout,v.previous_layout].every(l=>l===null||validDeskLayout(l)))throw Error("Invalid project layout receipt.");
@@ -14,6 +21,13 @@ export function editDesk(layout,id,operation,delta){
  const panels=layout.panels.map(p=>({...p})),i=panels.findIndex(p=>p.id===id);
  if(operation==="resize")panels[i].size=Math.max(1,Math.min(4,panels[i].size+delta));
  else if(i+delta>=0&&i+delta<panels.length)[panels[i],panels[i+delta]]=[panels[i+delta],panels[i]];
+ return {panels};
+}
+export function moveDesk(layout,from,to){
+ if(!validDeskLayout(layout)||from===to)return layout;
+ const panels=layout.panels.map(p=>({...p})),i=panels.findIndex(p=>p.id===from),j=panels.findIndex(p=>p.id===to);
+ if(i<0||j<0)return layout;
+ const [panel]=panels.splice(i,1);panels.splice(j,0,panel);
  return {panels};
 }
 export async function verifyRecordedLinks(list,sourceHashes){
