@@ -3303,3 +3303,8 @@ Source-grounded discovery only, not native interactive GenUI or signed APK accep
 
 - `api/agent_platform/google_workspace_mcp.py`: Register exact provider-documented read-only capability IDs for all nine Workspace services. Production Gmail discovery succeeded but the empty reviewed read set prevented ordinary search. Preserve existing OAuth scopes, owner/session checks, live schema and provider authorization; do not grant scheduled permissions or classify write tools as reads. Source: https://developers.google.com/workspace/guides/mcp-server-tools (2026-12-12). Live read execution pending.
 - `api/tests/test_google_workspace_mcp.py`: Require registered read sets and verify common read tools, explicit mutation exclusions and absence of background grants. CI and end-to-end testing pending.
+
+## 2026-12-13 — Consistent full foreground MCP discovery
+
+- `api/agent_platform/mcp_managed_catalog.py`: Include currently discovered exact dynamic actions in the action discovery tool as well as the app inventory; direct the harness to the existing describe/prepare path for user-authorized writes. No new grants, no scheduled-write authority, no provider approval bypass; live scope, ownership and schema revalidation remain mandatory.
+- `api/tests/test_mcp_connections.py`: Extend connected-provider inventory regression to exercise action discovery after live enumeration, exclusion of reviewed reads and unrelated accounts, and the full synthetic inventory after foreground write consent.
