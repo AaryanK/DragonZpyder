@@ -128,6 +128,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -152,6 +153,67 @@ jobs:
       - name: Verify desktop/mobile interactions, readable UI, and mode-switch safety
         working-directory: web/frontend
         run: npm run test:e2e
+      # The initial reference is the exact previously passing FE15 run.
+      # Set DZ_VISUAL_BASELINE_RUN_ID to a reviewed run for strict all-surface gating.
+      - name: Download fixed visual reference
+        uses: actions/download-artifact@v4
+        with:
+          name: dragonzpyder-fe15-visual-review
+          run-id: ${{ vars.DZ_VISUAL_BASELINE_RUN_ID || '49093871971' }}
+          github-token: ${{ github.token }}
+          path: web/frontend/visual-reference
+      - name: Compare all sixteen desktop and mobile screenshots
+        working-directory: web/frontend
+        env:
+          STRICT_ALL: ${{ vars.DZ_VISUAL_BASELINE_RUN_ID != '' }}
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import path from 'node:path';
+          import {PNG} from 'pngjs';
+          const files = dir => new Map(fs.readdirSync(dir,{recursive:true,withFileTypes:true})
+            .filter(e=>e.isFile() && /^fe15-(1440|390)-(home|composer|apps|files|tasks|computer|customize|settings)\.png$/.test(e.name))
+            .map(e=>[e.name,path.join(e.parentPath||e.path,e.name)]));
+          const old=files('visual-reference'),now=files('test-results');
+          fs.mkdirSync('visual-diffs',{recursive:true});
+          let failed=false;
+          const report=['## FE15 pixel comparison','', '| Screenshot | Different pixels | Gate |','|---|---:|---|'];
+          for(const width of [1440,390])for(const surface of ['home','composer','apps','files','tasks','computer','customize','settings']){
+            const name='fe15-'+width+'-'+surface+'.png';
+            if(!old.has(name)||!now.has(name)){report.push('| '+name+' | missing | FAIL |');failed=true;continue;}
+            const a=PNG.sync.read(fs.readFileSync(old.get(name))),b=PNG.sync.read(fs.readFileSync(now.get(name)));
+            const w=Math.max(a.width,b.width),h=Math.max(a.height,b.height),out=new PNG({width:w,height:h});
+            let count=0;
+            for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+              const i=(y*w+x)*4,ai=(y*a.width+x)*4,bi=(y*b.width+x)*4;
+              const insideA=x<a.width&&y<a.height,insideB=x<b.width&&y<b.height;
+              const different=insideA!==insideB||(insideA&&insideB&&[0,1,2,3].some(c=>Math.abs(a.data[ai+c]-b.data[bi+c])>24));
+              if(different){count++;out.data[i]=235;out.data[i+1]=45;out.data[i+2]=92;}
+              else {const shade=insideB?Math.round((b.data[bi]+b.data[bi+1]+b.data[bi+2])/3):240;out.data[i]=shade;out.data[i+1]=shade;out.data[i+2]=shade;}
+              out.data[i+3]=255;
+            }
+            const pct=100*count/(w*h);
+            // These surfaces intentionally changed from the initial reference.
+            // Once a reviewed run is pinned, no surface is exempt.
+            const reviewOnly=process.env.STRICT_ALL!=='true'&&['apps','composer','computer','settings','tasks'].includes(surface);
+            const fail=!reviewOnly&&(pct>1||a.width!==b.width||a.height!==b.height);
+            failed ||= fail;
+            report.push('| '+name+' | '+pct.toFixed(3)+'% | '+(reviewOnly?'intentional change: review':fail?'FAIL':'pass')+' |');
+            fs.writeFileSync('visual-diffs/'+name,PNG.sync.write(out));
+          }
+          fs.writeFileSync('visual-diffs/report.md',report.join('\n')+'\n');
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,report.join('\n')+'\n');
+          console.log(report.join('\n'));
+          if(failed)process.exitCode=1;
+          JS
+      - name: Upload FE15 pixel differences
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dragonzpyder-fe15-visual-diffs
+          path: web/frontend/visual-diffs/
+          if-no-files-found: warn
+          retention-days: 30
       - name: Upload FE15 visual review screenshots
         if: always()
         uses: actions/upload-artifact@v4
@@ -159,7 +221,7 @@ jobs:
           name: dragonzpyder-fe15-visual-review
           path: web/frontend/test-results/**/fe15-*.png
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 90
       - name: Upload failed-browser diagnostics
         if: failure()
         uses: actions/upload-artifact@v4
