@@ -395,6 +395,7 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
     receipt=None
     continuation=None
     provider_result=None
+    final=None
     try:
         async with asyncio.timeout(60):
             await authorize()
@@ -444,6 +445,14 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
                     **({"artifact_bound":artifact_bound} if artifact_bound else {}))
                 receipt=asdict(outcome.receipt)
                 state="completed"
+                # Persist the observed provider receipt before result projection.
+                # A subsequent crash cannot lose this completed approval record.
+                async with manager.pool.acquire() as db:
+                    final=await db.fetchrow("""UPDATE dz_mcp_action_approvals SET state='completed',
+                        receipt=$3::jsonb,finished_at=now() WHERE owner_id=$1 AND id=$2
+                        AND state='executing' RETURNING *""",owner,aid,json.dumps(receipt))
+                if final is None:
+                    raise ConnectionDenied("Action completion unconfirmed")
                 if result_sink is not None and (routine_request is not None or "app_view" in payload["policy"]):
                     from .mcp_managed_catalog import _redact
                     safe=_redact(outcome.result,grant.headers["Authorization"][7:])
@@ -455,18 +464,19 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
                                      "result_truncated":len(data)>32000}
     except Exception:
         pass
-    async with manager.pool.acquire() as db:
-        if state=="pending":
-            # The original expiry is never extended. Atomically rotate the
-            # encrypted question/state and digest, consuming the old approval.
-            final=await db.fetchrow("""UPDATE dz_mcp_action_approvals SET state='pending',receipt=$3::jsonb,
-                encrypted_payload=$4,approval_digest=$5,claimed_at=NULL
-                WHERE owner_id=$1 AND id=$2 AND state='executing' RETURNING *""",
-                owner,aid,json.dumps(receipt),sealed,fingerprint)
-        else:
-            final=await db.fetchrow("""UPDATE dz_mcp_action_approvals SET state=$3,receipt=$4::jsonb,finished_at=now()
-                WHERE owner_id=$1 AND id=$2 AND state='executing' RETURNING *""",
-                owner,aid,state,json.dumps(receipt) if receipt else None)
+    if final is None:
+        async with manager.pool.acquire() as db:
+            if state=="pending":
+                # The original expiry is never extended. Atomically rotate the
+                # encrypted question/state and digest, consuming the old approval.
+                final=await db.fetchrow("""UPDATE dz_mcp_action_approvals SET state='pending',receipt=$3::jsonb,
+                    encrypted_payload=$4,approval_digest=$5,claimed_at=NULL
+                    WHERE owner_id=$1 AND id=$2 AND state='executing' RETURNING *""",
+                    owner,aid,json.dumps(receipt),sealed,fingerprint)
+            else:
+                final=await db.fetchrow("""UPDATE dz_mcp_action_approvals SET state=$3,receipt=$4::jsonb,finished_at=now()
+                    WHERE owner_id=$1 AND id=$2 AND state='executing' RETURNING *""",
+                    owner,aid,state,json.dumps(receipt) if receipt else None)
     if final is None:
         raise ConnectionDenied("Action completion unconfirmed")
     if result_sink is not None and state=="completed" and provider_result is not None:

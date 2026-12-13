@@ -1528,7 +1528,7 @@ async def execute_phase(goal_id,app_state):
                         if phase_computer:
                             allocation=await db.fetchrow("SELECT state FROM dz_computer_allocations WHERE run_id=$1",checkpoint.allocation_id)
                             if not allocation or allocation["state"]!="destroyed":
-                                return await stop("computer_cleanup_unconfirmed","uncertain")
+                                return {"goal_id":str(goal_id),"state":"inflight","reason":"computer_recovery_cleanup_wait"}
                 if recovering and phase.tool_chain is None:
                     # No replay of an uncertain agent phase: exact final checkpoint only.
                     agent=build_agent(model,runtime._checkpointer,parent_job_id=str(goal_id))

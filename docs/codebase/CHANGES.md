@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-13 — Recovery boundary regressions and foreground receipt persistence
+
+- `api/agent_platform/native_workflows.py`: Preserve confirmed cleanup wait, persist observed foreground MCP receipts earlier, or add isolation and archive rejection regressions.
+- `api/agent_platform/mcp_actions.py`: Preserve confirmed cleanup wait, persist observed foreground MCP receipts earlier, or add isolation and archive rejection regressions.
+- `apps/sandbox_runner/namespace_backend.test.mjs`: Preserve confirmed cleanup wait, persist observed foreground MCP receipts earlier, or add isolation and archive rejection regressions.
+- `api/tests/test_workflow_capability_bindings.py`: Preserve confirmed cleanup wait, persist observed foreground MCP receipts earlier, or add isolation and archive rejection regressions.
+
+CI and production qualification pending.
+
 ## 2026-12-13 — Provider-neutral effect reconciliation
 
 - `api/agent_platform/workflow_chains.py`: Persist exact-attempt effect observations, reconcile trusted readback proofs and schedule bounded non-replaying reconciliation wakes.

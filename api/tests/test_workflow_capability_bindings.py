@@ -364,3 +364,17 @@ def test_reconciliation_registry_rejects_wrong_attempt_and_unknown_effect():
         EffectProof(attempt.identity,"unknown","fixture",{"id":"file"}).validate(attempt)
     with pytest.raises(ValueError):
         EffectProof(attempt.identity,"returned","fixture",{"ok":False}).validate(attempt)
+
+
+def test_workspace_archive_rejects_traversal_and_symlinks():
+    import io,stat,zipfile
+    from agent_platform.computer_workspace_recovery import validate_archive
+    for name,mode in (("../outside",stat.S_IFREG),("link",stat.S_IFLNK),("/absolute",stat.S_IFREG)):
+        buf=io.BytesIO()
+        with zipfile.ZipFile(buf,"w",compression=zipfile.ZIP_STORED) as z:
+            entry=zipfile.ZipInfo(name)
+            entry.create_system=3
+            entry.external_attr=(mode|0o700)<<16
+            z.writestr(entry,b"unsafe")
+        with pytest.raises(ValueError):
+            validate_archive(buf.getvalue())
