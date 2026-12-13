@@ -68,13 +68,19 @@ jobs:
         # container has no network, host volumes, Docker socket or privileged flag.
         # The guest still uses the unchanged bwrap/seccomp isolation.
         run: |
-          flags=(--rm --network none --security-opt seccomp=unconfined --security-opt apparmor=unconfined)
+          # A nested PID namespace must mount a fresh procfs. Docker masked
+          # proc paths prevent that mount even when UID mapping is supported.
+          # Only the disposable offline outer container uses this option;
+          # the real guest still receives a private proc and dropped capabilities.
+          flags=(--rm --network none --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined)
           # Check the actual UID mapping on the fixed hosted VM before testing
           # the guest. Do not change any production kernel setting or skip failure.
           uname -r
           sysctl kernel.unprivileged_userns_clone user.max_user_namespaces
           docker run "${flags[@]}" --entrypoint /bin/sh dz-workstation-ci -c 'runuser -u operly -- unshare --user --map-root-user true'
           echo DZ_CI_USER_NAMESPACE_PREFLIGHT_PASSED
+          docker run "${flags[@]}" --entrypoint /bin/sh dz-workstation-ci -c 'runuser -u operly -- unshare --user --map-root-user --mount --pid --fork --mount-proc /bin/true'
+          echo DZ_CI_PRIVATE_PROC_PREFLIGHT_PASSED
           docker run "${flags[@]}" -e DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 dz-workstation-ci
           docker run "${flags[@]}" -e DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 --entrypoint node dz-workstation-ci workstation_qualification.mjs
           docker run "${flags[@]}" -e DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 --entrypoint node dz-workstation-ci workstation_extended_qualification.mjs
