@@ -160,6 +160,24 @@ def mcp_connection_request(messages: list) -> dict | None:
     return requests[0] if len(requests)==1 else None
 
 
+def mcp_approval_request(messages: list) -> dict | None:
+    """Only a single exact pending server action may drive auto-continuation."""
+    from uuid import UUID
+    ids=set()
+    for message in messages:
+        name=getattr(message,"name","") or ""
+        if getattr(message,"type",None)!="tool" or not (name in ("prepare_mcp_action","invoke_tool") or name.startswith("mcp_read_")):
+            continue
+        try:
+            raw=message.content
+            value=json.loads(raw) if isinstance(raw,str) else raw
+            if isinstance(value,dict) and value.get("status")=="approval_required" and value.get("state")=="pending_user_approval":
+                ids.add(str(UUID(value["action_id"])))
+        except (KeyError,ValueError,TypeError,AttributeError):
+            continue
+    return {"action_id":next(iter(ids))} if len(ids)==1 else None
+
+
 def unresolved_external_control(messages: list) -> str | None:
     """Stop before the next model call if an external action needs intervention.
 
