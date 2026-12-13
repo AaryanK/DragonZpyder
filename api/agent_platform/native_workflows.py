@@ -366,8 +366,9 @@ def trigger_scope(plan, *, dispatched=False):
                 raise WorkflowPlanRejected("trigger_computer_unavailable")
             if not uses_computer_steps(plan.phases):
                 raise WorkflowPlanRejected("trigger_computer_scope_unused")
-    if uses_workspace_values(plan.phases):
-        raise WorkflowPlanRejected("workspace_values_finite_only")
+    if any(step.tool=="workspace_values_update" and "expected_revision" not in step.bindings
+           for phase in plan.phases if phase.tool_chain for step in phase.tool_chain.steps):
+        raise WorkflowPlanRejected("trigger_workspace_revision_binding_required")
     if not dispatched and (plan.attachment_ids or plan.origin_artifacts):
         raise WorkflowPlanRejected("trigger_initial_artifacts_unsupported")
     if any(p.wait_for_mcp_action_id is not None for p in plan.phases):
@@ -921,7 +922,7 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
         Explicitly selected metered media tools may be used in deterministic finite plans.
         Authorized appearance changes may use
         deterministic appearance_get and appearance_update with revision checks.
-        Confirmed finite workflows may update an existing saved dataset in this conversation using workspace_values_get and workspace_values_update. Freeze target identity and values; require the write step as acceptance evidence.
+        Confirmed workflows may update an existing saved dataset in this conversation using workspace_values_get and workspace_values_update. Freeze target identity; values may be literal or a typed scalar array from an earlier structured step. For recurring/event plans bind expected_revision from a same-target read in each wake; require the write step as acceptance evidence.
         Include every write step ID in required_tool_steps. Read-only MCP describe_tool and
         invoke_tool use selected accounts and the exact discovered schema hash.
         For an explicitly requested finite external action use describe_mcp_action in

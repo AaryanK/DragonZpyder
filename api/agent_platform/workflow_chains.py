@@ -209,7 +209,7 @@ def validate_chain(chain: ToolChain, *, dependencies, allow_computer, available=
             except (ValidationError,ValueError):
                 raise ChainRejected("chain_appearance_patch_invalid") from None
         if step.tool in {"workspace_values_get","workspace_values_update"}:
-            from .first_party_chat import WorkspaceValuesPatch
+            from .first_party_chat import WorkspaceValuesPatch, _workspace_scalar_values
             from uuid import UUID
             import re
             try:
@@ -220,8 +220,11 @@ def validate_chain(chain: ToolChain, *, dependencies, allow_computer, available=
                     if set(step.arguments)!=set(target) or step.bindings:
                         raise ValueError("Dataset identity must be literal")
                 else:
-                    if set(step.arguments)-set(target)-{"expected_revision","values","value_kind"} or "values" not in step.arguments:
-                        raise ValueError("Dataset values must be literal")
+                    if set(step.arguments)-set(target)-{"expected_revision","values","value_kind"} or ("values" not in step.arguments and "values" not in step.bindings):
+                        raise ValueError("Dataset values are required")
+                    value_ref=step.bindings.get("values")
+                    if value_ref is not None and (value_ref.source not in previous_steps or not value_ref.path or value_ref.path[0]!="result"):
+                        raise ValueError("Dataset values must bind an earlier structured step result")
                     revision_ref=step.bindings.get("expected_revision")
                     if revision_ref is not None:
                         prior=next((p for p in chain.steps if p.id==revision_ref.source and p.id in previous_steps),None)
@@ -230,6 +233,10 @@ def validate_chain(chain: ToolChain, *, dependencies, allow_computer, available=
                     payload={k:v for k,v in step.arguments.items() if k not in target}
                     if revision_ref is not None:
                         payload["expected_revision"]=1
+                    if value_ref is not None:
+                        payload["values"]=["0","0"]
+                    else:
+                        payload["values"]=_workspace_scalar_values(payload.get("values"),payload.get("value_kind","numeric"))
                     patch=WorkspaceValuesPatch.model_validate(payload)
                     if patch.expected_revision==0:
                         raise ValueError("Only an existing saved dataset can be updated")

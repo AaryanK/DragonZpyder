@@ -578,8 +578,29 @@ from .capability_hub import WorkflowContract, with_workflow_contract
 
 WORKSPACE_VALUE_CONTRACTS={
     "workspace_values_get":WorkflowContract("Saved dataset identity, revision and scalar values","read"),
-    "workspace_values_update":WorkflowContract("Committed saved dataset revision and exact scalar values","write",("expected_revision",)),
+    "workspace_values_update":WorkflowContract("Committed saved dataset revision and exact scalar values","write",("expected_revision","values")),
 }
+
+
+def _workspace_scalar_values(values,kind):
+    """Convert JSON scalars only, preserving the declared dataset type."""
+    if not isinstance(values,list) or not 2<=len(values)<=24:
+        raise ValueError("Invalid dataset values")
+    result=[]
+    for value in values:
+        if isinstance(value,str):
+            result.append(value)
+        elif kind=="numeric" and type(value) in (int,float) and math.isfinite(value) and abs(value)<=1e12:
+            result.append(str(value))
+        elif kind=="toggle" and type(value) is bool:
+            result.append("1" if value else "0")
+        elif kind=="toggle" and type(value) is int and value in (0,1):
+            result.append(str(value))
+        elif kind=="tasks" and type(value) is int and value in (0,1,2):
+            result.append(str(value))
+        else:
+            raise ValueError("Invalid typed dataset value")
+    return result
 
 
 def workspace_value_tools(*,owner,conversation_id,db_factory,authorize,durable=False):
@@ -609,12 +630,12 @@ def workspace_value_tools(*,owner,conversation_id,db_factory,authorize,durable=F
         return {"request_id":str(request_id),"path":path,"digest":digest,**receipt}
 
     @tool
-    async def workspace_values_update(request_id:UUID,path:str,digest:str,expected_revision:int,values:list[str],value_kind:Literal["numeric","text","toggle","tasks"]="numeric")->dict:
-        """For a confirmed finite workflow only: replace the exact saved dataset values with the supplied values. Preserve its length and revision. Never create a dataset or mutate an external app."""
+    async def workspace_values_update(request_id:UUID,path:str,digest:str,expected_revision:int,values:list[str|int|float|bool],value_kind:Literal["numeric","text","toggle","tasks"]="numeric")->dict:
+        """For a confirmed workflow only: replace the exact saved dataset values with literal or earlier bound typed scalar values. Preserve its length and revision. Never create a dataset or mutate an external app."""
         if not durable:
-            raise ToolException("Use an explicitly confirmed finite workflow for unattended dataset updates; the foreground editor is unchanged")
+            raise ToolException("Use an explicitly confirmed workflow for unattended dataset updates; the foreground editor is unchanged")
         await authorize()
-        payload=WorkspaceValuesPatch(expected_revision=expected_revision,values=values,value_kind=value_kind)
+        payload=WorkspaceValuesPatch(expected_revision=expected_revision,values=_workspace_scalar_values(values,value_kind),value_kind=value_kind)
         async with db_factory() as db:
             key=await _workspace_value_key(db,owner,conversation_id,request_id,path,digest)
             prior=await _read_workspace_values(db,key)

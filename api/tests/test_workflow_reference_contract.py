@@ -254,3 +254,36 @@ def test_saved_dataset_workflow_commits_exact_values_and_rejects_stale_and_other
         asyncio.run(next(t for t in other if t.name=="workspace_values_get").ainvoke(target))
     assert rows[key]["values"]==["9","10"] and rows[key]["revision"]==2
 
+
+
+def test_bound_scalar_dataset_values_and_recurring_revision_policy():
+    from uuid import uuid4
+    from agent_platform.native_workflows import WorkflowPlan,WorkflowPlanRejected,trigger_scope,validate_plan
+    from agent_platform.first_party_chat import _workspace_scalar_values
+    target={"request_id":str(uuid4()),"path":"0.1","digest":"a"*64}
+    steps=[{"id":"read","tool":"workspace_values_get","arguments":target},
+        {"id":"data","tool":"workflow_value","arguments":{"value":[12,34]}},
+        {"id":"write","tool":"workspace_values_update","arguments":target,
+         "bindings":{"expected_revision":ref("read","result","revision"),"values":ref("data","result","value")}}]
+    chain=plan(steps,ref("write","result","values"))
+    validate(chain)
+    recurring=WorkflowPlan.model_validate({"objective":"Update saved dataset","request_id":str(uuid4()),
+        "conversation_id":str(uuid4()),"phases":[{"id":"refresh","objective":"Refresh values",
+        "required_tool_steps":["write"],"tool_chain":chain.model_dump(mode="json")}]})
+    assert trigger_scope(recurring)
+    validate_plan(recurring)
+    bad=recurring.model_copy(deep=True)
+    write=bad.phases[0].tool_chain.steps[-1]
+    write.bindings.pop("expected_revision")
+    write.arguments["expected_revision"]=1
+    with pytest.raises(WorkflowPlanRejected,match="trigger_workspace_revision_binding_required"):
+        trigger_scope(bad)
+    assert _workspace_scalar_values([12,34],"numeric")==["12","34"]
+    assert _workspace_scalar_values([True,False],"toggle")==["1","0"]
+    with pytest.raises(ValueError):
+        _workspace_scalar_values([True,False],"numeric")
+    with pytest.raises(ValueError):
+        _workspace_scalar_values([{"a":1},2],"numeric")
+    invalid=steps[:-1]+[{**steps[-1],"bindings":{"expected_revision":ref("read","result","revision"),"values":ref("origin","values")}}]
+    with pytest.raises(ChainRejected):
+        validate(plan(invalid,ref("write")))
