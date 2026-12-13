@@ -283,6 +283,43 @@ def controlled_termination_reason(exc: Exception) -> str | None:
     }.get(name)
 
 
+# Recovery is presentation-only: never carry generated action controls or claims of
+# delivery through a failed effect. The client still validates every widget.
+_RECOVERY_UI_TYPES = frozenset({"bar", "line", "donut", "scatter", "multi_line", "table", "data_grid", "metrics"})
+_RECOVERY_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})([^\n]*)\n([\s\S]*?)^ {0,3}\1[ \t]*$", re.M)
+
+def preserve_independent_presentation(content: str, notice: str) -> str:
+    """Keep bounded inert visual results, without treating them as effect proof."""
+    if not isinstance(content, str) or len(content) > 131072:
+        return notice
+    blocks = []
+    for match in _RECOVERY_FENCE.finditer(content):
+        fence, language, raw = match.groups()
+        if fence != "```" or language.strip() != "dz-ui" or len(raw) > 8192:
+            continue
+        try:
+            data = json.loads(raw)
+            if (not isinstance(data, dict) or type(data.get("version")) is not int
+                    or data["version"] not in range(1, 8)
+                    or not isinstance(data.get("type"), str)
+                    or data["type"] not in _RECOVERY_UI_TYPES
+                    or not isinstance(data.get("title"), str)
+                    or not 0 < len(data["title"]) <= 120):
+                continue
+            encoded = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        except (ValueError, TypeError, RecursionError, OverflowError):
+            continue
+        if len(encoded) > 8192:
+            continue
+        block = "```dz-ui\n" + encoded + "\n```"
+        if block not in blocks:
+            blocks.append(block)
+        if len(blocks) >= 8:
+            break
+    if not blocks:
+        return notice
+    return notice + "\n\nIndependent presentation from available data (not evidence of successful execution or publication):\n\n" + "\n\n".join(blocks)
+
 def summarize_agent_result(result: dict) -> dict:
     """Extract UI/evaluator-safe evidence without exposing model tool arguments."""
     messages = result.get("messages", []) if isinstance(result, dict) else []
@@ -339,7 +376,12 @@ def summarize_agent_result(result: dict) -> dict:
         terminal_failure=("media_not_delivered","The requested media was not successfully delivered. Check the generation and publication receipts before retrying.")
     if terminal_failure and not external_blocker:
         incomplete=True
-        content=terminal_failure[1]
+        # An unsuccessful tool is an operational fact, not proof that all
+        # independent presentation is useless. Keep inert charts/tables only.
+        if terminal_failure[0] == "artifact_not_delivered":
+            content=preserve_independent_presentation(content, terminal_failure[1])
+        else:
+            content=terminal_failure[1]
     files = result.get("files", {})
     artifacts = list(files.keys())[:30] if isinstance(files, dict) else []
     from .artifact_evidence import artifact_readback_paths
