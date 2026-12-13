@@ -437,7 +437,7 @@ def execution_receipt_report(report: dict) -> dict:
     retained = report.get("independent_content_retained") is True
     reason = report.get("termination_reason")
     effect_unconfirmed = reason in {"external_connection_required", "external_approval_required",
-                                    "external_outcome_unconfirmed", "workflow_not_confirmed",
+                                    "external_outcome_unconfirmed", "external_action_failed", "workflow_not_confirmed",
                                     "workflow_not_scheduled", "media_not_delivered"}
     required_missing = effect_unconfirmed or reason in {"execution_requirements_unmet",
                         "artifact_requirements_unmet", "research_evidence_missing"} or any(
