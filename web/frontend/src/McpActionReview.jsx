@@ -36,6 +36,16 @@ function ElicitationForm({action,busy,onApprove,onCancel}){
   const schema=action.question?.schema;
   if(!validQuestion(action.question))return <><p role="alert">Unsupported question. Reject this action.</p><button type="button" disabled={busy} onClick={onCancel}>Stop continuation</button></>;
   const props=Object.entries(schema.properties);
+  const choice=props.length===1&&props[0][0]==="approval_choice"&&props[0][1].type==="string"?props[0][1]:null;
+  if(choice&&Array.isArray(choice.enumNames)&&choice.enumNames.length===choice.enum.length&&choice.enumNames.every(text)){
+    return <section className="dz-center-stack" aria-label="Provider approval">
+      <strong>{escapeControls(action.provider_id)} · {escapeControls(action.tool_name)}</strong>
+      <p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{escapeControls(action.question.message)}</p>
+      <b>{escapeControls(choice.title||"Choose a provider approval option")}</b>
+      <div className="dz-center-row-actions">{choice.enum.map((value,index)=><button key={value} type="button" disabled={busy||Date.parse(action.expires_at)<=Date.now()} onClick={()=>onApprove({approval_choice:value})}>{escapeControls(choice.enumNames[index])}</button>)}</div>
+      <small>Choices are provided by the connected service. Always-allow options can change future approval behavior.</small>
+    </section>;
+  }
   const ready=(schema.required||[]).every(name=>Object.hasOwn(answers,name))&&props.every(([name,spec])=>{
     if(!Object.hasOwn(answers,name))return true;
     const value=answers[name];
@@ -101,7 +111,7 @@ export function McpActionReview({inline=false,origin,targetActionId=null,inbox=f
     if(!sameContext(start,workspaceState)||!view?.enabled||busy||loading||inFlight.has(action.action_id)||!["approve","cancel"].includes(decision)||!visibleActions.includes(action)||action.state!=="pending"||!validAction(action))return;
     if(decision==="approve"){
       if(Date.parse(action.expires_at)<=Date.now()||action.question&&!validQuestion(action.question)||Boolean(action.question)!==(answers!==undefined))return;
-      if(!embeddedApp&&!window.confirm(action.question?"Send these exact answers and continue the original external action once?":continueTask?"Execute this exact reviewed action once and continue the current task?":"Execute this exact reviewed external action once?"))return;
+      if(!embeddedApp&&!(action.question?.schema?.properties?.approval_choice&&answers?.approval_choice!==undefined)&&!window.confirm(action.question?"Send these exact answers and continue the original external action once?":continueTask?"Execute this exact reviewed action once and continue the current task?":"Execute this exact reviewed external action once?"))return;
     }
     if(!current()||g!==generation.current||inFlight.has(action.action_id))return;
     inFlight.add(action.action_id);setBusy(true);setError("");
