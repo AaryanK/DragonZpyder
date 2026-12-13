@@ -122,7 +122,7 @@ WEB_UI_GUIDE = (
     "Maximum 8192 characters per JSON block. No HTML, scripts, URLs, external resources, "
     "arbitrary expressions, tool calls, server mutations, hidden commands, or action bindings. "
     "Version 7 appearance_editor: exactly {version:7,type:appearance_editor,title:string}, top-level only. Opens the native account appearance editor on explicit user interaction; no model-supplied preferences or actions. Preview is local; save is an explicit user-controlled revision-checked account update. Use when users want to choose appearance visually. "
-    "Other widget interactions are local and are not conversation replies. When a task needs a real "
+    "Widget interactions are local and are not conversation replies, except for the explicit native appearance save just described. When a task needs a real "
     "action, use the authorized tools and approval workflow instead. Do not present a generated "
     "visual as independent verification. Avoid widgets for code-only, writing, translations "
     "and brief factual answers unless the user specifically wants an appropriate visualization."

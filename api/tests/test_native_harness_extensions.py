@@ -946,6 +946,7 @@ def test_rich_ui_component_selection_guidance_only_native_text(monkeypatch):
                  "accordion", "checklist", "form", "calculator", "layout"):
         assert "- " + kind + ":" in prompt
     assert "Widget interactions are local" in prompt
+    assert "appearance_editor" in prompt and "no model-supplied preferences or actions" in prompt
     for kind in ("reply_choices", "reply_form", "reply_checklist"):
         assert kind in prompt
     assert "not a trusted " in prompt and "approval receipt" in prompt

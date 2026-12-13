@@ -3240,3 +3240,5 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `web/frontend/src/design-tokens.css`: scoped preview style tokens that never modify the real workspace before save.
 - `api/agent_platform/surfaces/web.py`: document the precise Web-only appearance editor contract and explicit save requirement.
 - `web/frontend/tests/native-routing.spec.js`: browser regression for local preview, discard, revision-checked save and rejection of injected patch values.
+
+- `api/tests/test_native_harness_extensions.py`: verify the Web-only appearance editor is advertised without generated mutation values.
