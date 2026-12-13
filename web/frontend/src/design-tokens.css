@@ -820,3 +820,15 @@ html:is([data-dz-text-size="large"],[data-dz-text-size="extra-large"]) #app-shel
 html[data-dz-high-contrast="true"][data-workspace-theme="light"] #app-shell.dz-luminous-v4{--v4-panel:#fff;--v4-line:#49505b;--v4-ink:#101318;--v4-muted:#353b45;--v4-accent:#154a84;--v4-fill:#eef1f5;--v4-bg:#fff;--v4-glow:transparent;--v4-other:transparent;--v4-pref-accent:#154a84}
 html[data-dz-high-contrast="true"][data-workspace-theme="dark"] #app-shell.dz-luminous-v4{--v4-panel:#101318;--v4-line:#d4dae3;--v4-ink:#fff;--v4-muted:#d7dde5;--v4-accent:#a6d2ff;--v4-fill:#202936;--v4-bg:#090b10;--v4-glow:transparent;--v4-other:transparent;--v4-pref-accent:#a6d2ff}
 @media(forced-colors:active){.dz-desk-controls,.dz-desk-slot,.dz-analysis-metrics>div,.dz-semantic-matrix input,.dz-semantic-analysis input{border:1px solid CanvasText}.dz-desk-controls button:focus-visible,.dz-desk-slot :is(button,input,select,a):focus-visible{outline:2px solid Highlight}}
+
+/* Direct sibling dividers are rendered over the existing grid, not new panes. */
+#app-shell.dz-luminous-v4 .dz-pane-splitter-track{position:relative;z-index:2;min-width:0;min-height:0;pointer-events:none;overflow:visible}
+.dz-pane-splitter{position:absolute;pointer-events:auto;touch-action:none;background:transparent;border:0;outline-offset:0}
+.dz-pane-splitter-horizontal{right:-8px;top:0;width:16px;height:100%;cursor:col-resize}
+.dz-pane-splitter-vertical{bottom:-8px;left:0;height:16px;width:100%;cursor:row-resize}
+.dz-pane-splitter::after{content:"";position:absolute;border-radius:4px;background:var(--v4-accent);opacity:0;transition:opacity .12s}
+.dz-pane-splitter-horizontal::after{width:3px;height:36px;left:6px;top:calc(50% - 18px)}
+.dz-pane-splitter-vertical::after{height:3px;width:36px;top:6px;left:calc(50% - 18px)}
+.dz-pane-splitter:hover::after,.dz-pane-splitter:focus-visible::after,.dz-pane-splitter:active::after{opacity:1}
+.dz-pane-splitter[aria-disabled=true]{pointer-events:none}
+@media(max-width:1200px){#app-shell.dz-luminous-v4 .dz-pane-splitter-track{display:none}}

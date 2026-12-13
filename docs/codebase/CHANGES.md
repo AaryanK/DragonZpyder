@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-12-13 — Direct manipulation and canonical layout readback
+
+- `web/frontend/src/workspace-layout.js`: Compare canonical layout structure independently of JSON property order, enumerate direct sibling splitters, and resize paired bounded weights without changing identities.
+- `web/frontend/src/WorkspaceDesk.jsx`: Add pointer/keyboard sibling dividers and preserve original draft revisions during composition edits; use canonical readback and suppress automatic preview during unsaved data edits.
+- `web/frontend/src/design-tokens.css`: Provide non-obstructive desktop splitter overlays with visible keyboard focus, leaving responsive stacking intact.
+- `web/frontend/scripts/test-workspace-runtime.mjs`: Verify structural comparison and direct splitter bounds.
+- `api/tests/test_native_workflows_postgres.py`: Reject an unowned or nonexistent completed request inside a mixed-source layout without changing the existing saved layout.
+
 ## 2026-12-13 — Legacy assimilation browser fixture correction
 
 - `web/frontend/tests/native-routing.spec.js`: Target actual sibling GenUI sections instead of Markdown-only containers, explicitly select the authenticated fixture conversation, and keep the shared-state and restored mixed-layout assertions intact.

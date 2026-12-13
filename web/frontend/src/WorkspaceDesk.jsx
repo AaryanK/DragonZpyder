@@ -7,7 +7,7 @@ import {McpWorkspaceApps} from "./McpAppHost.jsx";
 import {NativeFileLibrary} from "./NativeFileLibrary.jsx";
 import {WorkspaceResultCards,validWorkspaceCards} from "./WorkspaceResultCards.jsx";
 import {hasUnsavedWorkspaceValues} from "./workspace-state.js";
-import {DEFAULT_DESK,DESK_PRESETS,DESK_COMPONENTS,DESK_IDS,validDeskLayout,deskSnapshot,editDesk,moveDesk,verifyRecordedLinks,focusDeskGrid,dockDesk,exportDeskConfiguration,importDeskConfiguration,responseBoundLayout,layoutBindings,appendRecordedApplication,removeRecordedPanel} from "./workspace-layout.js";
+import {DEFAULT_DESK,DESK_PRESETS,DESK_COMPONENTS,DESK_IDS,validDeskLayout,deskSnapshot,editDesk,moveDesk,verifyRecordedLinks,focusDeskGrid,dockDesk,exportDeskConfiguration,importDeskConfiguration,responseBoundLayout,layoutBindings,appendRecordedApplication,removeRecordedPanel,sameDeskLayout,deskSplitters,resizeDeskPair} from "./workspace-layout.js";
 
 const route="/dz/v2/personal/projects";
 const uuid=v=>typeof v==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
@@ -77,7 +77,7 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto"){
    if(autoSeen.current.keys.has(key))return;
    autoSeen.current.keys.add(key);
    if(autoSeen.current.keys.size>256)autoSeen.current.keys.delete(autoSeen.current.keys.values().next().value);
-   if(!autoAllowed||saved||busy||preview&&!preview.automatic)return;
+   if(!autoAllowed||saved||busy||preview&&!preview.automatic||hasUnsavedWorkspaceValues(session,cid))return;
    const proposals=extractGenerativeUI(row.content).parts.filter(p=>p.kind==="widget"&&["workspace_layout_auto","workspace_application_auto"].includes(p.data.type));
    const appResults=validMcpAppResults(row.mcpAppResults);
    const proposal=proposals.length===1?proposals[0]:null;
@@ -90,9 +90,9 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto"){
    setAutoChoice(old=>{const disabled=new Set(old?.session===session?old.disabled:[]);if(disabled.has(cid))disabled.delete(cid);else disabled.add(cid);return {session,disabled};});
    if(autoAllowed&&preview?.automatic)setDraft(null);
  }
- function propose(value){
-   if(!current()||!validDeskLayout(value))return false;
-   setDraft({session,cid,layout:value,base:receipt?.snapshot?.revision??null,projectId:receipt?.project?.id??null,chatBase:receipt?.chatSnapshot?.revision??null});
+ function propose(value,{preserveBase=false}={}){
+   if(!current()||busy||!validDeskLayout(value))return false;
+   setDraft({session,cid,layout:value,base:preserveBase&&preview?preview.base:receipt?.snapshot?.revision??null,projectId:preserveBase&&preview?preview.projectId:receipt?.project?.id??null,chatBase:preserveBase&&preview?preview.chatBase:receipt?.chatSnapshot?.revision??null});
    setError(null);return true;
  }
  function edit(id,kind,delta){
@@ -132,7 +132,7 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto"){
    try{
      const chatSnapshot=deskSnapshot(await requestJson(chatPath(cid),{method:"PATCH",body:{expected_revision:revision,layout:value},signal:ctx.c.signal}));
      if(!current()||active.current!==ctx)return;
-     if(JSON.stringify(chatSnapshot.layout)!==JSON.stringify(value))throw Error("Conversation layout save was not confirmed.");
+     if(!sameDeskLayout(chatSnapshot.layout,value))throw Error("Conversation layout save was not confirmed.");
      setLoaded({...receipt,chatSnapshot});setDraft(null);
    }catch(e){
      if(current()&&active.current===ctx){
@@ -152,7 +152,7 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto"){
      if(!current()||active.current!==ctx)return;
      const snapshot=deskSnapshot(await requestJson(projectPath(receipt.project.id),{method:"PATCH",body:{expected_revision:revision,layout:value,conversation_id:cid},signal:ctx.c.signal}));
      if(!current()||active.current!==ctx)return;
-     if(JSON.stringify(snapshot.layout)!==JSON.stringify(value))throw Error("Layout save was not confirmed.");
+     if(!sameDeskLayout(snapshot.layout,value))throw Error("Layout save was not confirmed.");
      setLoaded({...receipt,snapshot});setDraft(null);
      // Project saves preserve server-owned conversation overrides; only the legacy tab override is cleared.
      setLocal(old=>{const chats=new Map(old?.session===session?old.chats:[]);chats.delete(cid);return {session,chats};});
@@ -255,6 +255,20 @@ function WorkspaceTabGroup({group,panelName,chooseTab}){
  };
  return <div className="dz-desk-tabs" role="group" aria-label="Tabbed workspace views">{group.ids.map((id,i)=><button ref={el=>{refs.current[i]=el;}} key={id} type="button" tabIndex={group.selected===id?0:-1} aria-pressed={group.selected===id} onKeyDown={e=>move(e,i)} onClick={()=>chooseTab(group.path,id)}>{(group.members?.[id]||[id]).map(panelName).join(" / ")}</button>)}</div>;
 }
+
+function DeskSplitter({layout,pair,desk,panelName}){
+ const start=React.useRef(null);
+ const axis=pair.axis,first=layout.panels.find(p=>p.id===pair.first),second=layout.panels.find(p=>p.id===pair.second);
+ const min=Math.max(1,first.size+second.size-4),max=Math.min(4,first.size+second.size-1);
+ const apply=delta=>{const next=resizeDeskPair(layout,pair,delta);if(next!==layout)desk.propose(next,{preserveBase:true});};
+ return <div role="separator" className={"dz-pane-splitter dz-pane-splitter-"+axis} tabIndex={desk.busy?-1:0}
+   aria-label={"Resize "+panelName(pair.first)+" and "+panelName(pair.second)} aria-orientation={axis==="horizontal"?"vertical":"horizontal"}
+   aria-valuemin={min} aria-valuemax={max} aria-valuenow={first.size} aria-disabled={desk.busy}
+   onKeyDown={e=>{if(desk.busy)return;const delta=e.key===(axis==="horizontal"?"ArrowLeft":"ArrowUp")?-1:e.key===(axis==="horizontal"?"ArrowRight":"ArrowDown")?1:e.key==="Home"?min-first.size:e.key==="End"?max-first.size:null;if(delta!==null){e.preventDefault();apply(delta);}}}
+   onPointerDown={e=>{if(desk.busy||e.button!==0)return;e.preventDefault();e.currentTarget.focus();e.currentTarget.setPointerCapture(e.pointerId);start.current={coordinate:axis==="horizontal"?e.clientX:e.clientY,layout};}}
+   onPointerUp={e=>{const prior=start.current;start.current=null;if(!prior||desk.busy||!sameDeskLayout(prior.layout,layout))return;const moved=(axis==="horizontal"?e.clientX:e.clientY)-prior.coordinate;const delta=Math.max(-3,Math.min(3,Math.round(moved/80)));if(delta)apply(delta);}}
+   onPointerCancel={()=>{start.current=null;}} title="Drag or use arrow keys to resize"/>; 
+}
 export function WorkspaceDesk({desk,enabled,children,activity,renderFiles}){
  const visible=Boolean(enabled&&desk.layout),{tables,visuals,providerCards,sources}=useDeskData(desk,visible);
  const layout=visible?desk.layout:DEFAULT_DESK;
@@ -315,12 +329,13 @@ export function WorkspaceDesk({desk,enabled,children,activity,renderFiles}){
  <label>Focus view <select aria-label="Focus workspace panel" value={focusId||""} onChange={e=>setFocus(e.target.value)}><option value="">All panels</option>{layout.panels.map(p=><option key={p.id} value={p.id}>{panelName(p.id)}</option>)}</select></label>{focusId&&<button type="button" onClick={()=>setFocus(null)}>Restore all panels</button>}<button disabled={desk.busy} onClick={desk.refresh}>Refresh project</button><button type="button" disabled={desk.accountPreset!=="auto"} aria-pressed={!desk.autoAllowed} onClick={desk.toggleAutomatic}>{desk.autoAllowed?"Disable automatic layouts":"Enable automatic layouts"}</button></div>
  {desk.error&&<p role="alert">{desk.error}</p>}
  {!focusId&&<><details className="dz-layout-advanced"><summary>Customize layout</summary><div className="dz-desk-configuration"><label>Preview a workspace <select aria-label="Preview a workspace preset" value="" disabled={desk.busy} onChange={e=>{if(Object.hasOwn(DESK_PRESETS,e.target.value))desk.propose(DESK_PRESETS[e.target.value]);}}><option value="">Choose a layout</option><option value="research">Research</option><option value="documents">Documents and files</option><option value="development">Files and execution</option><option value="apps">Connected apps</option></select></label>
- {applications.length>0&&<label>Add recorded application <select aria-label="Add recorded application" value="" disabled={desk.busy} onChange={e=>{const app=applications.find(a=>a.key===e.target.value);const next=app&&appendRecordedApplication(layout,app.layout);if(next){desk.propose(next);editConfig(configText,"Application added to this preview.");}else editConfig(configText,"Already included or workspace capacity reached.");}}><option value="">Choose application</option>{applications.map(a=><option key={a.key} value={a.key}>{a.title}</option>)}</select></label>}
+ {applications.length>0&&<label>Add recorded application <select aria-label="Add recorded application" value="" disabled={desk.busy} onChange={e=>{const app=applications.find(a=>a.key===e.target.value);const next=app&&appendRecordedApplication(layout,app.layout);if(next){desk.propose(next,{preserveBase:true});editConfig(configText,"Application added to this preview.");}else editConfig(configText,"Already included or workspace capacity reached.");}}><option value="">Choose application</option>{applications.map(a=><option key={a.key} value={a.key}>{a.title}</option>)}</select></label>}
  <details className="dz-desk-docking"><summary>Dock panels</summary><div className="dz-desk-dock-fields"><label>Move<select value={dockFrom} onChange={e=>setDockFrom(e.target.value)}><option value="">Choose panel</option>{layout.panels.map(p=><option key={p.id} value={p.id}>{panelName(p.id)}</option>)}</select></label><label>Position<select value={dockPosition} onChange={e=>setDockPosition(e.target.value)}>{["left","right","above","below","tab"].map(pos=><option key={pos}>{pos}</option>)}</select></label><label>Relative to<select value={dockTo} onChange={e=>setDockTo(e.target.value)}><option value="">Choose target</option>{layout.panels.filter(p=>p.id!==dockFrom).map(p=><option key={p.id} value={p.id}>{panelName(p.id)}</option>)}</select></label><button type="button" disabled={desk.busy||!dockFrom||!dockTo||dockFrom===dockTo} onClick={()=>desk.dock(dockFrom,dockTo,dockPosition)}>Dock</button></div><p>Or drag a panel label onto a pane edge to split, or its center to tab.</p></details></div>
- <div className="dz-desk-arrange">{layout.panels.map((p,i)=><div key={p.id} onDragOver={e=>{if(dragging.current&&!desk.busy)e.preventDefault();}} onDrop={e=>{e.preventDefault();if(dragging.current&&!desk.busy)desk.edit(dragging.current,"drag",p.id);dragging.current=null;}}><strong draggable={!desk.busy} title="Drag to rearrange" onDragStart={e=>{dragging.current=p.id;e.dataTransfer.effectAllowed="move";e.dataTransfer.setData("text/plain",p.id);}} onDragEnd={()=>{dragging.current=null;}}>{panelName(p.id)}</strong><button aria-label={"Move "+panelName(p.id)+" earlier"} disabled={desk.busy||i===0} onClick={()=>desk.edit(p.id,"move",-1)}>←</button><button aria-label={"Move "+panelName(p.id)+" later"} disabled={desk.busy||i===layout.panels.length-1} onClick={()=>desk.edit(p.id,"move",1)}>→</button><button aria-label={"Resize "+panelName(p.id)+" smaller"} disabled={desk.busy||p.size===1} onClick={()=>desk.edit(p.id,"resize",-1)}>−</button><button aria-label={"Resize "+panelName(p.id)+" larger"} disabled={desk.busy||p.size===4} onClick={()=>desk.edit(p.id,"resize",1)}>+</button>{p.id.startsWith("c_")&&<button type="button" aria-label={"Remove "+panelName(p.id)} disabled={desk.busy||layout.panels.length<=2} onClick={()=>{const next=removeRecordedPanel(layout,p.id);if(next)desk.propose(next);}}>×</button>}</div>)}</div>{configNotice&&<p role="status">{configNotice}</p>}
+ <div className="dz-desk-arrange">{layout.panels.map((p,i)=><div key={p.id} onDragOver={e=>{if(dragging.current&&!desk.busy)e.preventDefault();}} onDrop={e=>{e.preventDefault();if(dragging.current&&!desk.busy)desk.edit(dragging.current,"drag",p.id);dragging.current=null;}}><strong draggable={!desk.busy} title="Drag to rearrange" onDragStart={e=>{dragging.current=p.id;e.dataTransfer.effectAllowed="move";e.dataTransfer.setData("text/plain",p.id);}} onDragEnd={()=>{dragging.current=null;}}>{panelName(p.id)}</strong><button aria-label={"Move "+panelName(p.id)+" earlier"} disabled={desk.busy||i===0} onClick={()=>desk.edit(p.id,"move",-1)}>←</button><button aria-label={"Move "+panelName(p.id)+" later"} disabled={desk.busy||i===layout.panels.length-1} onClick={()=>desk.edit(p.id,"move",1)}>→</button><button aria-label={"Resize "+panelName(p.id)+" smaller"} disabled={desk.busy||p.size===1} onClick={()=>desk.edit(p.id,"resize",-1)}>−</button><button aria-label={"Resize "+panelName(p.id)+" larger"} disabled={desk.busy||p.size===4} onClick={()=>desk.edit(p.id,"resize",1)}>+</button>{p.id.startsWith("c_")&&<button type="button" aria-label={"Remove "+panelName(p.id)} disabled={desk.busy||layout.panels.length<=2} onClick={()=>{const next=removeRecordedPanel(layout,p.id);if(next)desk.propose(next,{preserveBase:true});}}>×</button>}</div>)}</div>{configNotice&&<p role="status">{configNotice}</p>}
  <details className="dz-layout-portable"><summary>Import or export a layout</summary><p>Share presentation settings only. Response-bound application data and permissions are not included.</p><label>Layout configuration<textarea rows={5} maxLength={8192} value={configText} onChange={e=>editConfig(e.target.value)}/></label><div className="dz-center-row-actions"><button type="button" disabled={desk.busy||responseBoundLayout(layout)} onClick={()=>{const value=exportDeskConfiguration(layout);if(value)editConfig(value,"Configuration ready to copy.");}}>Export current layout</button><button type="button" disabled={desk.busy||!configText.trim()} onClick={()=>{const value=importDeskConfiguration(configText);editConfig(configText,value&&desk.propose(value)?"Valid configuration previewed; save only if desired.":"Invalid or unsupported configuration; no layout changed.");}}>Preview imported layout</button></div>{configNotice&&<p role="status">{configNotice}</p>}</details></details></>}
  {grid.tabGroups.map(group=><WorkspaceTabGroup key={group.path} group={group} panelName={panelName} chooseTab={chooseTab}/>)}
  </section>}
+ {visible&&!focusId&&deskSplitters(layout).filter(p=>grid.visible.has(p.first)&&grid.visible.has(p.second)).map(pair=><div key={"splitter:"+pair.id} className="dz-pane-splitter-track" style={grid.cells[pair.first]}><DeskSplitter layout={layout} pair={pair} desk={desk} panelName={panelName}/></div>)}
  {ordered.map(id=>id==="chat"?panels.chat:<div key={id} data-panel-id={id} className="dz-desk-slot" style={visible?grid.cells[id]:undefined} hidden={!visible||!grid.visible.has(id)}>{panels[id]}</div>)}
  </div>;
 }

@@ -320,3 +320,36 @@ export function removeRecordedPanel(layout,id){
  const next={panels,tree:detach(deskTree(layout),id),...(bindings.length?{bindings}:{})};
  return validDeskLayout(next)?next:null;
 }
+
+// Compare canonical structure, not JSON property insertion order. PostgreSQL
+// JSONB and Pydantic may order keys differently from the browser.
+export function sameDeskLayout(a,b){
+ if(a===null||b===null)return a===b;
+ if(!validDeskLayout(a)||!validDeskLayout(b))return false;
+ const canonical=v=>Array.isArray(v)?v.map(canonical):v&&typeof v==="object"?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;
+ return JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
+}
+// A direct splitter acts on adjacent leaves in the same split group. Keep
+// the total weight constant and the original binding identities unchanged.
+export function deskSplitters(layout){
+ if(!validDeskLayout(layout))return [];
+ const result=[];
+ function visit(n,path){
+  if(n.type==="panel")return;
+  if(n.type==="split")for(let i=0;i<n.children.length-1;i++){
+   const a=n.children[i],b=n.children[i+1];
+   if(a.type==="panel"&&b.type==="panel")result.push({id:path+"."+i,axis:n.axis,first:a.id,second:b.id});
+  }
+  n.children.forEach((c,i)=>visit(c,path+"."+i));
+ }
+ visit(deskTree(layout),"0");return result;
+}
+export function resizeDeskPair(layout,splitter,delta){
+ if(!validDeskLayout(layout)||!Number.isInteger(delta)||Math.abs(delta)>3)return layout;
+ const pair=deskSplitters(layout).find(p=>p.id===splitter?.id&&p.first===splitter.first&&p.second===splitter.second&&p.axis===splitter.axis);
+ if(!pair)return layout;
+ const a=layout.panels.find(p=>p.id===pair.first),b=layout.panels.find(p=>p.id===pair.second);
+ const amount=Math.max(1-a.size,b.size-4,Math.min(4-a.size,b.size-1,delta));
+ if(!amount)return layout;
+ return {...layout,panels:layout.panels.map(p=>p.id===a.id?{...p,size:p.size+amount}:p.id===b.id?{...p,size:p.size-amount}:p)};
+}

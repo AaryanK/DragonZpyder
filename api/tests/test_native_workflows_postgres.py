@@ -590,6 +590,13 @@ def test_workspace_saved_state_real_postgres_concurrency_and_workflow_readback()
                 assert (await chat._read_workspace_values(db,key))["revision"]==2
                 assert (await chat._read_conversation_desk(db,owner,cid))["layout"]==layout
                 assert (await chat._read_conversation_desk(db,owner,other))["layout"] is None
+                mixed={"panels":[{"id":"chat","size":2},{"id":"c_first","size":2},{"id":"c_second","size":2}],
+                    "bindings":[{"id":"c_first","request_id":str(rid),"widget_index":0,"component_id":"c_widget"},
+                                {"id":"c_second","request_id":str(uuid4()),"widget_index":0,"component_id":"c_widget"}]}
+                with pytest.raises(HTTPException) as exc:
+                    await chat._write_conversation_desk(db,owner,cid,chat.ConversationLayoutPatch(expected_revision=1,layout=mixed))
+                assert exc.value.status_code==404
+                assert (await chat._read_conversation_desk(db,owner,cid))["layout"]==layout
                 for user,conv in (("other-owner",cid),(owner,other)):
                     with pytest.raises(HTTPException) as exc:
                         await chat._workspace_value_key(db,user,conv,rid,path,digest)

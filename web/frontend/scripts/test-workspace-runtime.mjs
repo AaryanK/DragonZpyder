@@ -4,7 +4,7 @@ import {readFileSync,existsSync} from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {inspectBinarySTL,spatialViewAction} from "../src/spatial-mesh.js";
-import {layoutBindings,appendRecordedApplication,removeRecordedPanel,exportDeskConfiguration,importDeskConfiguration,datasetMatrix,aggregateDatasetComparison,datasetHistoryChange,datasetHistoryMove,focusDeskGrid,normalizeProposalLayout,buildDatasetArguments,deriveNumericDataset,projectRecordedDataset,validDeskLayout,deskGrid,dockDesk,editDesk,DEFAULT_DESK} from "../src/workspace-layout.js";
+import {sameDeskLayout,deskSplitters,resizeDeskPair,layoutBindings,appendRecordedApplication,removeRecordedPanel,exportDeskConfiguration,importDeskConfiguration,datasetMatrix,aggregateDatasetComparison,datasetHistoryChange,datasetHistoryMove,focusDeskGrid,normalizeProposalLayout,buildDatasetArguments,deriveNumericDataset,projectRecordedDataset,validDeskLayout,deskGrid,dockDesk,editDesk,DEFAULT_DESK} from "../src/workspace-layout.js";
 test("recursive layouts, tabs, docking and legacy compatibility",()=>{
  const tree={panels:DEFAULT_DESK.panels,tree:{type:"split",axis:"horizontal",children:[{type:"split",axis:"vertical",children:[{type:"panel",id:"work"},{type:"panel",id:"sources"}]},{type:"panel",id:"chat"}]}};
  assert.ok(validDeskLayout(DEFAULT_DESK));assert.ok(validDeskLayout(tree));
@@ -191,4 +191,15 @@ test("every existing renderer has a versioned placement contract; legacy replies
   const py=readFileSync(server,"utf8"),match=py.match(/WIDGET_CONTRACTS = json\.loads\(r'''([\s\S]+?)'''\)/);
   assert.ok(match);assert.deepEqual(JSON.parse(match[1]),WIDGET_CONTRACTS);
  }
+});
+
+test("layout readback ignores property ordering; direct splitters retain bounds and source identity",()=>{
+ const layout={panels:[{id:"chat",size:2},{id:"files",size:2}]};
+ assert.ok(sameDeskLayout(layout,{panels:[{size:2,id:"chat"},{size:2,id:"files"}]}));
+ assert.equal(sameDeskLayout(layout,{panels:[{size:2,id:"files"},{size:2,id:"chat"}]}),false);
+ const pair=deskSplitters(layout)[0];
+ const next=resizeDeskPair(layout,pair,3);
+ assert.deepEqual(next.panels.map(p=>p.size),[3,1]);
+ assert.deepEqual(resizeDeskPair(next,pair,-3).panels.map(p=>p.size),[1,3]);
+ assert.equal(resizeDeskPair(layout,{...pair,second:"sources"},1),layout);
 });
