@@ -1,5 +1,11 @@
 # Codebase change records
 
+## 2026-12-13 — Scientific browser acceptance and chart inspection
+
+- `web/frontend/tests/native-routing.spec.js`: Exercise scientific scene arrows, reactive plot paths, computed MathML, reset, invalid expression rejection, chart value inspection, responsive rendering and history restoration in the native chat fixture.
+- `web/frontend/src/GenerativeUI.jsx`: Improve categorical line chart labels, numeric ticks and accessible inspection; allow scene handles to bind to bounded local controls.
+- `api/agent_platform/surfaces/web.py`: Document optional line axes and scene handles in the scientific discovery contract.
+
 ## 2026-12-13 — Composable scientific Web presentation
 
 - `api/agent_platform/surfaces/web.py`: Describe focused native scientific scenes, mathematical expression plots, animation controls and shared reactive values; route explicit diagram requests away from ASCII and unnecessary computer allocation.
