@@ -118,3 +118,27 @@ def test_metadata_batch_overlaps_and_preserves_partial_results(monkeypatch):
         result=await asyncio.wait_for(managed._discover_metadata_batch(None,"owner",[("one","a"),("two","b")],set()),timeout=2)
         assert result==[("one",[{"name":"read","description":"Read"}]),("two",None)]
     asyncio.run(scenario())
+
+
+def test_completed_reviewed_read_captures_exact_app_resource_without_replay(monkeypatch):
+    import hashlib
+    from agent_platform import mcp_connection_http as routes
+    alias="c"+"a"*30
+    uri="ui://example/dashboard.html"
+    grant=broker.McpGrant(alias,config()["mcp_url"],frozenset({"service.example.com"}),{"Authorization":"Bearer synthetic"},frozenset({"lookup"}),"sdk_auto",isolated=True)
+    manager=SimpleNamespace(grant_catalog=AsyncMock(return_value=grant))
+    capture=[]
+    cat=managed.ManagedMcpRunCatalog([broker.CatalogGrant(grant,frozenset({"lookup"}))],owner="owner",manager=manager,scheduled=False,authorize=AsyncMock(),app_results=capture,app_policies={alias:{uri}})
+    monkeypatch.setattr(routes,"app_views_enabled",lambda:True)
+    inventory=AsyncMock(return_value=[{"tool_name":"lookup","resource_uri":uri}])
+    monkeypatch.setattr(mcp_host,"app_resource_catalog",inventory)
+    result={"content":[{"type":"text","text":"recorded"}],"structuredContent":{"value":7}}
+    receipt=SimpleNamespace(result_sha256="b"*64)
+    asyncio.run(cat._capture_app_result(grant,alias,"lookup",{"x":7},result,receipt))
+    assert len(capture)==1 and capture[0]["result"]==result and capture[0]["arguments"]=={"x":7}
+    assert capture[0]["resource_id_sha256"]==hashlib.sha256(uri.encode()).hexdigest()
+    asyncio.run(cat._capture_app_result(grant,alias,"lookup",{"x":"synthetic"},result,receipt))
+    assert inventory.await_count==1 and len(capture)==1
+    inventory.return_value=[{"tool_name":"lookup","resource_uri":"ui://example/other.html"}]
+    asyncio.run(cat._capture_app_result(grant,alias,"lookup",{},result,receipt))
+    assert len(capture)==1

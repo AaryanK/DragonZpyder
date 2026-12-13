@@ -3399,3 +3399,6 @@ Source-grounded discovery only, not native interactive GenUI or signed APK accep
 - `web/frontend/src/WorkspaceDesk.jsx`: do not apply account layout without an active conversation scope.
 - `api/tests/test_mcp_connections.py`: verify app action route binds exact resource/session, denies arbitrary writes and revocation, and only prepares review.
 - `api/tests/test_mcp_actions.py`: PostgreSQL test of app-origin one-shot approval, bound resource identity and sanitized result delivery.
+
+- `web/frontend/tests/native-routing.spec.js`: exercise official SDK app-origin write through visible exact review, verify no approval before user click and actual returned result.
+- `api/tests/test_dynamic_mcp_onboarding.py`: verify recorded read presentation binds live reviewed resource and does not capture credential-bearing or reassociated inputs.
