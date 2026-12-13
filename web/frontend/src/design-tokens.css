@@ -728,3 +728,12 @@ body:has(.v4-settings-shell){background:var(--dz-shell-bg)}
 #app-shell.dz-luminous-v4 .fe15-file-visual small{z-index:1}
 
 #app-shell.dz-luminous-v4 .v4-app-grid .fe15-app-group{grid-column:1/-1;margin:5px 0 0;font-size:14px;font-weight:650;color:var(--v4-muted)}
+
+.fe15-workflow-editor{display:grid;gap:12px;padding:16px;border:1px solid var(--dz-shell-line);border-radius:14px;background:var(--dz-shell-surface)}
+.fe15-workflow-editor label,.fe15-workflow-editor fieldset{display:grid;gap:6px;min-width:0}
+.fe15-workflow-editor textarea,.fe15-workflow-editor input:not([type=checkbox]){width:100%;box-sizing:border-box;min-width:0;padding:8px;border:1px solid var(--dz-shell-line);background:var(--dz-shell-bg);color:var(--dz-shell-text);border-radius:8px;font:inherit}
+.fe15-workflow-editor textarea{min-height:76px;resize:vertical}
+.fe15-workflow-nodes{display:grid;gap:6px}
+.fe15-workflow-nodes>div{display:grid;justify-items:center;gap:6px}
+.fe15-workflow-nodes button{display:grid;text-align:left;gap:4px;width:100%;max-width:560px;white-space:normal;overflow-wrap:anywhere}
+.fe15-workflow-nodes button[aria-pressed=true]{outline:2px solid var(--dz-shell-accent)}
