@@ -34,6 +34,10 @@ TOOL_DESCRIPTIONS = {
         "Python libraries are exposed by computer_python; do not assume shell python3 "
         "uses the same environment. pip and npm are declared, but network is disabled: "
         "do not attempt network downloads or package installation from registries. "
+        "On the expanded namespace image, install cached wheels into a task-local directory "
+        "with /opt/operly-py/bin/python -m pip --isolated install --no-index "
+        "--only-binary=:all: --find-links=/opt/dz-wheelhouse --target ./deps PACKAGE; "
+        "verify the cache exists first and add the directory to sys.path explicitly. "
         "Relative workspace paths; 1-60 second deadline. Check exit code and outputs. "
         "Files persist within this run; a later request may reuse them only under "
         "an authorized warm-session policy. Publish durable outputs through an authorized tool."
@@ -89,6 +93,17 @@ Computer capability manifest (declared sandbox template; not live verification):
   For substantial renders, validate video dimensions, duration, decoding and
   actual visible frames before claiming completion. Headless CPU only; no
   GPU or graphical desktop entitlement. Online package installs remain unavailable.
+- Candidate additional CPU applications: /opt/dz-manimgl/bin/manimgl (3Blue1Brown),
+  Blender in background mode, OpenSCAD CLI and FreeCAD's command-line engine.
+  Confirm actual executable and headless rendering before promising any output.
+  ManimGL has its own Python environment; do not mix it with Manim Community.
+- For cached Python installation use the exact offline pip command above.
+  User-supplied authorized local wheels can be installed into a project directory
+  with --no-index. Never install into the image or attempt privileged installation.
+  Persist project dependencies only when the authorized persistent disk is active.
+- For video review use computer_review_render on the finished video when bound.
+  Review the returned sampled-frame findings, correct defects and rerender.
+  Verify audio separately and do not describe sampling as full-video validation.
 - Check required imports/commands as needed; report missing dependencies honestly.
   Do not claim engines not listed are installed, or bypass offline restrictions.
 - The same task-scoped workspace is shared by computer tools within this run.
