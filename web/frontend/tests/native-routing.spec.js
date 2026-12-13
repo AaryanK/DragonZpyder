@@ -424,16 +424,14 @@ test("Library lists authenticated files with real download destinations and filt
 });
 
 
-test("home preserves word boundaries and wrapping chip groups",async({page})=>{
+test("home preserves word boundaries and responsive capability navigation",async({page})=>{
   await page.setViewportSize({width:390,height:844});
   await page.goto("/");
-  await expect(page.getByRole("heading",{name:/We need to connect them/})).toBeVisible();
-  const status=page.locator(".dz-status-strip b").first();
-  await expect(status).toContainText("Personal AI Early access");
-  const chips=page.locator(".dz-model-pills");
-  await expect(chips.locator(".model-pill")).toHaveCount(4);
-  await expect(chips).toHaveCSS("flex-wrap","wrap");
-  await expect(chips).toHaveCSS("gap","8px");
+  await expect(page.getByRole("heading",{name:/Put intelligence to work/})).toBeVisible();
+  await expect(page.locator(".dz-status-strip b").first()).toContainText("Personal workspace Live in production");
+  await expect(page.locator("#capabilities .product-card")).toHaveCount(6);
+  await expect(page.locator("#workflows")).toBeVisible();
+  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
 });
 
 

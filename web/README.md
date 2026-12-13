@@ -13,30 +13,13 @@
 
 This directory is the source for `dragonzpyder.xyz`.
 
-## Core positioning (October 2026)
+## Current product positioning (December 2026)
 
-**DragonZpyder is building the connective layer for independent AI**, not chiefly marketing another Personal assistant. Lead with the fragmented model and app ecosystem, then the solution: a compatible AI Mesh, one coherent experience, and Project IC / AIC as a proposed unified usage-credit balance. Operly is the governed execution backbone; existing DragonZpyder Personal is an early-access starting point.
+DragonZpyder is a general-purpose AI agent platform and Personal workspace live in production. Public pages describe conversation, research, multimodal input, artifacts, connected apps, isolated code execution, adaptive interfaces and supported durable workflows. Availability is account-, permission-, provider- and runtime-dependent. Operly is a separate business product with its own authorization boundary.
 
-The purpose is to connect independent providers (reasoning, coding, image, video, audio, agents) and participating third-party AI applications into compound workflows, with visible model choice, permissions, cost and spending limits.
+The canonical public landing page is `frontend/src/HomeTemplate.jsx`; `frontend/index.html` contains search and social metadata. Historical product research is not an active offering. Do not infer full production qualification from a deployed page or recorded workflow.
 
-**Economic promise:** a user should be able to fund a DragonZpyder balance once and spend small amounts across services participating through permitted interfaces, rather than needing a premium subscription everywhere. The illustrative $20 allocation on the public site is hypothetical and must not be treated as live pricing, an announced offer, or existing partnerships.
-
-**Non-negotiable honesty:** do not promise universal access, bypass subscriptions, claim external credits transfer, imply vendor partnerships, or present AIC as an issued crypto/transferable currency. Integration availability follows each vendor's technical access and commercial terms. Provider policies, payments compliance and cost recovery matter.
-
-The homepage should introduce these concepts before describing the narrower currently available Personal AI interface. Use the existing grounded editorial palette and avoid decorative AI marketing cliches.
-
-## Interface direction
-
-The web surface and the Personal interface must look and feel like one product, not two unrelated AI demos.
-
-- **Visual language:** graphite/ink surfaces, warm ember/copper emphasis, neutral type, restrained serif editorial moments, thin lines, and deliberate spacing. Avoid neon purple, abstract gradient glows, floating dashboard tiles, and decorative effects that carry no information.
-- **Show the actual product:** Personal conversation, scoped capabilities, approvals, and clear execution status. Do not fabricate customer logos, testimonials, completion rates, live model availability, or connected services.
-- **Keep examples honest:** example interactions on the landing page are labelled illustrative and never expose inert controls that look actionable.
-- **Separate status from aspiration:** Personal AI and Operly have concrete experiences; AI Mesh and Project IC remain labelled planned/research until implemented.
-- **Keep the boundaries:** frontend changes must preserve the existing element IDs consumed by `home.js` and `app.js`, same-origin API routing, and Personal-only permissions. Visual redesign is not a reason to widen authority.
-- **Ship accessibly:** responsive mobile and desktop layouts, visible keyboard focus, semantic navigation and readable contrast, support for reduced motion.
-
-Public page: `index.html` (self-contained styles). Authenticated experience: `app.html`, `app.css`, `app.js`. The common palette should evolve together; treat `app.js` selectors and backend endpoints as functional contracts.
+Preserve the visual identity, responsive navigation, keyboard access, server-enforced permissions and existing canonical routes. Do not add fabricated metrics, partnerships, live provider claims or unsupported workflow guarantees.
 
 ## Deployment
 
@@ -50,20 +33,6 @@ The first consolidation commit intentionally pins the existing favicon/social pr
 ## Legacy boundary
 
 `chat.html` redirects to the governed `/app.html` product. Direct RunPod/OpenAI-compatible browser inference is prohibited and checked in CI.
-
-## AI Mesh and Project IC direction (October 2026)
-
-The public landing page also documents a broader **planned** vision alongside the already implemented Personal AI frontend:
-
-- **AI Mesh:** a model-agnostic consumer interface, selectable primary models, bounded delegation to specialist models, creative services, explicit approvals, usage metering and task spending limits. A model gateway such as OpenRouter is an implementation candidate, not a completed integration.
-- **Project IC:** an exploratory shared wallet and usage-ledger concept for participating AI applications, allowing small metered experiences alongside subscriptions. External credits are not automatically portable; partner contracts and payment compliance are prerequisites.
-- **Compute economy:** longer-term research into verifiable GPU-hours, operations, useful AI work and contractual redemption for computing services. FLOPs do not directly measure intelligence and do not by themselves back a stable currency.
-- **Motivation:** accessible AI across backgrounds and languages, with imagery of fire as creative energy and the spider that weaves a web without becoming confined by it. These philosophical inspirations are inclusive, not product access requirements.
-
-**Implementation status:** these are roadmap/research initiatives, not claims that the wallet, partner marketplace, multi-model consumer hub or currency is live. The production runtime and approved-action boundary described above remain unchanged.
-
-**Proposed order:** prototype a provider-connected model selector and usage controls; validate unit economics; pilot an auditable ledger; then explore consenting partner integrations and regulated settlement, before any transferable-credit or compute-backed instrument.
-
 
 ## Live realtime companion
 

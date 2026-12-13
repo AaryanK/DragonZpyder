@@ -14,7 +14,12 @@ for (const page of ["index", "app", "account", "admin"]) {
 const home = readFileSync(resolve(dist, "index.html"), "utf8");
 const app = readFileSync(resolve(dist, "app.html"), "utf8");
 const account = readFileSync(resolve(dist, "account.html"), "utf8");
-assert.match(home, /Make progress|best of AI|All that intelligence/i);
+assert.match(home, /Think\. Create\. Get things done\./i);
+assert.match(home, /Live in production/i);
+assert.doesNotMatch(home, /AI Mesh|Project IC|AI Credits|Early access/i, "Retired product positioning must not appear on the public homepage");
+for (const id of ["personal", "capabilities", "workflows", "ecosystem"]) {
+  assert.ok(home.includes(`id="${id}"`) && home.includes(`href="#${id}"`), `Missing landing section or navigation: ${id}`);
+}
 assert.match(home, /runtime-dot/);
 assert.match(home, /href="\/app"/, "Marketing CTA must link to the canonical React page");
 for (const [name, markup] of [["home", home], ["app", app], ["account", account]]) {

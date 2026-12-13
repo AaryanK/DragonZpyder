@@ -1,5 +1,16 @@
 # Codebase change records
 
+- `web/frontend/tests/native-routing.spec.js`: Update mobile homepage browser test for current capability grid, production availability and no horizontal overflow; replace obsolete chip-group assertions. Browser CI pending.
+
+## 2026-12-13 — Public product positioning refresh
+
+- `web/frontend/src/HomeTemplate.jsx`: Replace outdated AI Mesh, Project IC and early-access marketing with the deployed Personal workspace, multimodal inputs, artifacts, MCP/native app integrations, isolated code, adaptive UI and supported durable workflows. Preserve account-aware sign-in, canonical routes, runtime indicators, responsive layout and Operly's separate ownership. No authorization or runtime changes.
+- `web/frontend/index.html`: Align page title, search description and social metadata with current product positioning.
+- `web/frontend/scripts/check-build.mjs`: Assert production availability copy, capability/workflow navigation and absence of retired marketing terminology in prerendered homepage output.
+- `README.md`, `web/README.md`, `web/frontend/README.md`: Align public and contributor-facing product descriptions; retain engineering constraints and distinguish production availability from independently verified feature readiness.
+- Verification: source transformation and readback; build, CI, live deployment and feature-level acceptance not established by this change.
+
+
 - `web/frontend/tests/native-routing.spec.js`: Add authenticated synthetic desktop/mobile screenshot matrix for homepage, composer, apps, files, tasks, computer, customization and account settings; assert no root horizontal overflow and required controls. Captures are review evidence, not approved pixel goldens.
 - `.github/workflows/web.yml`: Publish FE15 screenshot artifacts on success or failure so visual review evidence remains available; no production credential use. CI pending.
 

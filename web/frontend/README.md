@@ -5,8 +5,8 @@ continues to serve the compiled frontend and private APIs in production.
 
 ## Source of truth
 
-- `src/HomeTemplate.jsx` — existing landing design, sections, typography, and navigation.
-- `src/PersonalTemplate.jsx` — existing chat, AI Mesh, and voice interface.
+- `src/HomeTemplate.jsx` — canonical public landing page, current capability descriptions, navigation and production availability boundaries.
+- `src/PersonalTemplate.jsx` — authenticated Personal workspace and voice interface, including compatibility surfaces.
 - `src/AccountTemplate.jsx` — existing account, sign-in and signup forms.
 - `src/pages.jsx` — page orchestration and transitional controllers.
 - `src/runtime.jsx` — React runtime status components.
