@@ -314,6 +314,10 @@ class ScopedComputerTransport(ComputerTransport):
     def command_deadline_limit(self):
         return 120 if (self.backend.startswith('namespace:') and os.getenv('DRAGONZPYDER_COMPUTER_EXTENDED_COMMANDS_ENABLED') == '1') else 60
 
+    @property
+    def durable_command_deadline_limit(self):
+        return 480 if (self.backend.startswith('namespace:') and os.getenv('DRAGONZPYDER_COMPUTER_DURABLE_LONG_COMMANDS_ENABLED') == '1') else self.command_deadline_limit
+
     async def execute_authorized(self, *, sandbox_id: str, scope: ComputerScope,
                                  tool_id: str, args: dict) -> dict:
         self._session(sandbox_id, scope)
@@ -321,7 +325,7 @@ class ScopedComputerTransport(ComputerTransport):
                 or "background" in args or "env" in args):
             raise ValueError("Invalid scoped computer operation")
         deadline = args.get("timeout_seconds", 30)
-        if type(deadline) is not int or not 1 <= deadline <= self.command_deadline_limit:
+        if type(deadline) is not int or not 1 <= deadline <= self.durable_command_deadline_limit:
             raise ValueError("Invalid computer tool deadline")
         return await self._call("POST", f"/v2/computer/sessions/{sandbox_id}/tools/{tool_id}",
                                 {"scope": scope.wire(), "arguments": args}, timeout=max(90, deadline+35))
