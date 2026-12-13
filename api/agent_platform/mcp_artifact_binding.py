@@ -46,7 +46,7 @@ def _file_ids(ids):
     return parsed
 
 
-async def prepare_binding(policy, arguments, ids, *, owner, run_id, selected_ids, db_factory):
+async def prepare_binding(policy, arguments, ids, *, owner, run_id, selected_ids, db_factory, conversation_id=None):
     adapter = adapter_for_policy(policy)
     if adapter is None:
         raise PermissionError("No reviewed binary adapter for this action")
@@ -56,7 +56,8 @@ async def prepare_binding(policy, arguments, ids, *, owner, run_id, selected_ids
     async with db_factory() as db:
         for fid in parsed:
             await artifacts.require_run_artifact(db, owner=owner, file_id=fid,
-                selected_ids=selected_ids, run_id=run_id)
+                selected_ids=selected_ids, run_id=run_id,
+                **({"conversation_id":conversation_id} if conversation_id is not None else {}))
         rows = await artifacts.describe(db, owner=owner, ids=parsed)
     if sum(row["size"] for row in rows) > MAX_ARTIFACT_BYTES:
         raise ValueError("Combined attachments exceed artifact transport bound")
@@ -197,7 +198,7 @@ def _validate_specs(specs, *, with_id=False):
             _file_ids([spec["file_id"]])
 
 
-async def prepare_schema_binding(policy,arguments,specs,*,owner,run_id,selected_ids,db_factory):
+async def prepare_schema_binding(policy,arguments,specs,*,owner,run_id,selected_ids,db_factory,conversation_id=None):
     if not schema_binding_allowed(policy) or type(arguments) is not dict:
         raise PermissionError("Artifact binding outside authorized MCP action")
     if len(json.dumps(arguments,ensure_ascii=True,allow_nan=False).encode())>16000:
@@ -209,7 +210,8 @@ async def prepare_schema_binding(policy,arguments,specs,*,owner,run_id,selected_
     async with db_factory() as db:
         for fid in dict.fromkeys(ids):
             await artifacts.require_run_artifact(db,owner=owner,file_id=fid,
-                selected_ids=selected_ids,run_id=run_id)
+                selected_ids=selected_ids,run_id=run_id,
+                **({"conversation_id":conversation_id} if conversation_id is not None else {}))
         rows=await artifacts.describe(db,owner=owner,ids=list(dict.fromkeys(ids)))
     by_id={row["id"]:row for row in rows}
     files=[]
