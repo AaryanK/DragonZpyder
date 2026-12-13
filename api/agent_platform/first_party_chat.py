@@ -2593,6 +2593,14 @@ async def _continuation_context(db, *, owner, conversation_id, previous_id, sele
     ancestors=[previous_id]
     seen={previous_id}
     prior=report
+    recovered_quality={}
+    def retain_quality(value):
+        for item in value.get("artifact_quality",[]) if isinstance(value.get("artifact_quality"),list) else []:
+            if (isinstance(item,dict) and isinstance(item.get("id"),str)
+                    and isinstance(item.get("sha256"),str) and item.get("decode_checked") is True
+                    and item.get("structural_readback") is True):
+                recovered_quality.setdefault(item["id"],item)
+    retain_quality(report)
     origin=report.get("incomplete_resume")
     requires_reconciliation=(report.get("recovery_requires_reconciliation") is True or
                              report.get("termination_reason")=="external_outcome_unconfirmed")
@@ -2613,6 +2621,7 @@ async def _continuation_context(db, *, owner, conversation_id, previous_id, sele
             break
         ancestors.append(parent)
         seen.add(parent)
+        retain_quality(prior)
         requires_reconciliation=(requires_reconciliation or prior.get("recovery_requires_reconciliation") is True
                                  or prior.get("termination_reason")=="external_outcome_unconfirmed")
         if isinstance(prior.get("incomplete_resume"),dict):
@@ -2643,7 +2652,9 @@ async def _continuation_context(db, *, owner, conversation_id, previous_id, sele
           "recoverable_artifacts":[artifacts.metadata(r) for r in available if r["id"] in ids],
           "omitted_artifact_count":sum(r["id"] not in ids for r in available),
           "requires_reconciliation":requires_reconciliation,
-          "ancestor_count":len(ancestors)}
+          "ancestor_count":len(ancestors),
+          "recovered_quality":[recovered_quality[str(r["id"])] for r in available if r["id"] in ids
+              and str(r["id"]) in recovered_quality and recovered_quality[str(r["id"])]["sha256"]==r["sha256"]]}
     if isinstance(origin,dict):
         try:
             root=UUID(str(origin.get("root_request_id")))
@@ -2694,6 +2705,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             selected,context=await _continuation_context(db,owner=user,conversation_id=conversation_id,
                 previous_id=continuation_parent,selected=payload.attachment_ids)
         payload=payload.model_copy(update={"attachment_ids":selected})
+        for item in context.get("recovered_quality",[]):
+            quality_receipts[item["id"]]={k:v for k,v in item.items() if k!="id"}
         original=context.pop("original_objective",None)
         if original is not None:
             original_objective_available=True
@@ -3303,7 +3316,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         from .runtime import reconcile_failure_response
         missing = ", ".join(req.get("filename", req.get("format", "file"))
                             for req in delivery["missing"])
-        structure = ", ".join(f"{item['output']}: {item['metric']} >= {item['minimum']}" for item in delivery["structure"]["missing"])
+        structure = ", ".join(f"{item['output']}: {item['metric']} {'<=' if item['metric']=='max_duration_ms' else '>='} {item['minimum']}" for item in delivery["structure"]["missing"])
         missing = "; ".join(part for part in (missing, structure) if part)
         reconcile_failure_response(report, report.get("termination_reason") or "artifact_requirements_unmet",
                                    "Requested downloadable output was not fully verified. Missing or unconfirmed: " + missing +
