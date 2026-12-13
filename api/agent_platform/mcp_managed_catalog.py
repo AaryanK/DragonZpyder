@@ -542,7 +542,20 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
             read_info=await catalog.describe(editor_account,read)
         except Exception as exc:
             return {**failure(exc,read=True),"stage":"preflight","retryable":False}
-        created=await prepare_mcp_action.ainvoke({"provider_id":drive_account,"tool_name":"create_file","arguments":creation})
+        async def stage(account,name,args,key):
+            async with catalog._operation("invoke",account):
+                await catalog._authorize()
+                draft=await mcp_actions.prepare(catalog.manager,owner=catalog.owner,alias=account,
+                    capability=name,arguments=args,conversation_id=catalog.conversation_id,
+                    routine_request=catalog._routine_request,dynamic=True,
+                    automatic_chat=account in catalog._automatic_accounts,
+                    origin_request_id=catalog._origin_request_id,operation_key=key)
+                if draft.get("state")=="connection_authorization_required":return draft
+                return await _dispatch_foreground_draft(catalog,draft,catalog._routine_request)
+        try:
+            created=await stage(drive_account,"create_file",creation,"workspace-create")
+        except Exception as exc:
+            return {**failure(exc),"stage":"create"}
         if created.get("status")!="completed":return {**created,"stage":"create"}
         file=result_object(created.get("result"))
         if not file or file.get("mimeType")!=expected or not isinstance(file.get("id"),str) or not file["id"]:
@@ -550,7 +563,10 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
                     "message":"Drive returned a response but the expected native file identity was not confirmed.",
                     "do_not_retry":True,"action_id":created.get("action_id")}
         ident=file["id"]
-        edited=await prepare_mcp_action.ainvoke({"provider_id":editor_account,"tool_name":write,"arguments":{**updates,id_key:ident}})
+        try:
+            edited=await stage(editor_account,write,{**updates,id_key:ident},"workspace-populate")
+        except Exception as exc:
+            return {**failure(exc),"stage":"populate","file_id":ident}
         if edited.get("status")!="completed":return {**edited,"stage":"populate","file_id":ident,"create_action_id":created.get("action_id")}
         try:
             checked=await catalog.invoke(editor_account,read,{id_key:ident},read_info["schema_sha256"])
