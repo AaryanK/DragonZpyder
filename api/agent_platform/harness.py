@@ -660,7 +660,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             from .computer_artifacts import computer_visual_review_tool,computer_pdf_vision_tool
             native_computer_tools.append(computer_visual_review_tool(computer_artifacts,media_run))
             native_computer_tools.append(computer_pdf_vision_tool(computer_artifacts,media_run))
-            prompt += "\nFor professional artifacts produced in the VM, render actual pages or slides to images and call computer_review_render on representative pages (all when feasible). Correct observed defects before publication; never claim comprehensive visual approval from a partial review."
+            prompt += "\nFor professional artifacts produced in the VM, inspect actual rendered output before publication. Render pages and slides to images; for video call computer_review_render on the actual video and supply the user acceptance criteria. Examine decode results, timestamps, frame and audio signal diagnostics; distinguish intentional black frames or silence from defects. Verify narration content and synchronization separately if supported. Correct material defects, rerender and re-review the changed file before publication. If review fails or a required engine is unavailable, state exactly what is missing; never silently substitute a different engine or bypass the offline boundary. Never claim comprehensive approval from partial review, or claim an unavailable library worked. A matching publication review digest is evidence of reviewed bytes, not proof of objective correctness."
         from langchain.agents.middleware import wrap_model_call
         @wrap_model_call
         async def stop_denied_media_retries(request,handler):
