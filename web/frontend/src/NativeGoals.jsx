@@ -137,6 +137,7 @@ export function NativeGoals(props={}){
 }
 function GoalSession({dashboard=false,activityOnly=false,onNewTask,session}){
   const [filter,setFilter]=useState("All"),[query,setQuery]=useState(""),[requestedWorkflow,setRequestedWorkflow]=useState(null),[graphDraft,setGraphDraft]=useState(null);
+  useEffect(()=>{if(graphDraft)document.querySelector(".fe15-workflow-editor")?.scrollIntoView({block:"nearest"});},[graphDraft]);
   const [goals,setGoals]=useState([]),[detail,setDetail]=useState(null),[selected,setSelected]=useState(null),[loading,setLoading]=useState(true),[error,setError]=useState(""),[cancelTarget,setCancelTarget]=useState(null),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
   const list=useRef(null),lookup=useRef(null),mounted=useRef(true);
   const refresh=useCallback(async()=>{
