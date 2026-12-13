@@ -20,7 +20,8 @@
     "marked": "^15.0.12",
     "pdfjs-dist": "6.5.438",
     "react": "19.2.0",
-    "react-dom": "19.2.0"
+    "react-dom": "19.2.0",
+    "three": "0.180.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.57.0",

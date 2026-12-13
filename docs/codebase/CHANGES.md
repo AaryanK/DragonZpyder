@@ -1,5 +1,16 @@
 # Codebase change records
 
+## 2026-12-13 — First spatial artifact inspection increment (AUI09/11)
+
+- `web/frontend/package.json`: Pin Three.js as the mature browser mesh rendering dependency, loaded only for spatial previews.
+- `web/frontend/package-lock.json`: Lock the pinned MIT Three.js tarball and integrity metadata; npm CI must verify the actual package.
+- `web/frontend/src/spatial-mesh.js`: Validate bounded binary STL bytes and preserve source vertex bounds; implement deterministic clamped camera actions.
+- `web/frontend/src/SpatialArtifactPreview.jsx`: Render authorized local meshes using Three.js STLLoader and OrbitControls, with keyboard controls, cleanup and metadata fallback.
+- `web/frontend/src/NativeFileLibrary.jsx`: Route supported binary STL through the existing authenticated and integrity-checked artifact reader and preview.
+- `api/agent_platform/file_skills.py`: Declare binary STL as a mesh inspection hint without claiming a server CAD parser.
+- `api/agent_platform/surfaces/web.py`: Discover supported spatial preview and limits separately from engineering geometry and compute authority.
+- `web/frontend/scripts/test-workspace-runtime.mjs`: Verify binary bounds, malformed inputs and deterministic camera-action limits.
+
 ## 2026-12-13 — Application navigation and cross-response shared objects
 
 - `web/frontend/src/WorkspaceDesk.jsx`: Discover bounded recorded applications from the current transcript and switch between independently scoped layouts through a reversible preview.

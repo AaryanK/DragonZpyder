@@ -1,6 +1,7 @@
 import {evaluateWorkbook} from "../src/workbook-calc.js";
 import test from "node:test";
 import assert from "node:assert/strict";
+import {inspectBinarySTL,spatialViewAction} from "../src/spatial-mesh.js";
 import {exportDeskConfiguration,importDeskConfiguration,datasetMatrix,aggregateDatasetComparison,datasetHistoryChange,datasetHistoryMove,focusDeskGrid,normalizeProposalLayout,buildDatasetArguments,deriveNumericDataset,projectRecordedDataset,validDeskLayout,deskGrid,dockDesk,editDesk,DEFAULT_DESK} from "../src/workspace-layout.js";
 test("recursive layouts, tabs, docking and legacy compatibility",()=>{
  const tree={panels:DEFAULT_DESK.panels,tree:{type:"split",axis:"horizontal",children:[{type:"split",axis:"vertical",children:[{type:"panel",id:"work"},{type:"panel",id:"sources"}]},{type:"panel",id:"chat"}]}};
@@ -134,4 +135,22 @@ test("portable native layouts exclude response identity and untrusted fields",()
  const bound={panels:[{id:"chat",size:2},{id:"c_editor",size:3}],application:{request_id:"00000000-0000-4000-8000-000000000001",widget_index:0}};
  assert.equal(exportDeskConfiguration(bound),null);
  assert.equal(importDeskConfiguration(JSON.stringify({version:1,layout:bound})),null);
+});
+
+test("binary STL inspection preserves source bounds and rejects malformed meshes",()=>{
+ const bytes=new Uint8Array(134),view=new DataView(bytes.buffer);view.setUint32(80,1,true);
+ const coords=[-1,0,0,2,0,0,0,3,0];coords.forEach((v,i)=>view.setFloat32(96+i*4,v,true));
+ const meta=inspectBinarySTL(bytes);
+ assert.deepEqual(meta,{triangles:1,min:[-1,0,0],max:[2,3,0],dimensions:[3,3,0],units:"unspecified"});
+ let rejected=false;try{inspectBinarySTL(bytes.slice(0,133));}catch{rejected=true;}assert.ok(rejected);
+ view.setFloat32(96,Infinity,true);rejected=false;try{inspectBinarySTL(bytes);}catch{rejected=true;}assert.ok(rejected);
+ view.setUint32(80,50001,true);rejected=false;try{inspectBinarySTL(bytes);}catch{rejected=true;}assert.ok(rejected);
+});
+test("spatial camera controls are deterministic and bounded",()=>{
+ const state={azimuth:0,elevation:0,distance:4};
+ assert.equal(spatialViewAction(state,"zoom_in").distance,3.2);
+ assert.equal(spatialViewAction(state,"rotate_right").azimuth,Math.PI/12);
+ assert.equal(spatialViewAction({...state,distance:.5},"zoom_in").distance,.5);
+ assert.equal(spatialViewAction(state,"unknown"),null);
+ assert.equal(state.distance,4);
 });
