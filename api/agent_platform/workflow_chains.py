@@ -178,7 +178,8 @@ def legacy_workflow_contracts():
 def validate_chain(chain: ToolChain, *, dependencies, allow_computer, available=None, contracts=None):
     if contracts is None:
         from .product_appearance import APPEARANCE_WORKFLOW_CONTRACTS
-        contracts = {**legacy_workflow_contracts(), **APPEARANCE_WORKFLOW_CONTRACTS}
+        from .first_party_chat import WORKSPACE_VALUE_CONTRACTS
+        contracts = {**legacy_workflow_contracts(), **APPEARANCE_WORKFLOW_CONTRACTS, **WORKSPACE_VALUE_CONTRACTS}
     seen={"origin",*("phase:"+name for name in dependencies)}
     previous_steps={}
     for step in chain.steps:
@@ -204,6 +205,33 @@ def validate_chain(chain: ToolChain, *, dependencies, allow_computer, available=
                     AppearanceInput.model_validate(step.arguments)
             except (ValidationError,ValueError):
                 raise ChainRejected("chain_appearance_patch_invalid") from None
+        if step.tool in {"workspace_values_get","workspace_values_update"}:
+            from .first_party_chat import WorkspaceValuesPatch
+            from uuid import UUID
+            import re
+            try:
+                target={key:step.arguments[key] for key in ("request_id","path","digest")}
+                if str(UUID(target["request_id"]))!=target["request_id"] or not re.fullmatch(r"(?:[0-9]|[1-5][0-9]|6[0-3])(?:\.[0-7]){0,3}",target["path"]) or not re.fullmatch(r"[a-f0-9]{64}",target["digest"]):
+                    raise ValueError("Invalid dataset identity")
+                if step.tool=="workspace_values_get":
+                    if set(step.arguments)!=set(target) or step.bindings:
+                        raise ValueError("Dataset identity must be literal")
+                else:
+                    if set(step.arguments)-set(target)-{"expected_revision","values","value_kind"} or "values" not in step.arguments:
+                        raise ValueError("Dataset values must be literal")
+                    revision_ref=step.bindings.get("expected_revision")
+                    if revision_ref is not None:
+                        prior=next((p for p in chain.steps if p.id==revision_ref.source and p.id in previous_steps),None)
+                        if prior is None or prior.tool not in {"workspace_values_get","workspace_values_update"} or revision_ref.path!=["result","revision"] or any(prior.arguments.get(k)!=v for k,v in target.items()):
+                            raise ValueError("Revision must refer to the same dataset")
+                    payload={k:v for k,v in step.arguments.items() if k not in target}
+                    if revision_ref is not None:
+                        payload["expected_revision"]=1
+                    patch=WorkspaceValuesPatch.model_validate(payload)
+                    if patch.expected_revision==0:
+                        raise ValueError("Only an existing saved dataset can be updated")
+            except (ValueError,TypeError,KeyError,AttributeError):
+                raise ChainRejected("chain_workspace_values_invalid") from None
         if step.on_error=="continue" and not contract.can_continue_on_error:
             raise ChainRejected("chain_unsafe_failure_continuation")
         for ref in [*step.bindings.values(),*([step.when] if step.when else [])]:
