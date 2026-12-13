@@ -380,7 +380,7 @@ def _slide_elements(slide, elements, slide_width, slide_height):
                 or (entry["fill"] is not None and (not isinstance(entry["fill"],str)
                     or not re.fullmatch(r"#[0-9a-fA-F]{6}",entry["fill"])))):
             raise ValueError("Invalid slide element")
-        if any(type(entry[k]) not in (int,float) or not math.isfinite(entry[k]) for k in ("x","y","w","h")):
+        if any(type(entry[k]) not in (int,float) or abs(entry[k])>14 or not math.isfinite(entry[k]) for k in ("x","y","w","h")):
             raise ValueError("Invalid slide element position")
         x,y,w,h=[Inches(entry[k]) for k in ("x","y","w","h")]
         if min(x,y)<0 or min(w,h)<Inches(.25) or x+w>slide_width or y+h>slide_height:

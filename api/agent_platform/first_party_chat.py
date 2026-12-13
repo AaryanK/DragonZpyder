@@ -590,7 +590,7 @@ def _workspace_scalar_values(values,kind):
     for value in values:
         if isinstance(value,str):
             result.append(value)
-        elif kind=="numeric" and type(value) in (int,float) and math.isfinite(value) and abs(value)<=1e12:
+        elif kind=="numeric" and type(value) in (int,float) and abs(value)<=1e12 and math.isfinite(value):
             result.append(str(value))
         elif kind=="toggle" and type(value) is bool:
             result.append("1" if value else "0")
@@ -644,7 +644,12 @@ def workspace_value_tools(*,owner,conversation_id,db_factory,authorize,durable=F
             # Existing values must also satisfy the same bounded scalar contract.
             WorkspaceValuesPatch(expected_revision=expected_revision,values=prior["values"],value_kind=value_kind)
             receipt=await _write_workspace_values(db,owner,conversation_id,request_id,path,digest,payload,require_existing_kind=True)
-        return {"request_id":str(request_id),"path":path,"digest":digest,**receipt}
+            checked=await _read_workspace_values(db,key)
+            if checked!=receipt or checked["values"]!=payload.values:
+                raise ToolException("Dataset write outcome unconfirmed; do not replay")
+        from .effect_reconciliation import record_observation
+        return await record_observation({"request_id":str(request_id),"path":path,"digest":digest,**checked},
+                                        source="workspace_dataset_readback",verified=True)
 
     bound=[with_workflow_contract(t,WORKSPACE_VALUE_CONTRACTS[t.name]) for t in (workspace_values_get,workspace_values_update)]
     return bound if durable else [workspace_values_list,*bound]
