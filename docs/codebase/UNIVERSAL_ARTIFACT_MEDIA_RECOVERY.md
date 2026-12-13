@@ -58,3 +58,16 @@ A trusted adapter can persist its observed result directly against the encrypted
 Additional boundary work: completed computer chains wait for confirmed cleanup before finalization; noninteractive foreground MCP actions commit their observed provider response before UI projection. Mixed isolated and persistent namespace modes and unsafe archive entries have explicit regression fixtures. These do not prove arbitrary external business effects.
 
 The namespace allocation request now distinguishes omitted storage mode from explicit `personalFiles:false`. Persistent-disk hosts continue rejecting ambiguous requests. Workflow-owned isolated allocations use explicit false, while persistent Personal operations retain true. This addresses the concurrent persistent-disk regression without removing its original assertion.
+
+
+## December 13 objective continuity increment
+
+A production narrated-video request produced intermediate HTML and MP3 files, then a final MP4, but the subsequent external action was denied. The request transport ledger had settled, while the user objective remained incomplete.
+
+- Failed foreground MCP preparation/workspace creation no longer defaults to an objective-completed result. The guard is conservative: an unrelated successful action cannot cancel a prior failed write.
+- Explicit continuation follows up to eight owner/conversation-scoped recorded request links. It excludes intermediate artifacts and selects final artifacts first, with format diversity so a companion PDF is not crowded out by video variants.
+- New incomplete foreground responses retain the server-owned original request text and root identity privately. Explicit continuation restores that objective and stable routine-action identity while rechecking current account and artifact permissions. Existing records without an original snapshot do not gain retroactive authority or fabricated original text. Exact identity deduplication is not a guarantee against arbitrary changed-argument external mutations.
+- Direct video creation has a native video-format obligation; HTML and audio do not satisfy it. Previously recovered files must be independently read back before crediting their delivery. Structural, semantic and audiovisual verification remain separate.
+- Fixed local permission/policy and provider failure categories are retained in bounded callback telemetry and exposed in per-request admin evidence, never raw errors or arguments.
+
+Regression fixtures cover the denied action, historical final-artifact recovery, original objective preservation, video format matching and diagnostic redaction. Integrated CI and production qualification are pending. The precise historical denial has not been recovered. Open workstation, cross-turn MCP resolution and transport-diagnostic PRs require reconciliation before deployment. Automatic durable continuation, verified external effects, exact mutation reconciliation, intermediate lifecycle and efficiency work are not complete.
