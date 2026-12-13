@@ -43,10 +43,17 @@ def digest(value):
     return hashlib.sha256(canonical(value)).hexdigest()
 
 
-def policy_identity(provider,capability,*,dynamic=False):
+def policy_identity(provider,capability,*,dynamic=False,provider_read=False):
     scopes=dict(provider.approval_tools).get(capability)
     app_permissions=dict(provider.app_permissions).get(capability)
-    if dynamic:
+    from .google_workspace_mcp import provider_is_google
+    google_form=(provider_is_google(provider) and provider.provider_id!="googlepeople"
+                 and os.getenv("DRAGONZPYDER_MCP_INTERACTIVE_ACTIONS_ENABLED")=="1")
+    if provider_read:
+        if dynamic or not google_form or capability not in provider.readonly_tools:
+            raise ConnectionDenied("Provider read continuation unavailable")
+        scopes=()
+    elif dynamic:
         if capability in provider.readonly_tools or scopes is not None or provider.provider_id=="operly":
             raise ConnectionDenied("Dynamic action overlaps reviewed policy")
         scopes=()
@@ -67,6 +74,9 @@ def policy_identity(provider,capability,*,dynamic=False):
         policy["routine_eligible"]=True
     if capability in provider.interactive_action_tools:
         policy["interactive_form"]=True
+    if google_form and (dynamic or provider_read):
+        policy.update(interactive_form=True,provider_driven_form=True,routine_eligible=True)
+        if provider_read:policy["provider_read"]=True
     return policy
 
 
@@ -78,19 +88,19 @@ def routine_request_matches(policy, arguments, prompt):
     broker independently enforce ownership, scopes, schema and arguments.
     Interactive and explicitly non-routine actions retain their review path.
     """
-    return bool(policy.get("routine_eligible") and not policy.get("interactive_form")
+    return bool(policy.get("routine_eligible") and (not policy.get("interactive_form") or policy.get("provider_driven_form"))
                 and type(arguments) is dict
                 and isinstance(prompt, str) and prompt.strip())
 
 
-async def resolve(manager,owner,alias,capability,*,automatic_chat=False,dynamic=False,foreground_action=False,app_view=None):
+async def resolve(manager,owner,alias,capability,*,automatic_chat=False,dynamic=False,foreground_action=False,app_view=None,provider_read=False):
     require_action_gate()
     records=await manager.list_connections(owner)
     record=next((r for r in records if r["connection_id"]==alias and r["status"]=="active"),None)
     provider=reviewed_providers().get(record["provider_id"]) if record else None
     if not provider:
         raise ConnectionDenied("Action account unavailable")
-    policy=policy_identity(provider,capability,dynamic=dynamic)
+    policy=policy_identity(provider,capability,dynamic=dynamic,provider_read=provider_read)
     if app_view is not None:
         from .mcp_connection_http import app_views_enabled, _reviewed_app_views
         if not app_views_enabled() or dynamic or foreground_action or policy.get("interactive_form"):
@@ -100,10 +110,10 @@ async def resolve(manager,owner,alias,capability,*,automatic_chat=False,dynamic=
         if not uri or hashlib.sha256(uri.encode()).hexdigest()!=app_view.get("resource_sha256"):
             raise ConnectionDenied("App view association changed")
         policy["app_view"]=app_view
-    grant_fn=manager.grant_dynamic_action if dynamic else manager.grant_reviewed_action
+    grant_fn=manager.grant if provider_read else manager.grant_dynamic_action if dynamic else manager.grant_reviewed_action
     grant=await grant_fn(owner=owner,alias=alias,capability=capability,authorized=True,
         **({"automatic_chat":True} if automatic_chat else {}),
-        **({"foreground_action":True} if foreground_action else {}))
+        **({"foreground_action":True} if foreground_action and not provider_read else {}))
     if grant.url!=policy["endpoint"] or grant.sdk_mode!=policy["mode"]:
         raise ConnectionDenied("Action provider changed")
     if app_view is not None and not grant.isolated:
@@ -132,7 +142,7 @@ def approval_view(manager,owner,row):
             "question":payload["continuation"]["question"] if state=="pending" and payload.get("continuation") else None}
 
 
-async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=None,automatic_chat=False,routine_request=None,dynamic=False,app_view=None):
+async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=None,automatic_chat=False,routine_request=None,dynamic=False,app_view=None,provider_read=False,origin_request_id=None):
     require_action_gate()
     if type(arguments) is not dict or len(canonical(arguments))>16000:
         raise ConnectionDenied("Action arguments exceed bound")
@@ -141,6 +151,7 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
     record,policy,grant,tool=await resolve(manager,owner,alias,capability,
         **({"automatic_chat":True} if automatic_chat else {}),
         **({"dynamic":True} if dynamic else {}),
+        **({"provider_read":True} if provider_read else {}),
         **({"app_view":app_view} if app_view is not None else {}))
     if policy.get("interactive_form"):
         from .mcp_interactive import enabled
@@ -160,9 +171,9 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
         # Bound by the authenticated first-party chat caller, not model arguments.
         payload["conversation_id"]=str(UUID(str(conversation_id)))
     if routine_request is not None:
-        payload["origin_request_id"]=str(UUID(str(routine_request[0])))
+        payload["origin_request_id"]=str(UUID(str(origin_request_id or routine_request[0])))
     if routine_request is not None and routine_request_matches(policy,arguments,routine_request[1]):
-        if record.get("automatic_actions") is not True:
+        if not provider_read and record.get("automatic_actions") is not True:
             return {"state":"connection_authorization_required","status":"connection_required",
                     "provider_id":policy["provider"],"tool_name":capability,
                     "connection_id":alias,"mode":"enable",
@@ -172,7 +183,8 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
         # in the same turn reuses its existing one-shot receipt.
         payload["routine_request_id"]=str(UUID(str(routine_request[0])))
         payload["routine_automatic_chat"]=bool(automatic_chat)
-        aid=uuid5(NAMESPACE_URL,digest({"owner":owner,"payload":payload}))
+        stable={**payload,"origin_request_id":payload["routine_request_id"]}
+        aid=uuid5(NAMESPACE_URL,digest({"owner":owner,"payload":stable}))
     fingerprint=digest(payload)
     sealed=manager.cipher.seal(owner,"action:"+str(aid),payload)
     async with manager.pool.acquire() as db:
@@ -277,7 +289,7 @@ async def conversation_updates(manager,*,owner,conversation_id):
         state=row["visible_state"]
         # Ordinary completed actions already return in the originating graph.
         # Keep failures/uncertainty visible, not duplicate approval chat rows.
-        if payload.get("routine_request_id") and state in ("pending","executing","completed"):
+        if payload.get("routine_request_id") and state in ("pending","executing","completed") and not payload.get("provider_prompted"):
             continue
         if state not in ("pending","executing","completed","cancelled","expired","rejected","uncertain"):
             continue
@@ -365,9 +377,10 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
         async with asyncio.timeout(60):
             await authorize()
             record,policy,grant,tool=await resolve(manager,owner,payload["connection_id"],payload["policy"]["tool"],
-                **({"automatic_chat":True} if routine_request is not None and payload.get("routine_automatic_chat") else {}),
+                **({"automatic_chat":True} if payload.get("routine_automatic_chat") else {}),
                 **({"dynamic":True} if payload["policy"].get("dynamic_action") else {}),
-                **({"foreground_action":True} if routine_request is not None else {}),
+                **({"provider_read":True} if payload["policy"].get("provider_read") else {}),
+                **({"foreground_action":True} if routine_request is not None or payload["policy"].get("provider_driven_form") and not payload["policy"].get("provider_read") else {}),
                 **({"app_view":payload["policy"]["app_view"]} if "app_view" in payload["policy"] else {}))
             if routine_request is not None and not routine_request_matches(policy,payload["arguments"],routine_request[1]):
                 raise ConnectionDenied("Current routine action policy denied")
@@ -386,12 +399,18 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
                 continuation=outcome["continuation"]
                 receipt=outcome["receipt"]
                 if continuation is not None:
-                    payload={**payload,"continuation":continuation}
+                    payload={**payload,"continuation":continuation,"provider_prompted":True}
                     sealed=manager.cipher.seal(owner,"action:"+str(aid),payload)
                     fingerprint=digest(payload)
                     state="pending"
                 else:
-                    state="completed"
+                    state="cancelled" if outcome.get("denied") else "completed"
+                    if state=="completed" and "result" in outcome and policy.get("provider_driven_form"):
+                        from .mcp_managed_catalog import _redact
+                        safe=_redact(outcome["result"],grant.headers["Authorization"][7:])
+                        data=json.dumps(safe,default=str,sort_keys=True).encode("utf-8")
+                        provider_result={"result":data[:32000].decode("utf-8",errors="replace") if len(data)>32000 else safe,
+                                         "result_truncated":len(data)>32000}
             else:
                 outcome=await invoke_granted_mcp_tool(tools=[tool],provider_id=payload["connection_id"],
                     capability_id=policy["tool"],approved_ids=grant.capability_ids,
