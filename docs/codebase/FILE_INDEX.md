@@ -1014,3 +1014,8 @@ Existing paths: `web/main.py`, `web/frontend/src/runtime.jsx`, `web/frontend/src
 - [`web/frontend/package-lock.json`](../../web/frontend/package-lock.json) — npm-generated frontend dependency graph used by CI and production Docker.
 
 - [`api/agent_platform/surfaces/android.py`](../../api/agent_platform/surfaces/android.py) — Native Android text presentation contract and lazy Surface discovery tool.
+
+### Google Workspace MCP provider increment
+- [`api/agent_platform/google_workspace_mcp.py`](../../api/agent_platform/google_workspace_mcp.py) — Pinned opt-in Google service profiles and OAuth parameters; live qualification pending.
+- [`api/tests/test_google_workspace_mcp.py`](../../api/tests/test_google_workspace_mcp.py) — Offline provider registry and token endpoint boundary tests.
+- [`docs/codebase/GOOGLE_WORKSPACE_MCP_ROLLOUT.md`](../../docs/codebase/GOOGLE_WORKSPACE_MCP_ROLLOUT.md) — Deployment prerequisites and remaining qualification.
