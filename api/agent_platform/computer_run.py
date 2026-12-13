@@ -323,7 +323,8 @@ class ComputerRun:
                         return output
                     allocated = await self._observe("computer_allocate",asyncio.wait_for(
                         self._transport.create(scope=self._grant.scope, profile="coding",
-                            ttl_seconds=max(60, min(1800, self._grant.deadline_seconds + 120))),
+                            ttl_seconds=max(60, min(1800, self._grant.deadline_seconds + 120)),
+                            **({"long_commands": True} if self.command_deadline_limit == 480 else {})),
                         timeout=remaining))
                     self._sandbox_id = allocated["id"]
                     if self._warm_pool is not None:
