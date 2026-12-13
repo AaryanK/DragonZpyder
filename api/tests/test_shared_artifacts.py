@@ -352,3 +352,30 @@ def test_office_rejects_active_and_oversized_parts():
         z.writestr("word/vbaProject.bin",b"active")
     with pytest.raises(ValueError):
         inspect_office(out.getvalue(),"docx")
+
+def test_pptx_printer_settings_exception_does_not_allow_other_binary_parts():
+    from zipfile import ZipFile
+    from agent_platform.office_package_editor import inspect_office
+    original=render_document("pptx",{"title":"Original","slides":[{"title":"Slide","bullets":["Body"]}]})
+    with ZipFile(BytesIO(original)) as z:
+        printer=next(n for n in z.namelist() if n.startswith("ppt/printerSettings/") and n.endswith(".bin"))
+        assert printer
+    assert inspect_office(original,"pptx")["package_fields"]
+    for extra in ("ppt/embeddings/object1.bin","ppt/arbitrary.bin","ppt/vbaProject.bin"):
+        out=BytesIO()
+        with ZipFile(BytesIO(original)) as src,ZipFile(out,"w") as dest:
+            for name in src.namelist():
+                dest.writestr(name,src.read(name))
+            dest.writestr(extra,b"unsupported")
+        with pytest.raises(ValueError):
+            inspect_office(out.getvalue(),"pptx")
+    out=BytesIO()
+    with ZipFile(BytesIO(original)) as src,ZipFile(out,"w") as dest:
+        for name in src.namelist():
+            data=src.read(name)
+            if name=="[Content_Types].xml":
+                data=data.replace(b"application/vnd.openxmlformats-officedocument.presentationml.printerSettings",b"application/octet-stream")
+            dest.writestr(name,data)
+    with pytest.raises(ValueError,match="Unsupported binary Office part type"):
+        inspect_office(out.getvalue(),"pptx")
+
