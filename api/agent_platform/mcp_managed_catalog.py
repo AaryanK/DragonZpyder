@@ -649,7 +649,8 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
                         await catalog._authorize()
                     return await mcp_actions.conversation_receipt(catalog.manager,
                         owner=catalog.owner,conversation_id=catalog.conversation_id,
-                        aid=action_id,allowed_actions=allowed_actions | frozenset(pair for pair in (live_actions or ()) if pair[0] in live_aliases))
+                        aid=action_id,allowed_actions=allowed_actions | frozenset(pair for pair in (live_actions or ()) if pair[0] in live_aliases),
+                        **({"resolve_allowed":resolve_action_pair} if live_aliases and live_actions is not None else {}))
             except Exception:
                 raise ToolException("Action receipt unavailable in this conversation") from None
         get_mcp_action_status.handle_tool_error=True
