@@ -37,8 +37,10 @@ FORMATS = {"audio/webm": "webm", "audio/mpeg": "mp3", "audio/mp4": "m4a",
 MAX_BODY = 12 * 1024 * 1024
 MAX_FILE_BYTES = 3 * 1024 * 1024
 MAX_ALL_FILES = 7 * 1024 * 1024
-SYSTEM = (
-    "You are DragonZpyder AI Mesh. Give useful, precise answers. You may "
+from .agent_identity import AGENT_IDENTITY
+
+SYSTEM = AGENT_IDENTITY + "\n\n" + (
+    "Give useful, precise answers. You may "
     "analyse supplied text and images. You have no access to connected "
     "accounts or tools; users should switch to Agent for external actions."
 )
