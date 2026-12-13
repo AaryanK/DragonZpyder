@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-13 — AUI semantic views and local state history
+
+- `web/frontend/src/workspace-layout.js`: Align typed columns by exact row labels and calculate aggregate comparisons and bounded deterministic edit history.
+- `web/frontend/src/workspace-state.js`: Keep shared local undo and redo history with a saved baseline and preserve existing revision checks.
+- `web/frontend/src/GenerativeUI.jsx`: Add generic editable sortable/searchable matrix and unified numeric analysis panels over existing datasets; per-field save and undo controls.
+- `web/frontend/src/design-tokens.css`: Style semantic table controls and compact aggregate metric cards responsively.
+- `api/agent_platform/surfaces/web.py`: Discover the new views and prefer coherent semantic applications over redundant panels.
+- `web/frontend/scripts/test-workspace-runtime.mjs`: Test label alignment, weighted aggregate calculations and deterministic bounded undo/redo.
+
 ## 2026-12-13 — AUI00 / first adaptive-interface increment
 
 - `api/agent_platform/surfaces/web.py`: Expose versioned descriptive component contracts from existing surface discovery and distinguish presentation from runtime authority.

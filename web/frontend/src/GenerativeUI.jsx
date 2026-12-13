@@ -2,7 +2,7 @@ import React from "react";
 import {AppearanceEditor} from "./AppearanceSettings.jsx";
 import {useWorkspaceState,workspaceState} from "./runtime.jsx";
 import {marked} from "marked";
-import {validDeskLayout,validApplicationLayout,normalizeProposalLayout,componentId,DESK_COMPONENTS,deskTree,bindingKey,projectRecordedDataset,deriveNumericDataset,buildDatasetArguments} from "./workspace-layout.js";
+import {validDeskLayout,validApplicationLayout,normalizeProposalLayout,componentId,DESK_COMPONENTS,deskTree,bindingKey,projectRecordedDataset,deriveNumericDataset,buildDatasetArguments,datasetMatrix,aggregateDatasetComparison} from "./workspace-layout.js";
 import {useSharedWorksheet} from "./workspace-state.js";
 import {LiveRecords,validLiveSource} from "./LiveRecords.jsx";
 import {useRememberedWidget,RememberWidget} from "./WidgetState.jsx";
@@ -45,8 +45,12 @@ function validApplication(x){
   if(exact(c,["id","title","dataset","view","result_id","path","label_key","value_key"])||exact(c,["id","title","dataset","view","result_id","path","label_key","value_key","input_argument"])){
    return ((c.view==="import"&&!Object.hasOwn(c,"input_argument"))||(c.view==="exchange"&&bindingKey(c.input_argument)))&&ds.some(d=>d.id===c.dataset)&&typeof c.result_id==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(c.result_id)&&Array.isArray(c.path)&&c.path.length<=8&&c.path.every(bindingKey)&&bindingKey(c.label_key)&&bindingKey(c.value_key)&&c.label_key!==c.value_key;
   }
+  if(exact(c,["id","title","datasets","view"])&&c.view==="matrix"){
+   const columns=Array.isArray(c.datasets)?c.datasets.map(id=>ds.find(d=>d.id===id)):[];
+   return columns.length>=2&&columns.length<=4&&columns.every(Boolean)&&new Set(c.datasets).size===columns.length&&!!datasetMatrix(columns,columns.map(d=>d.items.map(i=>String(i.value))));
+  }
   if(exact(c,["id","title","datasets","view","operation"])){
-   return c.view==="compare"&&Array.isArray(c.datasets)&&c.datasets.length===2&&new Set(c.datasets).size===2&&c.datasets.every(id=>ds.some(d=>d.id===id&&d.kind==="numeric"))&&["sum","difference","ratio","profit_margin"].includes(c.operation);
+   return ["compare","analysis"].includes(c.view)&&Array.isArray(c.datasets)&&c.datasets.length===2&&new Set(c.datasets).size===2&&c.datasets.every(id=>ds.some(d=>d.id===id&&d.kind==="numeric"))&&["sum","difference","ratio","profit_margin"].includes(c.operation);
   }
   if(!exact(c,["id","title","dataset","view"]))return false;
   const d=ds.find(d=>d.id===c.dataset);
@@ -385,12 +389,13 @@ function AppearanceEditorWidget({origin,account,onNavigate}){
 }
 function BoundDatasetView({dataset,view,origin,path,binding,evidence}){
  const data={version:7,type:"workspace_sheet",title:dataset.title,items:dataset.items,...(dataset.kind!=="numeric"?{value_kind:dataset.kind}:{})};
- const {values,setValues,status,canSave,save,canReload,reload}=useSharedWorksheet(data,origin,path);
+ const state=useSharedWorksheet(data,origin,path);
+ const {values,setValues,status,canSave,save,canReload,reload}=state;
  const nums=values.map(v=>String(v).trim()!==""&&number(Number(v))?Number(v):null);
  const valid=nums.every(v=>v!==null&&(dataset.kind!=="tasks"||[0,1,2].includes(v)));
  const items=dataset.items.map((item,i)=>({label:item.label,value:nums[i]}));
  const change=(i,v)=>setValues(old=>old.map((x,j)=>i===j?v:x));
- const actions=<div className="dz-sheet-actions"><span role="status">{status}</span><button type="button" disabled={!canSave||dataset.kind!=="text"&&!valid} onClick={save}>Save values</button><button type="button" disabled={!canReload} onClick={reload}>Reload saved values</button></div>;
+ const actions=<DatasetActions state={{...state,canSave:canSave&&(dataset.kind==="text"||valid)}}/>;
  if(view==="import"||view==="exchange")return <RecordedDatasetImport dataset={dataset} binding={binding} origin={origin} evidence={evidence} values={values} setValues={setValues}/>;
  if(view==="editor")return <div>{dataset.items.map((item,i)=><label className="dz-editor-fields" key={i}>{item.label}<textarea maxLength={500} value={values[i]} onChange={e=>change(i,e.target.value)}/></label>)}{actions}</div>;
  if(view==="records")return <dl className="dz-bound-records">{dataset.items.map((item,i)=><React.Fragment key={i}><dt>{item.label}</dt><dd>{values[i]||"—"}</dd></React.Fragment>)}</dl>;
@@ -419,6 +424,54 @@ function RecordedDatasetImport({dataset,binding,origin,evidence,values,setValues
  if(!projected)return <p role="status">Matching recorded structured data unavailable. No values imported.</p>;
  return <div><p>Recorded {record.tool_name} result. This is a snapshot, not a live provider query.</p><dl className="dz-bound-records">{dataset.items.map((item,i)=><React.Fragment key={i}><dt>{item.label}</dt><dd>{projected[i]}</dd></React.Fragment>)}</dl><button type="button" onClick={()=>{if(current())setValues(projected);}}>Use recorded values in application</button><small>Review and save using the shared dataset editor. No external app changes.</small></div>;
 }
+
+const sharedDatasetData=d=>({version:7,type:"workspace_sheet",title:d.title,items:d.items,...(d.kind!=="numeric"?{value_kind:d.kind}:{})});
+const EMPTY_DATASET={id:"",title:"Unused",kind:"numeric",items:[{label:"A",value:0},{label:"B",value:0}]};
+function useApplicationColumn(application,id,origin,index){
+ const d=application.datasets.find(x=>x.id===id);
+ return useSharedWorksheet(sharedDatasetData(d||EMPTY_DATASET),d?origin:undefined,d?index+"."+application.datasets.indexOf(d):"");
+}
+function DatasetActions({state}){
+ return <div className="dz-sheet-actions"><span role="status">{state.status}</span><button type="button" disabled={!state.canUndo} onClick={state.undo}>Undo</button><button type="button" disabled={!state.canRedo} onClick={state.redo}>Redo</button><button type="button" disabled={!state.canSave} onClick={state.save}>Save values</button><button type="button" disabled={!state.canReload} onClick={state.reload}>Reload saved values</button></div>;
+}
+function MatrixView({application,component,origin,index}){
+ const cols=component.datasets.map(id=>application.datasets.find(d=>d.id===id));
+ // Fixed hook order regardless of column count, including optional slots.
+ const states=[useApplicationColumn(application,component.datasets[0],origin,index),
+   useApplicationColumn(application,component.datasets[1],origin,index),
+   useApplicationColumn(application,component.datasets[2],origin,index),
+   useApplicationColumn(application,component.datasets[3],origin,index)].slice(0,cols.length);
+ const [query,setQuery]=React.useState(""),[sort,setSort]=React.useState(null);
+ const matrix=datasetMatrix(cols,states.map(s=>s.values));
+ if(!matrix)return <p role="status">Record labels must match across all columns.</p>;
+ const display=(d,v)=>d.kind==="tasks"?["To do","In progress","Done"][Number(v)]||v:d.kind==="toggle"?(v==="1"?"Yes":"No"):v;
+ const needle=query.trim().toLocaleLowerCase();
+ const rows=matrix.filter(r=>!needle||[r.label,...r.cells.map((c,i)=>display(cols[i],c.value))].some(v=>String(v).toLocaleLowerCase().includes(needle)));
+ if(sort)rows.sort((a,b)=>{
+  const i=sort.column,va=i<0?a.label:a.cells[i].value,vb=i<0?b.label:b.cells[i].value;
+  const order=i>=0&&cols[i].kind!=="text"&&va.trim()!==""&&vb.trim()!==""&&Number.isFinite(Number(va))&&Number.isFinite(Number(vb))?Number(va)-Number(vb):String(va).localeCompare(String(vb),undefined,{numeric:true,sensitivity:"base"});
+  return sort.dir*order||a.index-b.index;
+ });
+ const change=(i,j,v)=>states[i].setValues(old=>old.map((x,k)=>k===j?v:x));
+ return <div className="dz-semantic-matrix"><label>Search records<input type="search" value={query} maxLength={160} onChange={e=>setQuery(e.target.value)}/></label><p role="status">{rows.length} of {matrix.length} records</p>
+ <div className="v4-generated-table-scroll" tabIndex={0} role="region" aria-label="Editable application records"><table><thead><tr>{["Record",...cols.map(d=>d.title)].map((title,j)=><th key={j} scope="col" aria-sort={sort?.column===j-1?(sort.dir===1?"ascending":"descending"):"none"}><button type="button" onClick={()=>setSort(old=>({column:j-1,dir:old?.column===j-1?-old.dir:1}))}>{title}{sort?.column===j-1?(sort.dir===1?" ↑":" ↓"):""}</button></th>)}</tr></thead><tbody>{rows.map(row=><tr key={row.label}><th scope="row">{row.label}</th>{row.cells.map((cell,i)=>{const d=cols[i],name=row.label+" "+d.title;return <td key={d.id}>{d.kind==="toggle"?<input type="checkbox" aria-label={name} checked={cell.value==="1"} onChange={e=>change(i,cell.index,e.target.checked?"1":"0")}/>:d.kind==="tasks"?<select aria-label={name} value={cell.value} onChange={e=>change(i,cell.index,e.target.value)}>{["To do","In progress","Done"].map((v,j)=><option key={j} value={j}>{v}</option>)}</select>:<input type={d.kind==="numeric"?"number":"text"} step={d.kind==="numeric"?"any":undefined} maxLength={d.kind==="text"?500:undefined} aria-label={name} value={cell.value} onChange={e=>change(i,cell.index,e.target.value.slice(0,d.kind==="text"?500:32))}/>}</td>;})}</tr>)}</tbody></table></div>{!rows.length&&<p>No matching records.</p>}
+ <details><summary>Save and history by field</summary>{cols.map((d,i)=><section key={d.id} aria-label={d.title+" changes"}><strong>{d.title}</strong><DatasetActions state={states[i]}/></section>)}<small>Each field is saved separately; this is not an atomic multi-field transaction.</small></details></div>;
+}
+function AnalysisView({application,component,origin,index}){
+ const [left,right]=component.datasets.map(id=>application.datasets.find(d=>d.id===id));
+ const a=useApplicationColumn(application,left.id,origin,index),b=useApplicationColumn(application,right.id,origin,index);
+ const rows=datasetMatrix([left,right],[a.values,b.values]);
+ const summary=aggregateDatasetComparison(left,right,a.values,b.values,component.operation);
+ const items=deriveNumericDataset(left,right,a.values,b.values,component.operation);
+ const names={sum:"Combined total",difference:"Net difference",ratio:"Ratio",profit_margin:"Margin"};
+ const result=v=>v===null?"Unavailable":component.operation==="profit_margin"?new Intl.NumberFormat(undefined,{maximumFractionDigits:2}).format(v)+"%":format(v);
+ return <div className="dz-semantic-analysis">
+ <div className="dz-analysis-metrics">{[{label:left.title,value:summary?format(summary.left):"Unavailable"},{label:right.title,value:summary?format(summary.right):"Unavailable"},{label:names[component.operation],value:summary?result(summary.result):"Unavailable"}].map((m,i)=><div key={i}><small>{m.label}</small><output aria-label={m.label+" aggregate"}>{m.value}</output></div>)}</div>
+ {summary&&rows?<MultiLine data={{labels:rows.map(r=>r.label),series:[{label:left.title,values:rows.map(r=>Number(r.cells[0].value))},{label:right.title,values:rows.map(r=>Number(r.cells[1].value))}],unit:"Values in source units"}}/>:<p role="status">Enter matching valid numeric values to update the analysis.</p>}
+ {rows&&<div className="v4-generated-table-scroll" tabIndex={0} role="region" aria-label="Analysis worksheet"><table><thead><tr><th scope="col">Record</th><th scope="col">{left.title}</th><th scope="col">{right.title}</th><th scope="col">{names[component.operation]}</th></tr></thead><tbody>{rows.map((row,i)=><tr key={row.label}><th scope="row">{row.label}</th>{row.cells.map((cell,j)=><td key={j}><input type="number" step="any" aria-label={row.label+" "+[left,right][j].title} value={cell.value} onChange={e=>[a,b][j].setValues(old=>old.map((v,k)=>k===cell.index?e.target.value.slice(0,32):v))}/></td>)}<td>{items?result(items[i].value):"Unavailable"}</td></tr>)}</tbody></table></div>}
+ <details><summary>Save and history by dataset</summary><strong>{left.title}</strong><DatasetActions state={a}/><strong>{right.title}</strong><DatasetActions state={b}/><small>Each dataset is saved separately.</small></details></div>;
+}
+
 function DerivedDatasetView({application,component,origin,index}){
  const [left,right]=component.datasets.map(id=>application.datasets.find(d=>d.id===id));
  const a=useSharedWorksheet({version:7,type:"workspace_sheet",title:left.title,items:left.items},origin,index+"."+application.datasets.indexOf(left));
@@ -430,7 +483,7 @@ function DerivedDatasetView({application,component,origin,index}){
 export function ApplicationPane({application,component,origin,index,evidence}){
  const dataset=application.datasets.find(d=>d.id===component.dataset);
  const ci=application.components.indexOf(component),di=application.datasets.indexOf(dataset);
- return <section className="dz-application-pane" aria-label={component.title}><h3>{component.title}</h3>{component.widget?<GenerativeUI data={component.widget} nested origin={origin} path={index+"."+ci} evidence={evidence}/>:component.view==="compare"?<DerivedDatasetView application={application} component={component} origin={origin} index={index}/>:<BoundDatasetView dataset={dataset} view={component.view} origin={origin} path={index+"."+di} binding={component} evidence={evidence}/>}</section>;
+ return <section className="dz-application-pane" aria-label={component.title}><h3>{component.title}</h3>{component.widget?<GenerativeUI data={component.widget} nested origin={origin} path={index+"."+ci} evidence={evidence}/>:component.view==="matrix"?<MatrixView application={application} component={component} origin={origin} index={index}/>:component.view==="analysis"?<AnalysisView application={application} component={component} origin={origin} index={index}/>:component.view==="compare"?<DerivedDatasetView application={application} component={component} origin={origin} index={index}/>:<BoundDatasetView dataset={dataset} view={component.view} origin={origin} path={index+"."+di} binding={component} evidence={evidence}/>}</section>;
 }
 function LayoutThumbnail({node,titleFor=id=>DESK_COMPONENTS[id]?.title||id}){
  if(node.type==="panel")return <div className="dz-layout-thumb-leaf">{titleFor(node.id)}</div>;

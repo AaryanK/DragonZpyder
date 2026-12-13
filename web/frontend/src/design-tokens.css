@@ -789,3 +789,16 @@ body:has(.v4-settings-shell){background:var(--dz-shell-bg)}
 /* Typed application views: usable at narrow widths without clipping. */
 .dz-bound-records{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;margin:0}.dz-bound-records dt{font-size:12px;font-weight:600;color:var(--v4-muted)}.dz-bound-records dd{margin:0 0 12px;overflow-wrap:anywhere;white-space:pre-wrap}.dz-bound-check{display:flex;align-items:center;gap:10px;min-height:44px;padding:6px;border-bottom:1px solid var(--v4-line)}.dz-bound-check input{width:18px;height:18px;flex:none}.dz-application-pane textarea{width:100%;box-sizing:border-box;min-height:70px;resize:vertical;padding:8px;border:1px solid var(--v4-line);background:var(--v4-panel);color:var(--v4-ink);border-radius:8px;font:inherit}.dz-application-pane :is(input,textarea,select,button):focus-visible{outline:2px solid var(--v4-accent);outline-offset:2px}.dz-application-pane progress{width:100%}.dz-editor-fields fieldset{min-width:0;display:grid;gap:10px}.dz-editor-fields fieldset label{display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}.dz-editor-fields fieldset textarea{width:100%;box-sizing:border-box;resize:vertical}
 @media(max-width:750px){.dz-desk-dock-fields{align-items:stretch}.dz-desk-dock-fields label{flex:1 1 140px}.dz-desk-arrange button,.dz-desk-toolbar button,.dz-desk-tabs button{min-height:44px}.dz-task-board{grid-template-columns:1fr}.dz-application-pane{padding:10px}}
+
+/* Semantic application views use the same native controls and shared values. */
+.dz-semantic-matrix,.dz-semantic-analysis{display:grid;gap:12px;min-width:0}
+.dz-semantic-matrix label{display:grid;gap:4px}
+.dz-semantic-matrix input:not([type=checkbox]),.dz-semantic-matrix select,.dz-semantic-analysis input{width:100%;min-width:80px;padding:7px;border:1px solid var(--v4-line);border-radius:6px;background:var(--v4-fill);color:var(--v4-ink);font:inherit}
+.dz-semantic-matrix table,.dz-semantic-analysis table{width:100%;border-collapse:collapse}
+.dz-semantic-matrix :is(th,td),.dz-semantic-analysis :is(th,td){padding:7px;border-bottom:1px solid var(--v4-line);text-align:left}
+.dz-semantic-matrix th button{font:inherit;color:inherit;background:transparent;border:0;text-align:left;cursor:pointer}
+.dz-analysis-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
+.dz-analysis-metrics>div{display:grid;gap:5px;padding:12px;border:1px solid var(--v4-line);border-radius:10px;min-width:0}
+.dz-analysis-metrics output{font-size:clamp(17px,2vw,24px);font-weight:650;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.dz-semantic-analysis details,.dz-semantic-matrix details{padding:8px;border:1px solid var(--v4-line);border-radius:8px}
+.dz-semantic-analysis summary,.dz-semantic-matrix summary{cursor:pointer;font-weight:600}

@@ -1,7 +1,7 @@
 import {evaluateWorkbook} from "../src/workbook-calc.js";
 import test from "node:test";
 import assert from "node:assert/strict";
-import {focusDeskGrid,normalizeProposalLayout,buildDatasetArguments,deriveNumericDataset,projectRecordedDataset,validDeskLayout,deskGrid,dockDesk,editDesk,DEFAULT_DESK} from "../src/workspace-layout.js";
+import {datasetMatrix,aggregateDatasetComparison,datasetHistoryChange,datasetHistoryMove,focusDeskGrid,normalizeProposalLayout,buildDatasetArguments,deriveNumericDataset,projectRecordedDataset,validDeskLayout,deskGrid,dockDesk,editDesk,DEFAULT_DESK} from "../src/workspace-layout.js";
 test("recursive layouts, tabs, docking and legacy compatibility",()=>{
  const tree={panels:DEFAULT_DESK.panels,tree:{type:"split",axis:"horizontal",children:[{type:"split",axis:"vertical",children:[{type:"panel",id:"work"},{type:"panel",id:"sources"}]},{type:"panel",id:"chat"}]}};
  assert.ok(validDeskLayout(DEFAULT_DESK));assert.ok(validDeskLayout(tree));
@@ -103,4 +103,25 @@ test("focus mode projects a single pane without changing the saved layout or tab
  assert.deepEqual([...focusDeskGrid(layout,choices,null).visible],[...baseline.visible]);
  assert.deepEqual([...focusDeskGrid(layout,choices,"unknown").visible],[...baseline.visible]);
  assert.equal(JSON.stringify(layout),before);
+});
+
+
+test("semantic matrix aligns rows by labels and computes aggregate weighted margin",()=>{
+ const a={kind:"numeric",items:[{label:"A"},{label:"B"}]},b={kind:"numeric",items:[{label:"B"},{label:"A"}]};
+ const rows=datasetMatrix([a,b],[["100","300"],["150","80"]]);
+ assert.deepEqual(rows.map(r=>r.cells.map(c=>c.index)),[[0,1],[1,0]]);
+ assert.deepEqual(aggregateDatasetComparison(a,b,["100","300"],["150","80"],"profit_margin"),{left:400,right:230,result:42.5});
+ assert.equal(aggregateDatasetComparison(a,b,["0","0"],["1","2"],"profit_margin").result,null);
+ assert.equal(datasetMatrix([a,{...b,items:[{label:"B"},{label:"C"}]}],[["1","2"],["3","4"]]),null);
+ assert.equal(aggregateDatasetComparison(a,b,["","300"],["150","80"],"sum"),null);
+});
+test("dataset history is bounded and redo is invalidated by a new edit",()=>{
+ let h={past:[],future:[]};h=datasetHistoryChange(h,["1","2"],["3","2"]);
+ const u=datasetHistoryMove(h,["3","2"],"undo");
+ assert.deepEqual(u.values,["1","2"]);
+ assert.deepEqual(datasetHistoryMove(u.history,u.values,"redo").values,["3","2"]);
+ h=datasetHistoryChange(u.history,u.values,["4","2"]);
+ assert.equal(h.future.length,0);
+ for(let i=0;i<50;i++)h=datasetHistoryChange(h,[String(i),"0"],[String(i+1),"0"]);
+ assert.equal(h.past.length,40);
 });

@@ -234,3 +234,42 @@ export function buildDatasetArguments(record,argument,dataset,values){
  try{if(new TextEncoder().encode(JSON.stringify(args)).length>16000)return null;}catch{return null;}
  return args;
 }
+
+
+// A semantic row projection across existing typed columns. Labels identify
+// records within this response; sorting/filtering never changes the source index.
+export function datasetMatrix(datasets,values){
+ if(!Array.isArray(datasets)||datasets.length<2||datasets.length>4||!Array.isArray(values)||values.length!==datasets.length)return null;
+ const first=datasets[0]?.items;
+ if(!Array.isArray(first)||first.length<2||first.length>24)return null;
+ const labels=first.map(x=>x.label);
+ if(new Set(labels).size!==labels.length)return null;
+ const maps=datasets.map((ds,i)=>{
+  if(!Array.isArray(ds.items)||ds.items.length!==labels.length||!Array.isArray(values[i])||values[i].length!==labels.length)return null;
+  const map=new Map(ds.items.map((x,j)=>[x.label,j]));
+  return map.size===labels.length&&labels.every(x=>map.has(x))?map:null;
+ });
+ if(maps.some(x=>!x))return null;
+ return labels.map((label,i)=>({label,index:i,cells:maps.map((m,j)=>({index:m.get(label),value:values[j][m.get(label)]}))}));
+}
+export function aggregateDatasetComparison(left,right,leftValues,rightValues,operation){
+ const rows=datasetMatrix([left,right],[leftValues,rightValues]);
+ if(!rows||left.kind!=="numeric"||right.kind!=="numeric"||!["sum","difference","ratio","profit_margin"].includes(operation))return null;
+ const parse=v=>typeof v==="string"&&v.trim()!==""&&Number.isFinite(Number(v))&&Math.abs(Number(v))<=1e12?Number(v):null;
+ const pairs=rows.map(row=>row.cells.map(c=>parse(c.value)));
+ if(pairs.some(pair=>pair.includes(null)))return null;
+ const a=pairs.reduce((n,p)=>n+p[0],0),b=pairs.reduce((n,p)=>n+p[1],0);
+ const result=operation==="sum"?a+b:operation==="difference"?a-b:operation==="ratio"?(b===0?null:a/b):(a===0?null:100*(a-b)/a);
+ return {left:a,right:b,result:Number.isFinite(result)?result:null};
+}
+
+// Local edit history: bounded, deterministic and not persisted as authority.
+export function datasetHistoryChange(history,current,next){
+ if(JSON.stringify(current)===JSON.stringify(next))return history;
+ return {past:[...history.past,current.slice()].slice(-40),future:[]};
+}
+export function datasetHistoryMove(history,current,direction){
+ if(direction==="undo"&&history.past.length)return {values:history.past.at(-1).slice(),history:{past:history.past.slice(0,-1),future:[current.slice(),...history.future].slice(0,40)}};
+ if(direction==="redo"&&history.future.length)return {values:history.future[0].slice(),history:{past:[...history.past,current.slice()].slice(-40),future:history.future.slice(1)}};
+ return null;
+}

@@ -1,5 +1,6 @@
 import React from "react";
 import {workspaceState,requestJson} from "./runtime.jsx";
+import {datasetHistoryChange,datasetHistoryMove} from "./workspace-layout.js";
 
 // Bounded shared working data; persistence is an explicit owner-scoped numeric
 // save. Neither a file mutation nor a model/tool dispatch.
@@ -25,7 +26,7 @@ function entryFor(data,origin,path){
    if(!old)return null;
    store.delete(old[0]);
   }
-  const e={state:{values:data.items.map(i=>String(i.value)),revision:null,dirty:false,status:"Checking saved values…"},listeners:new Set(),busy:false,loaded:false};
+  const e={state:{values:data.items.map(i=>String(i.value)),revision:null,dirty:false,status:"Checking saved values…"},listeners:new Set(),busy:false,loaded:false,history:{past:[],future:[]},baseline:data.items.map(i=>String(i.value))};
   e.subscribe=fn=>{e.listeners.add(fn);return()=>e.listeners.delete(fn);};
   e.snapshot=()=>e.state;
   e.update=patch=>{e.state={...e.state,...patch};for(const notify of e.listeners)notify();};
@@ -62,7 +63,9 @@ export function useSharedWorksheet(data,origin,path){
    if(background&&entry.state.revision!==null&&r.revision<entry.state.revision)return;
    if(background&&r.revision===entry.state.revision&&JSON.stringify(r.values)===JSON.stringify(entry.state.revision?entry.state.values:null))return;
    if(entry.state.dirty&&!force){entry.update({revision:r.revision===0?0:null,status:r.revision===0?"Unsaved changes":"Saved values already exist; reload to review before saving your draft"});return;}
-   entry.update({revision:r.revision,values:r.values||data.items.map(i=>String(i.value)),dirty:false,status:r.revision?"Saved values restored":"Not saved"});
+   const restored=r.values||data.items.map(i=>String(i.value));
+   entry.baseline=restored.slice();entry.history={past:[],future:[]};
+   entry.update({revision:r.revision,values:restored,dirty:false,status:r.revision?"Saved values restored":"Not saved"});
   }catch{if(current(origin)&&!background){entry.loaded=true;entry.update({status:"Saved values unavailable; local edits only"});}}
   finally{entry.busy=false;entry.background=false;entry.update({});}
  }
@@ -80,7 +83,10 @@ export function useSharedWorksheet(data,origin,path){
   if(!current(origin)||entryFor(data,origin,path)!==entry||entry.busy&&!entry.background&&entry.state.revision!==null)return;
   const result=typeof next==="function"?next(entry.state.values):next;
   if(!Array.isArray(result)||result.length!==data.items.length||result.some(v=>typeof v!=="string"||v.length>(kindOf(data)==="text"?500:32)))return;
-  entry.update({values:result.slice(),dirty:true,status:"Unsaved changes"});
+  if(JSON.stringify(result)===JSON.stringify(entry.state.values))return;
+  entry.history=datasetHistoryChange(entry.history,entry.state.values,result);
+  const dirty=JSON.stringify(result)!==JSON.stringify(entry.baseline);
+  entry.update({values:result.slice(),dirty,status:dirty?"Unsaved changes":entry.state.revision?"Saved values restored":"Not saved"});
  };
  async function save(){
   if(!entry||!current(origin)||entry.busy||entry.state.revision===null||!entry.state.dirty||!entry.state.values.every(v=>validValue(data,v)))return;
@@ -91,9 +97,17 @@ export function useSharedWorksheet(data,origin,path){
    const r=await requestJson(url,{method:"PATCH",body:{expected_revision:entry.state.revision,values:entry.state.values,...(kindOf(data)!=="numeric"?{value_kind:kindOf(data)}:{})}});
    if(!current(origin))return;
    if(!validReceipt(r,data.items.length,data)||JSON.stringify(r.values)!==JSON.stringify(entry.state.values))throw Error("Save not confirmed");
+   entry.baseline=r.values.slice();
    entry.update({revision:r.revision,dirty:false,status:"Saved to this conversation"});
   }catch(e){if(current(origin))entry.update({status:e.status===409?"Conflict: saved values changed on another device. Reload saved values or keep your unsaved draft.":"Save not confirmed; draft retained",revision:e.status===409?null:entry.state.revision});}
   finally{entry.busy=false;entry.update({});}
  }
- return {values:state.values,setValues,status:state.status,canSave:!!entry&&state.revision!==null&&state.dirty&&state.values.every(v=>validValue(data,v))&&!entry.busy,save,canReload:!!entry&&!entry.busy,reload:()=>{if(!entry?.state.dirty||window.confirm("Discard unsaved values and reload the saved worksheet?"))void load(true);}};
+ function historyMove(direction){
+  if(!entry||!current(origin)||entry.busy||entry.state.revision===null)return;
+  const next=datasetHistoryMove(entry.history,entry.state.values,direction);if(!next)return;
+  entry.history=next.history;
+  const dirty=JSON.stringify(next.values)!==JSON.stringify(entry.baseline);
+  entry.update({values:next.values,dirty,status:dirty?"Unsaved changes":entry.state.revision?"Saved values restored":"Not saved"});
+ }
+ return {values:state.values,setValues,status:state.status,canUndo:!!entry&&!entry.busy&&state.revision!==null&&entry.history.past.length>0,canRedo:!!entry&&!entry.busy&&state.revision!==null&&entry.history.future.length>0,undo:()=>historyMove("undo"),redo:()=>historyMove("redo"),canSave:!!entry&&state.revision!==null&&state.dirty&&state.values.every(v=>validValue(data,v))&&!entry.busy,save,canReload:!!entry&&!entry.busy,reload:()=>{if(!entry?.state.dirty||window.confirm("Discard unsaved values and reload the saved worksheet?"))void load(true);}};
 }
