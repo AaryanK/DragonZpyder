@@ -3412,3 +3412,6 @@ Source-grounded discovery only, not native interactive GenUI or signed APK accep
 - `web/frontend/src/McpAppHost.jsx`: select a recorded result and stage its bounded data for explicit chat submission using the existing non-overwriting composer bridge.
 - `api/tests/test_first_party_chat.py`: exact turn identity, repeated text, ambiguous and legacy recovery regression.
 - `api/tests/test_dynamic_mcp_onboarding.py`: projection metadata and bounds regression.
+
+- `web/frontend/src/McpAppHost.jsx`: freeze the exact selected presentation record for the opened view, preventing unrelated React rerenders from restarting the SDK session.
+- `web/frontend/tests/native-routing.spec.js`: official SDK result-input and result-output lifecycle fixture, automatic layout, preserved draft, explicit context staging, no root read replay, history reload, changed resource denial and conversation isolation.

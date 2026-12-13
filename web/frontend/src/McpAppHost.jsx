@@ -125,7 +125,7 @@ function McpRecordedResult({record,session,scope}){
    try{
      const receipt=await verifyView(await requestJson(route(record.account_id)+"/open",{method:"POST",body:{tool_name:record.tool_name},signal:c.signal}),record.tool_name);
      if(receipt.resource_id_sha256!==record.resource_id_sha256)throw Error("The provider changed the view associated with this result.");
-     if(!c.signal.aborted&&workspaceState.session===session&&workspaceState.conversationId===scope)setView(receipt);
+     if(!c.signal.aborted&&workspaceState.session===session&&workspaceState.conversationId===scope)setView({receipt,record});
    }catch(e){if(!c.signal.aborted)setError(e.message||"Recorded result view unavailable.");}
    finally{if(!c.signal.aborted)setBusy(false);}
  }
@@ -137,7 +137,7 @@ function McpRecordedResult({record,session,scope}){
    setNotice(staged?.message||"Chat composer unavailable.");
  }}>Use recorded result in chat</button>
  {notice&&<p role="status">{notice}</p>}
- {view?<McpAppFrame view={view} alias={record.account_id} session={session} scope={scope} initialResult={record} onClose={()=>setView(null)}/>:<button type="button" disabled={busy} onClick={open}>Open result view</button>}
+ {view?<McpAppFrame view={view.receipt} alias={view.record.account_id} session={session} scope={scope} initialResult={view.record} onClose={()=>setView(null)}/>:<button type="button" disabled={busy} onClick={open}>Open result view</button>}
  {error&&<p role="alert">{error}</p>}
  </section>;
 }
