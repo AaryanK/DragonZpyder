@@ -1,5 +1,11 @@
 # Codebase change records
 
+## 2026-12-13 — Named workspace lifecycle and cross-conversation reopening
+
+- Existing authenticated Personal API now supports an owner-scoped named workspace inventory, idempotent creation, revision-checked rename/layout replacement and removal. Configuration references the original conversation/recorded components and does not copy data or grants. Source deletion cascades named entries; removing a named entry does not remove source data. Readiness is isolated from existing layouts and chat.
+- Sidebar library supports named save, update, rename, removal and reopening into the original conversation as a reversible preview. No automatic save or source mutation. Existing chat remains available, including if library storage is unavailable.
+- Added API owner/revision/reference regression and browser lifecycle fixture; exact-head CI and live migration/production acceptance remain required.
+
 ## 2026-12-13 — Reviewed FE15 reference for intentional accessibility expansion
 
 - `.github/workflows/web.yml`: Move the fallback fixed visual reference from run `49096087046` to inspected run `49108590996` (head `98e24f5ae06fb2c4fb73ccdcbae8b52c3d978ff4`). All 122 browser functional tests passed at that head. Reviewed baseline artifact `16668861368`, candidate `16673609617` and pixel report `16673524952` at both 1440 and 390 widths. Fourteen of sixteen prior comparisons passed; settings added the device accessibility fieldset (text size, reduced motion, high contrast), increasing screenshot height by 146 and 211 pixels respectively and shifting following sections. No missing section was observed. Keep all sixteen checks, dimension checks, 1% threshold and channel tolerance unchanged. A configured operator `DZ_VISUAL_BASELINE_RUN_ID` still takes precedence. The new integrated head must pass its own visual and functional gates; no deployment claim.

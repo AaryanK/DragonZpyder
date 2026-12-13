@@ -19,7 +19,7 @@ import {WorkflowReview} from "./WorkflowReview.jsx";
 import {WorkspaceResultCards} from "./WorkspaceResultCards.jsx";
 import {validArtifact,subscribeTranscript,getTranscriptSnapshot,getInitialTranscriptSnapshot,summarizeExecutionSteps,executionStepPresentation,executionStepStatus,validWorkflowReview} from "./transcript-store.js";
 import {requestJson} from "./runtime.jsx";
-import {useWorkspaceDesk,WorkspaceDesk} from "./WorkspaceDesk.jsx";
+import {useWorkspaceDesk,WorkspaceDesk,NamedWorkspaceLibrary} from "./WorkspaceDesk.jsx";
 import {DEFAULT_DESK,verifyRecordedLinks} from "./workspace-layout.js";
 
 
@@ -244,6 +244,7 @@ export function PersonalTemplate() {
         <PersonalMemoryPanel />
       </div>}
       {v4&&state.firstParty&&state.session&&surface==="chat"&&<V4SidebarProjects key={state.profile?.id||"authenticated"} state={state} onManage={()=>navigateV4("projects")}/> }
+      {v4&&state.firstParty&&state.session&&surface==="chat"&&<NamedWorkspaceLibrary state={state} desk={desk}/>}
       <div className="sidebar-label">{v4?"Recent conversations":"Chats"}</div>
       {state.runningRequests.filter(run=>!v4||!run.conversationId||!state.conversations.some(c=>!c.archived&&c.id===run.conversationId)).map(run=><button key={run.id} type="button" className="dz-running-chat-link" data-finished={run.finished} aria-label={(run.finished?"Previous request":"Running conversation")+(state.runningRequests.length>1?": "+run.title:"")} onClick={()=>state.returnToRunning?.(run.id)}><span aria-hidden="true" className="dz-running-chat-dot"/><span><strong>{run.finished?"Previous request":"Running"}</strong><small>{run.title}</small></span></button>)}
       {state.recoveredRequests.map(item=><button key={item.id} type="button" className="dz-running-chat-link" onClick={()=>state.openRecoveredRequest?.(item.id)}><span aria-hidden="true" className="dz-recovery-dot"/>{item.title}</button>)}

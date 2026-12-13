@@ -21,6 +21,7 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto"){
  const active=React.useRef(null);
  const [autoChoice,setAutoChoice]=React.useState(null);
  const autoSeen=React.useRef({session:null,keys:new Set()});
+ const [launch,setLaunch]=React.useState(null);
  const transcript=React.useSyncExternalStore(subscribeTranscript,getTranscriptSnapshot,getInitialTranscriptSnapshot);
  const scoped=x=>x?.session===session&&x?.cid===cid;
  const receipt=scoped(loaded)?loaded:null,preview=scoped(draft)?draft:null;
@@ -85,6 +86,26 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto"){
    if(!next)return;
    setDraft({session,cid,layout:next,base:receipt.snapshot?.revision??null,projectId:receipt.project?.id??null,chatBase:receipt.chatSnapshot?.revision??null,automatic:true});
  },[session,cid,receipt,transcript,autoAllowed,saved,busy,preview]);
+ // A saved workspace keeps its original source conversation and revisioned
+ // data. Opening it is an explicit preview, not a duplicate or implicit save.
+ function openNamed(item){
+   if(!state.session||state.archiveSelected||busy||state.sending||!uuid(item.conversation_id)||!validDeskLayout(item.layout))return false;
+   if(preview||hasUnsavedWorkspaceValues(state.session,state.conversationId)){
+     if(!window.confirm("Open the named workspace? Current unsaved layout or data edits will not be saved automatically."))return false;
+   }
+   if(item.conversation_id===cid&&current()&&receipt)return propose(item.layout);
+   if(typeof state.openConversation!=="function")return false;
+   setLaunch({session:state.session,cid:item.conversation_id,layout:item.layout,from:state.conversationId});
+   void state.openConversation(item.conversation_id,{archived:false});
+   return true;
+ }
+ React.useEffect(()=>{
+   if(!launch)return;
+   if(launch.session!==state.session||state.archiveSelected||state.conversationId!==launch.cid&&state.conversationId!==launch.from){setLaunch(null);return;}
+   if(cid===launch.cid&&receipt&&current()&&transcript.visible&&!transcript.archived&&!transcript.mesh&&!transcript.rows.some(r=>r.pending)){
+     if(propose(launch.layout))setLaunch(null);
+   }
+ },[launch,state.session,state.conversationId,state.archiveSelected,cid,receipt,transcript,busy]);
  function toggleAutomatic(){
    if(!current()||accountPreset!=="auto")return;
    setAutoChoice(old=>{const disabled=new Set(old?.session===session?old.disabled:[]);if(disabled.has(cid))disabled.delete(cid);else disabled.add(cid);return {session,disabled};});
@@ -162,7 +183,42 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto"){
      }
    }finally{ctx.writing=false;if(active.current===ctx)setBusy(false);}
  }
- return {session,cid,layout,preview,receipt,autoAllowed,accountPreset,personalDefault:Boolean(!preview&&chatLayout===undefined&&!projectLayout&&personal),toggleAutomatic,dock,chatOverride:chatLayout!==undefined,busy,conflict,chatConflict,rebaseChat,error:scoped(error)?error.message:"",propose,edit,cancel,keep,resetChat,rebase,refresh:()=>setReload(n=>n+1),save:()=>{if(preview&&!responseBoundLayout(preview.layout)&&!conflict)void write(preview.layout,preview.base);},undo:()=>{if(!preview&&receipt?.snapshot?.revision>0)void write(receipt.snapshot.previous_layout,receipt.snapshot.revision);}};
+ return {session,cid,layout,preview,receipt,openNamed,autoAllowed,accountPreset,personalDefault:Boolean(!preview&&chatLayout===undefined&&!projectLayout&&personal),toggleAutomatic,dock,chatOverride:chatLayout!==undefined,busy,conflict,chatConflict,rebaseChat,error:scoped(error)?error.message:"",propose,edit,cancel,keep,resetChat,rebase,refresh:()=>setReload(n=>n+1),save:()=>{if(preview&&!responseBoundLayout(preview.layout)&&!conflict)void write(preview.layout,preview.base);},undo:()=>{if(!preview&&receipt?.snapshot?.revision>0)void write(receipt.snapshot.previous_layout,receipt.snapshot.revision);}};
+}
+
+export function NamedWorkspaceLibrary({state,desk}){
+ const session=state.firstParty&&state.nativeCapabilities.named_workspaces_enabled===true?state.session:null;
+ const [open,setOpen]=React.useState(false),[loaded,setLoaded]=React.useState(null),[draft,setDraft]=React.useState(null),[notice,setNotice]=React.useState(""),[busy,setBusy]=React.useState(false);
+ const lock=React.useRef(false),active=React.useRef(null);
+ const items=loaded?.session===session?loaded.items:[],name=draft?.session===session?draft.name:"";
+ const current=()=>session&&workspaceState.session===session&&workspaceState.firstParty;
+ const valid=x=>x&&uuid(x.id)&&uuid(x.conversation_id)&&typeof x.name==="string"&&x.name.length<=80&&Number.isSafeInteger(x.revision)&&x.revision>0&&validDeskLayout(x.layout);
+ async function load(signal){
+   try{const r=await requestJson("/dz/v2/personal/workspaces",{signal});if(!Array.isArray(r.workspaces)||r.workspaces.length>100||!r.workspaces.every(valid))throw Error("Invalid workspace inventory.");if(current()&&!signal?.aborted)setLoaded({session,items:r.workspaces});}
+   catch(e){if(current()&&!signal?.aborted)setNotice(e.message||"Named workspaces unavailable.");}
+ }
+ React.useEffect(()=>{setLoaded(null);setDraft(null);setNotice("");setBusy(false);lock.current=false;active.current=null;},[session]);
+ React.useEffect(()=>{if(!session||!open)return;const c=new AbortController();void load(c.signal);return()=>c.abort();},[session,open]);
+ async function mutate(method,item,body){
+   if(!current()||lock.current)return;
+   const token={session};active.current=token;lock.current=true;setBusy(true);setNotice("");
+   try{
+     const base="/dz/v2/personal/workspaces",path=item?base+"/"+item.id+(method==="DELETE"?"?expected_revision="+item.revision:""):base;
+     const result=await requestJson(path,{method,body});
+     if(!current()||active.current!==token)return;
+     if(method==="DELETE"?result?.removed!==true||result.id!==item.id:!valid(result))throw Error("Workspace change was not confirmed.");
+     setNotice(method==="DELETE"?"Named configuration removed; source chat and data retained.":"Named workspace saved.");
+     setDraft(null);await load();
+   }catch(e){if(current()&&active.current===token){setNotice(e.status===409?"Workspace changed; inventory refreshed. Review before retrying.":e.message||"Workspace change not confirmed.");await load();}}
+   finally{if(active.current===token){active.current=null;lock.current=false;setBusy(false);}}
+ }
+ if(!session)return null;
+ return <details className="dz-layout-portable" open={open} onToggle={e=>setOpen(e.currentTarget.open)}><summary>Saved workspaces</summary>
+ <div className="dz-center-row-actions"><button type="button" disabled={busy} onClick={()=>void load()}>Refresh saved workspaces</button></div>
+ {items.map(item=><div className="v4-filter-row" key={item.id}><button type="button" disabled={busy} onClick={()=>{if(desk.openNamed(item))setNotice("Workspace opened as a preview in its source chat.");}}>{item.name}</button><button type="button" disabled={busy} aria-label={"Rename "+item.name} onClick={()=>{const n=window.prompt("Workspace name",item.name);if(n?.trim()&&n.trim().length<=80)void mutate("PATCH",item,{name:n.trim(),expected_revision:item.revision});}}>Rename</button>{item.conversation_id===desk.cid&&desk.layout&&<button type="button" disabled={busy||desk.busy} aria-label={"Update "+item.name} onClick={()=>{if(window.confirm("Replace this named layout with the current layout? Source data is unchanged."))void mutate("PATCH",item,{name:item.name,layout:desk.layout,expected_revision:item.revision});}}>Update</button>}<button type="button" disabled={busy} aria-label={"Remove "+item.name} onClick={()=>{if(window.confirm("Remove this named workspace configuration? Its source chat and data will remain."))void mutate("DELETE",item);}}>Remove</button></div>)}
+ {loaded?.session===session&&!items.length&&<p>No named workspaces yet.</p>}
+ {desk.cid&&desk.layout&&<div><label>Workspace name<input maxLength={80} value={name} onChange={e=>setDraft({session,name:e.target.value})}/></label><button type="button" disabled={busy||desk.busy||!name.trim()} onClick={()=>void mutate("POST",null,{id:crypto.randomUUID(),conversation_id:desk.cid,name:name.trim(),layout:desk.layout})}>Save current workspace</button></div>}
+ {notice&&<p role="status">{notice}</p>}</details>;
 }
 
 // Traverse validated response widgets with the same path identity as the chat renderer.

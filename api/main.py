@@ -211,6 +211,16 @@ async def lifespan(app: FastAPI):
                 app.state.personal_conversation_layouts_ready=True
             except Exception:
                 log.warning("Conversation layout storage unavailable; project layouts unaffected")
+        app.state.personal_named_workspaces_ready=False
+        if app.state.personal_conversation_layouts_ready and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED")=="1":
+            try:
+                from agent_platform.first_party_chat import _conversation_db, prepare_named_workspaces
+                async with asyncio.timeout(10):
+                    async with _conversation_db() as db:
+                        await prepare_named_workspaces(db)
+                app.state.personal_named_workspaces_ready=True
+            except Exception:
+                log.warning("Named workspace storage unavailable; chat and existing layouts unaffected")
         app.state.personal_workspace_values_ready=False
         if app.state.personal_projects_ready and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED")=="1":
             try:

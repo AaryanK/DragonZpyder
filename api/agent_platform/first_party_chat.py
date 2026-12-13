@@ -225,6 +225,24 @@ async def prepare_conversation_layouts(db):
             raise RuntimeError("Conversation layout storage permissions missing")
 
 
+async def prepare_named_workspaces(db):
+    # Named configurations reference the canonical conversation and its
+    # datasets, rather than copying them into a second application store.
+    if not await db.fetchval("SELECT to_regclass('dz_personal_named_workspaces') IS NOT NULL"):
+        async with db.transaction():
+            await db.execute("SELECT pg_advisory_xact_lock(hashtextextended('dz-personal-named-workspaces-schema',0))")
+            await db.execute("""CREATE TABLE IF NOT EXISTS dz_personal_named_workspaces (
+                owner_id text NOT NULL, id uuid NOT NULL, conversation_id uuid NOT NULL,
+                name text NOT NULL CHECK (length(btrim(name)) BETWEEN 1 AND 80),
+                revision bigint NOT NULL CHECK (revision > 0),
+                layout jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now(),
+                PRIMARY KEY(owner_id,id),
+                FOREIGN KEY(conversation_id) REFERENCES dz_first_party_conversations(id) ON DELETE CASCADE)""")
+    for privilege in ("SELECT","INSERT","UPDATE","DELETE"):
+        if not await db.fetchval("SELECT has_table_privilege(current_user,$1,$2)","dz_personal_named_workspaces",privilege):
+            raise RuntimeError("Named workspace storage permissions missing")
+
+
 async def prepare_workspace_values(db):
     if not await db.fetchval("SELECT to_regclass('dz_personal_workspace_values') IS NOT NULL"):
         async with db.transaction():
@@ -519,6 +537,117 @@ async def write_conversation_layout(conversation_id:UUID,payload:ConversationLay
     _conversation_layouts_ready(request)
     async with _conversation_db() as db:
         return await _write_conversation_desk(db,owner,conversation_id,payload)
+
+
+class NamedWorkspaceCreate(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    id:UUID
+    conversation_id:UUID
+    name:str=Field(min_length=1,max_length=80)
+    layout:DeskLayout
+
+class NamedWorkspacePatch(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    expected_revision:int=Field(ge=1,le=9007199254740990,strict=True)
+    name:str=Field(min_length=1,max_length=80)
+    layout:DeskLayout|None=None
+
+def _named_workspace_ready(request):
+    if not getattr(request.app.state,"personal_named_workspaces_ready",False):
+        raise HTTPException(503,"Named workspace storage unavailable")
+
+def _named_workspace_receipt(row):
+    layout=row["layout"]
+    return {"id":str(row["id"]),"conversation_id":str(row["conversation_id"]),
+            "name":row["name"],"revision":int(row["revision"]),
+            "layout":DeskLayout.model_validate(json.loads(layout) if isinstance(layout,str) else layout).model_dump(mode="json",exclude_none=True)}
+
+async def _named_workspace_source(db,owner,cid,layout):
+    await _require_conversation(db,user=owner,conversation_id=cid)
+    refs={layout.application.request_id} if layout.application else {b.request_id for b in layout.bindings or []}
+    for rid in refs:
+        if not await db.fetchval("SELECT 1 FROM dz_first_party_chat_requests WHERE owner_id=$1 AND conversation_id=$2 AND request_id=$3 AND status='completed'",owner,cid,rid):
+            raise HTTPException(404,"Application response not found in this conversation")
+
+async def _named_workspace_get(db,owner,workspace_id):
+    row=await db.fetchrow("""SELECT w.id,w.conversation_id,w.name,w.revision,w.layout
+        FROM dz_personal_named_workspaces w JOIN dz_first_party_conversations c
+        ON c.id=w.conversation_id AND c.owner_id=w.owner_id
+        WHERE w.owner_id=$1 AND w.id=$2""",owner,workspace_id)
+    if row is None:
+        raise HTTPException(404,"Named workspace not found")
+    return _named_workspace_receipt(row)
+
+async def _named_workspace_create(db,owner,payload):
+    name=_project_name(payload.name)
+    layout=payload.layout.model_dump(mode="json",exclude_none=True)
+    async with db.transaction():
+        await _project_lock(db,owner)
+        await _named_workspace_source(db,owner,payload.conversation_id,payload.layout)
+        existing=await db.fetchval("SELECT 1 FROM dz_personal_named_workspaces WHERE owner_id=$1 AND id=$2",owner,payload.id)
+        if existing:
+            prior=await _named_workspace_get(db,owner,payload.id)
+            if prior["conversation_id"]!=str(payload.conversation_id) or prior["name"]!=name or prior["layout"]!=layout:
+                raise HTTPException(409,"Named workspace identifier already used")
+            return prior
+        if await db.fetchval("SELECT count(*) FROM dz_personal_named_workspaces WHERE owner_id=$1",owner)>=100:
+            raise HTTPException(409,"Named workspace limit reached")
+        await db.execute("""INSERT INTO dz_personal_named_workspaces(owner_id,id,conversation_id,name,revision,layout)
+            VALUES($1,$2,$3,$4,1,$5::jsonb)""",owner,payload.id,payload.conversation_id,name,json.dumps(layout))
+        return await _named_workspace_get(db,owner,payload.id)
+
+async def _named_workspace_patch(db,owner,workspace_id,payload):
+    name=_project_name(payload.name)
+    async with db.transaction():
+        await _project_lock(db,owner)
+        prior=await _named_workspace_get(db,owner,workspace_id)
+        if prior["revision"]!=payload.expected_revision:
+            raise HTTPException(409,"Named workspace changed; refresh before saving")
+        layout=payload.layout.model_dump(mode="json",exclude_none=True) if payload.layout else prior["layout"]
+        await _named_workspace_source(db,owner,UUID(prior["conversation_id"]),DeskLayout.model_validate(layout))
+        if prior["name"]==name and prior["layout"]==layout:
+            return prior
+        await db.execute("""UPDATE dz_personal_named_workspaces SET name=$3,layout=$4::jsonb,
+            revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=$2""",owner,workspace_id,name,json.dumps(layout))
+        return await _named_workspace_get(db,owner,workspace_id)
+
+@router.get("/workspaces")
+async def list_named_workspaces(request:Request):
+    owner=await _owner(request,changing=False)
+    _named_workspace_ready(request)
+    async with _conversation_db() as db:
+        rows=await db.fetch("""SELECT w.id,w.conversation_id,w.name,w.revision,w.layout
+            FROM dz_personal_named_workspaces w JOIN dz_first_party_conversations c
+            ON c.id=w.conversation_id AND c.owner_id=w.owner_id
+            WHERE w.owner_id=$1 ORDER BY w.updated_at DESC,w.id LIMIT 100""",owner)
+    return {"workspaces":[_named_workspace_receipt(row) for row in rows]}
+
+@router.post("/workspaces")
+async def create_named_workspace(payload:NamedWorkspaceCreate,request:Request):
+    owner=await _owner(request,changing=True)
+    _named_workspace_ready(request)
+    async with _conversation_db() as db:
+        return await _named_workspace_create(db,owner,payload)
+
+@router.patch("/workspaces/{workspace_id}")
+async def patch_named_workspace(workspace_id:UUID,payload:NamedWorkspacePatch,request:Request):
+    owner=await _owner(request,changing=True)
+    _named_workspace_ready(request)
+    async with _conversation_db() as db:
+        return await _named_workspace_patch(db,owner,workspace_id,payload)
+
+@router.delete("/workspaces/{workspace_id}")
+async def remove_named_workspace(workspace_id:UUID,expected_revision:int,request:Request):
+    owner=await _owner(request,changing=True)
+    _named_workspace_ready(request)
+    async with _conversation_db() as db:
+        async with db.transaction():
+            await _project_lock(db,owner)
+            prior=await _named_workspace_get(db,owner,workspace_id)
+            if prior["revision"]!=expected_revision:
+                raise HTTPException(409,"Named workspace changed; refresh before removing")
+            await db.execute("DELETE FROM dz_personal_named_workspaces WHERE owner_id=$1 AND id=$2",owner,workspace_id)
+    return {"removed":True,"id":str(workspace_id)}
 
 
 class WorkspaceValuesPatch(BaseModel):
@@ -879,7 +1008,7 @@ async def write_project_layout(project_id: UUID, payload: DeskLayoutPatch, reque
 
 
 @router.get("/status")
-async def status():
+async def status(request: Request):
     """Non-authority-bearing rollout signal for the web/Android shells."""
     enabled = (os.getenv("DRAGONZPYDER_FIRST_PARTY_CHAT_ENABLED") == "1"
                and os.getenv("DRAGONZPYDER_IDENTITY_HTTP_ENABLED") == "1"
@@ -891,6 +1020,7 @@ async def status():
     staging = ({"staging_release": {"environment": "staging", "commit_sha": sha if len(sha)==40 and all(c in "0123456789abcdef" for c in sha) else None}}
                if os.getenv("RAILWAY_ENVIRONMENT_NAME")=="staging" else {})
     return {**staging, "native_chat_enabled": enabled,
+            "named_workspaces_enabled": enabled and bool(getattr(request.app.state,"personal_named_workspaces_ready",False)),
             "web_search_enabled": enabled and os.getenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED") == "1",
             "modular_voice_enabled": False,  # Retired transport; compatibility field.
             "openrouter_voice_enabled": enabled and openrouter_voice_enabled(),

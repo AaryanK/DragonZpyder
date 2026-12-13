@@ -3169,6 +3169,71 @@ test("legacy GenUI calculator opens in the adaptive workspace with one shared li
  expect(chatWrites).toBe(1);expect(writes).toBe(0);
 });
 
+test("named workspace lifecycle reopens the source conversation without duplicating data",async({page})=>{
+ const cid="00000000-0000-4000-8000-000000000811",other="00000000-0000-4000-8000-000000000812",rid="00000000-0000-4000-8000-000000000813";
+ const proposal={version:2,type:"calculator",title:"Legacy budget",operation:"product",inputs:[{label:"Units",initial:2},{label:"Price",initial:10}],resultLabel:"Total"};
+ const rid2="00000000-0000-4000-8000-000000000814",second={version:1,type:"checklist",title:"Review tasks",items:[{label:"Inspect inputs"},{label:"Check result"}]};
+ const fence=d=>["\x60\x60\x60dz-ui",JSON.stringify(d),"\x60\x60\x60"].join("\n");
+ await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+ let writes=0,chatWrites=0;
+ let snapshot={revision:0,layout:null,previous_layout:null},widget={revision:1,values:["12","18"]},objectReads=0,legacyWrites=0;
+ await page.setViewportSize({width:1560,height:900});
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,artifacts_enabled:true,named_workspaces_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"worksheet-owner",display_name:"Worksheet fixture"}}));
+ await page.route("**/dz/v2/personal/appearance",r=>{
+   if(r.request().method()!=="GET")writes++;
+   return r.fulfill({json:{revision:0,preferences:{workspacePreset:"auto"}}});
+ });
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Worksheet conversation"},{id:other,title:"Unrelated conversation"}]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/projects",r=>r.fulfill({json:{projects:[],conversation_layouts_enabled:true}}));
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/layout",r=>{
+   if(r.request().method()==="PATCH"){const body=r.request().postDataJSON();expect(body.expected_revision).toBe(snapshot.revision);chatWrites++;snapshot={revision:snapshot.revision+1,layout:body.layout,previous_layout:snapshot.layout};}
+   return r.fulfill({json:snapshot});
+ });
+ await page.route("**/dz/v2/personal/conversations/"+other+"/layout",r=>r.fulfill({json:{revision:0,layout:null,previous_layout:null}}));
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",widget_request_id:rid,content:fence(proposal)},{role:"assistant",widget_request_id:rid2,content:fence(second)}]}}));
+ await page.route("**/dz/v2/personal/conversations/"+other+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"Unrelated chat."}]}}));
+ await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[]}}));
+ await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
+ let inventory=[],created=0,deleted=0;
+ await page.route("**/dz/v2/personal/workspaces",r=>{
+   if(r.request().method()==="POST"){const b=r.request().postDataJSON();expect(b.conversation_id).toBe(cid);inventory=[{...b,revision:1}];created++;return r.fulfill({json:inventory[0]});}
+   return r.fulfill({json:{workspaces:inventory}});
+ });
+ await page.route("**/dz/v2/personal/workspaces/*",r=>{
+   const old=inventory[0];
+   if(r.request().method()==="DELETE"){expect(new URL(r.request().url()).searchParams.get("expected_revision")).toBe(String(old.revision));inventory=[];deleted++;return r.fulfill({json:{removed:true,id:old.id}});}
+   const b=r.request().postDataJSON();expect(b.expected_revision).toBe(old.revision);inventory=[{...old,...(b.layout?{layout:b.layout}:{}),name:b.name,revision:old.revision+1}];return r.fulfill({json:inventory[0]});
+ });
+ await page.goto("/app");
+ await page.locator("#sidebar").getByRole("button",{name:"Worksheet conversation",exact:true}).click();
+ const inline=page.locator(".v4-generated-ui[aria-label=\"Legacy budget\"]").filter({has:page.getByRole("button",{name:"Open in workspace",exact:true})});
+ await inline.getByRole("button",{name:"Open in workspace",exact:true}).click();
+ await page.getByText("Saved workspaces",{exact:true}).click();
+ const library=page.locator("#sidebar").locator("details").filter({has:page.getByText("Saved workspaces",{exact:true})});
+ await library.getByLabel("Workspace name").fill("Budget workspace");
+ await library.getByRole("button",{name:"Save current workspace",exact:true}).click();
+ await expect(library.getByRole("button",{name:"Budget workspace",exact:true})).toBeVisible();
+ expect(created).toBe(1);expect(inventory[0].layout.application.request_id).toBe(rid);
+ page.once("dialog",d=>d.accept("Renamed budget"));
+ await library.getByRole("button",{name:"Rename Budget workspace"}).click();
+ await expect(library.getByRole("button",{name:"Renamed budget",exact:true})).toBeVisible();
+ await page.reload();
+ await page.locator("#sidebar").getByRole("button",{name:"Unrelated conversation",exact:true}).click();
+ await page.getByText("Saved workspaces",{exact:true}).click();
+ await library.getByRole("button",{name:"Renamed budget",exact:true}).click();
+ await expect(page.locator(".dz-application-pane").filter({has:page.getByRole("spinbutton",{name:"Units"})})).toBeVisible();
+ await expect(page.getByRole("button",{name:"Keep for this chat",exact:true})).toBeVisible();
+ page.once("dialog",d=>d.accept());
+ await library.getByRole("button",{name:"Remove Renamed budget"}).click();
+ await expect(library.getByText("No named workspaces yet.")).toBeVisible();
+ expect(created).toBe(1);expect(deleted).toBe(1);expect(chatWrites).toBe(0);expect(writes).toBe(0);
+});
+
+
 test("legacy tab selection and grid filters stay synchronized between chat and workspace",async({page})=>{
  const cid="00000000-0000-4000-8000-000000000811",other="00000000-0000-4000-8000-000000000812",rid="00000000-0000-4000-8000-000000000813";
  const grid={version:7,type:"data_grid",title:"Records",columns:["Item","Value"],rows:[["Gamma",30],["Alpha",10],["Beta",20]]};

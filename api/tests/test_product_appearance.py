@@ -340,3 +340,71 @@ def test_mixed_source_workspace_binding_contract():
         DeskLayout(panels=panels,bindings=bindings,application={"request_id":first,"widget_index":0})
     with pytest.raises(ValidationError):
         DeskLayoutPatch(conversation_id=uuid4(),expected_revision=0,layout=value)
+
+
+def test_named_workspace_identity_revision_and_owner_boundary():
+    from agent_platform.first_party_chat import (NamedWorkspaceCreate,NamedWorkspacePatch,
+        _named_workspace_create,_named_workspace_patch,_named_workspace_get)
+    from uuid import uuid4
+    class DB:
+        def __init__(self):
+            self.owners={}
+            self.requests=set()
+            self.rows={}
+        @asynccontextmanager
+        async def transaction(self):
+            yield
+        async def fetchrow(self,sql,*args):
+            if "FROM dz_personal_named_workspaces" in sql:
+                return self.rows.get(args)
+            cid,owner=args
+            return {"id":cid} if self.owners.get(cid)==owner else None
+        async def fetchval(self,sql,*args):
+            if "dz_first_party_chat_requests" in sql:
+                return 1 if args in self.requests else None
+            if "count(*)" in sql:
+                return sum(k[0]==args[0] for k in self.rows)
+            return 1 if args in self.rows else None
+        async def execute(self,sql,*args):
+            if "pg_advisory_xact_lock" in sql:
+                return
+            if "INSERT INTO dz_personal_named_workspaces" in sql:
+                owner,wid,cid,name,layout=args
+                self.rows[(owner,wid)]={"id":wid,"conversation_id":cid,"name":name,"revision":1,"layout":layout}
+            elif "UPDATE dz_personal_named_workspaces" in sql:
+                owner,wid,name,layout=args
+                row=self.rows[(owner,wid)]
+                row.update(name=name,layout=layout,revision=row["revision"]+1)
+            else:
+                raise AssertionError(sql)
+    async def run():
+        db=DB()
+        cid,rid,wid=uuid4(),uuid4(),uuid4()
+        db.owners[cid]="owner"
+        layout={"panels":[{"id":"chat","size":2},{"id":"c_grid","size":3}],
+                "application":{"request_id":str(rid),"widget_index":0}}
+        payload=NamedWorkspaceCreate(id=wid,conversation_id=cid,name="Research",layout=layout)
+        with pytest.raises(HTTPException) as missing:
+            await _named_workspace_create(db,"owner",payload)
+        assert missing.value.status_code==404
+        db.requests.add(("owner",cid,rid))
+        first=await _named_workspace_create(db,"owner",payload)
+        assert first["revision"]==1 and first["layout"]==layout
+        assert await _named_workspace_create(db,"owner",payload)==first
+        with pytest.raises(HTTPException) as denied:
+            await _named_workspace_get(db,"other",wid)
+        assert denied.value.status_code==404
+        with pytest.raises(HTTPException) as denied:
+            await _named_workspace_create(db,"other",payload)
+        assert denied.value.status_code==404
+        updated=await _named_workspace_patch(db,"owner",wid,NamedWorkspacePatch(expected_revision=1,name="Renamed"))
+        assert updated["revision"]==2 and updated["name"]=="Renamed"
+        assert updated["layout"]==layout
+        with pytest.raises(HTTPException) as stale:
+            await _named_workspace_patch(db,"owner",wid,NamedWorkspacePatch(expected_revision=1,name="Stale"))
+        assert stale.value.status_code==409
+        with pytest.raises(HTTPException) as bad_ref:
+            await _named_workspace_patch(db,"owner",wid,NamedWorkspacePatch(expected_revision=2,name="Renamed",layout={**layout,"application":{"request_id":str(uuid4()),"widget_index":0}}))
+        assert bad_ref.value.status_code==404
+        assert await _named_workspace_get(db,"owner",wid)==updated
+    asyncio.run(run())
