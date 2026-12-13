@@ -760,6 +760,51 @@ async def write_workspace_values(conversation_id:UUID,request_id:UUID,path:str,d
         return await _write_workspace_values(db,owner,conversation_id,request_id,path,digest,payload)
 
 
+
+class WorkspaceBatchItem(WorkspaceValuesPatch):
+    request_id:UUID
+    path:str=Field(pattern=r"^(?:[0-9]|[1-5][0-9]|6[0-3])(?:\.[0-7]){0,3}$")
+    digest:str=Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class WorkspaceBatchPatch(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    datasets:list[WorkspaceBatchItem]=Field(min_length=2,max_length=4)
+
+    @model_validator(mode="after")
+    def distinct_targets(self):
+        if len({(x.request_id,x.path,x.digest) for x in self.datasets})!=len(self.datasets):
+            raise ValueError("Duplicate workspace dataset target")
+        return self
+
+
+async def _write_workspace_batch(db,owner,cid,payload):
+    # Reuse the existing owner transaction, revision and type checks. Nested
+    # transactions are savepoints on the same connection, not separate commits.
+    async with db.transaction():
+        await _project_lock(db,owner)
+        await _require_conversation(db,user=owner,conversation_id=cid)
+        receipts=[]
+        for item in payload.datasets:
+            key=await _workspace_value_key(db,owner,cid,item.request_id,item.path,item.digest)
+            patch=WorkspaceValuesPatch.model_validate(item.model_dump(exclude={"request_id","path","digest"}))
+            receipt=await _write_workspace_values(db,owner,cid,item.request_id,item.path,item.digest,patch)
+            checked=await _read_workspace_values(db,key)
+            if receipt!=checked or checked["values"]!=patch.values:
+                raise HTTPException(409,"Workspace batch readback not confirmed")
+            receipts.append({"request_id":str(item.request_id),"path":item.path,"digest":item.digest,**checked})
+        return {"datasets":receipts}
+
+
+@router.patch("/conversations/{conversation_id}/workspace-values/batch")
+async def write_workspace_batch(conversation_id:UUID,payload:WorkspaceBatchPatch,request:Request):
+    owner=await _owner(request,changing=True)
+    if not getattr(request.app.state,"personal_workspace_values_ready",False):
+        raise HTTPException(503,"Workspace value storage unavailable")
+    async with _conversation_db() as db:
+        return await _write_workspace_batch(db,owner,conversation_id,payload)
+
+
 @router.get("/conversations/{conversation_id}/objects/{object_id}")
 async def read_workspace_object(conversation_id:UUID,object_id:UUID,request:Request):
     owner=await _owner(request,changing=False)

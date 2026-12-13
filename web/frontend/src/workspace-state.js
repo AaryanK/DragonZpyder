@@ -43,6 +43,40 @@ async function endpoint(data,origin,path){
 function validReceipt(r,n,data){
  return r&&Number.isSafeInteger(r.revision)&&r.revision>=0&&(r.revision===0?r.values===null:Array.isArray(r.values)&&r.values.length===n&&r.values.every(v=>validValue(data,v)));
 }
+
+export async function saveWorkspaceBatch(states){
+ const pending=states.filter(x=>x.needsSave);
+ if(!pending.length||pending.some(x=>!x.canSave))return;
+ if(pending.length===1){await pending[0].save();return;}
+ const targets=pending.map(x=>x.batchTarget?.());
+ if(targets.length>4||targets.some(x=>!x)||new Set(targets.map(x=>x.entry)).size!==targets.length)return;
+ const origin=targets[0].origin;
+ if(targets.some(x=>!current(x.origin)||x.origin.session!==origin.session||x.origin.conversationId!==origin.conversationId||x.entry.busy))return;
+ // Lock all entries synchronously before hashing or dispatching.
+ for(const {entry} of targets){entry.busy=true;entry.background=false;entry.update({status:"Saving together…"});}
+ try{
+  const datasets=await Promise.all(targets.map(async ({entry,data,origin,path})=>{
+   const url=await endpoint(data,origin,path);
+   return {request_id:origin.requestId,path,digest:url.split("/").at(-1),expected_revision:entry.state.revision,values:entry.state.values.slice(),value_kind:kindOf(data),schema_json:JSON.stringify(data)};
+  }));
+  if(!targets.every(x=>current(x.origin)))return;
+  const response=await requestJson("/dz/v2/personal/conversations/"+origin.conversationId+"/workspace-values/batch",{method:"PATCH",body:{datasets}});
+  const receipts=response?.datasets;
+  if(!Array.isArray(receipts)||receipts.length!==targets.length||receipts.some((r,i)=>r.request_id!==datasets[i].request_id||r.path!==datasets[i].path||r.digest!==datasets[i].digest||!validReceipt(r,targets[i].data.items.length,targets[i].data)||r.revision<1||JSON.stringify(r.values)!==JSON.stringify(datasets[i].values)))throw Error("Batch save not confirmed");
+  for(let i=0;i<targets.length;i++){
+   const {entry}=targets[i],r=receipts[i];
+   entry.baseline=r.values.slice();entry.loaded=true;
+   entry.update({revision:r.revision,dirty:false,status:"Saved to this conversation"});
+  }
+ }catch(e){
+  // A conflict rolls back the whole transaction; a transport failure may be
+  // ambiguous. Keep drafts and require a readback before any retry.
+  for(const {entry} of targets)entry.update({revision:null,status:e.status===409?"Batch conflict: nothing committed by this batch; reload to review.":"Batch outcome unconfirmed; reload saved values before retrying."});
+ }finally{
+  for(const {entry} of targets){entry.busy=false;if(entry.state.status==="Saving together…")entry.update({status:"Save stopped before dispatch"});else entry.update({});}
+ }
+}
+
 export function useSharedWorksheet(data,origin,path){
  const entry=entryFor(data,origin,path);
  const [local,setLocal]=React.useState(()=>({values:data.items.map(i=>String(i.value)),revision:null,dirty:false,status:"Local preview"}));
@@ -109,5 +143,5 @@ export function useSharedWorksheet(data,origin,path){
   const dirty=JSON.stringify(next.values)!==JSON.stringify(entry.baseline);
   entry.update({values:next.values,dirty,status:dirty?"Unsaved changes":entry.state.revision?"Saved values restored":"Not saved"});
  }
- return {values:state.values,setValues,status:state.status,canUndo:!!entry&&!entry.busy&&state.revision!==null&&entry.history.past.length>0,canRedo:!!entry&&!entry.busy&&state.revision!==null&&entry.history.future.length>0,undo:()=>historyMove("undo"),redo:()=>historyMove("redo"),canSave:!!entry&&state.revision!==null&&(state.dirty||state.revision===0)&&state.values.every(v=>validValue(data,v))&&!entry.busy,save,canReload:!!entry&&!entry.busy,reload:()=>{if(!entry?.state.dirty||window.confirm("Discard unsaved values and reload the saved worksheet?"))void load(true);}};
+ return {values:state.values,setValues,status:state.status,needsSave:!!entry&&(state.dirty||state.revision===0),batchTarget:()=>entry&&current(origin)&&!entry.busy&&entry.state.revision!==null&&(entry.state.dirty||entry.state.revision===0)&&entry.state.values.every(v=>validValue(data,v))?{entry,data,origin,path}:null,canUndo:!!entry&&!entry.busy&&state.revision!==null&&entry.history.past.length>0,canRedo:!!entry&&!entry.busy&&state.revision!==null&&entry.history.future.length>0,undo:()=>historyMove("undo"),redo:()=>historyMove("redo"),canSave:!!entry&&state.revision!==null&&(state.dirty||state.revision===0)&&state.values.every(v=>validValue(data,v))&&!entry.busy,save,canReload:!!entry&&!entry.busy,reload:()=>{if(!entry?.state.dirty||window.confirm("Discard unsaved values and reload the saved worksheet?"))void load(true);}};
 }

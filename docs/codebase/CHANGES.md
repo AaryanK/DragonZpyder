@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-13 — Transactional native application saves
+
+- `api/agent_platform/first_party_chat.py`: Commit two to four exact dataset revisions together through the existing owner-scoped transaction and readback functions, rolling back on any conflict.
+- `web/frontend/src/workspace-state.js`: Lock pending shared entries before dispatch, verify all batch receipts, and retain drafts on conflicts or ambiguous transport outcomes.
+- `web/frontend/src/GenerativeUI.jsx`: Add a single save-all control to semantic matrix and analysis applications while preserving individual history controls.
+- `api/agent_platform/surfaces/web.py`: Describe the transactional native application save behavior and per-field local history.
+- `api/tests/test_native_workflows_postgres.py`: Test real multi-field commit and stale second-target rollback using existing scoped dataset fixture.
+- `web/frontend/tests/native-routing.spec.js`: Exercise one save-all action and exact aligned dataset receipts from the editable semantic application.
+
 ## 2026-12-13 — First spatial artifact inspection increment (AUI09/11)
 
 - `web/frontend/package.json`: Pin Three.js as the mature browser mesh rendering dependency, loaded only for spatial previews.

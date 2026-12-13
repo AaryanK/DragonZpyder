@@ -3,7 +3,7 @@ import {AppearanceEditor} from "./AppearanceSettings.jsx";
 import {useWorkspaceState,workspaceState,requestJson} from "./runtime.jsx";
 import {marked} from "marked";
 import {validDeskLayout,validApplicationLayout,normalizeProposalLayout,componentId,DESK_COMPONENTS,deskTree,bindingKey,projectRecordedDataset,deriveNumericDataset,buildDatasetArguments,datasetMatrix,aggregateDatasetComparison} from "./workspace-layout.js";
-import {useSharedWorksheet} from "./workspace-state.js";
+import {useSharedWorksheet,saveWorkspaceBatch} from "./workspace-state.js";
 import {LiveRecords,validLiveSource} from "./LiveRecords.jsx";
 import {useRememberedWidget,RememberWidget} from "./WidgetState.jsx";
 import {McpActionReview} from "./McpActionReview.jsx";
@@ -435,6 +435,11 @@ function useApplicationColumn(application,id,origin,index){
 function DatasetActions({state}){
  return <div className="dz-sheet-actions"><span role="status">{state.status}</span><button type="button" disabled={!state.canUndo} onClick={state.undo}>Undo</button><button type="button" disabled={!state.canRedo} onClick={state.redo}>Redo</button><button type="button" disabled={!state.canSave} onClick={state.save}>Save values</button><button type="button" disabled={!state.canReload} onClick={state.reload}>Reload saved values</button></div>;
 }
+function BatchDatasetActions({states}){
+ const pending=states.filter(s=>s.needsSave);
+ const canSave=pending.length>0&&pending.every(s=>s.canSave);
+ return <div className="dz-sheet-actions"><button type="button" disabled={!canSave} onClick={()=>void saveWorkspaceBatch(states)}>Save all changes</button><span role="status">{pending.length?pending.length+" field"+(pending.length===1?"":"s")+" to save":states.every(s=>s.status.startsWith("Saved"))?"All fields saved":"Review field status below"}</span></div>;
+}
 function MatrixView({application,component,origin,index}){
  const cols=component.datasets.map(id=>application.datasets.find(d=>d.id===id));
  // Fixed hook order regardless of column count, including optional slots.
@@ -456,7 +461,7 @@ function MatrixView({application,component,origin,index}){
  const change=(i,j,v)=>states[i].setValues(old=>old.map((x,k)=>k===j?v:x));
  return <div className="dz-semantic-matrix"><label>Search records<input type="search" value={query} maxLength={160} onChange={e=>setQuery(e.target.value)}/></label><p role="status">{rows.length} of {matrix.length} records</p>
  <div className="v4-generated-table-scroll" tabIndex={0} role="region" aria-label="Editable application records"><table><thead><tr>{["Record",...cols.map(d=>d.title)].map((title,j)=><th key={j} scope="col" aria-sort={sort?.column===j-1?(sort.dir===1?"ascending":"descending"):"none"}><button type="button" onClick={()=>setSort(old=>({column:j-1,dir:old?.column===j-1?-old.dir:1}))}>{title}{sort?.column===j-1?(sort.dir===1?" ↑":" ↓"):""}</button></th>)}</tr></thead><tbody>{rows.map(row=><tr key={row.label}><th scope="row">{row.label}</th>{row.cells.map((cell,i)=>{const d=cols[i],name=row.label+" "+d.title;return <td key={d.id}>{d.kind==="toggle"?<input type="checkbox" aria-label={name} checked={cell.value==="1"} onChange={e=>change(i,cell.index,e.target.checked?"1":"0")}/>:d.kind==="tasks"?<select aria-label={name} value={cell.value} onChange={e=>change(i,cell.index,e.target.value)}>{["To do","In progress","Done"].map((v,j)=><option key={j} value={j}>{v}</option>)}</select>:<input type={d.kind==="numeric"?"number":"text"} step={d.kind==="numeric"?"any":undefined} maxLength={d.kind==="text"?500:undefined} aria-label={name} value={cell.value} onChange={e=>change(i,cell.index,e.target.value.slice(0,d.kind==="text"?500:32))}/>}</td>;})}</tr>)}</tbody></table></div>{!rows.length&&<p>No matching records.</p>}
- <details><summary>Save and history by field</summary>{cols.map((d,i)=><section key={d.id} aria-label={d.title+" changes"}><strong>{d.title}</strong><DatasetActions state={states[i]}/></section>)}<small>Each field is saved separately; this is not an atomic multi-field transaction.</small></details></div>;
+ <BatchDatasetActions states={states}/><details><summary>Save and history by field</summary>{cols.map((d,i)=><section key={d.id} aria-label={d.title+" changes"}><strong>{d.title}</strong><DatasetActions state={states[i]}/></section>)}<small>Save all changes commits changed fields together. Individual field saves remain available.</small></details></div>;
 }
 function AnalysisView({application,component,origin,index}){
  const [left,right]=component.datasets.map(id=>application.datasets.find(d=>d.id===id));
@@ -470,7 +475,7 @@ function AnalysisView({application,component,origin,index}){
  <div className="dz-analysis-metrics">{[{label:left.title,value:summary?format(summary.left):"Unavailable"},{label:right.title,value:summary?format(summary.right):"Unavailable"},{label:names[component.operation],value:summary?result(summary.result):"Unavailable"}].map((m,i)=><div key={i}><small>{m.label}</small><output aria-label={m.label+" aggregate"}>{m.value}</output></div>)}</div>
  {summary&&rows?<MultiLine data={{labels:rows.map(r=>r.label),series:[{label:left.title,values:rows.map(r=>Number(r.cells[0].value))},{label:right.title,values:rows.map(r=>Number(r.cells[1].value))}],unit:"Values in source units"}}/>:<p role="status">Enter matching valid numeric values to update the analysis.</p>}
  {rows&&<div className="v4-generated-table-scroll" tabIndex={0} role="region" aria-label="Analysis worksheet"><table><thead><tr><th scope="col">Record</th><th scope="col">{left.title}</th><th scope="col">{right.title}</th><th scope="col">{names[component.operation]}</th></tr></thead><tbody>{rows.map((row,i)=><tr key={row.label}><th scope="row">{row.label}</th>{row.cells.map((cell,j)=><td key={j}><input type="number" step="any" aria-label={row.label+" "+[left,right][j].title} value={cell.value} onChange={e=>[a,b][j].setValues(old=>old.map((v,k)=>k===cell.index?e.target.value.slice(0,32):v))}/></td>)}<td>{items?result(items[i].value):"Unavailable"}</td></tr>)}</tbody></table></div>}
- <details><summary>Save and history by dataset</summary><strong>{left.title}</strong><DatasetActions state={a}/><strong>{right.title}</strong><DatasetActions state={b}/><small>Each dataset is saved separately.</small></details></div>;
+ <BatchDatasetActions states={[a,b]}/><details><summary>Save and history by dataset</summary><strong>{left.title}</strong><DatasetActions state={a}/><strong>{right.title}</strong><DatasetActions state={b}/><small>Save all changes commits changed datasets together; individual saves remain available.</small></details></div>;
 }
 
 

@@ -559,6 +559,19 @@ def test_workspace_saved_state_real_postgres_concurrency_and_workflow_readback()
                 await chat._write_workspace_values(db,owner,cid,rid,"0.2",object_digest,
                     chat.WorkspaceValuesPatch(expected_revision=1,values=["3","4"]))
                 assert (await chat._read_workspace_object(db,owner,cid,object_id))["values"]==["3","4"]
+                items=[{"request_id":rid,"path":path,"digest":digest,"expected_revision":1,"values":["8","9"]},
+                       {"request_id":rid,"path":"0.2","digest":object_digest,"expected_revision":1,"values":["6","7"]}]
+                # The second target is stale; the first write must roll back.
+                with pytest.raises(HTTPException) as exc:
+                    await chat._write_workspace_batch(db,owner,cid,chat.WorkspaceBatchPatch(datasets=items))
+                assert exc.value.status_code==409
+                first_key=await chat._workspace_value_key(db,owner,cid,rid,path,digest)
+                assert await chat._read_workspace_values(db,first_key)==initial
+                # A successful batch updates both, including a no-op first value.
+                items[0]["values"]=["1","2"];items[1]["expected_revision"]=2
+                receipt=await chat._write_workspace_batch(db,owner,cid,chat.WorkspaceBatchPatch(datasets=items))
+                assert [x["values"] for x in receipt["datasets"]]==[["1","2"],["6","7"]]
+                assert (await chat._read_workspace_object(db,owner,cid,object_id))["revision"]==3
                 with pytest.raises(HTTPException):
                     await chat._read_workspace_object(db,owner,other,object_id)
                 with pytest.raises(HTTPException):

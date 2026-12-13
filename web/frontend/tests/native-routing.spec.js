@@ -3138,6 +3138,18 @@ test("semantic matrix and analysis share edits, sorting, undo and initial save",
  });
  await page.route("**/dz/v2/personal/conversations/"+other+"/layout",r=>r.fulfill({json:{revision:0,layout:null,previous_layout:null}}));
  await page.route("**/dz/v2/personal/conversations/"+cid+"/widgets/"+rid+"/**",r=>{const key=r.request().url();let widget=saved.get(key)||{revision:0,values:null};if(r.request().method()==="PATCH"){const body=r.request().postDataJSON();expect(body.expected_revision).toBe(widget.revision);expect(JSON.parse(body.schema_json).type).toBe("workspace_sheet");widget={revision:widget.revision+1,values:body.values};saved.set(key,widget);}return r.fulfill({json:widget});});
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/workspace-values/batch",r=>{
+  const {datasets}=r.request().postDataJSON();
+  expect(datasets).toHaveLength(2);
+  const receipts=datasets.map(item=>{
+   const key="https://127.0.0.1:5189/dz/v2/personal/conversations/"+cid+"/widgets/"+item.request_id+"/"+item.path+"/"+item.digest;
+   const prior=saved.get(key)||{revision:0,values:null};expect(item.expected_revision).toBe(prior.revision);
+   expect(JSON.parse(item.schema_json).type).toBe("workspace_sheet");
+   const next={revision:prior.revision+1,values:item.values};saved.set(key,next);
+   return {request_id:item.request_id,path:item.path,digest:item.digest,...next};
+  });
+  return r.fulfill({json:{datasets:receipts}});
+ });
  await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",widget_request_id:rid,content:fence(proposal)}]}}));
  await page.route("**/dz/v2/personal/conversations/"+other+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"Unrelated chat."}]}}));
  await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[]}}));
@@ -3159,10 +3171,9 @@ test("semantic matrix and analysis share edits, sorting, undo and initial save",
  await expect(analysis.getByLabel("Margin aggregate")).toHaveText("42.5%");
  await revenue.getByRole("button",{name:"Redo",exact:true}).click();
  await expect(analysis.getByLabel("Margin aggregate")).toHaveText("54%");
- await revenue.getByRole("button",{name:"Save values",exact:true}).click();
+ await matrix.getByRole("button",{name:"Save all changes",exact:true}).click();
  await expect(revenue.getByText("Saved to this conversation",{exact:true})).toBeVisible();
  const cost=matrix.getByRole("region",{name:"Expenses changes",exact:true});
- await cost.getByRole("button",{name:"Save values",exact:true}).click();
  await expect(cost.getByText("Saved to this conversation",{exact:true})).toBeVisible();
  expect(saved.size).toBe(2);
 });
