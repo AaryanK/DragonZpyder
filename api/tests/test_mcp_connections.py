@@ -1102,3 +1102,33 @@ def test_warm_direct_read_binding_uses_cached_schema_without_remote_discovery(mo
         assert await managed.direct_read_tools(catalog(),"list documents",cached_only=True)==[]
         assert calls.count("invoke")==1
     asyncio.run(run())
+
+
+def test_callback_runner_failure_redirects_without_replaying_code(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from types import SimpleNamespace
+    from agent_platform import mcp_connection_http as routes
+    from agent_platform.mcp_network_boundary import BoundaryDenied
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setattr(routes, "_enabled", lambda: None)
+    monkeypatch.setattr(routes, "native_mcp_enabled", lambda: False)
+    monkeypatch.setattr(routes, "_session", AsyncMock(return_value=("owner", "s"*40)))
+    monkeypatch.setattr(routes, "callback_url", lambda: "https://identity.example.com/internal/mcp/oauth/callback")
+    finish = AsyncMock(side_effect=BoundaryDenied("internal transport detail"))
+    app = FastAPI()
+    app.state.mcp_connections = SimpleNamespace(finish=finish)
+    app.include_router(routes.router)
+    client = TestClient(app)
+    response = client.get("/internal/mcp/oauth/callback", params={"state":"test-state","code":"test-code"}, follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/internal/mcp/connection-unavailable"
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["referrer-policy"] == "no-referrer"
+    result = client.get(response.headers["location"])
+    assert result.status_code == 503
+    assert "New access was not confirmed" in result.text
+    assert "internal transport detail" not in result.text
+    assert "test-code" not in result.text
+    assert finish.await_count == 1
