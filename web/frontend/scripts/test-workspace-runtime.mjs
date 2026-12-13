@@ -3,7 +3,7 @@ import {WIDGET_CONTRACTS,widgetContract,canDockWidget} from "../src/component-co
 import {readFileSync,existsSync} from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import {inspectBinarySTL,spatialViewAction} from "../src/spatial-mesh.js";
+import {inspectBinarySTL,inspectASCIISTL,inspectSTL,spatialViewAction} from "../src/spatial-mesh.js";
 import {sameDeskLayout,deskSplitters,resizeDeskPair,layoutBindings,appendRecordedApplication,removeRecordedPanel,exportDeskConfiguration,importDeskConfiguration,datasetMatrix,aggregateDatasetComparison,datasetHistoryChange,datasetHistoryMove,focusDeskGrid,normalizeProposalLayout,buildDatasetArguments,deriveNumericDataset,projectRecordedDataset,validDeskLayout,deskGrid,dockDesk,editDesk,DEFAULT_DESK} from "../src/workspace-layout.js";
 test("recursive layouts, tabs, docking and legacy compatibility",()=>{
  const tree={panels:DEFAULT_DESK.panels,tree:{type:"split",axis:"horizontal",children:[{type:"split",axis:"vertical",children:[{type:"panel",id:"work"},{type:"panel",id:"sources"}]},{type:"panel",id:"chat"}]}};
@@ -148,12 +148,29 @@ test("binary STL inspection preserves source bounds and rejects malformed meshes
  view.setFloat32(96,Infinity,true);rejected=false;try{inspectBinarySTL(bytes);}catch{rejected=true;}assert.ok(rejected);
  view.setUint32(80,50001,true);rejected=false;try{inspectBinarySTL(bytes);}catch{rejected=true;}assert.ok(rejected);
 });
+test("ASCII STL supports bounded standard facets and rejects invalid geometry",()=>{
+ const source="solid triangle\n facet normal 0 0 1\n  outer loop\n   vertex -1 0 0\n   vertex 2 0 0\n   vertex 0 3 0\n  endloop\n endfacet\nendsolid triangle";
+ const encode=s=>new TextEncoder().encode(s);
+ assert.deepEqual(inspectASCIISTL(encode(source)),{triangles:1,min:[-1,0,0],max:[2,3,0],dimensions:[3,3,0],units:"unspecified"});
+ assert.equal(inspectSTL(encode(source)).format,"ascii");
+ assert.throws(()=>inspectSTL(encode(source.replace("vertex 2 0 0","vertex NaN 0 0"))));
+ assert.throws(()=>inspectSTL(encode(source.replace("endfacet",""))));
+ assert.throws(()=>inspectSTL(encode(source+"\n<external/>")));
+ const binary=new Uint8Array(134),dv=new DataView(binary.buffer);
+ binary.set(encode("solid deceptive binary header"));dv.setUint32(80,1,true);
+ [0,0,0,2,0,0,0,3,0].forEach((v,i)=>dv.setFloat32(96+i*4,v,true));
+ assert.equal(inspectSTL(binary).format,"binary");
+});
 test("spatial camera controls are deterministic and bounded",()=>{
  const state={azimuth:0,elevation:0,distance:4};
  assert.equal(spatialViewAction(state,"zoom_in").distance,3.2);
  assert.equal(spatialViewAction(state,"rotate_right").azimuth,Math.PI/12);
  assert.equal(spatialViewAction({...state,distance:.5},"zoom_in").distance,.5);
  assert.equal(spatialViewAction(state,"unknown"),null);
+ assert.deepEqual(spatialViewAction({...state,target:[0,0,0]},"pan_right").target,[.4,0,0]);
+ assert.deepEqual(spatialViewAction({...state,target:[0,0,0]},"pan_up").target,[0,.4,0]);
+ assert.equal(spatialViewAction({...state,target:[20,0,0]},"pan_right").target[0],20);
+ assert.equal(spatialViewAction({...state,target:[NaN,0,0]},"pan_left"),null);
  assert.equal(state.distance,4);
 });
 

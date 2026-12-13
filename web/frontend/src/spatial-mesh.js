@@ -2,7 +2,7 @@
 export const MAX_STL_TRIANGLES=50000;
 
 // Validate before passing untrusted bytes to a mature mesh loader.
-// Initial support deliberately excludes ASCII STL and external resources.
+// Mesh validation never loads external resources or mutates the source.
 export function inspectBinarySTL(bytes){
  if(!(bytes instanceof Uint8Array)||bytes.byteLength<134)throw Error("Unsupported or truncated binary STL.");
  const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),count=view.getUint32(80,true);
@@ -21,6 +21,54 @@ export function inspectBinarySTL(bytes){
  return {triangles:count,min,max,dimensions,units:"unspecified"};
 }
 
+
+// ASCII STL is a bounded line-oriented grammar, not arbitrary text or XML.
+// Validate every facet before handing bytes to the existing Three.js loader.
+const stlNumber=/^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/;
+export function inspectASCIISTL(bytes){
+ if(!(bytes instanceof Uint8Array)||bytes.byteLength>8*1024*1024)throw Error("Unsupported ASCII STL size.");
+ let source;
+ try{source=new TextDecoder("utf-8",{fatal:true}).decode(bytes);}catch{throw Error("Unsupported STL encoding.");}
+ if(!/^[\x09\x0a\x0d\x20-\x7e]*$/.test(source))throw Error("Invalid ASCII STL characters.");
+ const lines=source.split(/\r\n|\r|\n/).map(l=>l.trim()).filter(Boolean);
+ let i=0,count=0;
+ const min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity];
+ const triple=(line,prefix)=>{
+  const parts=(line||"").split(/\s+/),head=prefix.split(" ");
+  if(parts.length!==head.length+3||head.some((h,j)=>parts[j]!==h))throw Error("Invalid ASCII STL facet.");
+  const values=parts.slice(head.length).map(v=>{const n=Number(v);if(v.length>48||!stlNumber.test(v)||!Number.isFinite(n)||Math.abs(n)>1e12)throw Error("Invalid mesh coordinate.");return n;});
+  return values;
+ };
+ while(i<lines.length){
+  if(!/^solid(?:\s+.*)?$/.test(lines[i++]))throw Error("Invalid ASCII STL solid.");
+  let facets=0;
+  while(i<lines.length&&/^facet\s/.test(lines[i])){
+   if(++count>MAX_STL_TRIANGLES)throw Error("Unsupported STL triangle count.");
+   facets++;
+   triple(lines[i++],"facet normal");
+   if(!/^outer\s+loop$/.test(lines[i++]||""))throw Error("Invalid ASCII STL loop.");
+   for(let v=0;v<3;v++){
+    const xyz=triple(lines[i++],"vertex");
+    xyz.forEach((n,axis)=>{min[axis]=Math.min(min[axis],n);max[axis]=Math.max(max[axis],n);});
+   }
+   if(lines[i++]!=="endloop"||lines[i++]!=="endfacet")throw Error("Invalid ASCII STL facet ending.");
+  }
+  if(!facets||!/^endsolid(?:\s+.*)?$/.test(lines[i++]||""))throw Error("Invalid ASCII STL solid ending.");
+ }
+ const dimensions=max.map((v,i)=>v-min[i]);
+ if(!count||!dimensions.some(v=>v>0))throw Error("Mesh has no spatial extent.");
+ return {triangles:count,min,max,dimensions,units:"unspecified"};
+}
+export function inspectSTL(bytes){
+ if(!(bytes instanceof Uint8Array))throw Error("Unsupported STL bytes.");
+ // Binary STL headers are arbitrary and may themselves begin with "solid".
+ if(bytes.byteLength>=84){
+  const count=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength).getUint32(80,true);
+  if(84+count*50===bytes.byteLength)return {...inspectBinarySTL(bytes),format:"binary"};
+ }
+ return {...inspectASCIISTL(bytes),format:"ascii"};
+}
+
 // Deterministic camera action shared by keyboard, pointer controls and
 // future authorized modalities. These coordinates are display state only.
 export function spatialViewAction(state,action){
@@ -32,7 +80,14 @@ export function spatialViewAction(state,action){
  else if(action==="rotate_down")next.elevation-=Math.PI/12;
  else if(action==="zoom_in")next.distance*=.8;
  else if(action==="zoom_out")next.distance*=1.25;
- else return null;
+ else if(["pan_left","pan_right","pan_up","pan_down"].includes(action)){
+  const target=state.target??[0,0,0];
+  if(!Array.isArray(target)||target.length!==3||!target.every(Number.isFinite))return null;
+  const a=state.azimuth,e=state.elevation,step=Math.max(.05,Math.min(2,state.distance*.1));
+  const axis=action==="pan_left"||action==="pan_right"?[Math.cos(a),0,-Math.sin(a)]:[-Math.sin(a)*Math.sin(e),Math.cos(e),-Math.cos(a)*Math.sin(e)];
+  const sign=action==="pan_left"||action==="pan_down"?-1:1;
+  next.target=target.map((v,i)=>Math.max(-20,Math.min(20,v+sign*step*axis[i])));
+ }else return null;
  next.elevation=Math.max(-Math.PI/2+.05,Math.min(Math.PI/2-.05,next.elevation));
  next.distance=Math.max(.5,Math.min(20,next.distance));
  return next;

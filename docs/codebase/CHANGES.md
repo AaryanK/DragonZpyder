@@ -1,5 +1,11 @@
 # Codebase change records
 
+## 2026-12-13 — Expand validated STL and accessible deterministic camera actions
+
+- `spatial-mesh.js`: Accept bounded standard ASCII STL alongside strict binary STL, including binary headers beginning with `solid`. Validate complete facets, finite coordinates, triangle count and source bounds; retain original bytes and units caveat.
+- `SpatialArtifactPreview.jsx`: Use the same Three.js loader and metadata fallback, add bounded pan actions and focused keyboard controls with accessible button alternatives. No CAD-kernel or gesture claim.
+- `test-workspace-runtime.mjs`: Cover valid/invalid ASCII meshes, ambiguous binary header, deterministic pan and bounds. Exact-head runtime/browser CI required.
+
 ## 2026-12-13 — Preserve working state in local GenUI tabs and forms
 
 - `WidgetState.jsx`: Separate eligible transient mounted-state sharing from explicit browser-session remembering; text-containing non-reply forms, chart and grid controls do not write to the remembered store.
