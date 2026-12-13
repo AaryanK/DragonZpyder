@@ -1020,6 +1020,11 @@ def test_live_catalog_discovers_new_tools_and_routes_only_exact_discovered_actio
         assert any(x["tool_name"]=="brand_new_tool" and x["catalog_source"]=="live" and
                    x["mode"]=="account_write_consent_required" and x["provider_id"]==alias for x in found)
         assert live=={(alias,"brand_new_tool")}
+        actions=by_name["discover_mcp_actions"].invoke({"provider_id":alias})
+        assert any(x["tool_name"]=="brand_new_tool" and x["catalog_source"]=="live" for x in actions)
+        assert all(x["tool_name"]!="lookup" for x in actions)
+        assert by_name["discover_mcp_actions"].invoke({"provider_id":"c"+"f"*30})==[]
+
         await directory.ainvoke({"query":"archive","offset":1})
         assert remote.await_count==1 and authorize_catalog.await_count==2
         prepare=AsyncMock(return_value={"action_id":"synthetic","state":"pending","tool_name":"brand_new_tool","expires_at":"later"})
@@ -1047,6 +1052,10 @@ def test_live_catalog_discovers_new_tools_and_routes_only_exact_discovered_actio
         assert result["routine_if_explicit"]==sorted(names[1:])
         assert result["requires_confirmation"]==[]
         assert len(live)==47 and remote.await_count==2
+        actions=by_name["discover_mcp_actions"].invoke({"provider_id":alias})
+        assert {x["tool_name"] for x in actions}==set(names[1:])
+        assert all(x["catalog_source"]=="live" for x in actions)
+
         await service.set_automatic_chat("owner-one",alias,False)
         result=await inventory.ainvoke({"service":"archive"})
         assert result["status"]=="enable_chat_access" and result["complete"] is False
