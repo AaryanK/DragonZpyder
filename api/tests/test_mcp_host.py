@@ -270,3 +270,26 @@ def test_isolated_modern_invoke_one_session_one_discovery_and_no_retry(monkeypat
             await boundary._mcp({**operation,"name":"unapproved"})
         assert len(sessions)==2 and client.session.call_tool.await_count==1
     asyncio.run(scenario())
+
+
+def test_apps_discovery_is_metadata_only_and_respects_model_visibility():
+    visible=tool("lookup")
+    visible.meta={"ui":{"resourceUri":"ui://example/view.html"},"private":"secret"}
+    hidden=tool("app_action")
+    hidden.meta={"ui":{"resourceUri":"ui://example/view.html","visibility":["app"]}}
+    invalid=tool("invalid")
+    invalid.meta={"ui":{"resourceUri":"ui://example/view.html","visibility":"model"}}
+    legacy=tool("legacy")
+    legacy.meta={"ui/resourceUri":"ui://example/legacy.html"}
+    unsafe=tool("unsafe")
+    unsafe.meta={"ui":{"resourceUri":"https://example.com/view"}}
+    conflict=tool("conflict")
+    conflict.meta={"ui":{"resourceUri":"ui://example/view.html"},"ui/resourceUri":"ui://example/other"}
+    client=SimpleNamespace(list_tools=AsyncMock(return_value=page([visible,hidden,invalid,legacy,unsafe,conflict])))
+    hints=set()
+    result=asyncio.run(host.list_approved(client,None,ui_discovery=hints))
+    assert set(result)=={"lookup","legacy","unsafe","conflict"}
+    assert hints=={"lookup","legacy"}
+    assert "ui://" not in str(result) and "secret" not in str(result)
+    assert asyncio.run(host.list_approved(client,frozenset({"app_action"})))=={}
+    assert host.profile("2026-07-28",{"extensions":{"io.modelcontextprotocol/ui":{}}},backend=host.MODERN)["host_enabled"]["apps"] is False
