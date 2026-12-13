@@ -2150,7 +2150,8 @@ def _resume_payload(incoming: ChatInput, saved: dict) -> tuple[ChatInput, UUID]:
     except (KeyError,ValueError,TypeError):
         raise HTTPException(409,"Original request cannot be restored") from None
     return original.model_copy(update={"request_id":incoming.request_id,
-        "conversation_id":incoming.conversation_id,"resume_request_id":parent}),root
+        "conversation_id":incoming.conversation_id,"resume_request_id":parent,
+        "resume_incomplete_request_id":None}),root
 
 
 async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None, *, authority=None):
@@ -2304,8 +2305,11 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
         if ((result.get("termination_reason")=="external_connection_required" and isinstance(result.get("mcp_connection_request"),dict))
                 or (result.get("termination_reason")=="external_approval_required" and isinstance(result.get("mcp_approval_request"),dict))):
             # Original user input and consent flags only; no credentials or tool data.
-            snapshot=payload.model_dump(mode="json",exclude={"resume_request_id"})
-            result["connection_resume"]={"payload":snapshot,"root_request_id":str(resume_root or request_id)}
+            # The execution layer may have restored the original objective and
+            # recovered artifact IDs. Keep that effective scope, not the click text.
+            if "connection_resume" not in result:
+                snapshot=payload.model_dump(mode="json",exclude={"resume_request_id","resume_incomplete_request_id"})
+                result["connection_resume"]={"payload":snapshot,"root_request_id":str(resume_root or request_id)}
             control="mcp_connection_request" if result.get("termination_reason")=="external_connection_required" else "mcp_approval_request"
             result[control]={**result[control],"resume_id":str(_connection_resume_id(request_id))}
         if isinstance(progress, ExecutionProgress):
@@ -2591,7 +2595,7 @@ async def _continuation_context(db, *, owner, conversation_id, previous_id, sele
     origin=report.get("incomplete_resume")
     for _ in range(7):
         try:
-            parent=UUID(str(prior.get("resumed_from_request_id")))
+            parent=UUID(str(prior.get("resumed_from_request_id") or prior.get("resume_of")))
         except (ValueError,TypeError,AttributeError):
             break
         if parent in seen:
@@ -2671,14 +2675,15 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     objective_message=payload.message
     objective_root=_resume_root.get() or payload.request_id
     original_objective_available=payload.resume_incomplete_request_id is None
+    continuation_parent=payload.resume_incomplete_request_id or payload.resume_request_id
     if payload.resume_request_id is not None:
         message += "\n\n[Server continuation of the original task after app authorization or provider approval. Check actual account state and prior receipts, including get_mcp_action_status for any approved operation. Complete only outstanding work; never repeat completed or uncertain writes. A failed read can be retried when safe. Retain the original constraints.]"
-    if payload.resume_incomplete_request_id is not None:
+    if continuation_parent is not None:
         if authority is not None:
             raise HTTPException(403,"Continuation outside granted scope")
         async with _conversation_db() as db:
             selected,context=await _continuation_context(db,owner=user,conversation_id=conversation_id,
-                previous_id=payload.resume_incomplete_request_id,selected=payload.attachment_ids)
+                previous_id=continuation_parent,selected=payload.attachment_ids)
         payload=payload.model_copy(update={"attachment_ids":selected})
         original=context.pop("original_objective",None)
         if original is not None:
@@ -3247,7 +3252,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     pass
     # Recovered outputs are not fresh creations. Re-read only owner-scoped,
     # selected artifacts from the verified continuation ancestry before crediting.
-    if payload.resume_incomplete_request_id is not None and requirements and artifacts.enabled():
+    if continuation_parent is not None and requirements and artifacts.enabled():
         recovered={item["id"] for item in context.get("recoverable_artifacts",[])}
         async with _conversation_db() as db:
             for fid in payload.attachment_ids:
@@ -3300,6 +3305,9 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         pass
     return {
         "artifacts": generated,
+        **({"connection_resume":{"root_request_id":str(objective_root),
+              "payload":payload.model_copy(update={"message":objective_message}).model_dump(mode="json",exclude={"resume_request_id","resume_incomplete_request_id"})}}
+           if authority is None and objective_root is not None and (report.get("mcp_connection_request") or report.get("mcp_approval_request")) else {}),
         **({"incomplete_resume":{"root_request_id":str(objective_root),"message":objective_message}}
            if report["status"]=="incomplete" and authority is None and objective_root is not None and original_objective_available else {}),
         **({"intermediate_artifacts":intermediate_artifacts} if intermediate_artifacts else {}),
