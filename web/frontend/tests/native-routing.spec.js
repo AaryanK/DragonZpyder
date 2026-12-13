@@ -2210,3 +2210,29 @@ test("native appearance widget previews locally and saves only an explicit revis
  await expect.poll(()=>page.locator("html").evaluate(el=>el.style.getPropertyValue("--v4-pref-accent"))).toBe("#008000");
  await expect(page.getByRole("region",{name:"Unsafe editor",exact:true})).toHaveCount(0);
 });
+
+
+test("unconfirmed workflow stop prevents another mutation until a fresh read",async({page})=>{
+ const id="00000000-0000-4000-8000-000000000241";let stops=0;
+ await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"workflow-stop-owner",display_name:"Fixture"}}));
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
+ await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[{goal_id:id,objective:"Stop fixture",state:"active"}]}}));
+ await page.route("**/dz/v2/personal/workflows/"+id+"/cancel",r=>{stops++;return r.fulfill({status:503,json:{detail:"Outcome unavailable"}});});
+ await page.goto("/app");
+ await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Tasks",exact:true}).click();
+ const list=page.getByRole("region",{name:"Native workflows"});
+ await list.getByRole("button",{name:"Stop workflow",exact:true}).click();
+ await list.getByRole("button",{name:"Confirm stop"}).click();
+ await expect(list.getByText("Stop outcome not confirmed. Refresh before acting again.")).toBeVisible();
+ await expect(list.getByRole("button",{name:"Stop workflow",exact:true})).toBeDisabled();
+ expect(stops).toBe(1);
+ await list.getByRole("button",{name:"Refresh workflows"}).click();
+ await expect(list.getByRole("button",{name:"Stop workflow",exact:true})).toBeEnabled();
+ expect(stops).toBe(1);
+});

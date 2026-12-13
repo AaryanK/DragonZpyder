@@ -3261,3 +3261,10 @@ Source-grounded discovery only, not native interactive GenUI or signed APK accep
 - `api/agent_platform/surfaces/web.py`: document the precise Web-only appearance editor contract and explicit save requirement.
 - `web/frontend/tests/native-routing.spec.js`: browser regression for local preview, discard, revision-checked save and rejection of injected patch values.
 - `api/tests/test_native_harness_extensions.py`: verify the Web-only appearance editor is advertised without generated mutation values.
+
+### FE06/07/10/11 — Mutation uncertainty, evidence filters and staging frontend acceptance
+- `web/frontend/src/NativeMcpCenter.jsx`: single-flight account changes and stale catalog after an unconfirmed mutation, requiring fresh provider records before another change.
+- `web/frontend/src/NativeGoals.jsx`: visibly distinguish stale phase receipts and block repeating uncertain stop or resume until a fresh workflow read.
+- `web/frontend/src/admin.jsx`: validate correlation identifiers and date range locally before submitting read-only evidence requests.
+- `web/frontend/scripts/live-acceptance.mjs`: opt-in staging-only frontend case for returning login, draft reload, local appearance edits, revision readback, cross-owner isolation and cleanup.
+- `web/frontend/tests/native-routing.spec.js`: regression that prevents replaying uncertain workflow stop and requires refreshed records.
