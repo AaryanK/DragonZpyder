@@ -170,3 +170,37 @@ def test_scheduled_appearance_chain_reuses_live_revision_and_literal_patch():
     ]:
         with pytest.raises(ChainRejected):
             validate(plan([steps[0],invalid],ref("change")))
+
+def test_workspace_workflow_requires_exact_target_revision_and_literal_values():
+    from uuid import uuid4
+    target={"request_id":str(uuid4()),"path":"0.1","digest":"a"*64}
+    read={"id":"read","tool":"workspace_values_get","arguments":target}
+    write={"id":"write","tool":"workspace_values_update","arguments":{**target,"values":["2","3"]},
+           "bindings":{"expected_revision":ref("read","result","revision")}}
+    validate(plan([read,write],ref("write","result","values")))
+    for invalid in [
+        {**write,"arguments":{**write["arguments"],"digest":"b"*64}},
+        {**write,"arguments":{**write["arguments"],"path":"0.2"}},
+        {**write,"arguments":{**write["arguments"],"values":["=SUM(A1:A2)","3"]}},
+        {**write,"bindings":{"expected_revision":ref("origin","revision")}},
+        {**write,"on_error":"continue"},
+        {**write,"arguments":{**write["arguments"],"owner":"another"}},
+    ]:
+        with pytest.raises(ChainRejected):
+            validate(plan([read,invalid],ref("write")))
+    with pytest.raises(ChainRejected):
+        validate(plan([{**write,"arguments":{**write["arguments"],"expected_revision":0},"bindings":{}}],ref("write")))
+
+
+def test_workspace_dataset_update_disallowed_in_foreground():
+    from uuid import uuid4
+    from langchain_core.tools import ToolException
+    from agent_platform.first_party_chat import workspace_value_tools
+    async def authorize():
+        raise AssertionError("Must refuse before database access")
+    bound=workspace_value_tools(owner="fixture",conversation_id=uuid4(),db_factory=None,authorize=authorize)
+    update=next(t for t in bound if t.name=="workspace_values_update")
+    with pytest.raises(ToolException):
+        asyncio.run(update.ainvoke({"request_id":str(uuid4()),"path":"0.1","digest":"a"*64,
+                                    "expected_revision":1,"values":["2","3"]}))
+
