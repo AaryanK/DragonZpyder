@@ -3252,3 +3252,12 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `android/app/src/main/java/xyz/dragonzpyder/android/ApiRoutePolicy.java`: Restrict the presentation marker to native first-party chat routes.
 - `android/app/src/test/java/xyz/dragonzpyder/android/DesignContractTest.kt`: Test Android marker selection and exclusion from unrelated routes.
 Source-grounded discovery only, not native interactive GenUI or signed APK acceptance. Voice remains separate. Existing APKs without a marker retain ordinary text behavior.
+
+### FE08 — Native appearance editor and local preview
+- `web/frontend/src/AppearanceSettings.jsx`: shared local preview and explicit discard control for account preferences, including embedded editor mode.
+- `web/frontend/src/GenerativeUI.jsx`: allowlisted top-level native editor with origin checks and no generated mutation parameters.
+- `web/frontend/src/PersonalTemplate.jsx`: supply the existing account appearance controller to authorized response widgets and account settings.
+- `web/frontend/src/design-tokens.css`: scoped preview style tokens that never modify the real workspace before save.
+- `api/agent_platform/surfaces/web.py`: document the precise Web-only appearance editor contract and explicit save requirement.
+- `web/frontend/tests/native-routing.spec.js`: browser regression for local preview, discard, revision-checked save and rejection of injected patch values.
+- `api/tests/test_native_harness_extensions.py`: verify the Web-only appearance editor is advertised without generated mutation values.

@@ -2177,3 +2177,36 @@ test("workflow confirmation uses exact committed proposal and originating conver
   expect(submissions).toBe(1);
   await expect(review.getByRole("button",{name:"Confirm schedule"})).toHaveCount(0);
 });
+
+
+test("native appearance widget previews locally and saves only an explicit revision-checked edit",async({page})=>{
+ const cid="00000000-0000-4000-8000-000000000231",rid="00000000-0000-4000-8000-000000000232";
+ const fence=d=>["\x60\x60\x60dz-ui",JSON.stringify(d),"\x60\x60\x60"].join("\n");
+ let snapshot={revision:1,preferences:{theme:"light",accent:"#ed7a3c"}},writes=[];
+ await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"appearance-editor-owner",display_name:"Appearance fixture"}}));
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Customize"}]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",widget_request_id:rid,content:fence({version:7,type:"appearance_editor",title:"Choose appearance"})+"\n\n"+fence({version:7,type:"appearance_editor",title:"Unsafe editor",patch:{accent:"#008000"}})}]}}));
+ await page.route("**/dz/v2/personal/appearance",r=>{if(r.request().method()==="PATCH"){const b=r.request().postDataJSON();writes.push(b);expect(b.expected_revision).toBe(snapshot.revision);snapshot={revision:snapshot.revision+1,preferences:{...snapshot.preferences,...b.patch}};}return r.fulfill({json:snapshot});});
+ await page.goto("/app");
+ const widget=page.getByRole("region",{name:"Choose appearance",exact:true});
+ await widget.getByRole("button",{name:"Open appearance editor"}).click();
+ const accent=widget.locator('input[type="color"]').first();
+ await expect(accent).toHaveValue("#ed7a3c");
+ await accent.fill("#008000");
+ await expect(widget.locator(".dz-appearance-sample")).toHaveCSS("--sample-accent","#008000");
+ expect(writes).toHaveLength(0);
+ await expect.poll(()=>page.locator("html").evaluate(el=>el.style.getPropertyValue("--v4-pref-accent"))).toBe("#ed7a3c");
+ await widget.getByRole("button",{name:"Cancel edits"}).click();
+ await expect(accent).toHaveValue("#ed7a3c");
+ await accent.fill("#008000");
+ await widget.getByRole("button",{name:"Save appearance"}).click();
+ await expect.poll(()=>writes.length).toBe(1);
+ expect(writes[0]).toEqual({expected_revision:1,patch:{accent:"#008000"}});
+ await expect.poll(()=>page.locator("html").evaluate(el=>el.style.getPropertyValue("--v4-pref-accent"))).toBe("#008000");
+ await expect(page.getByRole("region",{name:"Unsafe editor",exact:true})).toHaveCount(0);
+});
