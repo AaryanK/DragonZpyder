@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-13 — Path-specific release reconciliation records
+
+- `api/agent_platform/artifact_formats.py`: Add bounded multi-sheet workbooks and charts, formatted Word runs and inline images, and positioned PowerPoint shapes with native readback checks.
+- `api/agent_platform/native_workflows.py`: Admit reviewed recurring dataset updates with same-target revision bindings, preserving existing workflow authorization.
+- `api/agent_platform/workflow_chains.py`: Validate literal dataset identities, typed scalar output bindings, and same-target revision references before dispatch.
+- `api/agent_platform/workflow_providers.py`: Register the conversation-scoped saved dataset provider in the durable capability registry.
+- `api/tests/test_native_workflows_postgres.py`: Add a PostgreSQL fixture for concurrent saves, scope isolation, and durable dataset readback.
+- `api/tests/test_workflow_reference_contract.py`: Add fixtures for exact dataset identity, typed output bindings, and finite or recurring workflow revision requirements.
+
 ## 2026-12-13 — Reactive workspace release candidate expansion
 
 - Reconciled 24 upstream commits into the draft integration branch, preserving upstream execution checkpoint, delivery-role and FE15 visual acceptance contracts. Verified unchanged and one-sided tree entries by Git object identity; no force push.
