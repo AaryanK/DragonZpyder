@@ -2781,7 +2781,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 max_calls=256 if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else 16)
             computer_run.telemetry=run_telemetry
             computer_artifacts=ComputerArtifacts(run=computer_run,db_factory=_conversation_db,
-                owner=user,run_id=artifact_run,allowed_ids=payload.attachment_ids,**conversation_artifact_scope)
+                owner=user,run_id=artifact_run,allowed_ids=payload.attachment_ids,quality_receipts=quality_receipts,**conversation_artifact_scope)
         except (KeyError,ValueError,RuntimeError):
             if payload.allow_computer:
                 raise HTTPException(503,"Computer admission not configured") from None
