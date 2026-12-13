@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-12-13 — Typed reactive datasets
+
+- `api/agent_platform/first_party_chat.py`: Validate bounded text, boolean and task state alongside legacy numeric values in revision-checked storage.
+- `web/frontend/src/workspace-state.js`: Share and persist typed dataset values without altering legacy numeric identities.
+- `web/frontend/src/GenerativeUI.jsx`: Add reactive text editors and record views, shared checklists and progress views.
+- `api/agent_platform/surfaces/web.py`: Advertise typed reactive component contracts.
+- `api/tests/test_product_appearance.py`: Cover typed state validation and rejected invalid values.
+
 ## 2026-12-13 — Bounded original Office package editing
 
 - `api/agent_platform/office_package_editor.py`: Validate bounded non-active OOXML packages, edit exact text runs and scalar cells, preserve unrelated parts and verify edited values without executing content.

@@ -282,3 +282,12 @@ def test_application_layout_requires_conversation_binding():
         DeskLayoutPatch(conversation_id=uuid4(),expected_revision=0,layout=layout)
     with pytest.raises(ValidationError):
         DeskLayout(panels=panels,application={**binding,"widget_index":64})
+
+
+def test_typed_workspace_values():
+    from agent_platform.first_party_chat import WorkspaceValuesPatch
+    assert WorkspaceValuesPatch(expected_revision=0,value_kind="text",values=["alpha",""]).values==["alpha",""]
+    assert WorkspaceValuesPatch(expected_revision=0,value_kind="toggle",values=["0","1"]).values==["0","1"]
+    for kind,values in [("text",["x"*501,""]),("toggle",["0","2"]),("tasks",["3","0"])]:
+        with pytest.raises(ValidationError):
+            WorkspaceValuesPatch(expected_revision=0,value_kind=kind,values=values)

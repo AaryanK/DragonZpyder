@@ -38,13 +38,13 @@ const applicationTypes=["workspace_application","workspace_application_auto"];
 function validApplication(x){
  if(!exact(x,["version","type","title","layout","datasets","components"])||!bounded(x.components,1,8)||!bounded(x.datasets,0,4))return false;
  const ids=x.components.map(c=>c?.id),ds=x.datasets;
- if(!validApplicationLayout(x.layout,ids)||!ds.every(d=>exact(d,["id","title","kind","items"])&&typeof d.id==="string"&&/^d_[a-z][a-z0-9_]{0,23}$/.test(d.id)&&label(d.title)&&["numeric","tasks"].includes(d.kind)&&bounded(d.items,2,24)&&d.items.every(i=>point(i,d.kind==="tasks"?v=>[0,1,2].includes(v):number))&&new Set(d.items.map(i=>i.label)).size===d.items.length)||new Set(ds.map(d=>d.id)).size!==ds.length)return false;
+ if(!validApplicationLayout(x.layout,ids)||!ds.every(d=>exact(d,["id","title","kind","items"])&&typeof d.id==="string"&&/^d_[a-z][a-z0-9_]{0,23}$/.test(d.id)&&label(d.title)&&["numeric","tasks","text","toggle"].includes(d.kind)&&bounded(d.items,2,24)&&d.items.every(i=>point(i,d.kind==="tasks"?v=>[0,1,2].includes(v):d.kind==="text"?v=>typeof v==="string"&&v.length<=500:d.kind==="toggle"?v=>[0,1].includes(v):number))&&new Set(d.items.map(i=>i.label)).size===d.items.length)||new Set(ds.map(d=>d.id)).size!==ds.length)return false;
  return x.components.every(c=>{
   if(!componentId(c.id)||!label(c.title))return false;
   if(exact(c,["id","title","widget"]))return validGenerativeUI(c.widget,true,1)&&!["reply_form","reply_choices","reply_checklist"].includes(c.widget.type);
   if(!exact(c,["id","title","dataset","view"]))return false;
   const d=ds.find(d=>d.id===c.dataset);
-  return !!d&&(d.kind==="tasks"?["board","progress"]:["grid","line","bar","total"]).includes(c.view);
+  return !!d&&(d.kind==="tasks"?["board","progress"]:d.kind==="text"?["editor","records"]:d.kind==="toggle"?["checklist","progress"]:["grid","line","bar","total"]).includes(c.view);
  });
 }
 export function bindApplicationLayout(data,index,requestId){
@@ -374,20 +374,23 @@ function AppearanceEditorWidget({origin,account,onNavigate}){
  return <div><p>Choose your own settings. Nothing changes until you save.</p><div className="dz-preference-footer"><button type="button" onClick={()=>{if(same(workspaceState))setOpen(true);}} disabled={open}>Open appearance editor</button><button type="button" onClick={()=>{if(same(workspaceState))onNavigate?.("customize");}}>Open Customize</button></div>{open&&<AppearanceEditor ownerId={origin.session.accountId} account={account} embedded/>}</div>;
 }
 function BoundDatasetView({dataset,view,origin,path}){
- const data={version:7,type:"workspace_sheet",title:dataset.title,items:dataset.items};
+ const data={version:7,type:"workspace_sheet",title:dataset.title,items:dataset.items,...(dataset.kind!=="numeric"?{value_kind:dataset.kind}:{})};
  const {values,setValues,status,canSave,save,canReload,reload}=useSharedWorksheet(data,origin,path);
  const nums=values.map(v=>String(v).trim()!==""&&number(Number(v))?Number(v):null);
  const valid=nums.every(v=>v!==null&&(dataset.kind!=="tasks"||[0,1,2].includes(v)));
  const items=dataset.items.map((item,i)=>({label:item.label,value:nums[i]}));
  const change=(i,v)=>setValues(old=>old.map((x,j)=>i===j?v:x));
  const actions=<div className="dz-sheet-actions"><span role="status">{status}</span><button type="button" disabled={!canSave||!valid} onClick={save}>Save values</button><button type="button" disabled={!canReload} onClick={reload}>Reload saved values</button></div>;
+ if(view==="editor")return <div>{dataset.items.map((item,i)=><label className="dz-editor-fields" key={i}>{item.label}<textarea maxLength={500} value={values[i]} onChange={e=>change(i,e.target.value)}/></label>)}{actions}</div>;
+ if(view==="records")return <dl className="dz-bound-records">{dataset.items.map((item,i)=><React.Fragment key={i}><dt>{item.label}</dt><dd>{values[i]||"—"}</dd></React.Fragment>)}</dl>;
+ if(view==="checklist")return <div>{dataset.items.map((item,i)=><label className="dz-bound-check" key={i}><input type="checkbox" checked={values[i]==="1"} onChange={e=>change(i,e.target.checked?"1":"0")}/>{item.label}</label>)}{actions}</div>;
  if(view==="grid")return <div className="dz-reactive-sheet"><table aria-label={dataset.title}><thead><tr><th>Label</th><th>Value</th></tr></thead><tbody>{items.map((item,i)=><tr key={i}><th scope="row">{item.label}</th><td><input type="number" step="any" aria-label={item.label+" value"} value={values[i]} onChange={e=>change(i,e.target.value.slice(0,32))}/></td></tr>)}</tbody></table>{actions}</div>;
  if(view==="board")return <div><div className="dz-task-board">{["To do","In progress","Done"].map((stage,j)=><section key={stage} aria-label={stage}><h4>{stage}</h4>{items.map((item,i)=>({item,i})).filter(({item})=>([0,1,2].includes(item.value)?item.value:0)===j).map(({item,i})=><div key={i}><p>{item.label}</p><select aria-label={item.label+" status"} value={values[i]} onChange={e=>change(i,e.target.value)}>{["To do","In progress","Done"].map((s,k)=><option value={k} key={k}>{s}</option>)}</select></div>)}</section>)}</div>{actions}</div>;
  if(!valid)return <p role="status">Enter valid values in the editor to update this view.</p>;
  if(view==="line")return <Line items={items}/>;
  if(view==="bar")return nums.every(v=>v>=0)?<Bars items={items}/>:<p>Bar view requires non-negative values.</p>;
  if(view==="total")return <output className="dz-app-total" aria-label={dataset.title+" total"}>{format(nums.reduce((a,b)=>a+b,0))}</output>;
- const done=nums.filter(v=>v===2).length;
+ const done=nums.filter(v=>v===(dataset.kind==="toggle"?1:2)).length;
  return <div><progress max={nums.length} value={done}/><p>{done} of {nums.length} completed</p></div>;
 }
 export function ApplicationPane({application,component,origin,index,evidence}){

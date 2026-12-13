@@ -498,10 +498,19 @@ class WorkspaceValuesPatch(BaseModel):
     model_config=ConfigDict(extra="forbid")
     expected_revision:int=Field(ge=0,le=9007199254740990,strict=True)
     values:list[str]=Field(min_length=2,max_length=24)
+    value_kind:Literal["numeric","text","toggle","tasks"]="numeric"
 
     @model_validator(mode="after")
     def numeric_values(self):
         for v in self.values:
+            if self.value_kind=="text":
+                if len(v)>500 or any(ord(c)<32 and c not in "\t\n\r" for c in v):
+                    raise ValueError("Invalid text value")
+                continue
+            if self.value_kind in ("toggle","tasks"):
+                if v not in (("0","1") if self.value_kind=="toggle" else ("0","1","2")):
+                    raise ValueError("Invalid state value")
+                continue
             if len(v)>32 or not re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?",v):
                 raise ValueError("Invalid numeric worksheet value")
             if not math.isfinite(float(v)) or abs(float(v))>1e12:
