@@ -235,6 +235,10 @@ class GoogleStatelessClient:
     async def call_tool(self,name,arguments,*,allow_input_required=False,request_state=None,input_responses=None):
         if name not in self.grant.capability_ids:
             raise McpHostUnavailable("MCP tool outside signed grant")
+        from .google_workspace_mcp import endpoint
+        from .workspace_results import validate_calendar_arguments,validate_calendar_result,result_object
+        calendar=self.grant.url==endpoint("calendar")
+        if calendar:validate_calendar_arguments(name,arguments)
         params={"name":name,"arguments":arguments}
         if request_state is not None:
             if not self.interactive or not input_responses:
@@ -245,11 +249,12 @@ class GoogleStatelessClient:
             if not self.interactive or not allow_input_required:
                 raise McpHostUnavailable("Workspace approval capability required")
             return raw
+        if calendar and not raw.get("isError"):validate_calendar_result(name,raw)
         schema=self.output_schemas.get(name)
         if schema and not raw.get("isError"):
             from jsonschema.validators import validator_for
             try:
-                validator_for(schema)(schema).validate(raw.get("structuredContent"))
+                validator_for(schema)(schema).validate(result_object(raw))
             except Exception:
                 raise McpHostUnavailable("Modern MCP output schema validation failed") from None
         return raw
