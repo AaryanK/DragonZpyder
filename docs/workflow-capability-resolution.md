@@ -56,3 +56,7 @@ routes remain for migration; this is not a claim that they have been removed.
 ## Durable provider registry
 
 The trusted provider registry resolves plan contracts and rebinds selected tools under current authority. New plans pin non-legacy contract hashes. Finite deterministic plans can now select recall-enabled memory, originating-account tools and explicitly granted metered media, with attachment and gateway checks retained. New provider adapters register once in the composition root. Live qualification is still required; recurring media and general external-service durable authorization are not enabled by this change.
+
+## Bounded trigger mutations
+
+Existing cron (bounded runs/days) and one-shot event subscriptions accept exact confirmed deterministic plans with selected private connectors and native writes. No arbitrary agent mutation authority is inferred. Each occurrence uses existing phase fencing and current browser/session authority; cancellation prevents new occurrences, not necessarily an already dispatched child. Paid media and computer resources remain finite-only. Read-only durable connector grants cannot extend account or mutation authority. This is not indefinite recurrence or renewable external-service authorization.

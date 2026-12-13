@@ -330,6 +330,31 @@ def workflow_action_keys(phases):
     return keys
 
 
+def trigger_scope(plan, *, dispatched=False):
+    """Bounded recurrence/event authority is an immutable, explicit plan.
+
+    Private account calls and mutations must be deterministic; never grant
+    an open-ended agent phase renewable write access. Existing native agent
+    research schedules remain supported.
+    """
+    if plan.allow_media or plan.allow_computer or plan.workspace_snapshot:
+        raise WorkflowPlanRejected("trigger_resource_scope_unsupported")
+    if not dispatched and (plan.attachment_ids or plan.origin_artifacts):
+        raise WorkflowPlanRejected("trigger_initial_artifacts_unsupported")
+    if any(p.wait_for_mcp_action_id is not None for p in plan.phases):
+        raise WorkflowPlanRejected("mcp_action_wait_finite_only")
+    contracts=workflow_plan_contracts(plan)
+    steps=[s for p in plan.phases if p.tool_chain for s in p.tool_chain.steps]
+    mutating=any(contracts.get(s.tool) and contracts[s.tool].effect in ("write","unknown")
+                 for s in steps)
+    if (mutating or plan.mcp_connection_ids) and any(p.tool_chain is None for p in plan.phases):
+        raise WorkflowPlanRejected("trigger_private_or_mutating_chain_required")
+    if plan.mcp_connection_ids and not any(s.tool in {
+        "describe_tool","invoke_tool","invoke_workflow_mcp_action"} for s in steps):
+        raise WorkflowPlanRejected("trigger_connector_not_used")
+    return bool(mutating or plan.mcp_connection_ids)
+
+
 def validate_plan(plan:WorkflowPlan):
     from .artifact_evidence import _workspace_path
     from .artifacts import filename
@@ -529,10 +554,8 @@ async def schedule(*,owner,session_hash,plan,http,origin_budget=None,trigger_fir
     schema. Keep non-default explicit timing and all subsequent phase waits.
     """
     ceiling=require_gate()
-    if trigger_fired and any(p.wait_for_mcp_action_id is not None for p in plan.phases):
-        raise WorkflowPlanRejected("mcp_action_wait_finite_only")
-    if trigger_fired and (plan.allow_appearance or workflow_action_keys(plan.phases)):
-        raise WorkflowPlanRejected("mutation_workflow_finite_only")
+    if trigger_fired:
+        trigger_scope(plan,dispatched=True)
     plan=plan.model_copy(update={"acceptance_version":2})
     require_acceptance(plan)
     now=datetime.now(timezone.utc)

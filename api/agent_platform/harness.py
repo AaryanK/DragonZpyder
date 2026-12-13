@@ -48,7 +48,7 @@ _WORKFLOW_GUIDE = {
         "Each phase declares id, objective, earlier dependencies, required_artifact_names and "
         "expected_answer; one acceptance field must be meaningful, or deterministic required_tool_steps. For open-ended work use a "
         "real published artifact, not an invented exact answer. Independent phases are still serial. "
-        "No nested schedules or unattended media. Exact approved finite MCP actions use deterministic workflow steps. Use inspect_workflow "
+        "No nested schedules. Exact approved MCP actions and explicitly scoped metered media use deterministic workflow steps. Use inspect_workflow "
         "for persisted evidence and stop_workflow for cancellation."
     ),
     "chains": (
@@ -63,7 +63,7 @@ _WORKFLOW_GUIDE = {
     "recurrence": (
         "schedule_cron_workflow is a gated bounded UTC cron pilot, not general recurrence. "
         "Requires explicit matching limits of 1–10 occurrences over 1–30 days, five-field "
-        "numeric UTC cron, and current session authority. No private connectors, attached files "
+        "numeric UTC cron, and current session authority. Selected connectors and writes need exact bounded plan approval; no attached files "
         "or computer. Do not promise indefinite subscriptions or local-time DST behavior. "
         "Never silently substitute one-shot execution. inspect_cron_workflow is read-only. "
         "Owner-scoped cancellation is available through the cron API, not a bound chat tool by default."

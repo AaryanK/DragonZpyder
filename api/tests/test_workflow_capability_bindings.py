@@ -184,3 +184,31 @@ def test_durable_registry_rejects_changed_contract():
         "future",lambda plan:{"future_custom":WorkflowContract("Value","read")},bind)])
     with pytest.raises(CapabilityHubError):
         asyncio.run(registry.bind(None,None,{"future_custom"}))
+
+
+def test_trigger_scope_accepts_exact_appearance_mutation_and_rejects_media():
+    from uuid import uuid4
+    from agent_platform.native_workflows import WorkflowPlan,WorkflowPlanRejected,trigger_scope,validate_plan
+    plan=WorkflowPlan.model_validate({
+        "objective":"Set appearance on each authorized wake","request_id":str(uuid4()),
+        "conversation_id":str(uuid4()),"allow_appearance":True,
+        "phases":[{"id":"change","objective":"Set dark theme","required_tool_steps":["write"],
+            "tool_chain":{"steps":[{"id":"read","tool":"appearance_get"},
+                {"id":"write","tool":"appearance_update","arguments":{"patch":{"theme":"dark"}},
+                 "bindings":{"expected_revision":{"source":"read","path":["result","revision"]}}}],
+                "result":{"source":"write","path":["result"]}}}]})
+    assert trigger_scope(plan)
+    validate_plan(plan)
+    with pytest.raises(WorkflowPlanRejected):
+        trigger_scope(plan.model_copy(update={"allow_media":True}))
+
+
+def test_trigger_scope_requires_determinism_for_private_accounts():
+    from uuid import uuid4
+    from agent_platform.native_workflows import WorkflowPlan,WorkflowPlanRejected,trigger_scope
+    plan=WorkflowPlan.model_validate({
+        "objective":"Use a private account","request_id":str(uuid4()),
+        "conversation_id":str(uuid4()),"mcp_connection_ids":["c"+"a"*30],
+        "phases":[{"id":"work","objective":"Run an unspecified action","expected_answer":"done"}]})
+    with pytest.raises(WorkflowPlanRejected,match="trigger_private_or_mutating_chain_required"):
+        trigger_scope(plan)

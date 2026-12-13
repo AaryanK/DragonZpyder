@@ -3348,3 +3348,14 @@ Source-grounded discovery only, not native interactive GenUI or signed APK accep
 - `api/agent_platform/workflow_chains.py`: compose durable provider declarations and current bindings with contract pins and scoped media/account access.
 - `api/agent_platform/workflow_providers.py`: compose durable provider declarations and current bindings with contract pins and scoped media/account access.
 - `api/tests/test_workflow_capability_bindings.py`: compose durable provider declarations and current bindings with contract pins and scoped media/account access.
+
+
+## 2026-12-13 — Bounded recurring and event capability execution
+
+- `api/agent_platform/native_workflows.py`: permit exact approved deterministic trigger plans with current connector authority and retain scope boundaries for unattended operations.
+- `api/agent_platform/hatchet_cron.py`: permit exact approved deterministic trigger plans with current connector authority and retain scope boundaries for unattended operations.
+- `api/agent_platform/hatchet_library_events.py`: permit exact approved deterministic trigger plans with current connector authority and retain scope boundaries for unattended operations.
+- `api/agent_platform/first_party_chat.py`: permit exact approved deterministic trigger plans with current connector authority and retain scope boundaries for unattended operations.
+- `api/agent_platform/harness.py`: permit exact approved deterministic trigger plans with current connector authority and retain scope boundaries for unattended operations.
+- `api/agent_platform/mcp_durable_grants.py`: permit exact approved deterministic trigger plans with current connector authority and retain scope boundaries for unattended operations.
+- `api/tests/test_workflow_capability_bindings.py`: permit exact approved deterministic trigger plans with current connector authority and retain scope boundaries for unattended operations.
