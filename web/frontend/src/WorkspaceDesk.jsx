@@ -5,7 +5,7 @@ import {subscribeTranscript,getTranscriptSnapshot,getInitialTranscriptSnapshot,v
 import {extractGenerativeUI,GenerativeUI} from "./GenerativeUI.jsx";
 import {McpWorkspaceApps} from "./McpAppHost.jsx";
 import {NativeFileLibrary} from "./NativeFileLibrary.jsx";
-import {DEFAULT_DESK,DESK_PRESETS,DESK_COMPONENTS,DESK_IDS,validDeskLayout,deskSnapshot,editDesk,moveDesk,verifyRecordedLinks,deskGrid} from "./workspace-layout.js";
+import {DEFAULT_DESK,DESK_PRESETS,DESK_COMPONENTS,DESK_IDS,validDeskLayout,deskSnapshot,editDesk,moveDesk,verifyRecordedLinks,deskGrid,dockDesk} from "./workspace-layout.js";
 
 const route="/dz/v2/personal/projects";
 const uuid=v=>typeof v==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
@@ -95,6 +95,12 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto"){
    const next=kind==="drag"?moveDesk(layout,id,delta):editDesk(layout,id,kind,delta);
    setDraft({session,cid,layout:next,base:preview?preview.base:receipt?.snapshot?.revision??null,projectId:preview?preview.projectId:receipt?.project?.id??null,chatBase:preview?preview.chatBase:receipt?.chatSnapshot?.revision??null});
  }
+ function dock(from,to,position){
+   if(!layout||!current()||busy)return;
+   const next=dockDesk(layout,from,to,position);
+   if(next===layout)return;
+   setDraft({session,cid,layout:next,base:preview?preview.base:receipt?.snapshot?.revision??null,projectId:preview?preview.projectId:receipt?.project?.id??null,chatBase:preview?preview.chatBase:receipt?.chatSnapshot?.revision??null});
+ }
  function cancel(){if(current()&&!busy){if(preview?.automatic&&autoAllowed)toggleAutomatic();setDraft(null);setError(null);}}
  function keep(){
    if(!preview||!receipt||!current()||busy)return;
@@ -151,7 +157,7 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto"){
      }
    }finally{ctx.writing=false;if(active.current===ctx)setBusy(false);}
  }
- return {session,cid,layout,preview,receipt,autoAllowed,accountPreset,personalDefault:Boolean(!preview&&chatLayout===undefined&&!projectLayout&&personal),toggleAutomatic,chatOverride:chatLayout!==undefined,busy,conflict,chatConflict,rebaseChat,error:scoped(error)?error.message:"",propose,edit,cancel,keep,resetChat,rebase,refresh:()=>setReload(n=>n+1),save:()=>{if(preview&&!conflict)void write(preview.layout,preview.base);},undo:()=>{if(!preview&&receipt?.snapshot?.revision>0)void write(receipt.snapshot.previous_layout,receipt.snapshot.revision);}};
+ return {session,cid,layout,preview,receipt,autoAllowed,accountPreset,personalDefault:Boolean(!preview&&chatLayout===undefined&&!projectLayout&&personal),toggleAutomatic,dock,chatOverride:chatLayout!==undefined,busy,conflict,chatConflict,rebaseChat,error:scoped(error)?error.message:"",propose,edit,cancel,keep,resetChat,rebase,refresh:()=>setReload(n=>n+1),save:()=>{if(preview&&!conflict)void write(preview.layout,preview.base);},undo:()=>{if(!preview&&receipt?.snapshot?.revision>0)void write(receipt.snapshot.previous_layout,receipt.snapshot.revision);}};
 }
 
 // Traverse validated response widgets with the same path identity as the chat renderer.
@@ -233,24 +239,38 @@ function WorkspaceFiles({desk,files,renderFiles}){
 }
 export function WorkspaceDesk({desk,enabled,children,activity,renderFiles}){
  const visible=Boolean(enabled&&desk.layout),{tables,visuals,sources}=useDeskData(desk,visible);
- const layout=visible?desk.layout:DEFAULT_DESK,grid=deskGrid(layout);
+ const layout=visible?desk.layout:DEFAULT_DESK;
+ const [tabState,setTabState]=React.useState(null),[dockFrom,setDockFrom]=React.useState(""),[dockTo,setDockTo]=React.useState(""),[dockPosition,setDockPosition]=React.useState("right");
+ const grid=deskGrid(layout,tabState?.session===desk.session&&tabState?.cid===desk.cid?tabState.choices:{});
  const dragging=React.useRef(null);
+ const chooseTab=(path,id)=>setTabState(old=>({session:desk.session,cid:desk.cid,choices:{...(old?.session===desk.session&&old?.cid===desk.cid?old.choices:{}),[path]:id}}));
+ const dropTarget=e=>{const el=e.target.closest?.(".dz-desk-slot,.workspace");return el&&{el,id:el.dataset.panelId||(el.classList.contains("workspace")?"chat":null)};};
+ function dockDrop(e){
+   const from=dragging.current,target=dropTarget(e);
+   if(!visible||!from||!target?.id||from===target.id||desk.busy)return;
+   e.preventDefault();dragging.current=null;
+   const r=target.el.getBoundingClientRect(),x=(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height;
+   const edges=[["left",x],["right",1-x],["above",y],["below",1-y]].sort((a,b)=>a[1]-b[1]);
+   desk.dock(from,target.id,edges[0][1]<.25?edges[0][0]:"tab");
+ }
  const data=React.useSyncExternalStore(subscribeTranscript,getTranscriptSnapshot,getInitialTranscriptSnapshot);
  const files=visible&&data.visible&&!data.mesh&&!data.archived?[...new Map([...data.files,...data.rows.flatMap(r=>Array.isArray(r.artifacts)?r.artifacts:[])].filter(f=>f&&typeof f.id==="string").map(f=>[f.id,f])).values()].slice(0,100):[];
  const appResults=visible&&data.visible&&!data.mesh&&!data.archived?[...new Map(data.rows.filter(r=>r.role==="assistant"&&uuid(r.widgetRequestId)&&!r.pending&&!r.error&&!r.recoveredResponse).flatMap(r=>validMcpAppResults(r.mcpAppResults)).map(r=>[r.id,r])).values()].slice(-10).reverse():[];
- const panels={chat:React.cloneElement(children,{key:"chat"}),work:<WorkArea key="work" desk={desk} tables={tables} visuals={visuals}/>,sources:<section key="sources" className="dz-desk-pane" aria-label="Sources"><h2>Sources</h2>{sources===undefined?<p role="status">Checking recorded sources…</p>:sources===null?<p role="alert">Recorded sources unavailable.</p>:sources.length===0?<p>No recorded sources in this conversation.</p>:<ul>{sources.map(s=><li key={s.url}><a href={s.url} target="_blank" rel="noopener noreferrer nofollow">{s.title}</a><small>{s.host} · {s.evidence==="direct_read"?"Page read":"Search result"}</small></li>)}</ul>}</section>,files:<WorkspaceFiles desk={desk} files={files} renderFiles={renderFiles}/>,activity:<section className="dz-desk-pane" aria-label="Activity"><h2>Activity</h2>{activity}</section>,apps:<McpWorkspaceApps session={desk.session} scope={desk.cid} visible={visible&&layout.panels.some(p=>p.id==="apps")} results={appResults}/>};
+ const panels={chat:React.cloneElement(children,{key:"chat"}),work:<WorkArea key="work" desk={desk} tables={tables} visuals={visuals}/>,sources:<section key="sources" className="dz-desk-pane" aria-label="Sources"><h2>Sources</h2>{sources===undefined?<p role="status">Checking recorded sources…</p>:sources===null?<p role="alert">Recorded sources unavailable.</p>:sources.length===0?<p>No recorded sources in this conversation.</p>:<ul>{sources.map(s=><li key={s.url}><a href={s.url} target="_blank" rel="noopener noreferrer nofollow">{s.title}</a><small>{s.host} · {s.evidence==="direct_read"?"Page read":"Search result"}</small></li>)}</ul>}</section>,files:<WorkspaceFiles desk={desk} files={files} renderFiles={renderFiles}/>,activity:<section className="dz-desk-pane" aria-label="Activity"><h2>Activity</h2>{activity}</section>,apps:<McpWorkspaceApps session={desk.session} scope={desk.cid} visible={visible&&grid.visible.has("apps")} results={appResults}/>};
  const ordered=[...layout.panels.map(p=>p.id),...DESK_IDS.filter(id=>!layout.panels.some(p=>p.id===id))];
- return <div className={"dz-desk"+(visible?" dz-desk-active":"")} style={visible?{"--desk-columns":grid.columns,"--desk-rows":grid.rows,"--desk-chat-column":grid.cells.chat.gridColumn,"--desk-chat-row":grid.cells.chat.gridRow}:undefined}>
+ return <div className={"dz-desk"+(visible?" dz-desk-active":"")} data-chat-hidden={visible&&!grid.visible.has("chat")?"true":undefined} onDragOver={e=>{if(visible&&dragging.current&&dropTarget(e)?.id&&!desk.busy)e.preventDefault();}} onDrop={dockDrop} style={visible?{"--desk-columns":grid.columns,"--desk-rows":grid.rows,"--desk-chat-column":grid.cells.chat.gridColumn,"--desk-chat-row":grid.cells.chat.gridRow}:undefined}>
  {visible&&<section className="dz-desk-controls" aria-label="Workspace layout controls">
  <div className="dz-desk-toolbar"><strong>{desk.preview?.automatic?"Automatic task layout · not saved":desk.preview?"Layout preview · not saved":desk.chatOverride?"This chat layout":desk.personalDefault?"Account default layout":"Project layout"}</strong><span>{desk.receipt?.project?"Project: "+desk.receipt.project.name:"This chat is not assigned to a verified project."}</span>{desk.chatOverride&&!desk.receipt?.chatSnapshot&&<span>Chat layout is local to this tab.</span>}{desk.preview&&desk.receipt?.chatSnapshot?.layout&&desk.receipt?.project&&<span>Saving a project layout preserves your separate chat override.</span>}
  {desk.preview?<><button disabled={desk.busy||!desk.receipt||desk.chatConflict} onClick={desk.keep}>Keep for this chat</button><button disabled={desk.busy||desk.conflict||!desk.receipt?.project||desk.preview.base===null} onClick={desk.save}>Save to this project</button><button disabled={desk.busy} onClick={desk.cancel}>Cancel</button></>:<>{desk.chatOverride&&<button disabled={desk.busy} onClick={desk.resetChat}>Undo chat layout</button>}{desk.receipt?.snapshot?.revision>0&&<button disabled={desk.busy} onClick={desk.undo}>Undo project layout</button>}</>}
  {desk.chatConflict&&<button disabled={desk.busy} onClick={desk.rebaseChat}>Use latest chat revision for this draft</button>}
  {desk.conflict&&<button disabled={desk.busy} onClick={desk.rebase}>Use latest revision for this draft</button>}
  <button disabled={desk.busy} onClick={desk.refresh}>Refresh project</button><button type="button" disabled={desk.accountPreset!=="auto"} aria-pressed={!desk.autoAllowed} onClick={desk.toggleAutomatic}>{desk.autoAllowed?"Disable automatic layouts":"Enable automatic layouts"}</button></div>
- <label>Preview a workspace <select aria-label="Preview a workspace preset" value="" disabled={desk.busy} onChange={e=>{if(Object.hasOwn(DESK_PRESETS,e.target.value))desk.propose(DESK_PRESETS[e.target.value]);}}><option value="">Choose a layout</option><option value="research">Research</option><option value="documents">Documents and files</option><option value="development">Files and execution</option><option value="apps">Connected apps</option></select></label>
+ <div className="dz-desk-configuration"><label>Preview a workspace <select aria-label="Preview a workspace preset" value="" disabled={desk.busy} onChange={e=>{if(Object.hasOwn(DESK_PRESETS,e.target.value))desk.propose(DESK_PRESETS[e.target.value]);}}><option value="">Choose a layout</option><option value="research">Research</option><option value="documents">Documents and files</option><option value="development">Files and execution</option><option value="apps">Connected apps</option></select></label>
+ <details className="dz-desk-docking"><summary>Dock panels</summary><div className="dz-desk-dock-fields"><label>Move<select value={dockFrom} onChange={e=>setDockFrom(e.target.value)}><option value="">Choose panel</option>{layout.panels.map(p=><option key={p.id} value={p.id}>{names[p.id]}</option>)}</select></label><label>Position<select value={dockPosition} onChange={e=>setDockPosition(e.target.value)}>{["left","right","above","below","tab"].map(pos=><option key={pos}>{pos}</option>)}</select></label><label>Relative to<select value={dockTo} onChange={e=>setDockTo(e.target.value)}><option value="">Choose target</option>{layout.panels.filter(p=>p.id!==dockFrom).map(p=><option key={p.id} value={p.id}>{names[p.id]}</option>)}</select></label><button type="button" disabled={desk.busy||!dockFrom||!dockTo||dockFrom===dockTo} onClick={()=>desk.dock(dockFrom,dockTo,dockPosition)}>Dock</button></div><p>Or drag a panel label onto a pane edge to split, or its center to tab.</p></details></div>
  {desk.error&&<p role="alert">{desk.error}</p>}
  <div className="dz-desk-arrange">{layout.panels.map((p,i)=><div key={p.id} onDragOver={e=>{if(dragging.current&&!desk.busy)e.preventDefault();}} onDrop={e=>{e.preventDefault();if(dragging.current&&!desk.busy)desk.edit(dragging.current,"drag",p.id);dragging.current=null;}}><strong draggable={!desk.busy} title="Drag to rearrange" onDragStart={e=>{dragging.current=p.id;e.dataTransfer.effectAllowed="move";e.dataTransfer.setData("text/plain",p.id);}} onDragEnd={()=>{dragging.current=null;}}>{names[p.id]}</strong><button aria-label={"Move "+names[p.id]+" earlier"} disabled={desk.busy||i===0} onClick={()=>desk.edit(p.id,"move",-1)}>←</button><button aria-label={"Move "+names[p.id]+" later"} disabled={desk.busy||i===layout.panels.length-1} onClick={()=>desk.edit(p.id,"move",1)}>→</button><button aria-label={"Resize "+names[p.id]+" smaller"} disabled={desk.busy||p.size===1} onClick={()=>desk.edit(p.id,"resize",-1)}>−</button><button aria-label={"Resize "+names[p.id]+" larger"} disabled={desk.busy||p.size===4} onClick={()=>desk.edit(p.id,"resize",1)}>+</button></div>)}</div>
+ {grid.tabGroups.map(group=><div key={group.path} className="dz-desk-tabs" role="group" aria-label="Tabbed workspace views">{group.ids.map(id=><button key={id} type="button" aria-pressed={group.selected===id} onClick={()=>chooseTab(group.path,id)}>{names[id]}</button>)}</div>)}
  </section>}
- {ordered.map(id=>id==="chat"?panels.chat:<div key={id} className="dz-desk-slot" style={visible?grid.cells[id]:undefined} hidden={!visible||!layout.panels.some(p=>p.id===id)}>{panels[id]}</div>)}
+ {ordered.map(id=>id==="chat"?panels.chat:<div key={id} data-panel-id={id} className="dz-desk-slot" style={visible?grid.cells[id]:undefined} hidden={!visible||!grid.visible.has(id)}>{panels[id]}</div>)}
  </div>;
 }

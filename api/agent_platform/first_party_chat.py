@@ -347,12 +347,33 @@ class DeskLayout(BaseModel):
     model_config = ConfigDict(extra="forbid")
     panels: list[DeskPanel] = Field(min_length=2, max_length=6)
     columns: list[list[Literal["chat","work","sources","files","activity","apps"]]] | None = Field(default=None,min_length=1,max_length=6)
+    tree: dict | None = None
 
     @model_validator(mode="after")
     def unique_panels(self):
         ids = {p.id for p in self.panels}
         if len(ids) != len(self.panels) or "chat" not in ids:
             raise ValueError("Include chat exactly once and do not repeat any panel")
+        if self.tree is not None:
+            if self.columns is not None:
+                raise ValueError("Choose columns or a layout tree, not both")
+            def walk(node, depth=0):
+                if depth>4 or not isinstance(node,dict):
+                    raise ValueError("Invalid layout tree")
+                kind=node.get("type")
+                if kind=="panel" and set(node)=={"type","id"} and isinstance(node.get("id"),str) and node["id"] in ids:
+                    return [node["id"]]
+                children=node.get("children")
+                if not isinstance(children,list) or not 2<=len(children)<=6:
+                    raise ValueError("Invalid layout children")
+                if kind=="tabs" and set(node)=={"type","children"} and all(isinstance(c,dict) and c.get("type")=="panel" for c in children):
+                    return [p for c in children for p in walk(c,depth+1)]
+                if kind=="split" and set(node)=={"type","axis","children"} and node.get("axis") in ("horizontal","vertical"):
+                    return [p for c in children for p in walk(c,depth+1)]
+                raise ValueError("Invalid layout tree")
+            flat=walk(self.tree)
+            if len(flat)!=len(ids) or set(flat)!=ids:
+                raise ValueError("Every panel must occur exactly once")
         if self.columns is not None:
             flat=[p for column in self.columns for p in column]
             if any(not column or len(column)>6 for column in self.columns) or len(flat)!=len(ids) or set(flat)!=ids:

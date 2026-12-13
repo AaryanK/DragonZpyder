@@ -257,3 +257,13 @@ def test_saved_workspace_numeric_values_are_bounded():
     for bad in ["NaN","Infinity","=SUM(A1:A2)","1e999","1000000000001","abc"," "]:
         with pytest.raises(ValidationError):
             WorkspaceValuesPatch(expected_revision=0,values=["1",bad])
+
+
+def test_recursive_workspace_tree_contract():
+    from agent_platform.first_party_chat import DeskLayout
+    panels=[{"id":"chat","size":2},{"id":"work","size":3},{"id":"sources","size":1}]
+    tree={"type":"split","axis":"horizontal","children":[{"type":"tabs","children":[{"type":"panel","id":"work"},{"type":"panel","id":"sources"}]},{"type":"panel","id":"chat"}]}
+    assert DeskLayout(panels=panels,tree=tree).model_dump(exclude_none=True)=={"panels":panels,"tree":tree}
+    for invalid in [{"type":"panel","id":"chat"},{"type":"split","axis":"horizontal","children":[{"type":"panel","id":"work"},{"type":"panel","id":"chat"},{"type":"panel","id":"chat"}]},{**tree,"css":"bad"}]:
+        with pytest.raises(ValidationError):
+            DeskLayout(panels=panels,tree=invalid)

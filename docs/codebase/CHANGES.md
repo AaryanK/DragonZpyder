@@ -1,5 +1,11 @@
 # Codebase change records
 
+## 2026-12-13 — Recursive workspace composition and docking
+
+- `api/agent_platform/first_party_chat.py`, `api/agent_platform/surfaces/web.py`, `api/tests/test_product_appearance.py`, `web/frontend/src/workspace-layout.js`: bounded declarative split/tab tree, legacy compatibility, exact registered panel validation and revision-preserving persistence.
+- `web/frontend/src/WorkspaceDesk.jsx`, `web/frontend/src/GenerativeUI.jsx`, `web/frontend/src/design-tokens.css`: computed split geometry, tab selection, keyboard-accessible docking controls and edge/center drop targets, nested layout thumbnails, compact application-shell styling.
+- `web/frontend/scripts/test-workspace-runtime.mjs`, `web/frontend/package.json`: pure layout tests in frontend CI. Tab selection remains a local view preference. No generated code or unrestricted provider binding.
+
 ## 2026-12-13 — Exact result composition and execution reporting
 
 - `web/frontend/src/GenerativeUI.jsx`, `web/frontend/src/WorkspaceDesk.jsx`, `web/frontend/src/PersonalTemplate.jsx`, `web/frontend/src/McpAppHost.jsx`, `api/agent_platform/surfaces/web.py`: compose exact-response artifact previews/editors and reviewed app-result views in the workspace; maintain explicit user activation and existing app authorization boundaries.

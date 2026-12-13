@@ -16,12 +16,39 @@ export const DESK_PRESETS=Object.freeze({
  apps:Object.freeze({panels:Object.freeze([{id:"chat",size:2},{id:"apps",size:3},{id:"activity",size:1}].map(Object.freeze))})
 });
 const exact=(v,keys)=>v!==null&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
+// The tree is a bounded declarative layout, not executable UI code.
+// Every registered panel appears once. Tab children are leaf panels.
+function treeIds(node,depth=0){
+ if(depth>4||!node||typeof node!=="object")throw Error("Invalid layout tree");
+ if(exact(node,["type","id"])&&node.type==="panel"&&DESK_IDS.includes(node.id))return [node.id];
+ if(node.type==="tabs"&&exact(node,["type","children"])&&Array.isArray(node.children)&&node.children.length>=2&&node.children.length<=6&&node.children.every(c=>c?.type==="panel"))return node.children.flatMap(c=>treeIds(c,depth+1));
+ if(node.type==="split"&&exact(node,["type","axis","children"])&&["horizontal","vertical"].includes(node.axis)&&Array.isArray(node.children)&&node.children.length>=2&&node.children.length<=6)return node.children.flatMap(c=>treeIds(c,depth+1));
+ throw Error("Invalid layout tree");
+}
 export function validDeskLayout(v){
- return (exact(v,["panels"])||exact(v,["panels","columns"])&&Array.isArray(v.columns)&&v.columns.length>=1&&v.columns.length<=6&&v.columns.every(c=>Array.isArray(c)&&c.length>=1&&c.length<=6)&&Array.isArray(v.panels)&&v.columns.flat().length===v.panels.length&&new Set(v.columns.flat()).size===v.panels.length&&v.columns.flat().every(id=>v.panels.some(p=>p?.id===id)))&&Array.isArray(v.panels)&&v.panels.length>=2&&v.panels.length<=DESK_IDS.length&&v.panels.every(p=>exact(p,["id","size"])&&DESK_IDS.includes(p.id)&&Number.isInteger(p.size)&&p.size>=1&&p.size<=4)&&new Set(v.panels.map(p=>p.id)).size===v.panels.length&&v.panels.some(p=>p.id==="chat");
+ if(!v||!Array.isArray(v.panels)||v.panels.length<2||v.panels.length>DESK_IDS.length||!v.panels.every(p=>exact(p,["id","size"])&&DESK_IDS.includes(p.id)&&Number.isInteger(p.size)&&p.size>=1&&p.size<=4))return false;
+ const ids=v.panels.map(p=>p.id);
+ if(new Set(ids).size!==ids.length||!ids.includes("chat"))return false;
+ if(exact(v,["panels"]))return true;
+ let flat;
+ if(exact(v,["panels","columns"])&&Array.isArray(v.columns)&&v.columns.length>=1&&v.columns.length<=6&&v.columns.every(c=>Array.isArray(c)&&c.length>=1&&c.length<=6))flat=v.columns.flat();
+ else if(exact(v,["panels","tree"])){try{flat=treeIds(v.tree);}catch{return false;}}
+ else return false;
+ return flat.length===ids.length&&new Set(flat).size===ids.length&&flat.every(id=>ids.includes(id));
 }
 export function deskSnapshot(v){
  if(!exact(v,["revision","layout","previous_layout"])||!Number.isSafeInteger(v.revision)||v.revision<0||![v.layout,v.previous_layout].every(l=>l===null||validDeskLayout(l)))throw Error("Invalid project layout receipt.");
  return v;
+}
+const panel=id=>({type:"panel",id});
+const split=(axis,children)=>children.length===1?children[0]:({type:"split",axis,children});
+export function deskTree(layout){
+ if(layout.tree)return layout.tree;
+ return split("horizontal",(layout.columns||layout.panels.map(p=>[p.id])).map(col=>split("vertical",col.map(panel))));
+}
+function swapTree(node,from,to){
+ if(node.type==="panel")return panel(node.id===from?to:node.id===to?from:node.id);
+ return {...node,children:node.children.map(c=>swapTree(c,from,to))};
 }
 export function editDesk(layout,id,operation,delta){
  if(!validDeskLayout(layout)||!DESK_IDS.includes(id)||![-1,1].includes(delta)||!["move","resize"].includes(operation))return layout;
@@ -29,6 +56,7 @@ export function editDesk(layout,id,operation,delta){
  if(i<0)return layout;
  if(operation==="resize")panels[i].size=Math.max(1,Math.min(4,panels[i].size+delta));
  else if(i+delta>=0&&i+delta<panels.length)[panels[i],panels[i+delta]]=[panels[i+delta],panels[i]];
+ if(layout.tree)return {panels,tree:operation==="move"&&i+delta>=0&&i+delta<panels.length?swapTree(layout.tree,id,layout.panels[i+delta].id):layout.tree};
  const columns=layout.columns?.map(c=>c.slice());
  if(columns&&operation==="move"&&i+delta>=0&&i+delta<layout.panels.length){const other=layout.panels[i+delta].id;return {panels,columns:columns.map(c=>c.map(x=>x===id?other:x===other?id:x))};}
  return columns?{panels,columns}:{panels};
@@ -37,16 +65,57 @@ export function moveDesk(layout,from,to){
  if(!validDeskLayout(layout)||from===to)return layout;
  const panels=layout.panels.map(p=>({...p})),i=panels.findIndex(p=>p.id===from),j=panels.findIndex(p=>p.id===to);
  if(i<0||j<0)return layout;
- const [panel]=panels.splice(i,1);panels.splice(j,0,panel);
+ const [moved]=panels.splice(i,1);panels.splice(j,0,moved);
+ if(layout.tree)return {panels,tree:swapTree(layout.tree,from,to)};
  if(layout.columns){const columns=layout.columns.map(c=>c.filter(x=>x!==from));const dest=columns.find(c=>c.includes(to));dest.splice(dest.indexOf(to),0,from);return {panels,columns:columns.filter(c=>c.length)};}
  return {panels};
 }
-export function deskGrid(layout){
- const columns=layout.columns||layout.panels.map(p=>[p.id]);
- const rows=columns.reduce((n,c)=>n*c.length,1); // exact common subdivision, at most 12 for six panels
- const byId=Object.fromEntries(layout.panels.map(p=>[p.id,p]));
- const cells={};columns.forEach((col,i)=>col.forEach((id,j)=>{const step=rows/col.length;cells[id]={gridColumn:String(i+1),gridRow:String(2+j*step)+" / span "+step};}));
- return {columns:columns.map(c=>"minmax(0,"+Math.max(...c.map(id=>byId[id].size))+"fr)").join(" "),rows:"auto repeat("+rows+",minmax(0,1fr))",cells};
+function detach(node,id){
+ if(node.type==="panel")return node.id===id?null:node;
+ const children=node.children.map(c=>detach(c,id)).filter(Boolean);
+ return children.length===0?null:children.length===1?children[0]:{...node,children};
+}
+export function dockDesk(layout,from,to,position){
+ if(!validDeskLayout(layout)||from===to||!layout.panels.some(p=>p.id===from)||!layout.panels.some(p=>p.id===to)||!["left","right","above","below","tab"].includes(position))return layout;
+ const root=detach(deskTree(layout),from);
+ function insert(node){
+  if(node.type==="panel"&&node.id===to||node.type==="tabs"&&node.children.some(c=>c.id===to)){
+   if(position==="tab")return node.type==="tabs"?{...node,children:[...node.children,panel(from)]}:{type:"tabs",children:[node,panel(from)]};
+   const axis=["left","right"].includes(position)?"horizontal":"vertical",before=["left","above"].includes(position);
+   return split(axis,before?[panel(from),node]:[node,panel(from)]);
+  }
+  return node.type==="panel"?node:{...node,children:node.children.map(insert)};
+ }
+ const next={panels:layout.panels,tree:insert(root)};
+ return validDeskLayout(next)?next:layout;
+}
+export function deskGrid(layout,tabChoices={}){
+ const root=deskTree(layout),byId=Object.fromEntries(layout.panels.map(p=>[p.id,p]));
+ const rects={},tabGroups=[],visible=new Set(),weights=n=>n.type==="panel"?byId[n.id].size:Math.max(...n.children.map(weights));
+ function visit(n,x,y,w,h,path,active=true){
+  if(n.type==="panel"){rects[n.id]=[x,y,x+w,y+h];if(active)visible.add(n.id);return;}
+  if(n.type==="tabs"){
+   const ids=n.children.map(c=>c.id),selected=ids.includes(tabChoices[path])?tabChoices[path]:ids[0];
+   tabGroups.push({path,ids,selected});
+   n.children.forEach((c,i)=>visit(c,x,y,w,h,path+"."+i,active&&c.id===selected));return;
+  }
+  const sizes=n.children.map(weights),total=sizes.reduce((a,b)=>a+b,0);let offset=0;
+  n.children.forEach((c,i)=>{const ratio=sizes[i]/total;
+   if(n.axis==="horizontal")visit(c,x+w*offset,y,w*ratio,h,path+"."+i,active);
+   else visit(c,x,y+h*offset,w,h*ratio,path+"."+i,active);
+   offset+=ratio;});
+ }
+ visit(root,0,0,1,1,"0");
+ const round=n=>Math.round(n*1e8)/1e8;
+ const bounds=(a,b)=>[...new Set(Object.values(rects).flatMap(r=>[round(r[a]),round(r[b])]))].sort((x,y)=>x-y);
+ const xs=bounds(0,2),ys=bounds(1,3);
+ const tracks=bs=>bs.slice(1).map((v,i)=>"minmax(0,"+(v-bs[i])*1000+"fr)").join(" ");
+ const cells={};
+ for(const [id,r] of Object.entries(rects)){
+  const x1=xs.indexOf(round(r[0])),x2=xs.indexOf(round(r[2])),y1=ys.indexOf(round(r[1])),y2=ys.indexOf(round(r[3]));
+  cells[id]={gridColumn:(x1+1)+" / span "+(x2-x1),gridRow:(y1+2)+" / span "+(y2-y1)};
+ }
+ return {columns:tracks(xs),rows:"auto "+tracks(ys),cells,visible,tabGroups};
 }
 export async function verifyRecordedLinks(list,sourceHashes){
  if(!sourceHashes||typeof sourceHashes!=="object"||!globalThis.crypto?.subtle)return [];
