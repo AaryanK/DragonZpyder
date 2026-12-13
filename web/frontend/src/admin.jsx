@@ -418,9 +418,10 @@ function RequestSummary({data,requestId}){
 
 
 const ADMIN_EXAMPLES=["What went wrong in recent requests?","How much have model calls cost in the last 7 days?","Are any scheduled tasks stuck or failing?","What changed in the latest deployments?","Which tools have been failing most often?"];
-function AdminAssistant({choose}){
+function AdminAssistant({choose,draft,onDraftConsumed}){
  const [messages,setMessages]=useState([]),[question,setQuestion]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState("");
  const lock=React.useRef(false);
+ useEffect(()=>{if(draft&&!busy){setQuestion(draft);onDraftConsumed();}},[draft,busy,onDraftConsumed]);
  async function ask(text){
    const q=text.trim();if(!q||lock.current)return;
    lock.current=true;setBusy(true);setError("");setQuestion("");
@@ -451,7 +452,7 @@ function AdminAssistant({choose}){
  </section>;
 }
 const FAILURE_HELP={cancelled:"The execution was cancelled. This does not establish whether any external action already occurred.",timeout:"An execution deadline was reached. Check the last recorded tool and whether its effect was confirmed.",http_client_error:"An upstream request was rejected. Inspect available provider and tool receipts before retrying.",http_server_error:"A server-side request failed. Inspect correlated model and subsystem records.",http_other:"An HTTP operation did not complete normally. Review available receipts.",database_error:"A database operation failed; the execution or saved result may be incomplete.",permission_error:"An operation was not authorized. Inspect the selected tool and account permissions.",unclassified:"The recorded failure category does not identify a root cause."};
-function RequestInvestigation({data,requestId,choose}){
+function RequestInvestigation({data,requestId,choose,askAboutRequest}){
  const reports=data.sources||{},events=reports.tool_events?.rows||[],diagnostics=reports.failure_diagnostic?.rows||[];
  const inferred=data.inference?.observations||[];
  const known=inferred.filter(x=>x.provider_cost_usd!=null&&Number.isFinite(Number(x.provider_cost_usd)));
@@ -459,14 +460,14 @@ function RequestInvestigation({data,requestId,choose}){
  return <>
  <section className="admin-investigation"><h3>What happened?</h3>
  {diagnostics.length?diagnostics.map((d,i)=><p key={i}>{FAILURE_HELP[d.failure_category]||"A diagnostic record exists; the exact cause is not confirmed."}{d.failure_stage?" Stage: "+d.failure_stage+".":""}</p>):<p>No matching failure diagnostic was returned. This does not establish that the request succeeded.</p>}
- <div className="admin-inline-actions"><button onClick={()=>choose("assistant")}>Ask the admin assistant →</button><button onClick={()=>choose("observations")}>Browse model calls →</button></div></section>
+ <div className="admin-inline-actions"><button onClick={()=>askAboutRequest(requestId)}>Ask the AI about this request →</button><button onClick={()=>choose("observations")}>Browse model calls →</button></div></section>
  <section className="admin-investigation"><h3>Recorded tool timeline</h3><p className="data-note">Sequence of retained root tool events, not a complete distributed trace. Multiple events may describe one call.</p>
  {reports.tool_events?.state!=="available"?<p>Tool history unavailable.</p>:events.length?<><ol className="admin-timeline">{events.slice(0,40).map((e,i)=><li key={i}><span className="admin-timeline-dot" aria-hidden="true"/><div><strong>{String(e.tool||"Unknown tool").replaceAll("_"," ")}</strong><span>{String(e.status||"Unknown").replaceAll("_"," ")}</span><small>{e.sequence!=null?"Sequence "+e.sequence:""}{e.elapsed_ms!=null?" · "+formatInteger(e.elapsed_ms)+" ms":""}{e.observed_at?" · "+e.observed_at:""}</small></div></li>)}</ol>{(events.length>40||reports.tool_events.truncated)&&<p className="data-note">Timeline is partial. Open recorded tool activity below for all returned records.</p>}</>:<p>No matching tool events were returned.</p>}</section>
  <section className="admin-investigation"><h3>Recorded model cost</h3><p><strong>{formatUsd(cost)}</strong> · {known.length} of {inferred.length} returned calls have known costs.</p><p className="data-note">Not the full request cost when model receipts are missing or truncated. Does not include infrastructure or external service charges.</p></section>
  </>;
 }
 
-function EvidencePanel({route,choose}){
+function EvidencePanel({route,choose,askAboutRequest}){
   const view=route.split("/")[1]||"recent",requestId=route.split("/")[2]||"";
   const [input,setInput]=useState(requestId);
   useEffect(()=>{setInput(requestId)},[requestId]);
@@ -497,7 +498,7 @@ function EvidencePanel({route,choose}){
     {view==="request"&&<form className="toolbar" onSubmit={e=>{e.preventDefault();const id=input.trim();if(!evidenceUuid(id)){setError("Enter a valid request UUID.");return;}inspectRequest(id)}}><label>Request ID (UUID) <input required value={input} onChange={e=>setInput(e.target.value)} maxLength={36}/></label><button disabled={busy}>Inspect</button></form>}
     {view==="recent"&&<form className="toolbar" onSubmit={e=>{e.preventDefault();if(recentDraft.conversation_id.trim()&&!evidenceUuid(recentDraft.conversation_id.trim())){setError("Enter a valid conversation UUID or leave it blank.");return;}if(recentDraft.start&&recentDraft.end&&recentDraft.start>recentDraft.end){setError("The start date must not follow the end date.");return;}setOffset(0);setRecentFilter(Object.fromEntries(Object.entries(recentDraft).filter(([,v])=>v.trim()).map(([k,v])=>[k,v.trim()])))}}><label>From (UTC)<input type="date" value={recentDraft.start} onChange={e=>setRecentDraft(d=>({...d,start:e.target.value}))}/></label><label>Through (UTC)<input type="date" value={recentDraft.end} onChange={e=>setRecentDraft(d=>({...d,end:e.target.value}))}/></label><label>Conversation ID (optional)<input maxLength={36} value={recentDraft.conversation_id} onChange={e=>setRecentDraft(d=>({...d,conversation_id:e.target.value}))}/></label><button disabled={busy}>Apply filters</button><button type="button" disabled={busy} onClick={()=>{setRecentDraft({start:"",end:"",conversation_id:""});setRecentFilter({});setOffset(0)}}>Clear</button></form>}
     {busy&&<p role="status">Loading recorded activity…</p>}{error&&<p role="alert">{error}</p>}
-    {currentData&&<><p className="data-note">Observed at {data.observed_at}</p>{view==="request"&&<><RequestSummary key={requestId} data={data} requestId={requestId}/><RequestInvestigation data={data} requestId={requestId} choose={choose}/></>}
+    {currentData&&<><p className="data-note">Observed at {data.observed_at}</p>{view==="request"&&<><RequestSummary key={requestId} data={data} requestId={requestId}/><RequestInvestigation data={data} requestId={requestId} choose={choose} askAboutRequest={askAboutRequest}/></>}
       <div className="toolbar"><button onClick={()=>downloadEvidence(data)}>Download diagnostic data (JSONL)</button>{data.pagination&&<><button disabled={busy||offset===0} onClick={()=>setOffset(o=>Math.max(0,o-100))}>Previous page</button><span>Page {Math.floor(offset/100)+1}</span><button disabled={busy||data.pagination.next_offset==null} onClick={()=>setOffset(data.pagination.next_offset)}>Next page</button></>}</div>
       {view==="request"?<>
         {["failure_diagnostic","tool_events","browser_delivery","workflows"].map(name=><EvidenceTable key={name} title={friendlyEvidenceName(name)} report={data.sources?.[name]} onRequestInspect={inspectRequest}/>)}
@@ -510,9 +511,12 @@ function EvidencePanel({route,choose}){
 }
 function AdminPage() {
   const [route,setRoute]=useState(adminRoute);
+  const [assistantDraft,setAssistantDraft]=useState("");
+  const clearAssistantDraft=React.useCallback(()=>setAssistantDraft(""),[]);
   const tab=route.split("/")[0],page=adminPage(route);
   useEffect(()=>{const sync=()=>setRoute(adminRoute());window.addEventListener("hashchange",sync);return()=>window.removeEventListener("hashchange",sync)},[]);
   const choose=key=>{setRoute(key);if(location.hash!=="#"+key)location.hash=key;};
+  const askAboutRequest=id=>{setAssistantDraft("Investigate request "+id+". Explain what happened, what was confirmed, what failed or is unknown, and what to check next.");choose("assistant");};
   const [days, setDays] = useState(30);
   const [filter, setFilter] = useState("");
   const [applied, setApplied] = useState("");
@@ -553,8 +557,8 @@ function AdminPage() {
         <a href="/account" className="account-link">Account ↗</a>
       </header>
       <div className="ops-shell"><AdminNavigation route={route} choose={choose}/><div className="ops-content"><div className="admin-page-heading"><h2 className="ops-page-title">{page[1]}</h2><p>{page[2]}</p></div>
-      <div hidden={tab!=="assistant"}><AdminAssistant choose={choose}/></div>
-      {tab==="assistant" ? null : tab==="overview" ? <AdminHome choose={choose}/> : tab==="evidence" ? <EvidencePanel route={route} choose={choose}/> : tab==="observations" ? <ObservationPanel/> : tab!=="usage" ? <Operations key={tab} source={tab}/> : <>
+      <div hidden={tab!=="assistant"}><AdminAssistant choose={choose} draft={assistantDraft} onDraftConsumed={clearAssistantDraft}/></div>
+      {tab==="assistant" ? null : tab==="overview" ? <AdminHome choose={choose}/> : tab==="evidence" ? <EvidencePanel route={route} choose={choose} askAboutRequest={askAboutRequest}/> : tab==="observations" ? <ObservationPanel/> : tab!=="usage" ? <Operations key={tab} source={tab}/> : <>
       <form className="toolbar" onSubmit={e => {
         e.preventDefault();
         if (!filter || /^[a-z0-9_-]{2,60}$/.test(filter)) setApplied(filter);
