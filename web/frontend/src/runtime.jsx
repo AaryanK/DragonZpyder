@@ -1,4 +1,5 @@
 import React, { createContext, useContext } from "react";
+import {savePersonalDraft} from "./draft-storage.js";
 
 export const RuntimeContext = createContext({ status: "checking", year: 2026 });
 export function RuntimeDot() {
@@ -108,7 +109,13 @@ export function setMcpSelection(ids){
 export function useWorkspaceState(){
   return React.useSyncExternalStore(subscribeWorkspace,()=>workspaceState,()=>initialWorkspace);
 }
-export function setWorkspaceDraft(value){patchWorkspace({draft:String(value??"").slice(0,12000)});}
+export function setWorkspaceDraft(value){
+  const draft=String(value??"").slice(0,12000),s=workspaceState;
+  if(s.firstParty&&s.session?.accountId&&!s.archiveSelected&&!window.dragonzpyderMesh?.isActive?.()){
+    savePersonalDraft(s.session.accountId,s.conversationId?"native:"+s.conversationId:"new",draft);
+  }
+  patchWorkspace({draft});
+}
 export function clearWorkspaceConsent(){patchWorkspace({consent:{computer:false,media:false,durable:false}});}
 export function setWorkspaceConsent(key,value){
   const capability={computer:"computer_enabled",media:"media_enabled",durable:"durable_workflows_enabled"}[key];

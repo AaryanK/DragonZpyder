@@ -1,8 +1,8 @@
 # React/Vite is a Node.js build; Python remains the only production HTTP server.
 FROM node:22-alpine AS frontend
 WORKDIR /src
-COPY frontend/package.json frontend/package.json
-RUN npm install --prefix frontend --no-audit --no-fund --package-lock=false
+COPY frontend/package.json frontend/package-lock.json frontend/
+RUN npm ci --prefix frontend --no-audit --no-fund
 COPY . .
 RUN npm run build --prefix frontend && npm run test --prefix frontend
 

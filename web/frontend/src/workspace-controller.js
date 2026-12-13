@@ -1,5 +1,6 @@
 import {ApiError,getCookie,errorDetail,requestJson,workspaceState as state,patchWorkspace,setWorkspaceDraft,clearWorkspaceConsent,readMcpSelection,clearMcpSelection} from "./runtime.jsx";
 import {clearRememberedWidgets} from "./WidgetState.jsx";
+import {readPersonalDraft,savePersonalDraft,clearPersonalDrafts} from "./draft-storage.js";
 import { createExecutionProgress, restoreExecutionProgress, clearTranscript, setTranscriptVisibility, setTranscriptFiles, setTranscriptNotice, addTranscriptRow, appendWorkflowResults, applyMcpActionUpdates, retainTranscript, restoreTranscript, releaseTranscript } from "./transcript-store.js";
 
 // Browser transport orchestration. React owns the workspace presentation.
@@ -51,7 +52,9 @@ function switchDraftScope(scope){
   draftScope=scope;
   const next=drafts.get(scope);
   clearCapabilityConsent();
-  patchWorkspace({draft:next?.draft||"",agentFiles:next?.agentFiles||[],consent:next?.consent||{computer:false,media:false,durable:false}});
+  // Memory takes precedence; storage only recovers editable native text.
+  const recoveredText=state.firstParty&&state.session?.accountId&&!next?readPersonalDraft(state.session.accountId,scope):"";
+  patchWorkspace({draft:next?.draft??recoveredText,agentFiles:next?.agentFiles||[],consent:next?.consent||{computer:false,media:false,durable:false}});
 }
 function bindRunConversation(run,id){
   if(!run||!validRequestId(id)||run.conversationId&&run.conversationId!==id)return;
@@ -113,7 +116,11 @@ function setSession(session){
   const changed=state.session!==session;
   if(changed)clearRememberedWidgets();
   patchWorkspace({session,profile:session?{displayName:session.displayName||"",avatarAvailable:session.avatarAvailable===true}:null,...(changed?{selectedMcpConnections:state.firstParty?readMcpSelection(session?.accountId):[],mcpCatalog:null,workflowSync:null,nativeApprovalSummary:null}:{})});
-  if(!session){clearMcpSelection();discardAllRuns();patchWorkspace({agentFiles:[],lastRequestId:null,selectedMcpConnections:[],approvals:[],sending:false});clearCapabilityConsent();clearTrackedExecution();}
+  if(!session){clearMcpSelection();discardAllRuns();patchWorkspace({draft:"",agentFiles:[],lastRequestId:null,selectedMcpConnections:[],approvals:[],sending:false});clearCapabilityConsent();clearTrackedExecution();}
+  else if(changed&&state.firstParty&&session.accountId){
+    // Restore only once the native identity endpoint confirmed the owner.
+    patchWorkspace({draft:readPersonalDraft(session.accountId,"new")});
+  }
   setArchiveMode(state.archiveSelected);
 }
 
@@ -243,6 +250,8 @@ requestAnimationFrame(syncComposerClearance);
 function clearConversationSelection() {
   if(legacyBusy)return;
   const version=state.selectionVersion+1;
+  // Explicit New chat starts a fresh draft; earlier unsent native chats remain scoped.
+  if(state.firstParty&&state.session?.accountId)savePersonalDraft(state.session.accountId,"new","");
   switchDraftScope("new:"+version);recoveryView=null;
   patchWorkspace({selectionVersion:version});
   patchWorkspace({conversationId:null});
@@ -309,7 +318,7 @@ async function loadConversations({ restoreLatest = false } = {}) {
     // Initial authentication populates the sidebar but otherwise leaves a
     // blank message pane. Restore the newest authorized Personal conversation.
     // Ordinary post-send refreshes must not change the current selection.
-    if (restoreLatest && !state.conversationId && state.conversations.length) {
+    if (restoreLatest && !state.conversationId && !state.draft && state.conversations.length) {
       await openConversation(state.conversations[0].id, { archived: Boolean(state.conversations[0].archived) });
     }
   } catch (error) {
@@ -764,7 +773,10 @@ async function sendMessage(message, { companion = false, fromComposer = false } 
     // uncertain-delivery request where pressing Send could duplicate an action.
     if(fromComposer&&!(error instanceof ApiError&&error.code==="execution_outcome_uncertain")){
       if(ownsView()){setWorkspaceDraft(clean);patchWorkspace({agentFiles:selectedFiles,consent:requestConsent});autoSizeInput();}
-      else if(run)drafts.set(run.scope,{draft:clean,agentFiles:selectedFiles,consent:requestConsent});
+      else if(run){
+        drafts.set(run.scope,{draft:clean,agentFiles:selectedFiles,consent:requestConsent});
+        if(state.firstParty&&requestSession.accountId)savePersonalDraft(requestSession.accountId,run.scope,clean);
+      }
     }
     if (error instanceof ApiError && error.code === "execution_outcome_uncertain") {
       noteRecovery(requestId,{conversation_id:run?.conversationId||requestConversation,status:"unconfirmed"},requestSession,ownsView()?state.selectionVersion:null);
@@ -949,6 +961,7 @@ async function logout() {
     if (!(error instanceof ApiError && [401, 409].includes(error.status))) console.warn("Logout failed", error);
   }
   window.dispatchEvent(new Event("dragonzpyder:logout"));
+  clearPersonalDrafts();
   setSession(null);
   patchWorkspace({selectionVersion:state.selectionVersion+1});
   patchWorkspace({conversationId:null});

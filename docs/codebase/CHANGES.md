@@ -1,8 +1,21 @@
 # Codebase change records
 
-## 2026-12-12 — FE-00 lockfile candidate generation
+## 2026-12-12 — FE-00 reproducible frontend dependency graph
 
-- `.github/workflows/web.yml`: generate an npm lockfile candidate on the read-only CI runner from the existing frontend package manifest, emit its digest and chunks for review; remove this temporary generation step before final qualification.
+- `web/frontend/package-lock.json`: commit the actual npm-generated lockfile, verified against the CI SHA-256 4df1d70394fa41b5996aa72edb48ac7cc179b98987baac5fa2fe5a923a787e8d and unchanged root package manifest.
+- `.github/workflows/web.yml`: use npm ci consistently in Linux and Windows build and browser qualification; remove the temporary lock generation step.
+- `web/Dockerfile`: copy the manifest and lockfile before npm ci so the production build resolves the same dependency graph.
+
+## 2026-12-12 — FE-01 and FE-02 native startup and draft recovery increment
+
+- `web/frontend/src/runtime.jsx`: Persist only editable native text against the verified account and conversation.
+- `web/frontend/src/workspace-controller.js`: Restore scoped unsent text without resubmitting requests, and clear it on confirmed sign-out.
+- `web/frontend/src/AccountTemplate.jsx`: Return authenticated login entry to chat, expose session retry, and clear draft storage on logout.
+- `web/frontend/src/pages.jsx`: Report startup failure and isolate optional compatibility adapter initialization failures.
+- `web/frontend/tests/native-routing.spec.js`: Exercise refresh recovery, conversation and owner isolation, and authenticated login routing.
+- `web/frontend/src/draft-storage.js`: Bound tab-local text-only draft storage and validate the authenticated account before restoration.
+
+Only tab-local text recovery is implemented. Attachments and consent remain volatile; no automatic replay, cross-device synchronization or persistent browser-close recovery is claimed. Exact-head and authenticated acceptance pending.
 
 ## 2026-12-12 — Browser qualification corrections
 
