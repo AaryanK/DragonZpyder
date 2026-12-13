@@ -525,6 +525,14 @@ async def primitive(grant):
     return await run_operation({"op":"primitive","grant":_grant_payload(grant)})
 
 
+async def app_catalog(grant):
+    return await run_operation({"op":"app_catalog","grant":_grant_payload(grant,metadata_only=True)})
+
+
+async def app_read(grant, *, name, arguments):
+    return await run_operation({"op":"app_read","grant":_grant_payload(grant),"name":name,"arguments":arguments})
+
+
 async def app_resource(grant, *, tool_name):
     return await run_operation({"op":"app_resource","grant":_grant_payload(grant),
                                 "tool_name":tool_name})
@@ -538,12 +546,12 @@ async def interactive(grant, payload, answers):
 async def _mcp(operation):
     from .mcp_broker import (McpGrant, discover_granted_mcp_tools, input_schema,
                              invoke_granted_mcp_tool, tool_alias)
-    from .mcp_host import probe_grant, read_granted_primitive, advertised_tool_catalog, read_reviewed_app_resource
+    from .mcp_host import probe_grant, read_granted_primitive, advertised_tool_catalog, read_reviewed_app_resource, app_resource_catalog, invoke_app_read
     raw=operation["grant"]
     grant=McpGrant(raw["provider_id"], raw["url"], frozenset({_public_host(raw["url"])}),
                    raw["headers"], frozenset(raw["capabilities"]), raw["sdk_mode"],
                    raw["primitive_kind"], raw["primitive_id"])
-    _grant_payload(grant, metadata_only=operation["op"]=="catalog")
+    _grant_payload(grant, metadata_only=operation["op"] in ("catalog","app_catalog"))
     # No inherited proxy or gate flags. The official legacy adapter uses
     # HTTPX proxy environment; no direct-connect fallback is reachable.
     os.environ.update(HTTPS_PROXY=PROXY, HTTP_PROXY=PROXY, NO_PROXY="")
@@ -559,6 +567,10 @@ async def _mcp(operation):
         return await read_granted_primitive(grant)
     if operation["op"]=="app_resource":
         return await read_reviewed_app_resource(grant,tool_name=operation["tool_name"])
+    if operation["op"]=="app_catalog":
+        return await app_resource_catalog(grant)
+    if operation["op"]=="app_read":
+        return await invoke_app_read(grant,name=operation["name"],arguments=operation["arguments"])
     if operation["op"]=="invoke" and grant.sdk_mode=="sdk_auto":
         from .mcp_host import modern_invoke
         outcome=await modern_invoke(grant,name=operation["name"],arguments=operation["arguments"],
@@ -630,7 +642,7 @@ async def _runner_entry():
         raise BoundaryDenied("Operation exceeds input bound")
     operation = json.loads(raw)
     if not isinstance(operation, dict) or operation.get("op") not in {
-        "check", "oauth", "discover", "invoke", "probe", "primitive", "interactive", "catalog", "app_resource"
+        "check", "oauth", "discover", "invoke", "probe", "primitive", "interactive", "catalog", "app_resource", "app_catalog", "app_read"
     }:
         raise BoundaryDenied("Invalid execution host operation")
     value = await run_operation(operation)
