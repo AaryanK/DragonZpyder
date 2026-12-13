@@ -176,7 +176,8 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
         from .mcp_artifact_binding import prepare_schema_binding,materialize_binding
         binding=await prepare_schema_binding(policy,arguments,artifact_bindings,owner=owner,
             run_id=artifact_context["run_id"],selected_ids=artifact_context["selected_ids"],
-            db_factory=_conversation_db)
+            db_factory=_conversation_db,
+            **({"conversation_id":artifact_context["conversation_id"]} if artifact_context.get("conversation_id") is not None else {}))
         # Validate the exact resolved arguments without persisting bytes.
         resolved=await materialize_binding(policy,arguments,binding,owner=owner,db_factory=_conversation_db)
         validate_arguments(tool,resolved)
@@ -188,7 +189,8 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
         from .mcp_artifact_binding import prepare_binding,schema_preview
         binding=await prepare_binding(policy,arguments,artifact_ids,owner=owner,
             run_id=artifact_context["run_id"],selected_ids=artifact_context["selected_ids"],
-            db_factory=_conversation_db)
+            db_factory=_conversation_db,
+            **({"conversation_id":artifact_context["conversation_id"]} if artifact_context.get("conversation_id") is not None else {}))
         validate_arguments(tool,schema_preview(arguments,binding))
     else:
         validate_arguments(tool,arguments)
