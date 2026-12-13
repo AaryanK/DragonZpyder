@@ -1232,7 +1232,25 @@ async def evidence(ledger, view, request_id=None, *, filters=None):
                               "Journal records are best-effort writer commits, not dispatch or external-effect receipts; "
                               "the most recent batch can be lost on a crash.")
         else:
-            result["note"] = "Correlation withheld: exactly one matching persisted chat request is required."
+            # An absent or inaccessible application ledger must not hide
+            # whether the gateway independently observed the origin UUID.
+            # Return aggregate metadata only: no owner, trace or call IDs.
+            if requests["state"] != "available":
+                reason = "Application request lookup unavailable"
+            elif not requests["rows"]:
+                reason = "No persisted application request matched"
+            else:
+                reason = "Multiple persisted application requests matched"
+            result["sources"]["uncorrelated_gateway_coverage"] = await _read(
+                usage_db, """SELECT count(*) AS recorded_calls,
+                    count(nullif(trace_id,'')) AS with_trace_id,
+                    min(occurred_at) AS first_observed_at,
+                    max(occurred_at) AS last_observed_at
+                    FROM model_usage_events WHERE origin_request_id=$1""",
+                request_id, limit=1)
+            result["note"] = (reason + ". Gateway counts are independent evidence only; "
+                              "owner-scoped call details remain withheld until exactly one "
+                              "persisted application request is resolved.")
         result["request_id"] = str(request_id)
     elif view == "tools":
         summary, coverage = await asyncio.gather(_read(_conversation_db, TOOL_SUMMARY),
