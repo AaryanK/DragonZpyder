@@ -4155,3 +4155,8 @@ Qualification gaps: production Drive/People/Calendar/Docs/Sheets/Slides/Gmail ca
 
 Production acceptance after PR #387 showed repeated schema failures, including previously working Gmail. The exact underlying remote rejection is not established; this containment restores the previous ordinary SDK path and adds fixed diagnostics. No credential, scope, deployment or approval-flag changes. Live Google verification is required; previous Drive/Contacts failures may remain.
 
+
+
+## 2026-12-13 — Adaptive workspace spatial acceptance fixture
+
+- `web/frontend/tests/native-routing.spec.js`: Exercise the authenticated binary STL preview route, source bounds and deterministic accessible metadata fallback with WebGL disabled. This fixture does not establish successful graphics rendering on physical devices.

@@ -3241,3 +3241,29 @@ test("typed text application shares editor values with record view across refres
 });
 
 
+
+test("binary STL artifact preview retains source bounds even without WebGL",async({page})=>{
+ const cid="00000000-0000-4000-8000-000000000891",aid="00000000-0000-4000-8000-000000000892";
+ const bytes=Buffer.alloc(134);bytes.writeUInt32LE(1,80);
+ [0,0,1,0,0,0,2,0,0,0,3,0].forEach((v,i)=>bytes.writeFloatLE(v,84+i*4));
+ const file={id:aid,filename:"triangle.stl",size:bytes.length,sha256:createHash("sha256").update(bytes).digest("hex")};
+ await page.addInitScript(()=>{const original=HTMLCanvasElement.prototype.getContext;HTMLCanvasElement.prototype.getContext=function(type,...args){if(/^webgl/i.test(type)||type==="experimental-webgl")return null;return original.call(this,type,...args);};});
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,artifacts_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Mesh fixture"}}));
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Mesh conversation"}]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"Mesh fixture",artifacts:[file]}],artifacts:[file]}}));
+ let reads=0;await page.route("**/dz/v2/personal/files/"+aid,r=>{expect(r.request().method()).toBe("GET");reads++;return r.fulfill({body:bytes,contentType:"application/octet-stream"});});
+ await page.goto("/app");await page.locator("#sidebar").getByRole("button",{name:"Mesh conversation",exact:true}).click();
+ await page.getByRole("button",{name:"Preview triangle.stl"}).click();
+ const inspector=page.getByRole("region",{name:"Spatial mesh inspector"});
+ await expect(inspector).toContainText("source units unspecified");
+ await expect(inspector.getByRole("status")).toHaveText("Interactive graphics unavailable; mesh metadata remains available.");
+ const bounds=inspector.getByRole("table",{name:"Source mesh bounding box"});
+ await expect(bounds.getByRole("row").nth(1).getByRole("cell").last()).toHaveText("2");
+ await expect(bounds.getByRole("row").nth(2).getByRole("cell").last()).toHaveText("3");
+ await expect(inspector.getByRole("button",{name:"Rotate left"})).toBeDisabled();
+ expect(reads).toBe(1);
+});
