@@ -302,7 +302,7 @@ def test_native_browser_endpoint_contract_is_mounted():
             ("GET", "/archive/conversations"), ("GET", "/archive/conversations/{conversation_id}/messages"),
             ("POST", "/chat"), ("POST", "/chat/stream"), ("GET", "/requests/{request_id}"),
             ("POST", "/requests/{request_id}/cancel"), ("GET", "/computer/allocations"),
-            ("GET", "/computer/sessions"), ("POST", "/computer/reclaim"),
+            ("GET", "/computer/sessions"), ("POST", "/computer/reclaim"), ("POST", "/computer/command"),
             ("GET", "/memory"), ("POST", "/memory"), ("DELETE", "/memory/{memory_id}"),
             ("GET", "/appearance"), ("PATCH", "/appearance"),
             ("GET", "/projects"), ("POST", "/projects"), ("PATCH", "/projects/{project_id}"),
@@ -451,3 +451,41 @@ def test_personal_reclaim_is_owner_scoped_and_requires_mutation_auth(monkeypatch
     monkeypatch.setattr(computer.ScopedComputerTransport,"from_environment",classmethod(lambda cls:transport))
     monkeypatch.setattr(computer_admission,"reconcile_stale_allocations",reconcile)
     assert asyncio.run(first_party_chat.computer_reclaim(SimpleNamespace()))=={"claimed":1,"confirmed":0}
+
+
+def test_personal_command_uses_admitted_owner_scope_and_bounded_runner(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from uuid import UUID
+    from agent_platform import first_party_chat, computer, computer_run, computer_admission
+    calls=[]
+    async def auth(request, *, changing):
+        assert changing is True
+        return "test-owner"
+    async def status():
+        return {"computer_enabled":True}
+    class Admission:
+        def __init__(self, db, *, scope, run_id, policy):
+            assert scope.principal_id=="test-owner" and scope.client_session_id==str(run_id)
+    class Run:
+        def __init__(self, transport, grant, *, admission, authorize, direct_process):
+            assert grant.max_calls==1 and grant.deadline_seconds==90 and direct_process is False
+            self.authorize=authorize
+        async def execute(self, tool, args):
+            await self.authorize()
+            calls.append((tool,args))
+            return {"ok":True,"stdout":"fixture","exit_code":0,"sandbox_id":"do-not-disclose"}
+        async def close(self):
+            calls.append("cleanup")
+            return True
+    monkeypatch.setattr(first_party_chat,"_owner",auth)
+    monkeypatch.setattr(first_party_chat,"status",status)
+    monkeypatch.setattr(computer.ScopedComputerTransport,"from_environment",classmethod(lambda cls:SimpleNamespace(personal_files=False)))
+    monkeypatch.setattr(computer_admission.ComputerAdmissionPolicy,"from_environment",classmethod(lambda cls:object()))
+    monkeypatch.setattr(computer_admission,"ComputerAdmission",Admission)
+    monkeypatch.setattr(computer_run,"ComputerRun",Run)
+    command=first_party_chat.ComputerCommandInput(command_id=UUID("00000000-0000-4000-8000-000000000001"),command="printf fixture")
+    receipt=asyncio.run(first_party_chat.computer_command(command,SimpleNamespace()))
+    assert calls==[("terminal.exec",{"command":"printf fixture","cwd":".","timeout_seconds":30}),"cleanup"]
+    assert receipt["stdout"]=="fixture" and receipt["cleanup_confirmed"] is True
+    assert "sandbox_id" not in receipt
