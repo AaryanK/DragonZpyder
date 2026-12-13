@@ -3281,3 +3281,15 @@ Source-grounded discovery only, not native interactive GenUI or signed APK accep
 - `web/frontend/src/GenerativeUI.jsx`: exact version-seven top-level workspace layout schema and origin-bound preview action; no automatic mutation.
 - `web/frontend/src/design-tokens.css`: bounded workspace panel grid and mobile stack, focus and resize/move control styles.
 - `web/frontend/tests/native-routing.spec.js`: mocked browser journey for proposal, invalid layout, keyboard arrangement, local edits, draft, source evidence, cancellation, project save, reload, undo and project separation. CI/live signed-in evidence pending.
+
+
+## 2026-12-13 — Adaptive workspace registry and task-local composition
+- `api/agent_platform/first_party_chat.py`: validate 2–5 unique trusted panel IDs including mandatory chat; existing project revisions remain compatible.
+- `api/agent_platform/surfaces/web.py`: advertise available native and GenUI panel types and bounded final-response automatic layout proposals; manual preview stays distinct.
+- `web/frontend/src/workspace-layout.js`: trusted component descriptors and validated direct movement.
+- `web/frontend/src/WorkspaceDesk.jsx`: compose registered conversation data panels, preserve mounted work-area edits, bounded current-response automatic previews, user lock/cancel and drag reorder; never auto-save.
+- `web/frontend/src/GenerativeUI.jsx`: validate and render manual fallback for the automatic layout proposal type.
+- `web/frontend/src/PersonalTemplate.jsx`: wire existing artifact and execution views into the workspace; expose automatic layout toggle.
+- `web/frontend/src/design-tokens.css`: drag affordance and explicit hidden-panel behavior.
+- `api/tests/test_product_appearance.py`: variable panel validation coverage.
+- `web/frontend/tests/native-routing.spec.js`: browser fixture for optional panels and no automatic replay of restored proposals. CI and live acceptance pending.
