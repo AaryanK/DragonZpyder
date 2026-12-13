@@ -286,3 +286,42 @@ def test_chain_checkpoint_recovers_settled_step_and_never_replays_pending():
     with pytest.raises(ChainOutcomeUnconfirmed):
         asyncio.run(execute())
     assert called==[21]
+
+
+def test_isolated_workspace_archive_roundtrip(tmp_path):
+    import hashlib,subprocess,sys
+    from agent_platform.computer_workspace_recovery import capture_program,restore_program,validate_archive
+    original=tmp_path/"original"
+    original.mkdir()
+    (original/"nested").mkdir()
+    (original/"nested"/"video.mp4").write_bytes(b"\x00\xfffixture")
+    (original/"script.sh").write_text("echo hello")
+    (original/"script.sh").chmod(0o700)
+    name=".dz-recovery-test.zip"
+    subprocess.run([sys.executable,"-c",capture_program(name)],cwd=original,check=True,capture_output=True)
+    raw=(original/name).read_bytes()
+    info=validate_archive(raw)
+    target=tmp_path/"new"
+    target.mkdir()
+    (target/name).write_bytes(raw)
+    subprocess.run([sys.executable,"-c",restore_program(name,info["sha256"])],cwd=target,check=True,capture_output=True)
+    assert (target/"nested"/"video.mp4").read_bytes()==b"\x00\xfffixture"
+    assert (target/"script.sh").stat().st_mode&0o100
+    assert not (target/name).exists()
+    assert info["sha256"]==hashlib.sha256(raw).hexdigest()
+
+
+def test_workspace_recovery_does_not_rollback_external_write():
+    from agent_platform.workflow_chains import ChainCheckpoint
+    from uuid import uuid4
+    cp=ChainCheckpoint(None,owner="owner",run_id=uuid4(),plan_sha256="a"*64)
+    cp.snapshot_mode=True
+    cp.entries={"local":{"state":"pending","tool":"local"},
+                "remote":{"state":"pending","tool":"remote"},
+                "done":{"state":"settled","tool":"local"}}
+    async def commit(): pass
+    cp._commit=commit
+    new=uuid4()
+    asyncio.run(cp.replace_allocation(new,contracts={"local":WorkflowContract("local","computer",requires_computer=True),
+                                                    "remote":WorkflowContract("remote","write")}))
+    assert cp.allocation_id==new and set(cp.entries)=={"remote","done"}

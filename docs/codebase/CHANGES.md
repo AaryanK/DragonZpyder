@@ -1,5 +1,16 @@
 # Codebase change records
 
+## 2026-12-13 — Isolated computer workspace reconstruction
+
+- `api/agent_platform/workflow_chains.py`: Capture encrypted bounded isolated workspace state at settled computer steps and restore it after confirmed cleanup and fresh admission.
+- `api/agent_platform/native_workflows.py`: Capture encrypted bounded isolated workspace state at settled computer steps and restore it after confirmed cleanup and fresh admission.
+- `api/agent_platform/first_party_chat.py`: Capture encrypted bounded isolated workspace state at settled computer steps and restore it after confirmed cleanup and fresh admission.
+- `apps/sandbox_runner/namespace_backend.mjs`: Capture encrypted bounded isolated workspace state at settled computer steps and restore it after confirmed cleanup and fresh admission.
+- `api/tests/test_workflow_capability_bindings.py`: Capture encrypted bounded isolated workspace state at settled computer steps and restore it after confirmed cleanup and fresh admission.
+- `api/agent_platform/computer_workspace_recovery.py`: Capture encrypted bounded isolated workspace state at settled computer steps and restore it after confirmed cleanup and fresh admission.
+
+Shared personal disks are not overwritten. Snapshot size, storage and filesystem bounds apply; tests pending.
+
 ## 2026-12-13 — Automatic stale request reconciliation
 
 - `api/agent_platform/first_party_chat.py`: Lease interrupted foreground requests for existing worker maintenance and reconcile exact persisted evidence without inference or tool dispatch.

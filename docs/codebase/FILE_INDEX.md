@@ -1048,3 +1048,5 @@ Existing paths: `web/main.py`, `web/frontend/src/runtime.jsx`, `web/frontend/src
 - [`apps/sandbox_runner/tests/mcp_artifact_transport.test.mjs`](../../apps/sandbox_runner/tests/mcp_artifact_transport.test.mjs) — Exercise private attachment route size, destination and action constraints.
 - [`docs/codebase/UNIVERSAL_ARTIFACT_MEDIA_RECOVERY.md`](../../docs/codebase/UNIVERSAL_ARTIFACT_MEDIA_RECOVERY.md) — Capability design, limitations and qualification plan.
 - [`apps/sandbox_runner/tests/README.md`](../../apps/sandbox_runner/tests/README.md) — Runner test directory guide.
+
+- [`api/agent_platform/computer_workspace_recovery.py`](../../api/agent_platform/computer_workspace_recovery.py) — Private isolated workspace archive capture, validation and reconstruction.

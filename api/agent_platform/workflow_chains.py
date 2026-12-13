@@ -325,6 +325,10 @@ class ChainCheckpoint:
         self.entries={}
         self.terminal=None
         self.revision=0
+        self.workspace=None
+        self.workspace_digest=None
+        self.snapshot_mode=False
+        self.allocation_id=run_id
 
     def _aad(self):
         return json.dumps(["dz-chain-checkpoint-v1",self.owner,str(self.run_id),self.plan_sha256],
@@ -333,7 +337,9 @@ class ChainCheckpoint:
     def _seal(self):
         import os
         from .artifacts import cipher
-        raw=json.dumps({"entries":self.entries,"terminal":self.terminal},
+        raw=json.dumps({"entries":self.entries,"terminal":self.terminal,
+                        "snapshot_mode":self.snapshot_mode,"workspace_digest":self.workspace_digest,
+                        "allocation_id":str(self.allocation_id)},
                        ensure_ascii=False,allow_nan=False,separators=(",",":")).encode()
         if len(raw)>4*1024*1024:
             raise ValueError("Chain checkpoint exceeds bound")
@@ -342,7 +348,7 @@ class ChainCheckpoint:
 
     async def open(self, *, recovering):
         from .artifacts import cipher
-        row=await self.db.fetchrow("""SELECT plan_sha256,revision,payload FROM dz_chain_checkpoints
+        row=await self.db.fetchrow("""SELECT plan_sha256,revision,payload,workspace FROM dz_chain_checkpoints
             WHERE owner_id=$1 AND run_id=$2""",self.owner,self.run_id)
         if row is None:
             if recovering:
@@ -359,12 +365,35 @@ class ChainCheckpoint:
         value=json.loads(cipher().decrypt(raw[:12],raw[12:],self._aad()))
         self.entries,self.terminal=value["entries"],value["terminal"]
         self.revision=row["revision"]
+        from uuid import UUID
+        self.allocation_id=UUID(value.get("allocation_id",str(self.run_id)))
+        self.snapshot_mode=value.get("snapshot_mode") is True
+        self.workspace_digest=value.get("workspace_digest")
+        if self.workspace_digest is not None:
+            from .computer_workspace_recovery import validate_archive
+            sealed=bytes(row["workspace"])
+            self.workspace=cipher().decrypt(sealed[:12],sealed[12:],self._aad()+b":workspace")
+            if validate_archive(self.workspace)["sha256"]!=self.workspace_digest:
+                raise ValueError("Workspace checkpoint identity mismatch")
         return True
 
     async def _commit(self):
-        revision=await self.db.fetchval("""UPDATE dz_chain_checkpoints SET revision=revision+1,payload=$5,
-            updated_at=now() WHERE owner_id=$1 AND run_id=$2 AND plan_sha256=$3
-            AND revision=$4 RETURNING revision""",self.owner,self.run_id,self.plan_sha256,self.revision,self._seal())
+        import os
+        from .artifacts import cipher
+        workspace=None
+        if self.workspace is not None:
+            nonce=os.urandom(12)
+            workspace=nonce+cipher().encrypt(nonce,self.workspace,self._aad()+b":workspace")
+        async with self.db.transaction():
+            if workspace is not None:
+                await self.db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1,0))","dz-workspace-recovery:"+self.owner)
+                other=await self.db.fetchval("""SELECT COALESCE(sum(octet_length(workspace)),0)
+                    FROM dz_chain_checkpoints WHERE owner_id=$1 AND run_id<>$2""",self.owner,self.run_id)
+                if other+len(workspace)>64*1024*1024:
+                    raise ValueError("Workspace recovery storage quota reached")
+            revision=await self.db.fetchval("""UPDATE dz_chain_checkpoints SET revision=revision+1,payload=$5,
+                workspace=$6,updated_at=now() WHERE owner_id=$1 AND run_id=$2 AND plan_sha256=$3
+                AND revision=$4 RETURNING revision""",self.owner,self.run_id,self.plan_sha256,self.revision,self._seal(),workspace)
         if revision!=self.revision+1:
             raise RuntimeError("Chain checkpoint fence lost")
         self.revision=revision
@@ -383,11 +412,27 @@ class ChainCheckpoint:
         self.entries[step.id]={"tool":step.tool,"args":args,"call_id":call_id,"state":"pending"}
         await self._commit()
 
-    async def settle(self,step,output):
+    async def settle(self,step,output,*,workspace=None):
+        if workspace is not None:
+            from .computer_workspace_recovery import validate_archive
+            self.workspace_digest=validate_archive(workspace)["sha256"]
+            self.workspace=workspace
         entry=self.entries[step.id]
         if entry["state"]!="pending":
             raise RuntimeError("Chain checkpoint already settled")
         entry.update(state="settled",output=output)
+        await self._commit()
+
+    async def replace_allocation(self,allocation_id,*,contracts):
+        if not self.snapshot_mode:
+            raise PermissionError("Isolated workspace recovery was not enabled")
+        # Only local isolated computer operations can be rolled back with a
+        # destroyed sandbox. Publication and external writes are distinct.
+        for key,entry in list(self.entries.items()):
+            contract=contracts.get(entry["tool"])
+            if entry["state"]=="pending" and contract and contract.effect=="computer" and contract.requires_computer:
+                del self.entries[key]
+        self.allocation_id=allocation_id
         await self._commit()
 
     async def complete(self,result):
@@ -402,7 +447,7 @@ class ChainCheckpoint:
         return {**self.terminal,"messages":messages_from_dict(self.terminal["messages"])}
 
 
-async def execute_chain(chain:ToolChain,*,tools,dependencies,origin,authorize,allow_computer,telemetry=None,checkpoint=None):
+async def execute_chain(chain:ToolChain,*,tools,dependencies,origin,authorize,allow_computer,telemetry=None,checkpoint=None,workspace_capture=None):
     """Execute bound tools once, collecting real tool receipts and selected output."""
     from langchain_core.messages import AIMessage, ToolMessage
     from langchain_core.tools import ToolException
@@ -503,7 +548,8 @@ async def execute_chain(chain:ToolChain,*,tools,dependencies,origin,authorize,al
             successful_steps.append(step.id)
             outputs[step.id]={"ok":True,"result":result}
             if checkpoint is not None:
-                await checkpoint.settle(step,outputs[step.id])
+                snapshot=await workspace_capture() if workspace_capture is not None and contract.requires_computer and contract.effect=="computer" else None
+                await checkpoint.settle(step,outputs[step.id],workspace=snapshot)
         except (ChainFailure,ToolException) as exc:
             if not contract.can_continue_on_error:
                 raise ChainOutcomeUnconfirmed("chain_effect_outcome_unconfirmed",step_id=step.id,tool_name=step.tool) from exc

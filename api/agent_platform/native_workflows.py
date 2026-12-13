@@ -18,7 +18,7 @@ import logging
 import os
 import re
 from urllib.parse import urlsplit
-from uuid import UUID,NAMESPACE_URL,uuid5
+from uuid import UUID,NAMESPACE_URL,uuid4,uuid5
 
 import httpx
 from fastapi import APIRouter,HTTPException,Request
@@ -1498,6 +1498,8 @@ async def execute_phase(goal_id,app_state):
             phase_computer=plan.allow_computer and (phase.tool_chain is None or any(
                 workflow_plan_contracts(plan)[step.tool].requires_computer for step in phase.tool_chain.steps))
             checkpoint=None
+            allocation_id=run_id
+            snapshot_mode=False
             try:
                 if phase.tool_chain is None:
                     model=model_client(parent_job_id=str(goal_id))
@@ -1512,13 +1514,19 @@ async def execute_phase(goal_id,app_state):
                         return await stop("chain_outcome_unconfirmed","uncertain")
                     chain_result=checkpoint.completed_result()
                     if chain_result is None and phase_computer:
-                        # A destroyed or inaccessible VM cannot be reconstructed
-                        # from receipts alone. Recover only completed VM phases.
-                        return await stop("computer_chain_workspace_unconfirmed","uncertain")
+                        if not checkpoint.snapshot_mode:
+                            return await stop("computer_chain_workspace_unconfirmed","uncertain")
+                        previous=await db.fetchval("""SELECT state FROM dz_computer_allocations
+                            WHERE run_id=$1 AND owner_id=$2""",checkpoint.allocation_id,owner)
+                        if previous!="destroyed":
+                            # Existing maintenance owns cleanup. Keep the phase
+                            # inflight so its wake can retry after confirmation.
+                            return {"goal_id":str(goal_id),"state":"inflight","reason":"computer_recovery_cleanup_wait"}
+                        allocation_id=uuid4()
                     if chain_result is not None:
                         current={"messages":chain_result["messages"],"files":workspace}
                         if phase_computer:
-                            allocation=await db.fetchrow("SELECT state FROM dz_computer_allocations WHERE run_id=$1",run_id)
+                            allocation=await db.fetchrow("SELECT state FROM dz_computer_allocations WHERE run_id=$1",checkpoint.allocation_id)
                             if not allocation or allocation["state"]!="destroyed":
                                 return await stop("computer_cleanup_unconfirmed","uncertain")
                 if recovering and phase.tool_chain is None:
@@ -1541,25 +1549,35 @@ async def execute_phase(goal_id,app_state):
                         from .computer_run import ComputerAdmissionDenied
                         policy=ComputerAdmissionPolicy.from_environment()
                         transport=ScopedComputerTransport.from_environment()
+                        snapshot_mode=checkpoint is not None
+                        if snapshot_mode:
+                            # A deterministic phase owns its workspace, not the
+                            # user's shared disk. Namespace supports both modes.
+                            transport.personal_files=False
                         @asynccontextmanager
                         async def claim_db():
                             yield db
                         try:
                             async with db.transaction():
-                                admission=ComputerAdmission(claim_db,scope=ComputerScope("personal",owner,str(run_id)),
-                                                            run_id=run_id,policy=policy)
+                                admission=ComputerAdmission(claim_db,scope=ComputerScope("personal",owner,str(allocation_id)),
+                                                            run_id=allocation_id,policy=policy)
                                 await admission.reserve()
-                                claimed=await db.fetchval("""UPDATE dz_native_workflows
+                                if recovering:
+                                    await checkpoint.replace_allocation(allocation_id,contracts=workflow_plan_contracts(plan))
+                                else:
+                                    claimed=await db.fetchval("""UPDATE dz_native_workflows
                                     SET state='inflight',blocked_reason=NULL,capacity_wait_since=NULL,
                                         capacity_retry_at=NULL,updated_at=now()
                                     WHERE goal_id=$1 AND state='active' AND next_sequence=$2 AND NOT cancel_requested
                                     RETURNING goal_id""",goal_id,seq)
-                                if claimed!=goal_id:raise RuntimeError("Phase claim lost")
+                                    if claimed!=goal_id:raise RuntimeError("Phase claim lost")
                         except ComputerAdmissionDenied as denied:
                             transient=denied.code in ("owner_concurrency_exhausted","global_concurrency_exhausted") or (
                                 policy.outstanding_only and denied.code in ("owner_spend_reservation_exhausted","global_spend_reservation_exhausted"))
                             if not transient:
                                 return await stop("sandbox_"+denied.code)
+                            if recovering:
+                                return {"goal_id":str(goal_id),"state":"inflight","reason":"computer_recovery_capacity_wait"}
                             if row.get("capacity_wait_since") and (datetime.now(timezone.utc)-row["capacity_wait_since"]).total_seconds()>=1800:
                                 return await stop("sandbox_capacity_wait_timeout")
                             waiting=await db.fetchval("""UPDATE dz_native_workflows SET
@@ -1570,8 +1588,9 @@ async def execute_phase(goal_id,app_state):
                                 RETURNING goal_id""",goal_id,seq)
                             if waiting!=goal_id:return await stop("phase_claim_lost")
                             return {"goal_id":str(goal_id),"state":"active","reason":"sandbox_capacity_wait"}
-                        run=admitted_run(db_factory=_conversation_db,owner=owner,run_id=run_id,
-                            policy=policy,transport=transport,authorize=authorize,pre_reserved=True)
+                        run=admitted_run(db_factory=_conversation_db,owner=owner,run_id=allocation_id,
+                            policy=policy,transport=transport,authorize=authorize,pre_reserved=True,
+                            max_calls=64 if snapshot_mode else 16)
                         run.telemetry=run_telemetry
                     elif not recovering:
                         claimed=await db.fetchval("""UPDATE dz_native_workflows SET state='inflight',updated_at=now()
@@ -1579,8 +1598,12 @@ async def execute_phase(goal_id,app_state):
                             RETURNING goal_id""",goal_id,seq)
                         if claimed!=goal_id:return await stop("phase_claim_lost")
                     if checkpoint is not None and not recovering:
+                        checkpoint.snapshot_mode=snapshot_mode
                         if not await checkpoint.open(recovering=False):
                             return await stop("chain_outcome_unconfirmed","uncertain")
+                    if recovering and snapshot_mode and checkpoint.workspace is not None:
+                        from .computer_workspace_recovery import restore_workspace
+                        await restore_workspace(run,checkpoint.workspace)
                     from .execution_journal import begin as begin_journal
                     journal=await begin_journal(_conversation_db,owner=owner,request_id=plan.request_id,
                                                 goal_id=goal_id,phase=seq)
@@ -1641,10 +1664,16 @@ async def execute_phase(goal_id,app_state):
                             from .media_composition import computer_media_tools
                             chain_tools.extend(computer_media_tools(computer_binding))
                         origin={"artifacts":[item.model_dump(mode="json") for item in plan.origin_artifacts]}
+                        workspace_capture=None
+                        if snapshot_mode:
+                            from .computer_workspace_recovery import capture_workspace
+                            async def workspace_capture():
+                                return await capture_workspace(run)
                         try:
                             chain_result=await asyncio.wait_for(execute_chain(phase.tool_chain,tools=chain_tools,
                                 dependencies=chain_dependencies,origin=origin,authorize=authorize,
-                                allow_computer=phase_computer,telemetry=run_telemetry,checkpoint=checkpoint),timeout=180 if run or plan.allow_media else 90)
+                                allow_computer=phase_computer,telemetry=run_telemetry,checkpoint=checkpoint,
+                                workspace_capture=workspace_capture),timeout=180 if run or plan.allow_media else 90)
                             current={"messages":chain_result["messages"],"files":workspace}
                         finally:
                             if run and not await run.close():
@@ -1723,6 +1752,10 @@ async def execute_phase(goal_id,app_state):
                         (goal_id,sequence,phase_id,report,report_sha256)
                         VALUES($1,$2,$3,$4::jsonb,$5)""",goal_id,seq,phase.id,
                         json.dumps(report,ensure_ascii=False),plan_digest(report))
+                    if checkpoint is not None and checkpoint.snapshot_mode:
+                        # The phase is now atomically committed; private recovery
+                        # bytes are no longer necessary.
+                        await db.execute("UPDATE dz_chain_checkpoints SET workspace=NULL WHERE owner_id=$1 AND run_id=$2",owner,run_id)
                     if terminal=="completed":
                         from .hatchet_library_events import publish
                         await publish(db,owner=owner,event_type="workflow.completed",subject=goal_id,data={})

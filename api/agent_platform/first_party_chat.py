@@ -1080,6 +1080,7 @@ async def prepare_execution_progress():
             owner_id text NOT NULL, run_id uuid NOT NULL, plan_sha256 text NOT NULL,
             revision bigint NOT NULL CHECK (revision>0), payload bytea NOT NULL,
             updated_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(owner_id,run_id))""",
+        "ALTER TABLE IF EXISTS dz_chain_checkpoints ADD COLUMN IF NOT EXISTS workspace bytea",
         """CREATE TABLE IF NOT EXISTS dz_client_daily_activity (
     owner_id text NOT NULL,
     day date NOT NULL,
