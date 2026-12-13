@@ -98,7 +98,48 @@ async def main(token):
     print("PASS receipt completed; no repository content or credential printed", flush=True)
 
 
+async def workspace_public():
+    """Qualify actual unauthenticated tools/list, never user OAuth or tool execution."""
+    from urllib.parse import urlsplit
+    from agent_platform.google_workspace_mcp import endpoint, READ_TOOLS
+    from agent_platform.mcp_host import advertised_tool_catalog, modern_discover
+    from agent_platform.mcp_network_boundary import child_failure
+    server = socketserver.ThreadingTCPServer(("127.0.0.1", 18443), LocalProxy)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    os.environ.update(DRAGONZPYDER_MCP_SDK_AUTO_ENABLED="1",
+                      DRAGONZPYDER_MCP_EGRESS_FIREWALL_ENFORCED="1",
+                      DRAGONZPYDER_MCP_ISOLATED_CHILD="1")
+    services = ("gmail", "people", "docs", "sheets", "calendar", "drive")
+    semaphore = asyncio.Semaphore(3)
+    async def check(service):
+        async with semaphore:
+            try:
+                url = endpoint(service)
+                expected = READ_TOOLS[service][0]
+                grant = McpGrant("google"+service, url, frozenset({urlsplit(url).hostname}),
+                                 {}, frozenset({expected}), "sdk_auto")
+                catalog = await advertised_tool_catalog(grant)
+                assert expected in {x["name"] for x in catalog}
+                tools = await modern_discover(grant)
+                assert len(tools) == 1 and tools[0].name == expected
+                print("PASS Google Workspace public discovery:", service, flush=True)
+                return True
+            except Exception as exc:
+                print("BLOCKED Google Workspace public discovery:", service, child_failure(exc), flush=True)
+                return False
+    try:
+        outcomes = await asyncio.gather(*(check(service) for service in services))
+        if not all(outcomes):
+            raise SystemExit(1)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 if __name__ == "__main__":
+    if len(sys.argv)>1 and sys.argv[1]=="workspace-public":
+        asyncio.run(asyncio.wait_for(workspace_public(), timeout=150))
+        raise SystemExit(0)
     token = sys.stdin.readline().strip()
     if not token:
         raise SystemExit("Missing ephemeral CI credential")
