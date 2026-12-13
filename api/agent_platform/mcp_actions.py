@@ -122,7 +122,7 @@ def approval_view(manager,owner,row):
     return {"action_id":str(row["id"]),"state":state,"approval_digest":row["approval_digest"],
             "expires_at":row["expires_at"].isoformat(),"connection_id":payload["connection_id"],
             "account_label":payload["account_label"],"provider_id":payload["policy"]["provider"],
-            "tool_name":payload["policy"]["tool"],"arguments":payload["arguments"],
+            "tool_name":payload["policy"]["tool"],"arguments":_approval_arguments(payload),
             "schema_sha256":payload["schema_sha256"],"required_scopes":payload["policy"]["required_scopes"],
             "required_app_permissions":payload["policy"].get("required_app_permissions",[]),
             "receipt":json.loads(row["receipt"]) if isinstance(row["receipt"],str) else row["receipt"],
@@ -132,7 +132,14 @@ def approval_view(manager,owner,row):
             "question":payload["continuation"]["question"] if state=="pending" and payload.get("continuation") else None}
 
 
-async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=None,automatic_chat=False,routine_request=None,dynamic=False,app_view=None):
+def _approval_arguments(payload):
+    if "artifact_binding" not in payload:
+        return payload["arguments"]
+    from .mcp_artifact_binding import preview_arguments
+    return preview_arguments(payload["arguments"],payload["artifact_binding"])
+
+
+async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=None,automatic_chat=False,routine_request=None,dynamic=False,app_view=None,artifact_ids=None,artifact_context=None):
     require_action_gate()
     if type(arguments) is not dict or len(canonical(arguments))>16000:
         raise ConnectionDenied("Action arguments exceed bound")
@@ -148,7 +155,18 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
     schema=input_schema(tool)
     if len(canonical(schema))>32000:
         raise ConnectionDenied("Action schema exceeds bound")
-    validate_arguments(tool,arguments)
+    binding=None
+    if artifact_ids is not None:
+        if artifact_context is None or app_view is not None:
+            raise ConnectionDenied("Artifact action outside authenticated foreground context")
+        from .first_party_chat import _conversation_db
+        from .mcp_artifact_binding import prepare_binding,schema_preview
+        binding=await prepare_binding(policy,arguments,artifact_ids,owner=owner,
+            run_id=artifact_context["run_id"],selected_ids=artifact_context["selected_ids"],
+            db_factory=_conversation_db)
+        validate_arguments(tool,schema_preview(arguments,binding))
+    else:
+        validate_arguments(tool,arguments)
     secret=grant.headers["Authorization"][7:]
     if secret and (secret in canonical(arguments).decode() or secret in canonical(schema).decode()):
         raise ConnectionDenied("Credential echo in action payload")
@@ -156,6 +174,8 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
     payload={"connection_id":alias,"account_label":record["label"],"policy":policy,
              "arguments":arguments,"schema_sha256":schema_digest(schema),
              "description_sha256":digest(str(getattr(tool,"description","")))}
+    if binding is not None:
+        payload["artifact_binding"]=binding
     if conversation_id is not None:
         # Bound by the authenticated first-party chat caller, not model arguments.
         payload["conversation_id"]=str(UUID(str(conversation_id)))
@@ -375,7 +395,17 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
                     or schema_digest(input_schema(tool))!=payload["schema_sha256"]
                     or digest(str(getattr(tool,"description","")))!=payload["description_sha256"]):
                 raise ConnectionDenied("Approved action definition changed")
-            validate_arguments(tool,payload["arguments"])
+            dispatch_arguments=payload["arguments"]
+            artifact_bound="artifact_binding" in payload
+            if artifact_bound:
+                from .first_party_chat import _conversation_db
+                from .mcp_artifact_binding import materialize_binding
+                dispatch_arguments=await materialize_binding(policy,dispatch_arguments,
+                    payload["artifact_binding"],owner=owner,db_factory=_conversation_db)
+                secret=grant.headers["Authorization"][7:]
+                if secret and secret in canonical(dispatch_arguments).decode():
+                    raise ConnectionDenied("Credential echo in attachment action")
+            validate_arguments(tool,dispatch_arguments)
             await authorize()
             # Once invocation begins, every failure may represent a remote
             # side effect; never mark safe-to-retry, and never auto-replay.
@@ -395,7 +425,8 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
             else:
                 outcome=await invoke_granted_mcp_tool(tools=[tool],provider_id=payload["connection_id"],
                     capability_id=policy["tool"],approved_ids=grant.capability_ids,
-                    arguments=payload["arguments"],expected_schema_sha256=payload["schema_sha256"],timeout_seconds=30)
+                    arguments=dispatch_arguments,expected_schema_sha256=payload["schema_sha256"],timeout_seconds=30,
+                    **({"artifact_bound":True} if artifact_bound else {}))
                 receipt=asdict(outcome.receipt)
                 state="completed"
                 if result_sink is not None and (routine_request is not None or "app_view" in payload["policy"]):

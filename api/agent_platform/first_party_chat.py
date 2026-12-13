@@ -2028,6 +2028,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     automatic_account_ids=automatic,live_actions=live_actions, telemetry=run_telemetry,
                     **({"public_entries":public_entries} if public_entries else {}),
                     routine_request=(payload.request_id,payload.message) if discover_apps and payload.request_id else None,
+                     **({"artifact_context":{"run_id":artifact_run,"selected_ids":tuple(payload.attachment_ids)}} if artifacts.enabled() and discover_apps and payload.request_id else {}),
                     **({"app_results":app_results} if app_results is not None else {}),
                     **({"authorize":authority or authorize_apps} if authority or discover_apps else {}),
                 ))
