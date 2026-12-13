@@ -154,18 +154,16 @@ jobs:
         working-directory: web/frontend
         run: npm run test:e2e
       # The initial reference is the exact previously passing FE15 run.
-      # Set DZ_VISUAL_BASELINE_RUN_ID to a reviewed run for strict all-surface gating.
+      # The inspected FE15 reference below gates all sixteen screenshots. A replacement must be explicitly reviewed before changing the pin.
       - name: Download fixed visual reference
         uses: actions/download-artifact@v4
         with:
           name: dragonzpyder-fe15-visual-review
-          run-id: ${{ vars.DZ_VISUAL_BASELINE_RUN_ID || '49093871971' }}
+          run-id: ${{ vars.DZ_VISUAL_BASELINE_RUN_ID || '49096087046' }}
           github-token: ${{ github.token }}
           path: web/frontend/visual-reference
       - name: Compare all sixteen desktop and mobile screenshots
         working-directory: web/frontend
-        env:
-          STRICT_ALL: ${{ vars.DZ_VISUAL_BASELINE_RUN_ID != '' }}
         run: |
           node --input-type=module <<'JS'
           import fs from 'node:fs';
@@ -193,12 +191,9 @@ jobs:
               out.data[i+3]=255;
             }
             const pct=100*count/(w*h);
-            // These surfaces intentionally changed from the initial reference.
-            // Once a reviewed run is pinned, no surface is exempt.
-            const reviewOnly=process.env.STRICT_ALL!=='true'&&['apps','composer','computer','settings','tasks'].includes(surface);
-            const fail=!reviewOnly&&(pct>1||a.width!==b.width||a.height!==b.height);
+            const fail=pct>1||a.width!==b.width||a.height!==b.height;
             failed ||= fail;
-            report.push('| '+name+' | '+pct.toFixed(3)+'% | '+(reviewOnly?'intentional change: review':fail?'FAIL':'pass')+' |');
+            report.push('| '+name+' | '+pct.toFixed(3)+'% | '+(fail?'FAIL':'pass')+' |');
             fs.writeFileSync('visual-diffs/'+name,PNG.sync.write(out));
           }
           fs.writeFileSync('visual-diffs/report.md',report.join('\n')+'\n');
