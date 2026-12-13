@@ -507,6 +507,67 @@ async def computer_reclaim(request: Request):
         raise HTTPException(503, "Computer cleanup not confirmed") from None
 
 
+class ComputerCommandInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    command_id: UUID
+    command: str = Field(min_length=1, max_length=16000)
+    timeout_seconds: int = Field(default=30, ge=1, le=30, strict=True)
+
+
+@router.post("/computer/command")
+async def computer_command(payload: ComputerCommandInput, request: Request):
+    """One explicitly requested, admitted isolated command; no host shell or hidden retry."""
+    owner = await _owner(request, changing=True)
+    if not (await status()).get("computer_enabled"):
+        raise HTTPException(503, "Authorized isolated computer unavailable")
+    if not payload.command.strip() or "\\x00" in payload.command:
+        raise HTTPException(422, "Invalid computer command")
+    from .computer import ComputerScope, ScopedComputerTransport
+    from .computer_admission import ComputerAdmission, ComputerAdmissionPolicy
+    from .computer_run import ComputerRun, ComputerRunGrant, ComputerAdmissionDenied
+    async def authorize():
+        if await _owner(request, changing=True) != owner:
+            raise PermissionError("Computer authority revoked")
+    try:
+        scope = ComputerScope("personal", owner, str(payload.command_id))
+        transport = ScopedComputerTransport.from_environment()
+        admission = ComputerAdmission(_conversation_db, scope=scope, run_id=payload.command_id,
+                                      policy=ComputerAdmissionPolicy.from_environment())
+        run = ComputerRun(transport, ComputerRunGrant(scope,max_calls=1,deadline_seconds=90),
+                          admission=admission, authorize=authorize,
+                          direct_process=transport.personal_files is True)
+    except (ValueError, RuntimeError, KeyError):
+        raise HTTPException(503, "Computer admission unavailable") from None
+    output, failure = None, None
+    try:
+        output = await run.execute("terminal.exec", {"command":payload.command,"cwd":".",
+                                                      "timeout_seconds":payload.timeout_seconds})
+    except ComputerAdmissionDenied as exc:
+        failure = "duplicate_or_capacity_rejected"
+    except Exception:
+        failure = "execution_unconfirmed"
+    finally:
+        try:
+            cleanup = await run.close()
+        except Exception:
+            cleanup = False
+    result = {"command_id":str(payload.command_id), "cleanup_confirmed":cleanup is True,
+              "outcome":failure or "returned"}
+    if isinstance(output,dict):
+        # Only user-visible command output, never transport IDs or raw control-plane metadata.
+        for key in ("stdout","stderr","output"):
+            value = output.get(key)
+            if isinstance(value,str):
+                result[key] = value[:48000]
+        for key in ("exit_code",):
+            if type(output.get(key)) is int:
+                result[key] = output[key]
+        for key in ("ok","timed_out","truncated"):
+            if type(output.get(key)) is bool:
+                result[key] = output[key]
+    return result
+
+
 @router.get("/session")
 async def session(request: Request):
     # Authentication is independent of the agent rollout. Do not make a valid
