@@ -1,0 +1,71 @@
+"""Offline qualification of the pinned Google Workspace MCP OAuth profile."""
+import asyncio
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from agent_platform import google_workspace_mcp as google
+from agent_platform import mcp_connections as connections
+from agent_platform import mcp_network_boundary as boundary
+
+
+def test_google_registry_is_opt_in_and_missing_credentials_do_not_break_other_apps(monkeypatch):
+    monkeypatch.delenv(google.ENABLE_ENV, raising=False)
+    monkeypatch.setenv(google.CLIENT_ID_ENV, "test.apps.googleusercontent.com")
+    monkeypatch.setenv(google.SECRET_ENV, "test-secret")
+    assert google.provider_rows() == []
+    monkeypatch.setenv(google.ENABLE_ENV, "1")
+    monkeypatch.delenv(google.SECRET_ENV)
+    assert google.provider_rows() == []
+
+
+def test_nine_pinned_services_use_service_specific_scopes(monkeypatch):
+    monkeypatch.setenv(google.ENABLE_ENV, "1")
+    monkeypatch.setenv(google.CLIENT_ID_ENV, "test.apps.googleusercontent.com")
+    monkeypatch.setenv(google.SECRET_ENV, "test-secret")
+    monkeypatch.setenv("DRAGONZPYDER_GITHUB_APP_MCP_ENABLED", "0")
+    monkeypatch.setenv("DRAGONZPYDER_MCP_OAUTH_PROVIDERS_JSON", "[]")
+    providers = connections.reviewed_providers()
+    assert {"google" + s for s in google.SERVICES} <= set(providers)
+    for name, (_, _, scopes) in google.SERVICES.items():
+        p = providers["google" + name]
+        assert p.mcp_url == google.endpoint(name)
+        assert p.issuer == google.ISSUER
+        assert p.client_secret_env == google.SECRET_ENV
+        assert set(p.requested_scopes) == {google.SCOPE_PREFIX + s for s in scopes}
+        assert p.sdk_mode == "sdk_auto"
+        assert not p.scheduled_tools
+        assert not p.readonly_tools
+        assert not p.approval_tools
+
+
+def test_google_pinned_oauth_requires_offline_access_and_omits_resource():
+    p = SimpleNamespace(provider_id="googlegmail", issuer=google.ISSUER,
+                        mcp_url=google.endpoint("gmail"), client_id="test")
+    assert asyncio.run(connections.discover_oauth(p, None))["token_endpoint"] == google.TOKEN
+    assert google.authorization_parameters(p) == {"access_type": "offline", "prompt": "consent"}
+    assert google.token_parameters(p) == {}
+    policy = boundary.oauth_policy(p)
+    boundary._oauth_target("POST", google.TOKEN, policy)
+    for url in ("https://oauth2.googleapis.com/other", google.TOKEN + "?x=1",
+                "https://evil.example/token", google.AUTHORIZE):
+        with pytest.raises(boundary.BoundaryDenied):
+            boundary._oauth_target("POST", url, policy)
+    with pytest.raises(boundary.BoundaryDenied):
+        boundary._oauth_target("GET", google.TOKEN, policy)
+
+
+def test_non_google_providers_retain_resource_parameter_and_origin_check():
+    p = SimpleNamespace(provider_id="example", issuer="https://issuer.example",
+                        mcp_url="https://mcp.example/mcp", client_id="test")
+    assert google.authorization_parameters(p) == {"resource": p.mcp_url}
+    assert google.token_parameters(p) == {"resource": p.mcp_url}
+    policy = boundary.oauth_policy(p)
+    boundary._oauth_target("POST", "https://issuer.example/token", policy)
+    with pytest.raises(boundary.BoundaryDenied):
+        boundary._oauth_target("POST", google.TOKEN, policy)
+    assert not google.is_google_workspace("googlegmail", google.ISSUER,
+                                         "https://evil.example/mcp")
