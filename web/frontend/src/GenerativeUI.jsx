@@ -380,7 +380,7 @@ function BoundDatasetView({dataset,view,origin,path}){
  const valid=nums.every(v=>v!==null&&(dataset.kind!=="tasks"||[0,1,2].includes(v)));
  const items=dataset.items.map((item,i)=>({label:item.label,value:nums[i]}));
  const change=(i,v)=>setValues(old=>old.map((x,j)=>i===j?v:x));
- const actions=<div className="dz-sheet-actions"><span role="status">{status}</span><button type="button" disabled={!canSave||!valid} onClick={save}>Save values</button><button type="button" disabled={!canReload} onClick={reload}>Reload saved values</button></div>;
+ const actions=<div className="dz-sheet-actions"><span role="status">{status}</span><button type="button" disabled={!canSave||dataset.kind!=="text"&&!valid} onClick={save}>Save values</button><button type="button" disabled={!canReload} onClick={reload}>Reload saved values</button></div>;
  if(view==="editor")return <div>{dataset.items.map((item,i)=><label className="dz-editor-fields" key={i}>{item.label}<textarea maxLength={500} value={values[i]} onChange={e=>change(i,e.target.value)}/></label>)}{actions}</div>;
  if(view==="records")return <dl className="dz-bound-records">{dataset.items.map((item,i)=><React.Fragment key={i}><dt>{item.label}</dt><dd>{values[i]||"—"}</dd></React.Fragment>)}</dl>;
  if(view==="checklist")return <div>{dataset.items.map((item,i)=><label className="dz-bound-check" key={i}><input type="checkbox" checked={values[i]==="1"} onChange={e=>change(i,e.target.checked?"1":"0")}/>{item.label}</label>)}{actions}</div>;

@@ -1,5 +1,12 @@
 # Codebase change records
 
+## 2026-12-13 — Typed application browser and responsive regression
+
+- `web/frontend/src/GenerativeUI.jsx`: Correct text dataset save availability while keeping typed validation.
+- `web/frontend/src/design-tokens.css`: Improve narrow-screen editor, record and checklist presentation and touch targets.
+- `web/frontend/tests/native-routing.spec.js`: Exercise shared text editing, persistence and mobile overflow, and capture desktop/mobile screenshots in the test runner.
+- `api/agent_platform/artifact_http.py`: Retain the no-source response for non-Office formats.
+
 ## 2026-12-13 — Explicit objective evidence and discovery timing
 
 - `api/agent_platform/execution_contract.py`: Project separately verified artifact/structure obligations and observed execution methods without declaring semantic objective success.

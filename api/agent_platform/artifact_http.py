@@ -93,6 +93,8 @@ async def editor_source(file_id:UUID,request:Request):
         except Exception:
             raise HTTPException(503,"Document editor storage unavailable") from None
     if not sealed:
+        if info["filename"].rsplit(".",1)[-1].lower() not in ("docx","xlsx","pptx"):
+            raise HTTPException(404,"No structured source retained for this file")
         from .office_package_editor import inspect_office
         try:
             return await asyncio.to_thread(inspect_office,original,info["filename"].rsplit(".",1)[-1].lower())
