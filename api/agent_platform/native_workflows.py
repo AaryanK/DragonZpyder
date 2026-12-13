@@ -1467,6 +1467,7 @@ async def execute_phase(goal_id,app_state):
                 return await stop("checkpoint_service_unavailable")
             recovering=row["state"]=="inflight"
             chain_result=None
+            compute_phase_deadline=180
             phase_computer=plan.allow_computer and (phase.tool_chain is None or any(
                 workflow_plan_contracts(plan)[step.tool].requires_computer for step in phase.tool_chain.steps))
             try:
@@ -1495,6 +1496,8 @@ async def execute_phase(goal_id,app_state):
                         from .computer_run import ComputerAdmissionDenied
                         policy=ComputerAdmissionPolicy.from_environment()
                         transport=ScopedComputerTransport.from_environment()
+                        if transport.durable_command_deadline_limit == 480:
+                            compute_phase_deadline=600
                         @asynccontextmanager
                         async def claim_db():
                             yield db
@@ -1525,7 +1528,8 @@ async def execute_phase(goal_id,app_state):
                             if waiting!=goal_id:return await stop("phase_claim_lost")
                             return {"goal_id":str(goal_id),"state":"active","reason":"sandbox_capacity_wait"}
                         run=admitted_run(db_factory=_conversation_db,owner=owner,run_id=run_id,
-                            policy=policy,transport=transport,authorize=authorize,pre_reserved=True)
+                            policy=policy,transport=transport,authorize=authorize,pre_reserved=True,
+                            deadline_seconds=compute_phase_deadline)
                         run.telemetry=run_telemetry
                     else:
                         claimed=await db.fetchval("""UPDATE dz_native_workflows SET state='inflight',updated_at=now()
@@ -1591,7 +1595,7 @@ async def execute_phase(goal_id,app_state):
                         try:
                             chain_result=await asyncio.wait_for(execute_chain(phase.tool_chain,tools=chain_tools,
                                 dependencies=chain_dependencies,origin=origin,authorize=authorize,
-                                allow_computer=phase_computer,telemetry=run_telemetry),timeout=180 if run or plan.allow_media else 90)
+                                allow_computer=phase_computer,telemetry=run_telemetry),timeout=compute_phase_deadline if run else (180 if plan.allow_media else 90))
                             current={"messages":chain_result["messages"],"files":workspace}
                         finally:
                             if run and not await run.close():
@@ -1606,7 +1610,7 @@ async def execute_phase(goal_id,app_state):
                             graph_input["files"]=workspace
                         try:
                             result=await execute_once(agent.ainvoke(graph_input,config=config),
-                                timeout_seconds=180 if run else 90,check_authority=authorize,
+                                timeout_seconds=compute_phase_deadline if run else 90,check_authority=authorize,
                                 poll_seconds=.5,timeout_message="Workflow phase deadline")
                             current=exact_turn_state(result,turn_id=str(run_id),prompt=prompt,require_answer=True)
                         finally:
