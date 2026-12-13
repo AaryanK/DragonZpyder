@@ -167,3 +167,22 @@ export function projectRecordedDataset(record,binding,dataset){
  return dataset.items.map(item=>mapped.get(item.label));
 }
 
+// Cross-dataset derived values are pure; the host never interprets expressions.
+export function deriveNumericDataset(left,right,leftValues,rightValues,operation){
+ if(!["sum","difference","ratio"].includes(operation)||left?.kind!=="numeric"||right?.kind!=="numeric"||left.items.length!==right.items.length||leftValues.length!==left.items.length||rightValues.length!==right.items.length)return null;
+ const parse=v=>typeof v==="string"&&v.trim()!==""&&Number.isFinite(Number(v))&&Math.abs(Number(v))<=1e12?Number(v):null;
+ const indices=new Map(right.items.map((item,i)=>[item.label,i]));
+ if(indices.size!==right.items.length)return null;
+ const result=[];
+ for(let i=0;i<left.items.length;i++){
+  const label=left.items[i].label;
+  if(!indices.has(label))return null;
+  const a=parse(leftValues[i]),b=parse(rightValues[indices.get(label)]);
+  if(a===null||b===null)return null;
+  const value=operation==="sum"?a+b:operation==="difference"?a-b:b===0?null:a/b;
+  if(value===null||!Number.isFinite(value)||Math.abs(value)>1e12)return null;
+  result.push({label,value});
+ }
+ return result;
+}
+
