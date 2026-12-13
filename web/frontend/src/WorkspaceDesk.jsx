@@ -161,11 +161,11 @@ function workLeaves(data,path){
  if(data.type==="tabs")return data.tabs.flatMap((tab,i)=>workLeaves(tab.child,path+"."+i));
  return [{data,path}];
 }
-const workVisuals=new Set(["workspace_sheet","line","bar","donut","multi_line","scatter","metrics","timeline","cards","text","progress"]);
+const workVisuals=new Set(["workspace_sheet","line","bar","donut","multi_line","scatter","metrics","timeline","cards","text","progress","artifact_preview","app_result"]);
 function useDeskData(desk,visible){
  const data=React.useSyncExternalStore(subscribeTranscript,getTranscriptSnapshot,getInitialTranscriptSnapshot);
  const rows=React.useMemo(()=>visible&&data.visible&&!data.mesh&&!data.archived?data.rows.filter(r=>r.role==="assistant"&&!r.pending&&!r.error&&!r.plain&&typeof r.content==="string").slice(-30):[],[data,visible]);
- const leaves=React.useMemo(()=>rows.flatMap(row=>extractGenerativeUI(row.content).parts.filter(p=>p.kind==="widget").flatMap(p=>workLeaves(p.data,String(p.index))).map(p=>({key:String(row.id)+":"+p.path,data:p.data,path:p.path,requestId:row.widgetRequestId,receipt:row.receipts,artifacts:row.artifacts}))),[rows]);
+ const leaves=React.useMemo(()=>rows.flatMap(row=>extractGenerativeUI(row.content).parts.filter(p=>p.kind==="widget").flatMap(p=>workLeaves(p.data,String(p.index))).map(p=>({key:String(row.id)+":"+p.path,data:p.data,path:p.path,requestId:row.widgetRequestId,receipt:row.receipts,artifacts:row.artifacts,mcpAppResults:row.mcpAppResults}))),[rows]);
  const tables=React.useMemo(()=>leaves.filter(p=>["table","data_grid"].includes(p.data.type)).reverse(),[leaves]);
  const visuals=React.useMemo(()=>leaves.filter(p=>workVisuals.has(p.data.type)).slice(-16),[leaves]);
  const [sources,setSources]=React.useState(null);
@@ -209,7 +209,7 @@ function WorkArea({desk,tables,visuals}){
    return {session:desk.session,cid:desk.cid,selected:selected.key,edits:{...current,[selected.key]:{...current[selected.key],[r+":"+c]:value}}};
  });
  return <section className="dz-desk-pane" aria-label="Work Area"><h2>Work Area</h2>
- {visuals.length>0&&<div className="dz-work-visuals">{visuals.map(v=><GenerativeUI key={v.key} data={v.data} path={v.path} origin={uuid(v.requestId)?{session:desk.session,conversationId:desk.cid,selectionVersion,requestId:v.requestId}:undefined}/>)}</div>}
+ {visuals.length>0&&<div className="dz-work-visuals">{visuals.map(v=><GenerativeUI key={v.key} data={v.data} path={v.path} evidence={{artifacts:v.artifacts,mcpAppResults:v.mcpAppResults,receipt:v.receipt}} origin={uuid(v.requestId)?{session:desk.session,conversationId:desk.cid,selectionVersion,requestId:v.requestId}:undefined}/>)}</div>}
  {!selected?(visuals.length===0?<p>No comparison table in this conversation yet. Ask DragonZpyder for a comparison.</p>:null):<>
  <label>Response comparison<select value={selected.key} onChange={e=>select(e.target.value)}>{tables.map(t=><option key={t.key} value={t.key}>{t.data.title}</option>)}</select></label>
  <p>Response data · edits are your local working copy, not verified changes to the original.</p>

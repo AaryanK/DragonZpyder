@@ -55,7 +55,7 @@ export function useSharedWorksheet(data,origin,path){
    if(!current(origin))return;
    if(!validReceipt(r,data.items.length))throw Error("Invalid workspace receipt");
    entry.loaded=true;
-   if(entry.state.dirty&&!force){entry.update({revision:r.revision,status:"Unsaved changes"});return;}
+   if(entry.state.dirty&&!force){entry.update({revision:r.revision===0?0:null,status:r.revision===0?"Unsaved changes":"Saved values already exist; reload to review before saving your draft"});return;}
    entry.update({revision:r.revision,values:r.values||data.items.map(i=>String(i.value)),dirty:false,status:r.revision?"Saved values restored":"Not saved"});
   }catch{if(current(origin)){entry.loaded=true;entry.update({status:"Saved values unavailable; local edits only"});}}
   finally{entry.busy=false;entry.update({});}

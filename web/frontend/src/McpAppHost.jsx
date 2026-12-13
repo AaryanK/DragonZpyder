@@ -128,7 +128,7 @@ export function McpAppPicker({alias,session,scope}){
  {opened.map(view=><McpAppFrame key={view.view_token} view={view} alias={alias} session={session} scope={scope} onClose={()=>setOpened(old=>old.filter(v=>v!==view))}/>)}
  </div>;
 }
-function McpRecordedResult({record,session,scope}){
+export function McpRecordedResult({record,session,scope}){
  const [view,setView]=React.useState(null),[busy,setBusy]=React.useState(false),[error,setError]=React.useState("");
  const ref=React.useRef(null);
  const [notice,setNotice]=React.useState("");

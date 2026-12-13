@@ -1,5 +1,11 @@
 # Codebase change records
 
+## 2026-12-13 — Exact result composition and execution reporting
+
+- `web/frontend/src/GenerativeUI.jsx`, `web/frontend/src/WorkspaceDesk.jsx`, `web/frontend/src/PersonalTemplate.jsx`, `web/frontend/src/McpAppHost.jsx`, `api/agent_platform/surfaces/web.py`: compose exact-response artifact previews/editors and reviewed app-result views in the workspace; maintain explicit user activation and existing app authorization boundaries.
+- `api/agent_platform/first_party_chat.py`: retain editable-source availability in live and restored artifact receipts without exposing editor source or changing byte-integrity checks.
+- `web/frontend/src/PersonalTemplate.jsx`: distinguish plan claims from unconfirmed completion after failed or uncertain execution. `web/frontend/src/workspace-state.js`: avoid silently rebasing a first-load edit over existing saved values.
+
 ## 2026-12-13 — Saved reactive worksheet values
 
 - `api/agent_platform/first_party_chat.py`, `api/main.py`: isolated readiness, bounded numeric widget state, owner/conversation/completed response association, explicit revision-checked save and quota; never a tool invocation.

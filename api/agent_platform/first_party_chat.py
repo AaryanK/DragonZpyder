@@ -819,7 +819,8 @@ async def messages(conversation_id: UUID, request: Request):
         try:
             async with _conversation_db() as db:
                 saved = await db.fetch("""SELECT DISTINCT ON (a.id)
-                    a.id,a.filename,a.content_type,a.byte_count,a.sha256,a.direction
+                    a.id,a.filename,a.content_type,a.byte_count,a.sha256,a.direction,
+                    (to_jsonb(a)->>\'editor_source\') IS NOT NULL AS editable_source
                     FROM dz_first_party_chat_requests r
                     CROSS JOIN LATERAL jsonb_array_elements(
                         CASE WHEN jsonb_typeof(r.response->'artifacts')='array'
@@ -830,7 +831,7 @@ async def messages(conversation_id: UUID, request: Request):
                     WHERE r.owner_id=$1 AND r.conversation_id=$2 AND r.status='completed'
                     ORDER BY a.id LIMIT 100""", user, conversation_id)
             from .artifacts import metadata
-            outputs = [metadata(a) for a in saved]
+            outputs = [{**metadata(a),"editable_source":bool(a.get("editable_source"))} for a in saved]
             outputs_available = True
         except (asyncpg.UndefinedTableError, asyncpg.UndefinedColumnError):
             # Older schemas can still restore text history.
@@ -2587,8 +2588,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     generated = []
     if artifact_tools:
         async with _conversation_db() as db:
-            files = await db.fetch("SELECT id,filename,content_type,byte_count,sha256,direction FROM dz_agent_artifacts WHERE owner_id=$1 AND run_id=$2 AND direction=\'generated\' AND storage_state='ready' ORDER BY created_at",user,artifact_run)
-            generated = [artifacts.metadata(row) for row in files]
+            files = await db.fetch("SELECT id,filename,content_type,byte_count,sha256,direction,(to_jsonb(a)->>\'editor_source\') IS NOT NULL AS editable_source FROM dz_agent_artifacts a WHERE owner_id=$1 AND run_id=$2 AND direction=\'generated\' AND storage_state='ready' ORDER BY created_at",user,artifact_run)
+            generated = [{**artifacts.metadata(row),"editable_source":bool(row.get("editable_source"))} for row in files]
             if (requirements or emit is not None) and generated:
                 # Shared readback for the delivery contract and public events.
                 try:
@@ -2599,7 +2600,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                                 continue
                             try:
                                 checked, _ = await artifacts.get(db, owner=user, file_id=UUID(info["id"]))
-                                valid = checked == info
+                                valid = checked == {k:v for k,v in info.items() if k!="editable_source"}
                             except Exception:
                                 valid = False
                             if valid and required:
