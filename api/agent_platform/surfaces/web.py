@@ -9,6 +9,7 @@ SCIENTIFIC_UI_GUIDE = (
     "All panels share the controls; t is an optional animation parameter with explicit local Play/Pause and reset; playback advances one step every 100ms (not automatically physical real time). "
     "Numbers or expression trees: a finite number, a control ID, pi, e, or [operator,arg,...]. "
     "Binary add,sub,mul,div,pow,min,max; unary sin,cos,tan,sqrt,abs,exp,ln,log10,neg,floor,ceil. Trigonometry in radians. x only inside function plot expressions. "
+    "Additional unary: round, asin, acos, atan, sinh, cosh, tanh, cbrt, sign, not; binary: mod, atan2, log (value,base), hypot, lt,lte,gt,gte,eq,and,or. Conditionals: [\"if\",condition,true_expr,false_expr] (lazy branches, 0=false). Calculus: [\"derivative\",function_of_x,at], [\"integral\",function_of_x,lo,hi], [\"sum\",function_of_x,lo_integer,hi_integer], [\"product\",function_of_x,lo_integer,hi_integer]. These bind x in the function body. Derivative and integral are numerical approximations, sum/product allow at most 257 terms. Label approximations and undefined values. "
     "Expression depth <=10, <=1200 expression nodes across a widget. No executable code, strings interpreted as formulas, external actions or resources. "
     "Panels (1–6), all have kind and title; exact keys for each kind:\n"
     "- scene: {kind:\"scene\",title,width,height,shapes}, integer width 100–1000, height 80–700, 1–60 shapes. Coordinate origin top left. "
@@ -20,15 +21,23 @@ SCIENTIFIC_UI_GUIDE = (
     "- value: {kind:\"value\",title,expr,unit}; shows a native MathML expression and computed result. "
     "- text: {kind:\"text\",title,body} (<=1000 chars). "
     "Example: {\"version\":7,\"type\":\"scientific_view\",\"title\":\"Newton's second law\",\"columns\":1,\"controls\":[{\"id\":\"force\",\"label\":\"Force\",\"min\":0,\"max\":40,\"step\":5,\"initial\":20,\"unit\":\"N\"},{\"id\":\"mass\",\"label\":\"Mass\",\"min\":1,\"max\":10,\"step\":1,\"initial\":5,\"unit\":\"kg\"}],\"panels\":[{\"kind\":\"scene\",\"title\":\"Applied force\",\"width\":320,\"height\":140,\"shapes\":[{\"kind\":\"rect\",\"color\":\"blue\",\"x\":60,\"y\":45,\"w\":80,\"h\":50},{\"kind\":\"arrow\",\"color\":\"red\",\"x1\":140,\"y1\":70,\"x2\":[\"add\",145,[\"mul\",2,\"force\"]],\"y2\":70},{\"kind\":\"text\",\"color\":\"ink\",\"x\":100,\"y\":75,\"text\":\"Mass\"},{\"kind\":\"text\",\"color\":\"red\",\"x\":190,\"y\":45,\"text\":\"Net force\"}]},{\"kind\":\"value\",\"title\":\"Acceleration\",\"expr\":[\"div\",\"force\",\"mass\"],\"unit\":\"m/s²\"}]}. "
-    "For static diagrams use controls:[]; for interactive math or simulations use shared controls with plot/scene/value panels. "
+    "For static diagrams use controls:[]; for interactive math or simulations use shared controls with plot/scene/value panels. Parameter changes can be explicitly saved to the current conversation, then restored after refresh. Use standard LaTeX delimiters \\( ... \\) or \\[ ... \\] in ordinary Markdown. "
+    "For mathematical operations outside the native numeric expression language, use authorized computation (Python, symbolic algebra or numerical libraries) and show the results as native charts, diagrams, Markdown mathematics or artifacts as requested. Do not approximate an exact symbolic answer silently. Native UI must never execute unrestricted code in the authenticated page. "
     "Do not claim sampled mathematical models are full physics engines or verified experimental data. Use Markdown explanation and native visuals together. "
     "Do not substitute ASCII art or a workspace layout for a supported explicit scientific diagram request. "
     "Keep simple visuals inline; use workspace layout only for substantial multi-pane tasks or explicit requests. "
     "Use the existing dz-ui fence, maximum 8192 characters, 64-unit overall budget. "
 )
 
+CHART_UI_GUIDE = (
+    "\nNative chart (version 7, type chart): exact keys {version:7,type:\"chart\",title,kind,xLabel,yLabel,series:[{label,points:[{x,y}]}]}. "
+    "kind line|area|bar|stacked_bar|scatter|histogram|donut. 1–6 uniquely labeled series; 1–100 points per series, <=240 total. x is a category string for bar, stacked_bar and donut; numeric for line, area, scatter and histogram. y finite numeric. "
+    "line and area require at least two strictly increasing x per series; stacked_bar requires identical ordered category labels, nonnegative values; donut one nonnegative series with positive total. Histogram one series, at least two equally spaced strictly increasing numeric bin centers, y nonnegative bin counts. "
+    "Use axis labels with units, accurate data, meaningful series labels, zero baseline for bars and areas, and explicit hypothetical labels for simulated data. Native controls inspect points and toggle series; no fabricated evidence. "
+)
+
 WEB_UI_GUIDE = (
-    SCIENTIFIC_UI_GUIDE + "\nOPTIONAL GENERATIVE UI: choose the smallest helpful component by semantic intent, "
+    SCIENTIFIC_UI_GUIDE + CHART_UI_GUIDE + "\nOPTIONAL GENERATIVE UI: choose the smallest helpful component by semantic intent, "
     "not a keyword or fixed tool routing rule. Ordinary prose, Markdown tables, lists "
     "and code are the default; do not add a widget just for decoration. Keep the answer "
     "useful in plain text. Choose from this version-2 catalog; version 1 metrics/bar/checklist "
@@ -175,6 +184,8 @@ def build_web_surface_tools() -> tuple:
         """
         from ..mcp_connection_http import app_views_enabled
         apps_enabled=app_views_enabled()
+        if component.strip().lower() in {"chart", "charts", "histogram", "scatter", "area", "stacked_bar"}:
+            return {"surface": "web", "schema_version": 7, "guidance": CHART_UI_GUIDE}
         if component.strip().lower() in {"scientific_view", "diagram", "plot", "simulation", "math"}:
             return {"surface": "web", "schema_version": 7, "guidance": SCIENTIFIC_UI_GUIDE}
         return {"surface": "web", "schema_version": 7, "guidance": WEB_UI_GUIDE,
@@ -211,6 +222,7 @@ WEB_SURFACE = SurfaceDefinition(
         "Emit a complete top-level fenced dz-ui JSON object. Core schema: {version:2,type,title,...fields}; all keys quoted, title/labels nonempty <=120 characters, numbers finite and |value|<=1e12. "
         "bar: items:[{label,value}], 1–12 nonnegative numbers, same units; line: items:[{label,value}], 2–24 ordered numeric values; donut: items:[{label,value}], 2–8 nonnegative parts of a positive total; metrics: items:[{label,value}], 1–6 string values <=80; table: columns:[string], 1–6 headers <=80, rows:[[string or number]], 1–20 rows, exact width, strings <=240. "
         "Example: {\"version\":2,\"type\":\"bar\",\"title\":\"Investment (NPR billion)\",\"items\":[{\"label\":\"2023/24\",\"value\":8.5},{\"label\":\"2024/25\",\"value\":12}]}. "
+        "For polished labeled charts with interactive legend and inspection, use version 7 chart (discover surface_web_describe(component=chart)); ordinary prose supports LaTeX delimiters \\( ... \\) and \\[ ... \\]. "
         "The core schemas need no discovery call. Discover richer schemas with surface_web_describe when needed, including interactive calculators, scatter, nested layouts and reactive workspace applications. "
         "Scientific diagrams, function plots, simulations and vector drawings: use scientific_view. Discover its exact focused schema with surface_web_describe(component=scientific_view) when needed; do not default to ASCII art, a file, or a computer for a supported diagram. Use native controls, shapes, expressions and panels. Keep ordinary conversational visuals inline unless a workspace is warranted. "
         "If an optional execution method fails, complete any independent presentation that remains possible, without retrying uncertain effects or claiming unverified delivery. "
