@@ -517,6 +517,16 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
                  "effect_verified":False}
     if payload["policy"].get("provider_read"):
         receipt={**(receipt or {}),"provider_read":True}
+    if final is None:
+        async with manager.pool.acquire() as db:
+            if state=="pending":
+                # The original expiry is never extended. Atomically rotate the
+                # encrypted question/state and digest, consuming the old approval.
+                final=await db.fetchrow("""UPDATE dz_mcp_action_approvals SET state='pending',receipt=$3::jsonb,
+                    encrypted_payload=$4,approval_digest=$5,claimed_at=NULL
+                    WHERE owner_id=$1 AND id=$2 AND state='executing' RETURNING *""",
+                    owner,aid,json.dumps(receipt),sealed,fingerprint)
+            else:
                 if payload["policy"].get("provider_driven_form") and (payload.get("continuation") or provider_result is not None):
                     # Terminal continuation state cannot be replayed. Keep only the
                     # bounded, redacted provider result for exact conversation recovery.
@@ -532,19 +542,6 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
                     final=await db.fetchrow("""UPDATE dz_mcp_action_approvals SET state=$3,receipt=$4::jsonb,finished_at=now()
                         WHERE owner_id=$1 AND id=$2 AND state='executing' RETURNING *""",
                         owner,aid,state,json.dumps(receipt) if receipt else None)
-    if final is None:
-        async with manager.pool.acquire() as db:
-            if state=="pending":
-                # The original expiry is never extended. Atomically rotate the
-                # encrypted question/state and digest, consuming the old approval.
-                final=await db.fetchrow("""UPDATE dz_mcp_action_approvals SET state='pending',receipt=$3::jsonb,
-                    encrypted_payload=$4,approval_digest=$5,claimed_at=NULL
-                    WHERE owner_id=$1 AND id=$2 AND state='executing' RETURNING *""",
-                    owner,aid,json.dumps(receipt),sealed,fingerprint)
-            else:
-                final=await db.fetchrow("""UPDATE dz_mcp_action_approvals SET state=$3,receipt=$4::jsonb,finished_at=now()
-                    WHERE owner_id=$1 AND id=$2 AND state='executing' RETURNING *""",
-                    owner,aid,state,json.dumps(receipt) if receipt else None)
     if final is None:
         raise ConnectionDenied("Action completion unconfirmed")
     if result_sink is not None and state=="completed" and provider_result is not None:

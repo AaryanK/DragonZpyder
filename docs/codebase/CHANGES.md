@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-12-13 — Reconcile recovery with concurrent app continuation
+
+- `api/agent_platform/first_party_chat.py`: Separate incomplete-run continuation from exact app authorization continuation; preserve stable checkpoint IDs and both history projections.
+- `api/agent_platform/mcp_actions.py`: Combine artifact binding with provider-driven approval and native card action identity while preserving terminal approval persistence.
+- `api/agent_platform/mcp_managed_catalog.py`: Retain native Workspace cards and origin request identity with trusted artifact binding.
+- `web/frontend/src/workspace-controller.js`: Preserve native Workspace cards and distinct app authorization and incomplete-run continuations.
+- `apps/sandbox_runner/Dockerfile.namespace`: Include both artifact binding and native Workspace result validation in isolated MCP runtime.
+
 - `web/frontend/tests/native-routing.spec.js`: Update mobile homepage browser test for current capability grid, production availability and no horizontal overflow; replace obsolete chip-group assertions. Browser CI pending.
 
 ## 2026-12-13 — Public product positioning refresh

@@ -1716,7 +1716,7 @@ def _resume_payload(incoming: ChatInput, saved: dict) -> tuple[ChatInput, UUID]:
 async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None, *, authority=None):
     if authority is not None:
         await authority()
-        if payload.request_id is None or payload.resume_incomplete_request_id is not None or payload.automatic_tools or payload.allow_computer or payload.allow_media or payload.allow_durable:
+        if payload.request_id is None or payload.resume_request_id is not None or payload.resume_incomplete_request_id is not None or payload.automatic_tools or payload.allow_computer or payload.allow_media or payload.allow_durable:
             raise HTTPException(403, "Voice turn outside granted scope")
     if not payload.message.strip():
         raise HTTPException(422, "Message cannot be blank")
@@ -1728,6 +1728,8 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
         payload = payload.model_copy(update={"request_id": uuid4()})
     submitted=payload
     resume_root=None
+    if payload.resume_request_id is not None and payload.resume_incomplete_request_id is not None:
+        raise HTTPException(422,"Choose one continuation mode")
     if payload.resume_request_id is not None:
         if authority is not None or os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED")!="1":
             raise HTTPException(403,"Connection continuation unavailable")
@@ -2809,7 +2811,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         "decision_shadow": None,  # Retired advisory field; preserve older client shape.
         "execution_telemetry":run_telemetry.snapshot(status=report["status"],termination_reason=report.get("termination_reason")),
         "status": report["status"],
-        "continuation_available":report["status"]=="incomplete" and authority is None and payload.request_id is not None,
+        "continuation_available":report["status"]=="incomplete" and authority is None and payload.request_id is not None and not report.get("mcp_connection_request") and not report.get("mcp_approval_request"),
         "termination_reason": report.get("termination_reason"),
         "mcp_connection_request": report.get("mcp_connection_request"),
         "mcp_approval_request": report.get("mcp_approval_request"),
