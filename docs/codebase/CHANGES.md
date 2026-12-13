@@ -9,7 +9,8 @@
 - `web/frontend/src/PersonalTemplate.jsx`: Put computer actions first; disclose recorded allocation metrics under technical details, keeping unresolved cleanup notice visible. No live terminal, telemetry or session lifecycle added.
 - `web/frontend/src/WorkspaceControls.jsx`: Sort connected apps first, searchable raw IDs and readable names, independently scrollable app choices. Preserve actual MCP selection and account routing.
 - `web/frontend/src/AppearanceSettings.jsx`: Larger illustrative preview, live draft feedback and grouped appearance/navigation controls; retain explicit revision-checked save, cancellation and local device settings.
-- `web/frontend/src/design-tokens.css`, `web/workspace.css`: Shared secondary-surface visual hierarchy, file and app grids, accessible permission rows, responsive appearance layout and consistent settings styling. Preserve user appearance tokens.
+- `web/frontend/src/design-tokens.css`: Shared secondary-surface visual hierarchy, file and app grids, accessible permission rows, responsive appearance layout and consistent settings styling. Preserve user appearance tokens.
+- `web/workspace.css`: Compact composer menu and independently scrollable app results; preserve existing attachment controls and app selection.
 - `web/frontend/tests/native-routing.spec.js`: Extend existing authenticated fixture tests for file visuals and appearance preview. Existing selection, file editing and task receipt tests retained.
 - Verification: source inspection and GitHub readback only at authoring; full build, browser CI, screenshot comparison and production acceptance pending. The scope is first-increment UX consolidation, not a claim of full FE15 qualification.
 
