@@ -298,7 +298,7 @@ async def conversation_updates(manager,*,owner,conversation_id):
         updates.append({"action_id":str(row["id"]),"conversation_id":cid,"state":state,
                         "expires_at":row["expires_at"].isoformat(),
                         "provider_response_observed":state=="completed","effect_verified":False,
-                        **({"request_id":payload["origin_request_id"]} if payload.get("origin_request_id") else {})})
+                        **({"request_id":payload["origin_request_id"],"resume_id":str(uuid5(NAMESPACE_URL,"dragonzpyder:mcp-connection-resume:"+payload["origin_request_id"]))} if payload.get("origin_request_id") else {})})
     return updates
 
 
