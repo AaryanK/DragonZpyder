@@ -302,6 +302,7 @@ def test_native_browser_endpoint_contract_is_mounted():
             ("GET", "/archive/conversations"), ("GET", "/archive/conversations/{conversation_id}/messages"),
             ("POST", "/chat"), ("POST", "/chat/stream"), ("GET", "/requests/{request_id}"),
             ("POST", "/requests/{request_id}/cancel"), ("GET", "/computer/allocations"),
+            ("GET", "/computer/sessions"), ("POST", "/computer/reclaim"),
             ("GET", "/memory"), ("POST", "/memory"), ("DELETE", "/memory/{memory_id}"),
             ("GET", "/appearance"), ("PATCH", "/appearance"),
             ("GET", "/projects"), ("POST", "/projects"), ("PATCH", "/projects/{project_id}"),
@@ -397,3 +398,56 @@ def test_production_foreground_large_payload_is_scoped_and_audited(monkeypatch):
         assert client.post(url,json=small,headers=h).status_code==400
         assert len(calls)==1
     assert any(r.get("failure_code")==REQUEST_SHAPE_CODE for r in receipts)
+
+
+def test_personal_live_computer_probe_uses_only_owner_scoped_records(monkeypatch):
+    import asyncio
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+    from uuid import UUID
+    from agent_platform import first_party_chat, computer
+    calls = []
+    owner = "test-owner"
+    run = UUID("00000000-0000-4000-8000-000000000001")
+    async def auth(request, *, changing):
+        assert changing is False
+        return owner
+    class DB:
+        async def fetch(self, sql, subject, timeout):
+            assert "WHERE owner_id=$1" in sql and subject == owner
+            return [{"run_id":run, "owner_id":owner, "client_session_id":str(run),
+                     "sandbox_id":"sandbox-one", "runtime_backend":"railway_vm",
+                     "state":"active", "warm_until":None}]
+    @asynccontextmanager
+    async def db():
+        yield DB()
+    class Transport:
+        async def status(self, sandbox_id, *, scope):
+            calls.append((sandbox_id,scope.principal_id,scope.client_session_id))
+            return {"id":sandbox_id,"state":"active","expires_at":"2026-12-13T12:00:00+00:00","secret":"never expose"}
+    monkeypatch.setattr(first_party_chat,"_owner",auth)
+    monkeypatch.setattr(first_party_chat,"_conversation_db",db)
+    monkeypatch.setattr(computer.ScopedComputerTransport,"from_backend",classmethod(lambda cls, backend: Transport()))
+    result=asyncio.run(first_party_chat.computer_sessions(SimpleNamespace()))
+    assert calls==[("sandbox-one",owner,str(run))]
+    assert result["sessions"][0]["live_verified"] is True
+    assert result["sessions"][0]["live_state"]=="active"
+    assert "secret" not in result["sessions"][0] and "sandbox_id" not in result["sessions"][0]
+
+
+def test_personal_reclaim_is_owner_scoped_and_requires_mutation_auth(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from agent_platform import first_party_chat, computer, computer_admission
+    async def auth(request, *, changing):
+        assert changing is True
+        return "test-owner"
+    transport=object()
+    async def reconcile(db, runner, *, owner_id, reclaim_idle):
+        assert db is first_party_chat._conversation_db and runner is transport
+        assert owner_id=="test-owner" and reclaim_idle is True
+        return {"claimed":1,"confirmed":0}
+    monkeypatch.setattr(first_party_chat,"_owner",auth)
+    monkeypatch.setattr(computer.ScopedComputerTransport,"from_environment",classmethod(lambda cls:transport))
+    monkeypatch.setattr(computer_admission,"reconcile_stale_allocations",reconcile)
+    assert asyncio.run(first_party_chat.computer_reclaim(SimpleNamespace()))=={"claimed":1,"confirmed":0}
