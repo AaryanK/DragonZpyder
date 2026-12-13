@@ -2,7 +2,7 @@ import React from "react";
 import {AppearanceEditor} from "./AppearanceSettings.jsx";
 import {useWorkspaceState,workspaceState} from "./runtime.jsx";
 import {marked} from "marked";
-import {validDeskLayout,validApplicationLayout,componentId,DESK_COMPONENTS,deskTree} from "./workspace-layout.js";
+import {validDeskLayout,validApplicationLayout,componentId,DESK_COMPONENTS,deskTree,bindingKey,projectRecordedDataset} from "./workspace-layout.js";
 import {useSharedWorksheet} from "./workspace-state.js";
 import {LiveRecords,validLiveSource} from "./LiveRecords.jsx";
 import {useRememberedWidget,RememberWidget} from "./WidgetState.jsx";
@@ -42,6 +42,9 @@ function validApplication(x){
  return x.components.every(c=>{
   if(!componentId(c.id)||!label(c.title))return false;
   if(exact(c,["id","title","widget"]))return validGenerativeUI(c.widget,true,1)&&!["reply_form","reply_choices","reply_checklist"].includes(c.widget.type);
+  if(exact(c,["id","title","dataset","view","result_id","path","label_key","value_key"])){
+   return c.view==="import"&&ds.some(d=>d.id===c.dataset)&&typeof c.result_id==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(c.result_id)&&Array.isArray(c.path)&&c.path.length<=8&&c.path.every(bindingKey)&&bindingKey(c.label_key)&&bindingKey(c.value_key)&&c.label_key!==c.value_key;
+  }
   if(!exact(c,["id","title","dataset","view"]))return false;
   const d=ds.find(d=>d.id===c.dataset);
   return !!d&&(d.kind==="tasks"?["board","progress"]:d.kind==="text"?["editor","records"]:d.kind==="toggle"?["checklist","progress"]:["grid","line","bar","total"]).includes(c.view);
@@ -373,7 +376,7 @@ function AppearanceEditorWidget({origin,account,onNavigate}){
  if(!same(state))return <p>Open Customize in your signed-in workspace to edit appearance.</p>;
  return <div><p>Choose your own settings. Nothing changes until you save.</p><div className="dz-preference-footer"><button type="button" onClick={()=>{if(same(workspaceState))setOpen(true);}} disabled={open}>Open appearance editor</button><button type="button" onClick={()=>{if(same(workspaceState))onNavigate?.("customize");}}>Open Customize</button></div>{open&&<AppearanceEditor ownerId={origin.session.accountId} account={account} embedded/>}</div>;
 }
-function BoundDatasetView({dataset,view,origin,path}){
+function BoundDatasetView({dataset,view,origin,path,binding,evidence}){
  const data={version:7,type:"workspace_sheet",title:dataset.title,items:dataset.items,...(dataset.kind!=="numeric"?{value_kind:dataset.kind}:{})};
  const {values,setValues,status,canSave,save,canReload,reload}=useSharedWorksheet(data,origin,path);
  const nums=values.map(v=>String(v).trim()!==""&&number(Number(v))?Number(v):null);
@@ -381,6 +384,7 @@ function BoundDatasetView({dataset,view,origin,path}){
  const items=dataset.items.map((item,i)=>({label:item.label,value:nums[i]}));
  const change=(i,v)=>setValues(old=>old.map((x,j)=>i===j?v:x));
  const actions=<div className="dz-sheet-actions"><span role="status">{status}</span><button type="button" disabled={!canSave||dataset.kind!=="text"&&!valid} onClick={save}>Save values</button><button type="button" disabled={!canReload} onClick={reload}>Reload saved values</button></div>;
+ if(view==="import")return <RecordedDatasetImport dataset={dataset} binding={binding} origin={origin} evidence={evidence} setValues={setValues}/>;
  if(view==="editor")return <div>{dataset.items.map((item,i)=><label className="dz-editor-fields" key={i}>{item.label}<textarea maxLength={500} value={values[i]} onChange={e=>change(i,e.target.value)}/></label>)}{actions}</div>;
  if(view==="records")return <dl className="dz-bound-records">{dataset.items.map((item,i)=><React.Fragment key={i}><dt>{item.label}</dt><dd>{values[i]||"—"}</dd></React.Fragment>)}</dl>;
  if(view==="checklist")return <div>{dataset.items.map((item,i)=><label className="dz-bound-check" key={i}><input type="checkbox" checked={values[i]==="1"} onChange={e=>change(i,e.target.checked?"1":"0")}/>{item.label}</label>)}{actions}</div>;
@@ -393,10 +397,18 @@ function BoundDatasetView({dataset,view,origin,path}){
  const done=nums.filter(v=>v===(dataset.kind==="toggle"?1:2)).length;
  return <div><progress max={nums.length} value={done}/><p>{done} of {nums.length} completed</p></div>;
 }
+function RecordedDatasetImport({dataset,binding,origin,evidence,setValues}){
+ const state=useWorkspaceState();
+ const current=()=>origin&&workspaceState.firstParty&&workspaceState.session===origin.session&&workspaceState.conversationId===origin.conversationId&&workspaceState.selectionVersion===origin.selectionVersion&&!workspaceState.archiveSelected;
+ const record=current()&&state.session===origin.session?validMcpAppResults(evidence?.mcpAppResults).find(r=>r.id===binding.result_id):null;
+ const projected=record?projectRecordedDataset(record,binding,dataset):null;
+ if(!projected)return <p role="status">Matching recorded structured data unavailable. No values imported.</p>;
+ return <div><p>Recorded {record.tool_name} result. This is a snapshot, not a live provider query.</p><dl className="dz-bound-records">{dataset.items.map((item,i)=><React.Fragment key={i}><dt>{item.label}</dt><dd>{projected[i]}</dd></React.Fragment>)}</dl><button type="button" onClick={()=>{if(current())setValues(projected);}}>Use recorded values in application</button><small>Review and save using the shared dataset editor. No external app changes.</small></div>;
+}
 export function ApplicationPane({application,component,origin,index,evidence}){
  const dataset=application.datasets.find(d=>d.id===component.dataset);
  const ci=application.components.indexOf(component),di=application.datasets.indexOf(dataset);
- return <section className="dz-application-pane" aria-label={component.title}><h3>{component.title}</h3>{component.widget?<GenerativeUI data={component.widget} nested origin={origin} path={index+"."+ci} evidence={evidence}/>:<BoundDatasetView dataset={dataset} view={component.view} origin={origin} path={index+"."+di}/>}</section>;
+ return <section className="dz-application-pane" aria-label={component.title}><h3>{component.title}</h3>{component.widget?<GenerativeUI data={component.widget} nested origin={origin} path={index+"."+ci} evidence={evidence}/>:<BoundDatasetView dataset={dataset} view={component.view} origin={origin} path={index+"."+di} binding={component} evidence={evidence}/>}</section>;
 }
 function LayoutThumbnail({node,titleFor=id=>DESK_COMPONENTS[id]?.title||id}){
  if(node.type==="panel")return <div className="dz-layout-thumb-leaf">{titleFor(node.id)}</div>;
