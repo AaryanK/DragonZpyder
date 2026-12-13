@@ -221,12 +221,12 @@ export function McpWorkspaceApps({session,scope,visible,results=[]}){
 // Unlike a connected provider, this installed resource has no server identity
 // or tool access except the explicit local application binding below.
 export function InstalledExtensionFrame({extension,session,boundApp,onClose}){
- const iframe=React.useRef(null),active=React.useRef(false),pending=React.useRef(null),controller=React.useRef(null);
+ const iframe=React.useRef(null),active=React.useRef(false),pending=React.useRef(null),controller=React.useRef(null),applyLock=React.useRef(false),writeBlocked=React.useRef(false);
  const [status,setStatus]=React.useState("Starting isolated extension"),[height,setHeight]=React.useState(340),[review,setReview]=React.useState(null),[busy,setBusy]=React.useState(false);
  const manifest=extension.manifest,route="/dz/v2/personal/extensions/"+encodeURIComponent(manifest.identifier);
  const current=()=>active.current&&workspaceState.session===session&&!controller.current?.signal.aborted;
  React.useEffect(()=>{
-  const node=iframe.current,c=new AbortController();controller.current=c;active.current=true;pending.current=null;
+  const node=iframe.current,c=new AbortController();controller.current=c;active.current=true;pending.current=null;applyLock.current=false;writeBlocked.current=false;setReview(null);setBusy(false);
   let initialized=false,loaded=false,calls=0,inflight=false;
   const bridge=new AppBridge(null,{name:"DragonZpyder extensions",version:"1.0.0"},{serverTools:{}},{hostContext:{displayMode:"inline",availableDisplayModes:["inline"]}});
   const fail=()=>{if(current())setStatus("Extension unavailable. Close and reopen to retry.");};
@@ -247,7 +247,7 @@ export function InstalledExtensionFrame({extension,session,boundApp,onClose}){
     }catch{fail();return errorResult();}finally{inflight=false;}
    }
    if(params.name==="shared_table_stage"){
-    if(pending.current||!["owner","editor"].includes(boundApp.role)||!Number.isSafeInteger(args.expected_revision)||args.expected_revision<1||!args.data||typeof args.data!=="object"||Array.isArray(args.data)||Object.keys(args).some(k=>!["expected_revision","data"].includes(k)))return errorResult();
+    if(pending.current||applyLock.current||writeBlocked.current||!["owner","editor"].includes(boundApp.role)||!Number.isSafeInteger(args.expected_revision)||args.expected_revision<1||!args.data||typeof args.data!=="object"||Array.isArray(args.data)||Object.keys(args).some(k=>!["expected_revision","data"].includes(k)))return errorResult();
     let raw;try{raw=JSON.stringify(args.data);if(bytes(raw)>131072)return errorResult();}catch{return errorResult();}
     const staged={expected_revision:args.expected_revision,data:JSON.parse(raw)};
     pending.current=staged;setReview(staged);
@@ -269,19 +269,27 @@ export function InstalledExtensionFrame({extension,session,boundApp,onClose}){
   return()=>{active.current=false;pending.current=null;c.abort();clearTimeout(timer);window.clearInterval(refresh);void bridge.close().catch(()=>{});};
  },[extension,session,boundApp]);
  async function apply(){
-  const staged=pending.current;
-  if(!current()||!staged||busy)return;
-  setBusy(true);
+  const staged=pending.current,c=controller.current;
+  if(!current()||!staged||applyLock.current||writeBlocked.current)return;
+  // Consume one explicit review before any await. An ambiguous response must
+  // never leave a clickable replay of the same mutation in the trusted host.
+  applyLock.current=true;pending.current=null;setReview(null);setBusy(true);setStatus("Applying reviewed data…");
+  const sameMount=()=>current()&&controller.current===c;
   try{
-   const r=await requestJson(route+"/apply",{method:"POST",body:{extension_revision:extension.revision,app_id:boundApp.id,...staged},signal:controller.current.signal});
-   if(!current())return;
-   if(r.id!==boundApp.id||!Number.isSafeInteger(r.revision)||JSON.stringify(r.data)!==JSON.stringify(staged.data))throw Error("Save not confirmed");
-   pending.current=null;setReview(null);setStatus("Reviewed application data saved.");
-  }catch(e){if(current())setStatus(e.message||"Save not confirmed. Do not replay automatically.");}
-  finally{if(current())setBusy(false);}
+   const r=await requestJson(route+"/apply",{method:"POST",body:{extension_revision:extension.revision,app_id:boundApp.id,...staged},signal:c.signal});
+   if(!sameMount())return;
+   if(r.id!==boundApp.id||!Number.isSafeInteger(r.revision)||r.revision!==staged.expected_revision+1||JSON.stringify(r.data)!==JSON.stringify(staged.data))throw Error("Save not confirmed");
+   setStatus("Reviewed application data saved.");
+  }catch(e){
+   if(sameMount()){
+    writeBlocked.current=true;
+    setStatus(e.status===409?"Revision changed or extension is no longer active. Reopen and review the latest shared data before any new write.": "Save outcome not confirmed. Check shared data in the host before reopening this extension; the reviewed write cannot be replayed here.");
+    if([401,403,404].includes(e.status))onClose();
+   }
+  }finally{if(sameMount()){applyLock.current=false;setBusy(false);}}
  }
  return <section aria-label={"Installed extension "+manifest.title} className="dz-app-frame"><div className="dz-app-frame-head"><strong>{manifest.title} · {manifest.version}</strong><span role="status">{status}</span><button type="button" onClick={onClose}>Close extension</button></div>
  <p>{boundApp?"Explicitly bound application: "+boundApp.title:"No application data bound. Local interface only."}</p>
- {review&&<section aria-label="Review extension data change"><h4>Review proposed replacement for {boundApp.title}</h4><p>Expected revision {review.expected_revision}. This replaces the table data only if the revision and your permission still match.</p><details open><summary>Exact proposed data</summary><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:260,overflow:"auto"}}>{JSON.stringify(review.data,null,2)}</pre></details><button type="button" disabled={busy} onClick={()=>void apply()}>Apply reviewed data</button><button type="button" disabled={busy} onClick={()=>{pending.current=null;setReview(null);}}>Reject proposed data</button></section>}
+ {review&&<section aria-label="Review extension data change"><h4>Review proposed replacement for {boundApp.title}</h4><p>Expected revision {review.expected_revision}. This replaces the table data only if the revision and your permission still match.</p><details open><summary>Exact proposed data</summary><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:260,overflow:"auto"}}>{JSON.stringify(review.data,null,2)}</pre></details><button type="button" disabled={busy} onClick={()=>void apply()}>Apply reviewed data</button><button type="button" disabled={busy} onClick={()=>{if(!applyLock.current){pending.current=null;setReview(null);}}}>Reject proposed data</button></section>}
  <iframe ref={iframe} credentialless="" allow="camera 'none'; microphone 'none'; geolocation 'none'; payment 'none'; clipboard-read 'none'; clipboard-write 'none'; display-capture 'none'" sandbox="allow-scripts" title={"Extension sandbox: "+manifest.title} referrerPolicy="no-referrer" style={{height,width:"100%",border:0}}/></section>;
 }
