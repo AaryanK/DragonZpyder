@@ -497,9 +497,79 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
                         "effect_verified":False}
             return {**failure(exc,read=True),"retryable":False,"do_not_retry":False,"executed":False}
 
+    @tool
+    async def create_workspace_document(drive_account:str,editor_account:str,kind:str,creation:dict,updates:dict)->dict:
+        """Create one native Google Doc, Sheet, or Slides deck via Drive then populate and read it back.
+        Use only on a user-requested new native file. Discover both services with list_app_tools first.
+        kind is docs, sheets, or slides. creation is the exact Drive create_file arguments; supply
+        contentMimeType, not deprecated mimeType. updates is the exact editor batchUpdate arguments
+        without its document/spreadsheet/presentation ID; the server binds the ID returned by Drive.
+        Preserve every argument if this operation pauses for connection or provider approval.
+        A readback confirms a retrieved file, not semantic correctness. Never replay uncertain writes.
+        """
+        from .workspace_results import result_object,failure
+        from .google_workspace_mcp import endpoint
+        editors={"docs":("update_doc","read_doc","documentId","document"),
+                 "sheets":("update_spreadsheet","get_spreadsheet","spreadsheetId","spreadsheet"),
+                 "slides":("update_presentation","read_presentation","presentationId","presentation")}
+        if kind not in editors or not getattr(catalog,"_routine_request",None) or not getattr(catalog,"_authorize",None):
+            return {"status":"failed","error_code":"workspace_plan_invalid","message":"An authenticated foreground creation plan is required."}
+        write,read,id_key,mime=editors[kind]
+        expected="application/vnd.google-apps."+mime
+        try:
+            if (type(creation) is not dict or type(updates) is not dict or id_key in updates
+                or not isinstance(creation.get("title"),str) or not creation["title"].strip()
+                or creation.get("disableConversionToGoogleType") is True
+                or not isinstance(updates.get("requests"),list) or not updates["requests"]):
+                raise ValueError("Invalid creation plan")
+            if not dynamic_pair(drive_account,"create_file") or not dynamic_pair(editor_account,write):
+                return {"status":"failed","error_code":"workspace_catalog_missing","message":"Discover the live Drive and editor actions before creating a file."}
+            await catalog._authorize()
+            # Preflight BOTH actual account grants and editor schema before any write.
+            for account,name,service,args in (
+                (drive_account,"create_file","drive",creation),
+                (editor_account,write,kind,{**updates,id_key:"pending_document_id"})):
+                record,policy,grant,remote=await mcp_actions.resolve(catalog.manager,catalog.owner,account,name,
+                    dynamic=True,automatic_chat=account in catalog._automatic_accounts)
+                if grant.url!=endpoint(service) or not policy.get("provider_driven_form"):
+                    raise ConnectionDenied("Workspace provider mismatch or approval runtime unavailable")
+                if record.get("automatic_actions") is not True:
+                    return {"state":"connection_authorization_required","status":"connection_required",
+                        "provider_id":record["provider_id"],"connection_id":account,"mode":"enable"}
+                from .mcp_broker import validate_arguments
+                validate_arguments(remote,args)
+            # Read capability must also be present before creation.
+            read_info=await catalog.describe(editor_account,read)
+        except Exception as exc:
+            return {**failure(exc,read=True),"stage":"preflight","retryable":False}
+        created=await prepare_mcp_action.ainvoke({"provider_id":drive_account,"tool_name":"create_file","arguments":creation})
+        if created.get("status")!="completed":return {**created,"stage":"create"}
+        file=result_object(created.get("result"))
+        if not file or file.get("mimeType")!=expected or not isinstance(file.get("id"),str) or not file["id"]:
+            return {"status":"failed","stage":"create_result","error_code":"workspace_file_unconfirmed",
+                    "message":"Drive returned a response but the expected native file identity was not confirmed.",
+                    "do_not_retry":True,"action_id":created.get("action_id")}
+        ident=file["id"]
+        edited=await prepare_mcp_action.ainvoke({"provider_id":editor_account,"tool_name":write,"arguments":{**updates,id_key:ident}})
+        if edited.get("status")!="completed":return {**edited,"stage":"populate","file_id":ident,"create_action_id":created.get("action_id")}
+        try:
+            checked=await catalog.invoke(editor_account,read,{id_key:ident},read_info["schema_sha256"])
+        except Exception as exc:
+            return {**failure(exc,read=True),"stage":"readback","file_id":ident,"do_not_retry":True}
+        if checked.get("status") in ("approval_required","unknown","failed"):
+            return {**checked,"stage":"readback","file_id":ident}
+        if result_object(checked.get("result")) is None:
+            return {"status":"failed","stage":"readback","file_id":ident,"do_not_retry":True,
+                    "message":"The editor did not return a structured readback."}
+        return {"status":"completed","stage":"readback","file_id":ident,"mime_type":expected,
+            "view_url":file.get("viewUrl"),"create_action_id":created.get("action_id"),
+            "update_action_id":edited.get("action_id"),"readback_observed":True,"objective_verified":False}
+
     for t in (describe_mcp_action,prepare_mcp_action):
         t.handle_tool_error=True
     bound=[discover_mcp_actions,describe_mcp_action,prepare_mcp_action]
+    if getattr(catalog,"_routine_request",None) and getattr(catalog,"conversation_id",None):
+        bound.append(create_workspace_document)
     if getattr(catalog,"conversation_id",None) is not None:
         allowed_actions=frozenset(entries) | frozenset((alias,name) for alias,entry in getattr(catalog,"_entries",{}).items() if alias not in getattr(catalog,"_public_ids",()) for name in entry.readonly_ids)
         @tool
