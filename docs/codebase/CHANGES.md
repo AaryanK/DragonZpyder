@@ -9,6 +9,9 @@
 - `apps/sandbox_runner/trace_export.mjs`: Apply the same ingestion header to runner spans.
 - `api/tests/test_admin_evidence.py`: Exercise absent, unavailable and ambiguous request evidence.
 - `api/tests/test_mcp_interactive.py`: Exercise six pinned Workspace service fixtures, authorization propagation and fail-closed approval.
+- `api/tests/mcp_egress_ci_fixture.py`: Extend only the disposable CI relay's exact public allowlist with six Google Workspace hosts.
+- `api/tests/mcp_egress_authenticated_ci.py`: Independently qualify credential-free live public catalogs and one documented schema per service through the modern client.
+- `api/tests/mcp_egress_linux_canary.sh`: Run the Google metadata canary in the isolated namespace with no provider credentials; fail if any service is blocked. This does not qualify authenticated Google calls.
 
 Prior stateless rollout regressed live Gmail; mocks alone do not qualify this change. Verify real per-service discovery and authorized invocation, signed runner compatibility, and new trace readback before production rollout. No OAuth scope changes or raw provider diagnostics. Verify Langfuse key/project/region if ingestion returns 403. Initial CI found missing optional exporter dependency in failure logging; corrected here.
 
