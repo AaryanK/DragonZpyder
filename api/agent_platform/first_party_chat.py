@@ -1894,6 +1894,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     if chosen and not mcp_ready:
         raise HTTPException(503, "User-scoped MCP connections unavailable")
     automatic = ()
+    public_entries = ()
     if mcp_ready:
         from .mcp_managed_catalog import managed_catalog_tools, automatic_chat_accounts, app_directory_tools
         from .mcp_connections import ConnectionDenied, reviewed_providers, require_gate
@@ -1914,12 +1915,20 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 # Unavailable connector metadata must not break ordinary chat.
                 automatic = ()
                 logging.getLogger("uvicorn.error").info("MCP app directory unavailable")
-        if chosen or automatic:
+        if discover_apps:
+            try:
+                require_gate()
+                from .mcp_adapter import FIRST_PARTY_PUBLIC_FLAG, reviewed_public_catalog_entries
+                public_entries = reviewed_public_catalog_entries(enabled_flag=FIRST_PARTY_PUBLIC_FLAG)
+            except Exception:
+                logging.getLogger("uvicorn.error").info("MCP public catalog unavailable")
+        if chosen or automatic or public_entries:
             try:
                 tools.extend(await managed_catalog_tools(
                     manager=manager, owner=user, selected_account_ids=chosen,
                     scheduled=False, objective=payload.message, conversation_id=conversation_id,
                     automatic_account_ids=automatic,live_actions=live_actions, telemetry=run_telemetry,
+                    **({"public_entries":public_entries} if public_entries else {}),
                     routine_request=(payload.request_id,payload.message) if discover_apps and payload.request_id else None,
                     **({"authorize":authority or authorize_apps} if authority or discover_apps else {}),
                 ))
@@ -1927,7 +1936,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 if chosen:
                     raise HTTPException(403, "MCP connection not authorized") from None
                 logging.getLogger("uvicorn.error").info("MCP automatic catalog unavailable")
-        if automatic and computer_run is not None and getattr(computer_run, "warm_reuse_enabled", False):
+        if (automatic or public_entries) and computer_run is not None and getattr(computer_run, "warm_reuse_enabled", False):
             computer_run.disable_warm_reuse()
     # Operational evidence only; never log account aliases, prompts or credentials.
     logging.getLogger("uvicorn.error").info("MCP chat selection accounts=%d automatic=%d catalog_tools=%d",len(chosen),len(automatic),len(tools))
