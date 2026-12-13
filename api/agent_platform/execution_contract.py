@@ -135,8 +135,8 @@ _FILE_LIST_ENTRY = re.compile(
     r"^\s*(?:\d+[.)]\s+|[-*]\s+)(?:\*\*|\x60)?"
     r"([A-Za-z0-9][A-Za-z0-9_. -]{0,168}\.(?:" + _ARTIFACT_FORMATS
     + r"))(?=\*\*|\x60|\s*(?:—|–|:|$))", re.I)
-_FORMAT_WORD = r"(?:" + _ARTIFACT_FORMATS + r"|word document|excel workbook|powerpoint presentation)"
-_MODIFIERS = r"(?:(?:a|an|me|the|new|actual|real|professional|professionally|well|well-formatted|formatted|downloadable|editable)\s+){0,6}"
+_FORMAT_WORD = r"(?:" + _ARTIFACT_FORMATS + r"|word document|excel workbook|powerpoint presentation|video)"
+_MODIFIERS = r"(?:(?:a|an|me|the|new|actual|real|professional|professionally|well|well-formatted|formatted|downloadable|editable|interactive|animated|animative|narrated|captioned|educational|instructional|short)\s+){0,6}"
 _DIRECT_FORMAT = re.compile(_PREFIX + _CREATE + r"(?:\s+and\s+" + _CREATE + r")?\s+" + _MODIFIERS + r"(" + _FORMAT_WORD + r")\b", re.I)
 _CONVERSION_FORMAT = re.compile(r"\b(?:into|as|to|in)\s+" + _MODIFIERS + r"(" + _FORMAT_WORD + r")\b", re.I)
 
@@ -177,6 +177,11 @@ def explicit_artifact_requirements(prompt: str) -> list[dict[str, str]]:
     if not match:
         return []
     kind = match.group(1).lower()
+    # Explicit subsequent format overrides the generic video category.
+    if kind=="video":
+        converted=_CONVERSION_FORMAT.search(clause)
+        if converted and converted.group(1).lower()=="mp4":
+            kind="mp4"
     return [{"format": _FORMAT_ALIASES.get(kind, kind)}]
 
 
@@ -186,6 +191,9 @@ def artifact_matches(requirement: dict[str, str], file: dict) -> bool:
         return False
     if "filename" in requirement:
         return name == requirement["filename"]
+    if requirement.get("format")=="video":
+        return (name.rsplit(".",1)[-1].lower() in {"mp4","webm","mov","mkv","avi","m4v"}
+                and str(file.get("content_type","")).lower().startswith("video/"))
     return "." in name and name.rsplit(".", 1)[-1].lower() == requirement.get("format")
 
 
