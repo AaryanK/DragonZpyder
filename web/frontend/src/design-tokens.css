@@ -636,7 +636,7 @@ html[data-v4-font^="google_"] #app-shell.dz-luminous-v4 :is(pre,code,kbd,samp){f
 /* Real desk layout; the existing chat is the same keyed subtree, never cloned into a second runtime. */
 .dz-desk{display:contents}
 #app-shell.dz-luminous-v4 .dz-desk-active{display:grid;grid-column:3/-1;grid-row:2;grid-template-columns:var(--desk-columns);grid-template-rows:auto minmax(0,1fr);gap:8px;min-width:0;min-height:0;overflow:hidden}
-#app-shell.dz-luminous-v4 .dz-desk-active>.workspace{grid-column:auto;grid-row:2;min-width:0;min-height:0}
+#app-shell.dz-luminous-v4 .dz-desk-active>.workspace{grid-column:auto!important;grid-row:2!important;min-width:0;min-height:0}
 #app-shell.dz-luminous-v4 .dz-desk-active>.dz-desk-slot{grid-row:2;min-width:0;min-height:0;overflow:auto;border:1px solid var(--v4-line);border-radius:var(--v4-pref-radius,20px);background:var(--v4-panel);color:var(--v4-ink)}
 #app-shell.dz-luminous-v4 .dz-desk-controls{grid-column:1/-1;padding:10px;min-width:0;border:1px solid var(--v4-line);border-radius:12px;background:var(--v4-panel)}
 .dz-desk-toolbar,.dz-desk-arrange,.dz-desk-arrange>div{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
@@ -653,5 +653,5 @@ html.dz-sidebar-collapsed #app-shell.dz-luminous-v4 .dz-desk-active{grid-column:
 html:is([data-v4-nav="top"],[data-v4-nav="bottom"]) #app-shell.dz-luminous-v4 .dz-desk-active{grid-column:2/-1;grid-row:3}
 html[data-v4-nav="bottom"] #app-shell.dz-luminous-v4 .dz-desk-active{grid-row:2}
 html.dz-sidebar-collapsed:is([data-v4-nav="top"],[data-v4-nav="bottom"]) #app-shell.dz-luminous-v4 .dz-desk-active{grid-column:1/-1}
-@media(max-width:1200px){#app-shell.dz-luminous-v4 .dz-desk-active{grid-template-columns:minmax(0,1fr);grid-template-rows:auto;grid-auto-rows:auto;overflow:auto;align-content:start}#app-shell.dz-luminous-v4 .dz-desk-active>.workspace,#app-shell.dz-luminous-v4 .dz-desk-active>.dz-desk-slot{grid-row:auto;grid-column:1!important;min-height:300px}#app-shell.dz-luminous-v4 .dz-desk-active>.workspace{height:max(480px,65dvh)}}
+@media(max-width:1200px){#app-shell.dz-luminous-v4 .dz-desk-active{grid-template-columns:minmax(0,1fr);grid-template-rows:auto;grid-auto-rows:auto;overflow:auto;align-content:start}#app-shell.dz-luminous-v4 .dz-desk-active>.workspace,#app-shell.dz-luminous-v4 .dz-desk-active>.dz-desk-slot{grid-row:auto!important;grid-column:1!important;min-height:300px}#app-shell.dz-luminous-v4 .dz-desk-active>.workspace{height:max(480px,65dvh)}}
 @media(max-width:750px){html #app-shell.dz-luminous-v4 .dz-desk-active,html.dz-sidebar-collapsed #app-shell.dz-luminous-v4 .dz-desk-active{grid-column:1;grid-row:1}html[data-v4-nav="top"] #app-shell.dz-luminous-v4 .dz-desk-active{grid-row:2}}
