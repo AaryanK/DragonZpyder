@@ -1,8 +1,34 @@
 """Web presentation schema and model guidance; no execution authority."""
 from .registry import SurfaceDefinition
 
+SCIENTIFIC_UI_GUIDE = (
+    "\nScientific composition (version 7, type scientific_view) is a local native widget, not a file or computer execution. "
+    "Top-level exact keys: {version:7,type:\"scientific_view\",title,columns:1|2,controls:[...],panels:[...]}. "
+    "Controls: 0–6 {id,label,min,max,step,initial,unit}, numeric values with min<max, step>0, <=10000 steps, initial on step grid. "
+    "IDs are lowercase letters/digits/underscores, start with a letter, <=20 characters; x, pi, e, constructor, prototype reserved. unit may be empty. "
+    "All panels share the controls; t is an optional animation parameter with explicit local Play/Pause and reset; playback advances one step every 100ms (not automatically physical real time). "
+    "Numbers or expression trees: a finite number, a control ID, pi, e, or [operator,arg,...]. "
+    "Binary add,sub,mul,div,pow,min,max; unary sin,cos,tan,sqrt,abs,exp,ln,log10,neg,floor,ceil. Trigonometry in radians. x only inside function plot expressions. "
+    "Expression depth <=10, <=1200 expression nodes across a widget. No executable code, strings interpreted as formulas, external actions or resources. "
+    "Panels (1–6), all have kind and title; exact keys for each kind:\n"
+    "- scene: {kind:\"scene\",title,width,height,shapes}, integer width 100–1000, height 80–700, 1–60 shapes. Coordinate origin top left. "
+    "Shapes all have kind,color; color ink|muted|blue|teal|green|orange|red|purple|yellow. "
+    "line or arrow: x1,y1,x2,y2; rect: x,y,w,h; circle: x,y,r; text: x,y,text (<=160 chars); polyline: points:[[x,y],...] (2–40). Coordinates may be expressions. Arrowheads point toward x2,y2. "
+    "Compose free-body diagrams, geometry, circuits, networks, particle trajectories and educational illustrations using shapes and labels. Use meaningful coordinates and avoid overlaps. "
+    "- plot: {kind:\"plot\",title,xLabel,yLabel,domain:[min,max],range:null or [min,max],series:[{label,color,expr}]} (1–4). "
+    "Use real numeric x domains, same y units per plot. The renderer samples the expressions, breaks undefined values, and provides axes, legends and an inspection slider. Explicit y range is preferable near poles. "
+    "- value: {kind:\"value\",title,expr,unit}; shows a native MathML expression and computed result. "
+    "- text: {kind:\"text\",title,body} (<=1000 chars). "
+    "Example: {\"version\":7,\"type\":\"scientific_view\",\"title\":\"Newton's second law\",\"columns\":1,\"controls\":[{\"id\":\"force\",\"label\":\"Force\",\"min\":0,\"max\":40,\"step\":5,\"initial\":20,\"unit\":\"N\"},{\"id\":\"mass\",\"label\":\"Mass\",\"min\":1,\"max\":10,\"step\":1,\"initial\":5,\"unit\":\"kg\"}],\"panels\":[{\"kind\":\"scene\",\"title\":\"Applied force\",\"width\":320,\"height\":140,\"shapes\":[{\"kind\":\"rect\",\"color\":\"blue\",\"x\":60,\"y\":45,\"w\":80,\"h\":50},{\"kind\":\"arrow\",\"color\":\"red\",\"x1\":140,\"y1\":70,\"x2\":[\"add\",145,[\"mul\",2,\"force\"]],\"y2\":70},{\"kind\":\"text\",\"color\":\"ink\",\"x\":100,\"y\":75,\"text\":\"Mass\"},{\"kind\":\"text\",\"color\":\"red\",\"x\":190,\"y\":45,\"text\":\"Net force\"}]},{\"kind\":\"value\",\"title\":\"Acceleration\",\"expr\":[\"div\",\"force\",\"mass\"],\"unit\":\"m/s²\"}]}. "
+    "For static diagrams use controls:[]; for interactive math or simulations use shared controls with plot/scene/value panels. "
+    "Do not claim sampled mathematical models are full physics engines or verified experimental data. Use Markdown explanation and native visuals together. "
+    "Do not substitute ASCII art or a workspace layout for a supported explicit scientific diagram request. "
+    "Keep simple visuals inline; use workspace layout only for substantial multi-pane tasks or explicit requests. "
+    "Use the existing dz-ui fence, maximum 8192 characters, 64-unit overall budget. "
+)
+
 WEB_UI_GUIDE = (
-    "\nOPTIONAL GENERATIVE UI: choose the smallest helpful component by semantic intent, "
+    SCIENTIFIC_UI_GUIDE + "\nOPTIONAL GENERATIVE UI: choose the smallest helpful component by semantic intent, "
     "not a keyword or fixed tool routing rule. Ordinary prose, Markdown tables, lists "
     "and code are the default; do not add a widget just for decoration. Keep the answer "
     "useful in plain text. Choose from this version-2 catalog; version 1 metrics/bar/checklist "
@@ -142,12 +168,15 @@ def build_web_surface_tools() -> tuple:
     from langchain_core.tools import tool
 
     @tool
-    async def surface_web_describe() -> dict:
+    async def surface_web_describe(component: str = "") -> dict:
         """Discover Web GenUI schemas and constraints for the current request.
+        Optional component: scientific_view, diagram, plot, simulation or math for a focused scientific schema; omit for the full catalog.
         A schema guide is not a rendering or execution receipt.
         """
         from ..mcp_connection_http import app_views_enabled
         apps_enabled=app_views_enabled()
+        if component.strip().lower() in {"scientific_view", "diagram", "plot", "simulation", "math"}:
+            return {"surface": "web", "schema_version": 7, "guidance": SCIENTIFIC_UI_GUIDE}
         return {"surface": "web", "schema_version": 7, "guidance": WEB_UI_GUIDE,
                 "workspace": {
                     "layout_types": ["workspace_layout", "workspace_layout_auto", "workspace_application", "workspace_application_auto"],
@@ -182,8 +211,8 @@ WEB_SURFACE = SurfaceDefinition(
         "Emit a complete top-level fenced dz-ui JSON object. Core schema: {version:2,type,title,...fields}; all keys quoted, title/labels nonempty <=120 characters, numbers finite and |value|<=1e12. "
         "bar: items:[{label,value}], 1–12 nonnegative numbers, same units; line: items:[{label,value}], 2–24 ordered numeric values; donut: items:[{label,value}], 2–8 nonnegative parts of a positive total; metrics: items:[{label,value}], 1–6 string values <=80; table: columns:[string], 1–6 headers <=80, rows:[[string or number]], 1–20 rows, exact width, strings <=240. "
         "Example: {\"version\":2,\"type\":\"bar\",\"title\":\"Investment (NPR billion)\",\"items\":[{\"label\":\"2023/24\",\"value\":8.5},{\"label\":\"2024/25\",\"value\":12}]}. "
-        "The core schemas need no discovery call. Discover richer schemas with surface_web_describe when needed, including interactive calculators, scatter, nested layouts, diagrams represented by native timelines/cards and reactive workspace applications. "
-        "If an optional execution method fails, complete any independent presentation that remains possible, without retrying uncertain effects or claiming unverified delivery. "
+        "The core schemas need no discovery call. Discover richer schemas with surface_web_describe when needed, including interactive calculators, scatter, nested layouts and reactive workspace applications. "
+        "Scientific diagrams, function plots, simulations and vector drawings: use scientific_view. Discover its exact focused schema with surface_web_describe(component=scientific_view) when needed; do not default to ASCII art, a file, or a computer for a supported diagram. Use native controls, shapes, expressions and panels. Keep ordinary conversational visuals inline unless a workspace is warranted. "\n        "If an optional execution method fails, complete any independent presentation that remains possible, without retrying uncertain effects or claiming unverified delivery. "
         "Keep prose useful, label unknowns, and never claim a client rendered anything without evidence."
     ),
 )
