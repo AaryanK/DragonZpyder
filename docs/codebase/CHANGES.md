@@ -1,5 +1,34 @@
 # Codebase change records
 
+## 2026-12-13 — Independent answer and effect reconciliation
+
+- `api/agent_platform/harness.py`: Request a bounded independent answer draft after a failed operation, without replay or unsupported success claims.
+- `api/agent_platform/runtime.py`: Retain structured independent prose and inert native presentation across multiple authoritative blockers, without exposing raw execution receipts.
+- `api/agent_platform/execution_contract.py`: Separate presentation availability, observed tool execution and machine-checkable objective obligations in the receipt contract; preserve semantic verification limits.
+- `api/agent_platform/first_party_chat.py`: Use the shared recovery path for computer, artifact and research failures; retain validated reconciliation enums on history restore.
+- `web/frontend/src/GenerativeUI.jsx`: Permit additional validated inert explanation, comparison and progress widgets during failure recovery.
+- `web/frontend/src/PersonalTemplate.jsx`: Display retained independent answers separately from unresolved operation and objective status.
+- `api/tests/test_native_harness_extensions.py`: Verify repeatable prose recovery, separate execution and objective statuses, external approval precedence and closed receipt enums.
+
+## 2026-12-13 — Native recovery path-specific qualification
+
+- `api/agent_platform/first_party_chat.py`: Retain independent native response content when the computer execution outcome is unconfirmed.
+- `api/agent_platform/runtime.py`: Extract bounded independent presentation after unsuccessful artifact delivery, retaining explicit failure receipts.
+- `api/tests/test_native_harness_extensions.py`: Test native recovery and core schema availability without discovery.
+- `apps/sandbox_runner/namespace_backend.test.mjs`: Exercise artifact export during concurrent read-only reaper polling.
+- `web/frontend/src/GenerativeUI.jsx`: Admit inert recovery visuals and add interactive chart value inspection.
+- `web/frontend/src/PersonalTemplate.jsx`: Render validated read-only recovery content in incomplete assistant responses.
+- `web/frontend/tests/native-routing.spec.js`: Exercise chart recovery after a stream reset and restore it from conversation history.
+
+## 2026-12-13 — Conversational visualization and independent recovery
+
+- `api/agent_platform/surfaces/web.py`: Expose bounded core visual schemas directly; prefer native conversation visuals when adequate and discover advanced schemas on demand.
+- `api/agent_platform/runtime.py` and `api/agent_platform/first_party_chat.py`: Preserve independent inert charts and tables after unconfirmed file/computer operations without claiming execution or delivery; retain conservative incomplete receipts.
+- `web/frontend/src/GenerativeUI.jsx` and `web/frontend/src/PersonalTemplate.jsx`: Render validated read-only recovery visuals even after an execution blocker, with numeric scale, value inspection and accessible chart data.
+- `apps/sandbox_runner/namespace_backend.mjs`: Avoid exclusive session locks during routine reaper reads; retain local and database fencing when reclaiming expired sessions. Log bounded conflict stages without raw provider data.
+- `api/agent_platform/computer_run.py`: Log bounded operation and HTTP status for computer errors.
+- `api/tests/test_native_harness_extensions.py`, `web/frontend/tests/native-routing.spec.js` and `apps/sandbox_runner/namespace_backend.test.mjs`: Add recovery, refresh and runner contention regression coverage; CI and live qualification required. Historical HTTP 409 is observed, but its exact cause is unconfirmed.
+
 ## 2026-12-13 — Slide layout accessibility
 
 - `web/frontend/src/NativeFileLibrary.jsx`: Give the slide layout selector an explicit accessible name independent of its option text.
