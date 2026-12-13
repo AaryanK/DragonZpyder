@@ -36,6 +36,25 @@ class McpHostUnavailable(RuntimeError):
     """Sanitized host error; do not expose provider response or credentials."""
 
 
+def _sdk_transport_failure(exc):
+    """Preserve only bounded, locally classified SDK transport categories."""
+    from .mcp_network_boundary import child_failure
+    category = child_failure(exc)
+    return McpHostUnavailable({
+        "http_auth_denied": "Modern MCP HTTP authorization denied",
+        "http_not_found": "Modern MCP HTTP endpoint not found",
+        "http_rate_limited": "Modern MCP HTTP rate limited",
+        "http_client_error": "Modern MCP HTTP client error",
+        "http_server_error": "Modern MCP HTTP server error",
+        "http_redirect": "Modern MCP HTTP redirect rejected",
+        "transport_connect": "Modern MCP transport connection failed",
+        "transport_timeout": "Modern MCP transport timed out",
+        "transport_protocol": "Modern MCP transport protocol failed",
+        "sdk_validation": "Modern MCP wire result validation failed",
+        "sdk_protocol": "Modern MCP protocol rejected tool call",
+    }.get(category, "Modern MCP connection or operation unsuccessful"))
+
+
 def sdk_version():
     try:
         return version("mcp")
@@ -179,9 +198,9 @@ async def open_sdk_client(grant,*,interactive_form=False,metadata_only=False):
         classified = _single_host_failure(exc)
         if classified is not None:
             raise classified from None
-        raise McpHostUnavailable("Modern MCP connection or operation unsuccessful") from None
-    except Exception:
-        raise McpHostUnavailable("Modern MCP connection or operation unsuccessful") from None
+        raise _sdk_transport_failure(exc) from None
+    except Exception as exc:
+        raise _sdk_transport_failure(exc) from None
 
 
 def _ui_discovery(item, *, audience="model"):
