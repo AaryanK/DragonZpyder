@@ -1,5 +1,7 @@
 # Codebase change records
 
+- `web/frontend/tests/native-routing.spec.js`: Update mobile homepage browser test for current capability grid, production availability and no horizontal overflow; replace obsolete chip-group assertions. Browser CI pending.
+
 ## 2026-12-13 — Public product positioning refresh
 
 - `web/frontend/src/HomeTemplate.jsx`: Replace outdated AI Mesh, Project IC and early-access marketing with the deployed Personal workspace, multimodal inputs, artifacts, MCP/native app integrations, isolated code, adaptive UI and supported durable workflows. Preserve account-aware sign-in, canonical routes, runtime indicators, responsive layout and Operly's separate ownership. No authorization or runtime changes.
