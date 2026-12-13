@@ -2897,6 +2897,7 @@ test("native retained-source workbook recalculates and saves verified expected v
    const body=r.request().postDataJSON();
    expect(body.specification.rows[0][0]).toBe(15);
    expect(body.specification.expected_values).toEqual({A3:35});
+   expect(body.specification.sheets[0]).toMatchObject({name:"Forecast",rows:[["Category","Value"],["Item",42]],charts:[{type:"bar",category_column:1,value_columns:[2],end_row:2}],expected_values:{}});
    const next={id:revision,filename:body.filename,direction:"upload",size:1000,editable_source:true,parent_artifact_id:id,integrity_verified:true};files.push(next);
    return r.fulfill({json:next});
  });
@@ -2907,6 +2908,10 @@ test("native retained-source workbook recalculates and saves verified expected v
  await expect(dialog.getByLabel("Calculated A3",{exact:true})).toHaveText("30");
  await dialog.getByRole("textbox",{name:"Row 1, column 1",exact:true}).fill("15");
  await expect(dialog.getByLabel("Calculated A3",{exact:true})).toHaveText("35");
+ await dialog.getByRole("button",{name:"Add sheet",exact:true}).click();
+ await dialog.getByLabel("Sheet name",{exact:true}).fill("Forecast");
+ await dialog.getByRole("textbox",{name:"Row 2, column 2",exact:true}).fill("42");
+ await dialog.getByRole("button",{name:"Add chart",exact:true}).click();
  await dialog.getByRole("button",{name:"Save edited document"}).click();
  await expect(dialog.getByText(/Saved a separate copy/)).toBeVisible();
  await dialog.getByRole("button",{name:"Close editor workspace"}).click();
@@ -2930,6 +2935,7 @@ test("native document editor creates sections and tables and saves a separate co
  await page.route("**/dz/v2/personal/files/"+id+"/revisions",r=>{
    const body=r.request().postDataJSON();
    expect(body.specification.sections).toEqual([{heading:"Results",paragraphs:[],table:[["Metric","Value"],["Revenue","20"]]}]);
+   expect(body.specification.rich_paragraphs[0].runs[0]).toMatchObject({text:"Verified report",bold:true,size:18});
    const next={id:revision,filename:body.filename,direction:"upload",size:1000,editable_source:true,parent_artifact_id:id,integrity_verified:true};files.push(next);
    return r.fulfill({json:next});
  });
@@ -2943,6 +2949,46 @@ test("native document editor creates sections and tables and saves a separate co
  for(const [row,col,value] of [[1,1,"Metric"],[1,2,"Value"],[2,1,"Revenue"],[2,2,"20"]]){
    await dialog.getByLabel("Table row "+row+", column "+col,{exact:true}).fill(value);
  }
+ await dialog.getByRole("button",{name:"Add formatted paragraph",exact:true}).click();
+ const rich=dialog.getByRole("group",{name:"Rich Word content",exact:true});
+ await rich.getByLabel("Text",{exact:true}).fill("Verified report");
+ await rich.getByRole("checkbox",{name:"bold",exact:true}).check();
+ await rich.getByLabel("Font size",{exact:true}).fill("18");
+ await dialog.getByRole("button",{name:"Save edited document"}).click();
+ await expect(dialog.getByText(/Saved a separate copy/)).toBeVisible();
+ await dialog.getByRole("button",{name:"Close editor workspace"}).click();
+ await expect(dialog).toHaveCount(0);
+});
+
+test("native slide canvas exports editable shape composition",async({page})=>{
+ const id="00000000-0000-4000-8000-000000000821",revision="00000000-0000-4000-8000-000000000822",cid="00000000-0000-4000-8000-000000000823";
+ const files=[{id,filename:"slides.pptx",direction:"generated",size:1000,editable_source:true}];
+ await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{artifacts_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"editor-owner",display_name:"Editor fixture"}}));
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Slide conversation"}]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"Slides ready.",artifacts:files}]}}));
+ await page.route("**/dz/v2/personal/projects",r=>r.fulfill({json:{projects:[]}}));
+ await page.route("**/dz/v2/personal/files",r=>r.fulfill({json:{files,next_offset:null}}));
+ await page.route("**/dz/v2/personal/files/"+id+"/editor",r=>r.fulfill({json:{kind:"pptx",specification:{title:"Slides",slides:[{title:"Canvas",bullets:[]}]}}}));
+ await page.route("**/dz/v2/personal/files/"+id+"/revisions",r=>{
+   const body=r.request().postDataJSON();
+   expect(body.specification.slides[0]).toMatchObject({layout:"blank",elements:[{type:"rectangle",text:"Custom shape",x:2,y:2,w:3,h:1}]});
+   const next={id:revision,filename:body.filename,direction:"upload",size:1000,editable_source:true,parent_artifact_id:id,integrity_verified:true};files.push(next);
+   return r.fulfill({json:next});
+ });
+ await page.goto("/app");
+ await page.getByRole("button",{name:"Open editor for slides.pptx",exact:true}).click();
+ const dialog=page.getByRole("dialog",{name:"Edit workspace: slides.pptx"});
+ await dialog.getByRole("button",{name:"Edit document",exact:true}).click();
+ await dialog.getByLabel("Layout",{exact:true}).selectOption("blank");
+ await dialog.getByRole("button",{name:"Add rectangle",exact:true}).click();
+ await dialog.getByLabel("Text",{exact:true}).fill("Custom shape");
+ await dialog.getByLabel("Left (inches)",{exact:true}).fill("2");
+ await expect(dialog.getByRole("button",{name:"Select rectangle 1"})).toHaveText("Custom shape");
  await dialog.getByRole("button",{name:"Save edited document"}).click();
  await expect(dialog.getByText(/Saved a separate copy/)).toBeVisible();
  await dialog.getByRole("button",{name:"Close editor workspace"}).click();
