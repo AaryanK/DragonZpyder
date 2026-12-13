@@ -459,13 +459,18 @@ async def computer_sessions(request: Request):
     async with _conversation_db() as db:
         rows = await db.fetch(
             """SELECT run_id, owner_id, client_session_id, sandbox_id, runtime_backend,
-                      state, warm_until
+                      state, warm_until,
+                      EXISTS(SELECT 1 FROM dz_first_party_chat_requests r
+                        WHERE r.owner_id=dz_computer_allocations.owner_id
+                          AND r.request_id=dz_computer_allocations.run_id
+                          AND r.status='accepted' AND NOT r.cancel_requested) AS can_request_stop
                FROM dz_computer_allocations
                WHERE owner_id=$1 AND state IN ('active','uncertain') AND sandbox_id IS NOT NULL
                ORDER BY updated_at DESC LIMIT 5""", owner, timeout=5)
     async def probe(row):
         result = {"run_id": str(row["run_id"]), "recorded_state": row["state"],
                   "idle_record": row["warm_until"] is not None,
+                  "can_request_stop": row.get("can_request_stop",False) is True,
                   "live_verified": False, "live_state": None, "expires_at": None}
         try:
             scope = ComputerScope("personal", owner, row["client_session_id"])
