@@ -14,50 +14,50 @@ function EditorialHeader(){
   useEffect(()=>{const c=new AbortController();fetch("/dz/identity/v1/me",{credentials:"same-origin",cache:"no-store",signal:c.signal,headers:{Accept:"application/json"}}).then(r=>r.ok?r.json():null).then(p=>{if(!c.signal.aborted&&p&&typeof p.display_name==="string")setProfile(p);}).catch(()=>{});return()=>c.abort();},[]);
   return <header className="dz-topbar" id="topbar"><div className="dz-nav">
     <a className="dz-brand" href="#top" aria-label="DragonZpyder homepage"><img src="/brand-icon.png" className="dz-brand-mark" width="34" height="34" alt=""/>DragonZpyder™</a>
-    <nav className="dz-navlinks" aria-label="Main navigation"><a href="#personal">Product</a><a href="#mesh">AI Mesh</a><a href="#credits">Project IC</a><a href="#ecosystem">Ecosystem</a></nav>
+    <nav className="dz-navlinks" aria-label="Main navigation"><a href="#personal">Product</a><a href="#capabilities">Capabilities</a><a href="#workflows">Workflows</a><a href="#ecosystem">Ecosystem</a></nav>
     <div className="dz-nav-cta">{profile?<a className="dz-home-account" href="/account" aria-label="Your account">{profile.avatar_available&&!avatarFailed?<img src="/dz/identity/v1/avatar" alt="" width="30" height="30" onError={()=>setAvatarFailed(true)}/>:<span aria-hidden="true">{Array.from(profile.display_name.trim()||"A")[0].toUpperCase()}</span>}</a>:<a className="dz-header-link" href="/login">Sign in</a>}<a className="dz-btn" href={profile?"/app":"/login"}>{profile?"Open chat":"Get started"} <span aria-hidden="true">↗</span></a></div>
-  </div><nav className="dz-mobile-nav" aria-label="Mobile product navigation"><a href="#personal">Product</a><a href="#thesis">Vision</a><a href="#mesh">AI Mesh</a><a href="#credits">Project IC</a><a href="#ecosystem">Ecosystem</a></nav></header>;
+  </div><nav className="dz-mobile-nav" aria-label="Mobile product navigation"><a href="#personal">Product</a><a href="#thesis">How it works</a><a href="#capabilities">Capabilities</a><a href="#workflows">Workflows</a><a href="#ecosystem">Ecosystem</a></nav></header>;
 }
 function EditorialHero(){
   return <>
   <section className="dz-hero" aria-labelledby="hero-title">
    <div className="dz-copy">
-    <div className="dz-eyebrow">DRAGONZPYDER / CONNECTED INTELLIGENCE</div><div className="dz-rule"/>
+    <div className="dz-eyebrow">DRAGONZPYDER / YOUR AI WORKSPACE</div><div className="dz-rule"/>
     <h1 id="hero-title"><span>DRAGON</span><span>ZPYDER</span></h1>
-    <h2>See. Hear. Speak. Create.</h2>
-    <div className="dz-tag">A more capable AI, everywhere.</div>
-    <p className="dz-desc">Ask questions, research information, create files, and delegate scheduled work in one Personal workspace. Available capabilities depend on your account and runtime.</p>
-    <div className="dz-actions"><a className="dz-btn" href="/app">Get started <span aria-hidden="true">↗</span></a><a className="dz-btn outline" href="#thesis">Discover the platform <span aria-hidden="true">↓</span></a></div>
-    <div className="dz-checks"><span>Talk and create</span><span>Connect tools</span><span>Act with permission</span></div>
+    <h2>Think. Create. Get things done.</h2>
+    <div className="dz-tag">One workspace for intelligence and action.</div>
+    <p className="dz-desc">Research, reason, create documents and media, run code, connect your apps and delegate multi-step work. DragonZpyder is live in production, with capabilities available according to your account, permissions and runtime.</p>
+    <div className="dz-actions"><a className="dz-btn" href="/app">Get started <span aria-hidden="true">↗</span></a><a className="dz-btn outline" href="#thesis">Explore capabilities <span aria-hidden="true">↓</span></a></div>
+    <div className="dz-checks"><span>Multimodal conversation</span><span>Connected apps</span><span>Scheduled work</span></div>
    </div>
    <div className="dz-stage">
     <div className="dz-sweep" aria-hidden="true"/><div className="dz-sigil"><EditorialDragonMark/></div>
     <div className="dz-card" aria-label="DragonZpyder platform overview">
-      <div className="dz-card-top"><strong><img src="/brand-icon.png" width="26" height="26" className="dz-card-brand" alt=""/> DragonZpyder</strong><small>THE CONNECTED AI PLATFORM</small></div>
+      <div className="dz-card-top"><strong><img src="/brand-icon.png" width="26" height="26" className="dz-card-brand" alt=""/> DragonZpyder</strong><small>THE AI WORKSPACE</small></div>
       <div className="dz-card-body">
-       <div className="dz-card-kicker">THE IDEA / FROM INPUT TO OUTCOME</div>
-       <div className="dz-card-title">Many kinds of intelligence.<br/><em>One coherent place.</em></div>
-       <p className="dz-card-text">A different kind of AI platform: choose the right capabilities, coordinate what is permitted, and keep people in control of meaningful actions.</p>
+       <div className="dz-card-kicker">FROM INTENT TO OUTCOME</div>
+       <div className="dz-card-title">More than answers.<br/><em>Work that moves forward.</em></div>
+       <p className="dz-card-text">A shared agent harness discovers available capabilities, coordinates models and authorized tools, and returns useful results with recorded execution activity.</p>
        <div className="dz-process">
-        <div><b>01</b><h3>Understand</h3><p>Conversations, context and inputs</p></div>
-        <div><b>02</b><h3>Coordinate</h3><p>Models, tools and specialist agents</p></div>
-        <div><b>03</b><h3>Act</h3><p>Reviewed steps and useful results</p></div>
+        <div><b>01</b><h3>Understand</h3><p>Text, voice, images and files</p></div>
+        <div><b>02</b><h3>Coordinate</h3><p>Models, apps and isolated code</p></div>
+        <div><b>03</b><h3>Act</h3><p>Artifacts, actions and receipts</p></div>
        </div>
        <div className="dz-capabilities">
-        <div className="dz-cap"><span className="dz-cap-icon">◈</span><span>Personal AI<br/><strong>Early access</strong></span></div>
-        <div className="dz-cap"><span className="dz-cap-icon">⌘</span><span>Operly<br/><strong>Business workspace integration</strong></span></div>
-        <div className="dz-cap"><span className="dz-cap-icon">◎</span><span>AI Mesh<br/><strong>Planned</strong></span></div>
-        <div className="dz-cap"><span className="dz-cap-icon">≋</span><span>Project IC / AIC<br/><strong>Research concept</strong></span></div>
+        <div className="dz-cap"><span className="dz-cap-icon">◈</span><span>Personal workspace<br/><strong>Chat, research and creation</strong></span></div>
+        <div className="dz-cap"><span className="dz-cap-icon">⌘</span><span>Connected apps<br/><strong>Google Workspace, GitHub and more</strong></span></div>
+        <div className="dz-cap"><span className="dz-cap-icon">◎</span><span>Durable tasks<br/><strong>Scheduled execution</strong></span></div>
+        <div className="dz-cap"><span className="dz-cap-icon">≋</span><span>Adaptive workspace<br/><strong>Files and interactive interfaces</strong></span></div>
        </div>
       </div>
-      <div className="dz-card-foot"><span>Want to talk to DragonZpyder? The chat workspace lives separately.</span><a href="/app">Go to chat ↗</a></div>
+      <div className="dz-card-foot"><span>Your workspace is available now.</span><a href="/app">Go to chat ↗</a></div>
     </div>
    </div>
   </section>
   <div className="dz-status-strip" aria-label="Platform offerings and status">
-    <div><b>Personal AI{" "}<small>Early access</small></b><p>Chat, generated files, connected tools and recorded workflow activity, where enabled.</p></div>
-    <div><b>AI Mesh{" "}<small>Planned</small></b><p>One coordination layer for compatible intelligence services.</p></div>
-    <div><b>Project IC{" "}<small>Research</small></b><p>A proposed shared usage balance, not a live wallet.</p></div>
+    <div><b>Personal workspace{" "}<small>Live in production</small></b><p>Conversations, research, files, voice and connected tools, where enabled.</p></div>
+    <div><b>Connected execution</b><p>Authorize apps, execute code and compose available tools.</p></div>
+    <div><b>Durable work</b><p>Schedule tasks and inspect recorded workflow activity.</p></div>
   </div>
   </>;
 }
@@ -75,55 +75,52 @@ export function HomeTemplate() {
   <main id="top">
   <EditorialHero />
   <div className="proof-strip"><div className="wrap proof-grid">
-    <div className="proof"><b>Many exceptional AI services</b><span>Different creators, strengths and interfaces.</span></div>
-    <div className="proof"><b>One coherent experience</b><span>Choose, coordinate and compose permitted tools.</span></div>
-    <div className="proof"><b>One flexible AI budget</b><span>AIC aims to replace unnecessary payment fragmentation.</span></div>
+    <div className="proof"><b>One shared intelligence layer</b><span>Work across models, tools and formats.</span></div>
+    <div className="proof"><b>From intent to deliverable</b><span>Research, create, execute and inspect results.</span></div>
+    <div className="proof"><b>Control stays with you</b><span>Account permissions, task activity and execution receipts.</span></div>
   </div></div>
   <section className="section" id="thesis"><div className="wrap">
-    <div className="section-head"><div className="section-id">01 / Why DragonZpyder</div><div><h2>We don't need to rebuild every breakthrough.<br/>We need to{" "}<span className="serif-em">connect them.</span></h2><p className="section-summary">No company can—or needs to—make every exceptional model, creative engine and specialised application. The industry is generating remarkable individual capabilities. But people still move manually between accounts, interfaces, files and separate bills. DragonZpyder's thesis is that connecting those capabilities can unlock more agency than leaving each one isolated.</p></div></div>
+    <div className="section-head"><div className="section-id">01 / How it works</div><div><h2>Describe the outcome.<br/><span className="serif-em">Put intelligence to work.</span></h2><p className="section-summary">DragonZpyder brings conversations, research, connected applications, code execution and generated files into one workspace. Its model-independent harness discovers available capabilities and coordinates work within your authorization.</p></div></div>
     <div className="thesis-points">
-      <article className="thesis-point"><span className="micro">01 / Choice</span><h3>Use the right intelligence.</h3><p>A reasoning system for analysis, a coding model for implementation, a creative model for video. The task should determine the tool, not the brand you happened to subscribe to.</p></article>
-      <article className="thesis-point"><span className="micro">02 / Connection</span><h3>Turn isolated results into work.</h3><p>A useful outcome may span research, writing, design, media and specialised apps. Coordinate permitted systems instead of copy-pasting between disconnected products.</p></article>
-      <article className="thesis-point"><span className="micro">03 / Access</span><h3>Pay for what you use.</h3><p>Under the planned AIC model, one account would meter usage across participating services. Low-volume experimentation should not require separate subscriptions everywhere.</p></article>
+      <article className="thesis-point"><span className="micro">01 / Understand</span><h3>Start with your intent.</h3><p>Use text, speech, images or files to describe what you need. Continue with the context of your conversation and project.</p></article>
+      <article className="thesis-point"><span className="micro">02 / Execute</span><h3>Combine the right tools.</h3><p>Research the web, invoke authorized apps, run code in isolated compute and create files through the shared harness.</p></article>
+      <article className="thesis-point"><span className="micro">03 / Review</span><h3>Inspect real results.</h3><p>Open generated artifacts and inspect recorded tool activity. Review meaningful actions and distinguish completed work from partial or blocked execution.</p></article>
     </div>
   </div></section>
-  <section className="section mesh-section" id="mesh"><div className="wrap">
-    <div className="section-head"><div className="section-id">02 / AI Mesh · Planned</div><div><h2>The dots are there.<br/>We build the{" "}<span className="serif-em">connections.</span></h2><p className="section-summary">AI Mesh is the proposed independent coordination layer. It's not a claim that every AI provider has agreed to join: each connection requires a permitted API or partner arrangement, and every capability retains its own constraints.</p></div></div>
+  <section className="section mesh-section" id="capabilities"><div className="wrap">
+    <div className="section-head"><div className="section-id">02 / Capabilities</div><div><h2>A workspace that adapts to the task.</h2><p className="section-summary">The interface is more than a text transcript. Work with generated files, connected application results, task records and task-oriented workspace layouts.</p></div></div>
+    <div className="product-grid">{[
+      ["Research & conversation","Explore questions, analyze uploaded material and work with sources. Use voice and image inputs where supported."],
+      ["Documents, data & media","Create documents, spreadsheets, presentations, images, audio and video with available tools. Preview and reuse files in your library."],
+      ["Connected applications","Connect supported Google Workspace services, GitHub and other available apps through scoped authorization and MCP or native integrations."],
+      ["Computer & code","Run Python and shell through the isolated execution environment and inspect published files. Computer allocation records are not live machine telemetry."],
+      ["Interactive workspace","Use task-oriented layouts, supported interactive components and file editors. Customize your interface and organize work into projects."],
+      ["Memory & context","Manage available memory, conversations and account preferences. Context and access remain subject to account settings."]
+    ].map(([title,detail])=><article className="product-card" key={title}><h3>{title}</h3><p>{detail}</p></article>)}</div>
+  </div></section>
+  <section className="section" id="workflows"><div className="wrap">
+    <div className="section-head"><div className="section-id">03 / Durable workflows</div><div><h2>Work that can continue beyond a chat.</h2><p className="section-summary">Delegate supported delayed and scheduled tasks, including multi-stage workflows. Inspect progress, recorded outcomes and tasks that need attention. Background access and external actions require their own authorization and supported execution policies.</p></div></div>
     <div className="mesh-table">
-      <div className="mesh-row"><span className="count">01</span><h3>Find and select</h3><p>Understand which supported models and applications can handle a task, what they cost and what permissions they require.</p></div>
-      <div className="mesh-row"><span className="count">02</span><h3>Delegate and combine</h3><p>With explicit bounds, one service can produce inputs for another: research into scripts, scripts into scenes, scenes into video, and audio into a finished experience.</p></div>
-      <div className="mesh-row"><span className="count">03</span><h3>Keep control</h3><p>Maintain context, view activity and estimated usage, impose spending ceilings, and approve meaningful external actions before execution.</p></div>
+      <div className="mesh-row"><span className="count">01</span><h3>Research and deliver</h3><p>Collect sources, compare findings and produce a report or spreadsheet in one task.</p></div>
+      <div className="mesh-row"><span className="count">02</span><h3>Connect your work</h3><p>Read authorized application data, prepare an artifact and perform supported external actions within granted permissions.</p></div>
+      <div className="mesh-row"><span className="count">03</span><h3>Schedule and inspect</h3><p>Request supported scheduled execution and return to its recorded activity, results and failure status.</p></div>
     </div>
-    <div className="mesh-example"><div className="micro">Illustrative creative chain</div><p>Research → story concept → screenplay → visual generation → voice → edit. Different specialist services could contribute to one creative outcome wherever the integrations and rights allow.</p></div>
-  </div></section>
-  <section className="section credits-section" id="credits"><div className="wrap credits-grid">
-    <div><div className="section-id">03 / Project IC · AIC · Research</div><h2>One budget.<br/><span className="serif-em">More possibilities.</span></h2><p className="section-summary">Imagine adding $20 to DragonZpyder, then using small portions for a coding task, a video generation, a voice clip or a story experience—without first committing to a separate monthly subscription for every supported service. That's the idea behind <strong style={{ color: "var(--text)" }}>Project IC, or AIC (AI Credits).</strong></p><p className="section-summary" style={{ marginTop: "17px" }}>Participating applications would price their own usage; DragonZpyder would show the amount before charging a common balance. You control where the budget goes.</p><p className="credit-note">Research concept only. No universal wallet, issued AIC currency or partner settlement network is live. Existing third-party subscriptions and credits cannot be transferred automatically. Future use requires legitimate API access, commercial agreements and suitable payment compliance.</p></div>
-    <div className="wallet" aria-label="Illustrative allocation of twenty dollars in proposed AI Credits">
-      <div className="wallet-header"><div><span className="micro">Example AIC balance</span><strong>$20.00</strong></div><span className="status">Concept only</span></div>
-      <div className="wallet-lines">
-        <div className="wallet-line"><span>Reasoning &amp; research</span><strong>$3.00</strong></div>
-        <div className="wallet-line"><span>Coding assistance</span><strong>$4.00</strong></div>
-        <div className="wallet-line"><span>Video generation</span><strong>$8.00</strong></div>
-        <div className="wallet-line"><span>Storytelling experience</span><strong>$5.00</strong></div>
-      </div>
-      <div className="wallet-meter" aria-hidden="true"><i style={{ width: "15%" }}></i><i style={{ width: "20%" }}></i><i style={{ width: "40%" }}></i><i style={{ width: "25%" }}></i></div>
-      <p className="wallet-foot">Illustrative spending allocation, not actual vendor rates, service availability or a functioning payment wallet.</p>
-    </div>
+    <div className="mesh-example"><div className="micro">Illustrative workflow</div><p>Research a topic → analyze data in code → produce a spreadsheet and report → prepare a message using a connected app. Actual availability depends on tools, authorization and runtime.</p></div>
   </div></section>
   <section className="section" id="ecosystem"><div className="wrap">
-    <div className="section-head"><div className="section-id">04 / The platform</div><div><h2>An ecosystem, not another isolated AI island.</h2><p className="section-summary">The longer-term ambition includes independent third-party applications—storytelling, animation, education, engineering and more—not merely a grid of chat models. The current products below are the foundation, not the completed marketplace.</p></div></div>
+    <div className="section-head"><div className="section-id">04 / The platform</div><div><h2>Personal intelligence. Business execution.</h2><p className="section-summary">DragonZpyder provides its own personal agent workspace and shared intelligence runtime. Operly is a separate business workspace; authorized integrations can connect the two without merging their account or permission boundaries.</p></div></div>
     <div className="product-grid">
-      <article className="product-card planned"><span className="status-key">Planned / Ecosystem layer</span><h3>AI Mesh + AIC</h3><p>One experience for compatible intelligence services and participating apps, joined by transparent orchestration and a future unified spending system.</p><div className="dz-model-pills" aria-label="Planned AI Mesh capabilities"><span className="model-pill">Models</span>{" "}<span className="model-pill">Creative engines</span>{" "}<span className="model-pill">Third-party apps</span>{" "}<span className="model-pill">Usage credits</span></div></article>
-      <a className="product-card" href="https://operly.dragonzpyder.xyz/" rel="noopener noreferrer"><span className="status-key">Separate product / Execution backbone</span><div className="dz-operly-lockup"><img src="/brand-operly.png" width="40" height="40" alt=""/><h3>Operly</h3></div><p>Governed access to tools and workflows: permissions, approvals, integrations, durable tasks, and agent execution where authority has been granted.</p><div className="card-bottom"><span>Explore Operly</span><span aria-hidden="true">↗</span></div></a>
+      <a className="product-card" href="/app"><span className="status-key">Live in production</span><h3>DragonZpyder</h3><p>Personal research, creation, connected apps, isolated execution and durable tasks through a single workspace.</p><div className="card-bottom"><span>Open workspace</span><span aria-hidden="true">↗</span></div></a>
+      <a className="product-card" href="https://operly.dragonzpyder.xyz/" rel="noopener noreferrer"><span className="status-key">Separate business product</span><div className="dz-operly-lockup"><img src="/brand-operly.png" width="40" height="40" alt=""/><h3>Operly</h3></div><p>Business workspaces, governed applications, data, team permissions and automation.</p><div className="card-bottom"><span>Explore Operly</span><span aria-hidden="true">↗</span></div></a>
     </div>
   </div></section>
   <section className="section mesh-section" id="personal"><div className="wrap">
-    <div className="section-head"><div className="section-id">05 / Available now · Early access</div><div><h2>Start with DragonZpyder Personal.</h2><p className="section-summary">DragonZpyder Personal uses its own agent runtime for conversations, research, files, and permitted connected tools. Scheduled work and live voice are available where enabled. Operly is a separate business workspace; the broader model marketplace and AIC wallet remain future work.</p><div className="actions" style={{ marginTop: "26px" }}><a className="button primary" href="/app">Try the current Personal AI <span aria-hidden="true">↗</span></a><a className="button" href="https://github.com/AaryanK/DragonZpyder">Explore the repository <span aria-hidden="true">↗</span></a></div><div style={{ display: "flex", alignItems: "center", gap: "10px", marginTop: "22px", color: "var(--dim)", fontSize: "11px" }}><RuntimeDot /><RuntimeText /></div><div className="dz-current-features">{[["Research & chat","Explore questions with sources and conversation history."],["Files & artifacts","Create, preview and reuse files in the Library."],["Scheduled work","Request durable workflows and inspect their activity where enabled."],["Connected tools","Authorize external services independently of sign-in."]].map(([title,detail])=><article key={title}><strong>{title}</strong><p>{detail}</p></article>)}</div></div></div>
+    <div className="section-head"><div className="section-id">05 / Available now</div><div><h2>Start working with DragonZpyder.</h2><p className="section-summary">DragonZpyder is available in production today. Individual capabilities vary by account, connected provider, permissions and runtime. Use the live workspace and review execution results; not every provider or workflow is supported.</p><div className="actions" style={{marginTop:"26px"}}><a className="button primary" href="/app">Open your workspace <span aria-hidden="true">↗</span></a><a className="button" href="https://github.com/AaryanK/DragonZpyder">Explore the repository <span aria-hidden="true">↗</span></a></div><div style={{display:"flex",alignItems:"center",gap:"10px",marginTop:"22px",color:"var(--dim)",fontSize:"11px"}}><RuntimeDot /><RuntimeText /></div></div></div>
   </div></section>
   <section className="principle"><div className="wrap principle-grid"><div className="section-id">The name / Our philosophy</div><div><blockquote>Fire creates possibility.<br/>The spider weaves connection.<br/><em>Neither should be trapped.</em></blockquote><p>The dragon represents creative energy; the spider represents weaving independently existing things into a connected whole. DragonZpyder isn't trying to own every intelligence. It seeks to let people harness them together without becoming captive to any one system.</p></div></div></section>
-  <section className="closing"><div className="wrap closing-inner"><div><div className="section-id">The direction is clear</div><h2>All that intelligence.<br/><span className="serif-em">One place to put it to work.</span></h2><p className="disclaimer">AI Mesh and AIC remain planned/research initiatives. Try the existing Personal experience or follow the development of the broader platform.</p></div><a className="button primary" href="/app">Open Personal AI <span aria-hidden="true">↗</span></a></div></section>
+  <section className="closing"><div className="wrap closing-inner"><div><div className="section-id">The direction is clear</div><h2>All that intelligence.<br/><span className="serif-em">One place to put it to work.</span></h2><p className="disclaimer">Start with your own workspace. Connect the apps you need and put available intelligence to work.</p></div><a className="button primary" href="/app">Open Personal AI <span aria-hidden="true">↗</span></a></div></section>
 </main>
-  <footer><div className="wrap footer-row"><a className="brand" href="#top"><img src="/brand-icon.png" width="27" height="27" alt=""/><span>DragonZpyder</span></a><div className="footer-links"><a href="#thesis">Why DragonZpyder</a><a href="#mesh">AI Mesh</a><a href="#credits">Project IC</a><a href="/app">Personal AI</a><a href="/privacy.html">Privacy</a><a href="/terms.html">Terms</a><a href="https://github.com/AaryanK/DragonZpyder">GitHub</a></div><span>© <RuntimeYear /> DragonZpyder</span></div></footer>
+  <footer><div className="wrap footer-row"><a className="brand" href="#top"><img src="/brand-icon.png" width="27" height="27" alt=""/><span>DragonZpyder</span></a><div className="footer-links"><a href="#thesis">Why DragonZpyder</a><a href="#capabilities">Capabilities</a><a href="#workflows">Workflows</a><a href="/app">Personal AI</a><a href="/privacy.html">Privacy</a><a href="/terms.html">Terms</a><a href="https://github.com/AaryanK/DragonZpyder">GitHub</a></div><span>© <RuntimeYear /> DragonZpyder</span></div></footer>
   
     </>
   );

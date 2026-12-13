@@ -1,5 +1,16 @@
 # Codebase change records
 
+- `web/frontend/tests/native-routing.spec.js`: Update mobile homepage browser test for current capability grid, production availability and no horizontal overflow; replace obsolete chip-group assertions. Browser CI pending.
+
+## 2026-12-13 — Public product positioning refresh
+
+- `web/frontend/src/HomeTemplate.jsx`: Replace outdated AI Mesh, Project IC and early-access marketing with the deployed Personal workspace, multimodal inputs, artifacts, MCP/native app integrations, isolated code, adaptive UI and supported durable workflows. Preserve account-aware sign-in, canonical routes, runtime indicators, responsive layout and Operly's separate ownership. No authorization or runtime changes.
+- `web/frontend/index.html`: Align page title, search description and social metadata with current product positioning.
+- `web/frontend/scripts/check-build.mjs`: Assert production availability copy, capability/workflow navigation and absence of retired marketing terminology in prerendered homepage output.
+- `README.md`, `web/README.md`, `web/frontend/README.md`: Align public and contributor-facing product descriptions; retain engineering constraints and distinguish production availability from independently verified feature readiness.
+- Verification: source transformation and readback; build, CI, live deployment and feature-level acceptance not established by this change.
+
+
 ## 2026-12-13 — UI integration reconciliation with durable capability registry
 
 - Reconcile develop's external workflow delegation, live MCP discovery and safe wire diagnostics with result-bound Apps, native workspace layouts, and editor changes. Retain literal appearance patch validation, exact finite-plan confirmation and live Personal session checks; allow upstream's explicitly approved bounded deterministic recurring/event appearance changes, and use the shared durable registry for binding. No production qualification inferred from reconciliation.
