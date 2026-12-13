@@ -232,8 +232,15 @@ async def prepare_workspace_values(db):
                 owner_id text NOT NULL, conversation_id uuid NOT NULL, request_id uuid NOT NULL,
                 widget_path text NOT NULL, schema_hash char(64) NOT NULL,
                 revision bigint NOT NULL CHECK (revision > 0), values_json jsonb NOT NULL,
+                value_kind text CHECK (value_kind IN ('numeric','text','toggle','tasks')),
                 PRIMARY KEY(owner_id,conversation_id,request_id,widget_path,schema_hash),
                 FOREIGN KEY(conversation_id) REFERENCES dz_first_party_conversations(id) ON DELETE CASCADE);""")
+    if not await db.fetchval("""SELECT EXISTS (SELECT 1 FROM pg_attribute
+        WHERE attrelid='dz_personal_workspace_values'::regclass AND attname='value_kind' AND NOT attisdropped)"""):
+        async with db.transaction():
+            await db.execute("SELECT pg_advisory_xact_lock(hashtextextended('dz-personal-workspace-values-schema',0))")
+            await db.execute("""ALTER TABLE dz_personal_workspace_values ADD COLUMN IF NOT EXISTS
+                value_kind text CHECK (value_kind IN ('numeric','text','toggle','tasks'))""")
     for privilege in ("SELECT","INSERT","UPDATE","DELETE"):
         if not await db.fetchval("SELECT has_table_privilege(current_user,$1,$2)","dz_personal_workspace_values",privilege):
             raise RuntimeError("Workspace value storage permissions missing")
@@ -538,14 +545,18 @@ async def _read_workspace_values(db,key):
     return {"revision":int(row["revision"]),"values":values}
 
 
-async def _write_workspace_values(db,owner,cid,rid,path,digest,payload):
+async def _write_workspace_values(db,owner,cid,rid,path,digest,payload,*,require_existing_kind=False):
     async with db.transaction():
         await _project_lock(db,owner)
         key=await _workspace_value_key(db,owner,cid,rid,path,digest)
         prior=await _read_workspace_values(db,key)
         if prior["revision"]!=payload.expected_revision:
             raise HTTPException(409,"Workspace values changed; review latest before saving")
-        if prior["values"]==payload.values:
+        kind=await db.fetchval("""SELECT value_kind FROM dz_personal_workspace_values
+            WHERE owner_id=$1 AND conversation_id=$2 AND request_id=$3 AND widget_path=$4 AND schema_hash=$5""",*key)
+        if (kind is not None and kind!=payload.value_kind) or (require_existing_kind and kind!=payload.value_kind):
+            raise HTTPException(409,"Dataset type does not match; review and save from the original editor")
+        if prior["values"]==payload.values and kind is not None:
             return prior
         if prior["revision"]==0:
             count=await db.fetchval("SELECT count(*) FROM dz_personal_workspace_values WHERE owner_id=$1 AND conversation_id=$2",owner,cid)
@@ -554,9 +565,9 @@ async def _write_workspace_values(db,owner,cid,rid,path,digest,payload):
                 raise HTTPException(429,"Saved workspace value quota reached")
         revision=prior["revision"]+1
         await db.execute("""INSERT INTO dz_personal_workspace_values
-            (owner_id,conversation_id,request_id,widget_path,schema_hash,revision,values_json)
-            VALUES($1,$2,$3,$4,$5,$6,$7::jsonb) ON CONFLICT(owner_id,conversation_id,request_id,widget_path,schema_hash)
-            DO UPDATE SET revision=excluded.revision,values_json=excluded.values_json""",*key,revision,json.dumps(payload.values))
+            (owner_id,conversation_id,request_id,widget_path,schema_hash,revision,values_json,value_kind)
+            VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8) ON CONFLICT(owner_id,conversation_id,request_id,widget_path,schema_hash)
+            DO UPDATE SET revision=excluded.revision,values_json=excluded.values_json,value_kind=excluded.value_kind""",*key,revision,json.dumps(payload.values),payload.value_kind)
         return {"revision":revision,"values":payload.values}
 
 
@@ -579,11 +590,11 @@ def workspace_value_tools(*,owner,conversation_id,db_factory,authorize,durable=F
         await authorize()
         async with db_factory() as db:
             await _require_conversation(db,user=owner,conversation_id=conversation_id)
-            rows=await db.fetch("""SELECT request_id,widget_path,schema_hash,revision
+            rows=await db.fetch("""SELECT request_id,widget_path,schema_hash,revision,value_kind
                 FROM dz_personal_workspace_values WHERE owner_id=$1 AND conversation_id=$2
                 ORDER BY request_id,widget_path,schema_hash LIMIT 128""",owner,conversation_id)
         return {"datasets":[{"request_id":str(row["request_id"]),"path":row["widget_path"],
-            "digest":str(row["schema_hash"]),"revision":int(row["revision"])} for row in rows]}
+            "digest":str(row["schema_hash"]),"revision":int(row["revision"]),"value_kind":row["value_kind"]} for row in rows]}
 
     @tool
     async def workspace_values_get(request_id:UUID,path:str,digest:str)->dict:
@@ -610,7 +621,7 @@ def workspace_value_tools(*,owner,conversation_id,db_factory,authorize,durable=F
                 raise ToolException("Saved dataset missing, changed or incompatible; no update")
             # Existing values must also satisfy the same bounded scalar contract.
             WorkspaceValuesPatch(expected_revision=expected_revision,values=prior["values"],value_kind=value_kind)
-            receipt=await _write_workspace_values(db,owner,conversation_id,request_id,path,digest,payload)
+            receipt=await _write_workspace_values(db,owner,conversation_id,request_id,path,digest,payload,require_existing_kind=True)
         return {"request_id":str(request_id),"path":path,"digest":digest,**receipt}
 
     bound=[with_workflow_contract(t,WORKSPACE_VALUE_CONTRACTS[t.name]) for t in (workspace_values_get,workspace_values_update)]
