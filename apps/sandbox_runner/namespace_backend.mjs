@@ -170,13 +170,14 @@ export class NamespaceComputerBackend{
     this.host=host;this.db=coordination;this.executeNamespace=execute;this.boot=crypto.randomUUID();
     if(personalFilesKey!==null&&(!Buffer.isBuffer(personalFilesKey)||personalFilesKey.length!==32))throw fail("Personal filesystem key unavailable");
     this.personalFilesKey=personalFilesKey;this.prepareDisk=prepareDisk;
-    this.maxDeadline=process.env.DRAGONZPYDER_COMPUTER_DURABLE_LONG_COMMANDS_ENABLED==="1"?480:process.env.DRAGONZPYDER_COMPUTER_EXTENDED_COMMANDS_ENABLED==="1"?120:60;
+    this.longCommandsEnabled=process.env.DRAGONZPYDER_COMPUTER_DURABLE_LONG_COMMANDS_ENABLED==="1";
+    this.maxDeadline=process.env.DRAGONZPYDER_COMPUTER_EXTENDED_COMMANDS_ENABLED==="1"?120:60;
     this.maxSessions=maxSessions;this.sessions=new Map();this.busy=new Set();this.creating=new Set();
   }
   expected(scope){return namespaceId(this.host,scope);}
   identity(id,rawScope){const scope=parseScope(rawScope);if(id!==this.expected(scope))throw fail("Namespace scope rejected",403);return coordinationScopeHash(scope);}
   receipt(id,row,state){return {id,session_id:id,state,expired:new Date(row.expires_at).getTime()<=Date.now(),expires_at:new Date(row.expires_at).toISOString(),
-    isolation:"railway_linux_namespace_v1",provider:"railway-service",profile:row.profile,network_policy:"off",private_network:false,personal_files:!!this.personalFilesKey,tools:SCOPED_TOOLS};}
+    isolation:"railway_linux_namespace_v1",provider:"railway-service",profile:row.profile,network_policy:"off",private_network:false,personal_files:!!this.personalFilesKey,long_commands:this.sessions.get(id)?.longCommands===true,tools:SCOPED_TOOLS};}
   async init(){
     const bwrap=await fs.stat("/usr/bin/bwrap");
     if(process.getuid?.()!==0||!bwrap.isFile()||bwrap.uid!==0||(bwrap.mode&0o6022))throw fail("Unprivileged namespace launcher policy unavailable");
@@ -216,14 +217,14 @@ export class NamespaceComputerBackend{
     }
   }
   async create(payload){
-    const req=parseCreate(payload),id=this.expected(req.scope),hash=this.identity(id,req.scope);
+    const req=parseCreate(payload,this.longCommandsEnabled),id=this.expected(req.scope),hash=this.identity(id,req.scope);
     if(Boolean(req.personalFiles)!==Boolean(this.personalFilesKey)||req.personalFiles&&req.scope.scopeKind!=="personal")throw fail("Personal filesystem mode mismatch",409);
     if(this.busy.has(id)||this.sessions.has(id)||this.creating.has(id)||this.sessions.size+this.creating.size>=this.maxSessions)
       throw Object.assign(fail("Computer service capacity occupied",409),{allocationId:id});
     this.creating.add(id);this.busy.add(id);
     try{
       const row=await this.db.createNamespace(id,hash,this.boot,req.profile,req.ttlSeconds,this.maxSessions);
-      this.sessions.set(id,{id,hash,workspace:[],ownerKey:this.personalFilesKey?personalFilesIdentity(req.scope,this.personalFilesKey):null});
+      this.sessions.set(id,{id,hash,workspace:[],longCommands:req.longCommands===true,ownerKey:this.personalFilesKey?personalFilesIdentity(req.scope,this.personalFilesKey):null});
       return this.receipt(id,row,"active");
     }catch{throw Object.assign(fail("Namespace allocation unconfirmed"),{allocationId:id});}
     finally{this.creating.delete(id);this.busy.delete(id);}
@@ -233,7 +234,7 @@ export class NamespaceComputerBackend{
        Object.keys(payload).some(k=>!["scope","tool","arguments"].includes(k)))throw fail("Personal process request rejected",422);
     const scope=parseScope(payload.scope),tool=payload.tool;
     if(scope.scopeKind!=="personal")throw fail("Personal process scope rejected",403);
-    const args=parseToolArguments(tool,payload.arguments,Math.min(120,this.maxDeadline));
+    const args=parseToolArguments(tool,payload.arguments,this.maxDeadline);
     // The signed per-operation scope is an execution lease, not a computer.
     // Existing durable claims enforce the physical slot and no replay.
     const allocation=await this.create({scope,profile:"coding",ttlSeconds:240,personalFiles:true});
@@ -278,7 +279,8 @@ export class NamespaceComputerBackend{
     }finally{this.busy.delete(id);}
   }
   async execute(id,scope,tool,rawArgs){
-    const hash=this.identity(id,scope),args=parseToolArguments(tool,rawArgs,this.maxDeadline),session=this.sessions.get(id);
+    const hash=this.identity(id,scope),session=this.sessions.get(id);
+    const args=parseToolArguments(tool,rawArgs,session?.longCommands===true&&this.longCommandsEnabled?480:this.maxDeadline);
     if(this.busy.has(id)||!session||session.hash!==hash)throw fail("Namespace operation unavailable",409);
     this.busy.add(id);let token=null,exited=false;
     try{
