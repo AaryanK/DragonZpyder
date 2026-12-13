@@ -412,7 +412,7 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None, qual
     @tool
     async def create_spreadsheet_artifact(name: str, rows: list[list[int | float | bool | str | None]], formulas: dict[str,str] | None = None, number_formats: dict[str,str] | None = None, expected_values: dict[str,int | float] | None = None) -> str:
         """Create an XLSX with sheet Data. Pass numbers as JSON numbers, not quoted strings.
-        Example: rows=[[2],[3]], formulas={"A3":"=SUM(A1:A2)","B1":"=A2-A1"}. Use explicit local SUM or arithmetic formula mapping,
+        Example: rows=[[2],[3]], formulas={"A3":"=SUM(A1:A2)","B1":"=A2-A1"}. Use explicit local SUM, AVERAGE, MIN, MAX, COUNT ranges or arithmetic formula mapping,
         not formula strings inside rows. number_formats maps columns to currency/percent/number/integer; expected_values maps formula addresses to independently computed numeric targets. Returns authenticated downloadable workbook metadata."""
         return await create_document_artifact.coroutine(name=name,kind="xlsx",
             specification={"rows":rows,"formulas":formulas or {},"number_formats":number_formats or {},"expected_values":expected_values or {}})
