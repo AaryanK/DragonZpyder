@@ -323,7 +323,8 @@ function ObservationPanel(){
 function EvidenceTable({title,report,onRequestInspect}) {
   if(!report)return null;
   const rows=Array.isArray(report.rows)?report.rows:[];
-  const columns=Object.keys(rows[0]||{}).map(k=>[k,k.replaceAll("_"," ")]);
+  const labels={request_id:"Request ID",conversation_id:"Conversation ID",status:"Recorded status",execution_status:"Reported task outcome",created_at:"Created (UTC)",updated_at:"Last update (UTC)",ledger_elapsed_ms:"Record duration (ms)",progress_count:"Recorded progress events",cancel_requested:"Cancellation requested",tool:"Tool",elapsed_ms:"Observed duration (ms)",sequence:"Sequence",call_id:"Call ID",client_received_at:"Client acknowledgment (UTC)",failure_code:"Failure code"};
+  const columns=Object.keys(rows[0]||{}).map(k=>[k,labels[k]||k.replaceAll("_"," ").replace(/^./,s=>s.toUpperCase())]);
   return <div><p className="data-note">{title}: {report.state} · {rows.length} returned records{report.truncated?" · truncated":""}{report.partial_sources?" · partial sources":""}{report.observed_at?" · observed "+report.observed_at:""}</p>
     {report.state==="available"&&columns.length>0?<OpsTable title={title} rows={rows} columns={columns} onRequestInspect={onRequestInspect}/>:null}
     {report.state==="available"&&rows.length===0?<p>No matching persisted records.</p>:null}
@@ -421,7 +422,7 @@ function EvidencePanel({route,choose}){
   const [data,setData]=useState(null),[error,setError]=useState(""),[busy,setBusy]=useState(false),[revision,setRevision]=useState(0);
   const [recentDraft,setRecentDraft]=useState({start:"",end:"",conversation_id:""}),[recentFilter,setRecentFilter]=useState({}),[offset,setOffset]=useState(0);
   useEffect(()=>{
-    if(view==="request"&&!requestId){setData(null);return;}
+    if(view==="request"&&!requestId){setData(null);setError("");setBusy(false);return;}
     const controller=new AbortController();
     setBusy(true);setData(null);setError("");
     const params=new URLSearchParams({view,...(view==="request"?{request_id:requestId}:view==="recent"?{...recentFilter,offset:String(offset)}:{})});
@@ -438,12 +439,14 @@ function EvidencePanel({route,choose}){
     return ()=>clearTimeout(timer);
   },[view,busy,revision]);
   const inspectRequest=id=>{if(!evidenceUuid(id)){setError("Invalid request identifier; no evidence lookup sent.");return;}setInput(id);choose("evidence/request/"+id);setRevision(v=>v+1);};
-  return <section><p className="data-note">Read-only persisted metadata. Source unavailability is not zero activity; results are bounded. No customer content or credentials.</p>
+  const currentData=data?.view===view&&(view!=="request"||String(data.request_id).toLowerCase()===requestId.toLowerCase())?data:null;
+  return <section><p className="data-note">Read-only recorded data. Unknown or unavailable does not mean zero activity. Records may be incomplete. Private conversation content and credentials are not shown.</p>
     <div className="admin-inline-actions">{view==="request"&&<button onClick={()=>choose("evidence/recent")}>← Browse recent requests</button>}<button disabled={busy||(view==="request"&&!requestId)} onClick={()=>setRevision(v=>v+1)}>Refresh data</button></div>
+    {view==="request"&&!requestId&&<p>Paste a request ID below, or browse recent requests if you do not know it.</p>}
     {view==="request"&&<form className="toolbar" onSubmit={e=>{e.preventDefault();const id=input.trim();if(!evidenceUuid(id)){setError("Enter a valid request UUID.");return;}inspectRequest(id)}}><label>Request ID (UUID) <input required value={input} onChange={e=>setInput(e.target.value)} maxLength={36}/></label><button disabled={busy}>Inspect</button></form>}
     {view==="recent"&&<form className="toolbar" onSubmit={e=>{e.preventDefault();if(recentDraft.conversation_id.trim()&&!evidenceUuid(recentDraft.conversation_id.trim())){setError("Enter a valid conversation UUID or leave it blank.");return;}if(recentDraft.start&&recentDraft.end&&recentDraft.start>recentDraft.end){setError("The start date must not follow the end date.");return;}setOffset(0);setRecentFilter(Object.fromEntries(Object.entries(recentDraft).filter(([,v])=>v.trim()).map(([k,v])=>[k,v.trim()])))}}><label>From (UTC)<input type="date" value={recentDraft.start} onChange={e=>setRecentDraft(d=>({...d,start:e.target.value}))}/></label><label>Through (UTC)<input type="date" value={recentDraft.end} onChange={e=>setRecentDraft(d=>({...d,end:e.target.value}))}/></label><label>Conversation ID (optional)<input maxLength={36} value={recentDraft.conversation_id} onChange={e=>setRecentDraft(d=>({...d,conversation_id:e.target.value}))}/></label><button disabled={busy}>Apply filters</button><button type="button" disabled={busy} onClick={()=>{setRecentDraft({start:"",end:"",conversation_id:""});setRecentFilter({});setOffset(0)}}>Clear</button></form>}
-    {busy&&<p role="status">Loading persisted evidence…</p>}{error&&<p role="alert">{error}</p>}
-    {data&&<><p className="data-note">Observed at {data.observed_at}</p>{view==="request"&&<RequestSummary key={requestId} data={data} requestId={requestId}/>}
+    {busy&&<p role="status">Loading recorded activity…</p>}{error&&<p role="alert">{error}</p>}
+    {currentData&&<><p className="data-note">Observed at {data.observed_at}</p>{view==="request"&&<RequestSummary key={requestId} data={data} requestId={requestId}/>}
       <div className="toolbar"><button onClick={()=>downloadEvidence(data)}>Download diagnostic data (JSONL)</button>{data.pagination&&<><button disabled={busy||offset===0} onClick={()=>setOffset(o=>Math.max(0,o-100))}>Previous page</button><span>Page {Math.floor(offset/100)+1}</span><button disabled={busy||data.pagination.next_offset==null} onClick={()=>setOffset(data.pagination.next_offset)}>Next page</button></>}</div>
       {view==="request"?<>
         {["failure_diagnostic","tool_events","browser_delivery","workflows"].map(name=><EvidenceTable key={name} title={friendlyEvidenceName(name)} report={data.sources?.[name]} onRequestInspect={inspectRequest}/>)}
