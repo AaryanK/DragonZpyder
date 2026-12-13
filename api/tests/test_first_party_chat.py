@@ -263,3 +263,44 @@ def test_history_app_results_require_exact_turn_identity():
     assert "mcp_app_results" not in restored[3] and "mcp_app_results" not in restored[-1]
     ambiguous=native._restore_ledger_answers(rows,[*receipts,{"request_id":uuid4(),"history_turn_id":"one","message":"same","mcp_app_results":[record]}])
     assert all("mcp_app_results" not in row for row in ambiguous)
+
+
+def test_connection_resume_restores_exact_original_request_and_scope():
+    parent,cid,root,attachment=uuid4(),uuid4(),uuid4(),uuid4()
+    original=native.ChatInput(message="Create exactly five slides",conversation_id=cid,
+        request_id=parent,attachment_ids=[attachment],mcp_connection_ids=["c"+"a"*30])
+    saved={"termination_reason":"external_connection_required","conversation_id":str(cid),
+        "mcp_connection_request":{"provider_id":"googleslides","mode":"connect"},
+        "connection_resume":{"payload":original.model_dump(mode="json"),"root_request_id":str(root)}}
+    request=native.ChatInput(message="untrusted replacement",conversation_id=cid,
+        request_id=native._connection_resume_id(parent),resume_request_id=parent,
+        allow_durable=True,mcp_connection_ids=["c"+"b"*30])
+    restored,origin=native._resume_payload(request,saved)
+    assert restored.message==original.message and restored.attachment_ids==[attachment]
+    assert restored.mcp_connection_ids==original.mcp_connection_ids
+    assert not restored.allow_durable and origin==root
+    assert restored.request_id==request.request_id and restored.resume_request_id==parent
+    for change in ({"conversation_id":uuid4()},{"request_id":uuid4()},{"interaction_modality":"voice"}):
+        with pytest.raises(HTTPException):
+            native._resume_payload(request.model_copy(update=change),saved)
+    with pytest.raises(HTTPException):
+        native._resume_payload(request,{**saved,"termination_reason":"completed"})
+    with pytest.raises(HTTPException):
+        native._resume_payload(request,{**saved,"connection_resume":None})
+
+
+def test_connection_resume_history_has_no_fabricated_user_message():
+    tid=str(uuid4())
+    resumed="connection-resume:"+str(uuid4())
+    first,second=uuid4(),uuid4()
+    rows=[{"role":"user","content":"Original objective","_history_turn_id":tid},
+          {"role":"assistant","content":"Connect app","_history_turn_id":tid},
+          {"role":"user","content":"Internal continuation","_history_turn_id":resumed},
+          {"role":"assistant","content":"Finished","_history_turn_id":resumed}]
+    receipts=[{"request_id":first,"history_turn_id":tid,"message":"Connect app"},
+              {"request_id":second,"history_turn_id":resumed,"message":"Finished"}]
+    assert [r["content"] for r in native._restore_ledger_answers(rows,receipts)]==[
+        "Original objective","Connect app","Finished"]
+    saved=native._ledger_response({"request_id":first,"conversation_id":uuid4(),
+        "status":"completed","response":{"connection_resume":{"payload":"private"},"message":"Connect app"}})
+    assert "connection_resume" not in saved["response"]
