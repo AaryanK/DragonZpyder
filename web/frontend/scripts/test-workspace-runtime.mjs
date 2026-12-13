@@ -1,7 +1,7 @@
 import {evaluateWorkbook} from "../src/workbook-calc.js";
 import test from "node:test";
 import assert from "node:assert/strict";
-import {validDeskLayout,deskGrid,dockDesk,editDesk,DEFAULT_DESK} from "../src/workspace-layout.js";
+import {projectRecordedDataset,validDeskLayout,deskGrid,dockDesk,editDesk,DEFAULT_DESK} from "../src/workspace-layout.js";
 test("recursive layouts, tabs, docking and legacy compatibility",()=>{
  const tree={panels:DEFAULT_DESK.panels,tree:{type:"split",axis:"horizontal",children:[{type:"split",axis:"vertical",children:[{type:"panel",id:"work"},{type:"panel",id:"sources"}]},{type:"panel",id:"chat"}]}};
  assert.ok(validDeskLayout(DEFAULT_DESK));assert.ok(validDeskLayout(tree));
@@ -21,4 +21,18 @@ test("range formulas recalculate with typed inputs and reject cycles and externa
  assert.equal(evaluateWorkbook(spec).values.B5,17);
  const invalid=evaluateWorkbook({rows:[["text"]],formulas:{B1:"=AVERAGE(A1:A2)",B2:"=SUM(B2:B3)",B3:"=WEBSERVICE(A1)",B4:"=COUNT(A1:ZZ500)"}});
  assert.equal(Object.keys(invalid.errors).length,4);
+});
+
+
+test("MCP projection accepts only the exact recorded result and complete typed label match",()=>{
+ const dataset={kind:"numeric",items:[{label:"A",value:0},{label:"B",value:0}]};
+ const record={id:"receipt",result:{structuredContent:{data:{rows:[{name:"B",amount:7},{name:"A",amount:3}]}}}};
+ const binding={result_id:"receipt",path:["data","rows"],label_key:"name",value_key:"amount"};
+ assert.deepEqual(projectRecordedDataset(record,binding,dataset),["3","7"]);
+ assert.equal(projectRecordedDataset(record,{...binding,result_id:"other"},dataset),null);
+ assert.equal(projectRecordedDataset(record,{...binding,path:["constructor"]},dataset),null);
+ assert.equal(projectRecordedDataset(record,{...binding,value_key:"__proto__"},dataset),null);
+ assert.equal(projectRecordedDataset(record,binding,{...dataset,kind:"text"}),null);
+ record.result.structuredContent.data.rows[1].name="B";
+ assert.equal(projectRecordedDataset(record,binding,dataset),null);
 });
