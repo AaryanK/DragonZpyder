@@ -26,3 +26,8 @@ The official MCP references document repeated string field masks for Sheets and 
 - https://developers.google.com/workspace/slides/api/reference/mcp/tools_list/read_presentation
 - https://developers.google.com/workspace/docs/api/reference/mcp/tools_list/read_doc
 - https://developers.google.com/workspace/drive/api/reference/mcp/tools_list/create_file
+
+
+## SaaS forecast regression
+
+The structured `saas_forecast` template generates shared editable assumptions, three independently calculated scenario worksheets and a dashboard with native charts. Its formulas use current-row coordinates, and a separate numeric recurrence supplies more than 80 expected-cell checks including customer counts, ending cash and KPIs. It explicitly distinguishes ending MRR from revenue recognized over the average customer count. Default assumptions are hypothetical. No live financial data or mutation of user assumptions is required to test the numerical oracle.

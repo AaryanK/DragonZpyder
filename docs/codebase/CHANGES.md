@@ -2,7 +2,7 @@
 
 ## 2026-12-13 — Native Workspace authoring, readback and recovery
 
-- `api/agent_platform/workspace_authoring.py`: Compile structured Docs, Sheets and Slides authoring plans; bound ordered provider batches and freeze the exact plan digest.
+- `api/agent_platform/workspace_authoring.py`, `api/agent_platform/workspace_forecast.py`: Compile structured Docs, Sheets and Slides authoring plans; bound ordered provider batches and freeze the exact plan digest; deterministic SaaS scenario template and independent calculation oracle.
 - `api/agent_platform/workspace_quality.py`, `api/agent_platform/workspace_cell_checks.py`: Inspect native structures, compare planned content and independently specified expected cell values, detect calculation errors and out-of-page elements; bounded spreadsheet readback.
 - `api/agent_platform/mcp_managed_catalog.py`, `api/agent_platform/mcp_actions.py`: Retain known file identities and completed stages, separate partial and final verification reads, use exact stage receipts and do not replay uncertain writes; existing-file verification.
 - `api/tests/test_workspace_quality.py`, `api/tests/test_mcp_actions.py`, `.github/workflows/mcp-connections.yml`: Regression and persistent ledger tests in CI.

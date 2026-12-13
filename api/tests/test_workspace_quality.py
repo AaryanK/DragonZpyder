@@ -147,3 +147,22 @@ def test_documented_google_mcp_array_masks_and_content_wrapper():
     assert resource("docs",{"structuredContent":{"content":{"documentId":"doc","body":{}}}})["documentId"]=="doc"
     assert resource("slides",{"isError":True,"structuredContent":{"content":{"presentationId":"deck"}}}) is None
     assert resource("slides",{"structuredContent":{"unrelated":{"presentationId":"deck"}}}) is None
+
+
+def test_forecast_template_monthly_references_and_independent_scenarios():
+    from agent_platform.workspace_forecast import build, calculate, assumptions, SCENARIOS
+    spec,checks=build({"template":"saas_forecast"})
+    assert spec["sheets"][0]["name"]=="Dashboard"
+    base=next(s for s in spec["sheets"] if s["name"]=="Base")
+    assert base["rows"][2][4]["formula"]=="=B3+C3-D3"
+    assert base["rows"][12][4]["formula"]=="=B13+C13-D13"
+    a=assumptions({})
+    results=[calculate(a,s) for s in SCENARIOS]
+    assert results[0][-1][6]<results[1][-1][6]<results[2][-1][6]
+    assert results[1][0][4]==142.6
+    assert results[1][0][6]==35650
+    changed=calculate(assumptions({"monthly_acquisition":40}),SCENARIOS[1])
+    assert changed[-1][6]>results[1][-1][6]
+    assert len(validate_checks(checks))==len(checks)
+    updates=compile_authoring("sheets",spec)
+    assert len(partition(updates,"spreadsheetId",allow_multiple=True))>1

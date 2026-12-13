@@ -528,6 +528,9 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
         docs {title,subtitle,sections:[{heading,paragraphs,level}]}; slides {slides:[{title,subtitle,cards:[{heading,body}]}]};
         sheets {sheets:[{name,rows,formats,charts}]} with formula cells {"formula":"=..."},
         zero-based column formats and chart category/values columns. Raw updates remain supported.
+        For a hypothetical SaaS forecast use authoring={template:"saas_forecast",assumptions:{...}}
+        with explicitly provided inputs or clearly labeled defaults. This creates three live scenarios,
+        dashboard and independent numeric checks; it does not fetch real financial data.
         Set allow_multiple_batches for ordered non-atomic population of larger artifacts.
         For sheets, independently calculate expected_cells [{sheet,cell,expected,formula?,tolerance?}]
         and use these assertions to catch valid-looking but incorrect formulas.
@@ -548,6 +551,11 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
         try:
             if authoring is not None:
                 if updates:raise ValueError("Choose authoring or raw updates")
+                if kind=="sheets" and isinstance(authoring,dict) and authoring.get("template")=="saas_forecast":
+                    from .workspace_forecast import build
+                    if expected_cells:raise ValueError("Forecast template has its own independent checks")
+                    authoring,expected_cells=build(authoring)
+                    allow_multiple_batches=True
                 updates=compile_authoring(kind,authoring)
             checks=validate_checks(expected_cells)
             if checks and kind!="sheets":raise ValueError("Cell checks require a spreadsheet")
