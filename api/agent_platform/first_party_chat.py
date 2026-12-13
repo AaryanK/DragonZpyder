@@ -684,6 +684,7 @@ async def messages(conversation_id: UUID, request: Request):
                         response->'stream_metrics' AS response_stream_metrics,
                         response->>'history_turn_id' AS history_turn_id,
                         response->>'status' AS response_status,
+                        response->>'recovery_requires_reconciliation' AS recovery_requires_reconciliation,
                         response->'mcp_connection_request' AS mcp_connection_request,
                         response->'workflow_draft' AS workflow_draft,
                         CASE WHEN row_number() OVER (ORDER BY (response ? 'mcp_app_results') DESC,updated_at DESC,request_id)<=10
@@ -727,6 +728,9 @@ def _restore_ledger_answers(rows, evidence_rows):
             row["_history_turn_id"]=tid
         if recovered:
             row["recovered_response"]=True
+        if receipt.get("response_status")=="incomplete":
+            row["continuation_available"]=True
+            row["recovery_requires_reconciliation"]=receipt.get("recovery_requires_reconciliation")=="true"
         # This control was projected by the trusted server and persisted
         # in this owner's committed request; never infer it from prose.
         connection=receipt.get("mcp_connection_request")
@@ -1272,7 +1276,7 @@ async def recover_interrupted_request(db, *, owner, request_id, row, runtime):
                   "history_turn_id":checkpoint_turn_id(request_id),"artifacts":verified,
                   "execution_receipts":execution_receipt_report(report),
                   "thread_checkpointed":True,"objective_verified":False,
-                  "recovery_requires_reconciliation":True}
+                  "recovery_requires_reconciliation":True,"continuation_available":True}
         committed=await db.fetchval("""UPDATE dz_first_party_chat_requests SET status='completed',
             response=$4::jsonb,updated_at=now() WHERE owner_id=$1 AND request_id=$2 AND conversation_id=$3
             AND status IN ('accepted','uncertain') AND NOT cancel_requested RETURNING request_id""",
@@ -2014,7 +2018,8 @@ async def _continuation_context(db, *, owner, conversation_id, previous_id, sele
           "termination_reason":str(report.get("termination_reason","unknown"))[:200],
           "prior_answer":str(report.get("message",report.get("answer","")))[:4000],
           "recoverable_artifacts":[artifacts.metadata(r) for r in available if r["id"] in ids],
-          "omitted_artifact_count":sum(r["id"] not in ids for r in available)}
+          "omitted_artifact_count":sum(r["id"] not in ids for r in available),
+          "requires_reconciliation":report.get("recovery_requires_reconciliation") is True}
     return ids,info
 
 
@@ -2667,6 +2672,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         "decision_shadow": None,  # Retired advisory field; preserve older client shape.
         "execution_telemetry":run_telemetry.snapshot(status=report["status"],termination_reason=report.get("termination_reason")),
         "status": report["status"],
+        "continuation_available":report["status"]=="incomplete" and authority is None and payload.request_id is not None,
         "termination_reason": report.get("termination_reason"),
         "mcp_connection_request": report.get("mcp_connection_request"),
         "execution_receipts": execution_receipt_report(report),

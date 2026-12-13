@@ -529,3 +529,16 @@ def test_crash_recovery_checkpoint_is_exact_and_latest():
     assert recoverable_checkpoint_turn(state,uuid4()) is None
     assert recoverable_checkpoint_turn({"messages":[*state["messages"],HumanMessage(content="New")]},rid) is None
     assert recoverable_checkpoint_turn({"messages":[turn,turn]},rid) is None
+
+
+def test_incomplete_receipt_continuation_restores_exact_request():
+    from uuid import uuid4
+    from agent_platform.first_party_chat import _restore_ledger_answers
+    rid=uuid4()
+    rows=[{"role":"user","content":"Work","_history_turn_id":"turn"}]
+    receipts=[{"request_id":rid,"history_turn_id":"turn","message":"Recovered",
+               "response_status":"incomplete","recovery_requires_reconciliation":"true"}]
+    restored=_restore_ledger_answers(rows,receipts)
+    assert restored[-1]["widget_request_id"]==str(rid)
+    assert restored[-1]["continuation_available"] is True
+    assert restored[-1]["recovery_requires_reconciliation"] is True

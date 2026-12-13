@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-13 — Persistent client continuation
+
+- `api/agent_platform/first_party_chat.py`: Restore incomplete request identity and expose a scoped new-turn continuation action after reload.
+- `web/frontend/src/workspace-controller.js`: Restore incomplete request identity and expose a scoped new-turn continuation action after reload.
+- `web/frontend/src/PersonalTemplate.jsx`: Restore incomplete request identity and expose a scoped new-turn continuation action after reload.
+- `api/tests/test_first_party_request_ledger.py`: Restore incomplete request identity and expose a scoped new-turn continuation action after reload.
+
+No silent action replay; crash-recovered responses explicitly request reconciliation. CI and UI qualification pending.
+
 ## 2026-12-13 — Foreground checkpoint crash reconciliation
 
 - `api/agent_platform/native_workflows.py`: Recover exact interrupted request evidence without replay, and initialize chain checkpoints only after phase admission.
