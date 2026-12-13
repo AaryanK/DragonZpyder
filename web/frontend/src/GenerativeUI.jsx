@@ -61,7 +61,7 @@ export function bindApplicationLayout(data,index,requestId){
 
 // Composable local science UI: a bounded numeric AST, never eval/Function,
 // markup, URL, external resource, dynamic property lookup or backend actions.
-const scienceOps=Object.freeze({add:[2,(a,b)=>a+b],sub:[2,(a,b)=>a-b],mul:[2,(a,b)=>a*b],div:[2,(a,b)=>a/b],pow:[2,Math.pow],min:[2,Math.min],max:[2,Math.max],sin:[1,Math.sin],cos:[1,Math.cos],tan:[1,Math.tan],sqrt:[1,Math.sqrt],abs:[1,Math.abs],exp:[1,Math.exp],ln:[1,Math.log],log10:[1,Math.log10],neg:[1,a=>-a],floor:[1,Math.floor],ceil:[1,Math.ceil]});
+const scienceOps=Object.freeze({add:[2,(a,b)=>a+b],sub:[2,(a,b)=>a-b],mul:[2,(a,b)=>a*b],div:[2,(a,b)=>a/b],pow:[2,Math.pow],min:[2,Math.min],max:[2,Math.max],sin:[1,Math.sin],cos:[1,Math.cos],tan:[1,Math.tan],sqrt:[1,Math.sqrt],abs:[1,Math.abs],exp:[1,Math.exp],ln:[1,Math.log],log10:[1,Math.log10],neg:[1,a=>-a],floor:[1,Math.floor],ceil:[1,Math.ceil],round:[1,Math.round],mod:[2,(a,b)=>a%b],atan2:[2,Math.atan2],asin:[1,Math.asin],acos:[1,Math.acos],atan:[1,Math.atan],sinh:[1,Math.sinh],cosh:[1,Math.cosh],tanh:[1,Math.tanh],cbrt:[1,Math.cbrt],log:[2,(a,b)=>Math.log(a)/Math.log(b)],hypot:[2,Math.hypot],sign:[1,Math.sign],lt:[2,(a,b)=>Number(a<b)],lte:[2,(a,b)=>Number(a<=b)],gt:[2,(a,b)=>Number(a>b)],gte:[2,(a,b)=>Number(a>=b)],eq:[2,(a,b)=>Number(a===b)],and:[2,(a,b)=>Number(Boolean(a)&&Boolean(b))],or:[2,(a,b)=>Number(Boolean(a)||Boolean(b))],not:[1,a=>Number(!a)],if:[3,null],derivative:[2,null],integral:[3,null],sum:[3,null],product:[3,null]});
 const sciColors=Object.freeze({ink:"currentColor",muted:"#94a3b8",blue:"#3b82f6",teal:"#0d9488",green:"#16a34a",orange:"#ea580c",red:"#dc2626",purple:"#8b5cf6",yellow:"#ca8a04"});
 const sciColor=c=>typeof c==="string"&&Object.hasOwn(sciColors,c);
 const sciID=s=>typeof s==="string"&&/^[a-z][a-z0-9_]{0,19}$/.test(s)&&!["x","pi","e","constructor","prototype"].includes(s);
@@ -76,7 +76,12 @@ function validScience(x){
   if(number(v))return true;
   if(typeof v==="string")return names.has(v)||(plot&&v==="x");
   if(!Array.isArray(v)||typeof v[0]!=="string"||!Object.hasOwn(scienceOps,v[0]))return false;
-  return v.length===scienceOps[v[0]][0]+1&&v.slice(1).every(z=>expr(z,plot,depth+1));
+  const op=v[0];
+  if(v.length!==scienceOps[op][0]+1)return false;
+  // Calculus and finite series bind x inside their function body; limits
+  // are evaluated in the enclosing scope. Work is bounded by the evaluator.
+  if(["derivative","integral","sum","product"].includes(op))return expr(v[1],true,depth+1)&&v.slice(2).every(z=>expr(z,plot,depth+1));
+  return v.slice(1).every(z=>expr(z,plot,depth+1));
  }
  function shape(v){
   if(!object(v)||!sciColor(v.color))return false;
@@ -95,11 +100,32 @@ function validScience(x){
   return false;
  });
 }
-function sciEval(v,env){
+function sciEval(v,env,budget={left:20000}){
+ if(--budget.left<0)return NaN;
  if(typeof v==="number")return v;
  if(typeof v==="string")return Object.hasOwn(env,v)?env[v]:NaN;
  const [op,...args]=v;
- const a=args.map(x=>sciEval(x,env));
+ const calc=(z,scope=env)=>sciEval(z,scope,budget);
+ if(op==="if"){const c=calc(args[0]);return Number.isFinite(c)?calc(args[c?1:2]):NaN;}
+ if(["derivative","integral","sum","product"].includes(op)){
+  const lo=calc(args[1]),hi=op==="derivative"?lo:calc(args[2]);
+  if(!Number.isFinite(lo)||!Number.isFinite(hi))return NaN;
+  const at=x=>calc(args[0],{...env,x});
+  if(op==="derivative"){
+   const h=Math.max(1e-6,Math.abs(lo)*1e-5);
+   const r=(at(lo+h)-at(lo-h))/(2*h);return number(r)?r:NaN;
+  }
+  if(op==="integral"){
+   const n=64,h=(hi-lo)/n;let value=at(lo)+at(hi);
+   for(let k=1;k<n&&Number.isFinite(value)&&budget.left>0;k++)value+=(k%2?4:2)*at(lo+k*h);
+   const r=value*h/3;return budget.left>0&&number(r)?r:NaN;
+  }
+  if(!Number.isInteger(lo)||!Number.isInteger(hi)||hi<lo||hi-lo>256)return NaN;
+  let r=op==="sum"?0:1;
+  for(let k=lo;k<=hi;k++){const value=at(k);r=op==="sum"?r+value:r*value;if(!number(r)||budget.left<=0)return NaN;}
+  return r;
+ }
+ const a=args.map(z=>calc(z));
  if(a.some(n=>!Number.isFinite(n)))return NaN;
  const result=scienceOps[op][1](...a);
  return number(result)?result:NaN;
@@ -109,13 +135,15 @@ function ScienceFormula({expr}){
  function node(v){
   if(typeof v==="number")return <mn>{v}</mn>;
   if(typeof v==="string")return <mi>{v==="pi"?"π":v}</mi>;
-  const [op,a,b]=v;
+  const [op,a,b,c]=v;
   if(op==="div")return <mfrac>{node(a)}{node(b)}</mfrac>;
   if(op==="pow")return <msup>{node(a)}{node(b)}</msup>;
   if(op==="sqrt")return <msqrt>{node(a)}</msqrt>;
   if(op==="neg")return <mrow><mo>−</mo>{node(a)}</mrow>;
+  if(op==="integral"||op==="sum"||op==="product")return <mrow><munderover><mo>{{integral:"∫",sum:"∑",product:"∏"}[op]}</mo>{node(b)}{node(c)}</munderover>{node(a)}{op==="integral"&&<><mi>d</mi><mi>x</mi></>}</mrow>;
+  if(op==="derivative")return <mrow><mfrac><mi>d</mi><mrow><mi>d</mi><mi>x</mi></mrow></mfrac><mo>(</mo>{node(a)}<mo>)</mo><mo> at </mo>{node(b)}</mrow>;
   if(["add","sub","mul"].includes(op))return <mrow><mo>(</mo>{node(a)}<mo>{{add:"+",sub:"−",mul:"×"}[op]}</mo>{node(b)}<mo>)</mo></mrow>;
-  return <mrow><mi>{op}</mi><mo>(</mo>{node(a)}{b!==undefined&&<><mo>,</mo>{node(b)}</>}<mo>)</mo></mrow>;
+  return <mrow><mi>{op}</mi><mo>(</mo>{node(a)}{b!==undefined&&<><mo>,</mo>{node(b)}</>}{c!==undefined&&<><mo>,</mo>{node(c)}</>}<mo>)</mo></mrow>;
  }
  // React supports native MathML tags and creates their correct namespace.
  return <math xmlns="http://www.w3.org/1998/Math/MathML">{node(expr)}</math>;
@@ -146,7 +174,8 @@ function ScienceScene({panel,env,controls,setValues}){
 function SciencePlot({panel,env}){
  const clip=React.useId().replace(/[^a-zA-Z0-9_-]/g,"");
  const [xmin,xmax]=panel.domain;
- const samples=panel.series.map(s=>Array.from({length:181},(_,i)=>{const x=xmin+(xmax-xmin)*i/180;return [x,sciEval(s.expr,{...env,x})];}));
+ const envKey=JSON.stringify(env);
+ const samples=React.useMemo(()=>panel.series.map(s=>{const budget={left:150000};return Array.from({length:181},(_,i)=>{const x=xmin+(xmax-xmin)*i/180;return [x,sciEval(s.expr,{...env,x},budget)];});}),[panel,envKey]);
  const ys=samples.flat().map(p=>p[1]).filter(Number.isFinite);
  const [ymin,ymax]=panel.range||(ys.length?[Math.min(...ys),Math.max(...ys)]:[-1,1]);
  const span=ymax-ymin||Math.max(1,Math.abs(ymin)*.1);
@@ -167,6 +196,7 @@ function SciencePlot({panel,env}){
  return <path key={i} d={path} stroke={sciColors[panel.series[i].color]} strokeWidth="2" fill="none" strokeLinejoin="round"/>;
  })}<line x1={sx(x)} x2={sx(x)} y1="24" y2="184" stroke="currentColor" opacity=".4" strokeDasharray="4 4"/>{samples.map((pts,i)=>Number.isFinite(pts[inspect][1])?<circle key={i} cx={sx(x)} cy={sy(pts[inspect][1])} r="3.5" fill={sciColors[panel.series[i].color]}/>:null)}</g>
  </svg><label style={{display:"block"}}>Inspect {panel.xLabel}: {format(x)}<input aria-label={"Inspect "+panel.xLabel} type="range" min="0" max="180" step="1" value={inspect} onChange={e=>setInspect(Number(e.target.value))} style={{display:"block",width:"100%"}}/></label>
+ {samples.some(pts=>pts.some(p=>!Number.isFinite(p[1])))&&<p className="v4-generated-caption">Undefined, out-of-range or computation-limited samples are omitted.</p>}
  <div className="v4-generated-metrics">{panel.series.map((q,i)=><div key={i}><span style={{color:sciColors[q.color]}}>● </span>{q.label}: <ScienceFormula expr={q.expr}/> = <strong>{format(samples[i][inspect][1])}</strong></div>)}</div></>;
 }
 function ScienceView({data,origin,path}){
