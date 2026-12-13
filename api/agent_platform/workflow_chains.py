@@ -181,8 +181,8 @@ def legacy_workflow_contracts():
 def validate_chain(chain: ToolChain, *, dependencies, allow_computer, available=None, contracts=None):
     if contracts is None:
         from .product_appearance import APPEARANCE_WORKFLOW_CONTRACTS
-        from .first_party_chat import WORKSPACE_VALUE_CONTRACTS
-        contracts = {**legacy_workflow_contracts(), **APPEARANCE_WORKFLOW_CONTRACTS, **WORKSPACE_VALUE_CONTRACTS}
+        from .first_party_chat import WORKSPACE_VALUE_CONTRACTS,WORKSPACE_LAYOUT_CONTRACTS
+        contracts = {**legacy_workflow_contracts(), **APPEARANCE_WORKFLOW_CONTRACTS, **WORKSPACE_VALUE_CONTRACTS, **WORKSPACE_LAYOUT_CONTRACTS}
     seen={"origin",*("phase:"+name for name in dependencies)}
     previous_steps={}
     for step in chain.steps:
@@ -208,6 +208,24 @@ def validate_chain(chain: ToolChain, *, dependencies, allow_computer, available=
                     AppearanceInput.model_validate(step.arguments)
             except (ValidationError,ValueError):
                 raise ChainRejected("chain_appearance_patch_invalid") from None
+        if step.tool in {"workspace_layout_get","workspace_layout_update"}:
+            from .first_party_chat import ConversationLayoutPatch
+            try:
+                if step.tool=="workspace_layout_get":
+                    if step.arguments or step.bindings:
+                        raise ValueError("Layout read is conversation-bound")
+                else:
+                    if "layout" not in step.arguments or set(step.arguments)-{"layout","expected_revision"}:
+                        raise ValueError("Layout must be literal")
+                    payload=dict(step.arguments)
+                    revision_ref=step.bindings.get("expected_revision")
+                    if revision_ref is not None:
+                        if previous_steps.get(revision_ref.source) not in {"workspace_layout_get","workspace_layout_update"} or revision_ref.path!=["result","revision"]:
+                            raise ValueError("Layout revision must be read from same conversation")
+                        payload["expected_revision"]=0
+                    ConversationLayoutPatch.model_validate(payload)
+            except (ValueError,TypeError,KeyError):
+                raise ChainRejected("chain_workspace_layout_invalid") from None
         if step.tool in {"workspace_values_get","workspace_values_update"}:
             from .first_party_chat import WorkspaceValuesPatch, _workspace_scalar_values
             from uuid import UUID

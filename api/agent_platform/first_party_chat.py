@@ -667,6 +667,41 @@ WORKSPACE_VALUE_CONTRACTS={
 }
 
 
+
+WORKSPACE_LAYOUT_CONTRACTS={
+    "workspace_layout_get":WorkflowContract("Saved conversation layout and revision","read"),
+    "workspace_layout_update":WorkflowContract("Committed saved conversation layout and revision","write",("expected_revision",)),
+}
+
+
+def workspace_layout_tools(*,owner,conversation_id,db_factory,authorize,durable=False):
+    from langchain_core.tools import tool,ToolException
+
+    @tool
+    async def workspace_layout_get()->dict:
+        """Read the saved layout and revision of this conversation. Not the current unsaved client preview."""
+        await authorize()
+        async with db_factory() as db:
+            return await _read_conversation_desk(db,owner,conversation_id)
+
+    @tool
+    async def workspace_layout_update(expected_revision:int,layout:dict|None)->dict:
+        """Confirmed durable plan only: save the literal layout for this conversation, or null to reset. No account, project, permission or provider mutation."""
+        if not durable:
+            raise ToolException("Use the native layout preview for immediate edits, or confirm a durable plan for scheduled changes")
+        await authorize()
+        payload=ConversationLayoutPatch(expected_revision=expected_revision,layout=layout)
+        async with db_factory() as db:
+            receipt=await _write_conversation_desk(db,owner,conversation_id,payload)
+            checked=await _read_conversation_desk(db,owner,conversation_id)
+            if checked!=receipt:
+                raise ToolException("Layout write outcome unconfirmed; do not replay")
+        from .effect_reconciliation import record_observation
+        return await record_observation(checked,source="workspace_layout_readback",verified=True)
+
+    return [with_workflow_contract(t,WORKSPACE_LAYOUT_CONTRACTS[t.name]) for t in (workspace_layout_get,workspace_layout_update)]
+
+
 def _workspace_scalar_values(values,kind):
     """Convert JSON scalars only, preserving the declared dataset type."""
     if not isinstance(values,list) or not 2<=len(values)<=24:
@@ -3092,6 +3127,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     product_tools.extend(appearance_tools(owner=user,db_factory=_conversation_db,authorize=authorize_product_context,foreground_message=payload.message))
                 if getattr(request.app.state,"personal_workspace_values_ready",False):
                     product_tools.extend(workspace_value_tools(owner=user,conversation_id=conversation_id,db_factory=_conversation_db,authorize=authorize_product_context))
+                if getattr(request.app.state,"personal_conversation_layouts_ready",False):
+                    product_tools.extend(workspace_layout_tools(owner=user,conversation_id=conversation_id,db_factory=_conversation_db,authorize=authorize_product_context))
             if computer_run is not None and (memory_tools or product_tools) and getattr(computer_run, 'warm_reuse_enabled', False):
                 computer_run.disable_warm_reuse()
             agent = build_agent(

@@ -26,13 +26,17 @@ function entryFor(data,origin,path){
    if(!old)return null;
    store.delete(old[0]);
   }
-  const e={state:{values:data.items.map(i=>String(i.value)),revision:null,dirty:false,status:"Checking saved values…"},listeners:new Set(),busy:false,loaded:false,history:{past:[],future:[]},baseline:data.items.map(i=>String(i.value))};
+  const e={conversationId:origin.conversationId,state:{values:data.items.map(i=>String(i.value)),revision:null,dirty:false,status:"Checking saved values…"},listeners:new Set(),busy:false,loaded:false,history:{past:[],future:[]},baseline:data.items.map(i=>String(i.value))};
   e.subscribe=fn=>{e.listeners.add(fn);return()=>e.listeners.delete(fn);};
   e.snapshot=()=>e.state;
   e.update=patch=>{e.state={...e.state,...patch};for(const notify of e.listeners)notify();};
   store.set(key,e);
  }
  return store.get(key);
+}
+export function hasUnsavedWorkspaceValues(session,cid){
+ const store=session&&sessions.get(session);
+ return !!store&&[...store.values()].some(e=>e.conversationId===cid&&(e.state.dirty||e.busy&&!e.background));
 }
 const idle=()=>()=>{};
 async function endpoint(data,origin,path){

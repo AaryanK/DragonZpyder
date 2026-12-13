@@ -6,6 +6,7 @@ import {extractGenerativeUI,GenerativeUI,ApplicationPane,bindApplicationLayout} 
 import {McpWorkspaceApps} from "./McpAppHost.jsx";
 import {NativeFileLibrary} from "./NativeFileLibrary.jsx";
 import {WorkspaceResultCards,validWorkspaceCards} from "./WorkspaceResultCards.jsx";
+import {hasUnsavedWorkspaceValues} from "./workspace-state.js";
 import {DEFAULT_DESK,DESK_PRESETS,DESK_COMPONENTS,DESK_IDS,validDeskLayout,deskSnapshot,editDesk,moveDesk,verifyRecordedLinks,focusDeskGrid,dockDesk,exportDeskConfiguration,importDeskConfiguration} from "./workspace-layout.js";
 
 const route="/dz/v2/personal/projects";
@@ -23,6 +24,7 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto"){
  const transcript=React.useSyncExternalStore(subscribeTranscript,getTranscriptSnapshot,getInitialTranscriptSnapshot);
  const scoped=x=>x?.session===session&&x?.cid===cid;
  const receipt=scoped(loaded)?loaded:null,preview=scoped(draft)?draft:null;
+ const previewRef=React.useRef(null);previewRef.current=preview;
  const chatEntry=local?.session===session?local.chats.get(cid):undefined;
  const chatLayout=receipt?.chatSnapshot?receipt.chatSnapshot.layout??undefined:chatEntry?.layout;
  const personal=session&&Object.hasOwn(DESK_PRESETS,accountPreset)?DESK_PRESETS[accountPreset]:null;
@@ -44,7 +46,7 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto"){
        const project=matches[0]||null;
        const snapshot=project?deskSnapshot(await requestJson(projectPath(project.id),{signal:c.signal})):null;
        const chatSnapshot=result.conversation_layouts_enabled===true?deskSnapshot(await requestJson(chatPath(cid),{signal:c.signal})):null;
-       if(!c.signal.aborted&&active.current===ctx&&current())setLoaded({session,cid,project,snapshot,chatSnapshot});
+       if(!c.signal.aborted&&active.current===ctx&&current())setLoaded(old=>old?.session===session&&old?.cid===cid&&hasUnsavedWorkspaceValues(session,cid)?old:{session,cid,project,snapshot,chatSnapshot});
      }catch(e){if(!c.signal.aborted&&active.current===ctx)setError({session,cid,message:e.message||"Project layout unavailable."});}
    })();
    return()=>{c.abort();if(active.current===ctx)active.current=null;};
@@ -56,11 +58,12 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto"){
    let lastRefresh=Date.now();
    const refreshVisible=()=>{
      const ctx=active.current,now=Date.now();
-     if(document.visibilityState!=="visible"||!current()||!ctx||ctx.writing||now-lastRefresh<1000)return;
+     if(document.visibilityState!=="visible"||!current()||!ctx||ctx.writing||previewRef.current||hasUnsavedWorkspaceValues(session,cid)||now-lastRefresh<1000)return;
      lastRefresh=now;setReload(n=>n+1);
    };
    window.addEventListener("focus",refreshVisible);document.addEventListener("visibilitychange",refreshVisible);
-   return()=>{window.removeEventListener("focus",refreshVisible);document.removeEventListener("visibilitychange",refreshVisible);};
+   const timer=window.setInterval(refreshVisible,30000);
+   return()=>{window.clearInterval(timer);window.removeEventListener("focus",refreshVisible);document.removeEventListener("visibilitychange",refreshVisible);};
  },[session,cid]);
  React.useEffect(()=>{setLocal(old=>old?.session===session?old:null);setDraft(old=>old?.session===session?old:null);},[session]);
  // Only fresh, final native responses can propose an automatic layout.

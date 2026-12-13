@@ -726,10 +726,12 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         workspace_names={"workspace_values_list","workspace_values_get","workspace_values_update"}
         # The workspace binding is optional and must arrive as a complete trusted
         # family. Preserve the previous product scope and duplicate-name guard.
-        base_names=names-workspace_names
+        layout_names={"workspace_layout_get","workspace_layout_update"}
+        base_names=names-workspace_names-layout_names
         allowed_base=(context_names,context_with_rename,appearance_names,context_names|appearance_names,context_with_rename|appearance_names)
         if (product_surface!="dragonzpyder" or base_names not in allowed_base
                 or (names & workspace_names and not workspace_names <= names)
+                or (names & layout_names and not layout_names <= names)
                 or len(names)!=len(product_tools)):
             raise ValueError("Trusted Personal product binding required")
         if context_names <= names:
@@ -738,6 +740,8 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         if appearance_names <= names:
             from .product_appearance import GUIDANCE as appearance_guidance
             prompt += "\n"+appearance_guidance
+        if layout_names <= names:
+            prompt += "\nUse workspace_layout_get to inspect the saved layout for this conversation. For immediate changes propose a native layout preview. For explicitly scheduled or event-triggered changes, review a deterministic workspace_layout_get/update chain with a literal layout and same-conversation revision binding; never apply it immediately or claim client rendering."
     workflow_docs_tools = []
     first_party_selection = product_surface == "dragonzpyder" and interaction_modality == "text" and any(
         getattr(t, "name", "") == "user_context_get" for t in product_tools

@@ -1,5 +1,19 @@
 # Codebase change records
 
+## 2026-12-13 — Durable conversation layout adaptation
+
+- `api/agent_platform/first_party_chat.py`: Bind saved conversation layout discovery and exact reviewed durable mutations to the existing owner revision store and affirmative readback.
+- `api/agent_platform/harness.py`: Admit the complete optional layout tool family only within trusted personal product binding and describe preview versus scheduled updates.
+- `api/agent_platform/workflow_providers.py`: Register layout capability through the existing durable provider registry and check actual storage readiness.
+- `api/agent_platform/native_workflows.py`: Require same-conversation revision binding for recurring/event layout writes, explicit review and current authority at wake.
+- `api/agent_platform/workflow_chains.py`: Validate literal layout and earlier bound revision without allowing provider data to invent layout mutations.
+- `api/tests/test_harness_v2.py`: Construct actual workspace layout and dataset tool combinations, including incomplete-family rejection.
+- `api/tests/test_workflow_reference_contract.py`: Test reviewed layout chain admission and invalid dynamic layout/revision references.
+- `api/tests/test_native_workflows_postgres.py`: Execute a revision-checked layout chain against the real database fixture.
+- `web/frontend/src/workspace-state.js`: Identify unsaved or in-flight values in the current authenticated conversation for safe layout refresh.
+- `web/frontend/src/WorkspaceDesk.jsx`: Poll saved layouts without interrupting a local preview or unsaved dataset edits.
+- `api/agent_platform/surfaces/web.py`: Describe saved layout authority, review and deferred client application behavior accurately.
+
 ## 2026-12-13 — Transactional native application saves
 
 - `api/agent_platform/first_party_chat.py`: Commit two to four exact dataset revisions together through the existing owner-scoped transaction and readback functions, rolling back on any conflict.

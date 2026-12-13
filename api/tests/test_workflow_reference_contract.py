@@ -287,3 +287,24 @@ def test_bound_scalar_dataset_values_and_recurring_revision_policy():
     invalid=steps[:-1]+[{**steps[-1],"bindings":{"expected_revision":ref("read","result","revision"),"values":ref("origin","values")}}]
     with pytest.raises(ChainRejected):
         validate(plan(invalid,ref("write")))
+
+def test_reviewed_workspace_layout_chain_requires_literal_layout_and_local_revision():
+    from uuid import uuid4
+    from agent_platform.native_workflows import WorkflowPlan,trigger_scope,validate_plan,WorkflowPlanRejected
+    layout={"panels":[{"id":"chat","size":1},{"id":"files","size":3}]}
+    steps=[{"id":"read","tool":"workspace_layout_get","arguments":{}},
+           {"id":"write","tool":"workspace_layout_update","arguments":{"layout":layout},
+            "bindings":{"expected_revision":ref("read","result","revision")}}]
+    chain=plan(steps,ref("write","result","revision"))
+    validate(chain)
+    workflow=WorkflowPlan.model_validate({"objective":"Switch layout","request_id":str(uuid4()),"conversation_id":str(uuid4()),
+        "phases":[{"id":"switch","objective":"Switch","required_tool_steps":["write"],"tool_chain":chain.model_dump(mode="json")}]})
+    validate_plan(workflow)
+    assert trigger_scope(workflow)
+    invalid=workflow.model_copy(deep=True)
+    step=invalid.phases[0].tool_chain.steps[-1]
+    step.bindings.clear();step.arguments["expected_revision"]=0
+    with pytest.raises(WorkflowPlanRejected,match="trigger_workspace_revision_binding_required"):
+        trigger_scope(invalid)
+    with pytest.raises(ChainRejected):
+        validate(plan([steps[0],{**steps[1],"arguments":{},"bindings":{"expected_revision":ref("read","result","revision"),"layout":ref("read","result","layout")}}],ref("write")))

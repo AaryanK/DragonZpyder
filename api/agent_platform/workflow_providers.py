@@ -52,6 +52,19 @@ async def bind_workspace_values(plan,context,names):
         db_factory=context.db_factory,authorize=context.authorize,durable=True)
 
 
+def workspace_layout_contracts(plan):
+    from .first_party_chat import WORKSPACE_LAYOUT_CONTRACTS
+    return WORKSPACE_LAYOUT_CONTRACTS
+
+
+async def bind_workspace_layout(plan,context,names):
+    from .first_party_chat import workspace_layout_tools
+    if not getattr(context.app_state,"personal_conversation_layouts_ready",False):
+        raise PermissionError("Workspace layout capability unavailable")
+    return workspace_layout_tools(owner=context.owner,conversation_id=plan.conversation_id,
+        db_factory=context.db_factory,authorize=context.authorize,durable=True)
+
+
 def memory_contracts(plan):
     from .memory import MEMORY_WORKFLOW_CONTRACTS
     return MEMORY_WORKFLOW_CONTRACTS
@@ -112,6 +125,7 @@ REGISTRY=DurableCapabilityRegistry((
     DurableCapabilityProvider("surface",surface_contracts,bind_surface),
     DurableCapabilityProvider("appearance",appearance_contracts,bind_appearance),
     DurableCapabilityProvider("workspace_values",workspace_value_contracts,bind_workspace_values),
+    DurableCapabilityProvider("workspace_layout",workspace_layout_contracts,bind_workspace_layout),
     DurableCapabilityProvider("memory",memory_contracts,bind_memory),
     DurableCapabilityProvider("account",account_contracts,bind_account),
     DurableCapabilityProvider("media",media_contracts,bind_media),

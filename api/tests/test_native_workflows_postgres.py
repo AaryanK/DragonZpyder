@@ -604,6 +604,13 @@ def test_workspace_saved_state_real_postgres_concurrency_and_workflow_readback()
             bound=chat.workspace_value_tools(owner=owner,conversation_id=cid,db_factory=db_factory,authorize=authorize,durable=True)
             result=await execute_chain(chain,tools=bound,dependencies={},origin={},authorize=authorize,allow_computer=False)
             assert result["output"]==["12","34"]
+            layout_chain=ToolChain.model_validate({"steps":[{"id":"read","tool":"workspace_layout_get","arguments":{}},
+                {"id":"write","tool":"workspace_layout_update","arguments":{"layout":{"panels":[{"id":"chat","size":1},{"id":"files","size":3}]}},
+                 "bindings":{"expected_revision":{"source":"read","path":["result","revision"]}}}],
+                "result":{"source":"write","path":["result","revision"]}})
+            layout_tools=chat.workspace_layout_tools(owner=owner,conversation_id=cid,db_factory=db_factory,authorize=authorize,durable=True)
+            layout_result=await execute_chain(layout_chain,tools=layout_tools,dependencies={},origin={},authorize=authorize,allow_computer=False)
+            assert layout_result["output"]==2
             async with db_factory() as db:
                 key=await chat._workspace_value_key(db,owner,cid,rid,path,digest)
                 assert await chat._read_workspace_values(db,key)=={"revision":3,"values":["12","34"]}
