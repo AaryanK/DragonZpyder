@@ -2098,3 +2098,47 @@ test("long execution exposes bounded semantic activity and preserves every techn
   await panel.getByText("Technical tool names",{exact:true}).click();
   await expect(panel.getByText("mcp_read_search_repositories_abcd1234",{exact:true})).toBeVisible();
 });
+
+
+test("native unsent text survives reload and remains scoped to a verified identity and chat",async({page})=>{
+  const a="00000000-0000-4000-8000-000000000211",b="00000000-0000-4000-8000-000000000212";
+  let owner="draft-account-a",submissions=0;
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,agent_stream_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:owner,display_name:"Draft fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:a,title:"Draft A"},{id:b,title:"Draft B"}]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/conversations/*/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"Stored response"}]}}));
+  await page.route("**/dz/v2/personal/chat*",r=>{submissions++;return r.fulfill({status:500});});
+  await page.goto("/app");
+  await expect(page.getByText("Stored response",{exact:true})).toBeVisible();
+  await page.locator("#message-input").fill("Unsent alpha");
+  await page.getByRole("button",{name:"Draft B",exact:true}).click();
+  await expect(page.locator("#message-input")).toHaveValue("");
+  await page.locator("#message-input").fill("Unsent beta");
+  await page.reload();
+  await expect(page.locator("#message-input")).toHaveValue("Unsent alpha");
+  await page.getByRole("button",{name:"Draft B",exact:true}).click();
+  await expect(page.locator("#message-input")).toHaveValue("Unsent beta");
+  owner="draft-account-b";
+  await page.reload();
+  await expect(page.getByText("Stored response",{exact:true})).toBeVisible();
+  await expect(page.locator("#message-input")).toHaveValue("");
+  await page.getByRole("button",{name:"Draft B",exact:true}).click();
+  await expect(page.locator("#message-input")).toHaveValue("");
+  expect(submissions).toBe(0);
+});
+
+test("already authenticated login entry goes to chat, not account settings",async({page})=>{
+  await page.route("**/dz/recovery/status",r=>r.fulfill({json:{enabled:false}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"returning-owner",display_name:"Returning user"}}));
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.goto("/login");
+  await expect(page).toHaveURL(/\/app$/);
+  await expect(page.locator("#message-input")).toBeVisible();
+});

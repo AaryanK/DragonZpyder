@@ -1,6 +1,7 @@
 import React, {useState,useEffect,useRef,useCallback} from "react";
 import {identityRequest as request,patchWorkspace,readMcpSelection,clearMcpSelection} from "./runtime.jsx";
 import { WorkspaceCenter } from "./WorkspaceCenter.jsx";
+import {clearPersonalDrafts} from "./draft-storage.js";
 import { AppearanceSettings } from "./AppearanceSettings.jsx";
 import { UiIcon } from "./UiIcon.jsx";
 import "./workspace-center.css";
@@ -26,6 +27,7 @@ export function AccountTemplate() {
 <section className={"account-card"+(mode==="profile"&&!loading?" v4-settings-shell":"")} aria-label="DragonZpyder account">
 <a className="dz-auth-brand" href="/" aria-label="DragonZpyder home"><img src="/brand-icon.png" alt="" width="48" height="48"/><span>DragonZpyder</span></a>
 <div className={"message"+(notice.error?" error":"")} id="account-message" role="status" aria-live="polite" hidden={!notice.text}>{notice.text}</div>
+{!loading&&mode==="unavailable"&&<p><button type="button" onClick={()=>location.reload()}>Retry session check</button></p>}
 <div id="account-session-loading" role="status" aria-live="polite" className="dz-session-loading" hidden={!loading}><p>Checking your session…</p><progress aria-label="Checking session"/></div>
 <section id="login-panel" className="account-panel" hidden={loading||mode!=="login"}><h2>Sign in</h2><p className="dz-auth-hint">Continue with Google to sign in or create a new DragonZpyder account if needed. By continuing, you agree to our <a href="/terms.html">Terms</a> and <a href="/privacy.html">Privacy notice</a>.</p><GoogleProvider {...googleProps} active={loginGoogle&&!loading} hostId="google-provider" label="Google sign-in"/><button className="submit dz-discord-provider" type="button" disabled={busy} onClick={auth.discordLogin}>Continue with Discord</button><div className="divider">or use your email</div><form id="login-form" onSubmit={e=>submit(e,"login")}>
 <label htmlFor="login-email">Email address</label><input id="login-email" type="email" required autoComplete="username"/>
@@ -173,6 +175,7 @@ function useAccountController(){
       try{
         const p=await get("/dz/identity/v1/me");if(c.signal.aborted)return;
         if(p?.id){if(adminNext()){location.replace("/admin");return;}
+          if(location.pathname==="/login"&&!["forgot","reset"].includes(requested)){location.replace("/app");return;}
           // Share only the server-confirmed identity with account-scoped panels.
           // The MCP API independently rechecks the browser cookie and CSRF.
           patchWorkspace({firstParty:true,routingResolved:true,session:{scope:"personal",accountId:p.id},profile:{id:p.id,displayName:p.display_name||""},selectedMcpConnections:readMcpSelection(p.id),mcpCatalog:null,nativeApprovalSummary:null});
@@ -238,7 +241,7 @@ function useAccountController(){
     if(url.origin!=="https://discord.com"||url.pathname!=="/oauth2/authorize")throw Error("Invalid Discord authorization URL.");
     location.assign(url.href);
   });};
-  const action=kind=>{if(kind==="logout"&&mode==="profile")void run(async()=>{await request("/dz/identity/v1/logout",{method:"POST",body:{}});clearMcpSelection();patchWorkspace({session:null,profile:null,selectedMcpConnections:[],mcpCatalog:null,nativeApprovalSummary:null});location.replace("/login");});};
+  const action=kind=>{if(kind==="logout"&&mode==="profile")void run(async()=>{await request("/dz/identity/v1/logout",{method:"POST",body:{}});clearMcpSelection();clearPersonalDrafts();patchWorkspace({session:null,profile:null,selectedMcpConnections:[],mcpCatalog:null,nativeApprovalSummary:null});location.replace("/login");});};
   return {mode,busy,profile,notice,loading,show,submit,action,googleRevision,googleCredential,discordLogin,activeRecovery,migrationRecovery,profileName,setProfileName,loginPassword,setLoginPassword,resetEmail,setResetEmail,recoveryEmail};
 }
 

@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { HomeTemplate } from "./HomeTemplate.jsx";
 import { PersonalTemplate } from "./PersonalTemplate.jsx";
 import { AccountTemplate } from "./AccountTemplate.jsx";
-import { RuntimeContext } from "./runtime.jsx";
+import { RuntimeContext, patchWorkspace } from "./runtime.jsx";
 import {applyUiPreferences,readUiPreferences} from "./ui-preferences.js";
 import "./design-tokens.css";
 
@@ -46,13 +46,15 @@ function CompatibilityAdapters({ page }) {
         const {startWorkspaceController}=await import("./workspace-controller.js");
         if(disposed)return;
         stop=startWorkspaceController();
-        await import("../../companion.js");
-        await import("../../dictation.js");
-        await import("../../mesh.js");
-        await import("../../mesh-picker.js");
+        // Optional media adapters must not prevent the native chat controller
+        // or each other from starting. Keep the Mesh picker dependent on Mesh.
+        const optional=async (load,label)=>{try{if(!disposed)await load();return true;}catch{if(!disposed)console.warn("Optional adapter unavailable:",label);return false;}};
+        await optional(()=>import("../../companion.js"),"voice");
+        await optional(()=>import("../../dictation.js"),"dictation");
+        if(await optional(()=>import("../../mesh.js"),"direct models"))await optional(()=>import("../../mesh-picker.js"),"model picker");
       }
     };
-    initialise().catch(error => {if(!disposed)console.error("DragonZpyder initialisation failed",error);});
+    initialise().catch(() => {if(!disposed)patchWorkspace({authError:"The workspace could not start. Try again.",runtime:{mode:"error",text:"Workspace unavailable"}});});
     return()=>{disposed=true;stop?.();};
   }, [page]);
   return null;

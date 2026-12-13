@@ -1,5 +1,16 @@
 # Codebase change records
 
+## 2026-12-12 — FE-01 and FE-02 native startup and draft recovery increment
+
+- `web/frontend/src/runtime.jsx`: Persist only editable native text against the verified account and conversation.
+- `web/frontend/src/workspace-controller.js`: Restore scoped unsent text without resubmitting requests, and clear it on confirmed sign-out.
+- `web/frontend/src/AccountTemplate.jsx`: Return authenticated login entry to chat, expose session retry, and clear draft storage on logout.
+- `web/frontend/src/pages.jsx`: Report startup failure and isolate optional compatibility adapter initialization failures.
+- `web/frontend/tests/native-routing.spec.js`: Exercise refresh recovery, conversation and owner isolation, and authenticated login routing.
+- `web/frontend/src/draft-storage.js`: Bound tab-local text-only draft storage and validate the authenticated account before restoration.
+
+Only tab-local text recovery is implemented. Attachments and consent remain volatile; no automatic replay, cross-device synchronization or persistent browser-close recovery is claimed. Exact-head and authenticated acceptance pending.
+
 ## 2026-12-12 — Browser qualification corrections
 
 - `web/frontend/src/voice-orb.css`: remove the external Google Fonts stylesheet and use the existing locally bundled DM Sans fallback for voice typography.
