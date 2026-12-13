@@ -3352,3 +3352,11 @@ Source-grounded discovery only, not native interactive GenUI or signed APK accep
 - `web/frontend/src/LuminousShell.jsx`: gate capability prompts against the current native capability receipt.
 - `web/frontend/src/PersonalTemplate.jsx`: pass current native capabilities to welcome prompts.
 - `web/frontend/tests/native-routing.spec.js`: verify table edits can be staged for user review without overwriting an existing draft.
+
+## 2026-12-13 — App resource size and capability advertising regressions
+- `api/agent_platform/mcp_host.py`: dedicated 1 MiB HTML / 2 MiB serialized resource bound and resource-only SDK SSE allowance, ordinary result bound unchanged.
+- `api/agent_platform/mcp_network_boundary.py`: apply the larger output allowance only to the exact app_resource operation at both process boundaries.
+- `apps/sandbox_runner/mcp_runner.mjs`: match the operation-specific output cap on the signed host.
+- `web/frontend/src/McpAppHost.jsx`: allow the bounded resource initialization message only from the parent; retain smaller app message limit.
+- `web/frontend/tests/native-routing.spec.js`: qualify real official SDK fixture within the resource-specific size bound.
+- `web/frontend/tests/ui.spec.js`: update rollback fixture to assert unavailable capabilities are not advertised.

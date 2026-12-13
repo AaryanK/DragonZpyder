@@ -281,10 +281,12 @@ test("V4 navigation, phone composer and context panel work in both themes", asyn
   }
 });
 
-test("canonical Luminous welcome presents four real chat entry actions and preserves V3 rollback", async ({page})=>{
+test("canonical Luminous welcome advertises only available capabilities and preserves V3 rollback", async ({page})=>{
   await expect(page.locator("#app-shell")).toHaveClass(/dz-luminous-v4/);
   await expect(page.getByRole("heading",{name:"What can I help you with?"})).toBeVisible();
-  await expect(page.locator(".v4-quick-card")).toHaveCount(4);
+  await expect(page.locator(".v4-quick-card")).toHaveCount(1);
+  await expect(page.getByRole("button",{name:/Research anything/})).toBeVisible();
+  await expect(page.getByRole("button",{name:/Use the computer/})).toHaveCount(0);
   await expect(page.locator("#composer")).toBeVisible();
   await expect(page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Chat",exact:true})).toHaveAttribute("aria-current","page");
   await page.goto("/app?ui=v3");

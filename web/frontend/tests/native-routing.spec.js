@@ -2436,7 +2436,7 @@ test("official MCP App SDK view runs in isolated nested frames and uses only bou
  document.getElementById("denied").onclick=async()=>{try{const r=await app.callServerTool({name:"delete",arguments:{}});output.textContent=r.isError?"denied":"unexpected success";}catch{output.textContent="denied";}};
  `,resolveDir:process.cwd(),loader:"js"},bundle:true,write:false,format:"iife",platform:"browser",minify:true});
  const html='<html><body><div id="ready">starting</div><div id="isolation"></div><button id="read">Refresh data</button><button id="denied">Unauthorized operation</button><div id="output"></div><script>'+script.outputFiles[0].text.replace(/<\/script/gi,"<\\/script")+'</'+'script></body></html>';
- expect(Buffer.byteLength(html)).toBeLessThan(160000);
+ expect(Buffer.byteLength(html)).toBeLessThan(1048576);
  const sha256=createHash("sha256").update(html).digest("hex"),base="**/dz/internal/mcp/connections/"+alias+"/app-views";
  let reads=0,opens=0;
  await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);

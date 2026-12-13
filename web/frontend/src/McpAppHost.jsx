@@ -16,14 +16,14 @@ export function sandboxDocument(origin){
  const innerPolicy="default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
  return '<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\' blob:; style-src \'unsafe-inline\'; img-src data: blob:; media-src data: blob:; font-src data:; frame-src about: blob: data:; connect-src \'none\'; base-uri \'none\'; form-action \'none\'; object-src \'none\'"><style>html,body{margin:0;height:100%;overflow:hidden}iframe{width:100%;height:100%;border:0;display:block}</style><iframe title="Provider app view" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe><script>'+
  'const origin='+trustedOrigin+',policy='+JSON.stringify(innerPolicy)+',frame=document.querySelector("iframe");let loaded=false,count=0;'+
- 'window.addEventListener("message",e=>{const m=e.data;if(!m||typeof m!=="object"||Array.isArray(m)||m.jsonrpc!=="2.0")return;try{if(JSON.stringify(m).length>220000)return;}catch{return;}'+
- 'if(e.source===parent&&e.origin===origin){if(m.method==="ui/notifications/sandbox-resource-ready"){if(loaded||typeof m.params?.html!=="string"||m.params.html.length>160000)return;loaded=true;frame.srcdoc="<meta http-equiv=\\"Content-Security-Policy\\" content=\\""+policy+"\\">"+m.params.html;return;}if(loaded)frame.contentWindow.postMessage(m,"*");}'+
+ 'window.addEventListener("message",e=>{const m=e.data;if(!m||typeof m!=="object"||Array.isArray(m)||m.jsonrpc!=="2.0")return;try{if(JSON.stringify(m).length>(e.source===parent&&m.method==="ui/notifications/sandbox-resource-ready"?2097152:220000))return;}catch{return;}'+
+ 'if(e.source===parent&&e.origin===origin){if(m.method==="ui/notifications/sandbox-resource-ready"){if(loaded||typeof m.params?.html!=="string"||m.params.html.length>1048576)return;loaded=true;frame.srcdoc="<meta http-equiv=\\"Content-Security-Policy\\" content=\\""+policy+"\\">"+m.params.html;return;}if(loaded)frame.contentWindow.postMessage(m,"*");}'+
  'else if(loaded&&e.source===frame.contentWindow&&e.origin==="null"&&++count<=800&&m.method!=="ui/notifications/sandbox-proxy-ready"&&m.method!=="ui/notifications/sandbox-resource-ready"){parent.postMessage(m,origin);}});'+
  'parent.postMessage({jsonrpc:"2.0",method:"ui/notifications/sandbox-proxy-ready",params:{}},origin);<'+ '/script>';
 }
 
 async function verifyView(v,tool){
- if(!v||v.tool_name!==tool||typeof v.html!=="string"||bytes(v.html)>160000||!v.html.trim()||
+ if(!v||v.tool_name!==tool||typeof v.html!=="string"||bytes(v.html)>1048576||!v.html.trim()||
     !/^[a-f0-9]{64}$/.test(v.sha256)||typeof v.view_token!=="string"||v.view_token.length>2048||
     !Array.isArray(v.read_tools)||v.read_tools.length>40||!v.read_tools.every(toolValid)||!globalThis.crypto?.subtle)throw Error("Invalid app view receipt.");
  const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(v.html))),b=>b.toString(16).padStart(2,"0")).join("");

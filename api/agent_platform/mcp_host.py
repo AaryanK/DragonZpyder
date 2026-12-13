@@ -24,7 +24,8 @@ MAX_PAGES = 12
 MAX_ITEMS = 500
 MAX_SCHEMA_BYTES = 32000
 MAX_RESULT_BYTES = 512000
-MAX_APP_HTML_BYTES = 160000
+MAX_APP_HTML_BYTES = 1024 * 1024
+MAX_APP_WIRE_BYTES = 2 * 1024 * 1024
 MAX_OPERATION_SECONDS = 30
 # SSE bounds and transport signatures were introduced in SDK 2.3.0.
 # Qualify each upgrade explicitly rather than advertising unknown releases.
@@ -164,7 +165,7 @@ async def open_sdk_client(grant,*,interactive_form=False,metadata_only=False):
                 **({"proxy":"http://127.0.0.1:18443"} if os.getenv("DRAGONZPYDER_MCP_ISOLATED_CHILD")=="1" else {}),
                 event_hooks={"request":[check_request]},
                 limits=httpx.Limits(max_connections=4,max_keepalive_connections=2)) as http:
-            transport=streamable_http_client(grant.url,http_client=http,max_sse_event_size=MAX_RESULT_BYTES)
+            transport=streamable_http_client(grant.url,http_client=http,max_sse_event_size=MAX_APP_WIRE_BYTES if grant.primitive_kind=="resource" and str(grant.primitive_id).startswith("ui://") else MAX_RESULT_BYTES)
             async def reject_callback(*args,**kwargs):
                 raise McpHostUnavailable("Unapproved callback")
             options={"elicitation_callback":reject_callback} if interactive_form else {}
@@ -531,7 +532,7 @@ async def read_reviewed_app_resource(grant, *, tool_name):
             if resources.get(tool_name)!=uri:
                 raise McpHostUnavailable("MCP app resource association changed")
             raw=_wire(await client.read_resource(uri,cache_mode="bypass"))
-    if raw.get("resultType",raw.get("result_type","complete"))!="complete" or _size(raw)>MAX_RESULT_BYTES:
+    if raw.get("resultType",raw.get("result_type","complete"))!="complete" or _size(raw)>MAX_APP_WIRE_BYTES:
         raise McpHostUnavailable("MCP app resource incomplete or oversized")
     items=raw.get("contents")
     if not isinstance(items,list) or len(items)!=1 or not isinstance(items[0],dict):
