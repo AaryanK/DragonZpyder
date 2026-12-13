@@ -238,7 +238,9 @@ class GoogleStatelessClient:
         from .google_workspace_mcp import endpoint
         from .workspace_results import validate_calendar_arguments,validate_calendar_result,result_object
         calendar=self.grant.url==endpoint("calendar")
-        if calendar:validate_calendar_arguments(name,arguments)
+        if calendar:
+            try:validate_calendar_arguments(name,arguments)
+            except ValueError:raise McpHostUnavailable("MCP arguments do not satisfy the advertised schema") from None
         params={"name":name,"arguments":arguments}
         if request_state is not None:
             if not self.interactive or not input_responses:
@@ -249,12 +251,15 @@ class GoogleStatelessClient:
             if not self.interactive or not allow_input_required:
                 raise McpHostUnavailable("Workspace approval capability required")
             return raw
-        if calendar and not raw.get("isError"):validate_calendar_result(name,raw)
+        if calendar and not raw.get("isError"):
+            try:validate_calendar_result(name,raw)
+            except ValueError:raise McpHostUnavailable("Invalid MCP structured content") from None
         schema=self.output_schemas.get(name)
         if schema and not raw.get("isError"):
             from jsonschema.validators import validator_for
+            from referencing import Registry
             try:
-                validator_for(schema)(schema).validate(result_object(raw))
+                validator_for(schema)(schema,registry=Registry()).validate(result_object(raw))
             except Exception:
                 raise McpHostUnavailable("Modern MCP output schema validation failed") from None
         return raw
