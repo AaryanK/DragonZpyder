@@ -1,5 +1,19 @@
 # Codebase change records
 
+## 2026-12-13 — FE15 workflow builder and live runtime status accuracy
+
+- `web/frontend/src/WorkflowReview.jsx`: Reuse graph authoring for fresh and revised tasks; support one-shot, recurring and supported event trigger intent, editable required output names, expected answer, and advanced deterministic chain JSON. All changes prepare an explicit unsent chat draft for current contract and authorization review.
+- `web/frontend/src/NativeGoals.jsx`: Add new workflow builder and create-revision action from owner-scoped registered phase records; never modify or cancel the old schedule automatically.
+- `api/agent_platform/native_workflows.py`: Return owner-visible objective, phase timing, acceptance and deterministic chain specifications for graph revision; no grant reuse or schedule mutation.
+- `web/frontend/src/design-tokens.css`: Style graph trigger selection consistently with the product.
+- `apps/sandbox_runner/namespace_backend.mjs`: Correct signed runtime status so an owned running namespace is not classified as expired and ambiguous nonlocal records remain unknown.
+- `apps/sandbox_runner/namespace_backend.test.mjs`: Verify running, idle, expired, stopped and unknown runtime states using synthetic scoped records.
+- `api/agent_platform/first_party_chat.py`: Expose whether a recorded allocation has a matching owner-scoped accepted chat request that can be cancelled; no raw runtime IDs or arbitrary process termination.
+- `web/frontend/src/PersonalTemplate.jsx`: Request cancellation for eligible matched agent tasks, verify acknowledgement and distinguish requested stop from actual settlement.
+- `web/frontend/tests/native-routing.spec.js`: Verify task-page workflow construction, clone-to-draft handoff and actual local provider image decoding in the responsive screenshot matrix.
+- Remaining production limits: isolated commands are bounded per operation, not an interactive PTY or always-on remote desktop; per-namespace CPU/RAM telemetry and arbitrary active process termination require a separate execution-control contract. Production acceptance pending.
+
+
 ## 2026-12-13 — FE15 interactive graph, provider artwork, isolated command console and pixel comparisons
 
 - `web/frontend/src/WorkflowReview.jsx`: Draw actual declared dependency edges, add drag reorder with topological validation and keyboard fallback; preserve explicit fresh-review boundary for edits.
