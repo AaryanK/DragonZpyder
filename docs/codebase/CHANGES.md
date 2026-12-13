@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-12-13 — Isolate restored application switch qualification
+
+- `web/frontend/tests/native-routing.spec.js`: Remove unused third rearrangement response from the two-application switch fixture, select the test conversation explicitly, and bound individual browser operations to surface the actual failing stage rather than an opaque suite timeout. Exact-head browser acceptance remains required.
+
 ## 2026-12-13 — Authenticated adaptive workspace acceptance case
 
 - `web/frontend/scripts/live-acceptance.mjs`: Add exact-staging adaptive fixture acceptance for native rendering, reactive margin, atomic saves, stale-batch rollback, cross-owner denial, independent mobile-emulated session and optional real finite Hatchet update with browser pages closed. Explicit disposable fixture and operator credentials required; no live execution claimed.
