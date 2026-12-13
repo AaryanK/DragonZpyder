@@ -49,7 +49,7 @@ export function useSharedWorksheet(data,origin,path){
  const state=React.useSyncExternalStore(entry?.subscribe||idle,entry?.snapshot||localSnapshot,entry?.snapshot||localSnapshot);
  async function load(force=false,background=false){
   if(!entry||!current(origin)||entry.busy||entry.loaded&&!force||background&&(entry.state.dirty||Date.now()-(entry.lastRefresh||0)<10000))return;
-  entry.busy=true;entry.lastRefresh=Date.now();
+  entry.busy=true;entry.background=background;entry.lastRefresh=Date.now();
   if(!background)entry.update({status:"Checking saved values…"});
   try{
    const url=await endpoint(data,origin,path);
@@ -64,7 +64,7 @@ export function useSharedWorksheet(data,origin,path){
    if(entry.state.dirty&&!force){entry.update({revision:r.revision===0?0:null,status:r.revision===0?"Unsaved changes":"Saved values already exist; reload to review before saving your draft"});return;}
    entry.update({revision:r.revision,values:r.values||data.items.map(i=>String(i.value)),dirty:false,status:r.revision?"Saved values restored":"Not saved"});
   }catch{if(current(origin)&&!background){entry.loaded=true;entry.update({status:"Saved values unavailable; local edits only"});}}
-  finally{entry.busy=false;entry.update({});}
+  finally{entry.busy=false;entry.background=false;entry.update({});}
  }
  React.useEffect(()=>{
   void load();
@@ -77,7 +77,7 @@ export function useSharedWorksheet(data,origin,path){
  },[entry,origin?.selectionVersion]);
  const setValues=next=>{
   if(!entry){if(!origin)setLocal(old=>({...old,values:typeof next==="function"?next(old.values):next}));return;}
-  if(!current(origin)||entryFor(data,origin,path)!==entry||entry.busy&&entry.state.revision!==null)return;
+  if(!current(origin)||entryFor(data,origin,path)!==entry||entry.busy&&!entry.background&&entry.state.revision!==null)return;
   const result=typeof next==="function"?next(entry.state.values):next;
   if(!Array.isArray(result)||result.length!==data.items.length||result.some(v=>typeof v!=="string"||v.length>(kindOf(data)==="text"?500:32)))return;
   entry.update({values:result.slice(),dirty:true,status:"Unsaved changes"});
