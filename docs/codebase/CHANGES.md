@@ -3287,3 +3287,10 @@ Source-grounded discovery only, not native interactive GenUI or signed APK accep
 - `web/frontend/src/admin.jsx`: validate correlation identifiers and date range locally before submitting read-only evidence requests.
 - `web/frontend/scripts/live-acceptance.mjs`: opt-in staging-only frontend case for returning login, draft reload, local appearance edits, revision readback, cross-owner isolation and cleanup.
 - `web/frontend/tests/native-routing.spec.js`: regression that prevents replaying uncertain workflow stop and requires refreshed records.
+
+## 2026-12-13 — Google Workspace MCP provider profiles (PR #379)
+
+- `api/agent_platform/google_workspace_mcp.py`: Define opt-in, service-specific profiles and fixed Google OAuth parameters using dedicated credentials. Called by the provider registry and connection lifecycle; live provider qualification pending.
+- `api/agent_platform/mcp_connections.py`: Integrate pinned Google profiles with existing owner/session-bound PKCE, encrypted token persistence and refresh; preserve generic provider discovery and resource parameters. Offline regression checks added; live grant and callback tests pending.
+- `api/agent_platform/mcp_network_boundary.py`: Admit the exact Google token POST endpoint only for a pinned Workspace provider, preserving unrelated issuer rules and signed namespace execution. Test unreviewed host/path/method rejection; live execution-host verification pending.
+- `api/tests/test_google_workspace_mcp.py`: Exercise opt-in registry behavior, scopes, offline parameters and token endpoint restrictions without real secrets or network calls. API and MCP security CI passed on initial revision; latest checks pending.
