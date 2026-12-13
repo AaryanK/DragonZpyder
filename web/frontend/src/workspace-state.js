@@ -89,7 +89,7 @@ export function useSharedWorksheet(data,origin,path){
   entry.update({values:result.slice(),dirty,status:dirty?"Unsaved changes":entry.state.revision?"Saved values restored":"Not saved"});
  };
  async function save(){
-  if(!entry||!current(origin)||entry.busy||entry.state.revision===null||!entry.state.dirty||!entry.state.values.every(v=>validValue(data,v)))return;
+  if(!entry||!current(origin)||entry.busy||entry.state.revision===null||(!entry.state.dirty&&entry.state.revision!==0)||!entry.state.values.every(v=>validValue(data,v)))return;
   entry.busy=true;entry.update({status:"Saving…"});
   try{
    const url=await endpoint(data,origin,path);
@@ -109,5 +109,5 @@ export function useSharedWorksheet(data,origin,path){
   const dirty=JSON.stringify(next.values)!==JSON.stringify(entry.baseline);
   entry.update({values:next.values,dirty,status:dirty?"Unsaved changes":entry.state.revision?"Saved values restored":"Not saved"});
  }
- return {values:state.values,setValues,status:state.status,canUndo:!!entry&&!entry.busy&&state.revision!==null&&entry.history.past.length>0,canRedo:!!entry&&!entry.busy&&state.revision!==null&&entry.history.future.length>0,undo:()=>historyMove("undo"),redo:()=>historyMove("redo"),canSave:!!entry&&state.revision!==null&&state.dirty&&state.values.every(v=>validValue(data,v))&&!entry.busy,save,canReload:!!entry&&!entry.busy,reload:()=>{if(!entry?.state.dirty||window.confirm("Discard unsaved values and reload the saved worksheet?"))void load(true);}};
+ return {values:state.values,setValues,status:state.status,canUndo:!!entry&&!entry.busy&&state.revision!==null&&entry.history.past.length>0,canRedo:!!entry&&!entry.busy&&state.revision!==null&&entry.history.future.length>0,undo:()=>historyMove("undo"),redo:()=>historyMove("redo"),canSave:!!entry&&state.revision!==null&&(state.dirty||state.revision===0)&&state.values.every(v=>validValue(data,v))&&!entry.busy,save,canReload:!!entry&&!entry.busy,reload:()=>{if(!entry?.state.dirty||window.confirm("Discard unsaved values and reload the saved worksheet?"))void load(true);}};
 }

@@ -273,3 +273,17 @@ export function datasetHistoryMove(history,current,direction){
  if(direction==="redo"&&history.future.length)return {values:history.future[0].slice(),history:{past:[...history.past,current.slice()].slice(-40),future:history.future.slice(1)}};
  return null;
 }
+
+
+// Portable layouts contain presentation only, never data or response bindings.
+export function exportDeskConfiguration(layout){
+ if(!validDeskLayout(layout)||Object.hasOwn(layout,"application"))return null;
+ return JSON.stringify({version:1,layout},null,2);
+}
+export function importDeskConfiguration(raw){
+ if(typeof raw!=="string"||raw.length>8192)return null;
+ try{
+  const parsed=JSON.parse(raw);
+  return exact(parsed,["version","layout"])&&parsed.version===1&&validDeskLayout(parsed.layout)&&!Object.hasOwn(parsed.layout,"application")?parsed.layout:null;
+ }catch{return null;}
+}

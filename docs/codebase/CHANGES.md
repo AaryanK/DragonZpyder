@@ -1,5 +1,15 @@
 # Codebase change records
 
+## 2026-12-13 — Simplified controls, portable layout and semantic browser acceptance
+
+- `web/frontend/src/workspace-state.js`: Permit explicit save of valid initial dataset values without requiring artificial changes.
+- `web/frontend/src/GenerativeUI.jsx`: Preserve exact stored schema ordering when opening an existing saved object in a later response.
+- `web/frontend/src/workspace-layout.js`: Serialize and validate portable native panel configurations without data or response-bound application identity.
+- `web/frontend/src/WorkspaceDesk.jsx`: Collapse advanced arrangement controls and provide user-controlled configuration export and import preview.
+- `web/frontend/src/design-tokens.css`: Style compact layout customization and portable configuration inputs.
+- `web/frontend/scripts/test-workspace-runtime.mjs`: Verify portable configuration roundtrip and rejection of unknown or bound fields.
+- `web/frontend/tests/native-routing.spec.js`: Update layout control acceptance and cover semantic matrix filtering, reactive aggregation, undo/redo and initial explicit saves.
+
 ## 2026-12-13 — Stable saved application object aliases
 
 - `api/agent_platform/first_party_chat.py`: Extend the existing owner-scoped dataset table with optional schema and stable object aliases, digest validation and scoped object reads; preserve existing keys and workflow receipts.

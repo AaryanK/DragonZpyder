@@ -1,7 +1,7 @@
 import {evaluateWorkbook} from "../src/workbook-calc.js";
 import test from "node:test";
 import assert from "node:assert/strict";
-import {datasetMatrix,aggregateDatasetComparison,datasetHistoryChange,datasetHistoryMove,focusDeskGrid,normalizeProposalLayout,buildDatasetArguments,deriveNumericDataset,projectRecordedDataset,validDeskLayout,deskGrid,dockDesk,editDesk,DEFAULT_DESK} from "../src/workspace-layout.js";
+import {exportDeskConfiguration,importDeskConfiguration,datasetMatrix,aggregateDatasetComparison,datasetHistoryChange,datasetHistoryMove,focusDeskGrid,normalizeProposalLayout,buildDatasetArguments,deriveNumericDataset,projectRecordedDataset,validDeskLayout,deskGrid,dockDesk,editDesk,DEFAULT_DESK} from "../src/workspace-layout.js";
 test("recursive layouts, tabs, docking and legacy compatibility",()=>{
  const tree={panels:DEFAULT_DESK.panels,tree:{type:"split",axis:"horizontal",children:[{type:"split",axis:"vertical",children:[{type:"panel",id:"work"},{type:"panel",id:"sources"}]},{type:"panel",id:"chat"}]}};
  assert.ok(validDeskLayout(DEFAULT_DESK));assert.ok(validDeskLayout(tree));
@@ -124,4 +124,14 @@ test("dataset history is bounded and redo is invalidated by a new edit",()=>{
  assert.equal(h.future.length,0);
  for(let i=0;i<50;i++)h=datasetHistoryChange(h,[String(i),"0"],[String(i+1),"0"]);
  assert.equal(h.past.length,40);
+});
+
+test("portable native layouts exclude response identity and untrusted fields",()=>{
+ const layout={panels:[{id:"chat",size:2},{id:"files",size:3}]};
+ assert.deepEqual(importDeskConfiguration(exportDeskConfiguration(layout)),layout);
+ assert.equal(importDeskConfiguration(JSON.stringify({version:1,layout,token:"secret"})),null);
+ assert.equal(importDeskConfiguration(JSON.stringify({version:2,layout})),null);
+ const bound={panels:[{id:"chat",size:2},{id:"c_editor",size:3}],application:{request_id:"00000000-0000-4000-8000-000000000001",widget_index:0}};
+ assert.equal(exportDeskConfiguration(bound),null);
+ assert.equal(importDeskConfiguration(JSON.stringify({version:1,layout:bound})),null);
 });

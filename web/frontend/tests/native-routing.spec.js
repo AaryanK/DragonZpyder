@@ -2365,6 +2365,7 @@ test("research desk previews, rearranges, preserves edits, saves project and rel
  await work.getByRole("button",{name:"Use working table in chat"}).click();
  await expect(chat).toHaveValue(/Workspace selection for my next request[\s\S]*"Carbon","6"/);
  await chat.fill("Unsent research draft");
+ await controls.getByText("Customize layout",{exact:true}).click();
  const move=controls.getByRole("button",{name:"Move Work Area earlier"});
  await move.focus();await page.keyboard.press("Enter");
  await expect(cell).toHaveValue("6");
@@ -2419,6 +2420,7 @@ test("adaptive desk accepts optional registered panels and never auto-opens hist
  await expect(page.getByRole("region",{name:"Files",exact:true})).toContainText("No recorded conversation files");
  await expect(page.getByRole("region",{name:"Activity",exact:true})).toContainText("No execution receipt");
  await expect(page.getByRole("region",{name:"Work Area",exact:true})).not.toBeVisible();
+ await controls.getByText("Customize layout",{exact:true}).click();
  await controls.getByRole("button",{name:"Move Files earlier"}).click();
  await controls.getByRole("button",{name:"Cancel",exact:true}).click();
  await expect(controls).toHaveCount(0);
@@ -2609,6 +2611,7 @@ test("recorded MCP app result adapts once, loads actual SDK data, stages context
  await expect(page.getByText("Completed app read",{exact:true})).toBeVisible();
  await expect(controls).toHaveCount(0);expect(opens).toBe(1);
  await page.getByRole("button",{name:"Preview research desk"}).click();
+ await controls.getByText("Customize layout",{exact:true}).click();
  await controls.getByRole("combobox",{name:"Preview a workspace preset"}).selectOption("apps");
  await expect(result).toBeVisible();
  mismatch=true;await result.getByRole("button",{name:"Open result view"}).click();
@@ -2661,6 +2664,7 @@ test("separate Web sessions reconcile shared project revisions without overwriti
    if(await rebase.count())await rebase.click();
    await expect(c.getByRole("button",{name:"Save to this project"})).toBeEnabled();
   }
+  await cb.getByText("Customize layout",{exact:true}).click();
   await cb.getByRole("combobox",{name:"Preview a workspace preset"}).selectOption("development");
   await b.locator("#message-input").fill("Do not lose this draft");
   await ca.getByRole("button",{name:"Save to this project"}).click();
@@ -3059,6 +3063,60 @@ test("independent application panes share dataset and restore exact response lay
 });
 
 
+
+test("semantic matrix and analysis share edits, sorting, undo and initial save",async({page})=>{
+ const cid="00000000-0000-4000-8000-000000000811",other="00000000-0000-4000-8000-000000000812",rid="00000000-0000-4000-8000-000000000813";
+ const proposal={"version":7,"type":"workspace_application","title":"Unified analysis","layout":{"panels":[{"id":"chat","size":1},{"id":"c_matrix","size":3},{"id":"c_analysis","size":3}],"columns":[["chat"],["c_matrix","c_analysis"]]},"datasets":[{"id":"d_revenue","title":"Revenue","kind":"numeric","items":[{"label":"January","value":100},{"label":"February","value":300}]},{"id":"d_cost","title":"Expenses","kind":"numeric","items":[{"label":"February","value":150},{"label":"January","value":80}]}],"components":[{"id":"c_matrix","title":"Editable records","view":"matrix","datasets":["d_revenue","d_cost"]},{"id":"c_analysis","title":"Analysis","view":"analysis","datasets":["d_revenue","d_cost"],"operation":"profit_margin"}]};
+ const fence=d=>["\x60\x60\x60dz-ui",JSON.stringify(d),"\x60\x60\x60"].join("\n");
+ await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+ let writes=0,chatWrites=0;
+ let snapshot={revision:0,layout:null,previous_layout:null};const saved=new Map();
+ await page.setViewportSize({width:1560,height:900});
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,artifacts_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"worksheet-owner",display_name:"Worksheet fixture"}}));
+ await page.route("**/dz/v2/personal/appearance",r=>{
+   if(r.request().method()!=="GET")writes++;
+   return r.fulfill({json:{revision:0,preferences:{workspacePreset:"auto"}}});
+ });
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Worksheet conversation"},{id:other,title:"Unrelated conversation"}]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/projects",r=>r.fulfill({json:{projects:[],conversation_layouts_enabled:true}}));
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/layout",r=>{
+   if(r.request().method()==="PATCH"){const body=r.request().postDataJSON();expect(body.expected_revision).toBe(snapshot.revision);chatWrites++;snapshot={revision:snapshot.revision+1,layout:body.layout,previous_layout:snapshot.layout};}
+   return r.fulfill({json:snapshot});
+ });
+ await page.route("**/dz/v2/personal/conversations/"+other+"/layout",r=>r.fulfill({json:{revision:0,layout:null,previous_layout:null}}));
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/widgets/"+rid+"/**",r=>{const key=r.request().url();let widget=saved.get(key)||{revision:0,values:null};if(r.request().method()==="PATCH"){const body=r.request().postDataJSON();expect(body.expected_revision).toBe(widget.revision);expect(JSON.parse(body.schema_json).type).toBe("workspace_sheet");widget={revision:widget.revision+1,values:body.values};saved.set(key,widget);}return r.fulfill({json:widget});});
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",widget_request_id:rid,content:fence(proposal)}]}}));
+ await page.route("**/dz/v2/personal/conversations/"+other+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"Unrelated chat."}]}}));
+ await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[]}}));
+ await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
+ await page.goto("/app");
+ const preview=page.getByRole("button",{name:"Preview workspace layout",exact:true});
+ await expect(preview).toBeVisible();
+ await preview.click();
+ const matrix=page.getByRole("region",{name:"Editable records",exact:true});
+ const analysis=page.getByRole("region",{name:"Analysis",exact:true});
+ await expect(analysis.getByLabel("Margin aggregate")).toHaveText("42.5%");
+ await matrix.getByRole("searchbox",{name:"Search records"}).fill("January");
+ await expect(matrix.getByRole("spinbutton",{name:"February Revenue"})).toHaveCount(0);
+ await matrix.getByRole("spinbutton",{name:"January Revenue"}).fill("200");
+ await expect(analysis.getByLabel("Margin aggregate")).toHaveText("54%");
+ await matrix.getByText("Save and history by field",{exact:true}).click();
+ const revenue=matrix.getByRole("region",{name:"Revenue changes",exact:true});
+ await revenue.getByRole("button",{name:"Undo",exact:true}).click();
+ await expect(analysis.getByLabel("Margin aggregate")).toHaveText("42.5%");
+ await revenue.getByRole("button",{name:"Redo",exact:true}).click();
+ await expect(analysis.getByLabel("Margin aggregate")).toHaveText("54%");
+ await revenue.getByRole("button",{name:"Save values",exact:true}).click();
+ await expect(revenue.getByText("Saved to this conversation",{exact:true})).toBeVisible();
+ const cost=matrix.getByRole("region",{name:"Expenses changes",exact:true});
+ await cost.getByRole("button",{name:"Save values",exact:true}).click();
+ await expect(cost.getByText("Saved to this conversation",{exact:true})).toBeVisible();
+ expect(saved.size).toBe(2);
+});
 
 test("typed text application shares editor values with record view across refresh",async({page},testInfo)=>{
  const cid="00000000-0000-4000-8000-000000000811",other="00000000-0000-4000-8000-000000000812",rid="00000000-0000-4000-8000-000000000813";

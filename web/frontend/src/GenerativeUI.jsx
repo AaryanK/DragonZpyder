@@ -388,8 +388,8 @@ function AppearanceEditorWidget({origin,account,onNavigate}){
  if(!same(state))return <p>Open Customize in your signed-in workspace to edit appearance.</p>;
  return <div><p>Choose your own settings. Nothing changes until you save.</p><div className="dz-preference-footer"><button type="button" onClick={()=>{if(same(workspaceState))setOpen(true);}} disabled={open}>Open appearance editor</button><button type="button" onClick={()=>{if(same(workspaceState))onNavigate?.("customize");}}>Open Customize</button></div>{open&&<AppearanceEditor ownerId={origin.session.accountId} account={account} embedded/>}</div>;
 }
-function BoundDatasetView({dataset,view,origin,path,binding,evidence}){
- const data={version:7,type:"workspace_sheet",title:dataset.title,items:dataset.items,...(dataset.kind!=="numeric"?{value_kind:dataset.kind}:{})};
+function BoundDatasetView({dataset,view,origin,path,binding,evidence,schemaData}){
+ const data=schemaData||sharedDatasetData(dataset);
  const state=useSharedWorksheet(data,origin,path);
  const {values,setValues,status,canSave,save,canReload,reload}=state;
  const nums=values.map(v=>String(v).trim()!==""&&number(Number(v))?Number(v):null);
@@ -488,11 +488,11 @@ function SavedObjectView({data,origin}){
     const schema=JSON.parse(r.schema_json);
     const kind=schema.value_kind||"numeric",d={id:"d_saved",title:schema.title,kind,items:schema.items};
     if(r.object_id!==data.object_id||typeof r.request_id!=="string"||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(r.request_id)||typeof r.path!=="string"||!/^(?:[0-9]|[1-5][0-9]|6[0-3])(?:\.[0-7]){0,3}$/.test(r.path)||!exact(schema,["version","type","title","items",...(kind==="numeric"?[]:["value_kind"])])||schema.version!==7||schema.type!=="workspace_sheet"||!label(schema.title)||!["numeric","tasks","text","toggle"].includes(kind)||!bounded(schema.items,2,24)||!schema.items.every(i=>point(i,kind==="numeric"?number:kind==="text"?v=>typeof v==="string"&&v.length<=500:kind==="tasks"?v=>[0,1,2].includes(v):v=>[0,1].includes(v)))||new Set(schema.items.map(i=>i.label)).size!==schema.items.length)throw Error("Invalid object schema");
-    const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(sharedDatasetData(d))));
+    const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(schema)));
     const digest=Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,"0")).join("");
     if(!current()||c.signal.aborted)return;
     if(digest!==r.digest)throw Error("Object identity mismatch");
-    setLoaded({session:origin.session,cid:origin.conversationId,id:data.object_id,dataset:d,requestId:r.request_id,path:r.path});
+    setLoaded({session:origin.session,cid:origin.conversationId,id:data.object_id,dataset:d,schema,requestId:r.request_id,path:r.path});
    }catch(e){if(current()&&!c.signal.aborted)setLoaded({session:origin.session,cid:origin.conversationId,id:data.object_id,error:true});}
   })();
   return()=>c.abort();
@@ -502,7 +502,7 @@ function SavedObjectView({data,origin}){
  if(!entry)return <p role="status">Loading saved application object…</p>;
  if(entry.error)return <p role="alert">Saved object unavailable. No data was copied or changed.</p>;
  const d=entry.dataset;
- return <BoundDatasetView dataset={d} view={d.kind==="numeric"?"grid":d.kind==="tasks"?"board":d.kind==="toggle"?"checklist":"editor"} origin={{...origin,requestId:entry.requestId}} path={entry.path}/>;
+ return <BoundDatasetView dataset={d} view={d.kind==="numeric"?"grid":d.kind==="tasks"?"board":d.kind==="toggle"?"checklist":"editor"} origin={{...origin,requestId:entry.requestId}} path={entry.path} schemaData={entry.schema}/>;
 }
 
 function DerivedDatasetView({application,component,origin,index}){

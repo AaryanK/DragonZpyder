@@ -802,3 +802,12 @@ body:has(.v4-settings-shell){background:var(--dz-shell-bg)}
 .dz-analysis-metrics output{font-size:clamp(17px,2vw,24px);font-weight:650;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .dz-semantic-analysis details,.dz-semantic-matrix details{padding:8px;border:1px solid var(--v4-line);border-radius:8px}
 .dz-semantic-analysis summary,.dz-semantic-matrix summary{cursor:pointer;font-weight:600}
+
+.dz-layout-advanced,.dz-layout-portable{min-width:0;border-top:1px solid var(--v4-line);padding-top:6px}
+.dz-layout-advanced>summary,.dz-layout-portable>summary{font-size:12px;font-weight:600;color:var(--v4-muted);cursor:pointer}
+.dz-layout-advanced[open]>summary{margin-bottom:8px}
+.dz-layout-advanced .dz-desk-arrange{margin:8px 0}
+.dz-layout-portable label{display:grid;gap:4px;font-size:12px}
+.dz-layout-portable textarea{box-sizing:border-box;width:100%;font:inherit;background:var(--v4-fill);color:var(--v4-ink);border:1px solid var(--v4-line);border-radius:8px;padding:8px}
+.dz-desk-toolbar>label{display:flex;align-items:center;gap:5px;font-size:12px}
+.dz-desk-toolbar>label select{max-width:210px;min-height:32px;font:inherit;border:1px solid var(--v4-line);border-radius:8px;background:var(--v4-fill);color:var(--v4-ink)}
