@@ -3294,3 +3294,11 @@ Source-grounded discovery only, not native interactive GenUI or signed APK accep
 - `api/agent_platform/mcp_connections.py`: Integrate pinned Google profiles with existing owner/session-bound PKCE, encrypted token persistence and refresh; preserve generic provider discovery and resource parameters. Offline regression checks added; live grant and callback tests pending.
 - `api/agent_platform/mcp_network_boundary.py`: Admit the exact Google token POST endpoint only for a pinned Workspace provider, preserving unrelated issuer rules and signed namespace execution. Test unreviewed host/path/method rejection; live execution-host verification pending.
 - `api/tests/test_google_workspace_mcp.py`: Exercise opt-in registry behavior, scopes, offline parameters and token endpoint restrictions without real secrets or network calls. API and MCP security CI passed on initial revision; latest checks pending.
+
+## 2026-12-13 — Google OAuth Computer image packaging hotfix
+
+- `apps/sandbox_runner/Dockerfile.namespace`: Copy the Google Workspace provider policy into the shared isolated MCP image and verify imports in both SDK runtimes at build time. Production callback returned 500 after the signed runner returned 503; the missing module is a concrete packaging defect. Rebuild the existing pinned Computer host; live OAuth retry pending.
+- `api/agent_platform/mcp_connection_http.py`: Redirect isolated boundary and timeout failures to an authenticated, clean recovery page without replaying the single-use code or exposing internal exception details. Preserve existing owner/session authorization. Callback regression added; deployment pending.
+- `api/tests/test_mcp_connections.py`: Exercise transport failure callback, clean redirect, no token/code disclosure and single invocation using FastAPI test client.
+- `api/tests/test_google_workspace_mcp.py`: Assert the shared Computer image explicitly includes the policy module and both runtime import checks. Source-level test; image build and actual provider exchange remain separate acceptance.
+- `.github/workflows/mcp-connections.yml`: Include Google policy and Dockerfile changes in security workflow triggers, and explicitly execute Google regression tests in the offline contract job.
