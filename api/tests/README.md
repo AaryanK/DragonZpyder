@@ -151,3 +151,6 @@ The browser uses local AudioWorklet energy-based utterance detection, OpenRouter
 - `test_user_context.py`: mock projection, reauthorization, account scoping and bounded title-search fixtures; not live integration evidence.
 
 V4 secondary pages: Memory, Approvals and Customize use existing authorized operations; settings uses responsive card layout. Personal project folders are owner-scoped, additive PostgreSQL storage with authenticated CRUD and assignment; folder deletion preserves conversations; no folder-based execution authority. CI and production checks pending.
+
+### Google Workspace MCP
+- [test_google_workspace_mcp.py](test_google_workspace_mcp.py): Offline provider registry, service scopes and exact token endpoint authorization regressions. Does not prove live provider readiness.
