@@ -45,6 +45,16 @@ function validateLayout(v,extra=null){
  else return false;
  return flat.length===ids.length&&new Set(flat).size===ids.length&&flat.every(id=>ids.includes(id));
 }
+// Normalize presentation-only shorthand before strict validation. Never repair
+// unknown keys, duplicates, invalid trees, authority, or persisted receipts.
+export function normalizeProposalLayout(layout,ids=null){
+ if(!exact(layout,["tree"]))return layout;
+ try{
+  const panels=treeIds(layout.tree).map(id=>({id,size:2}));
+  const next={panels,tree:layout.tree};
+  return (ids===null?validDeskLayout(next):validApplicationLayout(next,ids))?next:layout;
+ }catch{return layout;}
+}
 export function validDeskLayout(v){return validateLayout(v);}
 export function validApplicationLayout(v,ids){return Array.isArray(ids)&&ids.length>=1&&ids.length<=8&&ids.every(componentId)&&new Set(ids).size===ids.length&&validateLayout(v,ids);}
 const keepApplication=(next,layout)=>layout.application?{...next,application:layout.application}:next;
@@ -170,7 +180,7 @@ export function projectRecordedDataset(record,binding,dataset){
 
 // Cross-dataset derived values are pure; the host never interprets expressions.
 export function deriveNumericDataset(left,right,leftValues,rightValues,operation){
- if(!["sum","difference","ratio"].includes(operation)||left?.kind!=="numeric"||right?.kind!=="numeric"||left.items.length!==right.items.length||leftValues.length!==left.items.length||rightValues.length!==right.items.length)return null;
+ if(!["sum","difference","ratio","profit_margin"].includes(operation)||left?.kind!=="numeric"||right?.kind!=="numeric"||left.items.length!==right.items.length||leftValues.length!==left.items.length||rightValues.length!==right.items.length)return null;
  const parse=v=>typeof v==="string"&&v.trim()!==""&&Number.isFinite(Number(v))&&Math.abs(Number(v))<=1e12?Number(v):null;
  const indices=new Map(right.items.map((item,i)=>[item.label,i]));
  if(indices.size!==right.items.length)return null;
@@ -180,7 +190,7 @@ export function deriveNumericDataset(left,right,leftValues,rightValues,operation
   if(!indices.has(label))return null;
   const a=parse(leftValues[i]),b=parse(rightValues[indices.get(label)]);
   if(a===null||b===null)return null;
-  const value=operation==="sum"?a+b:operation==="difference"?a-b:b===0?null:a/b;
+  const value=operation==="sum"?a+b:operation==="difference"?a-b:operation==="profit_margin"?(a===0?null:100*(a-b)/a):b===0?null:a/b;
   if(value===null||!Number.isFinite(value)||Math.abs(value)>1e12)return null;
   result.push({label,value});
  }

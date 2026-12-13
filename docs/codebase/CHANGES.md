@@ -1,5 +1,18 @@
 # Codebase change records
 
+## 2026-12-13 — Slide layout accessibility
+
+- `web/frontend/src/NativeFileLibrary.jsx`: Give the slide layout selector an explicit accessible name independent of its option text.
+- `web/frontend/tests/native-routing.spec.js`: Select the slide layout by its named combobox in the browser acceptance fixture; preserve the shape and export assertions.
+
+## 2026-12-13 — Native workspace response routing and safe shorthand
+
+- `web/frontend/src/workspace-layout.js`: Normalize tree-only presentation proposals using the existing bounded validator and calculate reactive profit margins.
+- `web/frontend/src/GenerativeUI.jsx`: Apply presentation normalization before strict validation and show percentage results in derived components.
+- `api/agent_platform/surfaces/web.py`: Prioritize native application responses over standalone HTML for supported requests and supply complete layout/dashboard examples.
+- `web/frontend/scripts/test-workspace-runtime.mjs`: Test safe tree normalization and reactive margin values, including malformed inputs and zero denominators.
+- `api/tests/test_harness_v2.py`: Import pytest for the existing workspace product binding negative cases.
+
 ## 2026-12-13 — Production chat workspace binding hotfix
 
 - `api/agent_platform/harness.py`: Admit the complete trusted workspace dataset family alongside existing personal product bindings without relaxing unknown-tool or cross-surface restrictions.

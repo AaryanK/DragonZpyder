@@ -547,6 +547,7 @@ def test_structure_verification_requires_affirmative_receipts():
 
 
 def test_authenticated_harness_accepts_actual_workspace_product_binding(monkeypatch):
+    import pytest
     from types import SimpleNamespace
     from unittest.mock import Mock
     from uuid import uuid4
