@@ -298,6 +298,12 @@ def workflow_plan_contracts(plan):
     return contracts
 
 
+def uses_computer_steps(phases):
+    contracts=legacy_workflow_contracts()
+    return any(p.tool_chain and any(contracts.get(s.tool) and contracts[s.tool].requires_computer
+                                    for s in p.tool_chain.steps) for p in phases)
+
+
 def uses_media(phases):
     from .media_tools import MEDIA_WORKFLOW_CONTRACTS
     return any(p.tool_chain and any(s.tool in MEDIA_WORKFLOW_CONTRACTS
@@ -339,8 +345,22 @@ def trigger_scope(plan, *, dispatched=False):
     an open-ended agent phase renewable write access. Existing native agent
     research schedules remain supported.
     """
-    if plan.allow_media or plan.allow_computer or plan.workspace_snapshot:
+    if plan.workspace_snapshot:
         raise WorkflowPlanRejected("trigger_resource_scope_unsupported")
+    if plan.allow_media or plan.allow_computer:
+        if any(p.tool_chain is None for p in plan.phases):
+            raise WorkflowPlanRejected("trigger_resources_require_deterministic_chain")
+        if plan.allow_media!=uses_media(plan.phases):
+            raise WorkflowPlanRejected("invalid_media_scope")
+        if plan.allow_media:
+            from .media_tools import enabled as media_enabled
+            if not media_enabled():
+                raise WorkflowPlanRejected("trigger_media_unavailable")
+        if plan.allow_computer:
+            if os.getenv("DRAGONZPYDER_NATIVE_DURABLE_COMPUTER_ENABLED")!="1":
+                raise WorkflowPlanRejected("trigger_computer_unavailable")
+            if not uses_computer_steps(plan.phases):
+                raise WorkflowPlanRejected("trigger_computer_scope_unused")
     if not dispatched and (plan.attachment_ids or plan.origin_artifacts):
         raise WorkflowPlanRejected("trigger_initial_artifacts_unsupported")
     if any(p.wait_for_mcp_action_id is not None for p in plan.phases):
@@ -354,7 +374,7 @@ def trigger_scope(plan, *, dispatched=False):
     if plan.mcp_connection_ids and not any(s.tool in {
         "describe_tool","invoke_tool","invoke_workflow_mcp_action","invoke_workflow_mcp_artifact_action"} for s in steps):
         raise WorkflowPlanRejected("trigger_connector_not_used")
-    return bool(mutating or plan.mcp_connection_ids)
+    return bool(mutating or plan.mcp_connection_ids or plan.allow_media or plan.allow_computer)
 
 
 def validate_plan(plan:WorkflowPlan):

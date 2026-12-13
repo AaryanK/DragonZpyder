@@ -2193,7 +2193,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         client_surface=(request.headers.get("x-dz-client-surface")
                             if SURFACES.recognizes("dragonzpyder",request.headers.get("x-dz-client-surface")) else None),
                         appearance_ready=bool(getattr(request.app.state,"personal_appearance_ready",False)),
-                        media_allowed=bool(payload.allow_media and media_run is not None))
+                        media_allowed=media_run is not None)
                     from .hatchet_cron import ready as cron_ready, tools as cron_tools
                     if cron_ready() and not payload.attachment_ids:
                         workflow_tools.extend(cron_tools(owner=user,session_hash=session_hash,
@@ -2203,7 +2203,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                             mcp_connection_ids=payload.mcp_connection_ids,
                             client_surface=(request.headers.get("x-dz-client-surface")
                                 if SURFACES.recognizes("dragonzpyder",request.headers.get("x-dz-client-surface")) else None),
-                            appearance_ready=bool(getattr(request.app.state,"personal_appearance_ready",False))))
+                            appearance_ready=bool(getattr(request.app.state,"personal_appearance_ready",False)),
+                            media_allowed=media_run is not None,computer_allowed=computer_run is not None))
                 else:
                     @tool
                     async def confirm_workflow()->dict:
@@ -2242,7 +2243,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         claim=claim_workflow,mcp_connection_ids=payload.mcp_connection_ids,
                         client_surface=(request.headers.get("x-dz-client-surface")
                             if SURFACES.recognizes("dragonzpyder",request.headers.get("x-dz-client-surface")) else None),
-                        appearance_ready=bool(getattr(request.app.state,"personal_appearance_ready",False)))
+                        appearance_ready=bool(getattr(request.app.state,"personal_appearance_ready",False)),
+                        media_allowed=media_run is not None,computer_allowed=computer_run is not None)
                     workflow_tools=bound_events if event_confirmation_id else [*workflow_tools,*bound_events]
             selected_model=model_client()
             memory_tools=[]

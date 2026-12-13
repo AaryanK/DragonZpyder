@@ -226,3 +226,31 @@ def test_workflow_artifact_action_has_separate_pinned_contract():
     assert bound[WORKFLOW_ARTIFACT_ACTION_NAME]==WORKFLOW_ARTIFACT_ACTION_CONTRACT
     assert "artifact_file_id" in bound[WORKFLOW_ARTIFACT_ACTION_NAME].bindable_arguments
     assert "artifact_path" not in bound[WORKFLOW_ARTIFACT_ACTION_NAME].bindable_arguments
+
+
+def test_recurring_media_and_computer_require_exact_resource_scope(monkeypatch):
+    from uuid import uuid4
+    from agent_platform import media_tools
+    from agent_platform.native_workflows import WorkflowPlan,WorkflowPlanRejected,trigger_scope,validate_plan
+    monkeypatch.setattr(media_tools,"enabled",lambda:True)
+    monkeypatch.setenv("DRAGONZPYDER_NATIVE_DURABLE_COMPUTER_ENABLED","1")
+    plan=WorkflowPlan.model_validate({
+        "objective":"Generate and inspect audio each approved occurrence",
+        "request_id":str(uuid4()),"conversation_id":str(uuid4()),
+        "allow_media":True,"allow_computer":True,
+        "phases":[{"id":"render","objective":"Generate and inspect",
+          "required_tool_steps":["speech","probe"],"tool_chain":{"steps":[
+            {"id":"speech","tool":"generate_speech","arguments":{"text":"Fixture"}},
+            {"id":"import","tool":"computer_import_attachment","arguments":{"path":"audio.mp3"},
+             "bindings":{"file_id":{"source":"speech","path":["result","artifact","id"]}}},
+            {"id":"probe","tool":"computer_probe_media","arguments":{"path":"audio.mp3"}}],
+          "result":{"source":"probe","path":["result"]}}}]})
+    assert trigger_scope(plan) is True
+    validate_plan(plan)
+    monkeypatch.setattr(media_tools,"enabled",lambda:False)
+    with pytest.raises(WorkflowPlanRejected,match="trigger_media_unavailable"):
+        trigger_scope(plan)
+    monkeypatch.setattr(media_tools,"enabled",lambda:True)
+    monkeypatch.setenv("DRAGONZPYDER_NATIVE_DURABLE_COMPUTER_ENABLED","0")
+    with pytest.raises(WorkflowPlanRejected,match="trigger_computer_unavailable"):
+        trigger_scope(plan)

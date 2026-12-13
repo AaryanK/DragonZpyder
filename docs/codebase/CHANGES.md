@@ -1,5 +1,16 @@
 # Codebase change records
 
+## 2026-12-13 — Bounded recurring multimedia resource scope
+
+- `api/agent_platform/native_workflows.py`: Allow explicitly reviewed deterministic multimedia trigger plans under existing media and sandbox admission, expose resource scope at confirmation, test denial.
+- `api/agent_platform/hatchet_cron.py`: Allow explicitly reviewed deterministic multimedia trigger plans under existing media and sandbox admission, expose resource scope at confirmation, test denial.
+- `api/agent_platform/hatchet_library_events.py`: Allow explicitly reviewed deterministic multimedia trigger plans under existing media and sandbox admission, expose resource scope at confirmation, test denial.
+- `api/agent_platform/first_party_chat.py`: Allow explicitly reviewed deterministic multimedia trigger plans under existing media and sandbox admission, expose resource scope at confirmation, test denial.
+- `web/frontend/src/WorkflowReview.jsx`: Allow explicitly reviewed deterministic multimedia trigger plans under existing media and sandbox admission, expose resource scope at confirmation, test denial.
+- `api/tests/test_workflow_capability_bindings.py`: Allow explicitly reviewed deterministic multimedia trigger plans under existing media and sandbox admission, expose resource scope at confirmation, test denial.
+
+No live scheduler or provider test yet.
+
 ## 2026-12-13 — Narration-timed storyboard composition
 
 - `api/agent_platform/media_composition.py`: Compose ordered visual and narration pairs using measured per-scene durations and verify final streams.
