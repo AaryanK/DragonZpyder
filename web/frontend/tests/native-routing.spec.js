@@ -929,6 +929,7 @@ test("V4 memory recall filter uses owner-scoped records without changing recall 
 });
 
 test("V4 Computer reads real owner allocation counts without promising live execution",async({page})=>{
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"fixture",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
   await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
   await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{computer_enabled:true}}));
   await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
@@ -943,6 +944,8 @@ test("V4 Computer reads real owner allocation counts without promising live exec
   });
   let liveChecks=0;
   await page.route("**/dz/v2/personal/computer/sessions",r=>{liveChecks++;return r.fulfill({json:{sessions:[{run_id:"fixture",recorded_state:"active",live_verified:true,live_state:"active",expires_at:null}],truncated:false,observed_at:"2026-12-05T20:00:00Z"}});});
+  let commands=0;
+  await page.route("**/dz/v2/personal/computer/command",r=>{commands++;expect(r.request().method()).toBe("POST");const b=r.request().postDataJSON();expect(b.command).toBe("printf fixture");expect(r.request().headers()["x-dz-csrf"]).toBe("fixture");return r.fulfill({json:{command_id:b.command_id,outcome:"returned",exit_code:0,stdout:"fixture",cleanup_confirmed:true}});});
   await page.goto("/app");
   await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Computer",exact:true}).click();
   const computer=page.getByRole("region",{name:"Computer workspace"});
@@ -951,6 +954,12 @@ test("V4 Computer reads real owner allocation counts without promising live exec
   await computer.getByRole("button",{name:"Check live sessions"}).click();
   await expect(computer.getByText("Runtime: active · Record: active")).toBeVisible();
   expect(liveChecks).toBe(1);
+  const terminal=computer.getByRole("region",{name:"Isolated command console"});
+  await terminal.getByLabel("Shell command").fill("printf fixture");
+  expect(commands).toBe(0);
+  await terminal.getByRole("button",{name:"Run command",exact:true}).click();
+  await expect(terminal.getByRole("region",{name:"Command result"})).toContainText("Cleanup confirmed");
+  expect(commands).toBe(1);
   await expect(computer.getByText(/not live machine or process telemetry/)).toBeVisible();
   await computer.getByRole("button",{name:"Refresh computer status"}).click();
   await expect.poll(()=>reads).toBeGreaterThanOrEqual(2);
@@ -2187,6 +2196,10 @@ test("workflow confirmation uses exact committed proposal and originating conver
   const graph=review.getByRole("region",{name:"Workflow graph editor"});
   await graph.getByRole("button",{name:"Add phase"}).click();
   await graph.getByLabel("Phase instructions").fill("Review the result");
+  await expect(graph.locator(".fe15-graph-node")).toHaveCount(2);
+  await expect(graph.locator(".fe15-graph-edges > path")).toHaveCount(1);
+  await graph.getByRole("button",{name:"Move earlier"}).click();
+  await expect(graph.getByRole("alert")).toContainText("dependencies");
   await expect(graph.getByRole("button",{name:"Prepare revised proposal in chat"})).toBeEnabled();
   await expect(review.getByRole("button",{name:"Confirm schedule"})).toBeDisabled();
   await graph.getByRole("button",{name:"Cancel edits"}).click();
