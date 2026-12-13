@@ -1,5 +1,15 @@
 # Codebase change records
 
+## 2026-12-13 — Shared anonymous MCP foreground pilot (Kiwi)
+
+- `api/agent_platform/first_party_chat.py`: load explicitly enabled reviewed public entries into signed-in foreground chat's existing managed catalog; preserve account-scoped connectors and avoid duplicate tool names.
+- `api/agent_platform/mcp_adapter.py`: reuse the reviewed public manifest parser, validate exact public HTTPS authority and isolate allowed hosts per grant.
+- `api/agent_platform/mcp_broker.py`: permit reviewed credential-free HTTPS root endpoints while retaining credential-bearing endpoint restrictions.
+- `api/agent_platform/mcp_managed_catalog.py`: combine public and authenticated entries, recheck current public grant and user session on every operation, preserve quotas and deny public scheduled authority.
+- `api/tests/test_universal_mcp_catalog.py`: exercise public grant selection, no OAuth lookup, revocation, feedback denial and credential-bearing root restrictions.
+
+Opt-in foreground pilot only. Live provider access, production deployment, admin onboarding and workflows are not yet qualified; see MCP_CONFIGURATION_ONBOARDING.md.
+
 ## 2026-12-12 — Workflow review browser qualification
 
 - `web/frontend/tests/native-routing.spec.js`: select the visible proposal heading instead of hidden plan JSON, and wait for the authenticated runtime before exercising the existing revision recovery fixture.
