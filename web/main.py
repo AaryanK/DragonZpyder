@@ -888,13 +888,13 @@ def _admin_campaign(path):
         return "Untagged / unknown"
 
 
-async def admin_operations(request: Request):
+async def admin_operations(request: Request, *, service_actor: str | None = None):
     """Read limited operations metadata after the existing native admin check."""
     import asyncio
     import logging
     from datetime import datetime, timezone
     headers = {"cache-control": "no-store", "x-frame-options": "DENY"}
-    if not request.cookies.get("__Host-dz_identity") or not getattr(request.state, "admin_subject", None):
+    if service_actor is None and (not request.cookies.get("__Host-dz_identity") or not getattr(request.state, "admin_subject", None)):
         return JSONResponse({"detail": "Native DragonZpyder administrator session required"},
                             status_code=403, headers=headers)
     source = request.query_params.get("source", "")
@@ -1021,13 +1021,62 @@ async def admin_operations(request: Request):
     except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
         return JSONResponse({"detail": "Operations source unavailable"}, status_code=502, headers=headers)
     from hashlib import sha256
-    actor = sha256(request.state.admin_subject.encode()).hexdigest()[:24]
+    actor = service_actor or sha256(request.state.admin_subject.encode()).hexdigest()[:24]
     logging.getLogger("dragonzpyder.admin").info("Operations metadata read source=%s actor=%s", source, actor)
     return JSONResponse(result, headers=headers)
 
 
+async def admin_assistant_proxy(request: Request):
+    """Native admin session, same-origin CSRF and independent service bearer."""
+    import hmac
+    import logging
+    from hashlib import sha256
+    headers={"cache-control":"no-store","x-frame-options":"DENY"}
+    def fail(message,status):
+        return JSONResponse({"detail":message},status_code=status,headers=headers)
+    csrf=request.cookies.get("__Host-dz_csrf","")
+    supplied=request.headers.get("x-dz-csrf","")
+    if (not getattr(request.state,"admin_subject",None) or not request.cookies.get("__Host-dz_identity")
+            or request.headers.get("origin")!="https://dragonzpyder.xyz"
+            or not csrf or not supplied or not hmac.compare_digest(csrf,supplied)):
+        return fail("Native administrator session and same-origin CSRF required",403)
+    if request.headers.get("content-type","").split(";")[0].strip()!="application/json":
+        return fail("JSON required",415)
+    secret=os.getenv("DRAGONZPYDER_ADMIN_TOKEN","")
+    if len(secret)<40:
+        return fail("Admin assistant is not configured",503)
+    raw=bytearray()
+    async for chunk in request.stream():
+        raw.extend(chunk)
+        if len(raw)>100000:
+            return fail("Question too large",413)
+    actor=sha256(request.state.admin_subject.encode()).hexdigest()[:24]
+    logging.getLogger("dragonzpyder.admin").info("Admin assistant requested actor=%s",actor)
+    try:
+        upstream=await request.app.state.http.post(API+"/internal/admin/assistant",
+            content=bytes(raw),headers={"authorization":"Bearer "+secret,"x-dz-admin-actor":actor,
+            "content-type":"application/json","cookie":""},timeout=95,follow_redirects=False)
+    except httpx.HTTPError:
+        return fail("Admin investigation could not be confirmed; no automatic retry",502)
+    if upstream.status_code!=200:
+        return fail("Admin investigation unavailable or incomplete",upstream.status_code)
+    return Response(content=upstream.content,media_type="application/json",headers=headers)
+
+
+async def admin_operations_service(request: Request):
+    """Fixed read-only callback used by the API admin assistant, not a browser API."""
+    import hmac
+    secret=os.getenv("DRAGONZPYDER_ADMIN_TOKEN","")
+    actor=request.headers.get("x-dz-admin-actor","")
+    if (request.method!="GET" or len(secret)<40
+            or not hmac.compare_digest(request.headers.get("authorization",""),"Bearer "+secret)
+            or not re.fullmatch(r"[a-f0-9]{24}",actor)):
+        return JSONResponse({"detail":"Admin service authentication required"},status_code=403,headers={"cache-control":"no-store"})
+    return await admin_operations(request,service_actor=actor)
+
+
 async def admin_route(request: Request):
-    if request.method != "GET" and not (request.method == "POST" and request.url.path == "/admin/api/config"):
+    if request.method != "GET" and not (request.method == "POST" and request.url.path in {"/admin/api/config","/admin/api/assistant"}):
         return JSONResponse({"detail": "Not found"}, status_code=404)
     status = await admin_auth_status(request)
     if status != "allowed":
@@ -1055,6 +1104,10 @@ async def admin_route(request: Request):
             return JSONResponse({"detail": "Admin frontend not built"}, status_code=503)
         return FileResponse(target, media_type="text/html",
                             headers={"cache-control": "no-store", "x-frame-options": "DENY"})
+    if request.url.path == "/admin/api/assistant":
+        if request.method != "POST":
+            return JSONResponse({"detail":"Method not allowed"},status_code=405)
+        return await admin_assistant_proxy(request)
     if request.url.path == "/admin/api/config":
         if request.method != "POST":
             return JSONResponse({"detail": "Method not allowed"}, status_code=405)
@@ -1165,7 +1218,9 @@ async def dispatch(path: str, request: Request):
             return JSONResponse({"detail": "Test frontend not built"}, status_code=503)
         return FileResponse(target, media_type="text/html",
                             headers={"cache-control": "no-store", "x-frame-options": "DENY"})
-    if route in {"/admin", "/admin/api/usage", "/admin/api/operations", "/admin/api/config", "/admin/api/observations", "/admin/api/evidence"}:
+    if route == "/internal/admin/operations":
+        return await admin_operations_service(request)
+    if route in {"/admin", "/admin/api/usage", "/admin/api/operations", "/admin/api/config", "/admin/api/observations", "/admin/api/evidence", "/admin/api/assistant"}:
         return await admin_route(request)
     # First-party identity, native chat and browser-only MCP routes terminate
     # at DragonZpyder API. No wildcard /internal proxy: browsers must never
