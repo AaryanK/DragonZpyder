@@ -246,6 +246,15 @@ _CHILD_FAILURES = {
     "MCP schema changed before invocation": "schema_changed",
     "MCP tool not advertised": "tool_unavailable",
     "Modern MCP tool call timed out": "provider_timeout",
+    "Modern MCP HTTP authorization denied": "http_auth_denied",
+    "Modern MCP HTTP endpoint not found": "http_not_found",
+    "Modern MCP HTTP rate limited": "http_rate_limited",
+    "Modern MCP HTTP client error": "http_client_error",
+    "Modern MCP HTTP server error": "http_server_error",
+    "Modern MCP HTTP redirect rejected": "http_redirect",
+    "Modern MCP transport connection failed": "transport_connect",
+    "Modern MCP transport timed out": "transport_timeout",
+    "Modern MCP transport protocol failed": "transport_protocol",
     "Modern MCP connection or operation unsuccessful": "connection_failure",
     "Modern MCP tool call unsuccessful": "connection_failure",
 }
@@ -271,7 +280,11 @@ def child_failure(error):
             categories = {classify(e, depth+1) for e in exc.exceptions[:16]}
             categories.discard("child_rejected")
             return next(iter(categories)) if len(categories)==1 else "child_rejected"
-        if isinstance(exc, httpx.HTTPStatusError):
+        # Modern MCP uses httpx2; legacy workers use httpx.
+        families = {(t.__module__.split(".")[0],t.__name__) for t in type(exc).__mro__}
+        def is_http(name):
+            return ("httpx",name) in families or ("httpx2",name) in families
+        if is_http("HTTPStatusError"):
             status = exc.response.status_code
             if status in (401,403): return "http_auth_denied"
             if status == 404: return "http_not_found"
@@ -279,9 +292,9 @@ def child_failure(error):
             if 300 <= status < 400: return "http_redirect"
             if 400 <= status < 500: return "http_client_error"
             if 500 <= status < 600: return "http_server_error"
-        if isinstance(exc, httpx.TimeoutException): return "transport_timeout"
-        if isinstance(exc, (httpx.ConnectError, httpx.ProxyError)): return "transport_connect"
-        if isinstance(exc, httpx.TransportError): return "transport_protocol"
+        if is_http("TimeoutException"): return "transport_timeout"
+        if is_http("ConnectError") or is_http("ProxyError"): return "transport_connect"
+        if is_http("TransportError"): return "transport_protocol"
         if isinstance(exc, ValidationError): return "sdk_validation"
         if isinstance(exc, ImportError): return "child_import"
         if type(exc).__module__ == "mcp.shared.exceptions" and type(exc).__name__ == "McpError":
