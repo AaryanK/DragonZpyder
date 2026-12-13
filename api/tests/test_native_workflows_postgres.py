@@ -547,6 +547,22 @@ def test_workspace_saved_state_real_postgres_concurrency_and_workflow_readback()
                 initial=await chat._write_workspace_values(db,owner,cid,rid,path,digest,
                     chat.WorkspaceValuesPatch(expected_revision=0,values=["1","2"]))
                 assert initial=={"revision":1,"values":["1","2"]}
+                import hashlib,json
+                raw=json.dumps({"version":7,"type":"workspace_sheet","title":"Stable object","items":[{"label":"A","value":1},{"label":"B","value":2}]},separators=(",",":"))
+                object_digest=hashlib.sha256(raw.encode()).hexdigest()
+                await chat._write_workspace_values(db,owner,cid,rid,"0.2",object_digest,
+                    chat.WorkspaceValuesPatch(expected_revision=0,values=["1","2"],schema_json=raw))
+                object_key=await chat._workspace_value_key(db,owner,cid,rid,"0.2",object_digest)
+                object_id=chat._workspace_object_id(object_key)
+                saved=await chat._read_workspace_object(db,owner,cid,object_id)
+                assert saved["schema_json"]==raw and saved["values"]==["1","2"]
+                await chat._write_workspace_values(db,owner,cid,rid,"0.2",object_digest,
+                    chat.WorkspaceValuesPatch(expected_revision=1,values=["3","4"]))
+                assert (await chat._read_workspace_object(db,owner,cid,object_id))["values"]==["3","4"]
+                with pytest.raises(HTTPException):
+                    await chat._read_workspace_object(db,owner,other,object_id)
+                with pytest.raises(HTTPException):
+                    await chat._read_workspace_object(db,"other-owner",cid,object_id)
                 layout={"panels":[{"id":"chat","size":2},{"id":"work","size":3}]}
                 await chat._write_conversation_desk(db,owner,cid,chat.ConversationLayoutPatch(expected_revision=0,layout=layout))
             async def concurrent(values):

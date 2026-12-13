@@ -242,6 +242,11 @@ async def prepare_workspace_values(db):
             await db.execute("SELECT pg_advisory_xact_lock(hashtextextended('dz-personal-workspace-values-schema',0))")
             await db.execute("""ALTER TABLE dz_personal_workspace_values ADD COLUMN IF NOT EXISTS
                 value_kind text CHECK (value_kind IN ('numeric','text','toggle','tasks'))""")
+    if not await db.fetchval("""SELECT EXISTS (SELECT 1 FROM pg_attribute
+        WHERE attrelid='dz_personal_workspace_values'::regclass AND attname='schema_json' AND NOT attisdropped)"""):
+        async with db.transaction():
+            await db.execute("SELECT pg_advisory_xact_lock(hashtextextended('dz-personal-workspace-values-schema',0))")
+            await db.execute("ALTER TABLE dz_personal_workspace_values ADD COLUMN IF NOT EXISTS schema_json text")
     for privilege in ("SELECT","INSERT","UPDATE","DELETE"):
         if not await db.fetchval("SELECT has_table_privilege(current_user,$1,$2)","dz_personal_workspace_values",privilege):
             raise RuntimeError("Workspace value storage permissions missing")
@@ -507,6 +512,7 @@ class WorkspaceValuesPatch(BaseModel):
     expected_revision:int=Field(ge=0,le=9007199254740990,strict=True)
     values:list[str]=Field(min_length=2,max_length=24)
     value_kind:Literal["numeric","text","toggle","tasks"]="numeric"
+    schema_json:str|None=Field(default=None,max_length=8192)
 
     @model_validator(mode="after")
     def numeric_values(self):
@@ -546,6 +552,77 @@ async def _read_workspace_values(db,key):
     return {"revision":int(row["revision"]),"values":values}
 
 
+
+def _workspace_object_id(key):
+    # An alias for the existing owner/conversation/response-backed record,
+    # never a bearer grant or a separate state store.
+    return uuid5(NAMESPACE_URL,"dragonzpyder:workspace-object:"+json.dumps([str(x) for x in key],separators=(",",":")))
+
+
+def _workspace_object_schema(raw,digest,kind,length):
+    try:
+        if not isinstance(raw,str) or len(raw)>8192 or hashlib.sha256(raw.encode("utf-8")).hexdigest()!=digest:
+            raise ValueError("Schema digest mismatch")
+        def unique(pairs):
+            out={}
+            for k,v in pairs:
+                if k in out:
+                    raise ValueError("Duplicate schema key")
+                out[k]=v
+            return out
+        data=json.loads(raw,object_pairs_hook=unique)
+        if (not isinstance(data,dict) or set(data)!=({"version","type","title","items"} | ({"value_kind"} if kind!="numeric" else set()))
+                or type(data["version"]) is not int or data["version"]!=7 or data["type"]!="workspace_sheet"
+                or data.get("value_kind","numeric")!=kind or not isinstance(data["title"],str)
+                or not data["title"].strip() or len(data["title"])>120
+                or not isinstance(data["items"],list) or len(data["items"])!=length):
+            raise ValueError("Invalid dataset schema")
+        labels=set()
+        values=[]
+        for item in data["items"]:
+            if (not isinstance(item,dict) or set(item)!={"label","value"} or not isinstance(item["label"],str)
+                    or not item["label"].strip() or len(item["label"])>120 or item["label"] in labels):
+                raise ValueError("Invalid dataset item")
+            labels.add(item["label"])
+            value=item["value"]
+            if kind=="text":
+                if not isinstance(value,str):
+                    raise ValueError("Invalid text item")
+                values.append(value)
+            elif type(value) not in (int,float) or abs(value)>1e12 or not math.isfinite(value):
+                raise ValueError("Invalid numeric item")
+            elif kind in ("tasks","toggle"):
+                if value not in ((0,1,2) if kind=="tasks" else (0,1)):
+                    raise ValueError("Invalid state item")
+                values.append(str(int(value)))
+            else:
+                values.append(str(value))
+        WorkspaceValuesPatch(expected_revision=0,values=values,value_kind=kind)
+        return data
+    except (ValueError,TypeError,KeyError,OverflowError,RecursionError):
+        raise HTTPException(422,"Invalid workspace object schema") from None
+
+
+async def _read_workspace_object(db,owner,cid,object_id):
+    await _require_conversation(db,user=owner,conversation_id=cid)
+    # Existing per-conversation quota bounds this scan; no global ID lookup.
+    rows=await db.fetch("""SELECT request_id,widget_path,schema_hash,revision,values_json,value_kind,schema_json
+        FROM dz_personal_workspace_values WHERE owner_id=$1 AND conversation_id=$2 AND schema_json IS NOT NULL LIMIT 129""",owner,cid)
+    if len(rows)>128:
+        raise HTTPException(409,"Workspace object inventory exceeds limit")
+    for row in rows:
+        key=(owner,cid,row["request_id"],row["widget_path"],str(row["schema_hash"]))
+        if _workspace_object_id(key)!=object_id:
+            continue
+        await _workspace_value_key(db,*key)
+        values=row["values_json"]
+        values=json.loads(values) if isinstance(values,str) else values
+        _workspace_object_schema(row["schema_json"],key[-1],row["value_kind"],len(values))
+        return {"object_id":str(object_id),"request_id":str(key[2]),"path":key[3],"digest":key[4],
+                "schema_json":row["schema_json"],"revision":int(row["revision"]),"values":values}
+    raise HTTPException(404,"Saved workspace object not found")
+
+
 async def _write_workspace_values(db,owner,cid,rid,path,digest,payload,*,require_existing_kind=False):
     async with db.transaction():
         await _project_lock(db,owner)
@@ -557,7 +634,14 @@ async def _write_workspace_values(db,owner,cid,rid,path,digest,payload,*,require
             WHERE owner_id=$1 AND conversation_id=$2 AND request_id=$3 AND widget_path=$4 AND schema_hash=$5""",*key)
         if (kind is not None and kind!=payload.value_kind) or (require_existing_kind and kind!=payload.value_kind):
             raise HTTPException(409,"Dataset type does not match; review and save from the original editor")
+        if prior["revision"] and len(prior["values"])!=len(payload.values):
+            raise HTTPException(409,"Saved dataset length does not match")
+        if payload.schema_json is not None:
+            _workspace_object_schema(payload.schema_json,digest,payload.value_kind,len(payload.values))
         if prior["values"]==payload.values and kind is not None:
+            if payload.schema_json is not None:
+                await db.execute("""UPDATE dz_personal_workspace_values SET schema_json=$6
+                    WHERE owner_id=$1 AND conversation_id=$2 AND request_id=$3 AND widget_path=$4 AND schema_hash=$5""",*key,payload.schema_json)
             return prior
         if prior["revision"]==0:
             count=await db.fetchval("SELECT count(*) FROM dz_personal_workspace_values WHERE owner_id=$1 AND conversation_id=$2",owner,cid)
@@ -566,9 +650,10 @@ async def _write_workspace_values(db,owner,cid,rid,path,digest,payload,*,require
                 raise HTTPException(429,"Saved workspace value quota reached")
         revision=prior["revision"]+1
         await db.execute("""INSERT INTO dz_personal_workspace_values
-            (owner_id,conversation_id,request_id,widget_path,schema_hash,revision,values_json,value_kind)
-            VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8) ON CONFLICT(owner_id,conversation_id,request_id,widget_path,schema_hash)
-            DO UPDATE SET revision=excluded.revision,values_json=excluded.values_json,value_kind=excluded.value_kind""",*key,revision,json.dumps(payload.values),payload.value_kind)
+            (owner_id,conversation_id,request_id,widget_path,schema_hash,revision,values_json,value_kind,schema_json)
+            VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9) ON CONFLICT(owner_id,conversation_id,request_id,widget_path,schema_hash)
+            DO UPDATE SET revision=excluded.revision,values_json=excluded.values_json,value_kind=excluded.value_kind,
+                schema_json=COALESCE(excluded.schema_json,dz_personal_workspace_values.schema_json)""",*key,revision,json.dumps(payload.values),payload.value_kind,payload.schema_json)
         return {"revision":revision,"values":payload.values}
 
 
@@ -612,11 +697,12 @@ def workspace_value_tools(*,owner,conversation_id,db_factory,authorize,durable=F
         await authorize()
         async with db_factory() as db:
             await _require_conversation(db,user=owner,conversation_id=conversation_id)
-            rows=await db.fetch("""SELECT request_id,widget_path,schema_hash,revision,value_kind
+            rows=await db.fetch("""SELECT request_id,widget_path,schema_hash,revision,value_kind,schema_json
                 FROM dz_personal_workspace_values WHERE owner_id=$1 AND conversation_id=$2
                 ORDER BY request_id,widget_path,schema_hash LIMIT 128""",owner,conversation_id)
         return {"datasets":[{"request_id":str(row["request_id"]),"path":row["widget_path"],
-            "digest":str(row["schema_hash"]),"revision":int(row["revision"]),"value_kind":row["value_kind"]} for row in rows]}
+            "digest":str(row["schema_hash"]),"revision":int(row["revision"]),"value_kind":row["value_kind"],
+            **({"object_id":str(_workspace_object_id((owner,conversation_id,row["request_id"],row["widget_path"],str(row["schema_hash"])))),"title":json.loads(row["schema_json"])["title"]} if row.get("schema_json") else {})} for row in rows]}
 
     @tool
     async def workspace_values_get(request_id:UUID,path:str,digest:str)->dict:
@@ -672,6 +758,15 @@ async def write_workspace_values(conversation_id:UUID,request_id:UUID,path:str,d
         raise HTTPException(503,"Workspace value storage unavailable")
     async with _conversation_db() as db:
         return await _write_workspace_values(db,owner,conversation_id,request_id,path,digest,payload)
+
+
+@router.get("/conversations/{conversation_id}/objects/{object_id}")
+async def read_workspace_object(conversation_id:UUID,object_id:UUID,request:Request):
+    owner=await _owner(request,changing=False)
+    if not getattr(request.app.state,"personal_workspace_values_ready",False):
+        raise HTTPException(503,"Workspace value storage unavailable")
+    async with _conversation_db() as db:
+        return await _read_workspace_object(db,owner,conversation_id,object_id)
 
 
 @router.get("/projects/{project_id}/layout")

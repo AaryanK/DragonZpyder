@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-13 — Stable saved application object aliases
+
+- `api/agent_platform/first_party_chat.py`: Extend the existing owner-scoped dataset table with optional schema and stable object aliases, digest validation and scoped object reads; preserve existing keys and workflow receipts.
+- `web/frontend/src/workspace-state.js`: Attach exact bounded source schema to explicit dataset saves for later reference.
+- `web/frontend/src/GenerativeUI.jsx`: Reopen an authorized existing saved object using its original shared state key, with scope and digest checks.
+- `api/agent_platform/surfaces/web.py`: Describe cross-response reuse via discovered saved object IDs without broadening authority.
+- `api/tests/test_product_appearance.py`: Verify exact schema hash, shape and scope-bound identity behavior.
+- `api/tests/test_native_workflows_postgres.py`: Exercise object registration, continued legacy-key updates and cross-scope denial using real database fixture.
+
 ## 2026-12-13 — AUI semantic views and local state history
 
 - `web/frontend/src/workspace-layout.js`: Align typed columns by exact row labels and calculate aggregate comparisons and bounded deterministic edit history.

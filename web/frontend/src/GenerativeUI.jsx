@@ -1,6 +1,6 @@
 import React from "react";
 import {AppearanceEditor} from "./AppearanceSettings.jsx";
-import {useWorkspaceState,workspaceState} from "./runtime.jsx";
+import {useWorkspaceState,workspaceState,requestJson} from "./runtime.jsx";
 import {marked} from "marked";
 import {validDeskLayout,validApplicationLayout,normalizeProposalLayout,componentId,DESK_COMPONENTS,deskTree,bindingKey,projectRecordedDataset,deriveNumericDataset,buildDatasetArguments,datasetMatrix,aggregateDatasetComparison} from "./workspace-layout.js";
 import {useSharedWorksheet} from "./workspace-state.js";
@@ -68,6 +68,7 @@ export function validGenerativeUI(x,nested=false,depth=nested?1:0){
     if(["workspace_layout","workspace_layout_auto"].includes(x.type))return !nested&&exact(x,["version","type","title","layout"])&&!x.layout?.application&&validDeskLayout(x.layout);
     if(applicationTypes.includes(x.type))return !nested&&validApplication(x);
     if(x.type==="app_result")return exact(x,["version","type","title","result_id"])&&typeof x.result_id==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x.result_id);
+    if(x.type==="workspace_object")return exact(x,["version","type","title","object_id"])&&typeof x.object_id==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x.object_id);
     if(x.type==="workspace_sheet")return exact(x,["version","type","title","items"])&&bounded(x.items,2,24)&&x.items.every(i=>point(i,number))&&new Set(x.items.map(i=>i.label)).size===x.items.length;
     if(x.type==="appearance_editor")return !nested&&exact(x,["version","type","title"]);
     if(x.type==="tabs")return exact(x,["version","type","title","tabs"])&&bounded(x.tabs,2,6)&&new Set(x.tabs.map(t=>t?.label)).size===x.tabs.length&&x.tabs.every(t=>exact(t,["label","child"])&&label(t.label,80)&&validGenerativeUI(t.child,true,depth+1)&&t.child.version<=x.version);
@@ -472,6 +473,38 @@ function AnalysisView({application,component,origin,index}){
  <details><summary>Save and history by dataset</summary><strong>{left.title}</strong><DatasetActions state={a}/><strong>{right.title}</strong><DatasetActions state={b}/><small>Each dataset is saved separately.</small></details></div>;
 }
 
+
+function SavedObjectView({data,origin}){
+ const state=useWorkspaceState();
+ const [loaded,setLoaded]=React.useState(null);
+ const current=()=>Boolean(origin&&workspaceState.firstParty&&workspaceState.session===origin.session&&workspaceState.conversationId===origin.conversationId&&workspaceState.selectionVersion===origin.selectionVersion&&!workspaceState.archiveSelected);
+ React.useEffect(()=>{
+  if(!current())return;
+  const c=new AbortController();setLoaded(null);
+  (async()=>{
+   try{
+    const r=await requestJson("/dz/v2/personal/conversations/"+origin.conversationId+"/objects/"+data.object_id,{signal:c.signal});
+    if(!current()||c.signal.aborted)return;
+    const schema=JSON.parse(r.schema_json);
+    const kind=schema.value_kind||"numeric",d={id:"d_saved",title:schema.title,kind,items:schema.items};
+    if(r.object_id!==data.object_id||typeof r.request_id!=="string"||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(r.request_id)||typeof r.path!=="string"||!/^(?:[0-9]|[1-5][0-9]|6[0-3])(?:\.[0-7]){0,3}$/.test(r.path)||!exact(schema,["version","type","title","items",...(kind==="numeric"?[]:["value_kind"])])||schema.version!==7||schema.type!=="workspace_sheet"||!label(schema.title)||!["numeric","tasks","text","toggle"].includes(kind)||!bounded(schema.items,2,24)||!schema.items.every(i=>point(i,kind==="numeric"?number:kind==="text"?v=>typeof v==="string"&&v.length<=500:kind==="tasks"?v=>[0,1,2].includes(v):v=>[0,1].includes(v)))||new Set(schema.items.map(i=>i.label)).size!==schema.items.length)throw Error("Invalid object schema");
+    const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(sharedDatasetData(d))));
+    const digest=Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,"0")).join("");
+    if(!current()||c.signal.aborted)return;
+    if(digest!==r.digest)throw Error("Object identity mismatch");
+    setLoaded({session:origin.session,cid:origin.conversationId,id:data.object_id,dataset:d,requestId:r.request_id,path:r.path});
+   }catch(e){if(current()&&!c.signal.aborted)setLoaded({session:origin.session,cid:origin.conversationId,id:data.object_id,error:true});}
+  })();
+  return()=>c.abort();
+ },[data.object_id,origin?.session,origin?.conversationId,origin?.selectionVersion]);
+ if(!current()||state.session!==origin.session)return <p role="status">Saved object unavailable in this view.</p>;
+ const entry=loaded?.session===origin.session&&loaded?.cid===origin.conversationId&&loaded?.id===data.object_id?loaded:null;
+ if(!entry)return <p role="status">Loading saved application object…</p>;
+ if(entry.error)return <p role="alert">Saved object unavailable. No data was copied or changed.</p>;
+ const d=entry.dataset;
+ return <BoundDatasetView dataset={d} view={d.kind==="numeric"?"grid":d.kind==="tasks"?"board":d.kind==="toggle"?"checklist":"editor"} origin={{...origin,requestId:entry.requestId}} path={entry.path}/>;
+}
+
 function DerivedDatasetView({application,component,origin,index}){
  const [left,right]=component.datasets.map(id=>application.datasets.find(d=>d.id===id));
  const a=useSharedWorksheet({version:7,type:"workspace_sheet",title:left.title,items:left.items},origin,index+"."+application.datasets.indexOf(left));
@@ -497,7 +530,7 @@ function WorkspaceLayoutWidget({data,origin,onPreview,path}){
  const titleFor=id=>data.components?.find(c=>c.id===id)?.title||DESK_COMPONENTS[id]?.title||id;
  return <div className="dz-layout-option"><div className="dz-layout-thumbnail dz-layout-tree-thumbnail" aria-label="Layout diagram"><LayoutThumbnail node={deskTree(data.layout)} titleFor={titleFor}/></div><p>Preview {data.layout.panels.map(p=>titleFor(p.id)).join(" · ")}. Nothing is saved until you choose a scope.</p><button type="button" disabled={!layout||!same(state)} onClick={()=>{if(layout&&same(workspaceState))onPreview(layout);}}>Preview workspace layout</button></div>;
 }
-const renderers={workspace_application:(d,onStage,origin,onNavigate,path,evidence)=><WorkspaceLayoutWidget data={d} origin={origin} path={path} onPreview={evidence?.onLayoutPreview}/>,workspace_application_auto:(d,onStage,origin,onNavigate,path,evidence)=><WorkspaceLayoutWidget data={d} origin={origin} path={path} onPreview={evidence?.onLayoutPreview}/>,app_result:(d,onStage,origin,onNavigate,path,evidence)=><AppResultWidget data={d} origin={origin} evidence={evidence}/>,workspace_sheet:(d,onStage,origin,onNavigate,path)=><WorkspaceSheet data={d} origin={origin} path={path}/>,workspace_layout_auto:(d,onStage,origin,onNavigate,path,evidence)=><WorkspaceLayoutWidget data={d} origin={origin} onPreview={evidence?.onLayoutPreview}/>,workspace_layout:(d,onStage,origin,onNavigate,path,evidence)=><WorkspaceLayoutWidget data={d} origin={origin} onPreview={evidence?.onLayoutPreview}/>,appearance_editor:(d,onStage,origin,onNavigate,path,evidence)=><AppearanceEditorWidget origin={origin} account={evidence?.appearance} onNavigate={onNavigate}/>,tabs:(d,onStage,origin,onNavigate,path,evidence)=><WidgetTabs data={d} onStage={onStage} origin={origin} onNavigate={onNavigate} path={path} evidence={evidence}/>,data_grid:d=><DataGrid data={d}/>,multi_line:d=><MultiLine data={d}/>,artifact_preview:(d,onStage,origin,onNavigate,path,evidence)=><ArtifactPreviewWidget data={d} artifacts={evidence?.artifacts} origin={origin}/>,text:d=><p>{d.body}</p>,scatter:d=><Scatter data={d}/>,progress:d=><DataProgress data={d}/>,metrics:d=><Metrics items={d.items}/>,bar:d=><Bars items={d.items}/>,checklist:(d,onStage,origin,onNavigate,path)=><Checklist data={d} origin={origin} path={path}/>,table:d=><DataTable columns={d.columns} rows={d.rows}/>,line:d=><Line items={d.items}/>,donut:d=><Donut items={d.items}/>,timeline:d=><Timeline items={d.items}/>,cards:d=><Cards items={d.items}/>,accordion:d=><Accordion items={d.items}/>,form:(d,onStage,origin,onNavigate,path)=><LocalForm data={d} origin={origin} path={path}/>,reply_form:(d,onStage,origin,onNavigate,path)=><LocalForm data={d} onStage={onStage} origin={origin} path={path}/>,reply_choices:(d,onStage,origin,onNavigate,path)=><ReplyChoices data={d} onStage={onStage} origin={origin} path={path}/>,reply_checklist:(d,onStage,origin,onNavigate,path)=><ReplyChecklist data={d} onStage={onStage} origin={origin} path={path}/>,calculator:(d,onStage,origin,onNavigate,path)=><Calculator data={d} origin={origin} path={path}/>,live_records:(d,onStage,origin,onNavigate)=><LiveRecords source={d.source} origin={origin} onNavigate={onNavigate}/>,action_review:(d,onStage,origin)=><McpActionReview inline origin={origin}/>,execution_records:(d,onStage,origin,onNavigate,path,evidence)=><ExecutionRecords store={evidence?.store} receipt={evidence?.receipt}/>,layout:(d,onStage,origin,onNavigate,path,evidence)=><div className={"v4-generated-layout v4-generated-cols-"+d.columns}>{d.children.map((child,i)=><GenerativeUI key={i} data={child} nested onStage={onStage} origin={origin} onNavigate={onNavigate} path={path+"."+i} evidence={evidence}/>)}</div>};
+const renderers={workspace_application:(d,onStage,origin,onNavigate,path,evidence)=><WorkspaceLayoutWidget data={d} origin={origin} path={path} onPreview={evidence?.onLayoutPreview}/>,workspace_application_auto:(d,onStage,origin,onNavigate,path,evidence)=><WorkspaceLayoutWidget data={d} origin={origin} path={path} onPreview={evidence?.onLayoutPreview}/>,app_result:(d,onStage,origin,onNavigate,path,evidence)=><AppResultWidget data={d} origin={origin} evidence={evidence}/>,workspace_object:(d,onStage,origin)=><SavedObjectView data={d} origin={origin}/>,workspace_sheet:(d,onStage,origin,onNavigate,path)=><WorkspaceSheet data={d} origin={origin} path={path}/>,workspace_layout_auto:(d,onStage,origin,onNavigate,path,evidence)=><WorkspaceLayoutWidget data={d} origin={origin} onPreview={evidence?.onLayoutPreview}/>,workspace_layout:(d,onStage,origin,onNavigate,path,evidence)=><WorkspaceLayoutWidget data={d} origin={origin} onPreview={evidence?.onLayoutPreview}/>,appearance_editor:(d,onStage,origin,onNavigate,path,evidence)=><AppearanceEditorWidget origin={origin} account={evidence?.appearance} onNavigate={onNavigate}/>,tabs:(d,onStage,origin,onNavigate,path,evidence)=><WidgetTabs data={d} onStage={onStage} origin={origin} onNavigate={onNavigate} path={path} evidence={evidence}/>,data_grid:d=><DataGrid data={d}/>,multi_line:d=><MultiLine data={d}/>,artifact_preview:(d,onStage,origin,onNavigate,path,evidence)=><ArtifactPreviewWidget data={d} artifacts={evidence?.artifacts} origin={origin}/>,text:d=><p>{d.body}</p>,scatter:d=><Scatter data={d}/>,progress:d=><DataProgress data={d}/>,metrics:d=><Metrics items={d.items}/>,bar:d=><Bars items={d.items}/>,checklist:(d,onStage,origin,onNavigate,path)=><Checklist data={d} origin={origin} path={path}/>,table:d=><DataTable columns={d.columns} rows={d.rows}/>,line:d=><Line items={d.items}/>,donut:d=><Donut items={d.items}/>,timeline:d=><Timeline items={d.items}/>,cards:d=><Cards items={d.items}/>,accordion:d=><Accordion items={d.items}/>,form:(d,onStage,origin,onNavigate,path)=><LocalForm data={d} origin={origin} path={path}/>,reply_form:(d,onStage,origin,onNavigate,path)=><LocalForm data={d} onStage={onStage} origin={origin} path={path}/>,reply_choices:(d,onStage,origin,onNavigate,path)=><ReplyChoices data={d} onStage={onStage} origin={origin} path={path}/>,reply_checklist:(d,onStage,origin,onNavigate,path)=><ReplyChecklist data={d} onStage={onStage} origin={origin} path={path}/>,calculator:(d,onStage,origin,onNavigate,path)=><Calculator data={d} origin={origin} path={path}/>,live_records:(d,onStage,origin,onNavigate)=><LiveRecords source={d.source} origin={origin} onNavigate={onNavigate}/>,action_review:(d,onStage,origin)=><McpActionReview inline origin={origin}/>,execution_records:(d,onStage,origin,onNavigate,path,evidence)=><ExecutionRecords store={evidence?.store} receipt={evidence?.receipt}/>,layout:(d,onStage,origin,onNavigate,path,evidence)=><div className={"v4-generated-layout v4-generated-cols-"+d.columns}>{d.children.map((child,i)=><GenerativeUI key={i} data={child} nested onStage={onStage} origin={origin} onNavigate={onNavigate} path={path+"."+i} evidence={evidence}/>)}</div>};
 export function GenerativeUI({data,nested=false,onStage,origin,onNavigate,path="0",evidence}){
   if(!validGenerativeUI(data,nested))return null;
   return <section className={"v4-generated-ui"+(nested?" v4-generated-nested":"")} aria-label={data.title}>

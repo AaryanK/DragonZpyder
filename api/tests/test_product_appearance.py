@@ -301,3 +301,24 @@ def test_nested_tab_group_layout_roundtrip():
     duplicate={"type":"tabs","children":[tree,{"type":"panel","id":"sources"}]}
     with pytest.raises(ValidationError):
         DeskLayout(panels=panels,tree=duplicate)
+
+def test_saved_workspace_object_schema_and_identity():
+    import hashlib
+    import json
+    from uuid import uuid4
+    from fastapi import HTTPException
+    from agent_platform.first_party_chat import _workspace_object_schema,_workspace_object_id
+    data={"version":7,"type":"workspace_sheet","title":"Values","items":[{"label":"A","value":1},{"label":"B","value":2}]}
+    raw=json.dumps(data,separators=(",",":"))
+    digest=hashlib.sha256(raw.encode()).hexdigest()
+    assert _workspace_object_schema(raw,digest,"numeric",2)==data
+    key=("owner",uuid4(),uuid4(),"0.1",digest)
+    assert _workspace_object_id(key)==_workspace_object_id(key)
+    assert _workspace_object_id(("other",*key[1:]))!=_workspace_object_id(key)
+    with pytest.raises(HTTPException):
+        _workspace_object_schema(raw,"0"*64,"numeric",2)
+    with pytest.raises(HTTPException):
+        _workspace_object_schema(raw,digest,"numeric",3)
+    bad=json.dumps({**data,"items":[{"label":"A","value":1},{"label":"A","value":2}]})
+    with pytest.raises(HTTPException):
+        _workspace_object_schema(bad,hashlib.sha256(bad.encode()).hexdigest(),"numeric",2)

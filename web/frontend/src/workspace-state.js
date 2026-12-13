@@ -94,7 +94,7 @@ export function useSharedWorksheet(data,origin,path){
   try{
    const url=await endpoint(data,origin,path);
    if(!current(origin))return;
-   const r=await requestJson(url,{method:"PATCH",body:{expected_revision:entry.state.revision,values:entry.state.values,...(kindOf(data)!=="numeric"?{value_kind:kindOf(data)}:{})}});
+   const r=await requestJson(url,{method:"PATCH",body:{expected_revision:entry.state.revision,values:entry.state.values,schema_json:JSON.stringify(data),...(kindOf(data)!=="numeric"?{value_kind:kindOf(data)}:{})}});
    if(!current(origin))return;
    if(!validReceipt(r,data.items.length,data)||JSON.stringify(r.values)!==JSON.stringify(entry.state.values))throw Error("Save not confirmed");
    entry.baseline=r.values.slice();
