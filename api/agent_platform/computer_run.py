@@ -416,6 +416,9 @@ class ComputerRun:
 def computer_tools(run: ComputerRun) -> list:
     """Native LangChain tools; scope and VM identifiers are captured server-side."""
     from langchain_core.tools import tool, ToolException
+    max_deadline = getattr(getattr(run, '_transport', None), 'command_deadline_limit', 60)
+    if max_deadline not in (60,120):
+        max_deadline = 60
 
     async def execute(tool_id: str, args: dict):
         try:
@@ -446,7 +449,7 @@ def computer_tools(run: ComputerRun) -> list:
         """Run a bounded shell command in the isolated task VM, not the API host. Network is off."""
         if not isinstance(command, str) or not 1 <= len(command) <= 16000:
             raise ToolException("Invalid bounded shell command")
-        if not 1 <= timeout_seconds <= 60:
+        if not 1 <= timeout_seconds <= max_deadline:
             raise ToolException("Invalid command deadline")
         return await execute("terminal.exec", {"command":command, "cwd":_path(cwd),
                                                 "timeout_seconds":timeout_seconds})
@@ -454,7 +457,7 @@ def computer_tools(run: ComputerRun) -> list:
     @tool
     async def computer_python(code: str, cwd: str = ".", timeout_seconds: int = 30) -> dict:
         """Execute Python in the isolated task VM; suitable for deterministic computation and tests."""
-        if not isinstance(code, str) or not 1 <= len(code) <= 32000 or not 1 <= timeout_seconds <= 60:
+        if not isinstance(code, str) or not 1 <= len(code) <= 32000 or not 1 <= timeout_seconds <= max_deadline:
             raise ToolException("Invalid bounded Python request")
         return await execute("python.exec", {"code":code, "cwd":_path(cwd),
                                               "timeout_seconds":timeout_seconds})
@@ -490,6 +493,8 @@ def computer_tools(run: ComputerRun) -> list:
     for item in bound:
         if enabled():
             item.description = TOOL_DESCRIPTIONS[item.name]
+        if max_deadline == 120 and item.name in ('computer_shell','computer_python'):
+            item.description += ' Extended namespace commands: up to 120 seconds, subject to remaining run budget. No detached background process.'
         if run is not None and run.persistent_files_enabled:
             item.description += " In this configuration files belong to the authenticated user and persist across conversations. Inspect existing files and use distinct paths for unrelated work; each call executes an independent process; background processes are not yet supported."
         item.handle_tool_error = True
