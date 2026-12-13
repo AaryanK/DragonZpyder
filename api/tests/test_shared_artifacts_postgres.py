@@ -675,15 +675,17 @@ def test_published_conversation_artifact_scope_real_postgres(monkeypatch):
             await db.execute("""CREATE TEMP TABLE dz_first_party_chat_requests(
                 owner_id text,request_id uuid,conversation_id uuid,status text,
                 cancel_requested boolean DEFAULT false,response jsonb)""")
-            final=await artifacts.put(db,owner=owner,name="lesson.mp4",mime="video/mp4",
+            final=await artifacts.put(db,owner=owner,name="lesson.txt",mime="text/plain",
                 data=b"fixture video bytes",direction="generated",run_id=prior)
-            hidden=await artifacts.put(db,owner=owner,name="draft.mp4",mime="video/mp4",
+            hidden=await artifacts.put(db,owner=owner,name="draft.txt",mime="text/plain",
                 data=b"fixture draft",direction="generated",run_id=prior)
             await db.execute("""INSERT INTO dz_first_party_chat_requests(owner_id,request_id,conversation_id,status,response)
                 VALUES($1,$2,$3,'completed',$4::jsonb),($1,$5,$3,'accepted',NULL)""",
                 owner,prior,conversation,json.dumps({"artifacts":[final]}),current)
             scope=dict(owner=owner,run_id=current,selected_ids=(),conversation_id=conversation)
             fid=UUID(final["id"])
+            listed=await artifacts.published_conversation_artifacts(db,owner=owner,run_id=current,conversation_id=conversation)
+            assert [item["id"] for item in listed]==[str(fid)]
             assert (await artifacts.get_for_run(db,file_id=fid,**scope))[1]==b"fixture video bytes"
             for bad in ({"conversation_id":other_conversation},{"owner":owner+"-other"},{"conversation_id":None},
                         {"file_id":UUID(hidden["id"])}):
