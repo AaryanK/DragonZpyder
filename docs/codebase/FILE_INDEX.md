@@ -1028,3 +1028,5 @@ Existing paths: `web/main.py`, `web/frontend/src/runtime.jsx`, `web/frontend/src
 
 - [`api/agent_platform/external_callers.py`](../../api/agent_platform/external_callers.py) — Authenticated external MCP tool injection and request fencing.
 - [`api/tests/test_external_callers.py`](../../api/tests/test_external_callers.py) — External caller configuration and isolation tests.
+
+- [`api/agent_platform/workflow_providers.py`](../../api/agent_platform/workflow_providers.py) — Trusted durable provider composition and scoped reconstruction.

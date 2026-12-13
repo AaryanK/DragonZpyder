@@ -1377,7 +1377,8 @@ def _workflow_command(message, action):
 def _make_workflow_draft(kind,plan,cron=None):
     from . import native_workflows as native
     native.require_acceptance(plan)
-    native.validate_plan(plan)
+    frozen=native.validate_plan(plan)
+    plan=plan.model_copy(update={"capability_contracts":frozen.get("capability_contracts",{})})
     if plan.workspace_snapshot or plan.origin_artifacts or plan.acceptance_version:
         raise ValueError("Draft cannot contain server-authored state")
     if any(phase.required_workspace_paths for phase in plan.phases):
@@ -1392,7 +1393,7 @@ def _make_workflow_draft(kind,plan,cron=None):
                 or not 1<=cron["max_runs"]<=MAX_RUNS or not 1<=cron["days"]<=MAX_DAYS
                 or plan.start_at is not None or plan.start_after_minutes!=1
                 or plan.attachment_ids or plan.mcp_connection_ids or plan.allow_computer
-                or plan.allow_appearance or any(p.wait_for_mcp_action_id is not None for p in plan.phases)):
+                or plan.allow_appearance or plan.allow_media or any(p.wait_for_mcp_action_id is not None for p in plan.phases)):
             raise ValueError("Invalid bounded recurring proposal")
     if plan.start_at is not None and plan.start_at<=datetime.now(timezone.utc)+timedelta(seconds=10):
         raise ValueError("Requested absolute start has passed")
@@ -1425,6 +1426,7 @@ def _validate_workflow_draft(record,draft_id,conversation_id):
 def _workflow_draft_message(record):
     plan=record["plan"]
     scope={"isolated_computer":plan["allow_computer"],
+           **({"metered_media":True} if plan.get("allow_media") else {}),
            "selected_attachment_ids":plan["attachment_ids"],
            "selected_mcp_connections":plan["mcp_connection_ids"],
            **({"appearance":True} if plan.get("allow_appearance") else {}),
@@ -2046,7 +2048,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         draft_computer=computer_run is not None,
                         client_surface=(request.headers.get("x-dz-client-surface")
                             if SURFACES.recognizes("dragonzpyder",request.headers.get("x-dz-client-surface")) else None),
-                        appearance_ready=bool(getattr(request.app.state,"personal_appearance_ready",False)))
+                        appearance_ready=bool(getattr(request.app.state,"personal_appearance_ready",False)),
+                        media_allowed=bool(payload.allow_media and media_run is not None))
                     from .hatchet_cron import ready as cron_ready, tools as cron_tools
                     if cron_ready() and not payload.attachment_ids and not payload.mcp_connection_ids:
                         workflow_tools.extend(cron_tools(owner=user,session_hash=session_hash,

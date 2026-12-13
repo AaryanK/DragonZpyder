@@ -303,3 +303,45 @@ def model_capability_selector(groups, *, telemetry=None):
 
     catalog="; ".join(f"{family}: {_CAPABILITY_DESCRIPTIONS[family]} (tools: {', '.join(registry[family])})" for family in sorted(registry))
     return select_capabilities,expose_selected_capabilities,catalog
+
+
+@dataclass(frozen=True)
+class DurableCapabilityProvider:
+    """Trusted declarations and live rebinding for a provider family."""
+    provider_id: str
+    declare: Any
+    bind: Any = None
+
+
+class DurableCapabilityRegistry:
+    def __init__(self, providers):
+        self.providers = tuple(providers)
+        ids = [p.provider_id for p in self.providers]
+        if len(ids) != len(set(ids)):
+            raise CapabilityHubError("Duplicate durable capability provider")
+
+    def declarations(self, plan):
+        result = {}
+        for provider in self.providers:
+            for name, contract in provider.declare(plan).items():
+                if name in result or not isinstance(contract, WorkflowContract):
+                    raise CapabilityHubError("Conflicting durable capability declaration")
+                result[name] = contract
+        return result
+
+    async def bind(self, plan, context, names):
+        requested = set(names)
+        self.declarations(plan)
+        result = []
+        for provider in self.providers:
+            declarations = provider.declare(plan)
+            selected = requested.intersection(declarations)
+            if not selected or provider.bind is None:
+                continue
+            tools = await provider.bind(plan, context, selected)
+            bindings = resolve_workflow_bindings({"provider": tools}, legacy_contracts={})
+            for name in sorted(selected):
+                if name not in bindings or bindings[name].contract != declarations[name]:
+                    raise CapabilityHubError("Durable capability unavailable or contract changed")
+                result.append(bindings[name].tool)
+        return collect_authorized_tools({"durable": result})

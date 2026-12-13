@@ -330,8 +330,20 @@ async def execute_chain(chain:ToolChain,*,tools,dependencies,origin,authorize,al
         # Validate before dispatch. Do not interpret a validation exception raised
         # inside a dispatched tool as proof that it had no side effect.
         try:
-            actual.get_input_schema().model_validate(args)
-        except ValidationError as exc:
+            schema=actual.get_input_schema()
+            if isinstance(schema,dict):
+                from jsonschema.validators import validator_for
+                from jsonschema.exceptions import ValidationError as JSONValidationError
+                from referencing import Registry
+                validator=validator_for(schema)
+                validator.check_schema(schema)
+                try:
+                    validator(schema,registry=Registry()).validate(args)
+                except JSONValidationError:
+                    raise ValueError("Tool schema arguments invalid") from None
+            else:
+                schema.model_validate(args)
+        except (ValidationError,ValueError) as exc:
             if step.on_error=="continue" and contract.can_continue_on_error:
                 failed+=1
                 outputs[step.id]={"ok":False,"error":"tool_failed"}
@@ -355,7 +367,7 @@ async def execute_chain(chain:ToolChain,*,tools,dependencies,origin,authorize,al
             packed(result)
             status=result.get("status")
             rejected=(tool_outcome(receipt)!="returned" or "error" in result or result.get("ok") is False
-                      or isinstance(status,str) and status in {"error","failed","denied","blocked","timeout","unknown","uncertain","requires_isolated_computer","requires_format_identification","specialized_processing_required"}
+                      or isinstance(status,str) and status in {"error","failed","denied","blocked","timeout","unknown","uncertain","outcome_unconfirmed","unavailable","requires_isolated_computer","requires_format_identification","specialized_processing_required"}
                       or result.get("timed_out") is True or ("exit_code" in result and result["exit_code"]!=0))
             if rejected:
                 if not contract.can_continue_on_error:

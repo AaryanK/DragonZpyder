@@ -3335,3 +3335,16 @@ Source-grounded discovery only, not native interactive GenUI or signed APK accep
 - `api/agent_platform/personal_bridge.py`: add provider-neutral external API delegation, exact request fencing, or native checkpoint separation from the legacy app bridge.
 - `api/agent_platform/external_callers.py`: add provider-neutral external API delegation, exact request fencing, or native checkpoint separation from the legacy app bridge.
 - `api/tests/test_external_callers.py`: add provider-neutral external API delegation, exact request fencing, or native checkpoint separation from the legacy app bridge.
+
+
+## 2026-12-13 — Durable provider registry and contract pins
+
+- `api/agent_platform/capability_hub.py`: compose durable provider declarations and current bindings with contract pins and scoped media/account access.
+- `api/agent_platform/native_workflows.py`: compose durable provider declarations and current bindings with contract pins and scoped media/account access.
+- `api/agent_platform/first_party_chat.py`: compose durable provider declarations and current bindings with contract pins and scoped media/account access.
+- `api/agent_platform/memory.py`: compose durable provider declarations and current bindings with contract pins and scoped media/account access.
+- `api/agent_platform/media_tools.py`: compose durable provider declarations and current bindings with contract pins and scoped media/account access.
+- `api/agent_platform/user_context.py`: compose durable provider declarations and current bindings with contract pins and scoped media/account access.
+- `api/agent_platform/workflow_chains.py`: compose durable provider declarations and current bindings with contract pins and scoped media/account access.
+- `api/agent_platform/workflow_providers.py`: compose durable provider declarations and current bindings with contract pins and scoped media/account access.
+- `api/tests/test_workflow_capability_bindings.py`: compose durable provider declarations and current bindings with contract pins and scoped media/account access.

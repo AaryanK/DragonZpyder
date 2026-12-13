@@ -242,6 +242,8 @@ class WorkflowPlan(BaseModel):
     origin_artifacts:list[ArtifactInput]=Field(default_factory=list,max_length=5)
     client_surface:str|None=None
     allow_appearance:bool=Field(default=False,strict=True)
+    allow_media:bool=Field(default=False,strict=True)
+    capability_contracts:dict[str,str]=Field(default_factory=dict)
 
 
 class WorkflowWake(BaseModel):
@@ -278,24 +280,34 @@ def phase_due_at(plan,sequence,previous_receipt_at=None):
 
 
 def workflow_plan_contracts(plan):
-    """Resolve declaration-only contracts; never persist a live tool or token."""
-    from .capability_hub import declared_workflow_contracts
+    from .capability_hub import CapabilityHubError
+    from .workflow_providers import REGISTRY
     from .surfaces import SURFACES
-    from .product_appearance import APPEARANCE_WORKFLOW_CONTRACTS
+    if plan.client_surface is not None and not SURFACES.recognizes("dragonzpyder",plan.client_surface):
+        raise WorkflowPlanRejected("unknown_workflow_surface")
     contracts=legacy_workflow_contracts()
-    if plan.client_surface is not None:
-        if not SURFACES.recognizes("dragonzpyder",plan.client_surface):
-            raise WorkflowPlanRejected("unknown_workflow_surface")
-        bound=SURFACES.bind(product="dragonzpyder",name=plan.client_surface,modality="text")
-        contracts.update(declared_workflow_contracts(bound.tools))
-    if plan.allow_appearance:
-        contracts.update(APPEARANCE_WORKFLOW_CONTRACTS)
-    if plan.mcp_connection_ids:
-        from .mcp_managed_catalog import MCP_READ_WORKFLOW_CONTRACTS
-        contracts.update(MCP_READ_WORKFLOW_CONTRACTS)
-        from .mcp_actions import WORKFLOW_ACTION_NAME, WORKFLOW_ACTION_CONTRACT
-        contracts[WORKFLOW_ACTION_NAME]=WORKFLOW_ACTION_CONTRACT
+    try:
+        declared=REGISTRY.declarations(plan)
+        if set(contracts).intersection(declared):
+            raise CapabilityHubError("Legacy contract collision")
+        contracts.update(declared)
+    except CapabilityHubError:
+        raise WorkflowPlanRejected("workflow_capability_contract_conflict") from None
     return contracts
+
+
+def uses_media(phases):
+    from .media_tools import MEDIA_WORKFLOW_CONTRACTS
+    return any(p.tool_chain and any(s.tool in MEDIA_WORKFLOW_CONTRACTS
+                                  for s in p.tool_chain.steps) for p in phases)
+
+
+def workflow_contract_pins(plan,contracts):
+    from dataclasses import asdict
+    names={s.tool for p in plan.phases if p.tool_chain for s in p.tool_chain.steps}
+    legacy=legacy_workflow_contracts()
+    return {name:plan_digest(asdict(contracts[name])) for name in sorted(names-set(legacy))
+            if name in contracts}
 
 
 def uses_appearance(phases):
@@ -325,6 +337,11 @@ def validate_plan(plan:WorkflowPlan):
     contracts=workflow_plan_contracts(plan)
     if plan.allow_appearance != uses_appearance(plan.phases):
         raise WorkflowPlanRejected("invalid_appearance_scope")
+    if plan.allow_media != uses_media(plan.phases):
+        raise WorkflowPlanRejected("invalid_media_scope")
+    pins=workflow_contract_pins(plan,contracts)
+    if plan.capability_contracts and plan.capability_contracts!=pins:
+        raise WorkflowPlanRejected("workflow_capability_contract_changed")
     if not {key[0] for key in workflow_action_keys(plan.phases)}<=set(plan.mcp_connection_ids):
         raise WorkflowPlanRejected("workflow_action_account_not_selected")
     if plan.phases[0].wait_after_previous_minutes:
@@ -390,6 +407,12 @@ def validate_plan(plan:WorkflowPlan):
         frozen.pop("client_surface")
     if not plan.allow_appearance:
         frozen.pop("allow_appearance")
+    if not plan.allow_media:
+        frozen.pop("allow_media")
+    if pins:
+        frozen["capability_contracts"]=pins
+    else:
+        frozen.pop("capability_contracts")
     # Keep historical plan digests stable when no new handoff fields are used.
     if frozen["workspace_snapshot"] is None:
         frozen.pop("workspace_snapshot")
@@ -799,7 +822,7 @@ async def resume(goal_id:UUID,request:Request):
 def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
                           attachment_ids,mcp_connection_ids,allow_computer,http,origin_budget=None,
                           dispatch_allowed=True,prepare_draft=None,claim=None,
-                          cancel_allowed=None,draft_computer=False,client_surface=None,appearance_ready=False):
+                          cancel_allowed=None,draft_computer=False,client_surface=None,appearance_ready=False,media_allowed=False):
     """Bind candidate tools; discovery is not permission to dispatch.
 
     First-party model-led turns supply a trusted consent decision and an inert
@@ -837,7 +860,8 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
         do not rely on another phase's conversation memory. Independent phases may be listed separately
         but this engine executes them in stored order, not concurrently. Do not nest new schedules.
         For an explicitly requested dependency on an existing MCP action in this same chat, set wait_for_mcp_action_id to its exact ID; the worker waits for a completed provider receipt, not proof of external effect. Never invent IDs or execute the action from the workflow.
-        No unattended media generation. Authorized appearance changes may use
+        Explicitly selected metered media tools may be used in deterministic finite plans.
+        Authorized appearance changes may use
         deterministic appearance_get and appearance_update with revision checks.
         Include every write step ID in required_tool_steps. Read-only MCP describe_tool and
         invoke_tool use selected accounts and the exact discovered schema hash.
@@ -877,7 +901,8 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
                         conversation_id=conversation_id,request_id=request_id,
                         attachment_ids=attachment_ids,mcp_connection_ids=mcp_connection_ids,
                         allow_computer=bool(use_computer or allow_computer),client_surface=client_surface,
-                        allow_appearance=bool(appearance_ready and uses_appearance(phases)))
+                        allow_appearance=bool(appearance_ready and uses_appearance(phases)),
+                        allow_media=bool(media_allowed and uses_media(phases)))
                     require_acceptance(draft)
                     validate_plan(draft)
                     # No workspace snapshot or artifact publication is performed
@@ -908,7 +933,8 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
                 plan=WorkflowPlan(objective=objective,phases=[WorkflowPhase.model_validate(p.model_dump()) for p in phases],start_after_minutes=start_after_minutes,start_at=start_at,
                     conversation_id=conversation_id,request_id=request_id,attachment_ids=selected,
                     mcp_connection_ids=mcp_connection_ids,allow_computer=allow_computer,workspace_snapshot=snapshot,
-                    client_surface=client_surface,allow_appearance=bool(appearance_ready and uses_appearance(phases)))
+                    client_surface=client_surface,allow_appearance=bool(appearance_ready and uses_appearance(phases)),
+                        allow_media=bool(media_allowed and uses_media(phases)))
                 require_acceptance(plan)
                 validate_plan(plan)
                 stage="schedule"
@@ -1408,7 +1434,7 @@ async def execute_phase(goal_id,app_state):
             recovering=row["state"]=="inflight"
             chain_result=None
             phase_computer=plan.allow_computer and (phase.tool_chain is None or any(
-                step.tool.startswith("computer_") for step in phase.tool_chain.steps))
+                workflow_plan_contracts(plan)[step.tool].requires_computer for step in phase.tool_chain.steps))
             try:
                 if phase.tool_chain is None:
                     model=model_client(parent_job_id=str(goal_id))
@@ -1510,16 +1536,11 @@ async def execute_phase(goal_id,app_state):
                             owner=owner,run_id=run_id,allowed_ids=selected)
                     if phase.tool_chain is not None:
                         from .web_research import scoped_research_tools
-                        from .surfaces import SURFACES
-                        from .product_appearance import appearance_tools
+                        from .workflow_providers import REGISTRY,BindingContext
                         chain_tools=[*native_artifacts,*delegated]
-                        chain_tools.extend(SURFACES.bind(product="dragonzpyder",
-                            name=plan.client_surface,modality="text").tools)
-                        if plan.allow_appearance and uses_appearance([phase]):
-                            if not getattr(app_state,"personal_appearance_ready",False):
-                                return await stop("appearance_capability_unavailable")
-                            chain_tools.extend(appearance_tools(owner=owner,db_factory=_conversation_db,
-                                                               authorize=authorize))
+                        chain_tools.extend(await REGISTRY.bind(plan,BindingContext(
+                            owner,authorize,_conversation_db,app_state,run_id,tuple(selected),run_telemetry),
+                            {step.tool for step in phase.tool_chain.steps}))
                         if os.getenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED")=="1":
                             chain_tools.extend(t for t in scoped_research_tools() if t.name!="web_fetch" or
                                                os.getenv("DRAGONZPYDER_AGENT_WEB_FETCH_ENABLED")=="1")
@@ -1532,7 +1553,7 @@ async def execute_phase(goal_id,app_state):
                         try:
                             chain_result=await asyncio.wait_for(execute_chain(phase.tool_chain,tools=chain_tools,
                                 dependencies=chain_dependencies,origin=origin,authorize=authorize,
-                                allow_computer=phase_computer,telemetry=run_telemetry),timeout=180 if run else 90)
+                                allow_computer=phase_computer,telemetry=run_telemetry),timeout=180 if run or plan.allow_media else 90)
                             current={"messages":chain_result["messages"],"files":workspace}
                         finally:
                             if run and not await run.close():

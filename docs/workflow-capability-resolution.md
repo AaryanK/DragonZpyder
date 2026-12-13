@@ -52,3 +52,7 @@ connected MCP accounts can use the existing finite Personal workflow API.
 Service-only renewable durable grants require a separate extension. Native
 checkpoint identity no longer imports the legacy app-specific bridge. Legacy
 routes remain for migration; this is not a claim that they have been removed.
+
+## Durable provider registry
+
+The trusted provider registry resolves plan contracts and rebinds selected tools under current authority. New plans pin non-legacy contract hashes. Finite deterministic plans can now select recall-enabled memory, originating-account tools and explicitly granted metered media, with attachment and gateway checks retained. New provider adapters register once in the composition root. Live qualification is still required; recurring media and general external-service durable authorization are not enabled by this change.

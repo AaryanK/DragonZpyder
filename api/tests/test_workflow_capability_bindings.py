@@ -143,3 +143,44 @@ def test_workflow_action_preview_cannot_execute_without_trusted_worker_binding()
             "dynamic": True, "arguments": {}}
     with pytest.raises(ToolException):
         asyncio.run(preview.ainvoke(args))
+
+
+def test_durable_registry_binds_future_provider_without_executor_changes():
+    import asyncio
+    from langchain_core.tools import tool
+    from agent_platform.capability_hub import (
+        DurableCapabilityProvider,DurableCapabilityRegistry,WorkflowContract,with_workflow_contract,
+    )
+    contract=WorkflowContract("Value","pure",("value",))
+    @tool
+    async def future_custom(value:int)->dict:
+        """Return a provider value."""
+        return {"value":value}
+    async def bind(plan,context,names):
+        assert names=={"future_custom"}
+        return [with_workflow_contract(future_custom,contract)]
+    registry=DurableCapabilityRegistry([DurableCapabilityProvider(
+        "future",lambda plan:{"future_custom":contract},bind)])
+    assert registry.declarations(None)=={"future_custom":contract}
+    assert asyncio.run(registry.bind(None,None,{"other"}))==[]
+    tools=asyncio.run(registry.bind(None,None,{"future_custom"}))
+    assert asyncio.run(tools[0].ainvoke({"value":3}))=={"value":3}
+
+
+def test_durable_registry_rejects_changed_contract():
+    import asyncio
+    import pytest
+    from langchain_core.tools import tool
+    from agent_platform.capability_hub import (
+        DurableCapabilityProvider,DurableCapabilityRegistry,WorkflowContract,with_workflow_contract,CapabilityHubError,
+    )
+    @tool
+    async def future_custom()->dict:
+        """Return a value."""
+        return {"value":3}
+    async def bind(plan,context,names):
+        return [with_workflow_contract(future_custom,WorkflowContract("Value","write"))]
+    registry=DurableCapabilityRegistry([DurableCapabilityProvider(
+        "future",lambda plan:{"future_custom":WorkflowContract("Value","read")},bind)])
+    with pytest.raises(CapabilityHubError):
+        asyncio.run(registry.bind(None,None,{"future_custom"}))
