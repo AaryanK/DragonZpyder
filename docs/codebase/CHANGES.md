@@ -3232,3 +3232,10 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `api/agent_platform/mcp_connection_http.py`: Redirect successful browser OAuth's clean authenticated landing to the native Apps page instead of returning raw HTML; existing state, PKCE, session checks and native completion remain intact.
 - `api/tests/test_mcp_connections.py`: Assert callback redirect chain and clean native Apps destination without token exposure.
 - `web/frontend/tests/native-routing.spec.js`: Verify connected and available app discovery/filtering and collapsed historical action review; retain existing permission and continuation tests. CI and live acceptance pending.
+
+### FE06/07/10/11 — Mutation uncertainty, evidence filters and staging frontend acceptance
+- `web/frontend/src/NativeMcpCenter.jsx`: single-flight account changes and stale catalog after an unconfirmed mutation, requiring fresh provider records before another change.
+- `web/frontend/src/NativeGoals.jsx`: visibly distinguish stale phase receipts and block repeating uncertain stop or resume until a fresh workflow read.
+- `web/frontend/src/admin.jsx`: validate correlation identifiers and date range locally before submitting read-only evidence requests.
+- `web/frontend/scripts/live-acceptance.mjs`: opt-in staging-only frontend case for returning login, draft reload, local appearance edits, revision readback, cross-owner isolation and cleanup.
+- `web/frontend/tests/native-routing.spec.js`: regression that prevents replaying uncertain workflow stop and requires refreshed records.
