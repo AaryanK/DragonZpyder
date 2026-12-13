@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-12-12 — Workflow review browser qualification
+
+- `web/frontend/tests/native-routing.spec.js`: select the visible proposal heading instead of hidden plan JSON, and wait for the authenticated runtime before exercising the existing revision recovery fixture.
+
 ## 2026-12-12 — FE-03 native workflow proposal review
 
 - `api/agent_platform/first_party_chat.py`: Restore exact committed workflow proposal metadata without adding execution authority.

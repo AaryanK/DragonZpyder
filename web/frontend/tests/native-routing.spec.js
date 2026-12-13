@@ -1619,6 +1619,7 @@ test("Unconfirmed revision does not resubmit and can be reconciled from library 
     return r.fulfill({status:503,json:{detail:"Copy may exist; linkage not confirmed."}});
   });
   await page.goto("/app");
+  await expect(page.locator("#status-text")).toHaveText("Personal runtime connected");
   await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Files",exact:true}).click();
   const library=page.getByRole("region",{name:"DragonZpyder file library"});
   await library.getByRole("button",{name:"Preview",exact:true}).click();
@@ -2169,7 +2170,7 @@ test("workflow confirmation uses exact committed proposal and originating conver
   const review=page.getByRole("region",{name:"Review workflow proposal"});
   await expect(review).toHaveCount(1);
   await expect(review.getByText("5 minutes after confirmation")).toBeVisible();
-  await expect(review.getByText("Send a short reminder")).toBeVisible();
+  await expect(review.getByRole("heading",{name:"Send a short reminder",exact:true})).toBeVisible();
   expect(submissions).toBe(0);
   await review.getByRole("button",{name:"Confirm schedule"}).click();
   await expect(page.getByText("Workflow scheduled.",{exact:true})).toBeVisible();
