@@ -423,9 +423,13 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
     )):
         raise ValueError("Delegated tools are disabled")
     delegated_tools = list(delegated_tools or [])
-    allow_search = os.getenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED") == "1"
+    allow_search = product_surface != "admin" and os.getenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED") == "1"
     search_tools = []
-    if product_surface not in ("dragonzpyder", "external", "operly"):
+    if product_surface == "admin":
+        if client_surface != "admin" or interaction_modality != "text" or any((synthetic_tools, delegated_tools, computer_run, computer_artifacts, artifact_tools, media_run, workflow_tools, memory_tools, product_tools)):
+            raise ValueError("Admin surface requires an isolated read-only binding")
+        specialist_models = None
+    if product_surface not in ("dragonzpyder", "external", "operly", "admin"):
         raise ValueError("Unknown agent product surface")
     prompt = SUPERVISOR_PROMPT + current_research_context()
     if interaction_modality not in ("text", "voice"):
@@ -917,7 +921,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             # This is *per agent*; global/account cost ceilings remain a
             # separate responsibility of the metered gateway.
             ModelCallLimitMiddleware(
-                run_limit=PRODUCTION_MODEL_TURNS if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else (24 if stress_mode else 16), exit_behavior="error"
+                run_limit=16 if product_surface=="admin" else PRODUCTION_MODEL_TURNS if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else (24 if stress_mode else 16), exit_behavior="error"
             ),
             bounded_finalization(PRODUCTION_MODEL_TURNS if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else (24 if stress_mode else 16)),
             *([ToolCallLimitMiddleware(tool_name="memory_search",run_limit=3,exit_behavior="continue")] if memory_tools else []),
@@ -930,6 +934,6 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
                 )
             ] if allow_search else []),
         ],
-        subagents=specialist_specs(specialist_models, search_tools=search_tools),
+        subagents=[] if product_surface=="admin" else specialist_specs(specialist_models, search_tools=search_tools),
         system_prompt=prompt,
     )
