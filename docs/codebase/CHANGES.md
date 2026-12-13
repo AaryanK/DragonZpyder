@@ -3402,3 +3402,13 @@ Source-grounded discovery only, not native interactive GenUI or signed APK accep
 
 - `web/frontend/tests/native-routing.spec.js`: exercise official SDK app-origin write through visible exact review, verify no approval before user click and actual returned result.
 - `api/tests/test_dynamic_mcp_onboarding.py`: verify recorded read presentation binds live reviewed resource and does not capture credential-bearing or reassociated inputs.
+
+## 2026-12-13 — Recorded app result continuity and explicit context transfer
+- `api/agent_platform/mcp_managed_catalog.py`: bounded sanitized standard result projection shared by new captures and exact history recovery, discard provider/host metadata and duplicate/invalid records.
+- `api/agent_platform/first_party_chat.py`: restore recent result projections only from exact committed turn identity, cap retrieval to ten app-bearing receipts; no text-match or legacy recovery.
+- `web/frontend/src/transcript-store.js`: validate and project result evidence without extraneous provider control metadata.
+- `web/frontend/src/workspace-controller.js`: restore result evidence only with the recorded request identity, never replay an app on restore.
+- `web/frontend/src/WorkspaceDesk.jsx`: expose bounded recent recorded results in the current conversation's Apps panel.
+- `web/frontend/src/McpAppHost.jsx`: select a recorded result and stage its bounded data for explicit chat submission using the existing non-overwriting composer bridge.
+- `api/tests/test_first_party_chat.py`: exact turn identity, repeated text, ambiguous and legacy recovery regression.
+- `api/tests/test_dynamic_mcp_onboarding.py`: projection metadata and bounds regression.

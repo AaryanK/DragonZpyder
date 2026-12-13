@@ -281,11 +281,58 @@ class ManagedMcpRunCatalog(McpRunCatalog):
                 "arguments":arguments,"result":result,
                 "result_sha256":receipt.result_sha256}
             # JSON-safe copy, bounded independently of the model-facing output.
-            raw=json.dumps(record,ensure_ascii=False,allow_nan=False,separators=(",",":"))
-            if len(raw.encode())<=48000:
-                self._app_results.append(json.loads(raw))
+            self._app_results.extend(validated_app_results([record]))
         except Exception:
             pass
+
+
+def validated_app_results(value):
+    """Bound persisted browser presentation projection; not authorization.
+
+    Keep only standard text and structured data in the app result. Provider
+    metadata, resource URLs, credentials and host control fields are not
+    required by this restricted host and never enter its presentation receipt.
+    """
+    from uuid import UUID
+    if isinstance(value,str):
+        try:
+            value=json.loads(value)
+        except (ValueError,TypeError,RecursionError):
+            return []
+    if not isinstance(value,list):
+        return []
+    records=[]
+    seen=set()
+    for item in value[:2]:
+        try:
+            if not isinstance(item,dict):
+                continue
+            ident=item["id"]
+            if not isinstance(ident,str) or str(UUID(ident))!=ident or ident in seen:
+                continue
+            if not re.fullmatch(r"c[a-f0-9]{30}",item["account_id"]) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,160}",item["tool_name"]):
+                continue
+            if any(not re.fullmatch(r"[a-f0-9]{64}",item[k]) for k in ("resource_id_sha256","result_sha256")):
+                continue
+            result=item["result"]
+            if not isinstance(item["arguments"],dict) or not isinstance(result,dict) or not isinstance(result.get("content"),list):
+                continue
+            if result.get("isError") is True or not all(isinstance(x,dict) and x.get("type")=="text" and isinstance(x.get("text"),str) for x in result["content"]):
+                continue
+            projection={"content":[{"type":"text","text":x["text"]} for x in result["content"]]}
+            if "structuredContent" in result:
+                if not isinstance(result["structuredContent"],dict):
+                    continue
+                projection["structuredContent"]=result["structuredContent"]
+            record={k:item[k] for k in ("id","account_id","tool_name","resource_id_sha256","result_sha256","arguments")}
+            record["result"]=projection
+            raw=json.dumps(record,ensure_ascii=False,allow_nan=False,separators=(",",":"))
+            if len(raw.encode())<=48000:
+                records.append(json.loads(raw))
+                seen.add(ident)
+        except (KeyError,TypeError,ValueError,RecursionError):
+            continue
+    return records
 
 
 def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):

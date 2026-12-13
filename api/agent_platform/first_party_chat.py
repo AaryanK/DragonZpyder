@@ -684,7 +684,9 @@ async def messages(conversation_id: UUID, request: Request):
                         response->>'history_turn_id' AS history_turn_id,
                         response->>'status' AS response_status,
                         response->'mcp_connection_request' AS mcp_connection_request,
-                        response->'workflow_draft' AS workflow_draft
+                        response->'workflow_draft' AS workflow_draft,
+                        CASE WHEN row_number() OVER (ORDER BY (response ? 'mcp_app_results') DESC,updated_at DESC,request_id)<=10
+                             THEN response->'mcp_app_results' END AS mcp_app_results
                     FROM dz_first_party_chat_requests
                     WHERE owner_id=$1 AND conversation_id=$2 AND status='completed'
                     ORDER BY updated_at DESC LIMIT 200""", user, conversation_id)
@@ -748,6 +750,13 @@ def _restore_ledger_answers(rows, evidence_rows):
                 and isinstance(proposal.get("expires_at"),str)
                 and len(json.dumps(proposal,ensure_ascii=False))<=12000):
             row["workflow_draft"]=proposal
+        # Only exact turn-ID restoration may carry provider result data. Legacy
+        # content matching and recovered/ambiguous answers do not qualify.
+        if tid and not recovered:
+            from .mcp_managed_catalog import validated_app_results
+            records=validated_app_results(receipt.get("mcp_app_results"))
+            if records:
+                row["mcp_app_results"]=records
         return row
     restored=[]
     present=set()

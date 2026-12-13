@@ -142,3 +142,14 @@ def test_completed_reviewed_read_captures_exact_app_resource_without_replay(monk
     inventory.return_value=[{"tool_name":"lookup","resource_uri":"ui://example/other.html"}]
     asyncio.run(cat._capture_app_result(grant,alias,"lookup",{},result,receipt))
     assert len(capture)==1
+
+
+def test_app_result_projection_drops_host_metadata_and_rejects_invalid_records():
+    from uuid import uuid4
+    record={"id":str(uuid4()),"account_id":"c"+"a"*30,"tool_name":"lookup","resource_id_sha256":"a"*64,"result_sha256":"b"*64,"arguments":{},"result":{"content":[{"type":"text","text":"safe","_meta":{"private":"not forwarded"}}],"_meta":{"private":"not forwarded"},"structuredContent":{"value":2}},"view_token":"not forwarded"}
+    result=managed.validated_app_results([record,record])
+    assert len(result)==1
+    assert result[0]["result"]=={"content":[{"type":"text","text":"safe"}],"structuredContent":{"value":2}}
+    assert "not forwarded" not in json.dumps(result)
+    for bad in [{**record,"account_id":"other"},{**record,"result":{"isError":True,"content":[]}},{**record,"arguments":{"huge":"x"*49000}}]:
+        assert managed.validated_app_results([bad])==[]

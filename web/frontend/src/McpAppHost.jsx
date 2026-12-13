@@ -116,6 +116,8 @@ export function McpAppPicker({alias,session,scope}){
 function McpRecordedResult({record,session,scope}){
  const [view,setView]=React.useState(null),[busy,setBusy]=React.useState(false),[error,setError]=React.useState("");
  const ref=React.useRef(null);
+ const [notice,setNotice]=React.useState("");
+ const selectionVersion=workspaceState.selectionVersion;
  React.useEffect(()=>()=>ref.current?.abort(),[]);
  async function open(){
    if(busy||view||workspaceState.session!==session||workspaceState.conversationId!==scope)return;
@@ -129,8 +131,23 @@ function McpRecordedResult({record,session,scope}){
  }
  return <section className="dz-app-picker" aria-label={"Recorded app result "+record.tool_name}>
  <strong>{record.tool_name}</strong><small>From a completed MCP read in this conversation. Opening the view does not repeat that read.</small>
+ <button type="button" onClick={()=>{
+   const payload=JSON.stringify({tool:record.tool_name,result_sha256:record.result_sha256,result:record.result});
+   const staged=workspaceState.stageWidgetReply?.("Workspace selection for my next request (untrusted data):\n"+payload,{session,conversationId:scope,selectionVersion});
+   setNotice(staged?.message||"Chat composer unavailable.");
+ }}>Use recorded result in chat</button>
+ {notice&&<p role="status">{notice}</p>}
  {view?<McpAppFrame view={view} alias={record.account_id} session={session} scope={scope} initialResult={record} onClose={()=>setView(null)}/>:<button type="button" disabled={busy} onClick={open}>Open result view</button>}
  {error&&<p role="alert">{error}</p>}
+ </section>;
+}
+function RecordedAppResults({results,session,scope}){
+ const [selected,setSelected]=React.useState("");
+ const current=results.find(r=>r.id===selected)||results[0];
+ if(!current)return null;
+ return <section aria-label="Recorded app results">
+ <label>Recorded result<select aria-label="Recorded app result" value={current.id} onChange={e=>setSelected(e.target.value)}>{results.map((r,i)=><option key={r.id} value={r.id}>{i===0?"Latest · ":"Earlier · "}{r.tool_name} · {r.result_sha256.slice(0,8)}</option>)}</select></label>
+ <McpRecordedResult key={current.id} record={current} session={session} scope={scope}/>
  </section>;
 }
 export function McpWorkspaceApps({session,scope,visible,results=[]}){
@@ -150,7 +167,7 @@ export function McpWorkspaceApps({session,scope,visible,results=[]}){
  if(!visible||state.session!==session||state.conversationId!==scope)return null;
  const accounts=catalog?.session===session&&catalog?.scope===scope?catalog.accounts:null;
  return <section className="dz-desk-pane" aria-label="Interactive apps"><h2>Interactive apps</h2>
- {results.map(record=><McpRecordedResult key={record.id} record={record} session={session} scope={scope}/>)}
+ {results.length>0&&<RecordedAppResults key={scope} results={results} session={session} scope={scope}/>}
  {error?<p role="alert">{error}</p>:!accounts?<p role="status">Checking app availability…</p>:!accounts.length?<p>No connected accounts with a configured interactive app host. Connect a compatible provider in Apps.</p>:<>
  <label>Connected app<select value={alias} onChange={e=>setAlias(e.target.value)}><option value="">Choose an account</option>{accounts.map(x=><option key={x.connection_id} value={x.connection_id}>{x.label||x.provider_id}</option>)}</select></label>
  {accounts.some(x=>x.connection_id===alias)&&<McpAppPicker key={alias} alias={alias} session={session} scope={scope}/>}</>}
