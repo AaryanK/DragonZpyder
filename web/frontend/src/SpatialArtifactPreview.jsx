@@ -52,7 +52,7 @@ function HandGestureControls({ready,dispatch}){
  <label>Gesture action <select value={mode} onChange={e=>setMode(e.target.value)}><option value="rotate">Rotate</option><option value="pan">Pan</option><option value="zoom">Zoom</option></select></label>
  <button type="button" onClick={()=>{if(enabled){setEnabled(false);setStatus("Camera off");}else setEnabled(true);}}>{enabled?"Stop hand tracking":"Start hand tracking"}</button>
  <video ref={video} muted playsInline autoPlay hidden={!enabled} aria-label="Local camera preview" style={{width:"min(100%,240px)",transform:"scaleX(-1)"}}/>
- <p role="status">{status}</p><small>Hold a pinch to move the camera; release to stop. For zoom, move up or down. Ordinary controls remain available.</small></fieldset>;
+ <p role="status" aria-label="Hand tracking status">{status}</p><small>Hold a pinch to move the camera; release to stop. For zoom, move up or down. Ordinary controls remain available.</small></fieldset>;
 }
 
 export function CadArtifactPreview({bytes,kind}){
@@ -194,7 +194,7 @@ export function SpatialArtifactPreview({bytes,source=null,parts=null}){
  <p>{source?.label||((meta.format==="binary"?"Binary":"ASCII")+" STL")} · {meta.triangles.toLocaleString()} triangles · {source?.units==="mm"?"kernel output in millimetres":"source units unspecified"}. Visualization mesh only; not authoritative CAD geometry.</p>
  {parts?.length>0&&<label>Assembly component <select disabled={!ready} value={isolated} onChange={e=>action.current?.("isolate",e.target.value)}><option value="">Show all components</option>{parts.map((part,i)=><option key={i} value={String(i)}>{part.path?part.path+" / ":""}{part.name} ({part.count} triangles)</option>)}</select></label>}
  <canvas ref={canvas} tabIndex={ready?0:-1} onKeyDown={keyboard} aria-label="Interactive three-dimensional mesh" aria-describedby={instructions} aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Shift+ArrowLeft Shift+ArrowRight Shift+ArrowUp Shift+ArrowDown + - Home" style={{width:"100%",height:"clamp(220px,44vh,480px)",display:"block",background:"#192532",borderRadius:8,touchAction:"none"}}/>
- <p role="status">{status}</p>
+ <p role="status" aria-label="Mesh preview status">{status}</p>
  <div className="dz-center-row-actions">{[["rotate_left","Rotate left"],["rotate_right","Rotate right"],["rotate_up","Rotate up"],["rotate_down","Rotate down"],["zoom_in","Zoom in"],["zoom_out","Zoom out"],["pan_left","Pan left"],["pan_right","Pan right"],["pan_up","Pan up"],["pan_down","Pan down"],["reset","Reset view"]].map(([id,label])=><button type="button" key={id} disabled={!ready} onClick={()=>action.current?.(id)}>{label}</button>)}<button type="button" aria-pressed={wire} disabled={!ready} onClick={()=>action.current?.("wireframe")}>Wireframe</button></div>
  <p id={instructions}>Drag to orbit, scroll or pinch to zoom, and right-drag or use two-finger gestures to pan. With the canvas focused, use arrow keys to rotate, Shift plus arrows to pan, plus/minus to zoom, or Home to reset. All camera actions also have buttons.</p>
  <HandGestureControls ready={ready} dispatch={kind=>action.current?.(kind)}/>

@@ -14,7 +14,7 @@ const uuid=v=>typeof v==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 const names=Object.fromEntries(DESK_IDS.map(id=>[id,DESK_COMPONENTS[id].title]));
 const projectPath=id=>route+"/"+encodeURIComponent(id)+"/layout";
 const chatPath=id=>"/dz/v2/personal/conversations/"+encodeURIComponent(id)+"/layout";
-export function useWorkspaceDesk(state,enabled,accountPreset="auto"){
+export function useWorkspaceDesk(state,enabled,accountPreset="auto",adaptiveSuggestions=true){
  const session=enabled&&state.firstParty&&!state.archiveSelected&&uuid(state.conversationId)?state.session:null;
  const cid=session?state.conversationId:null;
  const [loaded,setLoaded]=React.useState(null),[draft,setDraft]=React.useState(null),[local,setLocal]=React.useState(null),[error,setError]=React.useState(null),[busy,setBusy]=React.useState(false),[reload,setReload]=React.useState(0);
@@ -32,7 +32,7 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto"){
  const projectLayout=receipt?.snapshot?.layout??null;
  const saved=chatLayout!==undefined?chatLayout:projectLayout??personal;
  const layout=preview?.layout??saved;
- const autoAllowed=accountPreset==="auto"&&!(autoChoice?.session===session&&autoChoice.disabled.has(cid));
+ const autoAllowed=adaptiveSuggestions&&accountPreset==="auto"&&!(autoChoice?.session===session&&autoChoice.disabled.has(cid));
  const current=()=>Boolean(session&&workspaceState.session===session&&workspaceState.conversationId===cid&&!workspaceState.archiveSelected);
  React.useEffect(()=>{
    const c=new AbortController(),ctx={session,cid,c,writing:false};active.current=ctx;
@@ -107,7 +107,7 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto"){
    }
  },[launch,state.session,state.conversationId,state.archiveSelected,cid,receipt,transcript,busy]);
  function toggleAutomatic(){
-   if(!current()||accountPreset!=="auto")return;
+   if(!current()||accountPreset!=="auto"||!adaptiveSuggestions)return;
    setAutoChoice(old=>{const disabled=new Set(old?.session===session?old.disabled:[]);if(disabled.has(cid))disabled.delete(cid);else disabled.add(cid);return {session,disabled};});
    if(autoAllowed&&preview?.automatic)setDraft(null);
  }

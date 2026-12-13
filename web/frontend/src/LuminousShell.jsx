@@ -3,18 +3,20 @@ import {UiIcon} from "./UiIcon.jsx";
 
 // The production shell owns layout and navigation only. All authorization,
 // conversation state and effects remain in the existing workspace adapter.
+const translations={"es":{"Chat":"Chat","Tasks":"Tareas","Computer":"Computadora","Files":"Archivos","Apps":"Aplicaciones","Memory":"Memoria","Projects":"Proyectos","Activity":"Actividad","Approvals":"Aprobaciones","Customize":"Personalizar","Settings":"Configuración","Search":"Buscar","Main navigation":"Navegación principal","Your AI assistant":"Tu asistente de IA","What can I help you with?":"¿En qué puedo ayudarte?","Ask a question":"Haz una pregunta",", create a file":", crea un archivo",", or set a task to run later":", o programa una tarea","Personal memory":"Memoria personal"},"ar":{"Chat":"محادثة","Tasks":"المهام","Computer":"الحاسوب","Files":"الملفات","Apps":"التطبيقات","Memory":"الذاكرة","Projects":"المشاريع","Activity":"النشاط","Approvals":"الموافقات","Customize":"تخصيص","Settings":"الإعدادات","Search":"بحث","Main navigation":"التنقل الرئيسي","Your AI assistant":"مساعدك الذكي","What can I help you with?":"كيف يمكنني مساعدتك؟","Ask a question":"اطرح سؤالاً",", create a file":"، أنشئ ملفاً",", or set a task to run later":"، أو جدول مهمة","Personal memory":"الذاكرة الشخصية"},"ne":{"Chat":"च्याट","Tasks":"कार्यहरू","Computer":"कम्प्युटर","Files":"फाइलहरू","Apps":"एपहरू","Memory":"स्मृति","Projects":"परियोजनाहरू","Activity":"गतिविधि","Approvals":"स्वीकृतिहरू","Customize":"अनुकूलन","Settings":"सेटिङहरू","Search":"खोज्नुहोस्","Main navigation":"मुख्य नेभिगेसन","Your AI assistant":"तपाईंको एआई सहायक","What can I help you with?":"म तपाईंलाई कसरी मद्दत गर्न सक्छु?","Ask a question":"प्रश्न सोध्नुहोस्",", create a file":", फाइल बनाउनुहोस्",", or set a task to run later":", वा कार्य तय गर्नुहोस्","Personal memory":"व्यक्तिगत स्मृति"},"hi":{"Chat":"चैट","Tasks":"कार्य","Computer":"कंप्यूटर","Files":"फ़ाइलें","Apps":"ऐप्स","Memory":"स्मृति","Projects":"परियोजनाएँ","Activity":"गतिविधि","Approvals":"स्वीकृतियाँ","Customize":"अनुकूलित करें","Settings":"सेटिंग्स","Search":"खोजें","Main navigation":"मुख्य नेविगेशन","Your AI assistant":"आपका एआई सहायक","What can I help you with?":"मैं आपकी कैसे मदद कर सकता हूँ?","Ask a question":"प्रश्न पूछें",", create a file":", फ़ाइल बनाएँ",", or set a task to run later":", या कार्य निर्धारित करें","Personal memory":"व्यक्तिगत स्मृति"}};
+export const shellText=(locale,key)=>translations[locale]?.[key]||key;
 const primary = [
   ["chat","Chat","chat"],["tasks","Tasks","tasks"],["computer","Computer","computer"],
   ["library","Files","folder"],["connections","Apps","tools"],["memory","Memory","idea"],
   ["projects","Projects","folder"],["activity","Activity","activity"]
 ];
 const secondary = [["approvals","Approvals","shield"],["customize","Customize","sun"]];
-export function LuminousShell({enabled,surface,onNavigate,onSearch,approvalCount=0,children}) {
+export function LuminousShell({enabled,surface,onNavigate,onSearch,approvalCount=0,children,locale="en"}) {
   function entry([page,label,icon]) {
     return <button key={page} type="button" id={page==="memory"?"personal-memory-open":undefined}
-      aria-label={page==="memory"?"Personal memory":label} aria-current={surface===page?"page":undefined}
+      aria-label={shellText(locale,page==="memory"?"Personal memory":label)} aria-current={surface===page?"page":undefined}
       className={surface===page?"v4-current":undefined} onClick={()=>onNavigate(page)}>
-      <UiIcon name={icon}/><span>{label}{page==="approvals"&&approvalCount?" ("+approvalCount+")":""}</span>
+      <UiIcon name={icon}/><span>{shellText(locale,label)}{page==="approvals"&&approvalCount?" ("+approvalCount+")":""}</span>
     </button>;
   }
   // Stable host element preserves mounted controller DOM across hydration/rollback.
@@ -22,11 +24,11 @@ export function LuminousShell({enabled,surface,onNavigate,onSearch,approvalCount
     {enabled&&<>
       <header className="v4-top">
         <a href="/" className="v4-brand"><img src="/brand-icon.png" alt=""/><strong>DragonZpyder</strong></a>
-        <button type="button" className="v4-global-search" onClick={onSearch}><UiIcon name="search" size={17}/><span>Search</span><kbd>Ctrl/⌘ K</kbd></button>
+        <button type="button" className="v4-global-search" onClick={onSearch}><UiIcon name="search" size={17}/><span>{shellText(locale,"Search")}</span><kbd>Ctrl/⌘ K</kbd></button>
       </header>
-      <nav className="v4-rail" aria-label="Main navigation">
+      <nav className="v4-rail" dir={locale==="ar"?"rtl":"ltr"} aria-label={shellText(locale,"Main navigation")}>
         {primary.map(entry)}<div className="v4-spacer"/>{secondary.map(entry)}
-        <a href="/account" aria-label="Settings"><UiIcon name="settings"/><span>Settings</span></a>
+        <a href="/account" aria-label={shellText(locale,"Settings")}><UiIcon name="settings"/><span>{shellText(locale,"Settings")}</span></a>
       </nav>
     </>}
     {children}
@@ -41,13 +43,13 @@ const quickActions=[
 ];
 // These actions only populate the existing governed chat prompt pathway.
 // They do not claim availability or dispatch tools directly.
-export function LuminousWelcome({disabled,onPrompt,capabilities={}}) {
+export function LuminousWelcome({disabled,onPrompt,capabilities={},locale="en"}) {
   const actions=quickActions.filter(([icon])=>icon==="computer"?capabilities.computer_enabled===true:icon==="tasks"?capabilities.durable_workflows_enabled===true:icon==="file"?capabilities.artifacts_enabled===true:true);
   if(capabilities.agent_stream_enabled===true&&capabilities.request_ledger_enabled===true)actions.push(["idea","Compare information","Use an editable comparison and recorded sources.","Compare my options using a working table and sources."]);
-  return <div className="v4-welcome-content">
-    <div className="v4-welcome-eyebrow"><i aria-hidden="true"/> Your AI assistant</div>
-    <h1>What can I help you with?</h1>
-    <p>Ask a question{capabilities.artifacts_enabled===true?", create a file":""}{capabilities.durable_workflows_enabled===true?", or set a task to run later":""}.</p>
+  return <div className="v4-welcome-content" dir={locale==="ar"?"rtl":"ltr"}>
+    <div className="v4-welcome-eyebrow"><i aria-hidden="true"/> {shellText(locale,"Your AI assistant")}</div>
+    <h1>{shellText(locale,"What can I help you with?")}</h1>
+    <p>{shellText(locale,"Ask a question")}{capabilities.artifacts_enabled===true?shellText(locale,", create a file"):""}{capabilities.durable_workflows_enabled===true?shellText(locale,", or set a task to run later"):""}.</p>
     <div className="v4-quick-grid">
       {actions.map(([icon,title,description,prompt])=><button key={title} type="button" className="v4-quick-card" disabled={disabled} onClick={()=>onPrompt(prompt)}>
         <span className="v4-quick-icon"><UiIcon name={icon}/></span>

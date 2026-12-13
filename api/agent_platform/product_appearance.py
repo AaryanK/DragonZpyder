@@ -13,7 +13,7 @@ DEFAULTS = {"theme": "light", "accent": None, "ambient": None, "glow": 100,
             "font": "system", "fontScale": 100, "density": "comfortable",
             "navPosition": "auto", "sidebarWidth": 265, "cornerRadius": 20,
             "glassBlur": 18, "messageWidth": 800, "navLabels": True,
-            "workspacePreset": "auto"}
+            "workspacePreset": "auto", "locale": "en", "adaptiveSuggestions": True}
 Color = Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
 Revision = Annotated[int, Field(strict=True, ge=0, le=2147483647)]
 SCHEMA = """
@@ -51,6 +51,9 @@ class AppearancePatch(BaseModel):
     messageWidth: int | None = Field(default=None, ge=600, le=1100)
     navLabels: bool | None = None
     workspacePreset: Literal["auto", "chat", "research", "documents", "development", "apps"] | None = None
+
+    locale: Literal["en", "es", "ar", "ne", "hi"] | None = None
+    adaptiveSuggestions: bool | None = None
 
     @model_validator(mode="after")
     def check_patch(self):

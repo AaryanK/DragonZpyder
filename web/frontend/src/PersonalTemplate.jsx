@@ -185,7 +185,7 @@ export function PersonalTemplate() {
   const showChat=()=>{setSurface("chat");setContextOpen(false);patchWorkspace({sidebarOpen:false});requestAnimationFrame(()=>document.getElementById("message-input")?.focus());};
   React.useEffect(()=>{setSurface("chat");setContextOpen(false);},[state.profile?.id,state.firstParty,state.session]);
   const appearance=useProductAppearance(v4&&state.firstParty?state.session:null);
-  const desk=useWorkspaceDesk(state,v4,appearance.receipt?.preferences?.workspacePreset||"auto");
+  const desk=useWorkspaceDesk(state,v4,appearance.receipt?.preferences?.workspacePreset||"auto",appearance.receipt?.preferences?.adaptiveSuggestions??true);
   const previewDesk=value=>{if(surface==="chat"&&desk.propose(value))setContextOpen(false);};
   React.useEffect(()=>{if(v4&&state.firstParty&&state.session){const panel=new URLSearchParams(location.search).get("panel");if(panel==="memory"||panel==="connections")setSurface(panel);}},[v4,state.firstParty,Boolean(state.session)]);
   React.useEffect(()=>{if(!v4)return;const escape=e=>{if(e.key!=="Escape"||e.defaultPrevented||Array.from(document.querySelectorAll("[aria-modal=true]")).some(el=>el.getClientRects().length>0))return;if(contextOpen){setContextOpen(false);requestAnimationFrame(()=>document.querySelector(".v4-panel-toggle")?.focus());}else if(surface!=="chat")showChat();};window.addEventListener("keydown",escape);return()=>window.removeEventListener("keydown",escape);},[v4,surface,contextOpen]);
@@ -229,7 +229,7 @@ export function PersonalTemplate() {
   return (
     <>
 
-  <LuminousShell enabled={v4} surface={surface} onNavigate={navigateV4} approvalCount={approvalCount} onSearch={()=>window.dispatchEvent(new Event("dragonzpyder:command-open"))}>
+  <LuminousShell locale={appearance.receipt?.preferences?.locale||"en"} enabled={v4} surface={surface} onNavigate={navigateV4} approvalCount={approvalCount} onSearch={()=>window.dispatchEvent(new Event("dragonzpyder:command-open"))}>
     <aside className={"sidebar"+(state.sidebarOpen?" open":"")} id="sidebar">
       <div className={v4?"sidebar-head v4-sidebar-heading":"sidebar-head"}>
         {v4?<><h2 className="v4-chats-title">Chats</h2><button className="new-chat v4-new-chat" id="new-chat" type="button" onClick={()=>state.newChat?.()}><UiIcon name="edit" size={16}/> New chat</button></>:<a className="brand" href="/" aria-label="DragonZpyder home"><img src="/brand-icon.png" alt=""/><span>DragonZpyder</span></a>}
@@ -264,7 +264,7 @@ export function PersonalTemplate() {
       </header>
       <main className="chat-main" id="chat-main">
         <section className="empty-state" id="empty-state" hidden={state.welcomeVisible===false} style={state.welcomeVisible===false?{display:"none"}:undefined}>
-          {v4?<LuminousWelcome disabled={unavailable||busy} capabilities={state.firstParty?state.nativeCapabilities:{}} onPrompt={prompt=>state.prompt?.(prompt)}/>:<>
+          {v4?<LuminousWelcome locale={appearance.receipt?.preferences?.locale||"en"} disabled={unavailable||busy} capabilities={state.firstParty?state.nativeCapabilities:{}} onPrompt={prompt=>state.prompt?.(prompt)}/>:<>
           <div className="welcome-emblem"><img src="/brand-icon.png" alt="" className="hero-logo"/></div>
           <div className="eyebrow">YOUR SPACE TO THINK AND MAKE</div>
           <h1>What shall we work on?</h1>
@@ -289,7 +289,7 @@ export function PersonalTemplate() {
         <form className="composer unified-composer" id="composer" aria-label="Chat message composer" onSubmit={e=>{e.preventDefault();state.submitDraft?.();}}>
           <NativeAttachmentChips/><div id="mesh-attachments" className="mesh-attachments" hidden></div>
           <details id="native-harness-tests" hidden><summary>Engineering tests</summary><a href="/tests">Open test suite</a><p id="native-harness-result" role="status">{state.requestStatus||""}</p></details>
-          <textarea id="message-input" rows="2" maxLength="12000" value={state.draft} onChange={e=>setWorkspaceDraft(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();state.submitDraft?.();}}} disabled={state.archiveSelected||busy} placeholder={state.archiveSelected?"Archived history · start a new chat to continue":"Message DragonZpyder…"} aria-label="Message DragonZpyder"></textarea>
+          <textarea dir="auto" id="message-input" rows="2" maxLength="12000" value={state.draft} onChange={e=>setWorkspaceDraft(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();state.submitDraft?.();}}} disabled={state.archiveSelected||busy} placeholder={state.archiveSelected?"Archived history · start a new chat to continue":"Message DragonZpyder…"} aria-label="Message DragonZpyder"></textarea>
           <div className="composer-toolbar">
             <div className="composer-left">
               <QuickAddMenu camera={<CameraAttachment />} navigateCenter={openCenter}/>

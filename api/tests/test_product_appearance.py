@@ -585,3 +585,14 @@ def test_extension_manifest_integrity_and_revocation():
                 manifest=manifest,expected_revision=3,expected_sha256="0"*64))
         assert mismatch.value.status_code==422
     asyncio.run(run())
+
+
+def test_locale_and_adaptive_preferences():
+    from agent_platform.product_appearance import AppearancePatch, snapshot
+    from pydantic import ValidationError
+    assert snapshot(None)["preferences"]["locale"]=="en"
+    assert AppearancePatch(locale="ar",adaptiveSuggestions=False).changes()=={"locale":"ar","adaptiveSuggestions":False}
+    with pytest.raises(ValidationError):
+        AppearancePatch(locale="javascript:")
+    with pytest.raises(ValidationError):
+        AppearancePatch(adaptiveSuggestions="false")

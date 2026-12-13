@@ -4406,3 +4406,13 @@ Production acceptance after PR #387 showed repeated schema failures, including p
 - `web/frontend/tests/native-routing.spec.js`: Exercise the authenticated binary STL preview route, source bounds and deterministic accessible metadata fallback with WebGL disabled. This fixture does not establish successful graphics rendering on physical devices.
 
 - `api/tests/test_product_appearance.py`: exercise extension digest validation, owner isolation, capability revocation and disabled-by-default updates.
+
+- `api/agent_platform/product_appearance.py`: add bounded account locale and adaptive preview preference with revision validation.
+- `web/frontend/src/ProductAppearance.jsx`: validate account locale and adaptive preferences, clear locale on sign-out.
+- `web/frontend/src/AppearanceSettings.jsx`: expose language and adaptive preview choices with explicit scope.
+- `web/frontend/src/LuminousShell.jsx`: translate core navigation and welcome headings, mark Arabic direction.
+- `web/frontend/src/PersonalTemplate.jsx`: wire account preferences into shell and task layout preview, support bidirectional message input.
+- `web/frontend/src/WorkspaceDesk.jsx`: respect persistent choice to disable automatic task layout previews.
+- `web/frontend/src/SpatialArtifactPreview.jsx`: distinguish camera and mesh status with accessible names.
+- `web/frontend/tests/native-routing.spec.js`: target the mesh status live region explicitly.
+- `api/tests/test_product_appearance.py`: verify strict locale and adaptive preview validation.

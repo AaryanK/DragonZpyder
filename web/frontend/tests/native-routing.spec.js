@@ -3484,7 +3484,7 @@ test("binary STL artifact preview retains source bounds even without WebGL",asyn
  await page.getByRole("button",{name:"Preview triangle.stl"}).click();
  const inspector=page.getByRole("region",{name:"Spatial mesh inspector"});
  await expect(inspector).toContainText("source units unspecified");
- await expect(inspector.getByRole("status")).toHaveText("Interactive graphics unavailable; mesh metadata remains available.");
+ await expect(inspector.getByRole("status",{name:"Mesh preview status"})).toHaveText("Interactive graphics unavailable; mesh metadata remains available.");
  const bounds=inspector.getByRole("table",{name:"Source mesh bounding box"});
  await expect(bounds.getByRole("row").nth(1).getByRole("cell").last()).toHaveText("2");
  await expect(bounds.getByRole("row").nth(2).getByRole("cell").last()).toHaveText("3");
