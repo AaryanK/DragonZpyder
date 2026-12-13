@@ -1657,7 +1657,7 @@ def _ledger_response(row, fingerprint: str | None = None):
     if row["status"] == "completed":
         value = row["response"]
         decoded = json.loads(value) if isinstance(value, str) else value
-        result["response"] = {k:v for k,v in decoded.items() if k!="connection_resume"} if isinstance(decoded,dict) else decoded
+        result["response"] = {k:v for k,v in decoded.items() if k not in {"connection_resume","incomplete_resume"}} if isinstance(decoded,dict) else decoded
     return result
 
 
@@ -2330,7 +2330,7 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
                        WHERE owner_id=$1 AND request_id=$2 AND status='accepted'""",
                     user, request_id, json.dumps(result))
         journal_outcome = "scope_returned"
-        return {k:v for k,v in result.items() if k!="connection_resume"}
+        return {k:v for k,v in result.items() if k not in {"connection_resume","incomplete_resume"}}
     except BaseException as exc:
         journal_outcome = "scope_cancelled" if isinstance(exc,asyncio.CancelledError) else "scope_raised"
         if isinstance(progress, ExecutionProgress) and progress.active:
@@ -2588,6 +2588,7 @@ async def _continuation_context(db, *, owner, conversation_id, previous_id, sele
     ancestors=[previous_id]
     seen={previous_id}
     prior=report
+    origin=report.get("incomplete_resume")
     for _ in range(7):
         try:
             parent=UUID(str(prior.get("resumed_from_request_id")))
@@ -2605,6 +2606,8 @@ async def _continuation_context(db, *, owner, conversation_id, previous_id, sele
             break
         ancestors.append(parent)
         seen.add(parent)
+        if isinstance(prior.get("incomplete_resume"),dict):
+            origin=prior["incomplete_resume"]
     available=[]
     if artifacts.enabled():
         available=await db.fetch("""SELECT id,filename,content_type,byte_count,sha256,direction,
@@ -2617,15 +2620,13 @@ async def _continuation_context(db, *, owner, conversation_id, previous_id, sele
     # Keep explicit selections first; prioritize final outputs and diversity of
     # formats so draft versions of one video cannot crowd out the companion PDF.
     ordered=[]
-    for role in ("final","unclassified"):
-        group=[r for r in available if r.get("delivery_role","unclassified")==role]
-        formats=set()
-        for item in group:
-            fmt=item["filename"].rsplit(".",1)[-1].lower()
-            if fmt not in formats:
-                ordered.append(item["id"])
-                formats.add(fmt)
-        ordered.extend(item["id"] for item in group)
+    formats=set()
+    for item in available:
+        fmt=item["filename"].rsplit(".",1)[-1].lower()
+        if fmt not in formats:
+            ordered.append(item["id"])
+            formats.add(fmt)
+    ordered.extend(item["id"] for item in available)
     ids=list(dict.fromkeys([*selected,*ordered]))[:5]
     info={"previous_request_id":str(previous_id),
           "termination_reason":str(report.get("termination_reason","unknown"))[:200],
@@ -2634,6 +2635,14 @@ async def _continuation_context(db, *, owner, conversation_id, previous_id, sele
           "omitted_artifact_count":sum(r["id"] not in ids for r in available),
           "requires_reconciliation":report.get("recovery_requires_reconciliation") is True,
           "ancestor_count":len(ancestors)}
+    if isinstance(origin,dict):
+        try:
+            root=UUID(str(origin.get("root_request_id")))
+            original=origin.get("message")
+            if root in seen and isinstance(original,str) and 1<=len(original.strip())<=12000:
+                info["original_objective"]={"root_request_id":str(root),"message":original}
+        except (ValueError,TypeError,AttributeError):
+            pass
     return ids,info
 
 
@@ -2659,6 +2668,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     artifact_tools = []
     quality_receipts = {}
     message = payload.message
+    objective_message=payload.message
+    objective_root=_resume_root.get() or payload.request_id
     if payload.resume_request_id is not None:
         message += "\n\n[Server continuation of the original task after app authorization or provider approval. Check actual account state and prior receipts, including get_mcp_action_status for any approved operation. Complete only outstanding work; never repeat completed or uncertain writes. A failed read can be retried when safe. Retain the original constraints.]"
     if payload.resume_incomplete_request_id is not None:
@@ -2668,6 +2679,11 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             selected,context=await _continuation_context(db,owner=user,conversation_id=conversation_id,
                 previous_id=payload.resume_incomplete_request_id,selected=payload.attachment_ids)
         payload=payload.model_copy(update={"attachment_ids":selected})
+        original=context.pop("original_objective",None)
+        if original is not None:
+            objective_message=original["message"]
+            objective_root=UUID(original["root_request_id"])
+            message += ("\n\nOriginal user-authorized objective (retained by the server):\n"+objective_message)
         message += ("\n\nThis is an explicitly requested new continuation, not a replay. "
                     "Reuse recovered files and the existing conversation evidence. Reconcile any prior external "
                     "mutation before attempting it; never repeat a completed or uncertain action. "
@@ -2791,10 +2807,10 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             try:
                 tools.extend(await managed_catalog_tools(
                     manager=manager, owner=user, selected_account_ids=chosen,
-                    scheduled=False, objective=payload.message, conversation_id=conversation_id,
+                    scheduled=False, objective=objective_message, conversation_id=conversation_id,
                     automatic_account_ids=automatic,live_actions=live_actions, telemetry=run_telemetry,
                     **({"public_entries":public_entries} if public_entries else {}),
-                    routine_request=(_resume_root.get() or payload.request_id,payload.message) if discover_apps and payload.request_id else None,
+                    routine_request=(objective_root,objective_message) if discover_apps and payload.request_id else None,
                     origin_request_id=payload.request_id,workspace_cards=workspace_cards,
                      **({"artifact_context":{"run_id":artifact_run,"selected_ids":tuple(payload.attachment_ids)}} if artifacts.enabled() and discover_apps and payload.request_id else {}),
                     **({"app_results":app_results} if app_results is not None else {}),
@@ -3189,7 +3205,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     deferred_request = bool(workflow_draft or workflow or cron or event_subscription or event_requested or event_confirmation_id or confirmation_id or
                             _automatic_durable_requested(payload,authority))
     # Future deliverables belong to durable phase acceptance, not submission.
-    requirements = [] if deferred_request else explicit_artifact_requirements(payload.message)
+    requirements = [] if deferred_request else explicit_artifact_requirements(objective_message)
     verified_outputs = []
     generated = []
     intermediate_artifacts=[]
@@ -3227,8 +3243,22 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                                     emit({"type":"artifact_status","id":info["id"],"status":"readback_unconfirmed"})
                 except TimeoutError:
                     pass
+    # Recovered outputs are not fresh creations. Re-read only owner-scoped,
+    # selected artifacts from the verified continuation ancestry before crediting.
+    if payload.resume_incomplete_request_id is not None and requirements and artifacts.enabled():
+        recovered={item["id"] for item in context.get("recoverable_artifacts",[])}
+        async with _conversation_db() as db:
+            for fid in payload.attachment_ids:
+                if str(fid) not in recovered:
+                    continue
+                try:
+                    checked,_=await artifacts.get(db,owner=user,file_id=fid)
+                    if any(artifact_matches(req,checked) for req in requirements):
+                        verified_outputs.append(checked)
+                except Exception:
+                    pass
     delivery = artifact_delivery_evidence(requirements, verified_outputs)
-    delivery["structure"] = native_structure_evidence(payload.message, requirements, verified_outputs, quality_receipts)
+    delivery["structure"] = native_structure_evidence(objective_message, requirements, verified_outputs, quality_receipts)
     if delivery["missing"] or delivery["structure"]["missing"]:
         from .runtime import reconcile_failure_response
         missing = ", ".join(req.get("filename", req.get("format", "file"))
@@ -3268,6 +3298,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         pass
     return {
         "artifacts": generated,
+        **({"incomplete_resume":{"root_request_id":str(objective_root),"message":objective_message}}
+           if report["status"]=="incomplete" and authority is None and objective_root is not None else {}),
         **({"intermediate_artifacts":intermediate_artifacts} if intermediate_artifacts else {}),
         **({"resumed_from_request_id":str(payload.resume_incomplete_request_id)} if payload.resume_incomplete_request_id else {}),
         **({"mcp_app_results":app_results} if app_results else {}),
