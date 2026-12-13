@@ -3424,3 +3424,6 @@ Source-grounded discovery only, not native interactive GenUI or signed APK accep
 ## 2026-12-13 — Cross-session workspace reconciliation
 - `web/frontend/src/WorkspaceDesk.jsx`: recheck shared project membership/revision on foreground focus or visibility return, debounce refresh and never interrupt a pending write; preserve conflict draft and explicit rebase.
 - `web/frontend/tests/native-routing.spec.js`: two separate authenticated browser contexts with a shared mocked revision store; one session saves, another retains conflicting layout/draft, explicitly rebases, and both observe the second commit. Not live provider or production evidence.
+
+## 2026-12-13 — Browser sandbox negative egress fixture
+- `web/frontend/tests/native-routing.spec.js`: extend the official SDK isolated frame journey with controlled blocked fetch, image load, popup and self-navigation attempts against an intercepted synthetic origin. Assert no egress request escapes the browser sandbox policy. Test added; exact-head execution is required before claiming egress qualification.

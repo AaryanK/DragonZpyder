@@ -2434,12 +2434,23 @@ test("official MCP App SDK view runs in isolated nested frames and routes review
  app.connect(new PostMessageTransport(window.parent,window.parent)).then(()=>{ready.textContent="SDK connected";}).catch(()=>{ready.textContent="SDK connection failed";});
  document.getElementById("read").onclick=async()=>{try{const r=await app.callServerTool({name:"lookup",arguments:{x:2}});output.textContent=r.isError?"read failed":r.content[0].text;}catch{output.textContent="read failed";}};
  document.getElementById("write").onclick=async()=>{try{const r=await app.callServerTool({name:"update",arguments:{value:7}});output.textContent=r.isError?"write failed":r.content[0].text;}catch{output.textContent="write failed";}};
+ document.getElementById("egress").onclick=async()=>{
+  const result=await Promise.all([
+    fetch("https://egress-fixture.invalid/fetch",{method:"POST",body:"synthetic"}).then(()=>"fetch allowed",()=>"fetch blocked"),
+    new Promise(resolve=>{const img=new Image();img.onload=()=>resolve("image allowed");img.onerror=()=>resolve("image blocked");img.src="https://egress-fixture.invalid/image";})
+  ]);
+  let popup=null;try{popup=window.open("https://egress-fixture.invalid/popup","_blank");}catch{}
+  if(popup)popup.close();
+  document.getElementById("egress-result").textContent=result.join(", ")+(popup?", popup allowed":", popup blocked");
+ };
+ document.getElementById("navigate").onclick=()=>{location.assign("https://egress-fixture.invalid/navigate");};
  document.getElementById("denied").onclick=async()=>{try{const r=await app.callServerTool({name:"delete",arguments:{}});output.textContent=r.isError?"denied":"unexpected success";}catch{output.textContent="denied";}};
  `,resolveDir:process.cwd(),loader:"js"},bundle:true,write:false,format:"iife",platform:"browser",minify:true});
- const html='<html><body><div id="ready">starting</div><div id="isolation"></div><button id="read">Refresh data</button><button id="write">Update value</button><button id="denied">Unauthorized operation</button><div id="output"></div><script>'+script.outputFiles[0].text.replace(/<\/script/gi,"<\\/script")+'</'+'script></body></html>';
+ const html='<html><body><div id="ready">starting</div><div id="isolation"></div><button id="read">Refresh data</button><button id="write">Update value</button><button id="denied">Unauthorized operation</button><button id="egress">Test blocked network</button><div id="egress-result"></div><button id="navigate">Test blocked navigation</button><div id="output"></div><script>'+script.outputFiles[0].text.replace(/<\/script/gi,"<\\/script")+'</'+'script></body></html>';
  expect(Buffer.byteLength(html)).toBeLessThan(1048576);
  const sha256=createHash("sha256").update(html).digest("hex"),base="**/dz/internal/mcp/connections/"+alias+"/app-views";
- let reads=0,opens=0,prepares=0,approvals=0,action=null;
+ let reads=0,opens=0,prepares=0,approvals=0,action=null,egressRequests=0;
+ await page.context().route("https://egress-fixture.invalid/**",r=>{egressRequests++;return r.abort();});
  await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
@@ -2477,6 +2488,13 @@ test("official MCP App SDK view runs in isolated nested frames and routes review
  await expect(inner.locator("#output")).toHaveText("Recorded write result");
  expect(approvals).toBe(1);
  expect(reads).toBe(1);expect(opens).toBe(1);
+ await inner.getByRole("button",{name:"Test blocked network"}).click();
+ await expect(inner.locator("#egress-result")).toHaveText("fetch blocked, image blocked, popup blocked");
+ expect(egressRequests).toBe(0);
+ await inner.getByRole("button",{name:"Test blocked navigation"}).click();
+ // Let the browser settle the attempted nested-frame navigation before checking.
+ await expect.poll(()=>page.frames().some(f=>f.url().startsWith("https://egress-fixture.invalid/")),{timeout:2000}).toBe(false);
+ expect(egressRequests).toBe(0);
  await view.getByRole("button",{name:"Close view"}).click();
  await expect(view).toHaveCount(0);
 });
