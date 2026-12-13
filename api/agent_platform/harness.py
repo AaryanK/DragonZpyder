@@ -408,7 +408,7 @@ def bounded_inference_recovery(telemetry=None):
     return retry_provider_failure
 
 
-def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthetic_tools=None, delegated_tools=None, computer_run=None, computer_artifacts=None, artifact_tools=None, media_run=None, workflow_tools=None, memory_tools=None, product_tools=None, product_surface="dragonzpyder", interaction_modality="text", telemetry=None, client_surface=None):
+def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthetic_tools=None, delegated_tools=None, computer_run=None, computer_artifacts=None, artifact_tools=None, media_run=None, workflow_tools=None, memory_tools=None, product_tools=None, product_surface="dragonzpyder", interaction_modality="text", telemetry=None, client_surface=None, client_timezone=None):
     """Compose real LangChain primitives without making a provider request."""
     virtual_state = StateBackend()
     # Explicit staging/test injection only. Never enable synthetic business tools
@@ -431,7 +431,8 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         specialist_models = None
     if product_surface not in ("dragonzpyder", "external", "operly", "admin"):
         raise ValueError("Unknown agent product surface")
-    prompt = SUPERVISOR_PROMPT + current_research_context()
+    from .client_clock import clock_guidance, clock_tools
+    prompt = SUPERVISOR_PROMPT + current_research_context() + clock_guidance(client_timezone)
     if interaction_modality not in ("text", "voice"):
         raise ValueError("Unknown interaction modality")
     surface_binding = SURFACES.bind(product=product_surface, name=client_surface, modality=interaction_modality)
@@ -694,7 +695,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
                    "to create a finite plan with clear objectives and earlier dependencies. "
                    "Natural-language timing requests are scheduling requests, even without the word workflow. "
                    f"Authoritative current UTC instant: {datetime.now(timezone.utc).isoformat()}. "
-                   "Resolve a specified timezone and date to an offset-bearing future start_at. If the time has passed, or the date/timezone is genuinely ambiguous, ask rather than silently moving it. "
+                   "Resolve the requested date using the explicit timezone or device timezone and resolve_local_time to an offset-bearing future start_at. If the time has passed, or the date/timezone is genuinely ambiguous, ask rather than silently moving it. "
                    "For a future artifact, declare it in the phase acceptance criteria and do not produce it now. "
                    "Never silently substitute a finite run for recurrence. "
                    "Prefer deterministic tool_chain phases for known executable procedures. "
@@ -881,7 +882,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         "memory": memory_tools,
         "account": product_tools,
         "surface": surface_tools,
-        "verification": [check_quadratic_gradient_step, check_trilinear_interpolation],
+        "verification": [check_quadratic_gradient_step, check_trilinear_interpolation, *clock_tools(client_timezone)],
     })
     return create_deep_agent(
         model=model,
@@ -923,7 +924,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             ModelCallLimitMiddleware(
                 run_limit=16 if product_surface=="admin" else PRODUCTION_MODEL_TURNS if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else (24 if stress_mode else 16), exit_behavior="error"
             ),
-            bounded_finalization(PRODUCTION_MODEL_TURNS if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else (24 if stress_mode else 16)),
+            bounded_finalization(16 if product_surface=="admin" else PRODUCTION_MODEL_TURNS if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else (24 if stress_mode else 16)),
             *([ToolCallLimitMiddleware(tool_name="memory_search",run_limit=3,exit_behavior="continue")] if memory_tools else []),
             *([ToolCallLimitMiddleware(tool_name="appearance_update",run_limit=3,exit_behavior="continue")] if any(t.name=="appearance_update" for t in product_tools) else []),
             *([ToolCallLimitMiddleware(tool_name="user_context_get",run_limit=5,exit_behavior="continue"),ToolCallLimitMiddleware(tool_name="user_chats_search",run_limit=3,exit_behavior="continue")] if any(t.name=="user_context_get" for t in product_tools) else []),
