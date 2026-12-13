@@ -242,6 +242,7 @@ class WorkflowPlan(BaseModel):
     acceptance_version:int=Field(default=0,ge=0,le=2,strict=True)
     origin_artifacts:list[ArtifactInput]=Field(default_factory=list,max_length=5)
     client_surface:str|None=None
+    client_timezone:str|None=None
     allow_appearance:bool=Field(default=False,strict=True)
     allow_media:bool=Field(default=False,strict=True)
     capability_contracts:dict[str,str]=Field(default_factory=dict)
@@ -389,6 +390,9 @@ def validate_plan(plan:WorkflowPlan):
     from .artifact_evidence import _workspace_path
     from .artifacts import filename
     absolute_start(plan,datetime.now(timezone.utc))
+    from .client_clock import valid_timezone
+    if plan.client_timezone is not None and valid_timezone(plan.client_timezone) is None:
+        raise WorkflowPlanRejected("invalid_client_timezone")
     contracts=workflow_plan_contracts(plan)
     if plan.allow_appearance != uses_appearance(plan.phases):
         raise WorkflowPlanRejected("invalid_appearance_scope")
@@ -460,6 +464,8 @@ def validate_plan(plan:WorkflowPlan):
         frozen.pop("origin_artifacts")
     if plan.client_surface is None:
         frozen.pop("client_surface")
+    if plan.client_timezone is None:
+        frozen.pop("client_timezone")
     if not plan.allow_appearance:
         frozen.pop("allow_appearance")
     if not plan.allow_media:
@@ -881,7 +887,7 @@ async def resume(goal_id:UUID,request:Request):
 def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
                           attachment_ids,mcp_connection_ids,allow_computer,http,origin_budget=None,
                           dispatch_allowed=True,prepare_draft=None,claim=None,
-                          cancel_allowed=None,draft_computer=False,client_surface=None,appearance_ready=False,media_allowed=False):
+                          cancel_allowed=None,draft_computer=False,client_surface=None,appearance_ready=False,media_allowed=False,client_timezone=None):
     """Bind candidate tools; discovery is not permission to dispatch.
 
     First-party model-led turns supply a trusted consent decision and an inert
@@ -963,7 +969,7 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
                         start_after_minutes=start_after_minutes,start_at=start_at,
                         conversation_id=conversation_id,request_id=request_id,
                         attachment_ids=attachment_ids,mcp_connection_ids=mcp_connection_ids,
-                        allow_computer=bool(use_computer or allow_computer),client_surface=client_surface,
+                        allow_computer=bool(use_computer or allow_computer),client_surface=client_surface,client_timezone=client_timezone,
                         allow_appearance=bool(appearance_ready and uses_appearance(phases)),
                         allow_media=bool(media_allowed and uses_media(phases)))
                     require_acceptance(draft)
@@ -996,7 +1002,7 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
                 plan=WorkflowPlan(objective=objective,phases=[WorkflowPhase.model_validate(p.model_dump()) for p in phases],start_after_minutes=start_after_minutes,start_at=start_at,
                     conversation_id=conversation_id,request_id=request_id,attachment_ids=selected,
                     mcp_connection_ids=mcp_connection_ids,allow_computer=allow_computer,workspace_snapshot=snapshot,
-                    client_surface=client_surface,allow_appearance=bool(appearance_ready and uses_appearance(phases)),
+                    client_surface=client_surface,client_timezone=client_timezone,allow_appearance=bool(appearance_ready and uses_appearance(phases)),
                         allow_media=bool(media_allowed and uses_media(phases)))
                 require_acceptance(plan)
                 validate_plan(plan)
@@ -1700,7 +1706,7 @@ async def execute_phase(goal_id,app_state):
                         agent=build_agent(model,runtime._checkpointer,parent_job_id=str(goal_id),
                             delegated_tools=delegated or None,artifact_tools=native_artifacts,
                             computer_run=run,computer_artifacts=computer_binding,telemetry=run_telemetry,
-                            client_surface=plan.client_surface)
+                            client_surface=plan.client_surface,client_timezone=plan.client_timezone)
                         graph_input={"messages":[{"role":"user","content":prompt,"id":str(run_id)}]}
                         if workspace:
                             graph_input["files"]=workspace
