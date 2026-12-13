@@ -3369,3 +3369,11 @@ Source-grounded discovery only, not native interactive GenUI or signed APK accep
 - `.github/workflows/dragonzpyder-api.yml`: add caller-owned renewable workflow delegation using shared Hatchet wake and deterministic chain execution, or enroll its regression tests in CI.
 - `api/agent_platform/external_workflows.py`: add caller-owned renewable workflow delegation using shared Hatchet wake and deterministic chain execution, or enroll its regression tests in CI.
 - `api/tests/test_external_workflows.py`: add caller-owned renewable workflow delegation using shared Hatchet wake and deterministic chain execution, or enroll its regression tests in CI.
+
+
+## 2026-12-13 — Generic external migration compatibility
+
+- `api/agent_platform/external_callers.py`: support caller-neutral scoped proof, optional durable conversation checkpoints and verified receipts without widening Personal authority.
+- `api/agent_platform/external_workflows.py`: support caller-neutral scoped proof, optional durable conversation checkpoints and verified receipts without widening Personal authority.
+- `api/agent_platform/mcp_network_boundary.py`: support caller-neutral scoped proof, optional durable conversation checkpoints and verified receipts without widening Personal authority.
+- `api/tests/test_external_callers.py`: support caller-neutral scoped proof, optional durable conversation checkpoints and verified receipts without widening Personal authority.

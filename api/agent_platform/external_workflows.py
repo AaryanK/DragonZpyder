@@ -19,7 +19,8 @@ from uuid import UUID,uuid5,NAMESPACE_URL
 from fastapi import APIRouter,Header,HTTPException,Request
 from pydantic import BaseModel,ConfigDict,Field
 
-from .external_callers import authenticate,profiles,database,digest,CallerProfile
+from .external_callers import (authenticate,profiles,database,digest,CallerProfile,
+                               delegation_headers,redact_delegation)
 from .capability_hub import WorkflowContract,with_workflow_contract
 from .workflow_chains import (ToolChain,validate_chain,execute_chain,legacy_workflow_contracts,
                               ChainFailure,ChainRejected,ChainOutcomeUnconfirmed,packed)
@@ -145,7 +146,7 @@ async def renew(profile,plan,plan_sha256):
             or len(secret)<40 or len(inbound)<40 or secret==inbound):
         raise PermissionError("Independent renewable caller grant unavailable")
     grant=McpGrant(profile.namespace,profile.endpoint,frozenset({urlsplit(profile.endpoint).hostname}),
-        {"Authorization":"Bearer "+secret},frozenset({profile.renewal_tool}),"sdk_auto",isolated=True)
+        delegation_headers(profile,secret),frozenset({profile.renewal_tool}),"sdk_auto",isolated=True)
     expected=renew_context(profile,plan,plan_sha256)
     tools=await discover_granted_mcp_tools([grant],max_tools=1)
     outcome=await invoke_granted_mcp_tool(tools=tools,provider_id=grant.provider_id,
@@ -162,8 +163,9 @@ async def bind(profile,specs,contracts,token,authorize):
     from langchain_core.tools import StructuredTool,ToolException
     from .mcp_managed_catalog import _redact
     names=frozenset(s.name for s in specs.values())
+    headers=delegation_headers(profile,token)
     grant=McpGrant(profile.namespace,profile.endpoint,frozenset({urlsplit(profile.endpoint).hostname}),
-                   {"Authorization":"Bearer "+token},names,"sdk_auto",isolated=True)
+                   headers,names,"sdk_auto",isolated=True)
     tools=await discover_granted_mcp_tools([grant],max_tools=len(names))
     if set(specs)!={t.name for t in tools}:
         raise PermissionError("Exact provider capabilities unavailable")
@@ -172,7 +174,7 @@ async def bind(profile,specs,contracts,token,authorize):
         schema=input_schema(remote)
         if (schema_digest(schema)!=spec.schema_sha256 or schema.get("type")!="object"
                 or not set(spec.bindable_arguments)<=set(schema.get("properties",{}))
-                or token in json.dumps(schema)):
+                or redact_delegation(json.dumps(schema),headers)!=json.dumps(schema)):
             raise PermissionError("Approved provider schema changed")
         async def execute(**arguments):
             try:
@@ -180,7 +182,7 @@ async def bind(profile,specs,contracts,token,authorize):
                 outcome=await invoke_granted_mcp_tool(tools=[remote],provider_id=grant.provider_id,
                     capability_id=spec.name,approved_ids=names,arguments=arguments,
                     expected_schema_sha256=spec.schema_sha256,timeout_seconds=30)
-                result=_redact(outcome.result,token)
+                result=redact_delegation(outcome.result,headers)
                 packed(result)
                 return {"receipt":asdict(outcome.receipt),"result":result,
                         "provider_response_observed":True,"effect_verified":False}
@@ -357,7 +359,7 @@ async def execute_phase(goal_id,app_state):
                       "successful_step_ids":result["successful_step_ids"],"provider_effect_verified":False}
                 # Never persist the renewed bearer even if an external result echoes it.
                 from .mcp_managed_catalog import _redact
-                data=_redact(data,token)
+                data=redact_delegation(data,delegation_headers(profile,token))
                 packed(data)
                 prior.append({"phase_id":phase.id,"data":data,"sha256":digest(data)})
                 await authorize()

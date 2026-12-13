@@ -477,9 +477,13 @@ def _grant_payload(grant, *, metadata_only=False):
     host = _public_host(grant.url)
     headers=set(grant.headers)
     delegated=grant.provider_id=="operly" and host=="operly.dragonzpyder.xyz"
+    external=grant.provider_id.startswith("ext_")
     if (host not in grant.allowed_hosts
-            or headers not in (set(), {"Authorization"}, {"Authorization","X-Operly-Agent-Service"})
+            or headers not in (set(), {"Authorization"}, {"Authorization","X-Operly-Agent-Service"},
+                               {"Authorization","X-Delegated-Service-Proof"})
             or ("X-Operly-Agent-Service" in headers and not delegated)
+            or ("X-Delegated-Service-Proof" in headers and (not external or
+                len(grant.headers["X-Delegated-Service-Proof"])<40))
             or ("Authorization" in headers and not grant.headers["Authorization"].startswith("Bearer "))):
         raise BoundaryDenied("External MCP grant denied")
     return {"provider_id":grant.provider_id,"url":grant.url,
