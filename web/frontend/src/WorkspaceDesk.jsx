@@ -2,7 +2,7 @@ import React from "react";
 import {marked} from "marked";
 import {requestJson,workspaceState} from "./runtime.jsx";
 import {subscribeTranscript,getTranscriptSnapshot,getInitialTranscriptSnapshot,validMcpAppResults} from "./transcript-store.js";
-import {extractGenerativeUI} from "./GenerativeUI.jsx";
+import {extractGenerativeUI,GenerativeUI} from "./GenerativeUI.jsx";
 import {McpWorkspaceApps} from "./McpAppHost.jsx";
 import {NativeFileLibrary} from "./NativeFileLibrary.jsx";
 import {DEFAULT_DESK,DESK_PRESETS,DESK_COMPONENTS,DESK_IDS,validDeskLayout,deskSnapshot,editDesk,moveDesk,verifyRecordedLinks} from "./workspace-layout.js";
@@ -132,10 +132,20 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto"){
  return {session,cid,layout,preview,receipt,autoAllowed,accountPreset,personalDefault:Boolean(!preview&&chatLayout===undefined&&!projectLayout&&personal),toggleAutomatic,chatOverride:chatLayout!==undefined,busy,conflict,error:scoped(error)?error.message:"",propose,edit,cancel,keep,resetChat,rebase,refresh:()=>setReload(n=>n+1),save:()=>{if(preview&&!conflict)void write(preview.layout,preview.base);},undo:()=>{if(!preview&&receipt?.snapshot?.revision>0)void write(receipt.snapshot.previous_layout,receipt.snapshot.revision);}};
 }
 
+// Traverse validated response widgets with the same path identity as the chat renderer.
+// No model-supplied execution binding is introduced by mounting them in Work.
+function workLeaves(data,path){
+ if(data.type==="layout")return data.children.flatMap((child,i)=>workLeaves(child,path+"."+i));
+ if(data.type==="tabs")return data.tabs.flatMap((tab,i)=>workLeaves(tab.child,path+"."+i));
+ return [{data,path}];
+}
+const workVisuals=new Set(["workspace_sheet","line","bar","donut","multi_line","scatter","metrics","timeline","cards","text","progress"]);
 function useDeskData(desk,visible){
  const data=React.useSyncExternalStore(subscribeTranscript,getTranscriptSnapshot,getInitialTranscriptSnapshot);
  const rows=React.useMemo(()=>visible&&data.visible&&!data.mesh&&!data.archived?data.rows.filter(r=>r.role==="assistant"&&!r.pending&&!r.error&&!r.plain&&typeof r.content==="string").slice(-30):[],[data,visible]);
- const tables=React.useMemo(()=>rows.flatMap(row=>extractGenerativeUI(row.content).parts.filter(p=>p.kind==="widget"&&["table","data_grid"].includes(p.data?.type)).map(p=>({key:String(row.id)+":"+p.index,data:p.data}))).reverse(),[rows]);
+ const leaves=React.useMemo(()=>rows.flatMap(row=>extractGenerativeUI(row.content).parts.filter(p=>p.kind==="widget").flatMap(p=>workLeaves(p.data,String(p.index))).map(p=>({key:String(row.id)+":"+p.path,data:p.data,path:p.path,requestId:row.widgetRequestId,receipt:row.receipts,artifacts:row.artifacts}))),[rows]);
+ const tables=React.useMemo(()=>leaves.filter(p=>["table","data_grid"].includes(p.data.type)).reverse(),[leaves]);
+ const visuals=React.useMemo(()=>leaves.filter(p=>workVisuals.has(p.data.type)).slice(-16),[leaves]);
  const [sources,setSources]=React.useState(null);
  React.useEffect(()=>{
    let active=true;
@@ -162,9 +172,9 @@ function useDeskData(desk,visible){
    })().catch(()=>{if(active)setSources({session:desk.session,cid:desk.cid,items:null});});
    return()=>{active=false;};
  },[rows,desk.session,desk.cid,visible]);
- return {tables,sources:sources?.session===desk.session&&sources?.cid===desk.cid?sources.items:undefined};
+ return {tables,visuals,sources:sources?.session===desk.session&&sources?.cid===desk.cid?sources.items:undefined};
 }
-function WorkArea({desk,tables}){
+function WorkArea({desk,tables,visuals}){
  const [state,setState]=React.useState(null);
  const [notice,setNotice]=React.useState(null);
  const same=state?.session===desk.session&&state?.cid===desk.cid;
@@ -177,7 +187,8 @@ function WorkArea({desk,tables}){
    return {session:desk.session,cid:desk.cid,selected:selected.key,edits:{...current,[selected.key]:{...current[selected.key],[r+":"+c]:value}}};
  });
  return <section className="dz-desk-pane" aria-label="Work Area"><h2>Work Area</h2>
- {!selected?<p>No comparison table in this conversation yet. Ask DragonZpyder for a comparison.</p>:<>
+ {visuals.length>0&&<div className="dz-work-visuals">{visuals.map(v=><GenerativeUI key={v.key} data={v.data} path={v.path} origin={uuid(v.requestId)?{session:desk.session,conversationId:desk.cid,selectionVersion,requestId:v.requestId}:undefined}/>)}</div>}
+ {!selected?(visuals.length===0?<p>No comparison table in this conversation yet. Ask DragonZpyder for a comparison.</p>:null):<>
  <label>Response comparison<select value={selected.key} onChange={e=>select(e.target.value)}>{tables.map(t=><option key={t.key} value={t.key}>{t.data.title}</option>)}</select></label>
  <p>Response data · edits are your local working copy, not verified changes to the original.</p>
  <button type="button" onClick={()=>{
@@ -199,13 +210,13 @@ function WorkspaceFiles({desk,files,renderFiles}){
  </section>;
 }
 export function WorkspaceDesk({desk,enabled,children,activity,renderFiles}){
- const visible=Boolean(enabled&&desk.layout),{tables,sources}=useDeskData(desk,visible);
+ const visible=Boolean(enabled&&desk.layout),{tables,visuals,sources}=useDeskData(desk,visible);
  const layout=visible?desk.layout:DEFAULT_DESK;
  const dragging=React.useRef(null);
  const data=React.useSyncExternalStore(subscribeTranscript,getTranscriptSnapshot,getInitialTranscriptSnapshot);
  const files=visible&&data.visible&&!data.mesh&&!data.archived?[...new Map([...data.files,...data.rows.flatMap(r=>Array.isArray(r.artifacts)?r.artifacts:[])].filter(f=>f&&typeof f.id==="string").map(f=>[f.id,f])).values()].slice(0,100):[];
  const appResults=visible&&data.visible&&!data.mesh&&!data.archived?[...new Map(data.rows.filter(r=>r.role==="assistant"&&uuid(r.widgetRequestId)&&!r.pending&&!r.error&&!r.recoveredResponse).flatMap(r=>validMcpAppResults(r.mcpAppResults)).map(r=>[r.id,r])).values()].slice(-10).reverse():[];
- const panels={chat:React.cloneElement(children,{key:"chat"}),work:<WorkArea key="work" desk={desk} tables={tables}/>,sources:<section key="sources" className="dz-desk-pane" aria-label="Sources"><h2>Sources</h2>{sources===undefined?<p role="status">Checking recorded sources…</p>:sources===null?<p role="alert">Recorded sources unavailable.</p>:sources.length===0?<p>No recorded sources in this conversation.</p>:<ul>{sources.map(s=><li key={s.url}><a href={s.url} target="_blank" rel="noopener noreferrer nofollow">{s.title}</a><small>{s.host} · {s.evidence==="direct_read"?"Page read":"Search result"}</small></li>)}</ul>}</section>,files:<WorkspaceFiles desk={desk} files={files} renderFiles={renderFiles}/>,activity:<section className="dz-desk-pane" aria-label="Activity"><h2>Activity</h2>{activity}</section>,apps:<McpWorkspaceApps session={desk.session} scope={desk.cid} visible={visible&&layout.panels.some(p=>p.id==="apps")} results={appResults}/>};
+ const panels={chat:React.cloneElement(children,{key:"chat"}),work:<WorkArea key="work" desk={desk} tables={tables} visuals={visuals}/>,sources:<section key="sources" className="dz-desk-pane" aria-label="Sources"><h2>Sources</h2>{sources===undefined?<p role="status">Checking recorded sources…</p>:sources===null?<p role="alert">Recorded sources unavailable.</p>:sources.length===0?<p>No recorded sources in this conversation.</p>:<ul>{sources.map(s=><li key={s.url}><a href={s.url} target="_blank" rel="noopener noreferrer nofollow">{s.title}</a><small>{s.host} · {s.evidence==="direct_read"?"Page read":"Search result"}</small></li>)}</ul>}</section>,files:<WorkspaceFiles desk={desk} files={files} renderFiles={renderFiles}/>,activity:<section className="dz-desk-pane" aria-label="Activity"><h2>Activity</h2>{activity}</section>,apps:<McpWorkspaceApps session={desk.session} scope={desk.cid} visible={visible&&layout.panels.some(p=>p.id==="apps")} results={appResults}/>};
  const ordered=[...layout.panels.map(p=>p.id),...DESK_IDS.filter(id=>!layout.panels.some(p=>p.id===id))];
  return <div className={"dz-desk"+(visible?" dz-desk-active":"")} style={visible?{"--desk-columns":layout.panels.map(p=>"minmax(0,"+p.size+"fr)").join(" ")}:undefined}>
  {visible&&<section className="dz-desk-controls" aria-label="Workspace layout controls">

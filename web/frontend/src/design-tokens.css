@@ -663,3 +663,15 @@ html.dz-sidebar-collapsed:is([data-v4-nav="top"],[data-v4-nav="bottom"]) #app-sh
 .dz-desk-arrange strong[draggable="true"]{cursor:grab}.dz-desk-arrange strong[draggable="true"]:active{cursor:grabbing}.dz-desk-slot[hidden]{display:none!important}
 
 .dz-app-picker{display:grid;gap:8px;margin:8px 0;min-width:0}.dz-app-picker>button,.dz-app-frame-head>button{font:inherit;color:inherit;background:var(--v4-fill);border:1px solid var(--v4-line);border-radius:8px;padding:7px 10px;cursor:pointer;overflow-wrap:anywhere}.dz-app-picker button:disabled{opacity:.55;cursor:not-allowed}.dz-app-frame{border:1px solid var(--v4-line);border-radius:10px;overflow:hidden;background:var(--v4-panel);min-width:0}.dz-app-frame-head{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px;border-bottom:1px solid var(--v4-line)}.dz-app-frame-head strong{overflow-wrap:anywhere;min-width:0}.dz-app-frame-head small{flex:1}.dz-app-frame iframe{display:block;background:white}
+
+/* Task workspace: content-led surface and bounded responsive header. */
+#app-shell.dz-luminous-v4 .dz-desk-active .workspace-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0;height:auto}
+#app-shell.dz-luminous-v4 .dz-desk-active .workspace-heading{flex:1 1 120px;min-width:0;overflow:hidden}
+#app-shell.dz-luminous-v4 .dz-desk-active .workspace-breadcrumb{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#app-shell.dz-luminous-v4 .dz-desk-active .workspace-breadcrumb :is(button,strong){min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#app-shell.dz-luminous-v4 .dz-desk-active .head-actions{position:static;flex:0 1 auto;display:flex;flex-wrap:wrap;justify-content:flex-end;max-width:100%;min-width:0}
+.dz-layout-thumbnail{display:grid;gap:5px;min-height:78px;background:var(--v4-fill);border:1px solid var(--v4-line);border-radius:10px;padding:7px;margin:8px 0}
+.dz-layout-thumbnail>div{display:grid;place-items:center;min-width:0;padding:5px;background:var(--v4-panel);border:1px solid var(--v4-line);border-radius:6px;text-align:center;font-size:11px;overflow-wrap:anywhere}
+.dz-layout-option>button,.dz-sheet-actions>button{border:1px solid var(--v4-line);background:var(--v4-fill);color:var(--v4-ink);border-radius:8px;padding:7px 12px;font:inherit;cursor:pointer}
+.dz-work-visuals{display:grid;gap:12px;margin-bottom:16px;min-width:0}
+.dz-reactive-sheet{display:grid;gap:12px;min-width:0}.dz-reactive-sheet table{border-collapse:collapse;width:100%;text-align:left}.dz-reactive-sheet :is(td,th){padding:8px;border-bottom:1px solid var(--v4-line)}.dz-reactive-sheet input{width:100%;min-width:0;color:inherit;background:var(--v4-panel);border:1px solid var(--v4-line);border-radius:6px;padding:6px}.dz-sheet-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.dz-sheet-actions span{font-size:12px;color:var(--v4-muted);flex:1}
