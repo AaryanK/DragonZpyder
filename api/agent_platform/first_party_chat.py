@@ -2041,7 +2041,10 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         dispatch_allowed=direct_consent and not recurring_consent,
                         prepare_draft=prepare_workflow_draft,claim=claim_workflow,
                         cancel_allowed=lambda goal:_workflow_command(payload.message,"cancel")==goal,
-                        draft_computer=computer_run is not None)
+                        draft_computer=computer_run is not None,
+                        client_surface=(request.headers.get("x-dz-client-surface")
+                            if SURFACES.recognizes("dragonzpyder",request.headers.get("x-dz-client-surface")) else None),
+                        appearance_ready=bool(getattr(request.app.state,"personal_appearance_ready",False)))
                     from .hatchet_cron import ready as cron_ready, tools as cron_tools
                     if cron_ready() and not payload.attachment_ids and not payload.mcp_connection_ids:
                         workflow_tools.extend(cron_tools(owner=user,session_hash=session_hash,

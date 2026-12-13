@@ -75,3 +75,35 @@ def test_duplicate_names_cannot_replace_a_bound_capability():
     bound = with_workflow_contract(custom_tool(), WorkflowContract("value", "pure", ("value",)))
     with pytest.raises(CapabilityHubError, match="Duplicate"):
         workflow_bindings([bound, bound])
+
+
+def test_finite_appearance_plan_requires_exact_write_receipt():
+    from uuid import uuid4
+    from agent_platform.native_workflows import WorkflowPlan, WorkflowPlanRejected, validate_plan, require_acceptance
+    plan = WorkflowPlan.model_validate({
+        "objective": "Change my appearance", "conversation_id": str(uuid4()),
+        "request_id": str(uuid4()), "allow_appearance": True, "client_surface": "web",
+        "phases": [{"id": "change", "objective": "Set dark theme",
+                    "required_tool_steps": ["write"],
+                    "tool_chain": {"steps": [
+                        {"id": "read", "tool": "appearance_get"},
+                        {"id": "write", "tool": "appearance_update",
+                         "arguments": {"patch": {"theme": "dark"}},
+                         "bindings": {"expected_revision": {"source": "read",
+                                                            "path": ["result", "revision"]}}}],
+                        "result": {"source": "write", "path": ["result"]}}}]})
+    require_acceptance(plan)
+    frozen = validate_plan(plan)
+    assert frozen["allow_appearance"] is True
+    assert frozen["client_surface"] == "web"
+    assert frozen["phases"][0]["required_tool_steps"] == ["write"]
+    with pytest.raises(WorkflowPlanRejected, match="invalid_appearance_scope"):
+        validate_plan(plan.model_copy(update={"allow_appearance": False}))
+    phase = plan.phases[0].model_copy(update={"required_tool_steps": []})
+    with pytest.raises(WorkflowPlanRejected, match="write_step_acceptance_required"):
+        validate_plan(plan.model_copy(update={"phases": [phase]}))
+
+
+def test_success_receipt_distinguishes_skipped_steps():
+    bound = with_workflow_contract(custom_tool(), WorkflowContract("value", "pure", ("value",)))
+    assert run(chain(), [bound])["successful_step_ids"] == ["input", "output"]

@@ -3287,3 +3287,18 @@ Source-grounded discovery only, not native interactive GenUI or signed APK accep
 - `web/frontend/src/admin.jsx`: validate correlation identifiers and date range locally before submitting read-only evidence requests.
 - `web/frontend/scripts/live-acceptance.mjs`: opt-in staging-only frontend case for returning login, draft reload, local appearance edits, revision readback, cross-owner isolation and cleanup.
 - `web/frontend/tests/native-routing.spec.js`: regression that prevents replaying uncertain workflow stop and requires refreshed records.
+
+
+## 2026-12-13 — Provider-neutral durable capability contracts and finite appearance
+
+- `api/agent_platform/capability_hub.py`: add trusted workflow contract declarations, plan context, worker binding or deterministic receipt regression coverage for the unified capability increment.
+- `api/agent_platform/workflow_chains.py`: add trusted workflow contract declarations, plan context, worker binding or deterministic receipt regression coverage for the unified capability increment.
+- `api/agent_platform/native_workflows.py`: add trusted workflow contract declarations, plan context, worker binding or deterministic receipt regression coverage for the unified capability increment.
+- `api/agent_platform/first_party_chat.py`: add trusted workflow contract declarations, plan context, worker binding or deterministic receipt regression coverage for the unified capability increment.
+- `api/agent_platform/product_appearance.py`: add trusted workflow contract declarations, plan context, worker binding or deterministic receipt regression coverage for the unified capability increment.
+- `api/agent_platform/surfaces/web.py`: add trusted workflow contract declarations, plan context, worker binding or deterministic receipt regression coverage for the unified capability increment.
+- `api/agent_platform/surfaces/android.py`: add trusted workflow contract declarations, plan context, worker binding or deterministic receipt regression coverage for the unified capability increment.
+- `api/agent_platform/mcp_managed_catalog.py`: add trusted workflow contract declarations, plan context, worker binding or deterministic receipt regression coverage for the unified capability increment.
+- `api/agent_platform/mcp_durable_grants.py`: add trusted workflow contract declarations, plan context, worker binding or deterministic receipt regression coverage for the unified capability increment.
+- `api/tests/test_workflow_capability_bindings.py`: add trusted workflow contract declarations, plan context, worker binding or deterministic receipt regression coverage for the unified capability increment.
+- `api/agent_platform/harness.py`: inventory bound capabilities after all provider families are constructed.

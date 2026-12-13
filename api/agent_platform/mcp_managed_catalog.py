@@ -485,6 +485,16 @@ async def direct_read_tools(catalog, objective: str, *, cached_only=False) -> li
     return [tool for tool in found if tool is not None]
 
 
+from .capability_hub import WorkflowContract, with_workflow_contract
+
+MCP_READ_WORKFLOW_CONTRACTS = {
+    "describe_tool": WorkflowContract("Authorized MCP schema and schema hash", "read",
+                                      ("provider_id", "tool_name")),
+    "invoke_tool": WorkflowContract("Authorized MCP read receipt and result", "read",
+                                    ("provider_id", "tool_name", "arguments", "schema_sha256")),
+}
+
+
 async def managed_catalog_tools(
     *, manager: OAuthConnectionManager, owner: str,
     selected_account_ids: list[str], scheduled: bool = False,
@@ -592,6 +602,10 @@ async def _managed_catalog_tools(
         automatic_account_ids=automatic,routine_request=routine_request,public_entries=public_entries,
     )
     bound = catalog_tools(catalog)
+    # No live action or automatic foreground account receives durable authority.
+    if scheduled or (selected_account_ids and not automatic and not public_entries):
+        bound = [with_workflow_contract(t, MCP_READ_WORKFLOW_CONTRACTS[t.name])
+                 if t.name in MCP_READ_WORKFLOW_CONTRACTS else t for t in bound]
     bound.extend(primitive_catalog_tools(catalog,primitives))
     bound.extend(action_catalog_tools(catalog,actions,live_actions=live_actions,live_aliases=frozenset(live_aliases)))
     if not scheduled and objective and authorize is not None:

@@ -156,6 +156,19 @@ def with_workflow_contract(tool, contract: WorkflowContract):
     })
 
 
+def declared_workflow_contracts(tools):
+    """Read contracts from trusted bound tools, excluding untyped remote metadata."""
+    result = {}
+    for tool in tools:
+        contract = (getattr(tool, "metadata", None) or {}).get(_WORKFLOW_CONTRACT_KEY)
+        if isinstance(contract, WorkflowContract):
+            name = _capability_name(tool)
+            if name in result:
+                raise CapabilityHubError("Duplicate workflow capability")
+            result[name] = contract
+    return result
+
+
 def resolve_workflow_bindings(groups, *, legacy_contracts):
     """Project already-authorized bindings into deterministic capabilities.
 

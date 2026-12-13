@@ -1014,3 +1014,9 @@ Existing paths: `web/main.py`, `web/frontend/src/runtime.jsx`, `web/frontend/src
 - [`web/frontend/package-lock.json`](../../web/frontend/package-lock.json) — npm-generated frontend dependency graph used by CI and production Docker.
 
 - [`api/agent_platform/surfaces/android.py`](../../api/agent_platform/surfaces/android.py) — Native Android text presentation contract and lazy Surface discovery tool.
+
+
+### Workflow capability contracts
+
+- [`api/tests/test_workflow_capability_bindings.py`](../../api/tests/test_workflow_capability_bindings.py) — Provider-neutral execution and durable plan acceptance tests.
+- [`docs/workflow-capability-resolution.md`](../../docs/workflow-capability-resolution.md) — Incremental capability migration and remaining qualification.

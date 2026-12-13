@@ -167,13 +167,17 @@ def validate_step_reference(ref, previous_steps, *, require_boolean=False):
         raise ChainRejected("chain_condition_not_boolean")
 
 
+def legacy_workflow_contracts():
+    return {
+        name: WorkflowContract(output, risk, tuple(dynamic),
+                               requires_computer=name.startswith("computer_"))
+        for name, (output, risk, dynamic) in CONTRACTS.items()
+    }
+
+
 def validate_chain(chain: ToolChain, *, dependencies, allow_computer, available=None, contracts=None):
     if contracts is None:
-        contracts = {
-            name: WorkflowContract(output, risk, tuple(dynamic),
-                                   requires_computer=name.startswith("computer_"))
-            for name, (output, risk, dynamic) in CONTRACTS.items()
-        }
+        contracts = legacy_workflow_contracts()
     seen={"origin",*("phase:"+name for name in dependencies)}
     previous_steps={}
     for step in chain.steps:
@@ -304,6 +308,7 @@ async def execute_chain(chain:ToolChain,*,tools,dependencies,origin,authorize,al
     outputs={"origin":origin,**{"phase:"+name:value for name,value in dependencies.items()}}
     messages=[]
     successful=[]
+    successful_steps=[]
     failed=0
     for step in chain.steps:
         await authorize()
@@ -358,6 +363,7 @@ async def execute_chain(chain:ToolChain,*,tools,dependencies,origin,authorize,al
                 raise ChainFailure("chain_tool_rejected")
             messages.append(receipt)
             successful.append(step.tool)
+            successful_steps.append(step.id)
             outputs[step.id]={"ok":True,"result":result}
         except (ChainFailure,ToolException) as exc:
             if not contract.can_continue_on_error:
@@ -378,4 +384,4 @@ async def execute_chain(chain:ToolChain,*,tools,dependencies,origin,authorize,al
     value=read_ref(chain.result,outputs)
     packed(value)
     answer=value if isinstance(value,str) else packed(value)
-    return {"answer":answer,"output":value,"messages":messages,"successful_tools":successful,"failed_tool_count":failed}
+    return {"answer":answer,"output":value,"messages":messages,"successful_tools":successful,"successful_step_ids":successful_steps,"failed_tool_count":failed}

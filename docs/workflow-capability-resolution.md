@@ -26,3 +26,7 @@ rather than tool objects or credentials, and extend admission for declared
 capabilities. Keep application-specific integrations outside the core; external
 applications may contribute tools through the generic API. Existing integration
 removal requires consumer migration and dependency audit.
+
+## Second increment
+
+Finite plans now persist a recognized surface and exact appearance scope. Worker bindings reconstruct appearance and selected reviewed MCP read broker tools; deterministic required step receipts are a separate acceptance path. Old plans omit default new fields. Appearance writes remain revision checked and finite; independent device rendering is not asserted. Live arbitrary MCP writes, external caller registration and generic durable provider reconstruction are not yet implemented. Do not equate these changes with production qualification.
