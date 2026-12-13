@@ -1,5 +1,7 @@
 # Codebase change records
 
+- `web/frontend/src/UiIcon.jsx`: Complete the known nine Google Workspace service artwork mappings by adding the Google Contacts mark from the selfh.st Icons catalog (https://github.com/selfhst/icons/blob/main/svg/google-contacts.svg), source blob a0884515af9e86be21d01a3f1d9c11dbf3fe4613. The catalog is CC-BY-4.0; Google retains trademark rights. All marks are local data images; unknown providers retain a neutral fallback. Source copies are not an assertion of provider endorsement or brand approval.
+
 ## 2026-12-13 — FE15 workflow builder and live runtime status accuracy
 
 - `web/frontend/src/WorkflowReview.jsx`: Reuse graph authoring for fresh and revised tasks; support one-shot, recurring and supported event trigger intent, editable required output names, expected answer, and advanced deterministic chain JSON. All changes prepare an explicit unsent chat draft for current contract and authorization review.
