@@ -1067,6 +1067,7 @@ async def prepare_execution_progress():
     # a missing scheduler table or modify its authority/dispatch state.
     for statement in (
         "ALTER TABLE IF EXISTS dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS client_received_at timestamptz, ADD COLUMN IF NOT EXISTS client_delivery_metrics jsonb",
+        "ALTER TABLE IF EXISTS dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS recovery_checked_at timestamptz",
         "ALTER TABLE IF EXISTS dz_openrouter_voice_speech ADD COLUMN IF NOT EXISTS playback_ended_at timestamptz",
         "ALTER TABLE IF EXISTS dz_native_workflows ADD COLUMN IF NOT EXISTS scheduled_wake_at timestamptz",
         "ALTER TABLE IF EXISTS dz_native_workflows ADD COLUMN IF NOT EXISTS failure_report jsonb",
@@ -1284,6 +1285,38 @@ async def recover_interrupted_request(db, *, owner, request_id, row, runtime):
         return response if committed==request_id else None
     finally:
         await db.execute("SELECT pg_advisory_unlock(hashtextextended($1,0))",lock)
+
+
+async def reconcile_interrupted_requests(runtime, *, db_factory=_conversation_db):
+    """Existing maintenance worker: recover evidence, never issue inference or tools."""
+    if (runtime is None or runtime._checkpointer is None or
+            os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED")!="1"):
+        return 0
+    async with db_factory() as db:
+        # Lease candidates rather than endlessly inspecting an old or superseded
+        # checkpoint. A status read can still reconcile immediately.
+        rows=await db.fetch("""WITH due AS (
+            SELECT owner_id,request_id FROM dz_first_party_chat_requests
+            WHERE NOT cancel_requested AND
+                (status='uncertain' OR (status='accepted' AND updated_at<now()-interval '15 minutes'))
+                AND (recovery_checked_at IS NULL OR recovery_checked_at<now()-interval '30 minutes')
+            ORDER BY recovery_checked_at NULLS FIRST,updated_at LIMIT 4 FOR UPDATE SKIP LOCKED
+        ) UPDATE dz_first_party_chat_requests r SET recovery_checked_at=now()
+            FROM due WHERE r.owner_id=due.owner_id AND r.request_id=due.request_id
+            RETURNING r.owner_id,r.request_id,r.conversation_id,r.status,r.cancel_requested""")
+    recovered=0
+    for row in rows:
+        try:
+            async with asyncio.timeout(6):
+                async with db_factory() as db:
+                    result=await recover_interrupted_request(db,owner=row["owner_id"],
+                        request_id=row["request_id"],row=row,runtime=runtime)
+                recovered+=result is not None
+        except Exception:
+            # The lease expires; never change the original request's effect state
+            # if an exact checkpoint cannot be independently recovered.
+            continue
+    return recovered
 
 
 @router.get("/requests/{request_id}")

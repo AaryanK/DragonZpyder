@@ -542,3 +542,27 @@ def test_incomplete_receipt_continuation_restores_exact_request():
     assert restored[-1]["widget_request_id"]==str(rid)
     assert restored[-1]["continuation_available"] is True
     assert restored[-1]["recovery_requires_reconciliation"] is True
+
+
+def test_recovery_maintenance_leases_candidates_and_never_dispatches(monkeypatch):
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+    from uuid import uuid4
+    from agent_platform import first_party_chat as chat
+    monkeypatch.setenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED","1")
+    rid,cid=uuid4(),uuid4()
+    row={"owner_id":"owner","request_id":rid,"conversation_id":cid,"status":"uncertain","cancel_requested":False}
+    calls=[]
+    class DB:
+        async def fetch(self,sql):
+            assert "FOR UPDATE SKIP LOCKED" in sql and "recovery_checked_at=now()" in sql
+            return [row]
+    @asynccontextmanager
+    async def factory():
+        yield DB()
+    async def recover(db,*,owner,request_id,row,runtime):
+        calls.append((owner,request_id))
+        return {"status":"incomplete"}
+    monkeypatch.setattr(chat,"recover_interrupted_request",recover)
+    assert asyncio.run(chat.reconcile_interrupted_requests(SimpleNamespace(_checkpointer=object()),db_factory=factory))==1
+    assert calls==[("owner",rid)]

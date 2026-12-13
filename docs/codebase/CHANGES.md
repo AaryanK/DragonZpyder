@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-12-13 — Automatic stale request reconciliation
+
+- `api/agent_platform/first_party_chat.py`: Lease interrupted foreground requests for existing worker maintenance and reconcile exact persisted evidence without inference or tool dispatch.
+- `api/agent_platform/native_workflows.py`: Lease interrupted foreground requests for existing worker maintenance and reconcile exact persisted evidence without inference or tool dispatch.
+- `api/tests/test_first_party_request_ledger.py`: Lease interrupted foreground requests for existing worker maintenance and reconcile exact persisted evidence without inference or tool dispatch.
+
+No replay of uncertain external effects; verification pending.
+
 ## 2026-12-13 — Persistent client continuation
 
 - `api/agent_platform/first_party_chat.py`: Restore incomplete request identity and expose a scoped new-turn continuation action after reload.

@@ -1213,6 +1213,12 @@ async def sandbox_maintenance(payload:SandboxMaintenanceInput,request:Request):
                 result["library_events_sent"]=await asyncio.wait_for(flush_outbox(),timeout=15)
             except Exception:
                 result["library_events_sent"]=0
+            from .first_party_chat import reconcile_interrupted_requests
+            try:
+                result["interrupted_requests_recovered"]=await asyncio.wait_for(
+                    reconcile_interrupted_requests(getattr(request.app.state,"agent_runtime",None)),timeout=8)
+            except Exception:
+                result["interrupted_requests_recovered"]=0
             return result
         return await asyncio.wait_for(maintain(),timeout=90)
     except TimeoutError:
