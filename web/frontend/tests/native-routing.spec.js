@@ -2413,3 +2413,51 @@ test("fresh native response adapts the workspace without a click and cancel resp
  await expect(controls).toHaveCount(0);
  expect(dispatches).toBe(2);
 });
+
+
+test("official MCP App SDK view runs in isolated nested frames and uses only bound reviewed reads",async({page})=>{
+ const {build}=await import("esbuild"),{createHash}=await import("node:crypto");
+ const alias="c"+"a".repeat(30),tool="dashboard";
+ const script=await build({stdin:{contents:`
+ import {App,PostMessageTransport} from "@modelcontextprotocol/ext-apps";
+ const app=new App({name:"Fixture app",version:"1.0.0"});
+ const ready=document.getElementById("ready"),output=document.getElementById("output");
+ let isolated=false;try{void parent.document.body;}catch{isolated=true;}
+ document.getElementById("isolation").textContent=isolated?"isolated":"not isolated";
+ app.connect(new PostMessageTransport(window.parent,window.parent)).then(()=>{ready.textContent="SDK connected";}).catch(()=>{ready.textContent="SDK connection failed";});
+ document.getElementById("read").onclick=async()=>{try{const r=await app.callServerTool({name:"lookup",arguments:{x:2}});output.textContent=r.isError?"read failed":r.content[0].text;}catch{output.textContent="read failed";}};
+ document.getElementById("denied").onclick=async()=>{try{const r=await app.callServerTool({name:"delete",arguments:{}});output.textContent=r.isError?"denied":"unexpected success";}catch{output.textContent="denied";}};
+ `,resolveDir:process.cwd(),loader:"js"},bundle:true,write:false,format:"iife",platform:"browser",minify:true});
+ const html='<html><body><div id="ready">starting</div><div id="isolation"></div><button id="read">Refresh data</button><button id="denied">Unauthorized operation</button><div id="output"></div><script>'+script.outputFiles[0].text.replace(/<\/script/gi,"<\\/script")+'</'+'script></body></html>';
+ expect(Buffer.byteLength(html)).toBeLessThan(160000);
+ const sha256=createHash("sha256").update(html).digest("hex"),base="**/dz/internal/mcp/connections/"+alias+"/app-views";
+ let reads=0,opens=0;
+ await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"apps-fixture-owner",display_name:"App fixture"}}));
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/internal/mcp/providers",r=>r.fulfill({json:{providers:[{provider_id:"archive",description:"Fixture",requested_scopes:[],interactive_views:true}]}}));
+ await page.route("**/dz/internal/mcp/connections",r=>r.fulfill({json:{connections:[{connection_id:alias,provider_id:"archive",status:"active",label:"Fixture account"}]}}));
+ await page.route(base,r=>r.fulfill({json:{views:[{tool_name:tool}]}}));
+ await page.route(base+"/open",r=>{opens++;expect(r.request().postDataJSON()).toEqual({tool_name:tool});expect(r.request().headers()["x-dz-csrf"]).toBe("test");return r.fulfill({json:{tool_name:tool,html,sha256,view_token:"fixture-view-token",read_tools:["lookup"]}});});
+ await page.route(base+"/read",r=>{reads++;expect(r.request().postDataJSON()).toEqual({view_token:"fixture-view-token",tool_name:"lookup",arguments:{x:2}});return r.fulfill({json:{receipt:{status:"completed",provider_id:alias,capability_id:"lookup"},result:{content:[{type:"text",text:"Recorded read result"}]}}});});
+ await page.goto("/app");
+ await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Apps",exact:true}).click();
+ await page.getByRole("button",{name:"Discover interactive views"}).click();
+ await page.getByRole("button",{name:"Open dashboard",exact:true}).click();
+ const view=page.getByRole("region",{name:"Interactive app dashboard"});
+ await expect(view.getByText(/Connected · reviewed reads only/)).toBeVisible({timeout:20000});
+ const inner=page.frameLocator('iframe[title="MCP App sandbox: dashboard"]').frameLocator('iframe[title="Provider app view"]');
+ await expect(inner.locator("#ready")).toHaveText("SDK connected");
+ await expect(inner.locator("#isolation")).toHaveText("isolated");
+ await expect(view.locator("iframe")).toHaveAttribute("sandbox","allow-scripts");
+ await inner.getByRole("button",{name:"Refresh data"}).click();
+ await expect(inner.locator("#output")).toHaveText("Recorded read result");
+ await inner.getByRole("button",{name:"Unauthorized operation"}).click();
+ await expect(inner.locator("#output")).toHaveText("denied");
+ expect(reads).toBe(1);expect(opens).toBe(1);
+ await view.getByRole("button",{name:"Close view"}).click();
+ await expect(view).toHaveCount(0);
+});
