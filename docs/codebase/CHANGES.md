@@ -1,5 +1,12 @@
 # Codebase change records
 
+## 2026-12-13 — Application navigation and cross-response shared objects
+
+- `web/frontend/src/WorkspaceDesk.jsx`: Discover bounded recorded applications from the current transcript and switch between independently scoped layouts through a reversible preview.
+- `web/frontend/src/GenerativeUI.jsx`: Distinguish existing saved application objects from generated sample presentations in their visible caption.
+- `api/agent_platform/surfaces/web.py`: Describe saved object widgets and application switching through the existing component catalog.
+- `web/frontend/tests/native-routing.spec.js`: Verify switching between two recorded applications, reopening the original saved object and preserving an unsaved edit before committing through its existing endpoint.
+
 ## 2026-12-13 — Simplified controls, portable layout and semantic browser acceptance
 
 - `web/frontend/src/workspace-state.js`: Permit explicit save of valid initial dataset values without requiring artificial changes.

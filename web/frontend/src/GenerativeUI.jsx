@@ -534,7 +534,7 @@ const renderers={workspace_application:(d,onStage,origin,onNavigate,path,evidenc
 export function GenerativeUI({data,nested=false,onStage,origin,onNavigate,path="0",evidence}){
   if(!validGenerativeUI(data,nested))return null;
   return <section className={"v4-generated-ui"+(nested?" v4-generated-nested":"")} aria-label={data.title}>
-    <h3>{data.title}</h3>{!nested&&<p className="v4-generated-caption">{["workspace_layout","workspace_layout_auto",...applicationTypes].includes(data.type)?"Workspace layout proposal · reversible preview":data.type==="appearance_editor"?"Native account editor · explicit save required":data.type==="live_records"?"Source-backed panel · user-initiated read":data.type==="action_review"?"Backend-owned approval records · explicit review required":data.type==="execution_records"?"Backend-reported current-response receipt":"Assistant-generated presentation · generated values are not independently verified."}</p>}
+    <h3>{data.title}</h3>{!nested&&<p className="v4-generated-caption">{["workspace_layout","workspace_layout_auto",...applicationTypes].includes(data.type)?"Workspace layout proposal · reversible preview":data.type==="appearance_editor"?"Native account editor · explicit save required":data.type==="workspace_object"?"Existing saved application object · shared values":data.type==="live_records"?"Source-backed panel · user-initiated read":data.type==="action_review"?"Backend-owned approval records · explicit review required":data.type==="execution_records"?"Backend-reported current-response receipt":"Assistant-generated presentation · generated values are not independently verified."}</p>}
     {renderers[data.type](data,onStage,origin,onNavigate,path,evidence)}
   </section>;
 }

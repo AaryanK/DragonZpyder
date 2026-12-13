@@ -3064,6 +3064,55 @@ test("independent application panes share dataset and restore exact response lay
 
 
 
+test("switch recorded applications and reopen original shared state by saved object identity",async({page})=>{
+ const cid="00000000-0000-4000-8000-000000000811",other="00000000-0000-4000-8000-000000000812",rid="00000000-0000-4000-8000-000000000813";
+ const proposal={"version":7,"type":"workspace_application","title":"Original application","layout":{"panels":[{"id":"chat","size":1},{"id":"c_original","size":3}]},"datasets":[{"id":"d_values","title":"Shared values","kind":"numeric","items":[{"label":"January","value":12},{"label":"February","value":18}]}],"components":[{"id":"c_original","title":"Original editor","dataset":"d_values","view":"grid"}]},reopened={"version":7,"type":"workspace_application","title":"Reopened application","layout":{"panels":[{"id":"chat","size":1},{"id":"c_alias","size":3}]},"datasets":[],"components":[{"id":"c_alias","title":"Reopened editor","widget":{"version":7,"type":"workspace_object","title":"Existing values","object_id":"00000000-0000-4000-8000-000000000829"}}]},rid2="00000000-0000-4000-8000-000000000814",objectId="00000000-0000-4000-8000-000000000829";
+ const raw=JSON.stringify({"version":7,"type":"workspace_sheet","title":"Shared values","items":[{"label":"January","value":12},{"label":"February","value":18}]}),digest=createHash("sha256").update(raw).digest("hex");
+ const fence=d=>["\x60\x60\x60dz-ui",JSON.stringify(d),"\x60\x60\x60"].join("\n");
+ await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+ let writes=0,chatWrites=0;
+ let snapshot={revision:0,layout:null,previous_layout:null},widget={revision:1,values:["12","18"]},objectReads=0,legacyWrites=0;
+ await page.setViewportSize({width:1560,height:900});
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,artifacts_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"worksheet-owner",display_name:"Worksheet fixture"}}));
+ await page.route("**/dz/v2/personal/appearance",r=>{
+   if(r.request().method()!=="GET")writes++;
+   return r.fulfill({json:{revision:0,preferences:{workspacePreset:"auto"}}});
+ });
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Worksheet conversation"},{id:other,title:"Unrelated conversation"}]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/projects",r=>r.fulfill({json:{projects:[],conversation_layouts_enabled:true}}));
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/layout",r=>{
+   if(r.request().method()==="PATCH"){const body=r.request().postDataJSON();expect(body.expected_revision).toBe(snapshot.revision);chatWrites++;snapshot={revision:snapshot.revision+1,layout:body.layout,previous_layout:snapshot.layout};}
+   return r.fulfill({json:snapshot});
+ });
+ await page.route("**/dz/v2/personal/conversations/"+other+"/layout",r=>r.fulfill({json:{revision:0,layout:null,previous_layout:null}}));
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/widgets/"+rid+"/**",r=>{if(r.request().method()==="PATCH"){const body=r.request().postDataJSON();expect(body.expected_revision).toBe(widget.revision);expect(body.schema_json).toBe(raw);legacyWrites++;widget={revision:widget.revision+1,values:body.values};}return r.fulfill({json:widget});});
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/objects/"+objectId,r=>{objectReads++;return r.fulfill({json:{object_id:objectId,request_id:rid,path:"0.0",digest,schema_json:raw,...widget}});});
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",widget_request_id:rid,content:fence(proposal)},{role:"assistant",widget_request_id:rid2,content:fence(reopened)}]}}));
+ await page.route("**/dz/v2/personal/conversations/"+other+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"Unrelated chat."}]}}));
+ await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[]}}));
+ await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
+ await page.goto("/app");
+ const preview=page.getByRole("region",{name:"Original application",exact:true}).getByRole("button",{name:"Preview workspace layout"});
+ await preview.click();
+ const original=page.getByRole("region",{name:"Original editor",exact:true});
+ await expect(original.getByRole("spinbutton",{name:"January value"})).toHaveValue("12");
+ await original.getByRole("spinbutton",{name:"January value"}).fill("30");
+ const switcher=page.getByRole("combobox",{name:"Switch workspace application"});
+ await switcher.selectOption(rid2+":0");
+ const alias=page.getByRole("region",{name:"Reopened editor",exact:true});
+ await expect(alias.getByRole("spinbutton",{name:"January value"})).toHaveValue("30");
+ expect(objectReads).toBeGreaterThan(0);
+ await alias.getByRole("button",{name:"Save values",exact:true}).click();
+ await expect(alias.getByText("Saved to this conversation",{exact:true})).toBeVisible();
+ await switcher.selectOption(rid+":0");
+ await expect(original.getByRole("spinbutton",{name:"January value"})).toHaveValue("30");
+ expect(legacyWrites).toBe(1);expect(chatWrites).toBe(0);expect(writes).toBe(0);
+});
+
 test("semantic matrix and analysis share edits, sorting, undo and initial save",async({page})=>{
  const cid="00000000-0000-4000-8000-000000000811",other="00000000-0000-4000-8000-000000000812",rid="00000000-0000-4000-8000-000000000813";
  const proposal={"version":7,"type":"workspace_application","title":"Unified analysis","layout":{"panels":[{"id":"chat","size":1},{"id":"c_matrix","size":3},{"id":"c_analysis","size":3}],"columns":[["chat"],["c_matrix","c_analysis"]]},"datasets":[{"id":"d_revenue","title":"Revenue","kind":"numeric","items":[{"label":"January","value":100},{"label":"February","value":300}]},{"id":"d_cost","title":"Expenses","kind":"numeric","items":[{"label":"February","value":150},{"label":"January","value":80}]}],"components":[{"id":"c_matrix","title":"Editable records","view":"matrix","datasets":["d_revenue","d_cost"]},{"id":"c_analysis","title":"Analysis","view":"analysis","datasets":["d_revenue","d_cost"],"operation":"profit_margin"}]};

@@ -147,7 +147,8 @@ def web_component_contracts(*, apps_enabled: bool) -> list[dict]:
         ("files", "panel", "conversation_artifacts", "immutable_revision", ["inspect", "edit_supported_source", "download"], "owner_scoped_artifact"),
         ("activity", "panel", "execution_receipts", "none", ["inspect"], "recorded_execution"),
         ("workspace_sheet", "widget", "numeric_dataset", "revision_checked_explicit_save", ["edit", "save", "reload"], "bound_conversation"),
-        ("workspace_application", "composition", "typed_datasets_and_reviewed_widgets", "revision_checked_explicit_save", ["preview", "dock", "resize", "focus", "save", "reload", "filter", "sort", "undo", "redo"], "bound_response"),
+        ("workspace_object", "widget", "existing_saved_dataset", "revision_checked_explicit_save", ["edit", "save", "reload", "undo", "redo"], "discovered_same_conversation_object_id"),
+        ("workspace_application", "composition", "typed_datasets_and_reviewed_widgets", "revision_checked_explicit_save", ["preview", "dock", "resize", "focus", "switch_application", "save", "reload", "filter", "sort", "undo", "redo"], "bound_response"),
         ("workspace_layout", "composition", "registered_panels", "revision_checked_explicit_save", ["preview", "dock", "resize", "focus", "save"], "bound_conversation_or_project"),
     ]
     if apps_enabled:

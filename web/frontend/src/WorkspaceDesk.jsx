@@ -269,6 +269,16 @@ export function WorkspaceDesk({desk,enabled,children,activity,renderFiles}){
  const files=visible&&data.visible&&!data.mesh&&!data.archived?[...new Map([...data.files,...data.rows.flatMap(r=>Array.isArray(r.artifacts)?r.artifacts:[])].filter(f=>f&&typeof f.id==="string").map(f=>[f.id,f])).values()].slice(0,100):[];
  const appResults=visible&&data.visible&&!data.mesh&&!data.archived?[...new Map(data.rows.filter(r=>r.role==="assistant"&&uuid(r.widgetRequestId)&&!r.pending&&!r.error&&!r.recoveredResponse).flatMap(r=>validMcpAppResults(r.mcpAppResults)).map(r=>[r.id,r])).values()].slice(-10).reverse():[];
  const binding=layout.application;
+ const applications=React.useMemo(()=>{
+   if(!visible||!data.visible||data.mesh||data.archived)return [];
+   const rows=data.rows.filter(r=>r.role==="assistant"&&uuid(r.widgetRequestId)&&!r.pending&&!r.error&&!r.plain&&!r.recoveredResponse&&!r.restoring);
+   const counts=new Map();for(const r of rows)counts.set(r.widgetRequestId,(counts.get(r.widgetRequestId)||0)+1);
+   return rows.slice().reverse().filter(r=>counts.get(r.widgetRequestId)===1).flatMap(r=>extractGenerativeUI(r.content).parts.filter(p=>p.kind==="widget"&&["workspace_application","workspace_application_auto"].includes(p.data.type)).flatMap(p=>{
+      const value=bindApplicationLayout(p.data,p.index,r.widgetRequestId);
+      return value?[{key:r.widgetRequestId+":"+p.index,title:p.data.title,layout:value}]:[];
+   })).slice(0,24);
+ },[visible,data]);
+ const selectedApp=binding?binding.request_id+":"+binding.widget_index:"";
  const matches=binding&&visible&&data.visible&&!data.mesh&&!data.archived?data.rows.filter(r=>r.role==="assistant"&&r.widgetRequestId===binding.request_id&&!r.pending&&!r.error&&!r.plain):[];
  const appRow=matches.length===1?matches[0]:null;
  const appSpec=appRow?extractGenerativeUI(appRow.content).parts.find(p=>p.kind==="widget"&&p.index===binding.widget_index&&["workspace_application","workspace_application_auto"].includes(p.data.type))?.data:null;
@@ -287,6 +297,7 @@ export function WorkspaceDesk({desk,enabled,children,activity,renderFiles}){
  {desk.preview?<><button disabled={desk.busy||!desk.receipt||desk.chatConflict} onClick={desk.keep}>Keep for this chat</button><button disabled={desk.busy||Boolean(desk.preview.layout.application)||desk.conflict||!desk.receipt?.project||desk.preview.base===null} onClick={desk.save}>Save to this project</button><button disabled={desk.busy} onClick={desk.cancel}>Cancel</button></>:<>{desk.chatOverride&&<button disabled={desk.busy} onClick={desk.resetChat}>Undo chat layout</button>}{desk.receipt?.snapshot?.revision>0&&<button disabled={desk.busy} onClick={desk.undo}>Undo project layout</button>}</>}
  {desk.chatConflict&&<button disabled={desk.busy} onClick={desk.rebaseChat}>Use latest chat revision for this draft</button>}
  {desk.conflict&&<button disabled={desk.busy} onClick={desk.rebase}>Use latest revision for this draft</button>}
+ {applications.length>0&&<label>Application <select aria-label="Switch workspace application" disabled={desk.busy} value={applications.some(a=>a.key===selectedApp)?selectedApp:""} onChange={e=>{const app=applications.find(a=>a.key===e.target.value);if(app)desk.propose(app.layout);}}><option value="" disabled>Choose an application</option>{applications.map(a=><option key={a.key} value={a.key}>{a.title}</option>)}</select></label>}
  <label>Focus view <select aria-label="Focus workspace panel" value={focusId||""} onChange={e=>setFocus(e.target.value)}><option value="">All panels</option>{layout.panels.map(p=><option key={p.id} value={p.id}>{panelName(p.id)}</option>)}</select></label>{focusId&&<button type="button" onClick={()=>setFocus(null)}>Restore all panels</button>}<button disabled={desk.busy} onClick={desk.refresh}>Refresh project</button><button type="button" disabled={desk.accountPreset!=="auto"} aria-pressed={!desk.autoAllowed} onClick={desk.toggleAutomatic}>{desk.autoAllowed?"Disable automatic layouts":"Enable automatic layouts"}</button></div>
  {desk.error&&<p role="alert">{desk.error}</p>}
  {!focusId&&<><details className="dz-layout-advanced"><summary>Customize layout</summary><div className="dz-desk-configuration"><label>Preview a workspace <select aria-label="Preview a workspace preset" value="" disabled={desk.busy} onChange={e=>{if(Object.hasOwn(DESK_PRESETS,e.target.value))desk.propose(DESK_PRESETS[e.target.value]);}}><option value="">Choose a layout</option><option value="research">Research</option><option value="documents">Documents and files</option><option value="development">Files and execution</option><option value="apps">Connected apps</option></select></label>
