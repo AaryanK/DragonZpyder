@@ -166,7 +166,7 @@ def spreadsheet(spec):
     sheets=spec["sheets"]
     if not isinstance(sheets,list) or not 1 <= len(sheets) <= 8:
         raise ValueError("Invalid sheet count")
-    req, names=[],set()
+    setup,req,names=[],[],set()
     for i,sheet in enumerate(sheets):
         if not isinstance(sheet,dict) or set(sheet)-{"name","rows","formats","charts","inputs","conditional_formats"}:
             raise ValueError("Invalid sheet specification")
@@ -185,9 +185,9 @@ def spreadsheet(spec):
         props={"sheetId":sid,"title":name,"gridProperties":{"rowCount":max(len(rows)+5+len(charts)*18,20),
               "columnCount":max(cols,5),"frozenRowCount":1}}
         if i==0:
-            req.append({"updateSheetProperties":{"properties":props,"fields":"title,gridProperties"}})
+            setup.append({"updateSheetProperties":{"properties":props,"fields":"title,gridProperties"}})
         else:
-            req.append({"addSheet":{"properties":props}})
+            setup.append({"addSheet":{"properties":props}})
         formats=sheet.get("formats",{})
         if not isinstance(formats,dict) or any(not isinstance(k,str) or not k.isdigit() or not 0<=int(k)<cols or v not in ("NUMBER","CURRENCY","PERCENT","DATE") for k,v in formats.items()):
             raise ValueError("Invalid number formats")
@@ -248,7 +248,7 @@ def spreadsheet(spec):
                 "series":[{"series":source(v),"targetAxis":"LEFT_AXIS"} for v in values]}},
                 "position":{"overlayPosition":{"anchorCell":{"sheetId":sid,"rowIndex":len(rows)+1+j*18,"columnIndex":0},
                 "widthPixels":640,"heightPixels":320}}}}})
-    return {"requests":req}
+    return {"requests":setup+req}
 
 
 def compile_authoring(kind, spec):

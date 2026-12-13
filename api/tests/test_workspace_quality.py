@@ -166,3 +166,11 @@ def test_forecast_template_monthly_references_and_independent_scenarios():
     assert len(validate_checks(checks))==len(checks)
     updates=compile_authoring("sheets",spec)
     assert len(partition(updates,"spreadsheetId",allow_multiple=True))>1
+
+
+def test_cross_tab_formulas_follow_all_sheet_creation():
+    updates=compile_authoring("sheets",{"sheets":[{"name":"Dashboard","rows":[["MRR"],[{"formula":"=Base!A2"}]]},{"name":"Base","rows":[["MRR"],[200]]}]})["requests"]
+    assert "updateSheetProperties" in updates[0]
+    assert "addSheet" in updates[1]
+    assert all("addSheet" not in req for req in updates[2:])
+    assert updates[3]["updateCells"]["rows"][0]["values"][0]["userEnteredValue"]["formulaValue"]=="=Base!A2"
