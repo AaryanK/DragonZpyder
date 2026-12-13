@@ -322,3 +322,20 @@ def test_saved_workspace_object_schema_and_identity():
     bad=json.dumps({**data,"items":[{"label":"A","value":1},{"label":"A","value":2}]})
     with pytest.raises(HTTPException):
         _workspace_object_schema(bad,hashlib.sha256(bad.encode()).hexdigest(),"numeric",2)
+
+def test_mixed_source_workspace_binding_contract():
+    from agent_platform.first_party_chat import DeskLayout,DeskLayoutPatch
+    from uuid import uuid4
+    first,second=uuid4(),uuid4()
+    panels=[{"id":"chat","size":2},{"id":"c_a","size":3},{"id":"c_b","size":2}]
+    bindings=[{"id":"c_a","request_id":str(first),"widget_index":0,"component_id":"c_widget"},
+              {"id":"c_b","request_id":str(second),"widget_index":1,"component_id":"c_grid"}]
+    value={"panels":panels,"bindings":bindings}
+    assert DeskLayout.model_validate(value).model_dump(mode="json",exclude_none=True)==value
+    for invalid in ([bindings[0]],[bindings[0],{**bindings[0],"id":"c_b"}],[bindings[0],{**bindings[1],"id":"c_missing"}]):
+        with pytest.raises(ValidationError):
+            DeskLayout(panels=panels,bindings=invalid)
+    with pytest.raises(ValidationError):
+        DeskLayout(panels=panels,bindings=bindings,application={"request_id":first,"widget_index":0})
+    with pytest.raises(ValidationError):
+        DeskLayoutPatch(conversation_id=uuid4(),expected_revision=0,layout=value)

@@ -363,20 +363,31 @@ class DeskApplicationRef(BaseModel):
     request_id: UUID
     widget_index: int=Field(ge=0,le=63,strict=True)
 
+class DeskComponentBinding(DeskApplicationRef):
+    id:str=Field(pattern=r"^c_[a-z][a-z0-9_]{0,23}$")
+    component_id:str=Field(pattern=r"^c_[a-z][a-z0-9_]{0,23}$")
+
 class DeskLayout(BaseModel):
     model_config = ConfigDict(extra="forbid")
     panels: list[DeskPanel] = Field(min_length=2, max_length=10)
     columns: list[list[str]] | None = Field(default=None,min_length=1,max_length=10)
     tree: dict | None = None
     application: DeskApplicationRef | None = None
+    bindings:list[DeskComponentBinding]|None=Field(default=None,min_length=1,max_length=8)
 
     @model_validator(mode="after")
     def unique_panels(self):
         ids = {p.id for p in self.panels}
         native={"chat","work","sources","files","activity","apps"}
         dynamic=ids-native
-        if dynamic and (self.application is None or len(dynamic)>8 or any(not re.fullmatch(r"c_[a-z][a-z0-9_]{0,23}",p) for p in dynamic)) or self.application is not None and not dynamic or self.application is None and len(ids)>6:
+        bound=self.application is not None or self.bindings is not None
+        if self.application is not None and self.bindings is not None:
+            raise ValueError("Choose one application binding format")
+        if dynamic and (not bound or len(dynamic)>8 or any(not re.fullmatch(r"c_[a-z][a-z0-9_]{0,23}",p) for p in dynamic)) or bound and not dynamic or not bound and len(ids)>6:
             raise ValueError("Invalid application component binding")
+        if self.bindings is not None:
+            if {b.id for b in self.bindings}!=dynamic or len(self.bindings)!=len(dynamic) or len({(b.request_id,b.widget_index,b.component_id) for b in self.bindings})!=len(dynamic):
+                raise ValueError("Every dynamic panel must bind a distinct recorded component")
         if len(ids) != len(self.panels) or "chat" not in ids:
             raise ValueError("Include chat exactly once and do not repeat any panel")
         if self.tree is not None:
@@ -413,7 +424,7 @@ class DeskLayoutPatch(BaseModel):
 
     @model_validator(mode="after")
     def reusable_project_only(self):
-        if self.layout is not None and self.layout.application is not None:
+        if self.layout is not None and (self.layout.application is not None or self.layout.bindings is not None):
             raise ValueError("Response-bound applications are saved to a conversation, not a project")
         return self
 
@@ -469,9 +480,12 @@ async def _write_conversation_desk(db, owner, cid, payload):
     async with db.transaction():
         await _project_lock(db,owner)
         prior=await _read_conversation_desk(db,owner,cid)
-        if payload.layout is not None and payload.layout.application is not None:
-            if not await db.fetchval("SELECT 1 FROM dz_first_party_chat_requests WHERE owner_id=$1 AND conversation_id=$2 AND request_id=$3 AND status='completed'",owner,cid,payload.layout.application.request_id):
-                raise HTTPException(404,"Application response not found in this conversation")
+        if payload.layout is not None:
+            refs=({payload.layout.application.request_id} if payload.layout.application is not None else
+                  {b.request_id for b in payload.layout.bindings or []})
+            for rid in refs:
+                if not await db.fetchval("SELECT 1 FROM dz_first_party_chat_requests WHERE owner_id=$1 AND conversation_id=$2 AND request_id=$3 AND status='completed'",owner,cid,rid):
+                    raise HTTPException(404,"Application response not found in this conversation")
         if prior["revision"]!=payload.expected_revision:
             raise HTTPException(409,"Conversation layout changed; refresh before saving")
         layout=payload.layout.model_dump(mode="json",exclude_none=True) if payload.layout is not None else None

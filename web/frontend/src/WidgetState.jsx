@@ -40,6 +40,7 @@ function liveEntry(key,session,valid,initial){
   entry={value:get(key,session,valid,initial),listeners:new Set()};
   entry.snapshot=()=>entry.value;
   entry.subscribe=fn=>{
+   if(ownerSession===session&&!mounted.has(key))mounted.set(key,entry);
    entry.listeners.add(fn);
    return()=>{entry.listeners.delete(fn);if(!entry.listeners.size&&mounted.get(key)===entry)mounted.delete(key);};
   };

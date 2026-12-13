@@ -1,5 +1,16 @@
 # Codebase change records
 
+## 2026-12-13 — Mixed-source adaptive workspace composition
+
+- `web/frontend/src/workspace-layout.js`: Validate independent recorded component bindings, retain identities during layout edits, add/remove recorded views without copying source state, and exclude response-bound references from portable layout exports.
+- `web/frontend/src/GenerativeUI.jsx`: Resolve original component identities from exact authenticated transcript responses, including older standalone GenUI, for rendering and rearrangement.
+- `web/frontend/src/WorkspaceDesk.jsx`: Compose recorded components across responses through user controls, retaining the same artifact evidence, dataset paths and revision store.
+- `web/frontend/src/WidgetState.jsx`: Restore the current live entry during React subscription lifecycle replay.
+- `api/agent_platform/first_party_chat.py`: Validate mixed-source layout references and enforce completed response ownership for every referenced request in the existing conversation-layout transaction.
+- `api/agent_platform/surfaces/web.py`: Document mixed-source component bindings in native rearrangement guidance.
+- `api/tests/test_product_appearance.py`: Test mixed-source schema roundtrip, invalid bindings and project scope denial.
+- `web/frontend/scripts/test-workspace-runtime.mjs`: Test mixed-source composition, docking, removal and portable-export fences.
+
 ## 2026-12-13 — Assimilate standalone GenUI into adaptive workspace
 
 - `web/frontend/src/GenerativeUI.jsx`: Resolve validated standalone GenUI as native response-bound application projections, retaining renderer, original state path and evidence; allow explicit workspace opening and existing-app rearrangement.

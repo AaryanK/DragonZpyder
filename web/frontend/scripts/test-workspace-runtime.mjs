@@ -2,7 +2,7 @@ import {evaluateWorkbook} from "../src/workbook-calc.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {inspectBinarySTL,spatialViewAction} from "../src/spatial-mesh.js";
-import {exportDeskConfiguration,importDeskConfiguration,datasetMatrix,aggregateDatasetComparison,datasetHistoryChange,datasetHistoryMove,focusDeskGrid,normalizeProposalLayout,buildDatasetArguments,deriveNumericDataset,projectRecordedDataset,validDeskLayout,deskGrid,dockDesk,editDesk,DEFAULT_DESK} from "../src/workspace-layout.js";
+import {layoutBindings,appendRecordedApplication,removeRecordedPanel,exportDeskConfiguration,importDeskConfiguration,datasetMatrix,aggregateDatasetComparison,datasetHistoryChange,datasetHistoryMove,focusDeskGrid,normalizeProposalLayout,buildDatasetArguments,deriveNumericDataset,projectRecordedDataset,validDeskLayout,deskGrid,dockDesk,editDesk,DEFAULT_DESK} from "../src/workspace-layout.js";
 test("recursive layouts, tabs, docking and legacy compatibility",()=>{
  const tree={panels:DEFAULT_DESK.panels,tree:{type:"split",axis:"horizontal",children:[{type:"split",axis:"vertical",children:[{type:"panel",id:"work"},{type:"panel",id:"sources"}]},{type:"panel",id:"chat"}]}};
  assert.ok(validDeskLayout(DEFAULT_DESK));assert.ok(validDeskLayout(tree));
@@ -153,4 +153,20 @@ test("spatial camera controls are deterministic and bounded",()=>{
  assert.equal(spatialViewAction({...state,distance:.5},"zoom_in").distance,.5);
  assert.equal(spatialViewAction(state,"unknown"),null);
  assert.equal(state.distance,4);
+});
+
+test("mixed-source composition keeps original state identities across docking and removal",()=>{
+ const source=(n)=>({panels:[{id:"chat",size:2},{id:"c_widget",size:3}],application:{request_id:"00000000-0000-4000-8000-00000000000"+n,widget_index:0}});
+ const first=source(1),second=source(2),both=appendRecordedApplication(first,second);
+ assert.ok(validDeskLayout(both));
+ assert.equal(both.bindings.length,2);
+ assert.deepEqual(both.bindings.map(b=>b.component_id),["c_widget","c_widget"]);
+ assert.ok(both.bindings[0].id!==both.bindings[1].id);
+ assert.equal(appendRecordedApplication(both,first),null);
+ const docked=dockDesk(both,both.bindings[1].id,both.bindings[0].id,"tab");
+ assert.deepEqual(layoutBindings(docked),both.bindings);
+ assert.equal(exportDeskConfiguration(docked),null);
+ const removed=removeRecordedPanel(docked,both.bindings[1].id);
+ assert.deepEqual(layoutBindings(removed),[both.bindings[0]]);
+ assert.equal(validDeskLayout({...both,bindings:[both.bindings[0]]}),false);
 });

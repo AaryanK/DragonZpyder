@@ -2,7 +2,7 @@ import React from "react";
 import {AppearanceEditor} from "./AppearanceSettings.jsx";
 import {useWorkspaceState,workspaceState,requestJson} from "./runtime.jsx";
 import {marked} from "marked";
-import {validDeskLayout,validApplicationLayout,normalizeProposalLayout,componentId,DESK_COMPONENTS,deskTree,bindingKey,projectRecordedDataset,deriveNumericDataset,buildDatasetArguments,datasetMatrix,aggregateDatasetComparison} from "./workspace-layout.js";
+import {validDeskLayout,validApplicationLayout,normalizeProposalLayout,componentId,DESK_COMPONENTS,deskTree,bindingKey,projectRecordedDataset,deriveNumericDataset,buildDatasetArguments,datasetMatrix,aggregateDatasetComparison,responseBoundLayout,layoutBindings} from "./workspace-layout.js";
 import {useSharedWorksheet,saveWorkspaceBatch} from "./workspace-state.js";
 import {LiveRecords,validLiveSource} from "./LiveRecords.jsx";
 import {useRememberedWidget,RememberWidget} from "./WidgetState.jsx";
@@ -64,7 +64,7 @@ const dockableTypes=new Set(["metrics","bar","checklist","table","line","donut",
 export function resolveWorkspaceApplication(data){
  if(!validGenerativeUI(data))return null;
  if(applicationTypes.includes(data.type))return data;
- if(!dockableTypes.has(data.type)||!validGenerativeUI(data,true,0))return null;
+ if(!dockableTypes.has(data.type))return null;
  return {version:7,type:"workspace_application",title:data.title,layout:{panels:[{id:"chat",size:2},{id:"c_widget",size:3}]},datasets:[],components:[{id:"c_widget",title:data.title,widget:data}],originalWidget:true};
 }
 export function bindApplicationLayout(data,index,requestId){
@@ -76,8 +76,8 @@ export function bindApplicationLayout(data,index,requestId){
 export function validGenerativeUI(x,nested=false,depth=nested?1:0){
   if(depth>3||!object(x)||![1,2,3,4,5,6,7].includes(x.version)||!label(x.title))return false;
   if(x.version===7){
-    if(["workspace_layout","workspace_layout_auto"].includes(x.type))return !nested&&exact(x,["version","type","title","layout"])&&!x.layout?.application&&validDeskLayout(x.layout);
-    if(x.type==="workspace_layout_rearrange")return !nested&&exact(x,["version","type","title","layout"])&&!!x.layout?.application&&validDeskLayout(x.layout);
+    if(["workspace_layout","workspace_layout_auto"].includes(x.type))return !nested&&exact(x,["version","type","title","layout"])&&!responseBoundLayout(x.layout)&&validDeskLayout(x.layout);
+    if(x.type==="workspace_layout_rearrange")return !nested&&exact(x,["version","type","title","layout"])&&responseBoundLayout(x.layout)&&validDeskLayout(x.layout);
     if(applicationTypes.includes(x.type))return !nested&&validApplication(x);
     if(x.type==="app_result")return exact(x,["version","type","title","result_id"])&&typeof x.result_id==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x.result_id);
     if(x.type==="workspace_object")return exact(x,["version","type","title","object_id"])&&typeof x.object_id==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x.object_id);
@@ -533,7 +533,7 @@ function DerivedDatasetView({application,component,origin,index}){
 export function ApplicationPane({application,component,origin,index,evidence}){
  const dataset=application.datasets.find(d=>d.id===component.dataset);
  const ci=application.components.indexOf(component),di=application.datasets.indexOf(dataset);
- return <section className="dz-application-pane" aria-label={component.title}><h3>{component.title}</h3>{component.widget?<GenerativeUI data={component.widget} nested origin={origin} path={application.originalWidget?String(index):index+"."+ci} evidence={evidence}/>:component.view==="matrix"?<MatrixView application={application} component={component} origin={origin} index={index}/>:component.view==="analysis"?<AnalysisView application={application} component={component} origin={origin} index={index}/>:component.view==="compare"?<DerivedDatasetView application={application} component={component} origin={origin} index={index}/>:<BoundDatasetView dataset={dataset} view={component.view} origin={origin} path={index+"."+di} binding={component} evidence={evidence}/>}</section>;
+ return <section className="dz-application-pane" aria-label={component.title}><h3>{component.title}</h3>{component.widget?<GenerativeUI data={component.widget} nested={!application.originalWidget} origin={origin} path={application.originalWidget?String(index):index+"."+ci} evidence={evidence}/>:component.view==="matrix"?<MatrixView application={application} component={component} origin={origin} index={index}/>:component.view==="analysis"?<AnalysisView application={application} component={component} origin={origin} index={index}/>:component.view==="compare"?<DerivedDatasetView application={application} component={component} origin={origin} index={index}/>:<BoundDatasetView dataset={dataset} view={component.view} origin={origin} path={index+"."+di} binding={component} evidence={evidence}/>}</section>;
 }
 function LayoutThumbnail({node,titleFor=id=>DESK_COMPONENTS[id]?.title||id}){
  if(node.type==="panel")return <div className="dz-layout-thumb-leaf">{titleFor(node.id)}</div>;
@@ -541,16 +541,20 @@ function LayoutThumbnail({node,titleFor=id=>DESK_COMPONENTS[id]?.title||id}){
  return <div className={"dz-layout-thumb-split dz-layout-thumb-"+node.axis}>{node.children.map((c,i)=><LayoutThumbnail key={i} node={c} titleFor={titleFor}/>)}</div>;
 }
 
-function resolveExistingLayout(layout){
- const transcript=getTranscriptSnapshot(),binding=layout?.application;
- if(!binding||!transcript.visible||transcript.mesh||transcript.archived)return null;
- const matches=transcript.rows.filter(r=>r.role==="assistant"&&r.widgetRequestId===binding.request_id&&!r.pending&&!r.error&&!r.plain&&!r.recoveredResponse);
+export function resolveRecordedComponent(rows,binding){
+ const matches=rows.filter(r=>r.role==="assistant"&&r.widgetRequestId===binding.request_id&&!r.pending&&!r.error&&!r.plain&&!r.recoveredResponse);
  if(matches.length!==1)return null;
- const part=extractGenerativeUI(matches[0].content).parts.find(p=>p.kind==="widget"&&p.index===binding.widget_index);
- const app=part&&resolveWorkspaceApplication(part.data);
- if(!app)return null;
- const {application,...presentation}=layout;
- return validApplicationLayout(presentation,app.components.map(c=>c.id))?app:null;
+ const row=matches[0],part=extractGenerativeUI(row.content).parts.find(p=>p.kind==="widget"&&p.index===binding.widget_index);
+ const app=part&&resolveWorkspaceApplication(part.data),component=app?.components.find(c=>c.id===binding.component_id);
+ return component?{row,app,component,index:binding.widget_index}:null;
+}
+function resolveExistingLayout(layout){
+ const transcript=getTranscriptSnapshot();
+ if(!responseBoundLayout(layout)||!transcript.visible||transcript.mesh||transcript.archived)return null;
+ const bindings=layoutBindings(layout),resolved=bindings.map(b=>resolveRecordedComponent(transcript.rows,b));
+ if(!bindings.length||resolved.some(r=>!r))return null;
+ if(layout.application&&resolved[0].app.components.length!==bindings.length)return null;
+ return {components:bindings.map((b,i)=>({id:b.id,title:resolved[i].component.title}))};
 }
 function WorkspaceLayoutWidget({data,origin,onPreview,path}){
   const state=useWorkspaceState();

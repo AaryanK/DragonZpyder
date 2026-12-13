@@ -29,15 +29,17 @@ function treeIds(node,depth=0){
 }
 function validateLayout(v,extra=null){
  if(!v||typeof v!=="object"||!Array.isArray(v.panels))return false;
- const bound=Object.hasOwn(v,"application");
- if(bound&&(!applicationRef(v.application)||extra!==null))return false;
+ const single=Object.hasOwn(v,"application"),multi=Object.hasOwn(v,"bindings"),bound=single||multi;
+ if(single&&multi||bound&&extra!==null||single&&!applicationRef(v.application))return false;
+ if(multi&&(!Array.isArray(v.bindings)||v.bindings.length<1||v.bindings.length>8||!v.bindings.every(b=>exact(b,["id","request_id","widget_index","component_id"])&&componentId(b.id)&&componentId(b.component_id)&&applicationRef({request_id:b.request_id,widget_index:b.widget_index}))||new Set(v.bindings.map(b=>b.id)).size!==v.bindings.length||new Set(v.bindings.map(b=>JSON.stringify([b.request_id.toLowerCase(),b.widget_index,b.component_id]))).size!==v.bindings.length))return false;
  const allowed=extra!==null?[...DESK_IDS,...extra]:bound?[...DESK_IDS,...v.panels.map(p=>p?.id).filter(componentId)]:DESK_IDS;
  const limit=bound||extra!==null?10:DESK_IDS.length;
  if(v.panels.length<2||v.panels.length>limit||!v.panels.every(p=>exact(p,["id","size"])&&allowed.includes(p.id)&&Number.isInteger(p.size)&&p.size>=1&&p.size<=4))return false;
  const ids=v.panels.map(p=>p.id),dynamic=ids.filter(componentId);
  if(new Set(ids).size!==ids.length||!ids.includes("chat"))return false;
  if(bound&&(!dynamic.length||dynamic.length>8)||extra!==null&&(dynamic.length!==extra.length||extra.some(id=>!dynamic.includes(id))))return false;
- const keys=bound?["panels","application"]:["panels"];
+ if(multi&&(dynamic.length!==v.bindings.length||v.bindings.some(b=>!dynamic.includes(b.id))))return false;
+ const keys=single?["panels","application"]:multi?["panels","bindings"]:["panels"];
  if(exact(v,keys))return true;
  let flat;
  if(exact(v,[...keys,"columns"])&&Array.isArray(v.columns)&&v.columns.length>=1&&v.columns.length<=limit&&v.columns.every(c=>Array.isArray(c)&&c.length>=1&&c.length<=limit))flat=v.columns.flat();
@@ -57,7 +59,8 @@ export function normalizeProposalLayout(layout,ids=null){
 }
 export function validDeskLayout(v){return validateLayout(v);}
 export function validApplicationLayout(v,ids){return Array.isArray(ids)&&ids.length>=1&&ids.length<=8&&ids.every(componentId)&&new Set(ids).size===ids.length&&validateLayout(v,ids);}
-const keepApplication=(next,layout)=>layout.application?{...next,application:layout.application}:next;
+export const responseBoundLayout=layout=>!!(layout?.application||layout?.bindings);
+const keepApplication=(next,layout)=>layout.application?{...next,application:layout.application}:layout.bindings?{...next,bindings:layout.bindings}:next;
 export function deskSnapshot(v){
  if(!exact(v,["revision","layout","previous_layout"])||!Number.isSafeInteger(v.revision)||v.revision<0||![v.layout,v.previous_layout].every(l=>l===null||validDeskLayout(l)))throw Error("Invalid project layout receipt.");
  return v;
@@ -277,13 +280,43 @@ export function datasetHistoryMove(history,current,direction){
 
 // Portable layouts contain presentation only, never data or response bindings.
 export function exportDeskConfiguration(layout){
- if(!validDeskLayout(layout)||Object.hasOwn(layout,"application"))return null;
+ if(!validDeskLayout(layout)||responseBoundLayout(layout))return null;
  return JSON.stringify({version:1,layout},null,2);
 }
 export function importDeskConfiguration(raw){
  if(typeof raw!=="string"||raw.length>8192)return null;
  try{
   const parsed=JSON.parse(raw);
-  return exact(parsed,["version","layout"])&&parsed.version===1&&validDeskLayout(parsed.layout)&&!Object.hasOwn(parsed.layout,"application")?parsed.layout:null;
+  return exact(parsed,["version","layout"])&&parsed.version===1&&validDeskLayout(parsed.layout)&&!responseBoundLayout(parsed.layout)?parsed.layout:null;
  }catch{return null;}
+}
+
+export function layoutBindings(layout){
+ if(!validDeskLayout(layout))return [];
+ return layout.bindings|| (layout.application?layout.panels.filter(p=>componentId(p.id)).map(p=>({id:p.id,...layout.application,component_id:p.id})):[]);
+}
+// A mixed-source composition retains the recorded source ID and state path.
+export function appendRecordedApplication(layout,source){
+ if(!validDeskLayout(layout)||!validDeskLayout(source)||!source.application)return null;
+ const bindings=layoutBindings(layout).map(b=>({...b})),panels=layout.panels.map(p=>({...p})),ids=new Set(panels.map(p=>p.id)),added=[];
+ for(const p of source.panels){
+  if(!componentId(p.id))continue;
+  const ref={...source.application,component_id:p.id};
+  if(bindings.some(b=>b.request_id.toLowerCase()===ref.request_id.toLowerCase()&&b.widget_index===ref.widget_index&&b.component_id===ref.component_id))continue;
+  let id=p.id,n=1;while(ids.has(id))id="c_view_"+n++;
+  ids.add(id);bindings.push({id,...ref});panels.push({id,size:p.size});added.push(panel(id));
+ }
+ if(!added.length||bindings.length>8||panels.length>10)return null;
+ const old=deskTree(layout);
+ const tree=old.type==="split"&&old.axis==="horizontal"?{...old,children:[...old.children,...added]}:split("horizontal",[old,...added]);
+ let next={panels,tree,bindings};
+ if(!validDeskLayout(next))next={panels,bindings};
+ return validDeskLayout(next)?next:null;
+}
+export function removeRecordedPanel(layout,id){
+ if(!validDeskLayout(layout)||!componentId(id)||!layout.panels.some(p=>p.id===id))return null;
+ const panels=layout.panels.filter(p=>p.id!==id),bindings=layoutBindings(layout).filter(b=>b.id!==id);
+ if(panels.length<2)return null;
+ const next={panels,tree:detach(deskTree(layout),id),...(bindings.length?{bindings}:{})};
+ return validDeskLayout(next)?next:null;
 }
