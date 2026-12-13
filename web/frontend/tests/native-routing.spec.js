@@ -3151,6 +3151,41 @@ test("Independent chart survives failed execution reconciliation and conversatio
 });
 
 
+test("Revoked Google service exposes reconnect and selects only its own explicit scopes",async({page})=>{
+  const alias="c"+"d".repeat(30),gmail="c"+"e".repeat(30);
+  const scope="https://www.googleapis.com/auth/contacts.readonly";
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Apps fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/internal/mcp/providers",r=>r.fulfill({json:{providers:[
+    {provider_id:"googlepeople",description:"Google Contacts",requested_scopes:[scope]},
+    {provider_id:"googledrive",description:"Google Drive",requested_scopes:["https://www.googleapis.com/auth/drive.readonly"]},
+    {provider_id:"googlegmail",description:"Gmail",requested_scopes:["https://www.googleapis.com/auth/gmail.readonly"]}
+  ]}}));
+  await page.route("**/dz/internal/mcp/connections",r=>r.fulfill({json:{connections:[
+    {connection_id:alias,status:"revoked",provider_id:"googlepeople",label:"Google Contacts",scopes:[scope]},
+    {connection_id:gmail,status:"active",provider_id:"googlegmail",label:"Gmail",scopes:["https://www.googleapis.com/auth/gmail.readonly"]}
+  ]}}));
+  let starts=0;
+  await page.route("**/dz/internal/mcp/connections/*/start",r=>{starts++;return r.fulfill({status:400,json:{detail:"Unexpected authorization"}});});
+  await page.goto("/app");
+  await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Apps",exact:true}).click();
+  const apps=page.getByRole("region",{name:"DragonZpyder MCP connections"});
+  const setup=apps.getByRole("region",{name:"Google Workspace setup"});
+  await setup.getByRole("checkbox",{name:"Google Drive",exact:true}).check();
+  await apps.getByRole("button",{name:"Reconnect (new authorization)",exact:true}).click();
+  await expect(setup.getByRole("checkbox",{name:"Google Contacts",exact:true})).toBeChecked();
+  await expect(setup.getByRole("checkbox",{name:"Google Contacts",exact:true})).toBeFocused();
+  await expect(setup.getByRole("checkbox",{name:"Google Drive",exact:true})).not.toBeChecked();
+  await expect(setup.getByRole("checkbox",{name:"contacts.readonly",exact:true})).toBeChecked();
+  await expect(setup.getByRole("button",{name:"Authorize selected Workspace services"})).toBeEnabled();
+  await expect(apps.getByRole("checkbox",{name:"Gmail",exact:true})).toBeEnabled();
+  expect(starts).toBe(0);
+});
+
+
 test("Scientific view shares parameters across vector diagrams, function plots and computed MathML",async({page})=>{
  const id="00000000-0000-4000-8000-000000000915";
  const rid="00000000-0000-4000-8000-000000000916";
