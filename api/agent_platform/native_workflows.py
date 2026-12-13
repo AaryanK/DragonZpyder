@@ -726,6 +726,7 @@ async def workflow_status(owner,goal_id):
             "phase_plan":[{"id":p["id"],"title":p["objective"][:400],
                 "objective":p["objective"],"wait_after_previous_minutes":p.get("wait_after_previous_minutes",0),
                 "expected_answer":p.get("expected_answer"),"depends_on":p.get("depends_on",[]),
+                "tool_chain":p.get("tool_chain"),
                 "required_artifact_names":p.get("required_artifact_names",[])[:20],
                 **({"required_tool_steps":p["required_tool_steps"]} if p.get("required_tool_steps") else {})} for p in plan_phases],
             "phase_receipts":results,"created_at":row["created_at"].isoformat(),"updated_at":row["updated_at"].isoformat(),
