@@ -3268,3 +3268,12 @@ Source-grounded discovery only, not native interactive GenUI or signed APK accep
 - `web/frontend/src/admin.jsx`: validate correlation identifiers and date range locally before submitting read-only evidence requests.
 - `web/frontend/scripts/live-acceptance.mjs`: opt-in staging-only frontend case for returning login, draft reload, local appearance edits, revision readback, cross-owner isolation and cleanup.
 - `web/frontend/tests/native-routing.spec.js`: regression that prevents replaying uncertain workflow stop and requires refreshed records.
+
+
+## 2026-12-12 — Provider identity and app catalogue correction
+- `web/frontend/src/UiIcon.jsx`: trusted local GitHub mark and shared provider display names, with a generic fallback for unknown provider IDs; no authorization changes.
+- `web/frontend/src/NativeMcpCenter.jsx`: use branded provider identity in connected and available app cards; show catalogue before action review while retaining the review queue.
+- `web/frontend/src/WorkspaceControls.jsx`: compact branded provider picker, preserve connected/selected state separately from brand identity.
+- `web/workspace.css`: prevent scrollable composer menu children shrinking and truncate long descriptions without removing their accessible text.
+- `web/frontend/src/design-tokens.css`: constrain app card width and use theme-appropriate branded marks.
+- `web/frontend/tests/native-routing.spec.js`: mocked browser regression for provider mark and compact viewport menu layout; CI and live signed-in verification pending.
