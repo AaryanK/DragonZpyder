@@ -687,6 +687,7 @@ async def messages(conversation_id: UUID, request: Request):
                         response->>'status' AS response_status,
                         response->'mcp_connection_request' AS mcp_connection_request,
                         response->'workflow_draft' AS workflow_draft,
+                        CASE WHEN row_number() OVER (ORDER BY (response ? 'workspace_cards') DESC,updated_at DESC,request_id)<=10 THEN response->'workspace_cards' END AS workspace_cards,
                         CASE WHEN row_number() OVER (ORDER BY (response ? 'mcp_app_results') DESC,updated_at DESC,request_id)<=10
                              THEN response->'mcp_app_results' END AS mcp_app_results
                     FROM dz_first_party_chat_requests
@@ -759,6 +760,11 @@ def _restore_ledger_answers(rows, evidence_rows):
             records=validated_app_results(receipt.get("mcp_app_results"))
             if records:
                 row["mcp_app_results"]=records
+            cards=receipt.get("workspace_cards")
+            if isinstance(cards,str):
+                try:cards=json.loads(cards)
+                except (ValueError,TypeError):cards=[]
+            if isinstance(cards,list):row["workspace_cards"]=cards[:24]
         return row
     restored=[]
     present=set()
@@ -2076,6 +2082,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             computer_run = computer_artifacts = None
     from .mcp_connection_http import app_views_enabled
     app_results=[] if authority is None and payload.interaction_modality=="text" and payload.request_id and request.headers.get("x-dz-client-surface")=="web" and app_views_enabled() else None
+    workspace_cards=[] if authority is None and payload.interaction_modality=="text" and payload.request_id else None
     chosen = payload.mcp_connection_ids
     if len(chosen) != len(set(chosen)):
         raise HTTPException(400, "Duplicate MCP account selection")
@@ -2122,7 +2129,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     automatic_account_ids=automatic,live_actions=live_actions, telemetry=run_telemetry,
                     **({"public_entries":public_entries} if public_entries else {}),
                     routine_request=(_resume_root.get() or payload.request_id,payload.message) if discover_apps and payload.request_id else None,
-                    origin_request_id=payload.request_id,
+                    origin_request_id=payload.request_id,workspace_cards=workspace_cards,
                     **({"app_results":app_results} if app_results is not None else {}),
                     **({"authorize":authority or authorize_apps} if authority or discover_apps else {}),
                 ))
@@ -2583,6 +2590,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     return {
         "artifacts": generated,
         **({"mcp_app_results":app_results} if app_results else {}),
+        **({"workspace_cards":workspace_cards} if workspace_cards else {}),
         "capability_selection":{"automatic":automatic,"computer_bound":computer_run is not None,"media_bound":media_run is not None,"durable_bound":bool(workflow_tools)},
         "artifact_delivery": delivery,
         "artifact_quality":[{"id":f["id"],**quality_receipts[f["id"]]} for f in generated if f["id"] in quality_receipts],
