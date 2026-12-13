@@ -152,6 +152,14 @@ jobs:
       - name: Verify desktop/mobile interactions, readable UI, and mode-switch safety
         working-directory: web/frontend
         run: npm run test:e2e
+      - name: Upload FE15 visual review screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dragonzpyder-fe15-visual-review
+          path: web/frontend/test-results/**/fe15-*.png
+          if-no-files-found: warn
+          retention-days: 14
       - name: Upload failed-browser diagnostics
         if: failure()
         uses: actions/upload-artifact@v4
