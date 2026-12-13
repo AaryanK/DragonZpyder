@@ -291,3 +291,13 @@ def test_typed_workspace_values():
     for kind,values in [("text",["x"*501,""]),("toggle",["0","2"]),("tasks",["3","0"])]:
         with pytest.raises(ValidationError):
             WorkspaceValuesPatch(expected_revision=0,value_kind=kind,values=values)
+
+
+def test_nested_tab_group_layout_roundtrip():
+    from agent_platform.first_party_chat import DeskLayout
+    panels=[{"id":"chat","size":2},{"id":"work","size":2},{"id":"sources","size":1}]
+    tree={"type":"tabs","children":[{"type":"split","axis":"vertical","children":[{"type":"panel","id":"chat"},{"type":"panel","id":"work"}]},{"type":"panel","id":"sources"}]}
+    assert DeskLayout(panels=panels,tree=tree).model_dump(exclude_none=True)=={"panels":panels,"tree":tree}
+    duplicate={"type":"tabs","children":[tree,{"type":"panel","id":"sources"}]}
+    with pytest.raises(ValidationError):
+        DeskLayout(panels=panels,tree=duplicate)

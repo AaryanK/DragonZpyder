@@ -423,7 +423,7 @@ export function ApplicationPane({application,component,origin,index,evidence}){
 }
 function LayoutThumbnail({node,titleFor=id=>DESK_COMPONENTS[id]?.title||id}){
  if(node.type==="panel")return <div className="dz-layout-thumb-leaf">{titleFor(node.id)}</div>;
- if(node.type==="tabs")return <div className="dz-layout-thumb-tabs">{node.children.map(c=><span key={c.id}>{titleFor(c.id)}</span>)}</div>;
+ if(node.type==="tabs")return <div className="dz-layout-thumb-tabs">{node.children.map((c,i)=><span key={i}>{c.type==="panel"?titleFor(c.id):<LayoutThumbnail node={c} titleFor={titleFor}/>}</span>)}</div>;
  return <div className={"dz-layout-thumb-split dz-layout-thumb-"+node.axis}>{node.children.map((c,i)=><LayoutThumbnail key={i} node={c} titleFor={titleFor}/>)}</div>;
 }
 function WorkspaceLayoutWidget({data,origin,onPreview,path}){

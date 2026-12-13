@@ -17,13 +17,13 @@ export const DESK_PRESETS=Object.freeze({
 });
 const exact=(v,keys)=>v!==null&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
 // The tree is a bounded declarative layout, not executable UI code.
-// Every registered panel appears once. Tab children are leaf panels.
+// Every registered panel appears once. Tab children may be nested layout groups.
 export const componentId=id=>typeof id==="string"&&/^c_[a-z][a-z0-9_]{0,23}$/.test(id);
 const applicationRef=v=>exact(v,["request_id","widget_index"])&&typeof v.request_id==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v.request_id)&&Number.isInteger(v.widget_index)&&v.widget_index>=0&&v.widget_index<=63;
 function treeIds(node,depth=0){
  if(depth>4||!node||typeof node!=="object")throw Error("Invalid layout tree");
  if(exact(node,["type","id"])&&node.type==="panel"&&(DESK_IDS.includes(node.id)||componentId(node.id)))return [node.id];
- if(node.type==="tabs"&&exact(node,["type","children"])&&Array.isArray(node.children)&&node.children.length>=2&&node.children.length<=10&&node.children.every(c=>c?.type==="panel"))return node.children.flatMap(c=>treeIds(c,depth+1));
+ if(node.type==="tabs"&&exact(node,["type","children"])&&Array.isArray(node.children)&&node.children.length>=2&&node.children.length<=10)return node.children.flatMap(c=>treeIds(c,depth+1));
  if(node.type==="split"&&exact(node,["type","axis","children"])&&["horizontal","vertical"].includes(node.axis)&&Array.isArray(node.children)&&node.children.length>=2&&node.children.length<=10)return node.children.flatMap(c=>treeIds(c,depth+1));
  throw Error("Invalid layout tree");
 }
@@ -107,9 +107,10 @@ export function deskGrid(layout,tabChoices={}){
  function visit(n,x,y,w,h,path,active=true){
   if(n.type==="panel"){rects[n.id]=[x,y,x+w,y+h];if(active)visible.add(n.id);return;}
   if(n.type==="tabs"){
-   const ids=n.children.map(c=>c.id),selected=ids.includes(tabChoices[path])?tabChoices[path]:ids[0];
-   tabGroups.push({path,ids,selected});
-   n.children.forEach((c,i)=>visit(c,x,y,w,h,path+"."+i,active&&c.id===selected));return;
+   const groups=n.children.map(c=>treeIds(c));
+   const ids=groups.map(group=>group[0]),selected=ids.includes(tabChoices[path])?tabChoices[path]:ids[0];
+   if(active)tabGroups.push({path,ids,selected,members:Object.fromEntries(ids.map((id,i)=>[id,groups[i]]))});
+   n.children.forEach((c,i)=>visit(c,x,y,w,h,path+"."+i,active&&ids[i]===selected));return;
   }
   const sizes=n.children.map(weights),total=sizes.reduce((a,b)=>a+b,0);let offset=0;
   n.children.forEach((c,i)=>{const ratio=sizes[i]/total;

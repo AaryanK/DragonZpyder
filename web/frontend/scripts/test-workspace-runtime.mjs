@@ -47,3 +47,17 @@ test("cross dataset comparison matches labels and rejects incompatible inputs",(
  assert.equal(deriveNumericDataset(left,{...right,kind:"text"},["12","7"],["3","2"],"sum"),null);
 });
 
+
+
+test("nested tab groups expose only active descendants and preserve independent pane IDs",()=>{
+ const layout={panels:[{id:"chat",size:2},{id:"work",size:2},{id:"sources",size:1},{id:"files",size:1}],tree:{type:"tabs",children:[{type:"split",axis:"horizontal",children:[{type:"panel",id:"chat"},{type:"panel",id:"work"}]},{type:"tabs",children:[{type:"panel",id:"sources"},{type:"panel",id:"files"}]}]}};
+ assert.ok(validDeskLayout(layout));
+ let grid=deskGrid(layout);
+ assert.deepEqual([...grid.visible],["chat","work"]);
+ assert.equal(grid.tabGroups.length,1);
+ assert.deepEqual(grid.tabGroups[0].members.chat,["chat","work"]);
+ grid=deskGrid(layout,{"0":"sources","0.1":"files"});
+ assert.deepEqual([...grid.visible],["files"]);
+ assert.equal(grid.tabGroups.length,2);
+ assert.ok(validDeskLayout(dockDesk(layout,"work","files","above")));
+});

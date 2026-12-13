@@ -386,7 +386,7 @@ class DeskLayout(BaseModel):
                 children=node.get("children")
                 if not isinstance(children,list) or not 2<=len(children)<=10:
                     raise ValueError("Invalid layout children")
-                if kind=="tabs" and set(node)=={"type","children"} and all(isinstance(c,dict) and c.get("type")=="panel" for c in children):
+                if kind=="tabs" and set(node)=={"type","children"}:
                     return [p for c in children for p in walk(c,depth+1)]
                 if kind=="split" and set(node)=={"type","axis","children"} and node.get("axis") in ("horizontal","vertical"):
                     return [p for c in children for p in walk(c,depth+1)]
