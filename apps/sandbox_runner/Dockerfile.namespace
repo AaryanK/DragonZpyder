@@ -11,13 +11,23 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     bubblewrap bash build-essential ca-certificates chromium curl ffmpeg file git \
     libseccomp2 jq nodejs npm poppler-utils procps python3 python3-pip libsqlite3-0 libbz2-1.0 liblzma5 libffi8 libreadline8 libncursesw6 libssl3 zlib1g libexpat1 libuuid1 \
     python3-venv ripgrep tesseract-ocr tesseract-ocr-eng unzip wget zip util-linux coreutils \
+    pkg-config python3-dev libcairo2-dev libpango1.0-dev libgl1 libegl1 \
+    fonts-dejavu fonts-liberation texlive-latex-base texlive-latex-extra \
+    texlive-fonts-recommended texlive-science dvisvgm imagemagick pandoc \
     && rm -rf /var/lib/apt/lists/* \
     && chmod u-s,g-s /usr/bin/bwrap
 RUN /usr/bin/python3 -m venv --copies /opt/operly-py \
     && /opt/operly-py/bin/pip install --no-cache-dir \
        beautifulsoup4 duckdb httpx imageio lxml matplotlib numpy odfpy openpyxl pandas Pillow \
        playwright polars pyarrow PyMuPDF pypdf python-docx python-pptx PyYAML reportlab requests scipy soundfile \
+       'manim==0.19.0' 'opencv-python-headless>=4.10,<5' 'sympy>=1.13,<2' \
+       'scikit-learn>=1.5,<2' 'scikit-image>=0.24,<1' 'seaborn>=0.13,<1' \
+       'plotly>=5.24,<7' 'networkx>=3.3,<4' 'trimesh>=4.5,<5' \
+       'moviepy>=2.1,<3' 'pydub>=0.25,<1' 'xlsxwriter>=3.2,<4' \
     && chmod -R a+rX,go-w /opt/operly-py
+RUN /opt/operly-py/bin/pip check \
+    && /opt/operly-py/bin/python -c "import manim, cv2, sympy, sklearn, skimage, seaborn, plotly, networkx, trimesh, moviepy, pydub, xlsxwriter" \
+    && command -v latex && command -v dvisvgm && command -v pandoc && command -v ffprobe
 RUN useradd --uid 10001 --user-group --no-create-home --home-dir /workspace/work --shell /bin/bash operly \
     && printf '%s\n' '{"networkPolicy":"off","profile":"coding","isolation":"railway_linux_namespace_v1"}' > /opt/dz-computer-public.json \
     && chmod 0444 /opt/dz-computer-public.json
