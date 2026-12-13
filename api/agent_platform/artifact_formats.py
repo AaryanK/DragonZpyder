@@ -64,9 +64,9 @@ def _formula_dependencies(address, formula):
     target = coordinate(address)
     if not isinstance(formula, str) or len(formula) > 256 or not formula.startswith("="):
         raise ValueError("Invalid formula")
-    summed = re.fullmatch(r"=SUM\(([A-Z]{1,2}[1-9][0-9]{0,2}):([A-Z]{1,2}[1-9][0-9]{0,2})\)", formula)
+    summed = re.fullmatch(r"=(SUM|AVERAGE|MIN|MAX|COUNT)\(([A-Z]{1,2}[1-9][0-9]{0,2}):([A-Z]{1,2}[1-9][0-9]{0,2})\)", formula)
     if summed:
-        (r1, c1), (r2, c2) = [coordinate(ref) for ref in summed.groups()]
+        (r1, c1), (r2, c2) = [coordinate(ref) for ref in summed.groups()[1:]]
         if r1 > r2 or c1 > c2:
             raise ValueError("Invalid SUM range")
         deps = {(r, c) for r in range(r1, r2+1) for c in range(c1, c2+1)}
@@ -152,7 +152,7 @@ def _report_sections(spec):
 
 
 def _verify_expected_values(sheet, expected):
-    """Evaluate only the previously validated local arithmetic/SUM subset.
+    """Evaluate only the previously validated local arithmetic and range-function subset.
     
     This is an independent numeric check against declared expected values,
     not a complete spreadsheet engine or an assurance of source correctness.
@@ -175,11 +175,24 @@ def _verify_expected_values(sheet, expected):
             return cell.value
         formula=cell.value
         _formula_dependencies(address,formula)
-        match=re.fullmatch(r"=SUM\(([A-Z]{1,2}[1-9][0-9]{0,2}):([A-Z]{1,2}[1-9][0-9]{0,2})\)",formula)
+        match=re.fullmatch(r"=(SUM|AVERAGE|MIN|MAX|COUNT)\(([A-Z]{1,2}[1-9][0-9]{0,2}):([A-Z]{1,2}[1-9][0-9]{0,2})\)",formula)
         if match:
-            left,top,right,bottom=range_boundaries(":".join(match.groups()))
+            function,start,end=match.groups()
+            left,top,right,bottom=range_boundaries(start+":"+end)
             values=(read(c.coordinate) for row in sheet.iter_rows(min_row=top,max_row=bottom,min_col=left,max_col=right) for c in row)
-            result=sum(finite(v) for v in values if type(v) in (int,float))
+            numbers=[finite(v) for v in values if type(v) in (int,float)]
+            if function=="SUM":
+                result=sum(numbers)
+            elif function=="COUNT":
+                result=len(numbers)
+            elif function=="AVERAGE":
+                if not numbers:
+                    raise ValueError("Formula calculation failed")
+                result=sum(numbers)/len(numbers)
+            elif function=="MIN":
+                result=min(numbers,default=0)
+            else:
+                result=max(numbers,default=0)
         else:
             def expr(node):
                 if isinstance(node,ast.Constant):return finite(node.value)
@@ -373,7 +386,7 @@ def render_document(kind: str, spec: dict) -> bytes:
                 if i==1:
                     cell.font=Font(bold=True,color="FFFFFF")
                     cell.fill=PatternFill("solid",fgColor="263746")
-        # Only bounded local SUM ranges and arithmetic; strings remain literal.
+        # Only bounded local range functions and arithmetic; strings remain literal.
         # Validate all dependencies before inserting any formula.
         _validate_formulas(formulas)
         for address,formula in formulas.items():
