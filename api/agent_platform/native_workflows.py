@@ -1669,11 +1669,13 @@ async def execute_phase(goal_id,app_state):
                             from .computer_workspace_recovery import capture_workspace
                             async def workspace_capture():
                                 return await capture_workspace(run)
+                        from .effect_reconciliation import native_reconcilers
+                        reconcilers=native_reconcilers(db,workspace=checkpoint.workspace if checkpoint else None)
                         try:
                             chain_result=await asyncio.wait_for(execute_chain(phase.tool_chain,tools=chain_tools,
                                 dependencies=chain_dependencies,origin=origin,authorize=authorize,
                                 allow_computer=phase_computer,telemetry=run_telemetry,checkpoint=checkpoint,
-                                workspace_capture=workspace_capture),timeout=180 if run or plan.allow_media else 90)
+                                workspace_capture=workspace_capture,reconcilers=reconcilers),timeout=180 if run or plan.allow_media else 90)
                             current={"messages":chain_result["messages"],"files":workspace}
                         finally:
                             if run and not await run.close():
@@ -1769,6 +1771,19 @@ async def execute_phase(goal_id,app_state):
                 if cancelled:
                     return await stop("cancelled","cancelled")
                 if isinstance(exc,ChainOutcomeUnconfirmed):
+                    # Reconciliation wakes use the same checkpoint and cannot
+                    # dispatch a pending effect without authoritative proof.
+                    if checkpoint is not None and checkpoint.reconciliation_attempts<2:
+                        checkpoint.reconciliation_attempts+=1
+                        try:
+                            await checkpoint._commit()
+                            await db.execute("""UPDATE dz_native_workflows SET
+                                capacity_retry_at=now()+interval '1 minute',
+                                updated_at=now()-interval '20 minutes'
+                                WHERE goal_id=$1 AND state='inflight' AND NOT cancel_requested""",goal_id)
+                            return {"goal_id":str(goal_id),"state":"inflight","reason":"chain_reconciliation_wait"}
+                        except Exception:
+                            pass
                     return await stop(str(exc),"uncertain",step_id=exc.step_id,tool_name=exc.tool_name)
                 if isinstance(exc,(ChainRejected,ChainFailure)):
                     # Only fixed internal codes; never expose tool payloads or

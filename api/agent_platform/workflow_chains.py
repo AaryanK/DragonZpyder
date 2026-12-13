@@ -329,6 +329,7 @@ class ChainCheckpoint:
         self.workspace_digest=None
         self.snapshot_mode=False
         self.allocation_id=run_id
+        self.reconciliation_attempts=0
 
     def _aad(self):
         return json.dumps(["dz-chain-checkpoint-v1",self.owner,str(self.run_id),self.plan_sha256],
@@ -339,7 +340,8 @@ class ChainCheckpoint:
         from .artifacts import cipher
         raw=json.dumps({"entries":self.entries,"terminal":self.terminal,
                         "snapshot_mode":self.snapshot_mode,"workspace_digest":self.workspace_digest,
-                        "allocation_id":str(self.allocation_id)},
+                        "allocation_id":str(self.allocation_id),
+                        "reconciliation_attempts":self.reconciliation_attempts},
                        ensure_ascii=False,allow_nan=False,separators=(",",":")).encode()
         if len(raw)>4*1024*1024:
             raise ValueError("Chain checkpoint exceeds bound")
@@ -368,6 +370,7 @@ class ChainCheckpoint:
         from uuid import UUID
         self.allocation_id=UUID(value.get("allocation_id",str(self.run_id)))
         self.snapshot_mode=value.get("snapshot_mode") is True
+        self.reconciliation_attempts=value.get("reconciliation_attempts",0)
         self.workspace_digest=value.get("workspace_digest")
         if self.workspace_digest is not None:
             from .computer_workspace_recovery import validate_archive
@@ -405,6 +408,49 @@ class ChainCheckpoint:
         if entry["tool"]!=step.tool or entry["args"]!=args or entry["state"]!="settled":
             raise ChainOutcomeUnconfirmed("chain_checkpoint_step_unconfirmed",step_id=step.id,tool_name=step.tool)
         return entry
+
+    def attempt(self,step):
+        from .effect_reconciliation import EffectAttempt
+        entry=self.entries[step.id]
+        if entry["tool"]!=step.tool:
+            raise ValueError("Checkpoint attempt tool changed")
+        return EffectAttempt(self.owner,self.run_id,self.plan_sha256,step.id,step.tool,
+                             entry["call_id"],entry["args"])
+
+    async def observe(self,step,proof):
+        from dataclasses import asdict
+        entry=self.entries[step.id]
+        if entry["state"]!="pending":
+            raise RuntimeError("Effect observation outside pending step")
+        proof.validate(self.attempt(step))
+        previous=entry.get("observation")
+        value=asdict(proof)
+        if previous is not None and previous!=value:
+            raise ValueError("Conflicting effect observations")
+        entry["observation"]=value
+        await self._commit()
+
+    async def reconcile_pending(self,step,args,registry,authorize):
+        entry=self.entries.get(step.id)
+        if entry is None or entry["state"]!="pending":
+            return
+        if entry["tool"]!=step.tool or entry["args"]!=args:
+            raise ChainOutcomeUnconfirmed("chain_checkpoint_step_unconfirmed",step_id=step.id,tool_name=step.tool)
+        from .effect_reconciliation import EffectProof
+        attempt=self.attempt(step)
+        await authorize()
+        proof=EffectProof(**entry["observation"]).validate(attempt) if entry.get("observation") else None
+        if proof is None and registry is not None:
+            proof=await registry.prove(attempt,authorize)
+        if proof is None or proof.disposition=="unknown":
+            return
+        if proof.disposition=="verified_not_dispatched":
+            # Only a trusted authoritative pre-dispatch proof permits retry.
+            del self.entries[step.id]
+            await self._commit()
+            return
+        await self.observe(step,proof)
+        await self.settle(step,{"ok":True,"result":proof.result})
 
     async def begin(self,step,args,call_id):
         if step.id in self.entries:
@@ -447,7 +493,7 @@ class ChainCheckpoint:
         return {**self.terminal,"messages":messages_from_dict(self.terminal["messages"])}
 
 
-async def execute_chain(chain:ToolChain,*,tools,dependencies,origin,authorize,allow_computer,telemetry=None,checkpoint=None,workspace_capture=None):
+async def execute_chain(chain:ToolChain,*,tools,dependencies,origin,authorize,allow_computer,telemetry=None,checkpoint=None,workspace_capture=None,reconcilers=None):
     """Execute bound tools once, collecting real tool receipts and selected output."""
     from langchain_core.messages import AIMessage, ToolMessage
     from langchain_core.tools import ToolException
@@ -477,6 +523,7 @@ async def execute_chain(chain:ToolChain,*,tools,dependencies,origin,authorize,al
         except ChainFailure as exc:
             raise ChainFailure(str(exc),step_id=step.id,tool_name=step.tool) from exc
         if checkpoint is not None:
+            await checkpoint.reconcile_pending(step,args,reconcilers,authorize)
             prior=checkpoint.lookup(step,args)
             if prior is not None:
                 call={"name":step.tool,"args":args,"id":prior["call_id"],"type":"tool_call"}
@@ -524,8 +571,10 @@ async def execute_chain(chain:ToolChain,*,tools,dependencies,origin,authorize,al
         # This is a deterministic dispatch descriptor, not model-generated text.
         messages.append(AIMessage(content="",tool_calls=[call]))
         try:
-            receipt=await asyncio.wait_for(actual.ainvoke(call, config={"callbacks":[telemetry]}) if telemetry is not None
-                                           else actual.ainvoke(call),timeout=70)
+            from .effect_reconciliation import observe_attempt
+            with observe_attempt(checkpoint,step):
+                receipt=await asyncio.wait_for(actual.ainvoke(call, config={"callbacks":[telemetry]}) if telemetry is not None
+                                               else actual.ainvoke(call),timeout=70)
             if not isinstance(receipt,ToolMessage):
                 raise ChainFailure("chain_receipt_missing")
             try:

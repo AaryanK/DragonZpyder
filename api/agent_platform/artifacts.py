@@ -396,7 +396,8 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None, qual
             _,readback=await get(db,owner=owner,file_id=UUID(info["id"]))
             if readback!=data:
                 raise RuntimeError("Artifact readback mismatch")
-        return json.dumps(info)
+        from .effect_reconciliation import record_observation
+        return json.dumps(await record_observation(info,source="native_text_readback",verified=True))
 
     @tool
     async def create_document_artifact(name: str, kind: str, specification: dict) -> str:
@@ -455,7 +456,8 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None, qual
                 pass
         if quality_receipts is not None:
             quality_receipts[info["id"]]=quality
-        return json.dumps({**info,"quality_evidence":quality})
+        from .effect_reconciliation import record_observation
+        return json.dumps(await record_observation({**info,"quality_evidence":quality},source="native_document_readback",verified=True))
 
     @tool
     async def create_spreadsheet_artifact(name: str, rows: list[list[int | float | bool | str | None]], formulas: dict[str,str] | None = None, number_formats: dict[str,str] | None = None, expected_values: dict[str,int | float] | None = None) -> str:

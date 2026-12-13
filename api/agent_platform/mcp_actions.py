@@ -607,10 +607,11 @@ def workflow_action_tools(*, manager=None, owner=None, allowed=(), authorize=Non
                 safe=redact_artifact_echo(safe,arguments,artifact_bound)
             data = json.dumps(safe, default=str, sort_keys=True).encode("utf-8")
             truncated = len(data) > 32000
-            return {"receipt": asdict(outcome.receipt),
+            from .effect_reconciliation import record_observation
+            return await record_observation({"receipt": asdict(outcome.receipt),
                     "result": data[:32000].decode("utf-8", errors="replace") if truncated else safe,
                     "result_truncated": truncated, "provider_response_observed": True,
-                    "effect_verified": False}
+                    "effect_verified": False},source="mcp_broker_returned")
         except Exception:
             # A rejected or interrupted write is never automatically replayed.
             raise ToolException("Workflow action unavailable or outcome unconfirmed") from None

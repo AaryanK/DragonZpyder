@@ -1,5 +1,18 @@
 # Codebase change records
 
+## 2026-12-13 — Provider-neutral effect reconciliation
+
+- `api/agent_platform/workflow_chains.py`: Persist exact-attempt effect observations, reconcile trusted readback proofs and schedule bounded non-replaying reconciliation wakes.
+- `api/agent_platform/native_workflows.py`: Persist exact-attempt effect observations, reconcile trusted readback proofs and schedule bounded non-replaying reconciliation wakes.
+- `api/agent_platform/mcp_actions.py`: Persist exact-attempt effect observations, reconcile trusted readback proofs and schedule bounded non-replaying reconciliation wakes.
+- `api/agent_platform/media_tools.py`: Persist exact-attempt effect observations, reconcile trusted readback proofs and schedule bounded non-replaying reconciliation wakes.
+- `api/agent_platform/artifacts.py`: Persist exact-attempt effect observations, reconcile trusted readback proofs and schedule bounded non-replaying reconciliation wakes.
+- `api/agent_platform/computer_artifacts.py`: Persist exact-attempt effect observations, reconcile trusted readback proofs and schedule bounded non-replaying reconciliation wakes.
+- `api/tests/test_workflow_capability_bindings.py`: Persist exact-attempt effect observations, reconcile trusted readback proofs and schedule bounded non-replaying reconciliation wakes.
+- `api/agent_platform/effect_reconciliation.py`: Persist exact-attempt effect observations, reconcile trusted readback proofs and schedule bounded non-replaying reconciliation wakes.
+
+Provider response is not business-effect verification; unknown provider effects remain blocked. Tests added, qualification pending.
+
 ## 2026-12-13 — Isolated computer workspace reconstruction
 
 - `api/agent_platform/workflow_chains.py`: Capture encrypted bounded isolated workspace state at settled computer steps and restore it after confirmed cleanup and fresh admission.

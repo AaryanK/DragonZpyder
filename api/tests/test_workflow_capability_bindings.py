@@ -325,3 +325,42 @@ def test_workspace_recovery_does_not_rollback_external_write():
     asyncio.run(cp.replace_allocation(new,contracts={"local":WorkflowContract("local","computer",requires_computer=True),
                                                     "remote":WorkflowContract("remote","write")}))
     assert cp.allocation_id==new and set(cp.entries)=={"remote","done"}
+
+
+def test_reconciliation_uses_exact_observed_receipt_without_second_mutation():
+    from agent_platform.effect_reconciliation import record_observation
+    from agent_platform.workflow_chains import ChainCheckpoint,ChainOutcomeUnconfirmed
+    from uuid import uuid4
+    calls=[]
+    @tool
+    async def provider_custom(value:int)->dict:
+        """Simulate provider response persisted before outer delivery fails."""
+        calls.append(value)
+        await record_observation({"value":value*2,"effect_verified":False},source="fixture_provider_response")
+        raise RuntimeError("transport stopped after provider observation")
+    bound=with_workflow_contract(provider_custom,WorkflowContract("value","write",("value",)))
+    cp=ChainCheckpoint(None,owner="owner",run_id=uuid4(),plan_sha256="a"*64)
+    async def commit(): pass
+    cp._commit=commit
+    async def authorize(): pass
+    async def execute():
+        return await execute_chain(chain(),tools=[bound],dependencies={},origin={},
+            authorize=authorize,allow_computer=False,checkpoint=cp)
+    with pytest.raises(ChainOutcomeUnconfirmed):
+        asyncio.run(execute())
+    assert asyncio.run(execute())["output"]==42 and calls==[21]
+
+
+def test_reconciliation_registry_rejects_wrong_attempt_and_unknown_effect():
+    from agent_platform.effect_reconciliation import EffectAttempt,EffectProof,ReconciliationRegistry
+    from uuid import uuid4
+    attempt=EffectAttempt("owner",uuid4(),"a"*64,"step","upload","call",{"name":"file"})
+    registry=ReconciliationRegistry()
+    async def auth(): pass
+    async def wrong(a): return EffectProof("wrong","verified_applied","fixture",{"id":"file"})
+    registry.register("upload",wrong)
+    assert asyncio.run(registry.prove(attempt,auth)) is None
+    with pytest.raises(ValueError):
+        EffectProof(attempt.identity,"unknown","fixture",{"id":"file"}).validate(attempt)
+    with pytest.raises(ValueError):
+        EffectProof(attempt.identity,"returned","fixture",{"ok":False}).validate(attempt)

@@ -114,7 +114,8 @@ class ComputerArtifacts:
         if (readback!=data or stored["sha256"]!=digest or info["id"]!=str(artifact_id)
                 or stored["id"]!=str(artifact_id)):
             raise ValueError("Independent storage readback mismatch")
-        return stored
+        from .effect_reconciliation import record_observation
+        return await record_observation(stored,source="computer_artifact_readback",verified=True)
 
 
 def _parser_response(receipt):
