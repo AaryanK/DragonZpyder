@@ -459,7 +459,14 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
             if policy.get("interactive_form"):
                 from .mcp_interactive import invoke_round
                 try:
-                    outcome=await invoke_round(grant,tool,payload,answers)
+                    # Materialize for this dispatch only; the encrypted approval
+                    # ledger retains references, never binary argument bytes.
+                    dispatch_payload=payload
+                    if artifact_bound:
+                        dispatch_payload={k:v for k,v in payload.items() if k!="artifact_binding"}
+                        dispatch_payload["arguments"]=dispatch_arguments
+                    outcome=await invoke_round(grant,tool,dispatch_payload,answers,
+                        **({"artifact_bound":artifact_bound} if artifact_bound else {}))
                 except Exception as exc:
                     from .workspace_results import TRANSIENT
                     from .mcp_network_boundary import child_failure
@@ -486,6 +493,9 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
                     if state=="completed" and "result" in outcome and policy.get("provider_driven_form"):
                         from .mcp_managed_catalog import _redact
                         safe=_redact(outcome["result"],grant.headers["Authorization"][7:])
+                        if artifact_bound:
+                            from .mcp_artifact_binding import redact_artifact_echo
+                            safe=redact_artifact_echo(safe,dispatch_arguments,artifact_bound)
                         data=json.dumps(safe,default=str,sort_keys=True).encode("utf-8")
                         provider_result={"result":data[:32000].decode("utf-8",errors="replace") if len(data)>32000 else safe,
                                          "result_truncated":len(data)>32000}
