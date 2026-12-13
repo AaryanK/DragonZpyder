@@ -46,6 +46,19 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto"){
    })();
    return()=>{c.abort();if(active.current===ctx)active.current=null;};
  },[session,cid,reload]);
+ React.useEffect(()=>{
+   // Reconcile project membership and the shared layout when returning from
+   // another device/tab. Never abort a write to refresh, nor discard a draft.
+   if(!session||!cid)return;
+   let lastRefresh=Date.now();
+   const refreshVisible=()=>{
+     const ctx=active.current,now=Date.now();
+     if(document.visibilityState!=="visible"||!current()||!ctx||ctx.writing||now-lastRefresh<1000)return;
+     lastRefresh=now;setReload(n=>n+1);
+   };
+   window.addEventListener("focus",refreshVisible);document.addEventListener("visibilitychange",refreshVisible);
+   return()=>{window.removeEventListener("focus",refreshVisible);document.removeEventListener("visibilitychange",refreshVisible);};
+ },[session,cid]);
  React.useEffect(()=>{setLocal(old=>old?.session===session?old:null);setDraft(old=>old?.session===session?old:null);},[session]);
  // Only fresh, final native responses can propose an automatic layout.
  // Saved project/chat choices and a manually edited draft always win.

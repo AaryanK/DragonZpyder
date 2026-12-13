@@ -2555,3 +2555,67 @@ test("recorded MCP app result adapts once, loads actual SDK data, stages context
  await expect(page.getByText("Other conversation",{exact:true})).toBeVisible();
  await expect(result).toHaveCount(0);
 });
+
+
+test("separate Web sessions reconcile shared project revisions without overwriting a layout draft",async({browser})=>{
+ const cid="00000000-0000-4000-8000-000000000811",pid="00000000-0000-4000-8000-000000000812";
+ const first=await browser.newContext({viewport:{width:1500,height:900}}),second=await browser.newContext({viewport:{width:1400,height:850}});
+ let snapshot={revision:0,layout:null,previous_layout:null},writes=0;
+ try{
+  for(const ctx of [first,second]){
+   await ctx.addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+   await ctx.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+   await ctx.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true}}));
+   await ctx.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+   await ctx.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"two-device-owner",display_name:"Workspace fixture"}}));
+   await ctx.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Shared project chat"}]}}));
+   await ctx.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+   await ctx.route("**/dz/v2/personal/projects",r=>r.fulfill({json:{projects:[{id:pid,name:"Shared project",conversations:[{id:cid,title:"Shared project chat"}]}]}}));
+   await ctx.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"Shared conversation"}]}}));
+   await ctx.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[]}}));
+   await ctx.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
+   await ctx.route("**/dz/v2/personal/appearance",r=>r.fulfill({json:{revision:0,preferences:{workspacePreset:"auto"}}}));
+   await ctx.route("**/dz/v2/personal/projects/"+pid+"/layout",r=>{
+    if(r.request().method()==="PATCH"){
+     const body=r.request().postDataJSON();
+     expect(body.conversation_id).toBe(cid);
+     if(body.expected_revision!==snapshot.revision)return r.fulfill({status:409,json:{detail:"Project changed"}});
+     writes++;snapshot={revision:snapshot.revision+1,layout:body.layout,previous_layout:snapshot.layout};
+    }
+    return r.fulfill({json:snapshot});
+   });
+  }
+  const a=await first.newPage(),b=await second.newPage();
+  await Promise.all([a.goto("/app"),b.goto("/app")]);
+  for(const page of [a,b])await expect(page.getByText("Shared conversation",{exact:true})).toBeVisible();
+  const ca=a.getByRole("region",{name:"Workspace layout controls"}),cb=b.getByRole("region",{name:"Workspace layout controls"});
+  for(const page of [a,b])await page.getByRole("button",{name:"Preview research desk"}).click();
+  await expect(ca).toContainText("Project: Shared project");await expect(cb).toContainText("Project: Shared project");
+  // A preview can precede membership retrieval; explicit rebase establishes
+  // the loaded revision without changing its intended layout.
+  for(const c of [ca,cb]){
+   const rebase=c.getByRole("button",{name:"Use latest revision for this draft"});
+   if(await rebase.count())await rebase.click();
+   await expect(c.getByRole("button",{name:"Save to this project"})).toBeEnabled();
+  }
+  await cb.getByRole("combobox",{name:"Preview a workspace preset"}).selectOption("development");
+  await b.locator("#message-input").fill("Do not lose this draft");
+  await ca.getByRole("button",{name:"Save to this project"}).click();
+  await expect(ca).toContainText("Project layout");
+  expect(writes).toBe(1);
+  // Explicit refresh is also the fallback when a browser suppresses focus events.
+  await cb.getByRole("button",{name:"Refresh project"}).click();
+  await expect(cb.getByRole("button",{name:"Use latest revision for this draft"})).toBeVisible();
+  await expect(cb.getByRole("button",{name:"Save to this project"})).toBeDisabled();
+  await expect(b.getByRole("region",{name:"Files",exact:true})).toBeVisible();
+  await expect(b.locator("#message-input")).toHaveValue("Do not lose this draft");
+  await cb.getByRole("button",{name:"Use latest revision for this draft"}).click();
+  await cb.getByRole("button",{name:"Save to this project"}).click();
+  await expect(cb).toContainText("Project layout");
+  expect(writes).toBe(2);expect(snapshot.layout.panels.map(p=>p.id)).toEqual(["chat","files","activity"]);
+  await ca.getByRole("button",{name:"Refresh project"}).click();
+  await expect(a.getByRole("region",{name:"Files",exact:true})).toBeVisible();
+  await expect(a.getByRole("region",{name:"Work Area",exact:true})).not.toBeVisible();
+  await expect(b.locator("#message-input")).toHaveValue("Do not lose this draft");
+ }finally{await first.close();await second.close();}
+});

@@ -3420,3 +3420,7 @@ Source-grounded discovery only, not native interactive GenUI or signed APK accep
 - `web/frontend/src/McpAppHost.jsx`: advertise supported text/structured context updates only in a scoped chat, receive official SDK update-model-context requests as bounded untrusted local previews, expose explicit use/discard controls and reuse the guarded composer; do not support automatic ui/message dispatch, sampling or arbitrary resources.
 - `web/frontend/tests/native-routing.spec.js`: official SDK context update fixture verifies no automatic composer mutation or dispatch before the user stages the selection.
 - Reference: https://apps.extensions.modelcontextprotocol.io/api/classes/app-bridge.AppBridge.html (AppBridge onupdatemodelcontext and sendToolInput lifecycle).
+
+## 2026-12-13 — Cross-session workspace reconciliation
+- `web/frontend/src/WorkspaceDesk.jsx`: recheck shared project membership/revision on foreground focus or visibility return, debounce refresh and never interrupt a pending write; preserve conflict draft and explicit rebase.
+- `web/frontend/tests/native-routing.spec.js`: two separate authenticated browser contexts with a shared mocked revision store; one session saves, another retains conflicting layout/draft, explicitly rebases, and both observe the second commit. Not live provider or production evidence.
