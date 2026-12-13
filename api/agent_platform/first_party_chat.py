@@ -601,7 +601,8 @@ async def messages(conversation_id: UUID, request: Request):
                         response->'stream_metrics' AS response_stream_metrics,
                         response->>'history_turn_id' AS history_turn_id,
                         response->>'status' AS response_status,
-                        response->'mcp_connection_request' AS mcp_connection_request
+                        response->'mcp_connection_request' AS mcp_connection_request,
+                        response->'workflow_draft' AS workflow_draft
                     FROM dz_first_party_chat_requests
                     WHERE owner_id=$1 AND conversation_id=$2 AND status='completed'
                     ORDER BY updated_at DESC LIMIT 200""", user, conversation_id)
@@ -651,6 +652,20 @@ def _restore_ledger_answers(rows, evidence_rows):
                 connection=None
         if isinstance(connection,dict) and connection.get("mode") in ("connect","enable"):
             row["mcp_connection_request"]=connection
+        # An exact committed proposal is reviewable, never an authorization.
+        # Preserve its original expiry and all frozen phase/scope details.
+        proposal=receipt.get("workflow_draft")
+        if isinstance(proposal,str):
+            try:
+                proposal=json.loads(proposal)
+            except (ValueError,TypeError,RecursionError):
+                proposal=None
+        if (isinstance(proposal,dict) and proposal.get("kind") in ("finite","cron")
+                and isinstance(proposal.get("plan"),dict)
+                and proposal["plan"].get("request_id")==str(receipt["request_id"])
+                and isinstance(proposal.get("expires_at"),str)
+                and len(json.dumps(proposal,ensure_ascii=False))<=12000):
+            row["workflow_draft"]=proposal
         return row
     restored=[]
     present=set()

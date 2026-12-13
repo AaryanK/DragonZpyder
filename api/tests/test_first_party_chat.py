@@ -234,3 +234,17 @@ def test_history_progress_is_exact_request_bound_and_does_not_expose_raw_events(
     duplicate=[{"role":"assistant","widget_request_id":str(rid)} for _ in range(2)]
     native._attach_history_progress(duplicate,[receipt])
     assert all("recorded_progress" not in row for row in duplicate)
+
+
+def test_workflow_review_restores_only_exact_committed_proposal():
+    rid,other,cid=uuid4(),uuid4(),uuid4()
+    first,second=str(uuid4()),str(uuid4())
+    proposal={"kind":"finite","plan":{"request_id":str(rid),"conversation_id":str(cid)},
+              "cron":None,"expires_at":"2026-12-13T01:00:00+00:00","digest":"a"*64}
+    rows=[{"role":"user","content":"Schedule this","_history_turn_id":first},
+          {"role":"user","content":"Other","_history_turn_id":second}]
+    receipts=[{"request_id":rid,"history_turn_id":first,"message":"Proposal","response_status":"incomplete","workflow_draft":proposal},
+              {"request_id":other,"history_turn_id":second,"message":"Other proposal","response_status":"incomplete","workflow_draft":proposal}]
+    restored=native._restore_ledger_answers(rows,receipts)
+    assert restored[1]["workflow_draft"]==proposal
+    assert "workflow_draft" not in restored[3]
