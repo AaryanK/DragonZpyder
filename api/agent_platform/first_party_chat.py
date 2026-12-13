@@ -2154,6 +2154,8 @@ def _resume_payload(incoming: ChatInput, saved: dict) -> tuple[ChatInput, UUID]:
 
 
 async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None, *, authority=None):
+    from .client_clock import HEADER, valid_timezone
+    client_timezone=valid_timezone(request.headers.get(HEADER))
     if authority is not None:
         await authority()
         if payload.request_id is None or payload.resume_request_id is not None or payload.resume_incomplete_request_id is not None or payload.automatic_tools or payload.allow_computer or payload.allow_media or payload.allow_durable:
@@ -2957,6 +2959,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 computer_run.disable_warm_reuse()
             agent = build_agent(
                 selected_model, runtime._checkpointer, telemetry=run_telemetry,
+                **({"client_timezone":client_timezone} if client_timezone else {}),
                 **({"memory_tools":memory_tools} if memory_tools else {}),
                 **({"product_tools":product_tools} if product_tools else {}),
                 # Presentation context is not an authorization or capability grant.
