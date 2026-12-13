@@ -282,7 +282,8 @@ async def stop_cron(cron_id:UUID,request:Request):
 
 
 def tools(*,owner,session_hash,conversation_id,request_id,grant,prepare_draft=None,claim=None,
-          mcp_connection_ids=(),client_surface=None,appearance_ready=False):
+          mcp_connection_ids=(),client_surface=None,appearance_ready=False,
+          media_allowed=False,computer_allowed=False):
     from langchain_core.tools import tool,ToolException
 
     @tool
@@ -293,8 +294,9 @@ def tools(*,owner,session_hash,conversation_id,request_id,grant,prepare_draft=No
         If existing explicit authority is absent, the backend creates an inert draft for
         exact user confirmation. Never convert an indefinite request silently.
         Selected private connectors and native mutations require deterministic chains
-        and exact user confirmation of the bounded schedule. No attached files,
-        computer or paid media in this trigger path.
+        and exact user confirmation of the bounded schedule. Computer and media
+        require explicit deterministic steps, reviewed resource scope and normal
+        per-occurrence admission. No initial attached files in this trigger path.
         Each phase requires artifacts, exact answer, or required deterministic receipts.
         """
         direct=grant is not None and (max_runs,days)==grant
@@ -308,7 +310,9 @@ def tools(*,owner,session_hash,conversation_id,request_id,grant,prepare_draft=No
                 raise ValueError("Cron grant bounds exceeded")
             plan=native.WorkflowPlan(objective=objective,phases=phases,conversation_id=conversation_id,request_id=request_id,
                 mcp_connection_ids=list(mcp_connection_ids),client_surface=client_surface,
-                allow_appearance=bool(appearance_ready and native.uses_appearance(phases)))
+                allow_appearance=bool(appearance_ready and native.uses_appearance(phases)),
+                allow_media=bool(media_allowed and native.uses_media(phases)),
+                allow_computer=bool(computer_allowed and native.uses_computer_steps(phases)))
             if native.trigger_scope(plan):
                 direct=False
                 if prepare_draft is None:

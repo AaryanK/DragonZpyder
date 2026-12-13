@@ -516,3 +516,53 @@ def test_browser_ack_is_owner_scoped_completed_and_idempotent(ledger,monkeypatch
             await native.acknowledge_delivery(rid,object())
         assert wrong_owner.value.status_code==404
     asyncio.run(scenario())
+
+
+def test_crash_recovery_checkpoint_is_exact_and_latest():
+    from uuid import uuid4
+    from langchain_core.messages import HumanMessage,AIMessage
+    from agent_platform.first_party_chat import checkpoint_turn_id,recoverable_checkpoint_turn
+    rid=uuid4()
+    turn=HumanMessage(content="Create a report",id=checkpoint_turn_id(rid))
+    state={"messages":[HumanMessage(content="Old"),turn,AIMessage(content="Partial result")]}
+    assert recoverable_checkpoint_turn(state,rid)["messages"][0]==turn
+    assert recoverable_checkpoint_turn(state,uuid4()) is None
+    assert recoverable_checkpoint_turn({"messages":[*state["messages"],HumanMessage(content="New")]},rid) is None
+    assert recoverable_checkpoint_turn({"messages":[turn,turn]},rid) is None
+
+
+def test_incomplete_receipt_continuation_restores_exact_request():
+    from uuid import uuid4
+    from agent_platform.first_party_chat import _restore_ledger_answers
+    rid=uuid4()
+    rows=[{"role":"user","content":"Work","_history_turn_id":"turn"}]
+    receipts=[{"request_id":rid,"history_turn_id":"turn","message":"Recovered",
+               "response_status":"incomplete","recovery_requires_reconciliation":"true"}]
+    restored=_restore_ledger_answers(rows,receipts)
+    assert restored[-1]["widget_request_id"]==str(rid)
+    assert restored[-1]["continuation_available"] is True
+    assert restored[-1]["recovery_requires_reconciliation"] is True
+
+
+def test_recovery_maintenance_leases_candidates_and_never_dispatches(monkeypatch):
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+    from uuid import uuid4
+    from agent_platform import first_party_chat as chat
+    monkeypatch.setenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED","1")
+    rid,cid=uuid4(),uuid4()
+    row={"owner_id":"owner","request_id":rid,"conversation_id":cid,"status":"uncertain","cancel_requested":False}
+    calls=[]
+    class DB:
+        async def fetch(self,sql):
+            assert "FOR UPDATE SKIP LOCKED" in sql and "recovery_checked_at=now()" in sql
+            return [row]
+    @asynccontextmanager
+    async def factory():
+        yield DB()
+    async def recover(db,*,owner,request_id,row,runtime):
+        calls.append((owner,request_id))
+        return {"status":"incomplete"}
+    monkeypatch.setattr(chat,"recover_interrupted_request",recover)
+    assert asyncio.run(chat.reconcile_interrupted_requests(SimpleNamespace(_checkpointer=object()),db_factory=factory))==1
+    assert calls==[("owner",rid)]

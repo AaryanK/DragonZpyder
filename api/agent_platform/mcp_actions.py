@@ -132,7 +132,7 @@ def approval_view(manager,owner,row):
     return {"action_id":str(row["id"]),"state":state,"approval_digest":row["approval_digest"],
             "expires_at":row["expires_at"].isoformat(),"connection_id":payload["connection_id"],
             "account_label":payload["account_label"],"provider_id":payload["policy"]["provider"],
-            "tool_name":payload["policy"]["tool"],"arguments":payload["arguments"],
+            "tool_name":payload["policy"]["tool"],"arguments":_approval_arguments(payload),
             "schema_sha256":payload["schema_sha256"],"required_scopes":payload["policy"]["required_scopes"],
             "required_app_permissions":payload["policy"].get("required_app_permissions",[]),
             "receipt":json.loads(row["receipt"]) if isinstance(row["receipt"],str) else row["receipt"],
@@ -142,7 +142,14 @@ def approval_view(manager,owner,row):
             "question":payload["continuation"]["question"] if state=="pending" and payload.get("continuation") else None}
 
 
-async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=None,automatic_chat=False,routine_request=None,dynamic=False,app_view=None,provider_read=False,origin_request_id=None,operation_key=None):
+def _approval_arguments(payload):
+    if "artifact_binding" not in payload:
+        return payload["arguments"]
+    from .mcp_artifact_binding import preview_arguments
+    return preview_arguments(payload["arguments"],payload["artifact_binding"])
+
+
+async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=None,automatic_chat=False,routine_request=None,dynamic=False,app_view=None,provider_read=False,origin_request_id=None,operation_key=None,artifact_ids=None,artifact_context=None,artifact_bindings=None):
     require_action_gate()
     if type(arguments) is not dict or len(canonical(arguments))>16000:
         raise ConnectionDenied("Action arguments exceed bound")
@@ -159,7 +166,32 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
     schema=input_schema(tool)
     if len(canonical(schema))>32000:
         raise ConnectionDenied("Action schema exceeds bound")
-    validate_arguments(tool,arguments)
+    binding=None
+    if artifact_ids is not None and artifact_bindings is not None:
+        raise ConnectionDenied("Choose one artifact binding form")
+    if artifact_bindings is not None:
+        if artifact_context is None or app_view is not None:
+            raise ConnectionDenied("Artifact action outside authenticated foreground context")
+        from .first_party_chat import _conversation_db
+        from .mcp_artifact_binding import prepare_schema_binding,materialize_binding
+        binding=await prepare_schema_binding(policy,arguments,artifact_bindings,owner=owner,
+            run_id=artifact_context["run_id"],selected_ids=artifact_context["selected_ids"],
+            db_factory=_conversation_db)
+        # Validate the exact resolved arguments without persisting bytes.
+        resolved=await materialize_binding(policy,arguments,binding,owner=owner,db_factory=_conversation_db)
+        validate_arguments(tool,resolved)
+        del resolved
+    elif artifact_ids is not None:
+        if artifact_context is None or app_view is not None:
+            raise ConnectionDenied("Artifact action outside authenticated foreground context")
+        from .first_party_chat import _conversation_db
+        from .mcp_artifact_binding import prepare_binding,schema_preview
+        binding=await prepare_binding(policy,arguments,artifact_ids,owner=owner,
+            run_id=artifact_context["run_id"],selected_ids=artifact_context["selected_ids"],
+            db_factory=_conversation_db)
+        validate_arguments(tool,schema_preview(arguments,binding))
+    else:
+        validate_arguments(tool,arguments)
     secret=grant.headers["Authorization"][7:]
     if secret and (secret in canonical(arguments).decode() or secret in canonical(schema).decode()):
         raise ConnectionDenied("Credential echo in action payload")
@@ -167,6 +199,8 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
     payload={"connection_id":alias,"account_label":record["label"],"policy":policy,
              "arguments":arguments,"schema_sha256":schema_digest(schema),
              "description_sha256":digest(str(getattr(tool,"description","")))}
+    if binding is not None:
+        payload["artifact_binding"]=binding
     if conversation_id is not None:
         # Bound by the authenticated first-party chat caller, not model arguments.
         payload["conversation_id"]=str(UUID(str(conversation_id)))
@@ -388,6 +422,7 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
     receipt=None
     continuation=None
     provider_result=None
+    final=None
     try:
         async with asyncio.timeout(60):
             await authorize()
@@ -403,7 +438,18 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
                     or schema_digest(input_schema(tool))!=payload["schema_sha256"]
                     or digest(str(getattr(tool,"description","")))!=payload["description_sha256"]):
                 raise ConnectionDenied("Approved action definition changed")
-            validate_arguments(tool,payload["arguments"])
+            dispatch_arguments=payload["arguments"]
+            artifact_bound="artifact_binding" in payload
+            if artifact_bound:
+                from .first_party_chat import _conversation_db
+                from .mcp_artifact_binding import materialize_binding,wire_binding
+                dispatch_arguments=await materialize_binding(policy,dispatch_arguments,
+                    payload["artifact_binding"],owner=owner,db_factory=_conversation_db)
+                artifact_bound=wire_binding(payload["artifact_binding"])
+                secret=grant.headers["Authorization"][7:]
+                if secret and secret in canonical(dispatch_arguments).decode():
+                    raise ConnectionDenied("Credential echo in attachment action")
+            validate_arguments(tool,dispatch_arguments)
             await authorize()
             # Once invocation begins, every failure may represent a remote
             # side effect; never mark safe-to-retry, and never auto-replay.
@@ -444,12 +490,24 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
             else:
                 outcome=await invoke_granted_mcp_tool(tools=[tool],provider_id=payload["connection_id"],
                     capability_id=policy["tool"],approved_ids=grant.capability_ids,
-                    arguments=payload["arguments"],expected_schema_sha256=payload["schema_sha256"],timeout_seconds=30)
+                    arguments=dispatch_arguments,expected_schema_sha256=payload["schema_sha256"],timeout_seconds=30,
+                    **({"artifact_bound":artifact_bound} if artifact_bound else {}))
                 receipt=asdict(outcome.receipt)
                 state="completed"
+                # Persist the observed provider receipt before result projection.
+                # A subsequent crash cannot lose this completed approval record.
+                async with manager.pool.acquire() as db:
+                    final=await db.fetchrow("""UPDATE dz_mcp_action_approvals SET state='completed',
+                        receipt=$3::jsonb,finished_at=now() WHERE owner_id=$1 AND id=$2
+                        AND state='executing' RETURNING *""",owner,aid,json.dumps(receipt))
+                if final is None:
+                    raise ConnectionDenied("Action completion unconfirmed")
                 if result_sink is not None and (routine_request is not None or "app_view" in payload["policy"]):
                     from .mcp_managed_catalog import _redact
                     safe=_redact(outcome.result,grant.headers["Authorization"][7:])
+                    if artifact_bound:
+                        from .mcp_artifact_binding import redact_artifact_echo
+                        safe=redact_artifact_echo(safe,dispatch_arguments,artifact_bound)
                     data=json.dumps(safe,default=str,sort_keys=True).encode("utf-8")
                     provider_result={"result":data[:32000].decode("utf-8",errors="replace") if len(data)>32000 else safe,
                                      "result_truncated":len(data)>32000}
@@ -459,30 +517,31 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
                  "effect_verified":False}
     if payload["policy"].get("provider_read"):
         receipt={**(receipt or {}),"provider_read":True}
-    async with manager.pool.acquire() as db:
-        if state=="pending":
-            # The original expiry is never extended. Atomically rotate the
-            # encrypted question/state and digest, consuming the old approval.
-            final=await db.fetchrow("""UPDATE dz_mcp_action_approvals SET state='pending',receipt=$3::jsonb,
-                encrypted_payload=$4,approval_digest=$5,claimed_at=NULL
-                WHERE owner_id=$1 AND id=$2 AND state='executing' RETURNING *""",
-                owner,aid,json.dumps(receipt),sealed,fingerprint)
-        else:
-            if payload["policy"].get("provider_driven_form") and (payload.get("continuation") or provider_result is not None):
-                # Terminal continuation state cannot be replayed. Keep only the
-                # bounded, redacted provider result for exact conversation recovery.
-                payload.pop("continuation",None)
-                if state=="completed" and provider_result is not None:
-                    payload["provider_result"]=provider_result
-                final=await db.fetchrow("""UPDATE dz_mcp_action_approvals SET state=$3,receipt=$4::jsonb,
-                    encrypted_payload=$5,approval_digest=$6,finished_at=now()
+    if final is None:
+        async with manager.pool.acquire() as db:
+            if state=="pending":
+                # The original expiry is never extended. Atomically rotate the
+                # encrypted question/state and digest, consuming the old approval.
+                final=await db.fetchrow("""UPDATE dz_mcp_action_approvals SET state='pending',receipt=$3::jsonb,
+                    encrypted_payload=$4,approval_digest=$5,claimed_at=NULL
                     WHERE owner_id=$1 AND id=$2 AND state='executing' RETURNING *""",
-                    owner,aid,state,json.dumps(receipt) if receipt else None,
-                    manager.cipher.seal(owner,"action:"+str(aid),payload),digest(payload))
+                    owner,aid,json.dumps(receipt),sealed,fingerprint)
             else:
-                final=await db.fetchrow("""UPDATE dz_mcp_action_approvals SET state=$3,receipt=$4::jsonb,finished_at=now()
-                    WHERE owner_id=$1 AND id=$2 AND state='executing' RETURNING *""",
-                    owner,aid,state,json.dumps(receipt) if receipt else None)
+                if payload["policy"].get("provider_driven_form") and (payload.get("continuation") or provider_result is not None):
+                    # Terminal continuation state cannot be replayed. Keep only the
+                    # bounded, redacted provider result for exact conversation recovery.
+                    payload.pop("continuation",None)
+                    if state=="completed" and provider_result is not None:
+                        payload["provider_result"]=provider_result
+                    final=await db.fetchrow("""UPDATE dz_mcp_action_approvals SET state=$3,receipt=$4::jsonb,
+                        encrypted_payload=$5,approval_digest=$6,finished_at=now()
+                        WHERE owner_id=$1 AND id=$2 AND state='executing' RETURNING *""",
+                        owner,aid,state,json.dumps(receipt) if receipt else None,
+                        manager.cipher.seal(owner,"action:"+str(aid),payload),digest(payload))
+                else:
+                    final=await db.fetchrow("""UPDATE dz_mcp_action_approvals SET state=$3,receipt=$4::jsonb,finished_at=now()
+                        WHERE owner_id=$1 AND id=$2 AND state='executing' RETURNING *""",
+                        owner,aid,state,json.dumps(receipt) if receipt else None)
     if final is None:
         raise ConnectionDenied("Action completion unconfirmed")
     if result_sink is not None and state=="completed" and provider_result is not None:
@@ -497,6 +556,10 @@ from .capability_hub import WorkflowContract, with_workflow_contract
 WORKFLOW_ACTION_NAME = "invoke_workflow_mcp_action"
 WORKFLOW_ACTION_CONTRACT = WorkflowContract(
     "Observed MCP invocation receipt and bounded provider result", "write", ("arguments",))
+WORKFLOW_ARTIFACT_ACTION_NAME = "invoke_workflow_mcp_artifact_action"
+WORKFLOW_ARTIFACT_ACTION_CONTRACT = WorkflowContract(
+    "Observed MCP response after authorized artifact transfer", "write", ("arguments","artifact_file_id"))
+WORKFLOW_ACTION_NAMES = frozenset({WORKFLOW_ACTION_NAME,WORKFLOW_ARTIFACT_ACTION_NAME})
 
 _WORKFLOW_ACTION_IDENTITY_FIELDS = (
     "provider_id", "tool_name", "schema_sha256", "policy_sha256",
@@ -534,7 +597,7 @@ def workflow_action_identity(record, policy, remote):
     }
 
 
-def workflow_action_tools(*, manager=None, owner=None, allowed=(), authorize=None):
+def workflow_action_tools(*, manager=None, owner=None, allowed=(), authorize=None, artifact_context=None):
     """Bind an exact-plan action adapter, or an inert discovery-only schema.
 
     The preview is never inserted into the ordinary foreground tool registry.
@@ -555,7 +618,28 @@ def workflow_action_tools(*, manager=None, owner=None, allowed=(), authorize=Non
         Approval covers the exact plan and selected account, not arbitrary
         future actions. A receipt proves a provider response, not business effect.
         """
-        identity = locals().copy()
+        return await execute(locals().copy())
+
+    @tool(WORKFLOW_ARTIFACT_ACTION_NAME)
+    async def invoke_workflow_mcp_artifact_action(provider_id: str, tool_name: str,
+            schema_sha256: str, policy_sha256: str, description_sha256: str,
+            account_sha256: str, dynamic: bool, arguments: dict,
+            artifact_file_id: str, artifact_path: list[str|int], artifact_encoding: str) -> dict:
+        """Exact approved workflow action transferring one generated or selected artifact.
+        Copy live identity hashes; put null at the exact destination field in arguments.
+        Use a literal path and encoding (base64 or utf8), and bind artifact_file_id
+        from a previous step's verified artifact metadata. No binary in the plan.
+        """
+        identity=locals().copy()
+        spec={"file_id":artifact_file_id,"path":artifact_path,"encoding":artifact_encoding}
+        return await execute(identity,spec)
+
+    async def execute(identity,spec=None):
+        provider_id=identity["provider_id"]
+        tool_name=identity["tool_name"]
+        dynamic=identity["dynamic"]
+        arguments=identity["arguments"]
+        schema_sha256=identity["schema_sha256"]
         try:
             key = workflow_action_key(identity)
             if manager is None or owner is None or authorize is None or key not in allowed:
@@ -570,6 +654,17 @@ def workflow_action_tools(*, manager=None, owner=None, allowed=(), authorize=Non
                 raise ConnectionDenied("Approved action identity changed")
             if type(arguments) is not dict or len(canonical(arguments)) > 16000:
                 raise ConnectionDenied("Action arguments exceed bound")
+            artifact_bound=False
+            if spec is not None:
+                if artifact_context is None:
+                    raise ConnectionDenied("Workflow artifact scope unavailable")
+                from .mcp_artifact_binding import prepare_schema_binding,materialize_binding,wire_binding
+                binding=await prepare_schema_binding(policy,arguments,[spec],owner=owner,
+                    run_id=artifact_context["run_id"],selected_ids=artifact_context["selected_ids"],
+                    db_factory=artifact_context["db_factory"])
+                arguments=await materialize_binding(policy,arguments,binding,owner=owner,
+                    db_factory=artifact_context["db_factory"])
+                artifact_bound=wire_binding(binding)
             validate_arguments(remote, arguments)
             token = grant.headers.get("Authorization", "")[7:]
             if token and token in canonical(arguments).decode():
@@ -578,17 +673,23 @@ def workflow_action_tools(*, manager=None, owner=None, allowed=(), authorize=Non
             outcome = await invoke_granted_mcp_tool(
                 tools=[remote], provider_id=provider_id, capability_id=tool_name,
                 approved_ids=grant.capability_ids, arguments=arguments,
-                expected_schema_sha256=schema_sha256, timeout_seconds=30)
+                expected_schema_sha256=schema_sha256, timeout_seconds=30,
+                **({"artifact_bound":artifact_bound} if artifact_bound else {}))
             from .mcp_managed_catalog import _redact
             safe = _redact(outcome.result, token)
+            if artifact_bound:
+                from .mcp_artifact_binding import redact_artifact_echo
+                safe=redact_artifact_echo(safe,arguments,artifact_bound)
             data = json.dumps(safe, default=str, sort_keys=True).encode("utf-8")
             truncated = len(data) > 32000
-            return {"receipt": asdict(outcome.receipt),
+            from .effect_reconciliation import record_observation
+            return await record_observation({"receipt": asdict(outcome.receipt),
                     "result": data[:32000].decode("utf-8", errors="replace") if truncated else safe,
                     "result_truncated": truncated, "provider_response_observed": True,
-                    "effect_verified": False}
+                    "effect_verified": False},source="mcp_broker_returned")
         except Exception:
             # A rejected or interrupted write is never automatically replayed.
             raise ToolException("Workflow action unavailable or outcome unconfirmed") from None
 
-    return [with_workflow_contract(invoke_workflow_mcp_action, WORKFLOW_ACTION_CONTRACT)]
+    return [with_workflow_contract(invoke_workflow_mcp_action, WORKFLOW_ACTION_CONTRACT),
+            with_workflow_contract(invoke_workflow_mcp_artifact_action, WORKFLOW_ARTIFACT_ACTION_CONTRACT)]

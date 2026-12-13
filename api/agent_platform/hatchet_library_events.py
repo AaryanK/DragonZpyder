@@ -347,7 +347,8 @@ async def cancel_subscription(subscription_id:UUID,request:Request):
 
 
 def tools(*,owner,session_hash,conversation_id,request_id,message,claim=None,
-          mcp_connection_ids=(),client_surface=None,appearance_ready=False):
+          mcp_connection_ids=(),client_surface=None,appearance_ready=False,
+          media_allowed=False,computer_allowed=False):
     from langchain_core.tools import tool,ToolException
 
     @tool
@@ -369,7 +370,9 @@ def tools(*,owner,session_hash,conversation_id,request_id,message,claim=None,
                 claim("event")
             plan=native.WorkflowPlan(objective=objective,phases=phases,conversation_id=conversation_id,request_id=request_id,
                 mcp_connection_ids=list(mcp_connection_ids),client_surface=client_surface,
-                allow_appearance=bool(appearance_ready and native.uses_appearance(phases)))
+                allow_appearance=bool(appearance_ready and native.uses_appearance(phases)),
+                allow_media=bool(media_allowed and native.uses_media(phases)),
+                allow_computer=bool(computer_allowed and native.uses_computer_steps(phases)))
             return await create_draft(owner=owner,session_hash=session_hash,plan=plan,event_type=event_type,
                                       filters=[f.model_dump() for f in filters],include_event_file=include_event_file)
         except Exception:

@@ -1,0 +1,196 @@
+"""Regression checks for the audio/video/attachment execution boundary."""
+import asyncio
+import json
+import shutil
+import subprocess
+import sys
+from uuid import uuid4
+
+import pytest
+
+from agent_platform import artifacts
+from agent_platform.media_composition import media_program
+
+
+def test_run_artifact_scope(monkeypatch):
+    owner, other_owner = "owner", "other"
+    run_id, other_run = uuid4(), uuid4()
+    selected, generated, unrelated, upload, foreign = [uuid4() for _ in range(5)]
+    rows = {
+        generated: (owner, run_id, "generated", "ready"),
+        unrelated: (owner, other_run, "generated", "ready"),
+        upload: (owner, run_id, "upload", "ready"),
+        foreign: (other_owner, run_id, "generated", "ready"),
+    }
+
+    class DB:
+        async def fetchval(self, sql, actual_owner, fid, actual_run):
+            assert "direction='generated'" in sql and "storage_state='ready'" in sql
+            return rows.get(fid) == (actual_owner, actual_run, "generated", "ready")
+
+    reads = []
+    async def fake_get(db, *, owner, file_id):
+        reads.append((owner, file_id))
+        return {"id": str(file_id)}, b"data"
+
+    monkeypatch.setattr(artifacts, "get", fake_get)
+    async def resolve(fid):
+        return await artifacts.get_for_run(DB(), owner=owner, file_id=fid,
+                                          selected_ids={selected}, run_id=run_id)
+
+    for fid in (selected, generated):
+        assert asyncio.run(resolve(fid))[1] == b"data"
+    for fid in (unrelated, upload, foreign, uuid4()):
+        with pytest.raises(PermissionError):
+            asyncio.run(resolve(fid))
+    assert reads == [(owner, selected), (owner, generated)]
+
+
+@pytest.mark.parametrize("path", ["../escape.mp4", "/tmp/escape.mp4", "."])
+def test_media_paths_are_scoped(path):
+    with pytest.raises(Exception):
+        media_program("probe", path=path)
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="FFmpeg required")
+def test_real_media_timeline_and_decode(tmp_path):
+    def ffmpeg(*args):
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", *args],
+                       cwd=tmp_path, check=True, capture_output=True, timeout=20)
+
+    def execute(operation, **paths):
+        completed = subprocess.run([sys.executable, "-c", media_program(operation, **paths)],
+                                   cwd=tmp_path, text=True, capture_output=True, timeout=60, check=True)
+        return json.loads(completed.stdout)
+
+    ffmpeg("-f", "lavfi", "-i", "color=c=blue:s=160x120:r=12:d=1",
+           "-c:v", "libx264", "video.mp4")
+    ffmpeg("-f", "lavfi", "-i", "sine=frequency=440:duration=2", "long.wav")
+    ffmpeg("-f", "lavfi", "-i", "sine=frequency=440:duration=1", "audio.wav")
+    assert execute("probe", path="video.mp4")["streams"][0]["codec_type"] == "video"
+    mismatch = execute("mux", video="video.mp4", audio="long.wav", output="bad.mp4")
+    assert mismatch["status"] == "duration_mismatch"
+    assert not (tmp_path / "bad.mp4").exists()
+    output = execute("mux", video="video.mp4", audio="audio.wav", output="good.mp4")
+    assert output["status"] == "validated" and output["decode_checked"]
+    assert {s["codec_type"] for s in output["streams"]} == {"video", "audio"}
+    assert output["semantic_sync_verified"] is False
+
+
+def test_rejected_inference_repair_is_bounded(monkeypatch):
+    from agent_platform import execution_contract
+    from agent_platform.harness import bounded_inference_recovery
+    monkeypatch.setattr(execution_contract, "inference_failure_code",
+                        lambda exc: "INFERENCE_OUTPUT_LIMIT_REACHED")
+    class Request:
+        messages = []
+        def override(self, **kwargs):
+            result = Request()
+            result.messages = kwargs["messages"]
+            return result
+
+    middleware = bounded_inference_recovery()
+    calls = []
+    async def handler(request):
+        calls.append(request)
+        if len(calls) < 3:
+            raise ValueError("output limit")
+        return "recovered"
+    assert asyncio.run(middleware.awrap_model_call(Request(), handler)) == "recovered"
+    assert len(calls) == 3
+    async def fails(request):
+        calls.append(request)
+        raise ValueError("output limit")
+    with pytest.raises(ValueError):
+        asyncio.run(middleware.awrap_model_call(Request(), fails))
+    assert len(calls) == 5  # Only the remaining graph-wide repair.
+
+
+
+def test_active_context_receipts_are_pageable_and_checkpoint_unchanged():
+    from langchain_core.messages import HumanMessage,ToolMessage
+    from agent_platform.progress_guard import compact_active_receipts,execution_receipt_tool
+    old=ToolMessage(content="old evidence "*10000, name="computer_read_file",tool_call_id="old")
+    failed=ToolMessage(content="failure "*10000,name="computer_read_file",tool_call_id="failed",status="error")
+    recent=ToolMessage(content="recent "*10000,name="computer_read_file",tool_call_id="recent")
+    messages=[HumanMessage(content="work"),old,failed,recent]
+    cache={}
+    compacted=compact_active_receipts(messages,cache,trigger_chars=1000,keep_recent=1)
+    assert compacted[1].tool_call_id=="old" and len(compacted[1].content)<len(old.content)
+    assert compacted[2] is failed and compacted[3] is recent
+    assert messages[1].content==old.content and cache["old"]==old.content
+    receipt=execution_receipt_tool(cache).invoke({"tool_call_id":"old","offset":12,"limit":20})
+    assert receipt["content"]==old.content[12:32] and receipt["next_offset"]==32
+
+
+def test_adaptive_output_budget_never_exceeds_configured_model_cap(monkeypatch):
+    from types import SimpleNamespace
+    from agent_platform.harness import adaptive_output_schedule
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_GATEWAY_INITIAL_OUTPUT_TOKENS","4096")
+    request=SimpleNamespace(model=SimpleNamespace(max_tokens=16384),model_settings={})
+    assert adaptive_output_schedule(request)==(4096,16384,{})
+    request.model_settings={"max_tokens":8192}
+    assert adaptive_output_schedule(request)==(4096,8192,{"max_tokens":8192})
+    request.model_settings={"max_tokens":2048}
+    assert adaptive_output_schedule(request) is None
+
+
+
+def test_artifact_delivery_roles_are_run_scoped(monkeypatch):
+    from uuid import uuid4
+    from agent_platform import artifacts
+    run,fid=uuid4(),uuid4()
+    class DB:
+        async def fetchrow(self,sql,owner,actual_run,actual_fid):
+            return {"id":fid} if owner=="owner" and actual_run==run and actual_fid==fid else None
+        async def fetchval(self,sql,owner,actual_run,actual_fid,role):
+            assert "direction='generated'" in sql and role in ("final","intermediate")
+            return actual_fid
+    async def get(db,*,owner,file_id):
+        return {"id":str(file_id)},b"bytes"
+    monkeypatch.setattr(artifacts,"get",get)
+    assert asyncio.run(artifacts.mark_delivery_role(DB(),owner="owner",run_id=run,file_id=fid,role="final"))["delivery_role"]=="final"
+    with pytest.raises(PermissionError):
+        asyncio.run(artifacts.mark_delivery_role(DB(),owner="other",run_id=run,file_id=fid,role="intermediate"))
+
+
+def test_continuation_requires_observed_incomplete_result(monkeypatch):
+    from uuid import uuid4
+    from fastapi import HTTPException
+    from agent_platform import artifacts,first_party_chat
+    owner="owner"
+    cid,rid=uuid4(),uuid4()
+    monkeypatch.setattr(artifacts,"enabled",lambda:False)
+    class DB:
+        def __init__(self,status,response):
+            self.status,self.response=status,response
+        async def fetchrow(self,sql,user,conversation,request):
+            assert user==owner and conversation==cid and request==rid
+            return {"status":self.status,"response":self.response,"cancel_requested":False}
+    async def recover(db):
+        return await first_party_chat._continuation_context(db,owner=owner,
+            conversation_id=cid,previous_id=rid,selected=[])
+    ids,info=asyncio.run(recover(DB("completed",{"status":"incomplete","termination_reason":"output_limit"})))
+    assert ids==[] and info["previous_request_id"]==str(rid)
+    for db in (DB("uncertain",None),DB("completed",{"status":"completed"})):
+        with pytest.raises(HTTPException):
+            asyncio.run(recover(db))
+
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="FFmpeg required")
+def test_storyboard_uses_each_narration_duration(tmp_path):
+    from PIL import Image
+    for i,color in enumerate(("red","blue")):
+        Image.new("RGB",(160,120),color).save(tmp_path/f"scene{i}.png")
+        subprocess.run(["ffmpeg","-nostdin","-v","error","-y","-f","lavfi","-i",
+                        f"sine=frequency=440:duration={i+1}",f"scene{i}.wav"],
+                       cwd=tmp_path,check=True,capture_output=True,timeout=10)
+    scenes=[{"image":f"scene{i}.png","audio":f"scene{i}.wav"} for i in range(2)]
+    result=subprocess.run([sys.executable,"-c",media_program("storyboard",scenes=scenes,output="final.mp4")],
+                          cwd=tmp_path,check=True,capture_output=True,text=True,timeout=60)
+    info=json.loads(result.stdout)
+    assert info["decode_checked"] and info["semantic_sync_verified"] is False
+    assert info["scene_timeline"][0]["end"]==pytest.approx(1,abs=0.05)
+    assert info["scene_timeline"][1]["end"]==pytest.approx(3,abs=0.05)
+    assert info["duration"]==pytest.approx(3,abs=0.25)
