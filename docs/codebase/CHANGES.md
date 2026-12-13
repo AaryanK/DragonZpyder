@@ -3275,3 +3275,9 @@ Source-grounded discovery only, not native interactive GenUI or signed APK accep
 - `api/agent_platform/mcp_managed_catalog.py`: carry live presence flags through the existing authorized catalog/cache, mark renderer unavailable, and overlap at most two independent metadata-only provider lookups with per-provider failure isolation.
 - `api/tests/test_mcp_host.py`: synthetic app metadata, visibility, malformed URI and compatibility regression tests.
 - `api/tests/test_dynamic_mcp_onboarding.py`: synthetic catalog presence flag and actual overlap/partial failure tests; no production or live provider evidence.
+
+
+## 2026-12-13 — Reviewed MCP App resource boundary
+- `api/agent_platform/mcp_host.py`: internal exact reviewed UI resource retrieval, freshly check tool-to-resource association on the same SDK connection, strict MIME/URI/size checks and digest, block UI resources in generic model-facing primitive reads. No public API or renderability claim.
+- `api/agent_platform/mcp_network_boundary.py`: dedicated isolated app resource operation using existing signed grant and bounded transport.
+- `api/tests/test_mcp_host.py`: synthetic resource identity, live association, MIME and size failures, app-only visibility and model text-path separation.
