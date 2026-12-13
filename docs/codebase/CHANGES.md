@@ -1,5 +1,15 @@
 # Codebase change records
 
+## 2026-12-13 — Native recovery path-specific qualification
+
+- `api/agent_platform/first_party_chat.py`: Retain independent native response content when the computer execution outcome is unconfirmed.
+- `api/agent_platform/runtime.py`: Extract bounded independent presentation after unsuccessful artifact delivery, retaining explicit failure receipts.
+- `api/tests/test_native_harness_extensions.py`: Test native recovery and core schema availability without discovery.
+- `apps/sandbox_runner/namespace_backend.test.mjs`: Exercise artifact export during concurrent read-only reaper polling.
+- `web/frontend/src/GenerativeUI.jsx`: Admit inert recovery visuals and add interactive chart value inspection.
+- `web/frontend/src/PersonalTemplate.jsx`: Render validated read-only recovery content in incomplete assistant responses.
+- `web/frontend/tests/native-routing.spec.js`: Exercise chart recovery after a stream reset and restore it from conversation history.
+
 ## 2026-12-13 — Conversational visualization and independent recovery
 
 - `api/agent_platform/surfaces/web.py`: Expose bounded core visual schemas directly; prefer native conversation visuals when adequate and discover advanced schemas on demand.
