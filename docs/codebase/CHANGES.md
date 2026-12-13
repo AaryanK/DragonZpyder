@@ -1,5 +1,12 @@
 # Codebase change records
 
+## 2026-12-13 — Bounded original Office package editing
+
+- `api/agent_platform/office_package_editor.py`: Validate bounded non-active OOXML packages, edit exact text runs and scalar cells, preserve unrelated parts and verify edited values without executing content.
+- `api/agent_platform/artifact_http.py`: Expose original-package edit fields when retained structured source is absent and publish explicit immutable owner-scoped revisions.
+- `api/tests/test_shared_artifacts.py`: Exercise package-preserving DOCX/PPTX/XLSX edits, formula-like literal text and active-package rejection.
+- `web/frontend/src/NativeFileLibrary.jsx`: Expose explicit original Office package edit and immutable copy publication, with paginated fields, dirty-state prompts and receipt validation.
+
 ## 2026-12-13 — Application regression and graph-local discovery reuse
 
 - `web/frontend/tests/native-routing.spec.js`: Require stopped status after incomplete execution and exercise independent reactive panes and response-bound restoration.

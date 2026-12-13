@@ -1050,3 +1050,4 @@ Existing paths: `web/main.py`, `web/frontend/src/runtime.jsx`, `web/frontend/src
 - [`web/frontend/src/WorkspaceResultCards.jsx`](../../web/frontend/src/WorkspaceResultCards.jsx) — Native receipt-derived Gmail, Calendar and document presentation.
 
 - [`web/frontend/scripts/test-workspace-runtime.mjs`](../../web/frontend/scripts/test-workspace-runtime.mjs) — Pure recursive layout and docking contract tests.
+- [`api/agent_platform/office_package_editor.py`](../../api/agent_platform/office_package_editor.py) — Bounded package-preserving Office field editor.

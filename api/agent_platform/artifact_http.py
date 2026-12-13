@@ -81,18 +81,23 @@ class ArtifactRevision(BaseModel):
     filename:str=Field(min_length=1,max_length=180)
     text:str|None=Field(default=None,max_length=65536)
     specification:dict|None=None
+    package_edits:dict[str,str]|None=None
 
 @router.get("/{file_id}/editor")
 async def editor_source(file_id:UUID,request:Request):
     owner=await _owner(request,changing=False)
     async with _conversation_db() as db:
-        info,_=await artifacts.get(db,owner=owner,file_id=file_id)
+        info,original=await artifacts.get(db,owner=owner,file_id=file_id)
         try:
             sealed=await db.fetchval("SELECT editor_source FROM dz_agent_artifacts WHERE owner_id=$1 AND id=$2 AND storage_state='ready'",owner,file_id)
         except Exception:
             raise HTTPException(503,"Document editor storage unavailable") from None
     if not sealed:
-        raise HTTPException(404,"No structured source retained for this file")
+        from .office_package_editor import inspect_office
+        try:
+            return await asyncio.to_thread(inspect_office,original,info["filename"].rsplit(".",1)[-1].lower())
+        except Exception:
+            raise HTTPException(422,"Office package cannot be edited safely; original remains available") from None
     try:
         return artifacts.open_editor_source(owner,file_id,info["sha256"],sealed)
     except Exception:
@@ -118,10 +123,21 @@ async def create_revision(file_id:UUID,request:Request):
             await db.execute("SELECT parent_artifact_id FROM dz_agent_artifacts LIMIT 0")
         except Exception:
             raise HTTPException(503,"Version storage unavailable") from None
-        if (payload.text is None)==(payload.specification is None):
+        if sum(v is not None for v in (payload.text,payload.specification,payload.package_edits))!=1:
             raise HTTPException(422,"Exactly one edit representation is required")
         kind=None
-        if payload.specification is not None:
+        if payload.package_edits is not None:
+            from .office_package_editor import edit_office
+            from .artifact_formats import MIME
+            suffix=parent["filename"].rsplit(".",1)[-1].lower()
+            if suffix not in ("docx","xlsx","pptx") or not name.lower().endswith("."+suffix):
+                raise HTTPException(422,"Unsupported Office revision")
+            try:
+                data=await asyncio.to_thread(edit_office,original,suffix,payload.package_edits)
+                mime=MIME[suffix]
+            except Exception:
+                raise HTTPException(422,"Office edit rejected or readback failed") from None
+        elif payload.specification is not None:
             if not sealed:
                 raise HTTPException(422,"Structured editor source unavailable")
             from .artifact_formats import MIME,render_document

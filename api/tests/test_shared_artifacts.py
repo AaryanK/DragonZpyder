@@ -314,3 +314,41 @@ def test_pdf_page_preview_when_pymupdf_available(tmp_path,monkeypatch,capsys):
     raw=(tmp_path/preview["path"]).read_bytes()
     assert raw.startswith(b"\xff\xd8\xff") and hashlib.sha256(raw).hexdigest()==preview["image_sha256"]
     assert preview["ocr_status"]=="not_requested"
+
+
+@pytest.mark.parametrize("kind,spec",[
+    ("docx",{"title":"Original","paragraphs":["Body text"]}),
+    ("pptx",{"title":"Original","slides":[{"title":"Slide title","bullets":["Body text"]}]}),
+    ("xlsx",{"title":"Original","rows":[["Name",10],["Other",20]]}),
+])
+def test_imported_office_package_edit_preserves_other_parts(kind,spec):
+    from zipfile import ZipFile
+    from agent_platform.office_package_editor import inspect_office,edit_office
+    original=render_document(kind,spec)
+    fields=inspect_office(original,kind)["package_fields"]
+    field=next(f for f in fields if f["value"] in ("Body text","Name"))
+    changed=edit_office(original,kind,{field["id"]:"=1+1"})
+    after={f["id"]:f["value"] for f in inspect_office(changed,kind)["package_fields"]}
+    assert after[field["id"]]=="=1+1"
+    with ZipFile(BytesIO(original)) as a,ZipFile(BytesIO(changed)) as b:
+        assert a.namelist()==b.namelist()
+        exceptions={field["id"].rsplit(":",1)[0],"xl/workbook.xml"}
+        assert all(a.read(n)==b.read(n) for n in a.namelist() if n not in exceptions)
+    if kind=="xlsx":
+        from openpyxl import load_workbook
+        cell=load_workbook(BytesIO(changed)).active["A1"]
+        assert cell.value=="=1+1" and cell.data_type=="s"
+    with pytest.raises(ValueError):
+        edit_office(original,kind,{"not-an-editable-field":"x"})
+
+
+def test_office_rejects_active_and_oversized_parts():
+    from zipfile import ZipFile
+    from agent_platform.office_package_editor import inspect_office
+    out=BytesIO()
+    with ZipFile(out,"w") as z:
+        z.writestr("[Content_Types].xml","<Types/>")
+        z.writestr("word/document.xml","<document/>")
+        z.writestr("word/vbaProject.bin",b"active")
+    with pytest.raises(ValueError):
+        inspect_office(out.getvalue(),"docx")
