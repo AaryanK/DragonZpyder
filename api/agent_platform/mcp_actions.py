@@ -43,10 +43,17 @@ def digest(value):
     return hashlib.sha256(canonical(value)).hexdigest()
 
 
-def policy_identity(provider,capability,*,dynamic=False):
+def policy_identity(provider,capability,*,dynamic=False,provider_read=False):
     scopes=dict(provider.approval_tools).get(capability)
     app_permissions=dict(provider.app_permissions).get(capability)
-    if dynamic:
+    from .google_workspace_mcp import provider_is_google
+    google_form=(provider_is_google(provider) and provider.provider_id!="googlepeople"
+                 and os.getenv("DRAGONZPYDER_MCP_INTERACTIVE_ACTIONS_ENABLED")=="1")
+    if provider_read:
+        if dynamic or not google_form or capability not in provider.readonly_tools:
+            raise ConnectionDenied("Provider read continuation unavailable")
+        scopes=()
+    elif dynamic:
         if capability in provider.readonly_tools or scopes is not None or provider.provider_id=="operly":
             raise ConnectionDenied("Dynamic action overlaps reviewed policy")
         scopes=()
@@ -67,6 +74,9 @@ def policy_identity(provider,capability,*,dynamic=False):
         policy["routine_eligible"]=True
     if capability in provider.interactive_action_tools:
         policy["interactive_form"]=True
+    if google_form and (dynamic or provider_read):
+        policy.update(interactive_form=True,provider_driven_form=True,routine_eligible=True)
+        if provider_read:policy["provider_read"]=True
     return policy
 
 
@@ -78,19 +88,19 @@ def routine_request_matches(policy, arguments, prompt):
     broker independently enforce ownership, scopes, schema and arguments.
     Interactive and explicitly non-routine actions retain their review path.
     """
-    return bool(policy.get("routine_eligible") and not policy.get("interactive_form")
+    return bool(policy.get("routine_eligible") and (not policy.get("interactive_form") or policy.get("provider_driven_form"))
                 and type(arguments) is dict
                 and isinstance(prompt, str) and prompt.strip())
 
 
-async def resolve(manager,owner,alias,capability,*,automatic_chat=False,dynamic=False,foreground_action=False,app_view=None):
+async def resolve(manager,owner,alias,capability,*,automatic_chat=False,dynamic=False,foreground_action=False,app_view=None,provider_read=False):
     require_action_gate()
     records=await manager.list_connections(owner)
     record=next((r for r in records if r["connection_id"]==alias and r["status"]=="active"),None)
     provider=reviewed_providers().get(record["provider_id"]) if record else None
     if not provider:
         raise ConnectionDenied("Action account unavailable")
-    policy=policy_identity(provider,capability,dynamic=dynamic)
+    policy=policy_identity(provider,capability,dynamic=dynamic,provider_read=provider_read)
     if app_view is not None:
         from .mcp_connection_http import app_views_enabled, _reviewed_app_views
         if not app_views_enabled() or dynamic or foreground_action or policy.get("interactive_form"):
@@ -100,10 +110,10 @@ async def resolve(manager,owner,alias,capability,*,automatic_chat=False,dynamic=
         if not uri or hashlib.sha256(uri.encode()).hexdigest()!=app_view.get("resource_sha256"):
             raise ConnectionDenied("App view association changed")
         policy["app_view"]=app_view
-    grant_fn=manager.grant_dynamic_action if dynamic else manager.grant_reviewed_action
+    grant_fn=manager.grant if provider_read else manager.grant_dynamic_action if dynamic else manager.grant_reviewed_action
     grant=await grant_fn(owner=owner,alias=alias,capability=capability,authorized=True,
         **({"automatic_chat":True} if automatic_chat else {}),
-        **({"foreground_action":True} if foreground_action else {}))
+        **({"foreground_action":True} if foreground_action and not provider_read else {}))
     if grant.url!=policy["endpoint"] or grant.sdk_mode!=policy["mode"]:
         raise ConnectionDenied("Action provider changed")
     if app_view is not None and not grant.isolated:
@@ -132,7 +142,7 @@ def approval_view(manager,owner,row):
             "question":payload["continuation"]["question"] if state=="pending" and payload.get("continuation") else None}
 
 
-async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=None,automatic_chat=False,routine_request=None,dynamic=False,app_view=None):
+async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=None,automatic_chat=False,routine_request=None,dynamic=False,app_view=None,provider_read=False,origin_request_id=None,operation_key=None):
     require_action_gate()
     if type(arguments) is not dict or len(canonical(arguments))>16000:
         raise ConnectionDenied("Action arguments exceed bound")
@@ -141,6 +151,7 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
     record,policy,grant,tool=await resolve(manager,owner,alias,capability,
         **({"automatic_chat":True} if automatic_chat else {}),
         **({"dynamic":True} if dynamic else {}),
+        **({"provider_read":True} if provider_read else {}),
         **({"app_view":app_view} if app_view is not None else {}))
     if policy.get("interactive_form"):
         from .mcp_interactive import enabled
@@ -160,9 +171,9 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
         # Bound by the authenticated first-party chat caller, not model arguments.
         payload["conversation_id"]=str(UUID(str(conversation_id)))
     if routine_request is not None:
-        payload["origin_request_id"]=str(UUID(str(routine_request[0])))
+        payload["origin_request_id"]=str(UUID(str(origin_request_id or routine_request[0])))
     if routine_request is not None and routine_request_matches(policy,arguments,routine_request[1]):
-        if record.get("automatic_actions") is not True:
+        if not provider_read and record.get("automatic_actions") is not True:
             return {"state":"connection_authorization_required","status":"connection_required",
                     "provider_id":policy["provider"],"tool_name":capability,
                     "connection_id":alias,"mode":"enable",
@@ -172,7 +183,16 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
         # in the same turn reuses its existing one-shot receipt.
         payload["routine_request_id"]=str(UUID(str(routine_request[0])))
         payload["routine_automatic_chat"]=bool(automatic_chat)
-        aid=uuid5(NAMESPACE_URL,digest({"owner":owner,"payload":payload}))
+        stable={**payload,"origin_request_id":payload["routine_request_id"]}
+        if operation_key is not None:
+            if operation_key not in ("workspace-create","workspace-populate"):
+                raise ConnectionDenied("Invalid internal operation key")
+            payload["operation_key"]=operation_key
+            # One deterministic stage per original request; changed parameters
+            # may not produce a new mutation on a continuation.
+            aid=uuid5(NAMESPACE_URL,digest({"owner":owner,"request":payload["routine_request_id"],"stage":operation_key}))
+        else:
+            aid=uuid5(NAMESPACE_URL,digest({"owner":owner,"payload":stable}))
     fingerprint=digest(payload)
     sealed=manager.cipher.seal(owner,"action:"+str(aid),payload)
     async with manager.pool.acquire() as db:
@@ -181,16 +201,21 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
             if "routine_request_id" in payload:
                 existing=await db.fetchrow("SELECT * FROM dz_mcp_action_approvals WHERE owner_id=$1 AND id=$2",owner,aid)
                 if existing is not None:
+                    if operation_key is not None:
+                        prior=manager.cipher.open(owner,"action:"+str(aid),existing["encrypted_payload"])
+                        if any(prior.get(k)!=payload.get(k) for k in ("connection_id","policy","arguments","schema_sha256","description_sha256","conversation_id","operation_key")):
+                            raise ConnectionDenied("Workspace continuation arguments changed; inspect original action")
                     return approval_view(manager,owner,existing)
             count=await db.fetchval("""SELECT count(*) FROM dz_mcp_action_approvals WHERE owner_id=$1
-                AND (created_at>now()-interval '1 day')""",owner)
+                AND (created_at>now()-interval '1 day') AND COALESCE(receipt->>'provider_read','false')<>'true'""",owner)
             pending=await db.fetchval("""SELECT count(*) FROM dz_mcp_action_approvals WHERE owner_id=$1
                 AND state IN ('pending','executing') AND expires_at>now()""",owner)
-            if count>=25 or pending>=5:
+            if (not provider_read and count>=25) or pending>=5:
                 raise ConnectionDenied("Action approval allowance exhausted")
             row=await db.fetchrow("""INSERT INTO dz_mcp_action_approvals
-                (id,owner_id,approval_digest,encrypted_payload,expires_at,state)
-                VALUES($1,$2,$3,$4,now()+interval '15 minutes','pending') RETURNING *""",aid,owner,fingerprint,sealed)
+                (id,owner_id,approval_digest,encrypted_payload,expires_at,state,receipt)
+                VALUES($1,$2,$3,$4,now()+interval '15 minutes','pending',$5::jsonb) RETURNING *""",aid,owner,fingerprint,sealed,
+                json.dumps({"provider_read":True}) if provider_read else None)
     return approval_view(manager,owner,row)
 
 
@@ -201,7 +226,7 @@ async def list_pending(manager,owner):
             WHEN state='executing' AND claimed_at<now()-interval '2 minutes' THEN 'uncertain'
             ELSE state END AS visible_state
             FROM dz_mcp_action_approvals WHERE owner_id=$1 AND created_at>now()-interval '7 days'
-            ORDER BY created_at DESC LIMIT 25""",owner)
+            ORDER BY (state='pending' AND expires_at>now()) DESC,created_at DESC LIMIT 25""",owner)
     return [approval_view(manager,owner,row) for row in rows]
 
 
@@ -231,7 +256,9 @@ async def _bound_receipt(manager,*,owner,conversation_id,aid,allowed_actions=Non
     return {"action_id":str(aid),"state":state,"expires_at":row["expires_at"].isoformat(),
             "provider_response_observed":state=="completed","effect_verified":False,
             "requires_user_approval":state=="pending",
-            "review_location":"Connected Apps > Pending actions" if state=="pending" else None}
+            "review_location":"Connected Apps > Pending actions" if state=="pending" else None,
+            **(payload["provider_result"] if state=="completed" and allowed_actions is not None
+               and payload["policy"].get("provider_driven_form") and isinstance(payload.get("provider_result"),dict) else {})}
 
 
 async def conversation_receipt(manager,*,owner,conversation_id,aid,allowed_actions):
@@ -277,14 +304,14 @@ async def conversation_updates(manager,*,owner,conversation_id):
         state=row["visible_state"]
         # Ordinary completed actions already return in the originating graph.
         # Keep failures/uncertainty visible, not duplicate approval chat rows.
-        if payload.get("routine_request_id") and state in ("pending","executing","completed"):
+        if payload.get("routine_request_id") and state in ("pending","executing","completed") and not payload.get("provider_prompted"):
             continue
         if state not in ("pending","executing","completed","cancelled","expired","rejected","uncertain"):
             continue
         updates.append({"action_id":str(row["id"]),"conversation_id":cid,"state":state,
                         "expires_at":row["expires_at"].isoformat(),
                         "provider_response_observed":state=="completed","effect_verified":False,
-                        **({"request_id":payload["origin_request_id"]} if payload.get("origin_request_id") else {})})
+                        **({"request_id":payload["origin_request_id"],"resume_id":str(uuid5(NAMESPACE_URL,"dragonzpyder:mcp-connection-resume:"+payload["origin_request_id"]))} if payload.get("origin_request_id") else {})})
     return updates
 
 
@@ -365,9 +392,10 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
         async with asyncio.timeout(60):
             await authorize()
             record,policy,grant,tool=await resolve(manager,owner,payload["connection_id"],payload["policy"]["tool"],
-                **({"automatic_chat":True} if routine_request is not None and payload.get("routine_automatic_chat") else {}),
+                **({"automatic_chat":True} if payload.get("routine_automatic_chat") else {}),
                 **({"dynamic":True} if payload["policy"].get("dynamic_action") else {}),
-                **({"foreground_action":True} if routine_request is not None else {}),
+                **({"provider_read":True} if payload["policy"].get("provider_read") else {}),
+                **({"foreground_action":True} if routine_request is not None or payload["policy"].get("provider_driven_form") and not payload["policy"].get("provider_read") else {}),
                 **({"app_view":payload["policy"]["app_view"]} if "app_view" in payload["policy"] else {}))
             if routine_request is not None and not routine_request_matches(policy,payload["arguments"],routine_request[1]):
                 raise ConnectionDenied("Current routine action policy denied")
@@ -382,16 +410,37 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
             state="uncertain"
             if policy.get("interactive_form"):
                 from .mcp_interactive import invoke_round
-                outcome=await invoke_round(grant,tool,payload,answers)
+                try:
+                    outcome=await invoke_round(grant,tool,payload,answers)
+                except Exception as exc:
+                    from .workspace_results import TRANSIENT
+                    from .mcp_network_boundary import child_failure
+                    if not policy.get("provider_read") or payload.get("continuation") or answers is not None or child_failure(exc) not in TRANSIENT:
+                        raise
+                    await authorize()
+                    fresh_record,fresh_policy,fresh_grant,fresh_tool=await resolve(manager,owner,payload["connection_id"],policy["tool"],
+                        provider_read=True,automatic_chat=bool(payload.get("routine_automatic_chat")))
+                    if (fresh_policy!=policy or fresh_record["label"]!=payload["account_label"]
+                            or schema_digest(input_schema(fresh_tool))!=payload["schema_sha256"]
+                            or digest(str(getattr(fresh_tool,"description","")))!=payload["description_sha256"]):
+                        raise ConnectionDenied("Reviewed read definition changed")
+                    outcome=await invoke_round(fresh_grant,fresh_tool,payload,None)
+                    grant=fresh_grant
                 continuation=outcome["continuation"]
                 receipt=outcome["receipt"]
                 if continuation is not None:
-                    payload={**payload,"continuation":continuation}
+                    payload={**payload,"continuation":continuation,"provider_prompted":True}
                     sealed=manager.cipher.seal(owner,"action:"+str(aid),payload)
                     fingerprint=digest(payload)
                     state="pending"
                 else:
-                    state="completed"
+                    state="cancelled" if outcome.get("denied") else "completed"
+                    if state=="completed" and "result" in outcome and policy.get("provider_driven_form"):
+                        from .mcp_managed_catalog import _redact
+                        safe=_redact(outcome["result"],grant.headers["Authorization"][7:])
+                        data=json.dumps(safe,default=str,sort_keys=True).encode("utf-8")
+                        provider_result={"result":data[:32000].decode("utf-8",errors="replace") if len(data)>32000 else safe,
+                                         "result_truncated":len(data)>32000}
             else:
                 outcome=await invoke_granted_mcp_tool(tools=[tool],provider_id=payload["connection_id"],
                     capability_id=policy["tool"],approved_ids=grant.capability_ids,
@@ -404,8 +453,12 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
                     data=json.dumps(safe,default=str,sort_keys=True).encode("utf-8")
                     provider_result={"result":data[:32000].decode("utf-8",errors="replace") if len(data)>32000 else safe,
                                      "result_truncated":len(data)>32000}
-    except Exception:
-        pass
+    except Exception as exc:
+        from .workspace_results import failure
+        receipt={"kind":"provider_failure",**failure(exc,read=bool(payload["policy"].get("provider_read"))),
+                 "effect_verified":False}
+    if payload["policy"].get("provider_read"):
+        receipt={**(receipt or {}),"provider_read":True}
     async with manager.pool.acquire() as db:
         if state=="pending":
             # The original expiry is never extended. Atomically rotate the
@@ -415,9 +468,21 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
                 WHERE owner_id=$1 AND id=$2 AND state='executing' RETURNING *""",
                 owner,aid,json.dumps(receipt),sealed,fingerprint)
         else:
-            final=await db.fetchrow("""UPDATE dz_mcp_action_approvals SET state=$3,receipt=$4::jsonb,finished_at=now()
-                WHERE owner_id=$1 AND id=$2 AND state='executing' RETURNING *""",
-                owner,aid,state,json.dumps(receipt) if receipt else None)
+            if payload["policy"].get("provider_driven_form") and (payload.get("continuation") or provider_result is not None):
+                # Terminal continuation state cannot be replayed. Keep only the
+                # bounded, redacted provider result for exact conversation recovery.
+                payload.pop("continuation",None)
+                if state=="completed" and provider_result is not None:
+                    payload["provider_result"]=provider_result
+                final=await db.fetchrow("""UPDATE dz_mcp_action_approvals SET state=$3,receipt=$4::jsonb,
+                    encrypted_payload=$5,approval_digest=$6,finished_at=now()
+                    WHERE owner_id=$1 AND id=$2 AND state='executing' RETURNING *""",
+                    owner,aid,state,json.dumps(receipt) if receipt else None,
+                    manager.cipher.seal(owner,"action:"+str(aid),payload),digest(payload))
+            else:
+                final=await db.fetchrow("""UPDATE dz_mcp_action_approvals SET state=$3,receipt=$4::jsonb,finished_at=now()
+                    WHERE owner_id=$1 AND id=$2 AND state='executing' RETURNING *""",
+                    owner,aid,state,json.dumps(receipt) if receipt else None)
     if final is None:
         raise ConnectionDenied("Action completion unconfirmed")
     if result_sink is not None and state=="completed" and provider_result is not None:

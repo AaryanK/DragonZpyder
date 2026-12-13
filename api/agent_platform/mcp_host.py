@@ -36,6 +36,25 @@ class McpHostUnavailable(RuntimeError):
     """Sanitized host error; do not expose provider response or credentials."""
 
 
+def _sdk_transport_failure(exc):
+    """Preserve only bounded, locally classified SDK transport categories."""
+    from .mcp_network_boundary import child_failure
+    category = child_failure(exc)
+    return McpHostUnavailable({
+        "http_auth_denied": "Modern MCP HTTP authorization denied",
+        "http_not_found": "Modern MCP HTTP endpoint not found",
+        "http_rate_limited": "Modern MCP HTTP rate limited",
+        "http_client_error": "Modern MCP HTTP client error",
+        "http_server_error": "Modern MCP HTTP server error",
+        "http_redirect": "Modern MCP HTTP redirect rejected",
+        "transport_connect": "Modern MCP transport connection failed",
+        "transport_timeout": "Modern MCP transport timed out",
+        "transport_protocol": "Modern MCP transport protocol failed",
+        "sdk_validation": "Modern MCP wire result validation failed",
+        "sdk_protocol": "Modern MCP protocol rejected tool call",
+    }.get(category, "Modern MCP connection or operation unsuccessful"))
+
+
 def sdk_version():
     try:
         return version("mcp")
@@ -133,6 +152,119 @@ def _single_host_failure(error):
     return error if type(error) is McpHostUnavailable else None
 
 
+class GoogleStatelessClient:
+    """Pinned Workspace transport: bounded stateless JSON-RPC over existing egress.
+
+    No session initialization, callback, notification, external URL, or replay.
+    The same grant/schema checks and approval ledger used by the SDK remain in force.
+    """
+    protocol_version="2026-07-28"
+    server_capabilities={"tools":{}}
+
+    def __init__(self,http,grant,interactive):
+        self.http=http
+        self.grant=grant
+        self.interactive=interactive
+        self.session=self
+        self.output_schemas={}
+
+    async def rpc(self,method,params):
+        from uuid import uuid4
+        request_id=str(uuid4())
+        if method not in ("server/discover","tools/list","tools/call"):
+            raise McpHostUnavailable("Unapproved Workspace protocol method")
+        if method!="server/discover":
+            params={**params,"_meta":{
+                "io.modelcontextprotocol/protocolVersion":self.protocol_version,
+                "io.modelcontextprotocol/clientInfo":{"name":"DragonZpyder","version":"1.0"},
+                "io.modelcontextprotocol/clientCapabilities":{"elicitation":{"form":{}}} if self.interactive else {}}}
+        request={"jsonrpc":"2.0","id":request_id,"method":method,"params":params}
+        async with self.http.stream("POST",self.grant.url,json=request,headers={
+            "Content-Type":"application/json","Accept":"application/json, text/event-stream",
+            "MCP-Protocol-Version":self.protocol_version}) as response:
+            response.raise_for_status()
+            content_type=response.headers.get("content-type","").split(";")[0].strip().lower()
+            if content_type not in ("application/json","text/event-stream"):
+                raise McpHostUnavailable("Invalid Workspace content type")
+            buffer=bytearray()
+            async for chunk in response.aiter_bytes():
+                buffer.extend(chunk)
+                if len(buffer)>MAX_RESULT_BYTES:
+                    raise McpHostUnavailable("MCP result exceeds host bound")
+                if content_type=="text/event-stream":
+                    # A stateless response may keep the stream open after its result.
+                    parts=bytes(buffer).replace(b"\r\n",b"\n").split(b"\n\n")
+                    for event in parts[:-1]:
+                        data=b"\n".join(line[5:].lstrip(b" ") for line in event.split(b"\n") if line.startswith(b"data:"))
+                        if data:
+                            obj=json.loads(data)
+                            if isinstance(obj,dict) and obj.get("id")==request_id:
+                                return self._result(obj,request_id)
+            if content_type=="application/json":
+                return self._result(json.loads(buffer),request_id)
+            raise McpHostUnavailable("Workspace response missing matching result")
+
+    @staticmethod
+    def _result(obj,request_id):
+        if not isinstance(obj,dict) or obj.get("jsonrpc")!="2.0" or obj.get("id")!=request_id:
+            raise McpHostUnavailable("Invalid Workspace response identity")
+        if "error" in obj:
+            error=obj["error"]
+            code=error.get("code") if isinstance(error,dict) else None
+            raise McpHostUnavailable({-32021:"Workspace approval capability required",
+                -32602:"MCP arguments do not satisfy the advertised schema"}.get(code,"Modern MCP protocol rejected tool call"))
+        if not isinstance(obj.get("result"),dict):
+            raise McpHostUnavailable("Invalid Workspace response result")
+        return obj["result"]
+
+    async def list_tools(self,*,cursor=None,cache_mode=None):
+        from types import SimpleNamespace
+        raw=await self.rpc("tools/list",{"cursor":cursor} if cursor is not None else {})
+        if not isinstance(raw.get("tools"),list) or len(raw["tools"])>MAX_ITEMS:
+            raise McpHostUnavailable("Invalid Workspace tool catalog")
+        items=[]
+        for t in raw["tools"]:
+            if not isinstance(t,dict) or not isinstance(t.get("name"),str):
+                raise McpHostUnavailable("Invalid Workspace tool metadata")
+            if isinstance(t.get("outputSchema"),dict):
+                self.output_schemas[t["name"]]=t["outputSchema"]
+            items.append(SimpleNamespace(name=t["name"],description=t.get("description",""),
+                input_schema=t.get("inputSchema"),meta=t.get("_meta")))
+        return SimpleNamespace(tools=items,next_cursor=raw.get("nextCursor"))
+
+    async def call_tool(self,name,arguments,*,allow_input_required=False,request_state=None,input_responses=None):
+        if name not in self.grant.capability_ids:
+            raise McpHostUnavailable("MCP tool outside signed grant")
+        from .google_workspace_mcp import endpoint
+        from .workspace_results import validate_calendar_arguments,validate_calendar_result,result_object
+        calendar=self.grant.url==endpoint("calendar")
+        if calendar:
+            try:validate_calendar_arguments(name,arguments)
+            except ValueError:raise McpHostUnavailable("MCP arguments do not satisfy the advertised schema") from None
+        params={"name":name,"arguments":arguments}
+        if request_state is not None:
+            if not self.interactive or not input_responses:
+                raise McpHostUnavailable("Workspace continuation not authorized")
+            params.update(requestState=request_state,inputResponses={k:_wire(v) for k,v in input_responses.items()})
+        raw=await self.rpc("tools/call",params)
+        if raw.get("resultType")=="input_required":
+            if not self.interactive or not allow_input_required:
+                raise McpHostUnavailable("Workspace approval capability required")
+            return raw
+        if calendar and not raw.get("isError"):
+            try:validate_calendar_result(name,raw)
+            except ValueError:raise McpHostUnavailable("Invalid MCP structured content") from None
+        schema=self.output_schemas.get(name)
+        if schema and not raw.get("isError"):
+            from jsonschema.validators import validator_for
+            from referencing import Registry
+            try:
+                validator_for(schema)(schema,registry=Registry()).validate(result_object(raw))
+            except Exception:
+                raise McpHostUnavailable("Modern MCP output schema validation failed") from None
+        return raw
+
+
 @asynccontextmanager
 async def open_sdk_client(grant,*,interactive_form=False,metadata_only=False):
     """Use SDK negotiation on an already reviewed, authorized HTTPS endpoint.
@@ -165,6 +297,13 @@ async def open_sdk_client(grant,*,interactive_form=False,metadata_only=False):
                 **({"proxy":"http://127.0.0.1:18443"} if os.getenv("DRAGONZPYDER_MCP_ISOLATED_CHILD")=="1" else {}),
                 event_hooks={"request":[check_request]},
                 limits=httpx.Limits(max_connections=4,max_keepalive_connections=2)) as http:
+            from .google_workspace_mcp import endpoint,SERVICES
+            if grant.url in {endpoint(service) for service in SERVICES}:
+                # Exact pinned endpoints only. No custom transport for arbitrary MCP hosts.
+                client=GoogleStatelessClient(http,grant,interactive_form)
+                await client.rpc("server/discover",{})
+                yield client
+                return
             transport=streamable_http_client(grant.url,http_client=http,max_sse_event_size=MAX_APP_WIRE_BYTES if grant.primitive_kind=="resource" and str(grant.primitive_id).startswith("ui://") else MAX_RESULT_BYTES)
             async def reject_callback(*args,**kwargs):
                 raise McpHostUnavailable("Unapproved callback")
@@ -179,9 +318,9 @@ async def open_sdk_client(grant,*,interactive_form=False,metadata_only=False):
         classified = _single_host_failure(exc)
         if classified is not None:
             raise classified from None
-        raise McpHostUnavailable("Modern MCP connection or operation unsuccessful") from None
-    except Exception:
-        raise McpHostUnavailable("Modern MCP connection or operation unsuccessful") from None
+        raise _sdk_transport_failure(exc) from None
+    except Exception as exc:
+        raise _sdk_transport_failure(exc) from None
 
 
 def _ui_discovery(item, *, audience="model"):

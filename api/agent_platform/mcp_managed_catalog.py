@@ -38,7 +38,7 @@ _log = logging.getLogger("uvicorn.error")
 class ManagedMcpRunCatalog(McpRunCatalog):
     def __init__(self, entries, *, owner: str, manager: OAuthConnectionManager,
                  scheduled: bool, authorize=None,durable_grant=None,conversation_id=None,
-                 automatic_account_ids=(),routine_request=None,telemetry=None,app_results=None,app_policies=None,public_entries=()):
+                 automatic_account_ids=(),routine_request=None,telemetry=None,app_results=None,app_policies=None,public_entries=(),origin_request_id=None,workspace_cards=None):
         super().__init__(entries)
         self.owner = owner
         self.telemetry = telemetry
@@ -51,6 +51,8 @@ class ManagedMcpRunCatalog(McpRunCatalog):
         if self._public_ids and (scheduled or authorize is None or durable_grant is not None):
             raise ConnectionDenied("Public MCP is restricted to authorized foreground chat")
         self._routine_request = routine_request if not scheduled and authorize is not None else None
+        self._origin_request_id = origin_request_id
+        self._workspace_cards=workspace_cards if not scheduled and authorize is not None else None
         self._app_results = app_results if not scheduled and authorize is not None else None
         self._app_policies = app_policies or {}
         self._app_attempts = 0
@@ -221,25 +223,49 @@ class ManagedMcpRunCatalog(McpRunCatalog):
         if not isinstance(schema_sha256, str) or len(schema_sha256) != 64:
             raise ValueError("Exact schema digest required")
         grant, tool = await self._resolve(provider_id, tool_name)
+        if self._routine_request and provider_id not in self._public_ids:
+            from . import mcp_interactive, mcp_actions
+            from .google_workspace_mcp import endpoint, SERVICES
+            if mcp_interactive.enabled() and mcp_actions.action_enabled() and grant.url in {endpoint(n) for n in SERVICES if n!="people"}:
+                # Reviewed Google reads can themselves require provider approval.
+                # Reuse the same encrypted action fence without write consent.
+                if schema_digest(input_schema(tool))!=schema_sha256:
+                    raise ConnectionDenied("MCP schema changed; describe again")
+                draft=await mcp_actions.prepare(self.manager,owner=self.owner,alias=provider_id,
+                    capability=tool_name,arguments=arguments,conversation_id=self.conversation_id,
+                    automatic_chat=provider_id in self._automatic_accounts,
+                    routine_request=self._routine_request,provider_read=True,origin_request_id=self._origin_request_id)
+                return await _dispatch_foreground_draft(self,draft,self._routine_request)
 
         started = monotonic()
-        try:
-            outcome = await invoke_granted_mcp_tool(
-                tools=[tool], provider_id=provider_id, capability_id=tool_name,
-                approved_ids=grant.capability_ids, unattended_read_ids=grant.capability_ids,
-                arguments=arguments, expected_schema_sha256=schema_sha256,
-                timeout_seconds=30,
-            )
-        except BaseException:
-            # A stale schema or uncertain remote error requires fresh discovery
-            # next time. No retry and no weakening of the execution boundary.
-            _SCHEMA_CACHE.pop(self._cache_key(grant, provider_id, tool_name), None)
-            _log.info("MCP invoke outcome=failed duration_ms=%d", (monotonic()-started)*1000)
-            raise
+        for attempt in range(2):
+            try:
+                outcome = await invoke_granted_mcp_tool(
+                    tools=[tool], provider_id=provider_id, capability_id=tool_name,
+                    approved_ids=grant.capability_ids, unattended_read_ids=grant.capability_ids,
+                    arguments=arguments, expected_schema_sha256=schema_sha256,
+                    timeout_seconds=30,
+                )
+                break
+            except BaseException as exc:
+                _SCHEMA_CACHE.pop(self._cache_key(grant, provider_id, tool_name), None)
+                # Only this independently reviewed read path can retry. Never
+                # retry mutations, interactive approvals, schema errors or denials.
+                from .mcp_network_boundary import child_failure
+                transient=child_failure(exc) in {"transport_connect","transport_timeout","provider_timeout","http_server_error"}
+                if attempt or self.scheduled or not transient or monotonic()+5>=self._deadline:
+                    _log.info("MCP invoke outcome=failed duration_ms=%d", (monotonic()-started)*1000)
+                    raise
+                _log.info("MCP reviewed read retry=1 category=%s", child_failure(exc))
+                grant,tool=await self._resolve(provider_id,tool_name)
         _log.info("MCP invoke outcome=returned duration_ms=%d", (monotonic()-started)*1000)
         from dataclasses import asdict
         token = grant.headers.get("Authorization", "")[7:]
         safe = _redact(outcome.result, token)
+        if self._workspace_cards is not None:
+            from .google_workspace_mcp import endpoint,SERVICES
+            service=next((n for n in SERVICES if grant.url==endpoint(n)),None)
+            if service:self.capture_workspace(service,tool_name,arguments,safe)
         data = json.dumps(safe, default=str, sort_keys=True).encode("utf-8")
         truncated = len(data) > 32000
         if not truncated and self._app_results is not None and provider_id not in self._public_ids:
@@ -250,6 +276,15 @@ class ManagedMcpRunCatalog(McpRunCatalog):
             "result_truncated": truncated, "objective_verified": False,
         }
 
+
+    def capture_workspace(self,service,name,arguments,result):
+        if self._workspace_cards is None or len(self._workspace_cards)>=24:return
+        from .workspace_results import cards
+        try:
+            for card in cards(service,name,arguments,result):
+                if card not in self._workspace_cards and len(self._workspace_cards)<24:self._workspace_cards.append(card)
+        except (TypeError,ValueError,AttributeError):
+            pass  # Presentation must not change execution outcomes.
 
     async def _capture_app_result(self,grant,alias,name,arguments,result,receipt):
         """Bound, optional foreground presentation evidence, never telemetry.
@@ -347,6 +382,35 @@ def validated_app_results(value):
     return records
 
 
+async def _dispatch_foreground_draft(catalog,draft,routine):
+    """The first leg may return a real provider question; never auto-answer it."""
+    from . import mcp_actions
+    from uuid import UUID
+    aid=UUID(draft["action_id"])
+    provider_result={}
+    if draft["state"]=="pending" and not draft.get("question"):
+        draft=await mcp_actions.approve(catalog.manager,owner=catalog.owner,aid=aid,
+            approval_digest=draft["approval_digest"],authorize=catalog._authorize,
+            routine_request=routine,result_sink=provider_result)
+    state=draft["state"]
+    if state=="pending":
+        return {"action_id":str(aid),"state":"pending_user_approval","status":"approval_required",
+                "tool_name":draft["tool_name"],"executed":False,"expires_at":draft["expires_at"],
+                "review_location":"Connected Apps > Pending actions"}
+    if state=="completed" and not provider_result and draft.get("interactive_form") and getattr(catalog,"conversation_id",None) is not None:
+        record=await mcp_actions.conversation_receipt(catalog.manager,owner=catalog.owner,
+            conversation_id=catalog.conversation_id,aid=aid,
+            allowed_actions={(draft["connection_id"],draft["tool_name"])})
+        provider_result={k:record[k] for k in ("result","result_truncated") if k in record}
+    if state=="completed" and isinstance(draft.get("provider_id"),str) and draft["provider_id"].startswith("google") and "result" in provider_result and hasattr(catalog,"capture_workspace"):
+        catalog.capture_workspace(draft["provider_id"][6:],draft["tool_name"],draft.get("arguments",{}),provider_result["result"])
+    return {"action_id":str(aid),"state":state,"status":"completed" if state=="completed" else "unknown" if state in ("uncertain","executing") else "failed",
+            "tool_name":draft["tool_name"],"executed":state=="completed",
+            "provider_response_observed":state=="completed","effect_verified":False,
+            "automatic_routine":True,"receipt":draft.get("receipt"),**provider_result,
+            "do_not_retry":state in ("uncertain","executing","completed","cancelled")}
+
+
 def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
     """Route reviewed actions through the common risk/approval service."""
     from langchain_core.tools import tool,ToolException
@@ -414,41 +478,116 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
                 draft=await mcp_actions.prepare(catalog.manager,owner=catalog.owner,alias=provider_id,
                     capability=tool_name,arguments=arguments,conversation_id=getattr(catalog,"conversation_id",None),
                     **({"routine_request":routine} if routine else {}),
+                    **({"origin_request_id":catalog._origin_request_id} if getattr(catalog,"_origin_request_id",None) else {}),
                     **({"dynamic":True} if dynamic_pair(provider_id,tool_name) else {}),
                     **({"automatic_chat":True} if provider_id in getattr(catalog,"_automatic_accounts",()) else {}))
                 if draft.get("state")=="connection_authorization_required":
                     return draft
                 if routine and draft.get("routine_request_id")==str(routine[0]):
                     action_id=draft["action_id"]
-                    provider_result={}
-                    if draft["state"]=="pending":
-                        dispatch_attempted=True
-                        draft=await mcp_actions.approve(catalog.manager,owner=catalog.owner,
-                            aid=UUID(draft["action_id"]),
-                            approval_digest=draft["approval_digest"],authorize=catalog._authorize,
-                            routine_request=routine,result_sink=provider_result)
-                    state=draft["state"]
-                    return {"action_id":draft["action_id"],"state":state,
-                            "status":"completed" if state=="completed" else "unknown" if state in ("uncertain","executing") else "failed",
-                            "tool_name":draft["tool_name"],"executed":state=="completed",
-                            "provider_response_observed":state=="completed",
-                            "effect_verified":False,"automatic_routine":True,
-                            "receipt":draft.get("receipt"),**provider_result,
-                            "do_not_retry":state in ("uncertain","executing","completed")}
+                    dispatch_attempted=True
+                    return await _dispatch_foreground_draft(catalog,draft,routine)
                 return {"action_id":draft["action_id"],"state":"pending_user_approval","status":"approval_required",
                         "expires_at":draft["expires_at"],"tool_name":draft["tool_name"],
                         "review_location":"Connected Apps > Pending actions","executed":False}
-        except Exception:
+        except Exception as exc:
+            from .workspace_results import failure
             if dispatch_attempted:
-                return {"action_id":action_id,"state":"uncertain","status":"unknown",
-                        "effect_verified":False,"do_not_retry":True}
-            raise ToolException("Action draft unavailable; no execution authorized") from None
+                return {"action_id":action_id,"state":"uncertain",**failure(exc),
+                        "effect_verified":False}
+            return {**failure(exc,read=True),"retryable":False,"do_not_retry":False,"executed":False}
+
+    @tool
+    async def create_workspace_document(drive_account:str,editor_account:str,kind:str,creation:dict,updates:dict)->dict:
+        """Create one native Google Doc, Sheet, or Slides deck via Drive then populate and read it back.
+        Use only on a user-requested new native file. Discover both services with list_app_tools first.
+        kind is docs, sheets, or slides. creation is the exact Drive create_file arguments; supply
+        contentMimeType, not deprecated mimeType. updates is the exact editor batchUpdate arguments
+        without its document/spreadsheet/presentation ID; the server binds the ID returned by Drive.
+        Preserve every argument if this operation pauses for connection or provider approval.
+        A readback confirms a retrieved file, not semantic correctness. Never replay uncertain writes.
+        """
+        from .workspace_results import result_object,failure
+        from .google_workspace_mcp import endpoint
+        editors={"docs":("update_doc","read_doc","documentId","document"),
+                 "sheets":("update_spreadsheet","get_spreadsheet","spreadsheetId","spreadsheet"),
+                 "slides":("update_presentation","read_presentation","presentationId","presentation")}
+        if kind not in editors or not getattr(catalog,"_routine_request",None) or not getattr(catalog,"_authorize",None):
+            return {"status":"failed","error_code":"workspace_plan_invalid","message":"An authenticated foreground creation plan is required."}
+        write,read,id_key,mime=editors[kind]
+        expected="application/vnd.google-apps."+mime
+        try:
+            if (type(creation) is not dict or type(updates) is not dict or id_key in updates
+                or not isinstance(creation.get("title"),str) or not creation["title"].strip()
+                or creation.get("disableConversionToGoogleType") is True
+                or not isinstance(updates.get("requests"),list) or not updates["requests"]):
+                raise ValueError("Invalid creation plan")
+            if not dynamic_pair(drive_account,"create_file") or not dynamic_pair(editor_account,write):
+                return {"status":"failed","error_code":"workspace_catalog_missing","message":"Discover the live Drive and editor actions before creating a file."}
+            await catalog._authorize()
+            # Preflight BOTH actual account grants and editor schema before any write.
+            for account,name,service,args in (
+                (drive_account,"create_file","drive",creation),
+                (editor_account,write,kind,{**updates,id_key:"pending_document_id"})):
+                record,policy,grant,remote=await mcp_actions.resolve(catalog.manager,catalog.owner,account,name,
+                    dynamic=True,automatic_chat=account in catalog._automatic_accounts)
+                if grant.url!=endpoint(service) or not policy.get("provider_driven_form"):
+                    raise ConnectionDenied("Workspace provider mismatch or approval runtime unavailable")
+                if record.get("automatic_actions") is not True:
+                    return {"state":"connection_authorization_required","status":"connection_required",
+                        "provider_id":record["provider_id"],"connection_id":account,"mode":"enable"}
+                from .mcp_broker import validate_arguments
+                validate_arguments(remote,args)
+            # Read capability must also be present before creation.
+            read_info=await catalog.describe(editor_account,read)
+        except Exception as exc:
+            return {**failure(exc,read=True),"stage":"preflight","retryable":False}
+        async def stage(account,name,args,key):
+            async with catalog._operation("invoke",account):
+                await catalog._authorize()
+                draft=await mcp_actions.prepare(catalog.manager,owner=catalog.owner,alias=account,
+                    capability=name,arguments=args,conversation_id=catalog.conversation_id,
+                    routine_request=catalog._routine_request,dynamic=True,
+                    automatic_chat=account in catalog._automatic_accounts,
+                    origin_request_id=catalog._origin_request_id,operation_key=key)
+                if draft.get("state")=="connection_authorization_required":return draft
+                return await _dispatch_foreground_draft(catalog,draft,catalog._routine_request)
+        try:
+            created=await stage(drive_account,"create_file",creation,"workspace-create")
+        except Exception as exc:
+            return {**failure(exc),"stage":"create"}
+        if created.get("status")!="completed":return {**created,"stage":"create"}
+        file=result_object(created.get("result"))
+        if not file or file.get("mimeType")!=expected or not isinstance(file.get("id"),str) or not file["id"]:
+            return {"status":"failed","stage":"create_result","error_code":"workspace_file_unconfirmed",
+                    "message":"Drive returned a response but the expected native file identity was not confirmed.",
+                    "do_not_retry":True,"action_id":created.get("action_id")}
+        ident=file["id"]
+        try:
+            edited=await stage(editor_account,write,{**updates,id_key:ident},"workspace-populate")
+        except Exception as exc:
+            return {**failure(exc),"stage":"populate","file_id":ident}
+        if edited.get("status")!="completed":return {**edited,"stage":"populate","file_id":ident,"create_action_id":created.get("action_id")}
+        try:
+            checked=await catalog.invoke(editor_account,read,{id_key:ident},read_info["schema_sha256"])
+        except Exception as exc:
+            return {**failure(exc,read=True),"stage":"readback","file_id":ident,"do_not_retry":True}
+        if checked.get("status") in ("approval_required","unknown","failed"):
+            return {**checked,"stage":"readback","file_id":ident}
+        if result_object(checked.get("result")) is None:
+            return {"status":"failed","stage":"readback","file_id":ident,"do_not_retry":True,
+                    "message":"The editor did not return a structured readback."}
+        return {"status":"completed","stage":"readback","file_id":ident,"mime_type":expected,
+            "view_url":file.get("viewUrl"),"create_action_id":created.get("action_id"),
+            "update_action_id":edited.get("action_id"),"readback_observed":True,"objective_verified":False}
 
     for t in (describe_mcp_action,prepare_mcp_action):
         t.handle_tool_error=True
     bound=[discover_mcp_actions,describe_mcp_action,prepare_mcp_action]
+    if getattr(catalog,"_routine_request",None) and getattr(catalog,"conversation_id",None):
+        bound.append(create_workspace_document)
     if getattr(catalog,"conversation_id",None) is not None:
-        allowed_actions=frozenset(entries)
+        allowed_actions=frozenset(entries) | frozenset((alias,name) for alias,entry in getattr(catalog,"_entries",{}).items() if alias not in getattr(catalog,"_public_ids",()) for name in entry.readonly_ids)
         @tool
         async def get_mcp_action_status(action_id:str)->dict:
             """Read the exact action receipt from this conversation after user approval.
@@ -554,8 +693,9 @@ def _direct_read_tool(catalog, info):
             raise ToolException("Read connection no longer authorized") from None
         except ValueError:
             raise ToolException("Arguments or current schema rejected; use describe_tool") from None
-        except Exception:
-            raise ToolException("Authorized read unavailable; no completion receipt") from None
+        except Exception as exc:
+            from .workspace_results import failure
+            return failure(exc,read=True)
 
     return StructuredTool.from_function(
         coroutine=execute, name=alias, args_schema=schema, infer_schema=False,
@@ -611,7 +751,7 @@ async def managed_catalog_tools(
     selected_account_ids: list[str], scheduled: bool = False,
     objective: str | None = None, authorize=None,durable_grant=None,conversation_id=None,telemetry=None,
     automatic_account_ids=(),routine_request=None,live_actions=None,app_results=None,public_entries=(),
-    action_only_account_ids=(),
+    action_only_account_ids=(),origin_request_id=None,workspace_cards=None,
 ) -> list:
     started=monotonic()
     outcome="unknown"
@@ -621,7 +761,7 @@ async def managed_catalog_tools(
             selected_account_ids=selected_account_ids,scheduled=scheduled,objective=objective,
             authorize=authorize,durable_grant=durable_grant,conversation_id=conversation_id,telemetry=telemetry,
             automatic_account_ids=automatic_account_ids,routine_request=routine_request,live_actions=live_actions,app_results=app_results,public_entries=public_entries,
-            action_only_account_ids=action_only_account_ids)
+            action_only_account_ids=action_only_account_ids,origin_request_id=origin_request_id,workspace_cards=workspace_cards)
         count=len(tools)
         outcome="returned"
         return tools
@@ -644,7 +784,7 @@ async def _managed_catalog_tools(
     selected_account_ids: list[str], scheduled: bool = False,
     objective: str | None = None, authorize=None,durable_grant=None,conversation_id=None,telemetry=None,
     automatic_account_ids=(),routine_request=None,live_actions=None,app_results=None,public_entries=(),
-    action_only_account_ids=(),
+    action_only_account_ids=(),origin_request_id=None,workspace_cards=None,
 ) -> list:
     """Only a trusted, authenticated caller may choose account IDs.
 
@@ -721,7 +861,7 @@ async def _managed_catalog_tools(
     catalog = ManagedMcpRunCatalog(
         entries, owner=owner, manager=manager, scheduled=scheduled, authorize=authorize,durable_grant=durable_grant,
         conversation_id=None if scheduled else conversation_id,telemetry=telemetry,
-        automatic_account_ids=automatic,routine_request=routine_request,app_results=app_results,app_policies=app_policies,public_entries=public_entries,
+        automatic_account_ids=automatic,routine_request=routine_request,app_results=app_results,app_policies=app_policies,public_entries=public_entries,origin_request_id=origin_request_id,workspace_cards=workspace_cards,
     )
     bound = catalog_tools(catalog)
     # No live action or automatic foreground account receives durable authority.
