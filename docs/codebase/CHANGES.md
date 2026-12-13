@@ -1,5 +1,12 @@
 # Codebase change records
 
+## 2026-12-13 — Constrained workstation encoder repair
+
+- `apps/sandbox_runner/Dockerfile.namespace`: Set the reviewed Manim 0.19 PyAV video encoder thread count to one at image build, with an exact source anchor; avoid automatic encoder thread pressure under the existing sandbox limits.
+- `apps/sandbox_runner/workstation_qualification.mjs`: Assert unchanged address-space and process limits and the installed encoder configuration before actual TeX scene render and MP4 decode.
+
+Previous exact-head image build, dependency checks and namespace isolation passed; video encoder open failed. Automatic codec threading is a candidate cause, not yet proven. Real image rebuild and complete workstation qualification remain mandatory.
+
 ## 2026-12-13 — Google Workspace reconnect recovery
 
 - `web/frontend/src/NativeMcpCenter.jsx`: Expose reconnect on inactive Google accounts when no active connection exists for that service; focus its explicit scope chooser and reset the authorization selection to that service only. Do not start OAuth or grant scopes until the user confirms.
