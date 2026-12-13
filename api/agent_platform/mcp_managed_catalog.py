@@ -280,6 +280,8 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
                 if len(mcp_actions.canonical(schema))>32000:
                     raise ValueError("Schema bound")
                 return {"input_schema":_redact(schema,grant.headers["Authorization"][7:]),
+                        **mcp_actions.workflow_action_identity(record,policy,remote),
+                        "interactive_form":bool(policy.get("interactive_form")),
                         "permission":"routine_if_explicit_else_approval" if policy.get("routine_eligible") and getattr(catalog,"_routine_request",None) and record.get("automatic_actions") is True else "account_write_consent_required" if policy.get("routine_eligible") and getattr(catalog,"_routine_request",None) else "exact_user_approval_required"}
         except Exception:
             raise ToolException("Reviewed action description unavailable") from None
@@ -485,11 +487,22 @@ async def direct_read_tools(catalog, objective: str, *, cached_only=False) -> li
     return [tool for tool in found if tool is not None]
 
 
+from .capability_hub import WorkflowContract, with_workflow_contract
+
+MCP_READ_WORKFLOW_CONTRACTS = {
+    "describe_tool": WorkflowContract("Authorized MCP schema and schema hash", "read",
+                                      ("provider_id", "tool_name")),
+    "invoke_tool": WorkflowContract("Authorized MCP read receipt and result", "read",
+                                    ("provider_id", "tool_name", "arguments", "schema_sha256")),
+}
+
+
 async def managed_catalog_tools(
     *, manager: OAuthConnectionManager, owner: str,
     selected_account_ids: list[str], scheduled: bool = False,
     objective: str | None = None, authorize=None,durable_grant=None,conversation_id=None,telemetry=None,
     automatic_account_ids=(),routine_request=None,live_actions=None,public_entries=(),
+    action_only_account_ids=(),
 ) -> list:
     started=monotonic()
     outcome="unknown"
@@ -498,7 +511,8 @@ async def managed_catalog_tools(
         tools=await _managed_catalog_tools(manager=manager,owner=owner,
             selected_account_ids=selected_account_ids,scheduled=scheduled,objective=objective,
             authorize=authorize,durable_grant=durable_grant,conversation_id=conversation_id,telemetry=telemetry,
-            automatic_account_ids=automatic_account_ids,routine_request=routine_request,live_actions=live_actions,public_entries=public_entries)
+            automatic_account_ids=automatic_account_ids,routine_request=routine_request,live_actions=live_actions,public_entries=public_entries,
+            action_only_account_ids=action_only_account_ids)
         count=len(tools)
         outcome="returned"
         return tools
@@ -521,6 +535,7 @@ async def _managed_catalog_tools(
     selected_account_ids: list[str], scheduled: bool = False,
     objective: str | None = None, authorize=None,durable_grant=None,conversation_id=None,telemetry=None,
     automatic_account_ids=(),routine_request=None,live_actions=None,public_entries=(),
+    action_only_account_ids=(),
 ) -> list:
     """Only a trusted, authenticated caller may choose account IDs.
 
@@ -531,6 +546,10 @@ async def _managed_catalog_tools(
     if len(selected_account_ids) > 10 or len(set(selected_account_ids)) != len(selected_account_ids):
         raise ConnectionDenied("Ambiguous or excessive account selections")
     automatic = frozenset(automatic_account_ids)
+    action_only = frozenset(action_only_account_ids)
+    if action_only and (not scheduled or authorize is None or durable_grant is not None
+                        or not action_only <= set(selected_account_ids)):
+        raise ConnectionDenied("Invalid scheduled action account scope")
     if (automatic and (scheduled or durable_grant is not None or not authorize)
             or len(automatic) > 100 or automatic.intersection(selected_account_ids)):
         raise ConnectionDenied("Invalid automatic foreground scope")
@@ -575,7 +594,7 @@ async def _managed_catalog_tools(
             await verify_connector(manager,owner,scoped[alias])
             names=frozenset(scoped[alias]["tool_names"])
         if not names:
-            if alias in automatic or (not scheduled and alias in live_aliases):
+            if alias in automatic or (not scheduled and alias in live_aliases) or alias in action_only:
                 continue
             raise ConnectionDenied("No separately approved unattended capabilities")
         entries.append(CatalogGrant(
@@ -592,6 +611,10 @@ async def _managed_catalog_tools(
         automatic_account_ids=automatic,routine_request=routine_request,public_entries=public_entries,
     )
     bound = catalog_tools(catalog)
+    # No live action or automatic foreground account receives durable authority.
+    if scheduled or (selected_account_ids and not automatic and not public_entries):
+        bound = [with_workflow_contract(t, MCP_READ_WORKFLOW_CONTRACTS[t.name])
+                 if t.name in MCP_READ_WORKFLOW_CONTRACTS else t for t in bound]
     bound.extend(primitive_catalog_tools(catalog,primitives))
     bound.extend(action_catalog_tools(catalog,actions,live_actions=live_actions,live_aliases=frozenset(live_aliases)))
     if not scheduled and objective and authorize is not None:

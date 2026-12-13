@@ -94,7 +94,7 @@ def tool_outcome(message: Any) -> str:
             pass
     # Native filesystem and compute tools have their own schemas. Restrict
     # structured business-envelope detection to known broker/capability tools.
-    structured = (name.startswith("operly_")
+    structured = (name.startswith(("operly_", "ext_"))
                   or name in {"invoke_tool", "search_tools", "describe_tool"})
     if name in NATIVE_CONTROL or name.startswith("computer_"):
         # These native tools own their top-level envelope; do not interpret arbitrary business records.
@@ -171,7 +171,7 @@ def unresolved_external_control(messages: list) -> str | None:
         name = getattr(message, "name", None)
         if (getattr(message, "type", None) != "tool"
                 or not isinstance(name, str)
-                or not (name.startswith("operly_") or name == "invoke_tool" or name in NATIVE_CONTROL)):
+                or not (name.startswith(("operly_", "ext_")) or name == "invoke_tool" or name in NATIVE_CONTROL)):
             continue
         outcome = tool_outcome(message)
         if outcome == "approval_required":

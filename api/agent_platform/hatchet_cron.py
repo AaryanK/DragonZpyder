@@ -138,10 +138,7 @@ async def create(*,owner,session_hash,plan,expression,max_runs,days):
     expression = expression_envelope(expression)
     if not 1 <= max_runs <= MAX_RUNS or not 1 <= days <= MAX_DAYS:
         raise ValueError("Cron grant bounds exceeded")
-    if plan.attachment_ids or plan.mcp_connection_ids or plan.allow_computer or plan.workspace_snapshot or plan.origin_artifacts:
-        raise ValueError("Initial cron scope is native read-only work with no attached files, private connectors or computer")
-    if any(p.wait_for_mcp_action_id is not None for p in plan.phases):
-        raise ValueError("MCP action waits are finite-workflow dependencies only")
+    native.trigger_scope(plan)
     if plan.start_at is not None:
         raise ValueError("Hatchet owns cron timing")
     native.require_acceptance(plan)
@@ -284,7 +281,8 @@ async def stop_cron(cron_id:UUID,request:Request):
     return await cancel(await native._owner(request,changing=True),cron_id)
 
 
-def tools(*,owner,session_hash,conversation_id,request_id,grant,prepare_draft=None,claim=None):
+def tools(*,owner,session_hash,conversation_id,request_id,grant,prepare_draft=None,claim=None,
+          mcp_connection_ids=(),client_surface=None,appearance_ready=False):
     from langchain_core.tools import tool,ToolException
 
     @tool
@@ -294,8 +292,10 @@ def tools(*,owner,session_hash,conversation_id,request_id,grant,prepare_draft=No
         Use the exact UTC cadence (including DST limitations), max_runs 1-10 and days 1-30.
         If existing explicit authority is absent, the backend creates an inert draft for
         exact user confirmation. Never convert an indefinite request silently.
-        Scope: native read-only work, no private connectors, computer or attached files.
-        Each phase must declare exact output filenames or an exact expected answer.
+        Selected private connectors and native mutations require deterministic chains
+        and exact user confirmation of the bounded schedule. No attached files,
+        computer or paid media in this trigger path.
+        Each phase requires artifacts, exact answer, or required deterministic receipts.
         """
         direct=grant is not None and (max_runs,days)==grant
         if not direct and prepare_draft is None:
@@ -306,7 +306,13 @@ def tools(*,owner,session_hash,conversation_id,request_id,grant,prepare_draft=No
             expression=expression_envelope(expression_utc)
             if type(max_runs) is not int or type(days) is not int or not 1<=max_runs<=MAX_RUNS or not 1<=days<=MAX_DAYS:
                 raise ValueError("Cron grant bounds exceeded")
-            plan=native.WorkflowPlan(objective=objective,phases=phases,conversation_id=conversation_id,request_id=request_id)
+            plan=native.WorkflowPlan(objective=objective,phases=phases,conversation_id=conversation_id,request_id=request_id,
+                mcp_connection_ids=list(mcp_connection_ids),client_surface=client_surface,
+                allow_appearance=bool(appearance_ready and native.uses_appearance(phases)))
+            if native.trigger_scope(plan):
+                direct=False
+                if prepare_draft is None:
+                    raise ValueError("Exact recurring mutation or connector confirmation required")
             native.require_acceptance(plan)
             native.validate_plan(plan)
             if claim is not None:

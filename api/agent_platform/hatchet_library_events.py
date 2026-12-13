@@ -190,10 +190,9 @@ async def create_draft(*,owner,session_hash,plan,event_type,filters,include_even
         raise HTTPException(503,"Native events unavailable")
     native.require_gate()
     await native.verify_authority(owner,session_hash)
-    if plan.attachment_ids or plan.mcp_connection_ids or plan.allow_computer or plan.workspace_snapshot or plan.start_at or plan.origin_artifacts:
-        raise ValueError("Initial event scope excludes attachments, private connectors and computer")
-    if any(p.wait_for_mcp_action_id is not None for p in plan.phases):
-        raise ValueError("MCP action waits are finite-workflow dependencies only")
+    if plan.start_at is not None:
+        raise ValueError("Event owns start timing")
+    native.trigger_scope(plan)
     if type(include_event_file) is not bool or (include_event_file and event_type not in ("library.file.uploaded","library.file.generated")):
         raise ValueError("This event does not provide a readable file")
     if plan.phases[0].required_input_artifact_names or plan.phases[0].required_workspace_paths:
@@ -347,7 +346,8 @@ async def cancel_subscription(subscription_id:UUID,request:Request):
     return public(row) if row else {"state":"not_cancellable"}
 
 
-def tools(*,owner,session_hash,conversation_id,request_id,message,claim=None):
+def tools(*,owner,session_hash,conversation_id,request_id,message,claim=None,
+          mcp_connection_ids=(),client_surface=None,appearance_ready=False):
     from langchain_core.tools import tool,ToolException
 
     @tool
@@ -367,7 +367,9 @@ def tools(*,owner,session_hash,conversation_id,request_id,message,claim=None):
         try:
             if claim is not None:
                 claim("event")
-            plan=native.WorkflowPlan(objective=objective,phases=phases,conversation_id=conversation_id,request_id=request_id)
+            plan=native.WorkflowPlan(objective=objective,phases=phases,conversation_id=conversation_id,request_id=request_id,
+                mcp_connection_ids=list(mcp_connection_ids),client_surface=client_surface,
+                allow_appearance=bool(appearance_ready and native.uses_appearance(phases)))
             return await create_draft(owner=owner,session_hash=session_hash,plan=plan,event_type=event_type,
                                       filters=[f.model_dump() for f in filters],include_event_file=include_event_file)
         except Exception:

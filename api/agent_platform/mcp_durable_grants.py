@@ -51,7 +51,7 @@ class ApproveGrant(BaseModel):
 
 
 def eligible(row):
-    from .native_workflows import WorkflowPlan,plan_digest
+    from .native_workflows import WorkflowPlan,plan_digest,workflow_action_keys,workflow_plan_contracts
     plan=decode(row["plan"])
     if plan_digest(plan)!=row["plan_sha256"]:
         raise ConnectionDenied("Workflow integrity mismatch")
@@ -59,8 +59,14 @@ def eligible(row):
     if (row["state"]!="active" or row["next_sequence"]!=0 or row["cancel_requested"]
             or row.get("connector_grant") is not None or not parsed.mcp_connection_ids
             or parsed.allow_computer or parsed.attachment_ids or parsed.workspace_snapshot is not None
-            or parsed.origin_artifacts):
+            or parsed.origin_artifacts or parsed.allow_appearance or parsed.allow_media or workflow_action_keys(parsed.phases)):
         raise ConnectionDenied("Only unstarted finite MCP workflows without computer or initial files qualify")
+    contracts=workflow_plan_contracts(parsed)
+    from .workflow_chains import legacy_workflow_contracts
+    allowed=set(legacy_workflow_contracts())|{"describe_tool","invoke_tool"}
+    if any(s.tool not in allowed or contracts[s.tool].effect=="write"
+           for p in parsed.phases if p.tool_chain for s in p.tool_chain.steps):
+        raise ConnectionDenied("Read-only connector grant cannot extend other provider authority")
     return parsed,plan
 
 

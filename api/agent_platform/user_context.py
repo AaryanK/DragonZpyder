@@ -113,6 +113,15 @@ class UserContext:
                              "updated_at": r["updated_at"].isoformat()} for r in rows],
                 "coverage": "native conversation titles only; no transcript or archive search"}
 
+from .capability_hub import WorkflowContract, with_workflow_contract
+
+ACCOUNT_WORKFLOW_CONTRACTS = {
+    "user_context_get": WorkflowContract("Owner-scoped account context","read"),
+    "user_chats_search": WorkflowContract("Owner-scoped conversation title matches","read",("query","limit")),
+    "user_chat_rename": WorkflowContract("Committed originating conversation title","write",("title",)),
+}
+
+
 def user_context_tools(context: UserContext):
     from langchain_core.tools import tool
 
@@ -138,4 +147,4 @@ def user_context_tools(context: UserContext):
                 return await rename_conversation(db,owner=context.owner,conversation_id=cid,title=title)
 
         tools.append(rename)
-    return tools
+    return [with_workflow_contract(t,ACCOUNT_WORKFLOW_CONTRACTS[t.name]) for t in tools]

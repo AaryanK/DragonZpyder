@@ -141,7 +141,9 @@ def build_web_surface_tools() -> tuple:
         """
         return {"surface": "web", "schema_version": 7, "guidance": WEB_UI_GUIDE}
 
-    return (surface_web_describe,)
+    from ..capability_hub import WorkflowContract, with_workflow_contract
+    return (with_workflow_contract(surface_web_describe,
+            WorkflowContract("Web presentation schema and guidance", "pure")),)
 
 
 WEB_SURFACE = SurfaceDefinition(
