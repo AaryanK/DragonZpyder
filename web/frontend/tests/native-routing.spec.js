@@ -3629,3 +3629,73 @@ test("Scientific view shares parameters across vector diagrams, function plots a
  await view.getByRole("button",{name:"Reset parameters",exact:true}).click();
  await expect(accel.locator("output")).toHaveText("4 m/s²");
 });
+
+
+test("Shared table conflict review retains drafts and ignores stale background receipts",async({page})=>{
+ const id="00000000-0000-4000-8000-000000000981";
+ const table=value=>({columns:[{label:"Item",kind:"text"}],rows:[[value]]});
+ let state={id,title:"Shared fixture",role:"editor",revision:1,data:table("Initial")},hold=false,revoked=false;
+ let releaseRead,readStarted,readFinished;
+ const started=new Promise(resolve=>{readStarted=resolve;});
+ const finished=new Promise(resolve=>{readFinished=resolve;});
+ const wait=new Promise(resolve=>{releaseRead=resolve;});
+ const writes=[];
+ await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{shared_applications_enabled:true,request_ledger_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"shared-editor-fixture",display_name:"Shared editor"}}));
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/projects",r=>r.fulfill({json:{projects:[]}}));
+ await page.route("**/dz/v2/personal/applications",r=>r.fulfill({json:{applications:[{id,title:state.title,revision:state.revision,role:state.role}]}}));
+ await page.route("**/dz/v2/personal/applications/"+id,async r=>{
+   if(revoked)return r.fulfill({status:404,json:{detail:"Application not found"}});
+   if(r.request().method()==="PATCH"){
+     const body=r.request().postDataJSON();writes.push(body);
+     if(body.expected_revision!==state.revision)return r.fulfill({status:409,json:{detail:"Revision conflict"}});
+     state={...state,revision:state.revision+1,data:body.data};return r.fulfill({json:state});
+   }
+   const snapshot=structuredClone(state);
+   if(hold){hold=false;readStarted();await wait;await r.fulfill({json:snapshot});readFinished();return;}
+   return r.fulfill({json:snapshot});
+ });
+ await page.goto("/app");
+ const sidebar=page.getByRole("button",{name:"Open sidebar",exact:true});
+ if(await sidebar.isVisible())await sidebar.click();
+ await page.getByRole("button",{name:"Manage project folders",exact:true}).click();
+ const app=page.getByRole("region",{name:"Independent shared applications"});
+ await app.getByRole("button",{name:"Shared fixture · editor",exact:true}).click();
+ const cell=app.getByRole("textbox",{name:"Row 1 column 1",exact:true});
+ await expect(cell).toHaveValue("Initial");
+ hold=true;await page.evaluate(()=>window.dispatchEvent(new Event("focus")));await started;
+ try{
+  await cell.fill("First save");
+  await app.getByRole("button",{name:"Save shared data",exact:true}).click();
+  await expect(app.getByText("Revision 2 · editor",{exact:true})).toBeVisible();
+ }finally{releaseRead();}
+ await finished;
+ await expect(cell).toHaveValue("First save");
+ await expect(app.getByText("Revision 2 · editor",{exact:true})).toBeVisible();
+ await cell.fill("My draft");
+ state={...state,revision:3,data:table("Other editor")};
+ await app.getByRole("button",{name:"Save shared data",exact:true}).click();
+ await expect(app.getByRole("status")).toContainText("Concurrent change");
+ await expect(cell).toHaveValue("My draft");
+ await app.getByRole("button",{name:"Review latest shared data",exact:true}).click();
+ const review=app.getByRole("region",{name:"Shared data conflict review",exact:true});
+ await expect(review.getByRole("table",{name:"Your unsaved draft"})).toContainText("My draft");
+ await expect(review.getByRole("table",{name:"Latest shared data"})).toContainText("Other editor");
+ await expect(app.getByRole("button",{name:"Save shared data",exact:true})).toBeDisabled();
+ expect(writes).toHaveLength(2);
+ page.once("dialog",d=>d.accept());
+ await review.getByRole("button",{name:"Keep entire draft for explicit save",exact:true}).click();
+ await expect(cell).toHaveValue("My draft");
+ expect(writes).toHaveLength(2);
+ await app.getByRole("button",{name:"Save shared data",exact:true}).click();
+ await expect(app.getByText("Revision 4 · editor",{exact:true})).toBeVisible();
+ expect(writes[2]).toEqual({expected_revision:3,data:table("My draft")});
+ revoked=true;await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+ await expect(cell).toHaveCount(0);
+ await expect(app.getByRole("status")).toContainText("Application not found");
+});
