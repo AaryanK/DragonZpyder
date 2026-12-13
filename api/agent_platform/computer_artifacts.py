@@ -118,7 +118,8 @@ class ComputerArtifacts:
             if (evidence.get("status")!="validated" or evidence.get("path")!=path
                     or evidence.get("decode_checked") is not True or type(evidence.get("video_frames")) is not int
                     or evidence["video_frames"]<1 or type(evidence.get("duration_ms")) is not int
-                    or not 0<evidence["duration_ms"]<=600000 or type(evidence.get("audio_stream")) is not bool):
+                    or not 0<evidence["duration_ms"]<=600000 or type(evidence.get("audio_stream")) is not bool
+                    or type(evidence.get("audio_signal")) is not bool):
                 raise ValueError("Video decode evidence unconfirmed")
         packet=await self.run.execute("artifact.export",{"path":path,"max_bytes":artifacts.MAX_BYTES})
         data=verify_bytes(packet,path=path)
@@ -139,7 +140,7 @@ class ComputerArtifacts:
         from .effect_reconciliation import record_observation
         if evidence is not None:
             quality={"format":suffix,"structural_readback":True,"sha256":digest,
-                     **{k:evidence[k] for k in ("decode_checked","video_frames","duration_ms","audio_stream")},
+                     **{k:evidence[k] for k in ("decode_checked","video_frames","duration_ms","audio_stream","audio_signal")},
                      "semantic_verified":False,"visual_reviewed":False}
             if self.quality_receipts is not None:
                 self.quality_receipts[stored["id"]]=quality
