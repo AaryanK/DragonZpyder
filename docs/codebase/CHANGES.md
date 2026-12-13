@@ -1,5 +1,20 @@
 # Codebase change records
 
+## 2026-12-13 — Committed artifact continuity and provider-form attachment delivery
+
+- `api/agent_platform/artifacts.py`: Authorize historical generated outputs only with exact owner, current accepted request, same conversation, settled publishing request and committed artifact digest; exclude intermediate assets. Expose bounded metadata without retrieving bytes.
+- `api/agent_platform/first_party_chat.py`: Supply trusted foreground conversation scope to artifact, computer, media and MCP resolution, and bounded published metadata to the model independent of history compaction.
+- `api/agent_platform/computer_artifacts.py`, `api/agent_platform/media_tools.py`: Carry optional trusted conversation scope through byte resolution while retaining existing explicit workflow/voice grants.
+- `api/agent_platform/mcp_artifact_binding.py`: Bind authorized historical IDs; accept exact signed binary operations through pinned Google provider-driven forms while retaining aggregate and wire limits.
+- `api/agent_platform/mcp_actions.py`: Materialize bound bytes only for the dispatch leg, retain reference-only approval state, redact echoed bytes, and record bounded exact Gmail Sent metadata readback after completed send. Readback denial or mismatch never reopens a completed mutation.
+- `api/agent_platform/mcp_interactive.py`, `api/agent_platform/mcp_network_boundary.py`, `apps/sandbox_runner/mcp_runner.mjs`: Carry and validate the exact binary descriptor and signed connection/capability scope through provider approval legs. No blanket increase to ordinary request bounds.
+- `api/agent_platform/mcp_managed_catalog.py`, `api/agent_platform/harness.py`: Explain authorized cross-turn artifact binding and distinguish verified Sent metadata from attachment byte equality and recipient inbox delivery.
+- `api/agent_platform/workspace_results.py`: Match exact sent ID, labels, recipients, subject and attachment filename/MIME metadata without exposing those values in verification status.
+- `api/tests/test_mcp_artifact_binding.py`, `api/tests/test_shared_artifacts_postgres.py`, `apps/sandbox_runner/tests/mcp_artifact_transport.test.mjs`: Cover large binary provider-form transport, rejected foreign/app scopes, historical artifact authorization, exact sent metadata and read denial without mutation replay.
+
+Prior integrated revision 195cc96 passed all five workflows; all six Google public catalogs and both authenticated GitHub SDK reads passed isolation checks. New changes require exact-head CI and a real authorized Gmail attachment send/readback. Metadata verification does not prove bytes received or inbox delivery. The historical denial reason was not retained. No production deployment or external write was performed in this repair pass.
+
+
 ## 2026-12-13 — Objective reliability integration and precise recovery
 
 - `api/agent_platform/mcp_managed_catalog.py`: Integrate #394's current-account action resolution before describe/prepare. Live metadata cache remains authority-rechecked; current exact schemas still gate dispatch.
