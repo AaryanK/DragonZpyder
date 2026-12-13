@@ -446,7 +446,7 @@ function ConversationList({v4=false}){
 function MarkdownBody({text,plain,streaming,error,files=[],sourceHashes,allowUI=false,onStage,origin,onNavigate,evidence}){
   const markdownNodes=React.useRef(new Map());
   const [links,setLinks]=React.useState([]);
-  const presentation=React.useMemo(()=>allowUI&&!plain&&!error?extractGenerativeUI(text,{preview:Boolean(streaming)}):{widgets:[],parts:[{kind:"markdown",text}]},[allowUI,plain,streaming,error,text]);
+  const presentation=React.useMemo(()=>allowUI&&(!plain||error)?extractGenerativeUI(text,{preview:Boolean(streaming),recovery:Boolean(error)}):{widgets:[],parts:[{kind:"markdown",text}]},[allowUI,plain,streaming,error,text]);
   React.useEffect(()=>{
     if(plain||streaming){setLinks([]);return;}
     let cancelled=false,firstMarkdown=true;
