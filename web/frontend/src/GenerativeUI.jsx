@@ -352,7 +352,7 @@ function Line({items,unit="",xLabel=""}){
   const [selected,setSelected]=React.useState(null);
   const ticks=[0,1,2,3,4].map(n=>lo+span*n/4);
   const indices=[...new Set(Array.from({length:Math.min(items.length,6)},(_,i)=>Math.round(i*(items.length-1)/(Math.min(items.length,6)-1))))];
-  return <><svg viewBox="0 0 470 224" width="100%" style={{display:"block",maxHeight:340}} role="img" aria-label={"Line chart"+(unit?" ("+unit+")":"")+"; exact values in the data table"}>
+  return <><svg className="v4-generated-line" viewBox="0 0 470 224" width="100%" style={{display:"block",maxHeight:340}} role="img" aria-label={"Line chart"+(unit?" ("+unit+")":"")+"; exact values in the data table"}>
     {ticks.map((v,i)=><g key={i} fontSize="10" fill="currentColor"><line x1="58" x2="452" y1={sy(v)} y2={sy(v)} stroke="currentColor" opacity=".14"/><text x="52" y={sy(v)+3} textAnchor="end">{new Intl.NumberFormat(undefined,{maximumSignificantDigits:4}).format(v)}</text></g>)}
     <line x1="58" x2="58" y1="24" y2="178" stroke="currentColor" opacity=".4"/><line x1="58" x2="452" y1="178" y2="178" stroke="currentColor" opacity=".4"/>
     {unit&&<text x="58" y="13" fontSize="11" fill="currentColor">{unit}</text>}
