@@ -3067,6 +3067,8 @@ test("independent application panes share dataset and restore exact response lay
 test("switch recorded applications and reopen original shared state by saved object identity",async({page})=>{
  const cid="00000000-0000-4000-8000-000000000811",other="00000000-0000-4000-8000-000000000812",rid="00000000-0000-4000-8000-000000000813";
  const proposal={"version":7,"type":"workspace_application","title":"Original application","layout":{"panels":[{"id":"chat","size":1},{"id":"c_original","size":3}]},"datasets":[{"id":"d_values","title":"Shared values","kind":"numeric","items":[{"label":"January","value":12},{"label":"February","value":18}]}],"components":[{"id":"c_original","title":"Original editor","dataset":"d_values","view":"grid"}]},reopened={"version":7,"type":"workspace_application","title":"Reopened application","layout":{"panels":[{"id":"chat","size":1},{"id":"c_alias","size":3}]},"datasets":[],"components":[{"id":"c_alias","title":"Reopened editor","widget":{"version":7,"type":"workspace_object","title":"Existing values","object_id":"00000000-0000-4000-8000-000000000829"}}]},rid2="00000000-0000-4000-8000-000000000814",objectId="00000000-0000-4000-8000-000000000829";
+ const rid3="00000000-0000-4000-8000-000000000815";
+ const rearranged={version:7,type:"workspace_layout_rearrange",title:"Rearrange original",layout:{panels:[{id:"chat",size:3},{id:"c_original",size:1}],application:{request_id:rid,widget_index:0}}};
  const raw=JSON.stringify({"version":7,"type":"workspace_sheet","title":"Shared values","items":[{"label":"January","value":12},{"label":"February","value":18}]}),digest=createHash("sha256").update(raw).digest("hex");
  const fence=d=>["\x60\x60\x60dz-ui",JSON.stringify(d),"\x60\x60\x60"].join("\n");
  await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
@@ -3091,7 +3093,7 @@ test("switch recorded applications and reopen original shared state by saved obj
  await page.route("**/dz/v2/personal/conversations/"+other+"/layout",r=>r.fulfill({json:{revision:0,layout:null,previous_layout:null}}));
  await page.route("**/dz/v2/personal/conversations/"+cid+"/widgets/"+rid+"/**",r=>{if(r.request().method()==="PATCH"){const body=r.request().postDataJSON();expect(body.expected_revision).toBe(widget.revision);expect(body.schema_json).toBe(raw);legacyWrites++;widget={revision:widget.revision+1,values:body.values};}return r.fulfill({json:widget});});
  await page.route("**/dz/v2/personal/conversations/"+cid+"/objects/"+objectId,r=>{objectReads++;return r.fulfill({json:{object_id:objectId,request_id:rid,path:"0.0",digest,schema_json:raw,...widget}});});
- await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",widget_request_id:rid,content:fence(proposal)},{role:"assistant",widget_request_id:rid2,content:fence(reopened)}]}}));
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",widget_request_id:rid,content:fence(proposal)},{role:"assistant",widget_request_id:rid2,content:fence(reopened)},{role:"assistant",widget_request_id:rid3,content:fence(rearranged)}]}}));
  await page.route("**/dz/v2/personal/conversations/"+other+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"Unrelated chat."}]}}));
  await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[]}}));
  await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
@@ -3109,6 +3111,8 @@ test("switch recorded applications and reopen original shared state by saved obj
  await alias.getByRole("button",{name:"Save values",exact:true}).click();
  await expect(alias.getByText("Saved to this conversation",{exact:true})).toBeVisible();
  await switcher.selectOption(rid+":0");
+ await expect(original.getByRole("spinbutton",{name:"January value"})).toHaveValue("30");
+ await page.getByRole("region",{name:"Rearrange original",exact:true}).getByRole("button",{name:"Preview workspace layout"}).click();
  await expect(original.getByRole("spinbutton",{name:"January value"})).toHaveValue("30");
  expect(legacyWrites).toBe(1);expect(chatWrites).toBe(0);expect(writes).toBe(0);
 });

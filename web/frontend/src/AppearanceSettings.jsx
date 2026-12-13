@@ -57,6 +57,6 @@ export function AppearanceEditor({ownerId,account,embedded=false}){
  <label>Chat text size<select value={device.textSize} onChange={e=>changeDevice({...device,textSize:e.target.value})}><option value="normal">Normal</option><option value="large">Large</option><option value="extra-large">Extra large</option></select></label>
  <button type="button" onClick={()=>changeDevice(defaultUiPreferences)}>Restore defaults</button><span role="status">{message}</span>
  </div>}
- {!embedded&&<label className="dz-preference-checkbox"><input type="checkbox" checked={device.reducedMotion} onChange={e=>changeDevice({...device,reducedMotion:e.target.checked})}/> Reduce motion on this device</label>}
+ {!embedded&&<fieldset className="dz-preference-grid"><legend>Accessibility on this device</legend>{ownerId&&<label>Chat text size<select aria-label="Device chat text size" value={device.textSize} onChange={e=>changeDevice({...device,textSize:e.target.value})}><option value="normal">Normal</option><option value="large">Large</option><option value="extra-large">Extra large</option></select></label>}<label className="dz-preference-checkbox"><input type="checkbox" checked={device.reducedMotion} onChange={e=>changeDevice({...device,reducedMotion:e.target.checked})}/> Reduce motion on this device</label><label className="dz-preference-checkbox"><input type="checkbox" checked={device.highContrast} onChange={e=>changeDevice({...device,highContrast:e.target.checked})}/> High contrast on this device</label></fieldset>}
  </section>;
 }

@@ -1,5 +1,15 @@
 # Codebase change records
 
+## 2026-12-13 — Existing application rearrangement and accessible device controls
+
+- `web/frontend/src/GenerativeUI.jsx`: Resolve a rearrangement proposal to the exact existing application response, preserving shared objects and rejecting mismatched component sets.
+- `api/agent_platform/surfaces/web.py`: Discover the existing-application rearrangement schema and scope-aware preview behavior.
+- `web/frontend/src/WorkspaceDesk.jsx`: Provide keyboard arrow, Home and End navigation for workspace tab groups.
+- `web/frontend/src/ui-preferences.js`: Persist explicit high-contrast preference on this device without account or permission changes.
+- `web/frontend/src/AppearanceSettings.jsx`: Expose device-local accessibility controls independently of account preferences.
+- `web/frontend/src/design-tokens.css`: Apply device text scaling, high-contrast tokens and forced-color focus/border support.
+- `web/frontend/tests/native-routing.spec.js`: Verify a later rearrangement proposal reuses the original edited application instead of regenerating its state.
+
 ## 2026-12-13 — Restore historical application selection
 
 - `web/frontend/src/WorkspaceDesk.jsx`: Include completed authenticated restored responses in explicit application switching while retaining the automatic-preview history exclusion.

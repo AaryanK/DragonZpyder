@@ -2,14 +2,15 @@
  * permissions, URLs, arbitrary CSS/HTML, scripts or selectors are accepted. */
 const key="dragonzpyder:ui-preferences:v1";
 const themeKey="dragonzpyder:workspace-theme";
-export const defaultUiPreferences=Object.freeze({version:1,theme:"light",density:"comfortable",textSize:"normal",reducedMotion:false});
+export const defaultUiPreferences=Object.freeze({version:1,theme:"light",density:"comfortable",textSize:"normal",reducedMotion:false,highContrast:false});
 export const uiPreferenceSchema=Object.freeze({
   version:1,
   fields:Object.freeze({
     theme:Object.freeze(["light","dark"]),
     density:Object.freeze(["comfortable","compact"]),
     textSize:Object.freeze(["normal","large","extra-large"]),
-    reducedMotion:Object.freeze([true,false])
+    reducedMotion:Object.freeze([true,false]),
+    highContrast:Object.freeze([true,false])
   })
 });
 export function normalizeUiPreferences(value){
@@ -17,7 +18,7 @@ export function normalizeUiPreferences(value){
   return {version:1,theme:uiPreferenceSchema.fields.theme.includes(input.theme)?input.theme:defaultUiPreferences.theme,
     density:uiPreferenceSchema.fields.density.includes(input.density)?input.density:defaultUiPreferences.density,
     textSize:uiPreferenceSchema.fields.textSize.includes(input.textSize)?input.textSize:defaultUiPreferences.textSize,
-    reducedMotion:input.reducedMotion===true};
+    reducedMotion:input.reducedMotion===true,highContrast:input.highContrast===true};
 }
 export function readUiPreferences(){
   try{
@@ -33,6 +34,7 @@ export function applyUiPreferences(value){
   root.dataset.dzDensity=prefs.density;
   root.dataset.dzTextSize=prefs.textSize;
   root.dataset.dzReducedMotion=String(prefs.reducedMotion);
+  root.dataset.dzHighContrast=String(prefs.highContrast);
   return prefs;
 }
 export function saveUiPreferences(value){

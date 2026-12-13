@@ -244,6 +244,17 @@ function WorkspaceFiles({desk,files,renderFiles}){
  {active&&<NativeFileLibrary key={desk.cid} workspaceScope={desk.cid} workspaceFileIds={opened.ids}/>}
  </section>;
 }
+
+function WorkspaceTabGroup({group,panelName,chooseTab}){
+ const refs=React.useRef([]);
+ const move=(event,index)=>{
+  const len=group.ids.length;
+  const next=event.key==="ArrowRight"?(index+1)%len:event.key==="ArrowLeft"?(index+len-1)%len:event.key==="Home"?0:event.key==="End"?len-1:null;
+  if(next===null)return;
+  event.preventDefault();chooseTab(group.path,group.ids[next]);refs.current[next]?.focus();
+ };
+ return <div className="dz-desk-tabs" role="group" aria-label="Tabbed workspace views">{group.ids.map((id,i)=><button ref={el=>{refs.current[i]=el;}} key={id} type="button" tabIndex={group.selected===id?0:-1} aria-pressed={group.selected===id} onKeyDown={e=>move(e,i)} onClick={()=>chooseTab(group.path,id)}>{(group.members?.[id]||[id]).map(panelName).join(" / ")}</button>)}</div>;
+}
 export function WorkspaceDesk({desk,enabled,children,activity,renderFiles}){
  const visible=Boolean(enabled&&desk.layout),{tables,visuals,providerCards,sources}=useDeskData(desk,visible);
  const layout=visible?desk.layout:DEFAULT_DESK;
@@ -308,7 +319,7 @@ export function WorkspaceDesk({desk,enabled,children,activity,renderFiles}){
  <details className="dz-desk-docking"><summary>Dock panels</summary><div className="dz-desk-dock-fields"><label>Move<select value={dockFrom} onChange={e=>setDockFrom(e.target.value)}><option value="">Choose panel</option>{layout.panels.map(p=><option key={p.id} value={p.id}>{panelName(p.id)}</option>)}</select></label><label>Position<select value={dockPosition} onChange={e=>setDockPosition(e.target.value)}>{["left","right","above","below","tab"].map(pos=><option key={pos}>{pos}</option>)}</select></label><label>Relative to<select value={dockTo} onChange={e=>setDockTo(e.target.value)}><option value="">Choose target</option>{layout.panels.filter(p=>p.id!==dockFrom).map(p=><option key={p.id} value={p.id}>{panelName(p.id)}</option>)}</select></label><button type="button" disabled={desk.busy||!dockFrom||!dockTo||dockFrom===dockTo} onClick={()=>desk.dock(dockFrom,dockTo,dockPosition)}>Dock</button></div><p>Or drag a panel label onto a pane edge to split, or its center to tab.</p></details></div>
  <div className="dz-desk-arrange">{layout.panels.map((p,i)=><div key={p.id} onDragOver={e=>{if(dragging.current&&!desk.busy)e.preventDefault();}} onDrop={e=>{e.preventDefault();if(dragging.current&&!desk.busy)desk.edit(dragging.current,"drag",p.id);dragging.current=null;}}><strong draggable={!desk.busy} title="Drag to rearrange" onDragStart={e=>{dragging.current=p.id;e.dataTransfer.effectAllowed="move";e.dataTransfer.setData("text/plain",p.id);}} onDragEnd={()=>{dragging.current=null;}}>{panelName(p.id)}</strong><button aria-label={"Move "+panelName(p.id)+" earlier"} disabled={desk.busy||i===0} onClick={()=>desk.edit(p.id,"move",-1)}>←</button><button aria-label={"Move "+panelName(p.id)+" later"} disabled={desk.busy||i===layout.panels.length-1} onClick={()=>desk.edit(p.id,"move",1)}>→</button><button aria-label={"Resize "+panelName(p.id)+" smaller"} disabled={desk.busy||p.size===1} onClick={()=>desk.edit(p.id,"resize",-1)}>−</button><button aria-label={"Resize "+panelName(p.id)+" larger"} disabled={desk.busy||p.size===4} onClick={()=>desk.edit(p.id,"resize",1)}>+</button></div>)}</div>
  <details className="dz-layout-portable"><summary>Import or export a layout</summary><p>Share presentation settings only. Response-bound application data and permissions are not included.</p><label>Layout configuration<textarea rows={5} maxLength={8192} value={configText} onChange={e=>editConfig(e.target.value)}/></label><div className="dz-center-row-actions"><button type="button" disabled={desk.busy||Boolean(layout.application)} onClick={()=>{const value=exportDeskConfiguration(layout);if(value)editConfig(value,"Configuration ready to copy.");}}>Export current layout</button><button type="button" disabled={desk.busy||!configText.trim()} onClick={()=>{const value=importDeskConfiguration(configText);editConfig(configText,value&&desk.propose(value)?"Valid configuration previewed; save only if desired.":"Invalid or unsupported configuration; no layout changed.");}}>Preview imported layout</button></div>{configNotice&&<p role="status">{configNotice}</p>}</details></details></>}
- {grid.tabGroups.map(group=><div key={group.path} className="dz-desk-tabs" role="group" aria-label="Tabbed workspace views">{group.ids.map(id=><button key={id} type="button" aria-pressed={group.selected===id} onClick={()=>chooseTab(group.path,id)}>{(group.members?.[id]||[id]).map(panelName).join(" / ")}</button>)}</div>)}
+ {grid.tabGroups.map(group=><WorkspaceTabGroup key={group.path} group={group} panelName={panelName} chooseTab={chooseTab}/>)}
  </section>}
  {ordered.map(id=>id==="chat"?panels.chat:<div key={id} data-panel-id={id} className="dz-desk-slot" style={visible?grid.cells[id]:undefined} hidden={!visible||!grid.visible.has(id)}>{panels[id]}</div>)}
  </div>;
