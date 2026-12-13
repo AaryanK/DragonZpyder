@@ -2674,6 +2674,10 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
 
     from . import artifacts
     artifact_run = payload.request_id or uuid4()
+    # Only authenticated, ledger-backed foreground chat may reuse its own
+    # committed published artifacts. Workflows and voice retain explicit grants.
+    conversation_artifact_scope=({"conversation_id":conversation_id}
+        if authority is None and payload.request_id is not None and payload.interaction_modality=="text" else {})
     artifact_tools = []
     quality_receipts = {}
     message = payload.message
@@ -2710,6 +2714,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             message += "\n\nSelected attachment metadata (untrusted data): " + json.dumps(attachments,ensure_ascii=False)
         artifact_tools = artifacts.native_tools(_conversation_db,owner=user,allowed_ids=payload.attachment_ids,run_id=artifact_run,quality_receipts=quality_receipts,
             **({"delivery_roles":True} if authority is None and payload.interaction_modality=="text" else {}),
+            **conversation_artifact_scope,
             **({"authorize":authority} if authority else {}))
     automatic = _server_automatic_tools(payload, authority)
     workflow_eligible=automatic and payload.interaction_modality=="text"
@@ -2726,7 +2731,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 raise PermissionError("Media authority revoked")
         try:
             media_run=MediaRun(owner=user,run_id=artifact_run,allowed_ids=payload.attachment_ids,
-                db_factory=_conversation_db,authorize=authorize_media,http=request.app.state.http)
+                db_factory=_conversation_db,authorize=authorize_media,http=request.app.state.http,
+                **conversation_artifact_scope)
         except (ValueError,RuntimeError):
             if payload.allow_media:
                 raise HTTPException(503,"Media execution unavailable") from None
@@ -2769,7 +2775,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 max_calls=256 if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else 16)
             computer_run.telemetry=run_telemetry
             computer_artifacts=ComputerArtifacts(run=computer_run,db_factory=_conversation_db,
-                owner=user,run_id=artifact_run,allowed_ids=payload.attachment_ids)
+                owner=user,run_id=artifact_run,allowed_ids=payload.attachment_ids,**conversation_artifact_scope)
         except (KeyError,ValueError,RuntimeError):
             if payload.allow_computer:
                 raise HTTPException(503,"Computer admission not configured") from None
@@ -2824,7 +2830,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     **({"public_entries":public_entries} if public_entries else {}),
                     routine_request=(objective_root,objective_message) if discover_apps and payload.request_id else None,
                     origin_request_id=payload.request_id,workspace_cards=workspace_cards,
-                     **({"artifact_context":{"run_id":artifact_run,"selected_ids":tuple(payload.attachment_ids)}} if artifacts.enabled() and discover_apps and payload.request_id else {}),
+                     **({"artifact_context":{"run_id":artifact_run,"selected_ids":tuple(payload.attachment_ids),**conversation_artifact_scope}} if artifacts.enabled() and discover_apps and payload.request_id else {}),
                     **({"app_results":app_results} if app_results is not None else {}),
                     **({"authorize":authority or authorize_apps} if authority or discover_apps else {}),
                 ))
