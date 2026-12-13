@@ -298,10 +298,14 @@ async def open_sdk_client(grant,*,interactive_form=False,metadata_only=False):
                 event_hooks={"request":[check_request]},
                 limits=httpx.Limits(max_connections=4,max_keepalive_connections=2)) as http:
             from .google_workspace_mcp import endpoint,SERVICES
-            if grant.url in {endpoint(service) for service in SERVICES}:
-                # Exact pinned endpoints only. No custom transport for arbitrary MCP hosts.
-                client=GoogleStatelessClient(http,grant,interactive_form)
-                await client.rpc("server/discover",{})
+            if interactive_form and grant.url in {endpoint(service) for service in SERVICES}:
+                # Keep ordinary discovery/invocation on the already deployed
+                # SDK path. The unqualified stateless implementation is only
+                # used by the separately gated approval service. No automatic
+                # transport fallback after any tool call.
+                client=GoogleStatelessClient(http,grant,True)
+                # tools/list is independently supported by Workspace; do not
+                # make optional server metadata discovery a prerequisite.
                 yield client
                 return
             transport=streamable_http_client(grant.url,http_client=http,max_sse_event_size=MAX_APP_WIRE_BYTES if grant.primitive_kind=="resource" and str(grant.primitive_id).startswith("ui://") else MAX_RESULT_BYTES)
