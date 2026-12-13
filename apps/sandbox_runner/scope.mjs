@@ -43,7 +43,7 @@ export function parseCreate(value) {
   return {scope, profile, networkPolicy:"off", ttlSeconds,...(value.personalFiles===true?{personalFiles:true}:{})};
 }
 export function parseToolArguments(tool, value, maxDeadline=60) {
-  if (![60,120].includes(maxDeadline)) fail("Invalid trusted deadline policy");
+  if (![60,120,480].includes(maxDeadline)) fail("Invalid trusted deadline policy");
   if (!allowed.has(tool)) fail("Tool not approved in scoped runner",404);
   if (!value || typeof value !== "object" || Array.isArray(value)) fail("Tool arguments must be an object");
   if ("background" in value || "env" in value) fail("Background execution and arbitrary environment overrides are not approved");
