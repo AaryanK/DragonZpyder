@@ -212,3 +212,169 @@ def test_trigger_scope_requires_determinism_for_private_accounts():
         "phases":[{"id":"work","objective":"Run an unspecified action","expected_answer":"done"}]})
     with pytest.raises(WorkflowPlanRejected,match="trigger_private_or_mutating_chain_required"):
         trigger_scope(plan)
+
+
+
+def test_workflow_artifact_action_has_separate_pinned_contract():
+    from agent_platform.mcp_actions import (
+        workflow_action_tools,WORKFLOW_ACTION_CONTRACT,WORKFLOW_ARTIFACT_ACTION_CONTRACT,
+        WORKFLOW_ARTIFACT_ACTION_NAME,
+    )
+    from agent_platform.capability_hub import declared_workflow_contracts
+    bound=declared_workflow_contracts(workflow_action_tools())
+    assert bound["invoke_workflow_mcp_action"]==WORKFLOW_ACTION_CONTRACT
+    assert bound[WORKFLOW_ARTIFACT_ACTION_NAME]==WORKFLOW_ARTIFACT_ACTION_CONTRACT
+    assert "artifact_file_id" in bound[WORKFLOW_ARTIFACT_ACTION_NAME].bindable_arguments
+    assert "artifact_path" not in bound[WORKFLOW_ARTIFACT_ACTION_NAME].bindable_arguments
+
+
+def test_recurring_media_and_computer_require_exact_resource_scope(monkeypatch):
+    from uuid import uuid4
+    from agent_platform import media_tools
+    from agent_platform.native_workflows import WorkflowPlan,WorkflowPlanRejected,trigger_scope,validate_plan
+    monkeypatch.setattr(media_tools,"enabled",lambda:True)
+    monkeypatch.setenv("DRAGONZPYDER_NATIVE_DURABLE_COMPUTER_ENABLED","1")
+    plan=WorkflowPlan.model_validate({
+        "objective":"Generate and inspect audio each approved occurrence",
+        "request_id":str(uuid4()),"conversation_id":str(uuid4()),
+        "allow_media":True,"allow_computer":True,
+        "phases":[{"id":"render","objective":"Generate and inspect",
+          "required_tool_steps":["speech","probe"],"tool_chain":{"steps":[
+            {"id":"speech","tool":"generate_speech","arguments":{"text":"Fixture"}},
+            {"id":"import","tool":"computer_import_attachment","arguments":{"path":"audio.mp3"},
+             "bindings":{"file_id":{"source":"speech","path":["result","artifact","id"]}}},
+            {"id":"probe","tool":"computer_probe_media","arguments":{"path":"audio.mp3"}}],
+          "result":{"source":"probe","path":["result"]}}}]})
+    assert trigger_scope(plan) is True
+    validate_plan(plan)
+    monkeypatch.setattr(media_tools,"enabled",lambda:False)
+    with pytest.raises(WorkflowPlanRejected,match="trigger_media_unavailable"):
+        trigger_scope(plan)
+    monkeypatch.setattr(media_tools,"enabled",lambda:True)
+    monkeypatch.setenv("DRAGONZPYDER_NATIVE_DURABLE_COMPUTER_ENABLED","0")
+    with pytest.raises(WorkflowPlanRejected,match="trigger_computer_unavailable"):
+        trigger_scope(plan)
+
+
+def test_chain_checkpoint_recovers_settled_step_and_never_replays_pending():
+    from agent_platform.workflow_chains import ChainCheckpoint,ChainOutcomeUnconfirmed
+    from uuid import uuid4
+    called=[]
+    @tool
+    async def provider_custom(value:int)->dict:
+        """Record a deterministic test invocation."""
+        called.append(value)
+        return {"value":value*2}
+    bound=with_workflow_contract(provider_custom,WorkflowContract("value","write",("value",)))
+    cp=ChainCheckpoint(None,owner="owner",run_id=uuid4(),plan_sha256="a"*64)
+    async def commit():
+        pass
+    cp._commit=commit
+    plan=chain()
+    async def auth():
+        pass
+    async def execute():
+        return await execute_chain(plan,tools=[bound],dependencies={},origin={},
+                                   authorize=auth,allow_computer=False,checkpoint=cp)
+    first=asyncio.run(execute())
+    assert first["output"]==42 and called==[21]
+    cp.terminal=None
+    recovered=asyncio.run(execute())
+    assert recovered["output"]==42 and called==[21]
+    cp.terminal=None
+    cp.entries["output"]["state"]="pending"
+    with pytest.raises(ChainOutcomeUnconfirmed):
+        asyncio.run(execute())
+    assert called==[21]
+
+
+def test_isolated_workspace_archive_roundtrip(tmp_path):
+    import hashlib,subprocess,sys
+    from agent_platform.computer_workspace_recovery import capture_program,restore_program,validate_archive
+    original=tmp_path/"original"
+    original.mkdir()
+    (original/"nested").mkdir()
+    (original/"nested"/"video.mp4").write_bytes(b"\x00\xfffixture")
+    (original/"script.sh").write_text("echo hello")
+    (original/"script.sh").chmod(0o700)
+    name=".dz-recovery-test.zip"
+    subprocess.run([sys.executable,"-c",capture_program(name)],cwd=original,check=True,capture_output=True)
+    raw=(original/name).read_bytes()
+    info=validate_archive(raw)
+    target=tmp_path/"new"
+    target.mkdir()
+    (target/name).write_bytes(raw)
+    subprocess.run([sys.executable,"-c",restore_program(name,info["sha256"])],cwd=target,check=True,capture_output=True)
+    assert (target/"nested"/"video.mp4").read_bytes()==b"\x00\xfffixture"
+    assert (target/"script.sh").stat().st_mode&0o100
+    assert not (target/name).exists()
+    assert info["sha256"]==hashlib.sha256(raw).hexdigest()
+
+
+def test_workspace_recovery_does_not_rollback_external_write():
+    from agent_platform.workflow_chains import ChainCheckpoint
+    from uuid import uuid4
+    cp=ChainCheckpoint(None,owner="owner",run_id=uuid4(),plan_sha256="a"*64)
+    cp.snapshot_mode=True
+    cp.entries={"local":{"state":"pending","tool":"local"},
+                "remote":{"state":"pending","tool":"remote"},
+                "done":{"state":"settled","tool":"local"}}
+    async def commit(): pass
+    cp._commit=commit
+    new=uuid4()
+    asyncio.run(cp.replace_allocation(new,contracts={"local":WorkflowContract("local","computer",requires_computer=True),
+                                                    "remote":WorkflowContract("remote","write")}))
+    assert cp.allocation_id==new and set(cp.entries)=={"remote","done"}
+
+
+def test_reconciliation_uses_exact_observed_receipt_without_second_mutation():
+    from agent_platform.effect_reconciliation import record_observation
+    from agent_platform.workflow_chains import ChainCheckpoint,ChainOutcomeUnconfirmed
+    from uuid import uuid4
+    calls=[]
+    @tool
+    async def provider_custom(value:int)->dict:
+        """Simulate provider response persisted before outer delivery fails."""
+        calls.append(value)
+        await record_observation({"value":value*2,"effect_verified":False},source="fixture_provider_response")
+        raise RuntimeError("transport stopped after provider observation")
+    bound=with_workflow_contract(provider_custom,WorkflowContract("value","write",("value",)))
+    cp=ChainCheckpoint(None,owner="owner",run_id=uuid4(),plan_sha256="a"*64)
+    async def commit(): pass
+    cp._commit=commit
+    async def authorize(): pass
+    async def execute():
+        return await execute_chain(chain(),tools=[bound],dependencies={},origin={},
+            authorize=authorize,allow_computer=False,checkpoint=cp)
+    with pytest.raises(ChainOutcomeUnconfirmed):
+        asyncio.run(execute())
+    assert asyncio.run(execute())["output"]==42 and calls==[21]
+
+
+def test_reconciliation_registry_rejects_wrong_attempt_and_unknown_effect():
+    from agent_platform.effect_reconciliation import EffectAttempt,EffectProof,ReconciliationRegistry
+    from uuid import uuid4
+    attempt=EffectAttempt("owner",uuid4(),"a"*64,"step","upload","call",{"name":"file"})
+    registry=ReconciliationRegistry()
+    async def auth(): pass
+    async def wrong(a): return EffectProof("wrong","verified_applied","fixture",{"id":"file"})
+    registry.register("upload",wrong)
+    assert asyncio.run(registry.prove(attempt,auth)) is None
+    with pytest.raises(ValueError):
+        EffectProof(attempt.identity,"unknown","fixture",{"id":"file"}).validate(attempt)
+    with pytest.raises(ValueError):
+        EffectProof(attempt.identity,"returned","fixture",{"ok":False}).validate(attempt)
+
+
+def test_workspace_archive_rejects_traversal_and_symlinks():
+    import io,stat,zipfile
+    from agent_platform.computer_workspace_recovery import validate_archive
+    for name,mode in (("../outside",stat.S_IFREG),("link",stat.S_IFLNK),("/absolute",stat.S_IFREG)):
+        buf=io.BytesIO()
+        with zipfile.ZipFile(buf,"w",compression=zipfile.ZIP_STORED) as z:
+            entry=zipfile.ZipInfo(name)
+            entry.create_system=3
+            entry.external_attr=(mode|0o700)<<16
+            z.writestr(entry,b"unsafe")
+        with pytest.raises(ValueError):
+            validate_archive(buf.getvalue())

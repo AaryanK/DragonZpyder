@@ -387,7 +387,19 @@ test("Activity presents native workflow receipts and distinguishes requested can
   await activity.getByRole("button",{name:"Stop workflow"}).click();
   await expect(activity.getByRole("button",{name:"Confirm stop"})).toBeVisible();
   await activity.getByRole("button",{name:"Keep workflow"}).click();
-  await page.getByRole("button",{name:"New task in chat"}).click();
+  await activity.getByRole("button",{name:"Create revised workflow"}).click();
+  const builder=page.getByRole("region",{name:"Workflow graph editor"});
+  await expect(builder.getByLabel("Workflow objective")).toHaveValue("Prepare report");
+  await builder.getByRole("button",{name:"Cancel edits"}).click();
+  await page.getByRole("button",{name:"Build workflow",exact:true}).click();
+  await builder.getByLabel("Workflow objective").fill("Create a report");
+  await builder.getByLabel("Phase instructions").fill("Collect sources");
+  await builder.getByLabel("Trigger type").selectOption("recurring");
+  await builder.getByLabel("Schedule or timing").fill("Mondays at 8 AM");
+  await builder.getByRole("button",{name:"Prepare revised proposal in chat"}).click();
+  await expect(page.locator("#message-input")).toHaveValue(/Create a report/);
+  await expect(page.locator("#message-input")).toHaveValue(/Mondays at 8 AM/);
+  await page.locator("#message-input").fill("");
   await expect(page.getByRole("textbox",{name:"Message DragonZpyder"})).toBeFocused();
 });
 
@@ -405,6 +417,8 @@ test("Library lists authenticated files with real download destinations and filt
   await expect(dialog.getByRole("link",{name:"Download report.pdf"})).toHaveAttribute("href","/dz/v2/personal/files/"+id);
   await expect(dialog.getByText("2 of 2 files")).toBeVisible();
   await expect(dialog.locator(".v4-file-card")).toHaveCount(2);
+  await expect(dialog.locator(".fe15-file-visual[data-file-kind=file]")).toHaveCount(2);
+  await expect(dialog.locator(".fe15-file-visual").first()).toContainText(/PDF document|File/);
   await dialog.getByRole("button",{name:"Spreadsheets",exact:true}).click();
   await expect(dialog.getByText("No matching files")).toBeVisible();
   await dialog.getByRole("group",{name:"File category"}).getByRole("button",{name:"Documents",exact:true}).click();
@@ -927,6 +941,7 @@ test("V4 memory recall filter uses owner-scoped records without changing recall 
 });
 
 test("V4 Computer reads real owner allocation counts without promising live execution",async({page})=>{
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"fixture",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
   await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
   await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{computer_enabled:true}}));
   await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
@@ -939,10 +954,24 @@ test("V4 Computer reads real owner allocation counts without promising live exec
     reads++;
     return r.fulfill({json:{source:"owner_allocation_ledger",reserved:1,active:2,uncertain:3,retained:1,observed_at:"2026-12-05T20:00:00Z",live_runtime_verified:false}});
   });
+  let liveChecks=0;
+  await page.route("**/dz/v2/personal/computer/sessions",r=>{liveChecks++;return r.fulfill({json:{sessions:[{run_id:"fixture",recorded_state:"active",live_verified:true,live_state:"active",expires_at:null}],truncated:false,observed_at:"2026-12-05T20:00:00Z"}});});
+  let commands=0;
+  await page.route("**/dz/v2/personal/computer/command",r=>{commands++;expect(r.request().method()).toBe("POST");const b=r.request().postDataJSON();expect(b.command).toBe("printf fixture");expect(r.request().headers()["x-dz-csrf"]).toBe("fixture");return r.fulfill({json:{command_id:b.command_id,outcome:"returned",exit_code:0,stdout:"fixture",cleanup_confirmed:true}});});
   await page.goto("/app");
   await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Computer",exact:true}).click();
   const computer=page.getByRole("region",{name:"Computer workspace"});
+  await computer.getByText("Execution status and technical details",{exact:true}).click();
   await expect(computer.getByText("1 retained lease records")).toBeVisible();
+  await computer.getByRole("button",{name:"Check live sessions"}).click();
+  await expect(computer.getByText("Runtime: active · Record: active")).toBeVisible();
+  expect(liveChecks).toBe(1);
+  const terminal=computer.getByRole("region",{name:"Isolated command console"});
+  await terminal.getByLabel("Shell command").fill("printf fixture");
+  expect(commands).toBe(0);
+  await terminal.getByRole("button",{name:"Run command",exact:true}).click();
+  await expect(terminal.getByRole("region",{name:"Command result"})).toContainText("Cleanup confirmed");
+  expect(commands).toBe(1);
   await expect(computer.getByText(/not live machine or process telemetry/)).toBeVisible();
   await computer.getByRole("button",{name:"Refresh computer status"}).click();
   await expect.poll(()=>reads).toBeGreaterThanOrEqual(2);
@@ -2175,6 +2204,18 @@ test("workflow confirmation uses exact committed proposal and originating conver
   await expect(review.getByText("5 minutes after confirmation")).toBeVisible();
   await expect(review.getByRole("heading",{name:"Send a short reminder",exact:true})).toBeVisible();
   expect(submissions).toBe(0);
+  await review.getByRole("button",{name:"Edit workflow graph"}).click();
+  const graph=review.getByRole("region",{name:"Workflow graph editor"});
+  await graph.getByRole("button",{name:"Add phase"}).click();
+  await graph.getByLabel("Phase instructions").fill("Review the result");
+  await expect(graph.locator(".fe15-graph-node")).toHaveCount(2);
+  await expect(graph.locator(".fe15-graph-edges > path")).toHaveCount(1);
+  await graph.getByRole("button",{name:"Move earlier"}).click();
+  await expect(graph.getByRole("alert")).toContainText("dependencies");
+  await expect(graph.getByRole("button",{name:"Prepare revised proposal in chat"})).toBeEnabled();
+  await expect(review.getByRole("button",{name:"Confirm schedule"})).toBeDisabled();
+  await graph.getByRole("button",{name:"Cancel edits"}).click();
+  expect(submissions).toBe(0);
   await review.getByRole("button",{name:"Confirm schedule"}).click();
   await expect(page.getByText("Workflow scheduled.",{exact:true})).toBeVisible();
   expect(submissions).toBe(1);
@@ -2202,6 +2243,8 @@ test("native appearance widget previews locally and saves only an explicit revis
  await expect(accent).toHaveValue("#ed7a3c");
  await accent.fill("#008000");
  await expect(widget.locator(".dz-appearance-sample")).toHaveCSS("--sample-accent","#008000");
+ await expect(widget.getByText("Workspace preview",{exact:true})).toBeVisible();
+ await expect(widget.getByText("Workspace and navigation",{exact:true})).toBeVisible();
  expect(writes).toHaveLength(0);
  await expect.poll(()=>page.locator("html").evaluate(el=>el.style.getPropertyValue("--v4-pref-accent"))).toBe("#ed7a3c");
  await widget.getByRole("button",{name:"Cancel edits"}).click();
@@ -2719,6 +2762,59 @@ test("UI08 Markdown preview renders formatting without executable or external el
   expect(writes).toHaveLength(0);
   await library.getByRole("button",{name:"Cancel edit",exact:true}).click();
   expect(writes).toHaveLength(0);
+});
+
+
+// Capture authenticated synthetic surfaces at desktop and mobile widths. These
+// screenshots are review artifacts, not silently regenerated golden baselines.
+test("FE15 responsive visual review matrix",async({page},testInfo)=>{
+  const file="00000000-0000-4000-8000-000000000351",goal="00000000-0000-4000-8000-000000000352";
+  const owner="fe15-visual-owner",alias="c"+"a".repeat(30);
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{computer_enabled:true,durable_workflows_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:owner,display_name:"Visual review",email:"visual@example.test"}}));
+  await page.route("**/dz/recovery/status",r=>r.fulfill({json:{enabled:false}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/projects",r=>r.fulfill({json:{projects:[]}}));
+  await page.route("**/dz/v2/personal/appearance",r=>r.fulfill({json:{revision:1,preferences:{theme:"light",accent:"#ed7a3c"}}}));
+  await page.route("**/dz/internal/mcp/providers",r=>r.fulfill({json:{providers:[{provider_id:"googlegmail",description:"Email",requested_scopes:["read"]},{provider_id:"github",description:"Repositories",requested_scopes:[]}]}}));
+  await page.route("**/dz/internal/mcp/connections",r=>r.fulfill({json:{connections:[{connection_id:alias,provider_id:"googlegmail",label:"Work email",status:"active",automatic_chat:true,automatic_actions:false,scopes:["read"]}]}}));
+  await page.route("**/dz/internal/mcp/actions",r=>r.fulfill({json:{enabled:false,actions:[]}}));
+  await page.route("**/dz/v2/personal/files",r=>r.fulfill({json:{files:[{id:file,filename:"quarterly-analysis.xlsx",direction:"generated",size:1234}],next_offset:null}}));
+  await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
+  await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[{goal_id:goal,objective:"Review and summarize the weekly report",state:"active",completed_phases:0,total_phases:2,updated_at:"2026-12-13T08:00:00Z"}]}}));
+  await page.route("**/dz/v2/personal/crons",r=>r.fulfill({json:{crons:[]}}));
+  await page.route("**/dz/v2/personal/event-subscriptions",r=>r.fulfill({json:{subscriptions:[]}}));
+  await page.route("**/dz/v2/personal/computer/allocations",r=>r.fulfill({json:{source:"owner_allocation_ledger",reserved:0,active:1,uncertain:0,retained:1,observed_at:"2026-12-13T08:00:00Z",live_runtime_verified:false}}));
+  const capture=async(name,width)=>{
+    await page.evaluate(()=>document.fonts.ready);
+    await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+    await page.screenshot({path:testInfo.outputPath("fe15-"+width+"-"+name+".png"),animations:"disabled",caret:"hide",fullPage:true});
+  };
+  for(const viewport of [{width:1440,height:960},{width:390,height:844}]){
+    await page.setViewportSize(viewport);
+    await page.goto("/");
+    await expect(page.getByRole("heading",{level:1})).toBeVisible();
+    await capture("home",viewport.width);
+    await page.goto("/app");
+    const nav=page.getByRole("navigation",{name:"Main navigation"});
+    await expect(nav).toBeVisible();
+    await page.getByRole("button",{name:"Open attachment and input menu"}).click();
+    await expect(page.getByRole("group",{name:"Input options"})).toBeVisible();
+    await capture("composer",viewport.width);
+    await page.keyboard.press("Escape");
+    for(const [label,selector] of [["Apps",".fe15-app-name"],["Files",".fe15-file-visual"],["Tasks",".v4-task-card"],["Computer",".v4-computer-page"],["Customize",".fe15-appearance-layout"]]){
+      await nav.getByRole("button",{name:label,exact:true}).click();
+      await expect(page.locator(selector).first()).toBeVisible();
+      if(label==="Apps"){const logo=page.locator('img[data-provider-brand="googlegmail"]').first();await expect(logo).toBeVisible();await expect.poll(()=>logo.evaluate(el=>el.complete&&el.naturalWidth>0)).toBe(true);}
+      await capture(label.toLowerCase(),viewport.width);
+    }
+    await page.goto("/account");
+    await expect(page.getByRole("heading",{name:"Settings",exact:true})).toBeVisible();
+    await capture("settings",viewport.width);
+  }
 });
 
 

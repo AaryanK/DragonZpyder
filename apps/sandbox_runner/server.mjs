@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Sandbox, SandboxNotFoundError } from "railway";
 import { NamespaceComputerBackend } from "./namespace_backend.mjs";
-import { runMcpOperation } from "./mcp_runner.mjs";
+import { runMcpOperation, MAX_ARTIFACT_INPUT } from "./mcp_runner.mjs";
 import { openCoordination, coordinationScopeHash } from "./coordination.mjs";
 import { SCOPED_TOOLS, parseCreate, parseScope, verifyScope, parseToolArguments, bootstrapFailure, confirmProviderAbsence } from "./scope.mjs";
 
@@ -544,8 +544,9 @@ const server = http.createServer(async (req, res) => {
   }
   if (!pathname.startsWith("/v2/computer/")) return sendJson(res, 404, { detail: "Not found" }, { signed: false });
   try {
-    const mcpRoute = pathname === "/v2/computer/mcp-operation";
-    const raw = await readBody(req, mcpRoute ? 128000 : MAX_REQUEST_BYTES);
+    const mcpArtifactRoute = pathname === "/v2/computer/mcp-artifact-operation";
+    const mcpRoute = pathname === "/v2/computer/mcp-operation" || mcpArtifactRoute;
+    const raw = await readBody(req, mcpArtifactRoute ? MAX_ARTIFACT_INPUT : mcpRoute ? 128000 : MAX_REQUEST_BYTES);
     await authenticate(req, pathname, raw);
     res.dzNonce = String(req.headers["x-operly-nonce"]).trim();
     // Optional trace metadata is authenticated separately; it can never
@@ -578,6 +579,8 @@ const server = http.createServer(async (req, res) => {
     }
     const payload = parseJson(raw);
     if (mcpRoute) {
+      if(mcpArtifactRoute!==Object.hasOwn(payload??{},"artifact_bound"))
+        return sendJson(res,422,{detail:"Invalid MCP artifact route"});
       // Same authenticated private control plane, independent of user sessions.
       if (req.method !== "POST" || !namespaceRuntime || !coordination || !mcpExecutionReady || process.env.DRAGONZPYDER_MCP_EXECUTION_HOST_ENABLED !== "1")
         return sendJson(res,503,{detail:"Restricted MCP execution host disabled"});

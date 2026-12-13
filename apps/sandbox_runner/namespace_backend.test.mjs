@@ -187,3 +187,39 @@ test("direct personal process completes and releases its lease; same-owner work 
   assert.equal(runtime.sessions.size,0);
   assert.ok([...rows.values()].every(row=>row.state==="destroyed"));
 });
+
+
+test("workflow isolation is available alongside personal disk support",async()=>{
+  const rows=new Map();
+  const db={async createNamespace(id,hash,boot,profile,ttl){
+    const row={id,scope_hash:hash,boot_id:boot,profile,state:"idle",expires_at:new Date(Date.now()+ttl*1000)};
+    rows.set(id,row);return row;
+  }};
+  const runtime=new NamespaceComputerBackend({host,coordination:db,maxSessions:2,
+      personalFilesKey:Buffer.alloc(32,42)});
+  const isolated=await runtime.create({scope:a,personalFiles:false});
+  const persistent=await runtime.create({scope:{...a,clientSessionId:"run-456"},personalFiles:true});
+  assert.equal(isolated.personal_files,false);
+  assert.equal(persistent.personal_files,true);
+  assert.equal(runtime.sessions.get(isolated.id).ownerKey,null);
+  assert.equal(runtime.sessions.get(persistent.id).ownerKey,personalFilesIdentity(a,Buffer.alloc(32,42)));
+});
+
+
+test("signed namespace status distinguishes active running, idle, expired and unknown records",async()=>{
+  const id=namespaceId(host,a);
+  let row;
+  const runtime=new NamespaceComputerBackend({host,coordination:{async namespaceStatus(){return row;}}});
+  row={id,boot_id:runtime.boot,state:"running",profile:"coding",expires_at:new Date(Date.now()+60000)};
+  runtime.sessions.set(id,{id});
+  runtime.busy.add(id);
+  assert.equal((await runtime.status(id,a)).state,"running");
+  runtime.busy.delete(id);
+  assert.equal((await runtime.status(id,a)).state,"unknown");
+  row.state="idle";
+  assert.equal((await runtime.status(id,a)).state,"active");
+  row.expires_at=new Date(Date.now()-1000);
+  assert.equal((await runtime.status(id,a)).state,"expired");
+  row.state="destroyed";
+  assert.equal((await runtime.status(id,a)).state,"stopped");
+});

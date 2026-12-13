@@ -688,3 +688,12 @@ html[data-workspace-theme="light"] .dz-menu-foot{border-top-color:#eee1d8;color:
 .dz-add-menu .dz-provider-brand{color:inherit}
 
 .dz-add-menu .dz-provider-description{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+
+
+/* FE15 — compact composer menu, independently scrollable app picker. */
+.dz-add-menu{width:min(390px,calc(100vw - 28px));max-height:min(590px,76dvh)}
+.dz-add-menu .dz-menu-action,.dz-add-menu .camera-button{min-height:40px;padding:5px 9px}
+.dz-add-menu .dz-menu-action small,.dz-add-menu .camera-button small{font-size:11px;line-height:1.3}
+.fe15-menu-apps{display:flex;flex-direction:column;max-height:clamp(90px,25dvh,230px);min-height:0;overflow:auto;overscroll-behavior:contain;border-block:1px solid color-mix(in srgb,currentColor 15%,transparent);scrollbar-gutter:stable}
+.dz-add-menu .fe15-menu-apps>*{flex-shrink:0}
+.dz-add-menu .fe15-manage-apps{margin-top:4px}
