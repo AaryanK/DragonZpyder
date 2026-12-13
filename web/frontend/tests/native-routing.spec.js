@@ -2817,6 +2817,42 @@ test("native retained-source workbook recalculates and saves verified expected v
  await expect(dialog).toHaveCount(0);
 });
 
+test("native document editor creates sections and tables and saves a separate copy",async({page})=>{
+ const id="00000000-0000-4000-8000-000000000821",revision="00000000-0000-4000-8000-000000000822",cid="00000000-0000-4000-8000-000000000823";
+ const files=[{id,filename:"report.docx",direction:"generated",size:1000,editable_source:true}];
+ await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{artifacts_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"editor-owner",display_name:"Editor fixture"}}));
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Document conversation"}]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"Document ready.",artifacts:files}]}}));
+ await page.route("**/dz/v2/personal/projects",r=>r.fulfill({json:{projects:[]}}));
+ await page.route("**/dz/v2/personal/files",r=>r.fulfill({json:{files,next_offset:null}}));
+ await page.route("**/dz/v2/personal/files/"+id+"/editor",r=>r.fulfill({json:{kind:"docx",specification:{title:"Report",paragraphs:["Introduction"]}}}));
+ await page.route("**/dz/v2/personal/files/"+id+"/revisions",r=>{
+   const body=r.request().postDataJSON();
+   expect(body.specification.sections).toEqual([{heading:"Results",paragraphs:[],table:[["Metric","Value"],["Revenue","20"]]}]);
+   const next={id:revision,filename:body.filename,direction:"upload",size:1000,editable_source:true,parent_artifact_id:id,integrity_verified:true};files.push(next);
+   return r.fulfill({json:next});
+ });
+ await page.goto("/app");
+ await page.getByRole("button",{name:"Open editor for report.docx",exact:true}).click();
+ const dialog=page.getByRole("dialog",{name:"Edit workspace: report.docx"});
+ await dialog.getByRole("button",{name:"Edit document",exact:true}).click();
+ await dialog.getByRole("button",{name:"Add section",exact:true}).click();
+ await dialog.getByLabel("Heading",{exact:true}).fill("Results");
+ await dialog.getByRole("button",{name:"Insert table",exact:true}).click();
+ for(const [row,col,value] of [[1,1,"Metric"],[1,2,"Value"],[2,1,"Revenue"],[2,2,"20"]]){
+   await dialog.getByLabel("Table row "+row+", column "+col,{exact:true}).fill(value);
+ }
+ await dialog.getByRole("button",{name:"Save edited document"}).click();
+ await expect(dialog.getByText(/Saved a separate copy/)).toBeVisible();
+ await dialog.getByRole("button",{name:"Close editor workspace"}).click();
+ await expect(dialog).toHaveCount(0);
+});
+
 test("independent application panes share dataset and restore exact response layout",async({page})=>{
  const cid="00000000-0000-4000-8000-000000000811",other="00000000-0000-4000-8000-000000000812",rid="00000000-0000-4000-8000-000000000813";
  const proposal={version:7,type:"workspace_application",title:"Budget application",layout:{panels:[{id:"c_grid",size:3},{id:"c_chart",size:3},{id:"c_total",size:1},{id:"chat",size:2}],columns:[["c_grid","c_chart","c_total"],["chat"]]},datasets:[{id:"d_values",title:"Live values",kind:"numeric",items:[{label:"January",value:12},{label:"February",value:18},{label:"March",value:15}]}],components:[{id:"c_grid",title:"Budget editor",dataset:"d_values",view:"grid"},{id:"c_chart",title:"Budget chart",dataset:"d_values",view:"line"},{id:"c_total",title:"Budget total",dataset:"d_values",view:"total"}]};
