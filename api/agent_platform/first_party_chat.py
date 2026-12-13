@@ -307,17 +307,18 @@ async def unassign_project(project_id:UUID,conversation_id:UUID,request:Request)
 # Project layout is presentation state only. It never grants execution authority.
 class DeskPanel(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    id: Literal["chat", "work", "sources"]
+    id: Literal["chat", "work", "sources", "files", "activity"]
     size: int = Field(ge=1, le=4, strict=True)
 
 class DeskLayout(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    panels: list[DeskPanel] = Field(min_length=3, max_length=3)
+    panels: list[DeskPanel] = Field(min_length=2, max_length=5)
 
     @model_validator(mode="after")
     def unique_panels(self):
-        if {p.id for p in self.panels} != {"chat", "work", "sources"}:
-            raise ValueError("Each trusted panel must occur exactly once")
+        ids = {p.id for p in self.panels}
+        if len(ids) != len(self.panels) or "chat" not in ids:
+            raise ValueError("Include chat exactly once and do not repeat any panel")
         return self
 
 class DeskLayoutPatch(BaseModel):
