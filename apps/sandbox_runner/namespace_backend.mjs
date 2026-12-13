@@ -244,8 +244,12 @@ export class NamespaceComputerBackend{
   async status(id,scope){
     const hash=this.identity(id,scope),row=await this.db.namespaceStatus(id,hash);
     if(!row)throw fail("Namespace absent",410);
-    const active=this.sessions.has(id)&&row.boot_id===this.boot&&row.state==="idle"&&new Date(row.expires_at).getTime()>Date.now();
-    return this.receipt(id,row,active?"active":row.state==="destroyed"?"stopped":"expired");
+    const local=this.sessions.has(id)&&row.boot_id===this.boot;
+    const expired=new Date(row.expires_at).getTime()<=Date.now();
+    const state=row.state==="destroyed"?"stopped":
+      local&&row.state==="running"&&this.busy.has(id)?"running":
+      local&&row.state==="idle"?(expired?"expired":this.busy.has(id)?"busy":"active"):"unknown";
+    return this.receipt(id,row,state);
   }
   async find(scope){
     const id=this.expected(scope),hash=this.identity(id,scope),row=await this.db.namespaceStatus(id,hash);
