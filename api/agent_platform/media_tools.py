@@ -44,7 +44,7 @@ class MediaAdmissionDenied(PermissionError):
 
 
 class MediaRun:
-    def __init__(self,*,owner,run_id,allowed_ids,db_factory,authorize,http):
+    def __init__(self,*,owner,run_id,allowed_ids,db_factory,authorize,http,conversation_id=None):
         if not enabled() or not isinstance(run_id,UUID) or not isinstance(owner,str) or not owner:
             raise ValueError("Authorized media run unavailable")
         if len(allowed_ids)>5 or not all(isinstance(x,UUID) for x in allowed_ids):
@@ -57,6 +57,7 @@ class MediaRun:
             raise ValueError("Private metered gateway required")
         self.owner,self.run_id=owner,run_id
         self.allowed_ids=frozenset(allowed_ids)
+        self.conversation_scope={"conversation_id":conversation_id} if conversation_id is not None else {}
         self.db_factory,self.authorize,self.http=db_factory,authorize,http
         self._base,self._token=base,token
         self.operations=configured_operations()
@@ -69,7 +70,7 @@ class MediaRun:
         await self.authorize()
         async with self.db_factory() as db:
             meta,raw=await artifacts.get_for_run(db,owner=self.owner,file_id=fid,
-                selected_ids=self.allowed_ids,run_id=self.run_id)
+                selected_ids=self.allowed_ids,run_id=self.run_id,**self.conversation_scope)
         if len(raw)>MAX_INPUT_BYTES:
             raise ValueError("Selected media exceeds 3 MiB limit")
         return meta,raw
