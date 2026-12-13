@@ -452,6 +452,133 @@ async def computer_allocations(request: Request):
     }
 
 
+@router.get("/computer/sessions")
+async def computer_sessions(request: Request):
+    """Bounded, on-demand signed status probes for the caller's recorded allocations."""
+    owner = await _owner(request, changing=False)
+    from .computer import ComputerScope, ScopedComputerTransport, namespace_allocation_id
+    async with _conversation_db() as db:
+        rows = await db.fetch(
+            """SELECT run_id, owner_id, client_session_id, sandbox_id, runtime_backend,
+                      state, warm_until,
+                      EXISTS(SELECT 1 FROM dz_first_party_chat_requests r
+                        WHERE r.owner_id=dz_computer_allocations.owner_id
+                          AND r.request_id=dz_computer_allocations.run_id
+                          AND r.status='accepted' AND NOT r.cancel_requested) AS can_request_stop
+               FROM dz_computer_allocations
+               WHERE owner_id=$1 AND state IN ('reserved','active','uncertain')
+                 AND (sandbox_id IS NOT NULL OR (dispatch_started IS TRUE AND runtime_backend LIKE 'namespace:%'))
+               ORDER BY updated_at DESC LIMIT 5""", owner, timeout=5)
+    async def probe(row):
+        result = {"run_id": str(row["run_id"]), "recorded_state": row["state"],
+                  "idle_record": row["warm_until"] is not None,
+                  "can_request_stop": row.get("can_request_stop",False) is True,
+                  "live_verified": False, "live_state": None, "expires_at": None}
+        try:
+            scope = ComputerScope("personal", owner, row["client_session_id"])
+            transport = ScopedComputerTransport.from_backend(row["runtime_backend"])
+            # Direct-process dispatch has a deterministic signed scope ID but
+            # may not yet have returned an allocated runtime ID to the ledger.
+            # Probe the exact derived ID; absence/error remains unconfirmed.
+            sandbox_id = row["sandbox_id"] or namespace_allocation_id(scope,row["runtime_backend"])
+            async with asyncio.timeout(8):
+                status = await transport.status(sandbox_id, scope=scope)
+            if (status.get("id") != sandbox_id
+                    or status.get("state") not in ("active", "expired", "stopped", "pending", "running", "failed", "terminated", "destroyed", "creating", "ready", "busy")):
+                return result
+            result.update(live_verified=True, live_state=status["state"])
+            expires = status.get("expires_at")
+            if isinstance(expires, str):
+                try:
+                    parsed = datetime.fromisoformat(expires.replace("Z", "+00:00"))
+                    if parsed.tzinfo is not None:
+                        result["expires_at"] = parsed.isoformat()
+                except ValueError:
+                    pass
+        except Exception:
+            # Failure does not prove absence, and raw runner data is never forwarded.
+            pass
+        return result
+    sessions = await asyncio.gather(*(probe(row) for row in rows[:4]))
+    return {"sessions": sessions, "truncated": len(rows) > 4,
+            "observed_at": datetime.now(timezone.utc).isoformat()}
+
+
+@router.post("/computer/reclaim")
+async def computer_reclaim(request: Request):
+    """Reconcile at most one owner-scoped idle or stale allocation; never stop active work."""
+    owner = await _owner(request, changing=True)
+    from .computer import ScopedComputerTransport
+    from .computer_admission import reconcile_stale_allocations
+    try:
+        transport = ScopedComputerTransport.from_environment()
+        return await reconcile_stale_allocations(_conversation_db, transport,
+                                                  owner_id=owner, reclaim_idle=True)
+    except (ValueError, KeyError, OSError, RuntimeError, asyncpg.PostgresError, TimeoutError):
+        raise HTTPException(503, "Computer cleanup not confirmed") from None
+
+
+class ComputerCommandInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    command_id: UUID
+    command: str = Field(min_length=1, max_length=16000)
+    timeout_seconds: int = Field(default=30, ge=1, le=30, strict=True)
+
+
+@router.post("/computer/command")
+async def computer_command(payload: ComputerCommandInput, request: Request):
+    """One explicitly requested, admitted isolated command; no host shell or hidden retry."""
+    owner = await _owner(request, changing=True)
+    if not (await status()).get("computer_enabled"):
+        raise HTTPException(503, "Authorized isolated computer unavailable")
+    if not payload.command.strip() or "\\x00" in payload.command:
+        raise HTTPException(422, "Invalid computer command")
+    from .computer import ComputerScope, ScopedComputerTransport
+    from .computer_admission import ComputerAdmission, ComputerAdmissionPolicy
+    from .computer_run import ComputerRun, ComputerRunGrant, ComputerAdmissionDenied
+    async def authorize():
+        if await _owner(request, changing=True) != owner:
+            raise PermissionError("Computer authority revoked")
+    try:
+        scope = ComputerScope("personal", owner, str(payload.command_id))
+        transport = ScopedComputerTransport.from_environment()
+        admission = ComputerAdmission(_conversation_db, scope=scope, run_id=payload.command_id,
+                                      policy=ComputerAdmissionPolicy.from_environment())
+        run = ComputerRun(transport, ComputerRunGrant(scope,max_calls=1,deadline_seconds=90),
+                          admission=admission, authorize=authorize,
+                          direct_process=transport.personal_files is True)
+    except (ValueError, RuntimeError, KeyError):
+        raise HTTPException(503, "Computer admission unavailable") from None
+    output, failure = None, None
+    try:
+        output = await run.execute("terminal.exec", {"command":payload.command,"cwd":".",
+                                                      "timeout_seconds":payload.timeout_seconds})
+    except ComputerAdmissionDenied as exc:
+        failure = "duplicate_or_capacity_rejected"
+    except Exception:
+        failure = "execution_unconfirmed"
+    finally:
+        try:
+            cleanup = await run.close()
+        except Exception:
+            cleanup = False
+    result = {"command_id":str(payload.command_id), "cleanup_confirmed":cleanup is True,
+              "outcome":failure or "returned"}
+    if isinstance(output,dict):
+        # Only user-visible command output, never transport IDs or raw control-plane metadata.
+        for key in ("stdout","stderr","output"):
+            value = output.get(key)
+            if isinstance(value,str):
+                result[key] = value[:48000]
+        for key in ("exit_code",):
+            if type(output.get(key)) is int:
+                result[key] = output[key]
+        for key in ("ok","timed_out","truncated"):
+            if type(output.get(key)) is bool:
+                result[key] = output[key]
+    return result
+
+
 @router.get("/session")
 async def session(request: Request):
     # Authentication is independent of the agent rollout. Do not make a valid

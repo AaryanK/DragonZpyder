@@ -15,6 +15,16 @@
 
 Prior stateless rollout regressed live Gmail; mocks alone do not qualify this change. Verify real per-service discovery and authorized invocation, signed runner compatibility, and new trace readback before production rollout. No OAuth scope changes or raw provider diagnostics. Verify Langfuse key/project/region if ingestion returns 403. Initial CI found missing optional exporter dependency in failure logging; corrected here.
 
+## 2026-12-13 — FE15 release reconciliation and strict visual gate
+
+- `api/agent_platform/first_party_chat.py`: Include dispatched namespace operation records with no persisted runtime ID in bounded owner-scoped signed status checks. Derive the exact namespace ID from recorded trusted scope; missing or mismatched runner evidence remains unknown.
+- `api/tests/test_fastapi_gateway.py`: Verify derived direct-process status lookup and non-disclosure of runtime identifiers.
+- `.github/workflows/web.yml`: Pin the inspected successful FE15 reference run 49096087046 (artifact 16668861368), remove all initial intentional-change exemptions and enforce dimensions and one-percent pixel threshold across the sixteen captures. The reference expires 2027-03-13; refresh only through explicit reviewed pin. Captures cover initial viewport of internally scrolling product surfaces, not every interaction.
+- Visual review: inspected the sixteen actual PNGs from the prior successful run. Mobile scroll and compact navigation are existing design constraints, not evidence of full visual perfection. Persistent interactive PTY, independent always-on desktop and per-process resource accounting remain distinct backend work.
+
+
+- FE15: Reconcile the latest develop universal artifact transport and media recovery release with the graph builder, command console, runtime status tests and visual qualification. Both source changes and test additions retained; combined CI pending.
+
 ## 2026-12-13 — Explicit isolated computer storage mode
 
 - `apps/sandbox_runner/scope.mjs`: Preserve explicit false storage mode separately from an omitted mode in signed allocation requests.
@@ -30,6 +40,38 @@ Prior stateless rollout regressed live Gmail; mocks alone do not qualify this ch
 - `api/agent_platform/mcp_managed_catalog.py`: Retain native Workspace cards and origin request identity with trusted artifact binding.
 - `web/frontend/src/workspace-controller.js`: Preserve native Workspace cards and distinct app authorization and incomplete-run continuations.
 - `apps/sandbox_runner/Dockerfile.namespace`: Include both artifact binding and native Workspace result validation in isolated MCP runtime.
+
+- `web/frontend/src/UiIcon.jsx`: Complete the known nine Google Workspace service artwork mappings by adding the Google Contacts mark from the selfh.st Icons catalog (https://github.com/selfhst/icons/blob/main/svg/google-contacts.svg), source blob a0884515af9e86be21d01a3f1d9c11dbf3fe4613. The catalog is CC-BY-4.0; Google retains trademark rights. All marks are local data images; unknown providers retain a neutral fallback. Source copies are not an assertion of provider endorsement or brand approval.
+
+## 2026-12-13 — FE15 workflow builder and live runtime status accuracy
+
+- `web/frontend/src/WorkflowReview.jsx`: Reuse graph authoring for fresh and revised tasks; support one-shot, recurring and supported event trigger intent, editable required output names, expected answer, and advanced deterministic chain JSON. All changes prepare an explicit unsent chat draft for current contract and authorization review.
+- `web/frontend/src/NativeGoals.jsx`: Add new workflow builder and create-revision action from owner-scoped registered phase records; never modify or cancel the old schedule automatically.
+- `api/agent_platform/native_workflows.py`: Return owner-visible objective, phase timing, acceptance and deterministic chain specifications for graph revision; no grant reuse or schedule mutation.
+- `web/frontend/src/design-tokens.css`: Style graph trigger selection consistently with the product.
+- `apps/sandbox_runner/namespace_backend.mjs`: Correct signed runtime status so an owned running namespace is not classified as expired and ambiguous nonlocal records remain unknown.
+- `apps/sandbox_runner/namespace_backend.test.mjs`: Verify running, idle, expired, stopped and unknown runtime states using synthetic scoped records.
+- `api/agent_platform/first_party_chat.py`: Expose whether a recorded allocation has a matching owner-scoped accepted chat request that can be cancelled; no raw runtime IDs or arbitrary process termination.
+- `web/frontend/src/PersonalTemplate.jsx`: Request cancellation for eligible matched agent tasks, verify acknowledgement and distinguish requested stop from actual settlement.
+- `web/frontend/tests/native-routing.spec.js`: Verify task-page workflow construction, clone-to-draft handoff and actual local provider image decoding in the responsive screenshot matrix.
+- Remaining production limits: isolated commands are bounded per operation, not an interactive PTY or always-on remote desktop; per-namespace CPU/RAM telemetry and arbitrary active process termination require a separate execution-control contract. Production acceptance pending.
+
+
+## 2026-12-13 — FE15 interactive graph, provider artwork, isolated command console and pixel comparisons
+
+- `web/frontend/src/WorkflowReview.jsx`: Draw actual declared dependency edges, add drag reorder with topological validation and keyboard fallback; preserve explicit fresh-review boundary for edits.
+- `web/frontend/src/NativeGoals.jsx`: Display recorded workflow dependency graphs alongside phase receipts.
+- `api/agent_platform/native_workflows.py`: Return declared phase dependencies in the owner-scoped status projection.
+- `web/frontend/src/UiIcon.jsx`: Vendor 11 source-pinned SVG artwork copies from theSVG, including 2026 Google Workspace refresh, Linear, Notion and Slack. Render as data-image assets, never inline untrusted markup or external browser requests. Google Contacts remains a pictogram; provider trademark terms still apply.
+- `api/agent_platform/first_party_chat.py`: Add authenticated one-command isolated console using existing computer feature gates, admission policy, signed transport and cleanup receipts. No interactive PTY, host shell, automatic replay or arbitrary provider identifier.
+- `web/frontend/src/PersonalTemplate.jsx`: Add explicit command console, bounded output, cleanup outcome and uncertain-operation messaging.
+- `web/frontend/src/design-tokens.css`: Style actual graph edges/nodes and isolated command output.
+- `web/frontend/tests/native-routing.spec.js`: Test graph topology and direct command interaction without implicit writes; retain all screenshot fixture surfaces.
+- `web/tests/test_native_first_party_proxy.py`: Cover the new command proxy and cross-origin rejection.
+- `api/tests/test_fastapi_gateway.py`: Cover route mount, owner-scoped bounded command execution and sanitized output projection.
+- `.github/workflows/web.yml`: Compare all sixteen screenshots against the immutable prior passing reference (run 49093871971), produce pixel-difference PNGs and summary. Initial intentionally changed surfaces require review; set DZ_VISUAL_BASELINE_RUN_ID to a reviewed run for strict comparison of every surface. Reference artifacts expire; renew explicitly after review, never silently update. 
+- Qualification: latest changes need CI and production acceptance. Registered workflows are still immutable; arbitrary runtime termination and resource telemetry are not implemented.
+
 
 - `web/frontend/tests/native-routing.spec.js`: Update mobile homepage browser test for current capability grid, production availability and no horizontal overflow; replace obsolete chip-group assertions. Browser CI pending.
 
@@ -199,6 +241,37 @@ Generic binary and text binding is limited to existing authenticated SDK-auto fo
 - `apps/sandbox_runner/package.json`: Include the new artifact transport regression in the standard runner test command.
 
 CI and live qualification pending; no production readiness inferred.
+
+- `web/frontend/tests/native-routing.spec.js`: Add authenticated synthetic desktop/mobile screenshot matrix for homepage, composer, apps, files, tasks, computer, customization and account settings; assert no root horizontal overflow and required controls. Captures are review evidence, not approved pixel goldens.
+- `.github/workflows/web.yml`: Publish FE15 screenshot artifacts on success or failure so visual review evidence remains available; no production credential use. CI pending.
+
+
+## 2026-12-13 — FE15 second increment: workflow editing and live computer controls
+
+- `web/frontend/src/WorkflowReview.jsx`: Graph-like local editor for objectives, phase ordering, dependencies and timing; edited draft is placed in chat for fresh agent validation and review, never sent automatically or substituted for the frozen confirmed proposal.
+- `web/frontend/src/design-tokens.css`: Style the workflow draft nodes, selected phase and keyboard-accessible form controls.
+- `api/agent_platform/first_party_chat.py`: Add owner-scoped on-demand signed runner status projection, limited to four recent known allocations, and mutation-authenticated one-allocation idle/stale reconciliation. No raw runner credentials or identifiers exposed; unconfirmed status remains unknown. No general session start, arbitrary stop, terminal or telemetry added.
+- `web/frontend/src/PersonalTemplate.jsx`: Explicit live status checks and confirmed idle/stale reconciliation action, with session-scoped cancellation and recorded status kept separate from signed runtime evidence.
+- `web/frontend/tests/native-routing.spec.js`: Test graph edits without submission and preserve exact frozen proposal confirmation; expand computer disclosure before assertions and check the live status fixture.
+- `web/tests/test_native_first_party_proxy.py`: Exercise owner-route proxy and mutation origin rejection for computer controls.
+- `api/tests/test_fastapi_gateway.py`: Verify new routes, signed status projection and owner-only reconciliation delegation.
+- Qualification: code changes and tests committed; CI and real runner acceptance pending. The editor does not edit a registered workflow in place.
+
+
+## 2026-12-13 — FE15 product experience consolidation, first increment
+
+- `web/frontend/src/UiIcon.jsx`: Shared provider display names, local service-specific Google pictograms and file-type icons; no third-party asset requests or changes to provider identifiers.
+- `web/frontend/src/NativeMcpCenter.jsx`: Group Google accounts, make readable names searchable, separate selection and independent permission controls, disclose token expiry under connection details. Existing account-specific authorization, scope consent and disconnect handlers unchanged.
+- `web/frontend/src/NativeGoals.jsx`: Prefer short task titles, otherwise truncate only visible summaries and preserve full request disclosure and search. Existing recorded progress, receipts, connector grants and cancellation/resume actions unchanged.
+- `web/frontend/src/NativeFileLibrary.jsx`: Type-specific file visuals and visible small static image thumbnails through the existing authorized bounded reader; abort and revoke object URLs on lifecycle changes. No new file routes, edits or mutation authority.
+- `web/frontend/src/PersonalTemplate.jsx`: Put computer actions first; disclose recorded allocation metrics under technical details, keeping unresolved cleanup notice visible. No live terminal, telemetry or session lifecycle added.
+- `web/frontend/src/WorkspaceControls.jsx`: Sort connected apps first, searchable raw IDs and readable names, independently scrollable app choices. Preserve actual MCP selection and account routing.
+- `web/frontend/src/AppearanceSettings.jsx`: Larger illustrative preview, live draft feedback and grouped appearance/navigation controls; retain explicit revision-checked save, cancellation and local device settings.
+- `web/frontend/src/design-tokens.css`: Shared secondary-surface visual hierarchy, file and app grids, accessible permission rows, responsive appearance layout and consistent settings styling. Preserve user appearance tokens.
+- `web/workspace.css`: Compact composer menu and independently scrollable app results; preserve existing attachment controls and app selection.
+- `web/frontend/tests/native-routing.spec.js`: Extend existing authenticated fixture tests for file visuals and appearance preview. Existing selection, file editing and task receipt tests retained.
+- Verification: source inspection and GitHub readback only at authoring; full build, browser CI, screenshot comparison and production acceptance pending. The scope is first-increment UX consolidation, not a claim of full FE15 qualification.
+
 
 ## 2026-12-13 — UI integration reconciliation with durable capability registry
 
